@@ -36,13 +36,13 @@ Workspace "${x.name}" (${x.url}, main branch ${x.branch}).${part("The chat so fa
 export const godOn = (x: GodState) => `New notes, and the state now. Same rules and the same JSON block as before.
 ${state(x)}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words:", bullets(q.words))}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Files sent with it:", x.files)}
+${part("The person's own words:", bullets(q.words))}${part("What the God remembers (check before you rely on it; the request of today counts more):", x.remembered)}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Files sent with it:", x.files)}
 Cut the quest into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
@@ -51,7 +51,7 @@ Cut the quest into as few tasks as make sense, and let them run side by side whe
 
 ${json(`{"summary":"the plan in one or two sentences","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`)}`
 
-export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; before: string[]; files: string }) => `Do task ${t.n} of quest ${q.n} in the project "${p.name}" as its ${t.role ?? "builder"}. You are on the branch ${x.branch}, made from ${x.base}.
+export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; before: string[]; files: string; known?: string }) => `Do task ${t.n} of quest ${q.n} in the project "${p.name}" as its ${t.role ?? "builder"}. You are on the branch ${x.branch}, made from ${x.base}.
 
 Quest: ${q.title}
 ${q.goal}
@@ -59,22 +59,23 @@ ${part("The person's own words, also what was added later:", bullets(q.words))}
 Your task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("What the tasks before found:", x.before.join("\n"))}${part("Files sent with the quest:", x.files)}${part("The try before did not work:", t.why)}
+${part("What the tasks before found:", x.before.join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more):", x.known)}${part("Files sent with the quest:", x.files)}${part("The try before did not work:", t.why)}
 ${t.role === "scout" ? "Change nothing and push nothing: your summary is your result, so put everything others need into it."
     : `Do only this task, completely. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${x.branch}
 Never push to another branch.`}
 
 ${json(`{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}]}`)}`
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Files sent with the quest:", x.files)}
+${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("Files sent with the quest:", x.files)}
 It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+"built": when it passes, what is there now that was not there before, for the person who asked, in one to three plain sentences and in the language of the person's words, from what you saw yourself.
 "learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
 
-${json(`{"passed":true,"evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"what is there now, in one to three plain sentences","evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
 

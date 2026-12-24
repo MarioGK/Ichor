@@ -141,6 +141,79 @@ export function brief(l: Leader, q: Quest): string {
   return text.slice(0, 1_500)
 }
 
+/** Short notes, fitting skills and owner's rules for a quest (at most 1,000 characters, no tags). */
+export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: boolean }): string {
+  const MAX = 1_000
+  const l = opts?.leader ?? (q.hero ? get("leader", q.hero) : undefined)
+  const wanted = about(q)
+  const rank = (list: Memory[]) => list.map(m => ({ m, n: shared(wanted, m.text) })).sort((a, b) => b.n - a.n || b.m.at - a.m.at)
+
+  // Guests read what comes back into a room, so the God's memory stays out of room quests.
+  const godAll = q.room ? [] : rank(p.memory ?? [])
+  const godNew = godAll.filter(x => !x.n).slice(0, 3)
+
+  const noteList: string[] = []
+  if (opts?.godOnly) {
+    const lAll = rank(l?.memory ?? [])
+    const lShown = [...lAll.filter(x => x.n), ...lAll.filter(x => !x.n).slice(0, 3)].map(x => x.m.text)
+    for (const { m } of [...godAll.filter(x => x.n), ...godNew]) {
+      const t = m.text.trim()
+      if (t && !lShown.some(x => same(x, t)) && !noteList.some(x => same(x, t))) noteList.push(t)
+    }
+  } else {
+    const fitBoth = [...godAll.filter(x => x.n), ...rank(l?.memory ?? []).filter(x => x.n)].sort((a, b) => b.n - a.n || b.m.at - a.m.at)
+    for (const { m } of [...fitBoth, ...godNew]) {
+      const t = m.text.trim()
+      if (t && !noteList.some(x => same(x, t))) noteList.push(t)
+    }
+  }
+
+  const skills = opts?.godOnly ? [] : (l?.skills ?? [])
+    .map(s => ({ s, n: shared(wanted, `${s.name} ${s.text}`) }))
+    .filter(x => x.n)
+    .sort((a, b) => b.n - a.n || b.s.at - a.s.at)
+    .slice(0, 2)
+
+  const rawRouting = opts?.godOnly ? "" : (p.routing ?? "").trim()
+  const routing = rawRouting.length > 300 ? `${rawRouting.slice(0, 299).trimEnd()}…` : rawRouting
+  const rulesLine = routing ? `Owner's rules: ${routing}` : ""
+
+  const lines: string[] = []
+  let used = 0
+  const push = (s: string, limit = MAX) => {
+    const need = s.length + (lines.length ? 1 : 0)
+    if (used + need > limit) return false
+    lines.push(s)
+    used += need
+    return true
+  }
+
+  // Reserve room for rules and fitting skills so notes do not crowd them out.
+  const rulesReserve = rulesLine ? rulesLine.length + 1 : 0
+  const skillNeed = skills.length
+    ? Math.min(350, skills.reduce((n, { s }) => n + `Skill ${s.name}: ${s.text.trim()}`.length + 1, 0))
+    : 0
+  const noteCap = MAX - rulesReserve - skillNeed
+
+  for (const t of noteList) push(`- ${t}`, noteCap)
+
+  for (let i = 0; i < skills.length; i++) {
+    const { s } = skills[i]!
+    const next = skills[i + 1]?.s
+    const avail = MAX - used - rulesReserve
+    const reserveNext = next && avail >= 200 ? Math.min(`Skill ${next.name}: ${next.text.trim()}`.length + 1, Math.floor(avail / 2)) : 0
+    const share = avail - reserveNext
+    const sep = lines.length ? 1 : 0
+    const head = `Skill ${s.name}: `, body = s.text.trim()
+    const left = share - sep - head.length
+    if (left <= 0 || (body.length > left && left < 40)) continue
+    push(head + (body.length > left ? `${body.slice(0, left - 1).trimEnd()}…` : body), MAX - rulesReserve)
+  }
+
+  if (rulesLine) push(rulesLine, MAX)
+  return lines.join("\n")
+}
+
 /** Keeps the most useful: what helped or is new. */
 const newest = <T extends { at: number; used?: number }>(list: T[], most: number) =>
   list.length <= most ? list : list.filter(x => new Set([...list].sort((a, b) => (b.used ?? b.at) - (a.used ?? a.at)).slice(0, most)).has(x))

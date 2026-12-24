@@ -3,7 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { godFailed, godStep } from "./god.ts"
-import { brief, delivered, heroFor, looksSecret, overlap, rested, speak, tavernFor } from "./leaders.ts"
+import { brief, delivered, heroFor, known, looksSecret, overlap, rested, speak, tavernFor } from "./leaders.ts"
 import { read } from "./media.ts"
 import * as prompts from "./prompts.ts"
 import { allowed, place, run, type Ran } from "./servers.ts"
@@ -55,6 +55,28 @@ export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.sl
 const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
 
 export const tasksOf = (q: Quest) => all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+
+function firstSentence(text: string): string {
+  const line = clean(text, 600).split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? ""
+  if (!line) return ""
+  const m = /^.+?(?:[.!?](?=\s|$)|[。！？])/.exec(line)
+  return (m ? m[0] : line).trim()
+}
+
+/** What was built, when the judge did not say: the first sentence of each done task that changed something. */
+export function builtFrom(tasks: Task[]): string | undefined {
+  let out = ""
+  for (const t of tasks) {
+    if (t.state !== "done" || t.role === "scout" || !t.summary) continue
+    let s = firstSentence(t.summary)
+    if (!s) continue
+    if (!/[.!?…。！？]$/.test(s)) s = s.length < 600 ? `${s}.` : `${s.slice(0, 599).trimEnd()}…`
+    if (!out) { out = s.slice(0, 600); continue }
+    if (out.length + 1 + s.length > 600) break
+    out += ` ${s}`
+  }
+  return out || undefined
+}
 const branchOf = (q: Quest) => `ichor/q${q.n}`
 const fresh = (q: Quest) => get("quest", q.id) as Kept | undefined
 
@@ -358,7 +380,7 @@ async function planning(p: Project, q: Kept) {
     const starts = (q.starts ?? 0) + 1
     const had = q.words?.length ?? 0
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base: `origin/${p.branch}`, branch: `${B}-plan-${starts}`, media: q.media,
-      message: files => prompts.leader(p, q, { brief: brief(hero, q), tavern: tavernFor(p, q), files }) })
+      message: files => prompts.leader(p, q, { brief: brief(hero, q), remembered: known(p, q, { leader: hero, godOnly: true }), tavern: tavernFor(p, q), files }) })
     if ("wait" in r) return wait(q, r)
     if (!move(q, { leader: r, starts, why: undefined })) return halt(r)
     return late(q, had, r, keepLeader(q))
@@ -414,7 +436,7 @@ async function taskStep(questId: string, id: string) {
     const before = tasksOf(q).filter(x => t.after.includes(x.n) && x.summary).map(x => `${x.n}. ${x.title}: ${x.summary}`)
     const had = q.words?.length ?? 0
     const r = await agent(p, "party", q.id, { title: t3.titles.party(q, t), base: `origin/${B}`, branch, media: q.media,
-      message: files => prompts.party(p, q, t, { base: `origin/${B}`, branch, before, files }) })
+      message: files => prompts.party(p, q, t, { base: `origin/${B}`, branch, before, known: known(p, q), files }) })
     const now = get("task", id), nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r) : undefined
     if (!now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
@@ -480,7 +502,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
     const starts = (q.starts ?? 0) + 1
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(q), base: `origin/${B}`, branch: `${B}-judge-${starts}`, media: q.media,
-      message: files => prompts.judge(p, q, { tasks: tasksOf(q), files }) })
+      message: files => prompts.judge(p, q, { tasks: tasksOf(q), known: known(p, q), files }) })
     if ("wait" in r) return wait(q, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     if (!move(q, { judge: r, commit, starts, why: undefined })) return halt(r)
@@ -491,7 +513,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const now = fresh(q)
   if (now?.state !== "judging" || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, judge: { ...now.judge, link: l.link } }))
-  const a = l.state === "done" && !limitHit(l) ? t3.answer<{ passed?: unknown; evidence?: unknown; problems?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text) : undefined
+  const a = l.state === "done" && !limitHit(l) ? t3.answer<{ passed?: unknown; built?: unknown; evidence?: unknown; problems?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text) : undefined
   const evidence = texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean" || (a.passed && !evidence.length)) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
   const judge = over(r, l.link)
@@ -500,9 +522,10 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     const problems = texts(a.problems, 10, 1_000)
     return repair({ ...now, judge }, problems.length ? problems : ["The judge did not say why."])
   }
+  const built = clean(a.built, 600) || builtFrom(tasksOf(now))
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
-  const next = move(now, { judge, evidence, learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined })
-  if (next?.state === "push?") about(next, "push", `Quest ${q.n} passed the judge: ${q.title}. ${q.plan?.summary ?? ""} Press Push on the card to put it on ${p.branch}.`)
+  const next = move(now, { judge, built, evidence, learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined })
+  if (next?.state === "push?") about(next, "push", `Quest ${q.n} passed the judge: ${q.title}.${next.built ? ` ${next.built}` : ""} Press Push on the card to put it on ${p.branch}.`)
 }
 
 /** Back to the party, three rounds, and then to the God with what was tried. */
@@ -526,12 +549,13 @@ exit 9`, { COMMIT: q.commit })
   if (!r.ok) return stuck(q, `It could not be pushed: ${r.err}`)
   // It is on the main branch, whatever was pressed meanwhile.
   const now = fresh(q)!
-  save("quest", { ...now, state: "delivered", before: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false } as Kept)
-  const proof = q.evidence?.slice(0, 3).map(e => `\n- ${e}`).join("") ?? ""
-  about(q, "done", `Quest ${q.n} is delivered: ${q.title}. ${q.plan?.summary ?? ""}${proof}`.trim())
+  const built = now.built || builtFrom(tasksOf(now))
+  save("quest", { ...now, built, state: "delivered", before: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false } as Kept)
+  const proof = now.evidence?.slice(0, 3).map(e => `\n- ${e}`).join("") ?? ""
+  about(now, "done", `Quest ${now.n} is delivered: ${now.title}.${built ? ` ${built}` : ""}${proof}`.trim())
   // Another God asked for it: its chat hears it too.
-  const asker = q.by ? get("project", q.by) : undefined
-  if (asker) tellChat(`told-${q.id}`, asker.id, `${p.name} delivered what was asked for: ${q.title}. ${q.plan?.summary ?? ""}`.trim())
+  const asker = now.by ? get("project", now.by) : undefined
+  if (asker) tellChat(`told-${now.id}`, asker.id, `${p.name} delivered what was asked for: ${now.title}.${built ? ` ${built}` : ""}`.trim())
 }
 
 /** After a quest ended: the Leader is free, the threads are settled, and a delivered branch goes away. */

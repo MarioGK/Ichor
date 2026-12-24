@@ -89,6 +89,8 @@ export type Quest = {
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
   plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number }
+  /** What was built, from the judge or from the done tasks. */
+  built?: string
   leader?: Run
   judge?: Run
   round: number

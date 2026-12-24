@@ -44,8 +44,8 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, at } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, goal: "", round: 1, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      const { id, n, project, room, title, state, plan, built, at } = doc as Docs["quest"]
+      return inRoom(room) ? { id, n, project, room, title, state, at, goal: "", round: 1, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]
