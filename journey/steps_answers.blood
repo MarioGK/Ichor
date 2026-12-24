@@ -59,7 +59,7 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("An answer that was stopped says so, and new messages are counted for whoever reads further up")?
     let thread = render_ask(mut b, model, "Count from 1 to 400 in words, each on a line of its own. Begin at once and use no tool.")?
     b.patience_ms = 60_000
-    b.wait_for("text arrives", "document.querySelector('.it.live .md')?.innerText.split('\\n').length > 60")?
+    b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 500")?
     b.patience_ms = usual
     b.click_for("thread.stop", .Gone("Stop"))?
     b.see("Stopped", "#turns .it .msg-acts .badge")?

@@ -204,7 +204,7 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let thread = render_ask(mut b, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Noe with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
     render_wait_end(mut b)?
     b.see("Finale", "#turns .it .md")?
-    b.fill("composer.text", "Count from 1 to 120 in words, each on a line of its own. Begin at once and use no tool.")?
+    b.fill("composer.text", "Count from 1 to 120 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
     let last = "[...document.querySelectorAll('#turns .mine')].at(-1)"
     let gap = "($last.getBoundingClientRect().top - $READING_BOX.getBoundingClientRect().top)"
@@ -220,10 +220,10 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.step("At its end the thread follows the text, and lets go when somebody scrolls up")?
     b.click("thread.end")?
-    b.fill("composer.text", "Count from 1 to 150 in words, each on a line of its own. Begin at once and use no tool.")?
+    b.fill("composer.text", "Count from 1 to 150 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 60_000
-    b.wait_for("text arrives", "document.querySelector('.it.live .md')?.innerText.split('\\n').length > 45")?
+    b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 400")?
     b.click("thread.end")?
     b.wait_for("the end moves on and stays in view", "(async () => { const b = $READING_BOX, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 100; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollHeight >= h + 100 && $READING_END })()")?
     b.wait_for("after scrolling up the place stays", "(async () => { const b = $READING_BOX; b.scrollTop -= 600; await new Promise(r => setTimeout(r, 100)); const at = b.scrollTop, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 60; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollTop === at })()")?

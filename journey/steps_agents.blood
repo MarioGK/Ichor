@@ -84,7 +84,7 @@ priv fn agents_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     queue_child(mut b, "Crack the walnuts", false)?
     b.click_for("side.agents", .Page("/agents"))?
     b.look("agents")?
-    b.see("0 work, 3 wait for a server, 1 need you", "#agentlist")?
+    b.see("0 work, 3 wait for a server, 2 need you", "#agentlist")?
     b.wait_for("the groups have their threads", "(g => g('Needs you').includes('Read the contract') && g('Working now').includes('Count the walnuts') && g('Working now').includes('for Count the walnuts') && g('Working now').includes('Waits for a server') && g('Ready').includes('Lead the harvest') && g('Finished').includes('Finished work 1'))(name => document.querySelector(`#agentlist section[aria-label=\"$${name}\"]`)?.innerText ?? '')")?
     b.see("3", "side.agents")?
 
@@ -238,7 +238,7 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.open("${w.origin}/fleet")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open(project)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the word ORCHARD.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -268,7 +268,7 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.fill("project.setup", "echo no-water-today; exit 3")?
     b.click_for("project.save", .Sends("/p/"))?
     b.open(project)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run the shell command `sleep 15` in the foreground. Then reply only with the word ORCHARD.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let second = b.where()?

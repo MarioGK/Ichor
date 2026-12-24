@@ -108,7 +108,7 @@ pub fn path_in(input: str, other: str) -> str {
 
 /// The one value of the input that says most, such as the address or the file.
 priv fn gist(input: str) -> str {
-    for name in ["command", "file_path", "path", "url", "query", "pattern", "title", "label", "name", "goal", "action", "text", "task", "prompt", "question", "thread", "message"] {
+    for name in ["command", "file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath", "url", "query", "Query", "pattern", "title", "label", "name", "goal", "action", "text", "task", "prompt", "question", "thread", "message"] {
         let found: Option<str> = try { std.json.Cursor.new(input).opt_str(name)? } catch { _ => .None }
         if found is .Some(value) {
             // The end of a long path is what people know it by.

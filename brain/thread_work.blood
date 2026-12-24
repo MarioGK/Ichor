@@ -290,14 +290,30 @@ priv fn World.work_items(w: World, thread: str, turn: str) -> Vec<Item> {
     all.filter { i => !(i.id == prompt && i.from.is_empty()) }
 }
 
+/// Many tools are behind one that finds them and one that calls them. People see the tool that was really called.
+pub fn called(i: Item) -> Item {
+    if i.kind != .Tool || i.tool.replace("mcp__noe__", "") != "tool_call" { return i.clone() }
+    let wrapper = std.json.Value.parse(i.input) ?? .Null
+    let name = jtext(wrapper, "name")
+    if name.is_empty() { return i.clone() }
+    let args = wrapper.get("arguments") ?? .Null
+    // The arguments are an object or the same as a text.
+    let input = if args.is_object() { args.encode() } else { args.as_str() ?? "" }
+    Item { tool: name.clone(), text: name, input, ..i.clone() }
+}
+
 /// A step with all of its details in it and nothing that leads anywhere, for guests and side chats.
 pub fn command_row(i: Item) -> kit.CommandRow {
     kit.CommandRow { command: if i.input.is_empty() { i.tool.clone() } else { i.input.clone() }, about: i.purpose.clone(), output: i.output.clone(), done: i.done, failed: i.failed, exit: i.exit, took: i.took }
 }
-pub fn tool_row(i: Item) -> kit.ToolRow { kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed } }
+pub fn tool_row(step: Item) -> kit.ToolRow {
+    let i = called(step)
+    kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed }
+}
 
 /// A step as a row. A long one says where the rest of it comes from, unless `here`. `whole` shows all of a long output.
-pub fn World.draw_step(w: World, mut h: http.HtmlBuf, i: Item, here: bool, whole: bool = false) {
+pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, whole: bool = false) {
+    let i = called(step)
     let later = if !here && i.done && i.input.len() + i.output.len() + i.text.len() > STEP_INLINE { "/t/${i.thread}/step/${i.id}" } else { "" }
     let s = Shelf { kind: "t", id: i.thread.clone() }
     let links = s.links()

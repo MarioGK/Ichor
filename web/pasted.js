@@ -25,7 +25,7 @@
     if (!area || !area.contains(e.target) && e.target !== area) return
     const text = e.clipboardData?.getData('text/plain') ?? ''
     // Copied from a message of Noe, or the address of a thread. The composer knows these.
-    if (e.clipboardData.types.includes('application/x-noe') || (text.startsWith(location.origin + '/t/th_') && !/\s/.test(text.trim()))) return
+    if (e.clipboardData.types?.includes('application/x-noe') || (text.startsWith(location.origin + '/t/th_') && !/\s/.test(text.trim()))) return
     if (!LIKELY.test(text) || text.length > 100000 || e.clipboardData.files.length) return
     e.preventDefault()
     e.stopImmediatePropagation()

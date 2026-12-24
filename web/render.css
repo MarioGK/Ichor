@@ -1,5 +1,6 @@
 /* What a thread shows beyond plain text: rows of commands and tools, groups of steps, Markdown extras, find. */
 .step-foot { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--faint); font-size: 12.5px; }
+.step > summary .what:not(:last-child) { flex-shrink: 0; max-width: 70%; }
 .step > summary .what + code.more { font: 12.5px var(--mono); }
 .step-body > pre.out { resize: vertical; }
 .step-body > pre.out[style*="height"] { max-height: none; }

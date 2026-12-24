@@ -104,7 +104,10 @@ document.addEventListener('change', e => { const box = e.target.closest?.('[data
 document.addEventListener('click', e => {
   const button = e.target.closest?.('[data-move]')
   if (!button) return
-  const li = button.closest('li'), up = button.dataset.move === 'up', lists = [...li.closest('[data-arrange]').querySelectorAll('ul')], at = lists.indexOf(li.parentElement)
+  const li = button.closest('li')
+  // The arrows of other lists are not for this one.
+  if (!li?.closest('[data-arrange]')) return
+  const up = button.dataset.move === 'up', lists = [...li.closest('[data-arrange]').querySelectorAll('ul')], at = lists.indexOf(li.parentElement)
   const beside = up ? li.previousElementSibling : li.nextElementSibling
   if (beside) beside[up ? 'before' : 'after'](li)
   else if (up && at > 0) lists[at - 1].append(li)

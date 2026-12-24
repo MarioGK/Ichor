@@ -22,6 +22,7 @@ pub fn World.tool_sentence(w: World, i: Item) -> (str, str) {
 /// What it does, what it did, and with what.
 priv fn tool_verbs(name: str) -> (str, str, str) {
     match name {
+        "t3_tool_search" | "ToolSearch" => ("Look for the tool", "Looked for the tool", "")
         "read_thread" => ("Read", "Read", "thread"), "search_threads" => ("Search", "Searched threads for", ""), "start_thread" => ("Start", "Started", "thread"), "message_thread" => ("Write to", "Wrote to", "thread")
         "stop_thread" => ("Stop", "Stopped", "thread"), "settle_thread" => ("Settle", "Settled", "thread"), "rename_thread" => ("Name this thread", "Named this thread", "")
         "start_mission" => ("Start", "Started", "mission"), "read_mission" => ("Read", "Read", "mission"), "finish_mission" => ("Finish", "Finished", "mission")
