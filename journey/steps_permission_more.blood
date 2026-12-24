@@ -91,7 +91,8 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("kind, urgency, project and answers", "(t => ['Question', 'A model waits', 'Hedge', 'Low', 'High'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
     b.wait_for("one open question", "document.querySelectorAll('#asklist section').length === 1")?
     b.look("question-in-the-list")?
-    b.pick("question.pick", "High", .Text("Nothing needs you"))?
+    b.pick("question.pick", "High", .Any)?
+    b.see("Nothing needs you", "#asklist")?
     b.open("${w.origin}/t/$thread_id")?
     asked_long(mut b, "the model has the answer", model_says("/high/i"))?
     outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
