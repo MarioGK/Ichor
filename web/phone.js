@@ -538,7 +538,7 @@
     try {
       const res = await fetch('/_noe/livez')
       await res.text()
-      if (res.ok) await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
+      if (res.ok && !document.querySelector('.guest-shell')) await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
     } catch {}
   }
   addEventListener('online', () => onWake('online'))

@@ -29,8 +29,10 @@
 
   const running = () => !!document.querySelector('#head [data-c="thread.stop"]')
   // When Ctrl+Enter is the way to send, it does only that.
-  const canSendOther = noe.commands.sendOther.can
-  noe.commands.sendOther.can = () => { const form = composer(); return !!form && entersSend(form) && canSendOther() }
+  if (noe.commands.sendOther) {
+    const canSendOther = noe.commands.sendOther.can
+    noe.commands.sendOther.can = () => { const form = composer(); return !!form && entersSend(form) && canSendOther() }
+  }
 
   // --- Commands ---
 
@@ -73,9 +75,12 @@
 
   noe.expand = () => {
     const form = composer(), tall = form.classList.toggle('tall')
-    byId('composer-menu').hidePopover()
-    const word = byId('composer-menu').querySelector('[data-c="composer.expand"] span')
-    word.textContent = tall ? 'Small composer' : 'Large composer'
+    byId('composer-menu')?.hidePopover()
+    const button = form.querySelector('[data-c="composer.expand"]')
+    const label = tall ? 'Small composer' : 'Large composer'
+    if (button.querySelector('span')) button.querySelector('span').textContent = label
+    else button.title = label
+    button.setAttribute('aria-label', label)
     field(form).focus()
   }
   // On a phone it is one line while somebody reads further up. A tap or a key opens it.

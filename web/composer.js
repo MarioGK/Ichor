@@ -139,7 +139,7 @@
 
   async function paste(e) {
     const area = e.target.closest?.('#composer [name=text]')
-    if (!area || e.defaultPrevented) return
+    if (!area || e.defaultPrevented || area.form?.dataset.roomSuggest) return
     const own = e.clipboardData.getData(OWN)
     if (own) {
       let what
