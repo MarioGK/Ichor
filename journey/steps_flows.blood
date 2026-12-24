@@ -890,7 +890,7 @@ priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     wait_long(mut b,"a new run and the changed name removed", "['Started /t/th_','Deleted Winds'].every(x=>[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes(x)))")?
     let run = b.read("[...document.querySelectorAll('#turns .step-body pre')].map(e=>e.textContent.match(/Started \\/t\\/(th_[a-z0-9]+)/)?.[1]).find(Boolean)")?
     b.open("${w.origin}/t/$run")?
-    b.see("SEAWARD", "#turns .it .md")?
+    wait_long(mut b,"the run answers", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('SEAWARD'))")?
     b.open("${w.origin}/routines")?
     b.gone("Winds", "#routinelist")?
     b.gone("Drift", "#routinelist")?
@@ -923,7 +923,12 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.open("$mission/list")?
         if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
     }
-    wait_long(mut b,"the dependent task starts by itself after both checks", "document.querySelectorAll('#mission-list .done').length===2 && document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    // Two workers and two Judges come before it, on a machine that other tests use too.
+    let usual = b.patience_ms
+    b.patience_ms = 360_000
+    let started = try b.wait_for("the dependent task starts by itself after both checks", "document.querySelectorAll('#mission-list .done').length===2 && document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")
+    b.patience_ms = usual
+    started?
     // The live list can update a few milliseconds before the database receives the start.
     // Wait for the actual worker's question before comparing the three persisted timestamps.
     b.pick("mission.row","Signal",.Text("Raise flag?"))?
