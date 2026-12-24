@@ -170,8 +170,9 @@ pub fn login_page(config: Config, message: str, home: str = "", to: str = "") ->
     let h = http.HtmlBuf.new()
     page_head(mut h, if home.is_empty() { "Sign in to Ichor" } else { "Ichor" }, config.files)
     h.raw("<body><main class=\"login\">")
-    brand_mark(mut h, config.files, 64, true)
-    kit.elem(mut h, "h1", [], "Ichor")
+    kit.open(mut h, "h1", [])
+    brand_word(mut h, config.files)
+    kit.close(mut h, "h1")
     kit.elem(mut h, "p", [("class", "muted")], "Your Gods, rooms and Quests.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
     if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go(with_page("/auth/login", to)))

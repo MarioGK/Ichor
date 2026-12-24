@@ -596,7 +596,7 @@ pub fn World.widget_standalone_html(w: World, q: Req, id: str) -> Option<http.Sa
     h.text("${wg.title} · Ichor")
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "manifest"), ("crossorigin", "use-credentials"), ("href", "/w/${wg.id}/manifest.webmanifest")])
-    kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", w.web_files))])
+    brand_tab(mut h, w.web_files)
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", w.web_files))])
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", w.web_files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", w.web_files))], "")

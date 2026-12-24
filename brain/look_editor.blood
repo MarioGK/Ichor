@@ -18,7 +18,7 @@ priv const COLOR_WORDS: [(str, str, str); 80] = [
     ("Terminal", "a0", "Black"), ("Terminal", "a1", "Red"), ("Terminal", "a2", "Green"), ("Terminal", "a3", "Yellow"), ("Terminal", "a4", "Blue"), ("Terminal", "a5", "Magenta"), ("Terminal", "a6", "Cyan"), ("Terminal", "a7", "White"),
     ("Terminal", "a8", "Bright black"), ("Terminal", "a9", "Bright red"), ("Terminal", "a10", "Bright green"), ("Terminal", "a11", "Bright yellow"), ("Terminal", "a12", "Bright blue"), ("Terminal", "a13", "Bright magenta"), ("Terminal", "a14", "Bright cyan"), ("Terminal", "a15", "Bright white"),
     ("Status", "ask", "Needs you, and what a search found"), ("Status", "good", "Good, and added lines"), ("Status", "bad", "Bad, and deleted lines"), ("Status", "busy", "Working"), ("Status", "bad-line", "Border of an error"),
-    ("Kinds", "blue", "Threads"), ("Kinds", "violet", "Gods"), ("Kinds", "pink", "Rooms"), ("Kinds", "teal", "Projects"), ("Kinds", "orange", "Quests"), ("Kinds", "green", "Changes"), ("Kinds", "sky", "Files"), ("Kinds", "slate", "Settings"), ("Kinds", "clay", "Claude"), ("More", "dim", "Half strong colors"),
+    ("Kinds", "blue", "Threads"), ("Kinds", "violet", "Agents"), ("Kinds", "pink", "Rooms"), ("Kinds", "teal", "Projects"), ("Kinds", "orange", "Quests"), ("Kinds", "green", "Changes"), ("Kinds", "sky", "Files"), ("Kinds", "slate", "Settings"), ("Kinds", "clay", "Claude"), ("More", "dim", "Half strong colors"),
 ]
 priv const COLOR_GROUPS: [str; 12] = ["Background", "Surfaces", "Text", "Border", "Accent", "Messages", "Code", "Terminal", "Status", "Kinds", "More", ""]
 

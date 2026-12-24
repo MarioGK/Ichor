@@ -11,7 +11,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     h.raw(if own_title { "<title translate=\"no\">" } else { "<title>" })
     h.text(title)
     h.raw("</title>")
-    kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
+    brand_tab(mut h, files)
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("telemetry.js", files))], "")
     // It keeps the streams open and says so when the rest does not start, so it is the first one.
@@ -52,7 +52,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool, look
     h.raw("<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>")
     h.text(title)
     h.raw("</title>")
-    kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
+    brand_tab(mut h, files)
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")

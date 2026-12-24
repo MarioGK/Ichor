@@ -81,11 +81,19 @@ priv fn mark_is(mut b: Browser, name: str, value: str) needs { Drive } fails { F
 
 /// Five pages with their pictures. The journey itself looks at the contrast of every text on them.
 priv fn look_brand_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let pages: [(str, str); 5] = [("start", "/"), ("chat", "/t/$LOOK_THREAD"), ("servers", "/settings/servers"), ("appearance", "/settings/look"), ("signin", "/pair")]
+    let pages: [(str, str); 4] = [("start", "/"), ("chat", "/t/$LOOK_THREAD"), ("servers", "/settings/servers"), ("appearance", "/settings/look")]
     for (name, address) in pages {
         b.open("${w.origin}$address")?
         b.look("brand-$name")?
     }
+    // The sign-in, as somebody without a session sees it.
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", "nobody")?
+    b.allow_status(401)
+    b.open("${w.origin}/")?
+    b.look("brand-signin")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
 }
 
 /// How well a color of the look is read on another one, as the browser draws both.
@@ -107,6 +115,8 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
         }
     }
     b.look("brand-light")?
+    b.wait_for("the mark for a light ground, and no other", "(all => all.length && all.every(e => e.src.includes('icon-light.svg')))([...document.querySelectorAll('#side .brand-mark')].filter(e => e.checkVisibility()))")?
+    b.wait_for("signs for a dark and a light tab strip", "[...document.querySelectorAll('link[rel=\"icon\"]')].map(e => e.href.includes('light') + e.media).join() === 'false(prefers-color-scheme: dark),true(prefers-color-scheme: light)'")?
     b.choose("look.mode", "Dark")?
     look_kept(mut b)?
     b.open("${w.origin}/settings/people")?

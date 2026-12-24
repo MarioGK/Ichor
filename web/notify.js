@@ -370,17 +370,18 @@
     draw(color, picture, version)
   }
   async function draw(color, picture, version) {
-    const link = document.querySelector('link[rel="icon"]')
-    if (!link) return
     const touch = document.querySelector('link[rel="apple-touch-icon"]')
     if (touch) touch.href = picture || '/web/app-touch-180.png'
-    const src = picture || '/web/icon.svg'
-    if (!color) { link.href = src; return }
-    const icon = await fetch(src).then(r => r.ok && r.text()).catch(() => undefined)
-    if (!icon || version !== shown) return
-    const size = picture ? 'cx="148" cy="44" r="39"' : 'cx="396" cy="116" r="104"'
-    const dot = `<circle ${size} fill="${color}" stroke="#000" stroke-width="${picture ? 12 : 32}"/></svg>`
-    link.href = 'data:image/svg+xml,' + encodeURIComponent(icon.replace('</svg>', dot))
+    // One sign for a dark tab strip and one for a light one.
+    for (const link of document.querySelectorAll('link[rel="icon"]')) {
+      const src = picture || `/web/icon${link.media.includes('light') ? '-light' : ''}.svg`
+      if (!color) { link.href = src; continue }
+      const icon = await fetch(src).then(r => r.ok && r.text()).catch(() => undefined)
+      if (!icon || version !== shown) return
+      const size = picture ? 'cx="148" cy="44" r="39"' : 'cx="396" cy="116" r="104"'
+      const dot = `<circle ${size} fill="${color}" stroke="#000" stroke-width="${picture ? 12 : 32}"/></svg>`
+      link.href = 'data:image/svg+xml,' + encodeURIComponent(icon.replace('</svg>', dot))
+    }
   }
   // A tab in the background has slow clocks, so changes are not left to them.
   new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge', 'data-quiet-tab'] })
