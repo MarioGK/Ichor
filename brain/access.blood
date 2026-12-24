@@ -1032,7 +1032,7 @@ priv fn topic_right(kind: str) -> str {
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" => "diagnostics.read"
-        "quest" | "board" | "tavern" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "welcome" | "import" => "threads.read"
+        "quest" | "board" | "tavern" | "mtask" | "mhead" | "mquest" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "welcome" | "import" => "threads.read"
         "widget" | "widgets" => "threads.read"
         "bot" | "bot-skills" | "bot-rules" | "bot-agents" | "bot-note" | "bot-face" | "bot-trials" => "threads.read"
         _ => DENIED

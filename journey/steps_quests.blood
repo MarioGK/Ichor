@@ -457,6 +457,8 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("Keep the Quest open through an outage and a reachable old release, then serve the checked version")?
     quest_unfinished(mut b,w,id,"service offline after pushing main")?
     b.gone("Verified on main", "#mission-head")?
+    b.open("${w.origin}/m/$id")?
+    mark_page(mut b)?
     let home = std.sys.Env.var("HOME") ?? ""
     let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
     let site = Program.start("Deployed harbor site", file, ["file-server", "--root", live.clone(), "--listen", "127.0.0.1:$port"], bare_env("${w.folder}/caddy"), w.folder, "${w.folder}/delivery.log")?
@@ -471,9 +473,9 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
         let _ = move_shell(w,live,"mv next-buoy buoy.txt\nmv next-version version")?
         let served = move_shell(w,repo,"curl -fsS http://127.0.0.1:$port/buoy.txt")?
         if served != "BLUE" { fail Fault.Wrong("The live service is missing the delivered file") }
-        b.open("${w.origin}/m/$id")?
         b.see("Verified on main", "#guild-quest .g-delivery .g-report")?
         b.see(candidate, "#guild-quest .g-delivery .g-report")?
+        is_same_page(mut b)?
         if (std.sys.Fs.read_text("${w.folder}/observed-version") ?? "").trim() != candidate { fail Fault.Wrong("Completion lacks a matching HTTP probe.") }
         quest_delivery_order(mut b,w,id,candidate)?
     }
