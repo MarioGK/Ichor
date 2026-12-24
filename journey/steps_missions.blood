@@ -67,7 +67,7 @@ priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Make a project and two threads that belong to nobody")?
+    b.step("Make two projects for the Quest and its tasks")?
     b.click_for("project.list", .Text("Add project"))?
     b.fill("project.name", "Harbor")?
     // Nothing runs in this project, so nobody clones it.
@@ -77,14 +77,6 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.fill("project.name", "Shipyard")?
     b.fill("project.url", "${w.folder}/yard")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.click_for("side.new", .Text("No project"))?
-    b.click_for("new.pick-none", .Page("/"))?
-    b.wait_for("the new conversation is outside both projects", "location.pathname==='/' && !!document.querySelector('[data-c=\"composer.text\"]')")?
-    b.fill("composer.text", "Count the boats")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.click_for("thread.menu", .Text("Fork from here"))?
-    b.click_for("thread.fork", .Text("Count the boats (fork)"))?
 
     b.step("Look at missions and playbooks before there are any")?
     open_missions(mut b)?
@@ -276,10 +268,10 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("mission-take-thread")?
     b.click_for("take-thread.close", .Gone(TAKE_THREAD.clone()))?
     b.click_for("mission.take", .Text(TAKE_THREAD.clone()))?
-    b.choose("take.thread", "Count the boats")?
-    b.fill("take.done_when", "The number of boats is known")?
+    b.choose("take.thread", "Count the lanterns")?
+    b.fill("take.done_when", "The number of lanterns is known")?
     b.click_for("take.save", .Gone(TAKE_THREAD.clone()))?
-    b.see("Count the boats", "#task-panel h2")?
+    b.see("Count the lanterns", "#task-panel h2")?
     b.see("Running", "#task-panel")?
 
     b.step("Give the mission up")?
