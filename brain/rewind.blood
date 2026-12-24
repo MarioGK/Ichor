@@ -282,7 +282,7 @@ pub fn World.fetch_files(mut w: World, thread: str) needs { Change } {
     // The answer comes from the server, and until then nobody asks again.
     if !w.reachable(t.host) { return }
     w.seen.insert(part.clone(), Answer {})
-    let from = w.place_of(old, if old.branch.is_empty() { "noe/${old.id}" } else { old.branch.clone() })
+    let from = w.place_of(old, w.own_branch(old))
     let committed = w.pref(.Thread(thread.clone()), "delegate.committed") == "on"
     w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from, committed }, part)
 }

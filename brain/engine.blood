@@ -213,7 +213,7 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
 }
 
 priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { Change } {
-    let branch = if t.branch.is_empty() { w.initial_branch(t.id) } else { t.branch.clone() }
+    let branch = w.own_branch(t)
     let place = w.place_of(t, branch)
     let token = random_hex(24)
     let message = w.items.rows.get_cloned(turn.prompt) ?? Item { id: "" }
@@ -281,10 +281,10 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
             return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: w.suite_base(t, p), branch: if here { "" } else if branch.is_empty() { "noe/${t.id}" } else { branch.clone() }, suite: w.suite_of(t, p) }
         }
         let local_checkout = w.pref(.Thread(t.id.clone()), "start.mode") == "local"
-        let folder_id = if local_checkout { "local" } else { t.id.clone() }
+        let folder_id = if local_checkout { "local" } else if is_shared_place(t) || t.folder.starts_with("th_") { t.folder.clone() } else { t.id.clone() }
         // Files and changes can be looked at before the first turn gave the thread its branch.
         let owner = Whose.Project(p.id.clone())
-        return .Project { project: p.id.clone(), thread: folder_id, url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { if local_checkout { w.pref_or(.Thread(t.id.clone()), "start.base", p.base) } else { w.initial_branch(t.id) } } else { branch.clone() }, local_base: w.pref(owner, "origin") == "off", submodules: w.pref(owner, "submodules") == "on" }
+        return .Project { project: p.id.clone(), thread: folder_id, url: p.url.clone(), base: w.base_for(t, p), branch: if branch.is_empty() { if local_checkout { w.base_for(t, p) } else { w.own_branch(t) } } else { branch.clone() }, local_base: w.pref(owner, "origin") == "off", submodules: w.pref(owner, "submodules") == "on" }
     }
     .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }
@@ -294,6 +294,7 @@ pub fn World.stop(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { return }
     if turn.state == .Queued {
+        w.drop_setup(thread)
         w.end_turn(turn.id, wire.End { result: .Stopped })
         return
     }
@@ -576,6 +577,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.moves = hello.moves
         h.programs = hello.programs.clone()
         h.about = bounded_machine(hello.about)
+        h.git = hello.git
         h.seen = now()
     })
     if w.pref(.Workspace(""), "models.every") != "" && !w.seen.contains("offers:$host") { w.tell_interval(host) }

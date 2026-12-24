@@ -1,0 +1,247 @@
+/// Making the worktree of a thread: the clone, the newest state, the files and submodules. The setup command runs in a terminal
+/// afterwards, see `brain/actions.blood`. The same
+/// steps run when somebody watches them (`GitWork.Prepare`) and when a folder that is gone is needed again.
+///
+/// Beside `trees/` a project has two small folders on the server. `how/<thread>` keeps the plan of a worktree, so that it
+/// can be made again in the same way. `kept/<thread>` has files that Git ignores and that nobody else has, such as `.env`,
+/// from the time when the worktree was removed.
+namespace agent
+
+pub const STEP_PROJECT: str = "Check the project"
+pub const STEP_FETCH: str = "Fetch the base branch"
+pub const STEP_FILES: str = "Check out the files"
+pub const STEP_MODULES: str = "Submodules"
+
+/// What is known about a worktree on this server.
+@derive(std.Json)
+pub struct TreeNote {
+    pub plan: wire.TreePlan = wire.TreePlan {},
+    pub path: str = "",
+    /// The commit that it started from.
+    pub start: str = "",
+    /// The files are not complete yet. After a crash they are taken out again.
+    pub making: bool = false,
+}
+
+pub fn project_home(setup: Setup, url: str, pin: bool = false) -> str needs { std.sys.Fs } fails { Refused } { "${setup.data}/${clone_home(setup, url, pin)?}" }
+
+priv fn tree_note_file(home: str, thread: str) -> str { "$home/how/$thread" }
+
+pub fn tree_note(home: str, thread: str) -> TreeNote needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(tree_note_file(home, thread)) ?? ""
+    if text.is_empty() { return TreeNote {} }
+    std.json.decode<TreeNote>(text) ?? TreeNote {}
+}
+
+pub fn keep_note(home: str, thread: str, note: TreeNote) needs { std.sys.Fs } fails { Refused } {
+    make_folder("$home/how")?
+    std.sys.Fs.write_atomic(tree_note_file(home, thread), std.json.encode(note)) catch { e => fail refused(e) }
+}
+
+pub fn drop_tree_note(home: str, thread: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(tree_note_file(home, thread)) }
+
+/// Where the worktree of a thread is or will be. A person can choose another disk, and what exists stays where it is.
+pub fn tree_path(home: str, thread: str) -> str needs { std.sys.Fs } {
+    let usual = "$home/trees/$thread"
+    if has(usual) { return usual }
+    let noted = tree_note(home, thread).path.clone()
+    if noted.is_empty() { usual } else { noted }
+}
+
+/// The worktree of a thread is there and whole.
+pub fn tree_ready(home: str, thread: str, path: str) -> bool needs { std.sys.Fs } { has("$path/.git") && !tree_note(home, thread).making }
+
+pub struct TreeWish { pub thread: str, pub url: str, pub base: str, pub branch: str }
+
+/// The clone of a project, made or brought up to date. The caller holds the lock.
+pub fn ready_clone(setup: Setup, wish: TreeWish, fresh: bool) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    let home = project_home(setup, wish.url, true)?
+    let repo = "$home/repo.git"
+    if has(repo) {
+        Steps.step(STEP_PROJECT, "done", "")
+        if !fresh {
+            Steps.step(STEP_FETCH, "skip", "It starts from what this server has.")
+            return repo
+        }
+        Steps.step(STEP_FETCH, "run", "")
+        fetch_live(setup, repo)?
+        Steps.step(STEP_FETCH, "done", "")
+        return repo
+    }
+    Steps.step(STEP_PROJECT, "run", "The project is new on this server.")
+    whole_repository(wish.url)?
+    clone(setup, wish.url, home, repo) catch { e => fail explained(e) }
+    Steps.step(STEP_PROJECT, "done", "")
+    Steps.step(STEP_FETCH, "done", "")
+    repo
+}
+
+/// A folder inside of a repository is no project. Whoever names one hears which folder would be.
+priv fn whole_repository(url: str) needs { std.sys.Fs } fails { Refused } {
+    let folder = if url.starts_with("file:///") { url[7..url.len()].clone() } else { url.clone() }
+    if !folder.starts_with("/") || !has(folder) || has("$folder/.git") || has("$folder/HEAD") { return }
+    let above = std.path.parent(folder) ?? "/"
+    while above != "/" && !above.is_empty() {
+        if has("$above/.git") { fail Refused { text: "$folder is a part of the repository $above. Use $above as the address of the project." } }
+        above = std.path.parent(above) ?? "/"
+    }
+}
+
+priv fn fetch_live(setup: Setup, repo: str) needs { std.sys.Process, std.sys.Clock, Steps } fails { Refused } {
+    let first = try git_live(setup, repo, fetch_args(["--progress"]))
+    if first is .Err(e) {
+        if e.text == CANCELLED { fail e.clone() }
+        // A deleted branch `a` blocks a new branch `a/b`.
+        let _ = git_live(setup, repo, fetch_args(["--progress", "--prune"])) catch { e => fail explained(e) }
+    }
+}
+
+/// Makes the worktree when it is missing, and returns its path. The caller holds the lock. Whatever goes wrong, no half
+/// folder stays.
+pub fn make_tree(setup: Setup, wish: TreeWish, plan: wire.TreePlan) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    let home = project_home(setup, wish.url, true)?
+    let path = tree_path(home, wish.thread)
+    let note = tree_note(home, wish.thread)
+    if note.making && has(path) {
+        fail Refused { text: "Preparation stopped with files in $path. They have been kept." }
+    }
+    if has("$path/.git") {
+        for s in [STEP_PROJECT, STEP_FETCH, STEP_FILES] { Steps.step(s, "done", "The folder is there already.") }
+        return path
+    }
+    if has(path) { clear_rest(path)? }
+    if !has(path) && !plan.home.is_empty() {
+        if !plan.home.starts_with("/") || plan.home.contains("/../") || plan.home.ends_with("/..") { fail Refused { text: "The folder for worktrees must be an absolute path." } }
+        path = "${plan.home}/${url_key(wish.url)}/${wish.thread}"
+        if has(path) { fail Refused { text: "There is already a folder at $path. It has been kept." } }
+        make_folder(std.path.parent(path) ?? plan.home)?
+    } else { make_folder("$home/trees")? }
+    let repo = ready_clone(setup, wish, !plan.local)?
+    Steps.step(STEP_FILES, "run", "")
+    // A folder that somebody deleted by hand must not block its branch.
+    let _ = git(setup, repo, ["worktree", "prune"])?
+    let start = start_of(setup, repo, wish, plan.local)
+    let mine = TreeNote { plan: plan.clone(), path: path.clone(), start: note.start.clone(), making: true }
+    keep_note(home, wish.thread, mine)?
+    let made = try fill_tree(setup, repo, path, wish, plan, start)
+    if made is .Err(e) {
+        let _ = try std.sys.Fs.remove_tree(path)
+        let _ = git_ok(setup, repo, ["worktree", "prune"])
+        // Whoever wants the folder next, such as the tab Files, makes it by the same plan or fails for the same reason.
+        keep_note(home, wish.thread, TreeNote { plan: plan.clone() })?
+        fail e.clone()
+    }
+    mine.making = false
+    if mine.start.is_empty() { mine.start = head(setup, path)? }
+    keep_note(home, wish.thread, mine)?
+    bring_kept(setup, home, repo, path, wish)
+    Steps.step(STEP_FILES, "done", "")
+    path
+}
+
+/// What is left of a folder that Git does not know any more. Only what a setup command makes again is taken away.
+priv fn clear_rest(path: str) needs { std.sys.Fs } fails { Refused } {
+    for e in (std.sys.Fs.list(path) catch { e => fail refused(e) }) {
+        if e.name != "node_modules" { fail Refused { text: "The folder $path is no worktree any more, and there are files in it. Move them away first." } }
+    }
+    std.sys.Fs.remove_tree(path) catch { e => fail refused(e) }
+}
+
+/// The commit that a new branch starts from: the branch of the remote, or the one of this server.
+priv fn start_of(setup: Setup, repo: str, wish: TreeWish, local: bool) -> str needs { std.sys.Process } {
+    if local && !wish.base.is_empty() && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/${wish.base}"]) { return "refs/heads/${wish.base}" }
+    base_of(setup, repo, wish.base)
+}
+
+priv fn fill_tree(setup: Setup, repo: str, path: str, wish: TreeWish, plan: wire.TreePlan, start: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    let branch = wish.branch.clone()
+    // The work came from a machine that is gone.
+    if unpark(setup, repo, path, wish.thread, branch)? { return }
+    if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) {
+        let _ = git(setup, repo, ["worktree", "add", "--quiet", "--no-checkout", path.clone(), branch.clone()])?
+    } else {
+        // A branch that was pushed before continues where it was.
+        let pushed = "origin/$branch"
+        let from = if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/$pushed"]) { pushed } else { start.clone() }
+        let _ = git(setup, repo, ["worktree", "add", "--quiet", "--no-checkout", "--no-track", "-b", branch.clone(), path.clone(), from])?
+    }
+    if !plan.sparse.is_empty() { make_sparse(setup, path, plan.sparse)? } else if plan.fast && fast_files(setup, repo, path) { return }
+    let _ = git_live(setup, path, ["read-tree", "-m", "-u", "-v", "HEAD"])?
+}
+
+/// A missing file of patterns fails, because everything would be the wrong answer.
+priv fn make_sparse(setup: Setup, path: str, file: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if file.starts_with("/") || file.starts_with("-") || file.split("/").any({ p => p == ".." }) { fail Refused { text: "The file with the patterns must be in the project." } }
+    let patterns = git(setup, path, ["show", "HEAD:$file"]) catch { _ => fail Refused { text: "The project has no file $file with patterns for a sparse checkout." } }
+    make_folder("${setup.data}/tmp")?
+    let list: Vec<str> = ["sparse-checkout", "set", "--no-cone"]
+    for line in patterns.lines() { if !line.trim().is_empty() && !line.starts_with("#") { list.push(line.trim().clone()) } }
+    if list.len() == 3 { fail Refused { text: "There are no patterns in $file." } }
+    for i in 3..list.len() { if list[i].starts_with("-") { fail Refused { text: "${list[i]} in $file is no pattern." } } }
+    let _ = git(setup, path, list)?
+}
+
+/// Submodules of a new worktree. Most of the work can go on without them, so a failure is only said.
+pub fn fill_modules(setup: Setup, path: str, plan: wire.TreePlan, url: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    if !has("$path/.gitmodules") || plan.modules == "off" {
+        Steps.step(STEP_MODULES, "skip", if plan.modules == "off" { "They are switched off." } else { "There are none." })
+        return ""
+    }
+    Steps.step(STEP_MODULES, "run", "")
+    let args: Vec<str> = []
+    // Git takes submodules from folders of this machine only when it is told so, and only a project from here may have them.
+    if url.starts_with("/") || url.starts_with("file://") { args = ["-c", "protocol.file.allow=always"] }
+    for a in ["submodule", "update", "--init", "--progress"] { args.push(a.clone()) }
+    if plan.modules != "top" { args.push("--recursive") }
+    if (try git_live(setup, path, args)) is .Err(e) {
+        if e.text == CANCELLED { fail e.clone() }
+        Steps.step(STEP_MODULES, "warn", e.text)
+        return "The submodules could not be fetched. ${e.text}"
+    }
+    Steps.step(STEP_MODULES, "done", "")
+    ""
+}
+
+/// `GitWork.Prepare`: everything before the first turn of a thread.
+pub fn prepare_tree(setup: Setup, place: wire.Place, plan: wire.TreePlan) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    let .Project { thread, url, base, branch, .. } = place else { fail Refused { text: "Only projects have worktrees." } }
+    check_id(thread)?
+    check_branch(branch)?
+    if !base.is_empty() { check_branch(base)? }
+    check_url(url)?
+    let done = wire.Prepared { branch: branch.clone() }
+    let held = hold(setup, url_key(url))?
+    defer std.sys.Fs.close_quiet(move held)
+    done.path = make_tree(setup, TreeWish { thread: thread.clone(), url: url.clone(), base: base.clone(), branch: branch.clone() }, plan)?
+    done.warning = fill_modules(setup, done.path, plan, url)?
+    std.json.encode(done)
+}
+
+// --- A safe copy ---
+
+pub fn kept_ref(thread: str) -> str { "refs/noe/kept/$thread" }
+
+/// Puts back what `keep_rest` saved when the worktree was removed. What does not fit any more stays saved.
+priv fn bring_kept(setup: Setup, home: str, repo: str, path: str, wish: TreeWish) needs { std.sys.Process, std.sys.Fs } {
+    let name = kept_ref(wish.thread)
+    if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", name.clone()]) && (git(setup, repo, ["rev-parse", "$name^"]) ?? "x") == (git(setup, path, ["rev-parse", "HEAD"]) ?? "y") {
+        if git_ok(setup, path, ["read-tree", "-m", "-u", "HEAD", name.clone()]) && git_ok(setup, path, ["reset", "-q"]) { let _ = git_ok(setup, repo, ["update-ref", "-d", name]) }
+    }
+    let kept = "$home/kept/${wish.thread}"
+    if !has(kept) { return }
+    for f in files_below(kept, "") {
+        let to = inside(path, f) catch { _ => continue }
+        if (try std.sys.Fs.lstat(to)).is_ok() { continue }
+        let _ = try make_folder(std.path.parent(to) ?? path)
+        if (try std.sys.Fs.rename("$kept/$f", to)).is_err() && (try std.sys.Fs.copy_file("$kept/$f", to)).is_ok() { let _ = try std.sys.Fs.remove("$kept/$f") }
+    }
+}
+
+pub fn files_below(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in (std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" }) ?? []) {
+        let name = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        if e.kind == .Dir { out.append_move(files_below(root, name)) } else { out.push(name) }
+    }
+    out
+}

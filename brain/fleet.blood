@@ -226,6 +226,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             }
             .Login { terminal, url, code, ready } => w.login_found(host, terminal, url, code, ready)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
+            .Progress { order, steps } => w.git_progress(host, order, steps)
             .Browser { view } => w.browser_seen(host, view, mut frames)
             .Shell { view } => w.shell_seen(host, view, mut frames)
             .Ports { view } => w.ports_seen(host, view)

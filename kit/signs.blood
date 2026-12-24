@@ -38,6 +38,7 @@ pub fn sign_of(name: str) -> str {
         "Browser" => "globe/blue"
         "Composer" => "edit/blue"
         "Settings" | "General" => "gear/slate"
+        "Worktrees" => "fork/green"
         "Accounts" => "user/violet"
         "Workspaces" => "layers/teal"
         "People" | "Who may sign in" => "users/blue"

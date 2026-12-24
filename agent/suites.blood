@@ -427,6 +427,7 @@ pub fn suite_part(setup: Setup, place: wire.Place, path: str) -> wire.SuiteState
     defer std.sys.Fs.close_quiet(move held)
     let .Some(i) = n.repos.find_index({ r => r.path == path }) else { return suite_state(setup, place)? }
     if path.is_empty() { fail Refused { text: "The project itself stays." } }
+    check_removal(setup, n.repos[i].to)?
     if !git(setup, n.repos[i].to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in $path that are not committed." } }
     let _ = git(setup, n.repos[i].from, ["worktree", "remove", "--force", n.repos[i].to.clone()])?
     n.repos = n.repos.filter { r => r.path != path }
@@ -442,6 +443,7 @@ pub fn forget_suite(setup: Setup, place: wire.Place) needs { std.sys.Process, st
     let held = hold(setup, p.lock)?
     defer std.sys.Fs.close_quiet(move held)
     for r in n.repos { if has("${r.to}/.git") { if !git(setup, r.to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in ${if r.path.is_empty() { "the project" } else { r.path }} that are not committed." } } } }
+    for r in n.repos { if has("${r.to}/.git") { check_removal(setup, r.to)? } }
     // The command goes first, while everything is still there. It must be the one that a person approved.
     if !n.remove.is_empty() && p.suite.remove == n.remove && p.suite.create == n.create { check_layout(p)?; run_layout(setup, p, n, n.remove)? }
     let i = n.repos.len()

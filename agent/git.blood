@@ -21,17 +21,22 @@ pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str, limit: u64
     cmd.args = ["-c", "core.quotepath=off", "--literal-pathspecs"]
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = folder.clone()
-    // Nobody is there to answer a question or to use an editor.
+    cmd.env = .Some(git_env(setup, index))
+    cmd.timeout_ns = limit
+    std.sys.Process.run_status(cmd) catch {
+        e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than ${limit / 1_000_000_000} seconds." } else { "Git did not start: $e" } }
+    }
+}
+
+/// The environment for Git. Nobody is there to answer a question or to use an editor. A `GIT_ASKPASS` of the server stays,
+/// because a helper that needs no person can sign in with it.
+pub fn git_env(setup: Setup, index: str) -> Vec<str> {
     let env = with_env(with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "GIT_EDITOR", "true"), "LC_ALL", "C")
     env.retain({ e => !(e.starts_with("GIT_DIR=") || e.starts_with("GIT_WORK_TREE=") || e.starts_with("GIT_INDEX_FILE=")) })
     if !index.is_empty() { env.push("GIT_INDEX_FILE=$index") }
     // The hook in the repository of a bot lets only Noe commit.
     env.push("NOE_GIT=1")
-    cmd.env = .Some(move env)
-    cmd.timeout_ns = limit
-    std.sys.Process.run_status(cmd) catch {
-        e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than ${limit / 1_000_000_000} seconds." } else { "Git did not start: $e" } }
-    }
+    env
 }
 
 /// The parts of an answer in which Git ends each name with a zero byte.

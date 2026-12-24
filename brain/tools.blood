@@ -52,6 +52,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
     list.append_move(w.report_tools(by))
+    list.append_move(w.git_tools(by))
     if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
     if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
     list.append_move(w.thread_tool_entries(by))
@@ -76,6 +77,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if w.delegate_tool(by, name, args) is .Some(done) { return done }
     if w.look_tool(by, name, args) is .Some(done) { return done }
     if w.report_tool(by, name, args) is .Some(done) { return done }
+    if w.git_tool(by, name, args) is .Some(done) { return done }
     match name {
         "t3_tool_search" => match read_args<McpSearch>(args) { .Ok(a) => w.mcp_search(by, a.query), .Err(e) => .Err(e.clone()) }
         "run_command" | "command_status" | "command_stop" => w.mcp_command(by, name, args)

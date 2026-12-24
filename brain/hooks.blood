@@ -29,6 +29,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.touch("cards:$thread")
     w.peer_after_turn(thread, turn)
     w.wake_starter(thread, turn)
+    w.git_after_turn(thread)
     w.bot_after_turn(thread, turn)
     w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
@@ -95,6 +96,8 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_states()
     w.tick_hosts()
     w.tick_removing()
+    w.tick_cleanup()
+    w.tick_git()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
@@ -125,6 +128,9 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("import-scan:") || part.starts_with("import-run:") { w.import_answer(part, answer) }
     if part.starts_with("flow-call:") { w.flow_answer(part, answer) }
     if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
+    w.git_answered(part, answer)
+    if part.starts_with("sweep:") { w.sweep_done(part, answer) }
+    if part.starts_with("setup:") { w.setup_done(part, answer) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }
     if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
     if part.starts_with("safe:") { w.safe_answer(part, answer) }

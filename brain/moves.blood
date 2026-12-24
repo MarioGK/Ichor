@@ -259,7 +259,7 @@ priv fn World.move_reaches(mut w: World, m: Move, host: str) -> bool needs { Cha
     good
 }
 
-pub fn World.move_place(w: World, t: Thread) -> wire.Place { w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() }) }
+pub fn World.move_place(w: World, t: Thread) -> wire.Place { w.place_of(t, w.own_branch(t)) }
 
 /// Threads that worked for this one in the same project and on the same server. Their work goes along as branches.
 priv fn World.move_helpers(w: World, t: Thread, m: Move) -> Vec<wire.Helper> {
@@ -431,7 +431,7 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     let nothing = m.luggage.kind == .Nothing
     w.close_terminals(m.id, m.from)
     if w.reachable(m.from) && !nothing { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone() }, "moving:${m.id}:${m.key}:left") }
-    let branch = if nothing { "" } else if !a.branch.is_empty() { a.branch.clone() } else if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() }
+    let branch = if nothing { "" } else if !a.branch.is_empty() { a.branch.clone() } else { w.own_branch(t) }
     w.change_server(m.id, m.to, branch)
     // The setup command makes what Git ignores, such as installed packages.
     if !nothing && w.has_setup(t.project) { w.set_pref(.Thread(m.id.clone()), "move.setup", "1") }

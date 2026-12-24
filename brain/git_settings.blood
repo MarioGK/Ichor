@@ -1,0 +1,190 @@
+/// Settings, Worktrees: how new threads get their folder, and what is tidied away. Everything can differ for a project,
+/// where an empty choice takes the one of the workspace.
+namespace brain
+
+/// A choice from a list. `usual` is what an empty value means.
+priv struct GitPick { name: str, label: str, hint: str = "", usual: str, options: Vec<(str, str)> }
+
+priv fn tree_picks() -> Vec<GitPick> {
+    [
+        GitPick { name: "git.newest", label: "Start from the newest state", usual: "on", hint: "Fetches first and starts from the branch of the remote. Else a thread starts from what the server has.", options: [("on", "Yes"), ("off", "No")] },
+        GitPick { name: "git.modules", label: "Submodules", usual: "all", options: [("all", "All, also nested ones"), ("top", "Only those of the project"), ("off", "Leave them out")] },
+        GitPick { name: "git.fast", label: "Copy files on write", usual: "off", hint: "Much faster for projects with large files, on btrfs, xfs and APFS. Many small files gain nothing, and other disks take the usual way.", options: [("off", "No"), ("on", "Yes")] },
+    ]
+}
+
+/// The chosen project of the page, when it belongs to the workspace.
+priv fn World.git_scope(w: World, q: Req) -> Option<Project> {
+    let id = if q.field("project").is_empty() { q.asked("project") } else { q.field("project") }
+    let p = w.projects.rows.get_cloned(id)?
+    if p.workspace == q.workspace { .Some(p) } else { .None }
+}
+
+priv fn git_field(mut h: http.HtmlBuf, control: str, p: GitPick, value: str, above: str) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], p.label)
+    let options: Vec<(str, str)> = []
+    let name = above.clone()
+    for o in p.options { if o.0 == above { name = o.1.clone() } }
+    options.push(("", if above == "-" { "As usual" } else { "Like the workspace: $name" }))
+    if above == "-" { options = [] }
+    options.append_cloned(p.options)
+    select(mut h, "$control.${p.name.replace("git.", "").replace("trees.", "")}", p.name, p.label, options, if value.is_empty() && above == "-" { p.usual } else { value })
+    if !p.hint.is_empty() { kit.elem(mut h, "small", [], p.hint) }
+    kit.close(mut h, "label")
+}
+
+pub fn World.worktrees_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let chosen = w.git_scope(q)
+    let project = match chosen { .Some(p) => p.id.clone(), .None => "" }
+    let of: Whose = if project.is_empty() { .Workspace(q.workspace.clone()) } else { .Project(project.clone()) }
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Worktrees")
+    kit.div(mut h, "line")
+    let places: Vec<(str, str)> = [("", "All projects")]
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { places.push((p.id.clone(), p.name.clone())) } }
+    kit.elem(mut h, "span", [("class", "muted")], "Applies to")
+    kit.open(mut h, "span", [("data-on:change", "noe.visit('/settings/worktrees?project=' + encodeURIComponent(evt.target.value))")])
+    select(mut h, "trees.scope", "scope", "Applies to", places, project)
+    h.raw("</span></div>")
+
+    kit.card(mut h, "New worktrees", "Each thread of a project works on a branch and in a folder of its own.")
+    kit.form_open(mut h, "trees", "/settings/worktrees/new")
+    hidden(mut h, "project", project)
+    for p in tree_picks() {
+        let above = if project.is_empty() { "-" } else { w.pref_or(.Workspace(q.workspace.clone()), p.name, p.usual) }
+        git_field(mut h, "trees", p, w.pref(of, p.name), above)
+    }
+    kit.input(mut h, "trees", kit.field(w.pref(of, "git.sparse"), "sparse", "File with sparse patterns", "A file in the project with one pattern in each line. Only what fits is checked out. Empty takes every file.", "text", "", false))
+    kit.form_end(mut h, "trees", "Save")
+    kit.end(mut h)
+
+    w.cleanup_card(mut h, q, project, of)
+    if project.is_empty() {
+        kit.card(mut h, "Git at the thread", "")
+        kit.form_open(mut h, "git-row", "/settings/worktrees/row")
+        kit.input(mut h, "git-row", kit.field(w.pref(of, "git.row"), "show", "Show the branch above the conversation", "It leads to the tab Changes, where Git always is.", "switch", "", false))
+        kit.form_end(mut h, "git-row", "Save")
+        kit.end(mut h)
+    }
+    if project.is_empty() {
+        kit.card(mut h, "Where worktrees are", "An absolute folder for each server, for example on a larger disk. What exists stays where it is, and tidying up looks at both places.")
+        for x in w.hosts.rows.values() {
+            if x.role != .Workers { continue }
+            post_form(mut h, "/settings/worktrees/place")
+            hidden(mut h, "host", x.id)
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [], x.name)
+            kit.open(mut h, "input", [("name", "home"), ("data-c", "trees.home"), ("aria-label", "Folder on ${x.name}"), ("placeholder", "In the data folder of the server"), ("value", w.pref(.Host(x.id.clone()), "git.trees"))])
+            kit.button(mut h, "trees.home-save", "Save", "", .Plain, .Submit)
+            h.raw("</div></form>")
+        }
+        kit.end(mut h)
+    }
+    h.raw("</div></div>")
+    Page { title: "Worktrees", on: ["cleaned:${q.workspace}"], main: h.finish() }
+}
+
+priv fn World.cleanup_card(w: World, mut h: http.HtmlBuf, q: Req, project: str, of: Whose) needs { std.sys.Clock } {
+    kit.card(mut h, "Tidy up", "Removes folders that nobody needs. Branches, commits and conversations stay, and a folder comes back with the next message.")
+    kit.form_open(mut h, "clean", "/settings/worktrees/clean")
+    hidden(mut h, "project", project)
+    let mode = w.pref(of, "trees.mode")
+    if !project.is_empty() {
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Rules for this project")
+        select(mut h, "clean.mode", "mode", "Rules for this project", [("", "Like the workspace"), ("off", "Never tidy up"), ("own", "Own rules")], mode)
+        kit.elem(mut h, "small", [], "The fields below only count with own rules.")
+        kit.close(mut h, "label")
+    }
+    kit.input(mut h, "clean", kit.field(w.pref(of, "trees.quiet"), "quiet", "After days without activity", "Empty never does.", "number", "", false))
+    kit.input(mut h, "clean", kit.field(w.pref(of, "trees.settled"), "settled", "After days since the thread was settled", "0 takes the next round. Empty never does.", "number", "", false))
+    clean_switch(mut h, "merged", "When the work is merged", "Also after a squash or a rebase.", w.pref(of, "trees.merged"))
+    clean_switch(mut h, "unchanged", "When a settled thread has no commits of its own", "", w.pref(of, "trees.unchanged"))
+    clean_switch(mut h, "deleted", "With the last deleted thread", "Else Noe asks.", w.pref(of, "trees.deleted"))
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Always keep folders with")
+    select(mut h, "clean.keep", "keep", "Always keep folders with", [("", "Changes and new files"), ("any", "Any file that Git does not have"), ("tracked", "Edited files only")], w.pref(of, "trees.keep"))
+    kit.elem(mut h, "small", [], "Commits that were not pushed stay on their branch. New files are saved before their folder goes, and so is .env.")
+    kit.close(mut h, "label")
+    if project.is_empty() && w.is_first(q.workspace) {
+        kit.input(mut h, "clean", kit.field(w.pref(of, "trees.captures"), "captures", "Pictures of browsers after days", "For all servers. Empty keeps them.", "number", "", false))
+        kit.input(mut h, "clean", kit.field(w.pref(of, "trees.logs"), "logs", "Old logs after days", "For all servers. Empty keeps them.", "number", "", false))
+    }
+    kit.form_end(mut h, "clean", "Save")
+    if project.is_empty() {
+        kit.div(mut h, "line")
+        kit.button(mut h, "clean.now", "Tidy up now", "trash", .Plain, .Post("/settings/worktrees/now"))
+        kit.end(mut h)
+        h.safe(w.draw_cleaned(q.workspace))
+    }
+    kit.end(mut h)
+}
+
+priv fn clean_switch(mut h: http.HtmlBuf, name: str, label: str, hint: str, value: str) { kit.input(mut h, "clean", kit.field(value, name, label, hint, "switch", "", false)) }
+
+priv fn World.is_first(w: World, workspace: str) -> bool { workspace.is_empty() }
+
+/// A number of days that a person wrote, or empty. Fails with nothing for everything else.
+priv fn good_days(text: str, least: u64) -> Option<str> {
+    if text.trim().is_empty() { return .Some("") }
+    let n = (try std.num.parse_u64(text.trim())).ok()?
+    if n < least || n > 3650 { .None } else { .Some("$n") }
+}
+
+pub fn World.worktrees_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let chosen = w.git_scope(q)
+    if chosen is .None && !q.field("project").is_empty() { return .Missing }
+    let of: Whose = match chosen { .Some(p) => .Project(p.id.clone()), .None => .Workspace(q.workspace.clone()) }
+    match q.at(2) {
+        "new" => {
+            let sparse = q.field("sparse").trim()
+            if sparse.starts_with("/") || sparse.split("/").any({ p => p == ".." }) { return .Wrong { form: "trees", message: "Name a file inside of the project." } }
+            for p in tree_picks() {
+                let value = q.field(p.name)
+                if !value.is_empty() && !p.options.any({ o => o.0 == value }) { return .Missing }
+                w.set_pref(of, p.name, value)
+            }
+            w.set_pref(of, "git.sparse", sparse)
+        }
+        "clean" => {
+            let days: Vec<(str, u64)> = [("quiet", 1), ("settled", 0)]
+            if chosen is .None && w.is_first(q.workspace) {
+                days.push(("captures", 1))
+                days.push(("logs", 1))
+            }
+            for d in days { if good_days(q.field(d.0), d.1) is .None { return .Wrong { form: "clean", message: "Enter days from ${d.1} to 3650, or nothing." } } }
+            for d in days { w.set_pref(of, "trees.${d.0}", good_days(q.field(d.0), d.1) ?? "") }
+            for name in ["merged", "unchanged", "deleted"] { w.set_pref(of, "trees.$name", if q.field(name) == "on" { "on" } else { "" }) }
+            for (name, allowed) in [("keep", "|any|tracked|"), ("mode", "|off|own|")] {
+                let value = q.field(name)
+                if !value.is_empty() && !allowed.contains("|$value|") { return .Missing }
+                if name == "keep" || chosen.is_some() { w.set_pref(of, "trees.$name", value) }
+            }
+            w.clean_soon()
+        }
+        "place" => {
+            if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
+            if !w.hosts.has(q.field("host")) { return .Missing }
+            let home = q.field("home").trim()
+            while home.len() > 1 && home.ends_with("/") { home = home[0..home.len() - 1].clone() }
+            if !home.is_empty() && (!home.starts_with("/") || home == "/" || home.split("/").any({ p => p == ".." || p == "." })) { return .Say("Enter an absolute folder such as /srv/worktrees.") }
+            w.set_pref(.Host(q.field("host")), "git.trees", home)
+        }
+        "row" => {
+            w.set_pref(.Workspace(q.workspace.clone()), "git.row", if q.field("show") == "on" { "on" } else { "" })
+            let all: Vec<str> = []
+            w.threads.rows.for_each({ id, t => if t.workspace == q.workspace { all.push(id.clone()) } })
+            for id in all { w.touch("head:$id") }
+        }
+        "now" => {
+            if !w.start_sweep(.Some(q.workspace.clone()), true) && w.looks.values().any({ l => l.part.starts_with("sweep:") }) { return .Say("Tidying up is running already.") }
+            return .Done
+        }
+        _ => return .Missing
+    }
+    .Say("Settings saved.")
+}

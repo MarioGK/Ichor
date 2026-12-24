@@ -1,0 +1,47 @@
+/// The files of a new worktree by copy on write: the new files share the blocks of a checkout that is kept in `cache`,
+/// until one of them changes. With 300 files of 1 MB this takes 0.1 instead of 3 seconds, and no space. Many small files
+/// are not faster. It needs a file system that can do it, such as btrfs, xfs or APFS, and everything else takes the usual way.
+namespace agent
+
+/// Returns false when the usual checkout has to do it. Then the folder is as empty as before.
+pub fn fast_files(setup: Setup, repo: str, path: str) -> bool needs { std.sys.Process, std.sys.Fs, Steps } {
+    let done = try { copy_files(setup, repo, path)?; true } catch { Refused { .. } => false }
+    if done { return true }
+    // What a broken copy left would look like changes of a person.
+    for e in (std.sys.Fs.list(path) ?? []) { if e.name != ".git" { let _ = try std.sys.Fs.remove_tree("$path/${e.name}") } }
+    let _ = git_ok(setup, path, ["read-tree", "--empty"])
+    false
+}
+
+priv fn copy_files(setup: Setup, repo: str, path: str) needs { std.sys.Process, std.sys.Fs, Steps } fails { Refused } {
+    // Filters such as LFS write other files than Git has.
+    if (git(setup, path, ["grep", "-l", "-e", "filter=", "HEAD", "--", ".gitattributes"]) ?? "") != "" { fail Refused { text: "It has filters." } }
+    let want = head(setup, path)?
+    let cache = "${std.path.parent(repo) ?? ""}/cache"
+    if !has("$cache/.git") {
+        std.sys.Fs.remove_tree(cache) catch { e => fail refused(e) }
+        let _ = git(setup, repo, ["worktree", "prune"])?
+        let _ = git(setup, repo, ["worktree", "add", "--quiet", "--force", "--detach", cache.clone(), want.clone()])?
+    } else if head(setup, cache)? != want { let _ = git(setup, cache, ["checkout", "--quiet", "--force", "--detach", want])? }
+    // Nobody works there, so whatever else is in it is no work.
+    let _ = git(setup, cache, ["clean", "-ffdxq"])?
+    Steps.line("Copying the files on write")
+    for e in (std.sys.Fs.list(cache) catch { e => fail refused(e) }) {
+        if e.name == ".git" { continue }
+        let cmd = std.sys.command("cp")
+        cmd.args = if std.os.target() is .MacOs { ["-a", "-c"] } else { ["-a", "--reflink=always"] }
+        for a in ["--", "$cache/${e.name}", "$path/${e.name}"] { cmd.args.push(a.clone()) }
+        cmd.timeout_ns = 600_000_000_000
+        let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+        if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr, 500) } }
+    }
+    let from = git(setup, cache, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    let to = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    let _ = std.sys.Fs.copy_file(from, to) catch { e => fail refused(e) }
+    // The copies have the same size and time but another place on the disk. Without this Git reads every file once more.
+    let _ = git(setup, repo, ["config", "extensions.worktreeConfig", "true"])?
+    let _ = git(setup, path, ["config", "--worktree", "core.checkStat", "minimal"])?
+    let _ = git(setup, path, ["config", "--worktree", "core.trustctime", "false"])?
+    let _ = git_ok(setup, path, ["update-index", "-q", "--refresh"])
+    if !git(setup, path, ["status", "--porcelain", "--ignore-submodules=all"])?.is_empty() { fail Refused { text: "The copy is not the same." } }
+}

@@ -48,7 +48,7 @@ pub fn Thread.is_archived(t: Thread) -> bool { t.stand.archived > 0 }
 pub fn World.is_listed(w: World, t: Thread) -> bool {
     // A thread in the shared checkout carries the project's id in place of a parent thread id.
     let shared = t.folder == t.project && w.projects.has(t.project)
-    t.task.is_empty() && (t.folder.is_empty() || shared || w.threads.has(t.folder)) && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
+    t.task.is_empty() && (t.folder.is_empty() || shared || t.folder.starts_with("th_") || w.threads.has(t.folder)) && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
 }
 
 /// Why this cannot be done now, or empty.

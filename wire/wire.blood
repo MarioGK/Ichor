@@ -48,6 +48,8 @@ pub enum Do {
     Forget { place: Place },
     /// Install this version once nothing runs.
     Update { version: str, mirror: str = "" },
+    /// Ends the work of an order `Ask` that takes long. Its answer says so.
+    Cancel { order: str },
     /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
@@ -154,6 +156,7 @@ pub enum AgentTask {
     Projects(ProjectWork),
     /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
     Paths,
+    Git(GitWork),
     /// The last lines of the log of the agent, or the names in the SSH settings of its user.
     ServiceInfo { log: bool = true },
     /// Whether this Noe answers at an address: `who` is what it says at `/_noe/who`.
@@ -346,6 +349,8 @@ pub enum Said {
     Confirmed { order: str },
     /// The answer to `Do.Ask`. `text` is JSON or plain text, `error` says why there is none.
     Answer { order: str, text: str = "", error: str = "" },
+    /// How far a `AgentTask.Git` is. Never numbered.
+    Progress { order: str, steps: Vec<GitStep> },
     /// `folder` is where it works on its server.
     Started { turn: str, session: str = "", folder: str = "" },
     /// The text so far of an item that is being written. Never numbered.
@@ -404,6 +409,8 @@ pub struct Hello {
     pub looks: bool = false,
     /// The machine that it runs on. See `machine.blood`.
     pub about: Machine = Machine {},
+    /// It knows `AgentTask.Git`.
+    pub git: bool = false,
 }
 
 @derive(std.Json, std.Eq)

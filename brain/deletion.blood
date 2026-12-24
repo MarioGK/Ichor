@@ -10,19 +10,25 @@ pub fn World.no_delete(w: World, t: Thread) -> str {
     ""
 }
 
-/// The folder of a thread when it is a worktree that only this one uses.
+/// Whether a thread is the last one in its worktree, which can have begun with another thread.
 priv fn World.lone_worktree(w: World, t: Thread, gone: Vec<str>) -> bool {
-    if t.project.is_empty() || t.host.is_empty() || t.branch.is_empty() || !t.folder.is_empty() || !(w.place_of(t, t.branch) is .Project { .. }) { return false }
+    if t.project.is_empty() || t.host.is_empty() || t.branch.is_empty() || is_shared_place(t) || !(w.place_of(t, t.branch) is .Project { .. }) { return false }
+    if w.pref(.Thread(t.id.clone()), "start.mode") == "local" || !t.turn.is_empty() || w.is_preparing(t.id) { return false }
+    for shell in w.shells_of(t.id) { if !shell.ended { return false } }
+    let home = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
     let shared = false
-    w.threads.rows.for_each({ id, o => if o.folder == t.id && !gone.contains(id) { shared = true } })
+    w.threads.rows.for_each({ id, o => if id != t.id && (o.folder == home || id == home) && !gone.contains(id) { shared = true } })
     !shared
 }
+
+/// Whether the rules of the project remove the worktree without a question.
+priv fn World.tree_goes(w: World, t: Thread) -> bool { w.clean_rules(t.project, t.workspace).deleted }
 
 /// A menu wants to delete: asks when the person wants to be asked, or when there is a worktree to decide about.
 pub fn World.delete_asked(mut w: World, q: Req, ids: Vec<str>) -> Reply needs { Change } {
     let trees: Vec<str> = []
     for id in ids {
-        if w.threads.find(id) is .Some(t) { if w.lone_worktree(t, ids) { trees.push("trees/${t.id} on ${match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "its server" }}") } }
+        if w.threads.find(id) is .Some(t) { if w.lone_worktree(t, ids) && !w.tree_goes(t) { trees.push("trees/${t.id} on ${match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "its server" }}") } }
     }
     if trees.is_empty() && !w.asks_first(q.session, "delete") { return w.delete_chosen(q, ids) }
     let h = http.HtmlBuf.new()
@@ -51,7 +57,7 @@ pub fn World.delete_chosen(mut w: World, q: Req, ids: Vec<str>) -> Reply needs {
             problem = no
             continue
         }
-        w.delete_thread(id, q.field("tree") == "on" && w.lone_worktree(t, ids))
+        w.delete_thread(id, (q.field("tree") == "on" || w.tree_goes(t)) && w.lone_worktree(t, ids))
         done += 1
     }
     let left = ids.len() - done

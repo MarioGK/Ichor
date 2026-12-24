@@ -108,7 +108,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     let name = std.sys.Env.hostname() ?? "server"
     let about = crew.about.clone()
     about.route = crew.route.with({ mut r => r.clone() })
-    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }), looks: crew.programs.with({ mut p => p.looks }) }
+    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, git: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }), looks: crew.programs.with({ mut p => p.looks }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -201,6 +201,10 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             // What is stopped waits in the same line, so this does not queue.
             if what is .Program(.SetUp { provider, what: how, .. }) && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
+            if what is .Agent(.Git(work)) && is_long(work) {
+                // It would hold up the pages of everybody.
+                if crew.work.try_send(.Ask { order: id.clone(), place: place.clone(), what: what.clone() }) is .Ok(_) { return }
+            }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
         .Forget { place } => {
@@ -226,6 +230,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             crew.browsers.state.with { mut s => s.keep_site(site) }
             let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
         }
+        .Cancel { order: other } => cancel_order(crew.setup, other)
         .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
         .Update { version, mirror } => update_to(crew, version, mirror)
         .Programs { list, mark, choices } => crew.keep_programs(list, mark, choices)

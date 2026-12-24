@@ -149,7 +149,7 @@ pub fn diff_page(thread: str, view: str, repo: str, base: str, show: str) -> str
 
 // --- The panel ---
 
-pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
+pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) needs { std.sys.Clock } {
     let view = if q.asked("view").is_empty() { "working" } else { q.asked("view") }
     let url = diff_address(t.id, view, q.asked("repo"), q.asked("base"))
     if !q.asked("show").is_empty() { url.push("&show=${encoded(q.asked("show"))}") }
@@ -170,10 +170,11 @@ pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
     kit.button(mut h, "changes.settings", "More in Settings", "gear", .Item, .Go("/settings/diffs"))
     kit.end(mut h)
     find_bar(mut h)
-    h.raw("<div id=\"action\"></div>")
+    let git = w.has_git(t)
+    if git { w.git_panel(mut h, t, view == "working") } else { h.raw("<div id=\"action\"></div>") }
     kit.open(mut h, "div", [("data-init", ask.clone()), ("data-on:refresh", ask), ("id", "diff-place")])
     h.raw("<div id=\"diff\"><div class=\"muted small\">Loading changes…</div></div>")
-    if view == "working" { w.commit_box(mut h, t) }
+    if view == "working" && !git { w.commit_box(mut h, t) }
     h.raw("<div id=\"log\"></div>")
     kit.end(mut h)
     file_menu(mut h, t)

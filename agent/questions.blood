@@ -49,6 +49,8 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.Chats { work }) { return chats(setup, work)? }
     if what is .Agent(.SpeechHealth { origin, seconds }) { return speech_health(origin, seconds) }
     wait_for_copy(setup, place)
+    // Looking at changes makes no folder and brings none back that was tidied away.
+    if what is .Compare { .. } && standing_folder(setup, place)? is .None { fail Refused { text: "There is no folder now. The next message makes it." } }
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
@@ -169,7 +171,7 @@ pub fn held_text(files: Vec<str>) -> str {
     "Not committed, because there is a key or token inside: ${std.text.join(files, ", ")}. Move it to the vault."
 }
 
-priv fn check_commit(id: str) fails { Refused } {
+pub fn check_commit(id: str) fails { Refused } {
     let good = id.len() >= 4 && id.len() <= 64
     for i in 0..id.len() { if !is_digit(id.byte(i)) && !(id.byte(i) >= 'a' && id.byte(i) <= 'f') { good = false } }
     if !good { fail Refused { text: "This is not the id of a commit." } }
@@ -232,6 +234,11 @@ priv fn diff(setup: Setup, f: Folder, committed: bool, base: str) -> wire.Change
 
 priv fn take_diff(setup: Setup, folder: str, what: Vec<str>, index: str, mut c: wire.Changes) needs { std.sys.Process } fails { Refused } {
     if !index.is_empty() { let _ = ask(setup, folder, ["add", "-A"], [], index)? }
+    diff_of(setup, folder, what, index, mut c)?
+}
+
+/// The files, their lines and the patch of a comparison.
+pub fn diff_of(setup: Setup, folder: str, what: Vec<str>, index: str, mut c: wire.Changes) needs { std.sys.Process } fails { Refused } {
     let states = zero_list(ask(setup, folder, ["diff", "--name-status", "--no-renames", "-z"], what, index)?)
     let i: u64 = 0
     while i + 1 < states.len() {

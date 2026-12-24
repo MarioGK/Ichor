@@ -463,6 +463,14 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /changes/*/push", "git.write", "Pushed")
         rule("POST /changes/*/revert/*", "git.write", "Reverted a commit")
         rule("POST /changes/**", "git.write", "Changed Git")
+        rule("POST /git/*/refresh/**", "threads.read")
+        rule("POST /git/*/refresh", "threads.read")
+        rule("POST /git/*/branches", "threads.read")
+        rule("POST /git/*/branches/**", "threads.read")
+        rule("POST /git/*/cancel-setup", "threads.write", "Cancelled a preparation")
+        rule("POST /git/*/conflicts", "threads.write", "Gave conflicts to the model")
+        rule("POST /git/**", "git.write", "Changed Git")
+        rule("POST /git-base/*", "threads.write")
         rule("POST /shelf/*/*/look", "files.read")
         rule("POST /shelf/t/*/diff", "files.read")
         // What the scripts of the files panel ask. They only read.
@@ -579,6 +587,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/texts/save", "settings.write", "Changed who writes titles and small texts")
         rule("POST /settings/texts/voice", "threads.write")
         rule("POST /settings/texts/**", "accounts.manage", "Changed a service for small texts")
+        rule("POST /settings/worktrees/place", "servers.manage", "Changed where a server keeps worktrees")
+        rule("POST /settings/worktrees/**", "settings.write", "Changed the rules for worktrees")
         rule("POST /settings/threads/**", "settings.write", "Changed the settings of threads")
         rule("POST /settings/files/mine", OWN)
         rule("POST /settings/files/**", "settings.write", "Changed the settings of files")
@@ -725,7 +735,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
-        "t" | "suite" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
+        "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
         "api" => if id == "threads" { next } else { "" }
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
@@ -782,11 +792,11 @@ priv fn topic_right(kind: str) -> str {
         "project" | "clone" | "new-suite" => "threads.read"
         "sessions" | "apps" => "access.read"
         "chat-import" | "reports" => "servers.manage"
-        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "limits" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
+        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "limits" | "cleaned" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "prs" => "threads.read"
-        "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
+        "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" | "trackers" => "diagnostics.read"
         "pulls" | "pull" | "issues" | "issue" | "issue-new" => "threads.read"

@@ -414,6 +414,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
         let shared = false
         w.threads.rows.for_each({ _, x => if x.folder == t.id { shared = true } })
         let known = w.last_n(t.id) > 0
+        let own = w.own_branch(t)
         // The next model gets the conversation as text, see `World.recall_for`.
         let _ = w.threads.edit(t.id, { mut x =>
             x.host = ""
@@ -423,7 +424,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
             x.epoch += 1
             x.context = 0
             if known { x.aside = if x.aside.is_empty() { ON_ANOTHER_MACHINE } else { "${x.aside}\n$ON_ANOTHER_MACHINE" } }
-            if !shared && x.branch == "noe/${x.id}" { x.branch = "" }
+            if !shared && x.branch == own { x.branch = "" }
         })
         let _ = w.seen.remove("setup:${t.id}")
         let _ = w.seen.remove("copy:${t.id}")
@@ -629,7 +630,7 @@ priv fn World.save_machine(mut w: World, m: Machine) needs { Change } {
         let folder = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
         let part = "park:${m.id}:$folder"
         if parts.contains(part) { continue }
-        let place = w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() })
+        let place = w.place_of(t, w.own_branch(t))
         parts.push(part.clone())
         w.look(m.host, place, .Park, part)
     }

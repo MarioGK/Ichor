@@ -230,7 +230,7 @@ pub fn World.start_shell(mut w: World, t: Thread, move s: Shell, cols: u16, rows
 pub fn World.shell_place(w: World, t: Thread) -> wire.Place { w.place_of(t, t.branch) }
 
 priv fn World.shell_start(w: World, s: Shell, cols: u16, rows: u16) -> wire.ShellStart {
-    wire.ShellStart { thread: s.thread.clone(), command: s.command.clone(), report_output: s.why == "model", program: w.pref(.Host(s.host.clone()), "terminal.shell"), cols, rows }
+    wire.ShellStart { thread: s.thread.clone(), command: s.command.clone(), report_output: s.why == "model" || s.why == "wait", program: w.pref(.Host(s.host.clone()), "terminal.shell"), cols, rows }
 }
 
 pub fn World.close_shell(mut w: World, s: Shell) needs { Change } {
@@ -347,6 +347,7 @@ pub fn World.shell_seen(mut w: World, host: str, view: wire.ShellView, mut frame
         let text = w.mask(view.tail)
         if text != s.output { let _ = w.shells.edit(s.id, { mut e => e.output = text.clone() }) }
     }
+    if !x.ended && s.why == "wait" && !view.tail.is_empty() { w.setup_says(s, w.mask(view.tail)) }
     if !x.ended || s.ended { return }
     // A shell that a person left with `exit` is over. The output of a command stays, and why a shell did not start.
     if s.command.is_empty() && x.code != 127 {

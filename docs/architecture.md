@@ -194,6 +194,28 @@ A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when
 - Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
 - Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
 
+## Worktrees and Git
+
+A thread of a project works in a worktree of its own, unless a person puts it into the one of another thread or into the
+folder of the project (`Thread.folder`, `brain/git_place.blood`). On a server each project has these:
+
+| In `projects/<url>/` | What is in it |
+|---|---|
+| `repo.git` | the one clone. All branches are here, so removing a worktree removes no commit |
+| `trees/<thread>` | the worktrees, unless Settings, Worktrees names another folder for the server |
+| `how/<thread>` | how a worktree was made, so that it can be made again in the same way |
+| `kept/<thread>` | ignored settings such as `.env` from a worktree that was removed. They come back with it |
+| `cache` | a checkout for copying files on write, only when that is switched on |
+
+- **Preparing.** `GitWork.Prepare` runs before the first turn and tells each step (`Said.Progress`). It runs in the long line of
+  the agent and can be cancelled with `Do.Cancel`. A failed or cancelled start leaves no half folder.
+- **Tidying up.** The brain knows which folders the rules mean (`brain/cleanup.blood`), and the server looks into each one
+  before it goes (`agent/sweep.blood`). Changes, commits on no branch, unfinished merges and work in submodules keep a folder.
+  Folders that no thread knows are only named. Rented machines are left out, because their clone goes away with them.
+- **Looking makes nothing.** `GitWork.State` never brings a folder back. The next message does.
+- **Names of branches.** A thread begins on `noe/<id>`. A model names the branch after the task as long as nobody pushed it, and
+  `World.own_branch` knows the name wherever the thread goes.
+
 ## Files
 
 The brain keeps no file. It knows the name, size, type and place of what people attach, and everything else stays on the server of the thread:

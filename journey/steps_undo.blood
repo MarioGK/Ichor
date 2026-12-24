@@ -295,7 +295,8 @@ priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails {
     std.sys.write_text("$tree/shared.txt", "one folder\n") catch { e => fail Fault.Wrong("cannot write: $e") }
     open_panel(mut b, "changes")?
     b.see("shared.txt", "#diff")?
-    b.see("noe/$thread", "#diff .diff-title")?
+    // A model may have named the branch after the task by now.
+    b.see(b.read("document.querySelector('[data-c=\"git.branch\"]').textContent.trim()")?, "#diff .diff-title")?
     b.proves("t3.threads.fork.files")
     b.open("${w.origin}/t/$thread")?
     b.pick("message.edit", "word aspen", .Text("Put files back too"))?
@@ -394,7 +395,7 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("(automatic)", "#diff")?
     undo_has("the branch", undo_drawn(mut b)?, ["herbs.txt", "plan.md", "old.txt", "against"], ["bees.txt"])?
     let bases = b.words_of("[...document.querySelectorAll('[data-c=\"changes.base\"] option')].map(e => e.textContent).join('|')")?
-    undo_has("the list of branches", bases, ["origin/main (automatic)", "origin/spring", "noe/$thread"], [])?
+    undo_has("the list of branches", bases, ["origin/main (automatic)", "origin/spring", b.read("document.querySelector('[data-c=\"git.branch\"]').textContent.trim()")?], [])?
     b.look("undo-branch")?
     b.choose("changes.base", "origin/spring")?
     b.see("bees.txt", "#diff")?

@@ -117,7 +117,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     if !p.archived && q.can("settings.write") { w.repo_settings(mut h, p) }
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
-    .Some(Page { title: p.name.clone(), on: ["strip:$id"], main: h.finish() })
+    .Some(Page { title: p.name.clone(), on: ["strip:$id", "bases:$id"], main: h.finish() })
 }
 
 /// A project in the list, with what its threads do now.
@@ -251,20 +251,4 @@ priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str,
     }
     if rows.is_empty() { kit.say(mut h, "muted", "No threads here.") }
     !rows.is_empty()
-}
-
-/// Hold the first turn until the worker has prepared its worktree. Pin the folder to that worker.
-pub fn World.preparing(mut w: World, t: Thread, host: str) -> bool needs { Change } {
-    if !t.copy_from.is_empty() {
-        w.fetch_files(t.id)
-        return true
-    }
-    // The folder of a project is there already, and others work in it.
-    if w.projects.find(t.project) is .Some(p) { if w.in_project_folder(t, p) { return false } }
-    let again = w.pref(.Thread(t.id.clone()), "move.setup") == "1"
-    if (!t.branch.is_empty() && !again) || t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return false }
-    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return false }
-    let _ = w.threads.edit(t.id, { mut x => x.host = host.clone() })
-    let at = w.threads.rows.get_cloned(t.id) ?? t.clone()
-    w.run_setup(at, p)
 }

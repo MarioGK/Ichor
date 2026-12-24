@@ -110,12 +110,12 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     match path.get_cloned(0) ?? "" {
         "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
         "prs" => w.workspace_of_thread(id)
-        "t" | "suite" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
+        "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
         "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "menu" | "card" => match id { "t" | "msg" | "file" | "filelink" | "link" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
         "b" => w.workspace_of_bot(id)
-        "p" | "icon" => w.workspace_of_project(id)
+        "p" | "icon" | "git-base" => w.workspace_of_project(id)
         "agents" => if id.is_empty() { .None } else { w.workspace_of_thread(id) }
         "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
@@ -154,11 +154,12 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "sidelist" | "archive" | "welcome" | "import" | "chat-import" => .Some(workspace_id(id))
         // These name the workspace itself.
         "endpoints" => .Some(workspace_id(id))
-        "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" | "cleaned" => .Some(id.clone())
         "flows" => .Some(id.clone())
         "forges" | "pulls" | "pull" => .Some(id.clone())
         "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "issues" | "issue" | "issue-new" | "trackers" => .Some(id.clone())
+        "bases" => w.workspace_of_project(id)
         "connection" => w.workspace_of_connection(id)
         "skill" => w.workspace_of_skill(id)
         "activity" => rest.split("/").get_cloned(0)

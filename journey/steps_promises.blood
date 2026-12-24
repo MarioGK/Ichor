@@ -108,6 +108,10 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers say that their disk is full", "__journey.text('#fleet').split('The disk is almost full.').length === 3")?
     b.look("disk-full")?
+    b.see("Programs fail once it is full.", "#fleet")?
+    b.click_for("fleet.tidy", .Page("/settings/worktrees"))?
+    b.see("Tidy up now", "clean.now")?
+    b.proves("t3.worktree-cleanup.low-disk")
 
     b.step("New work waits, and starts when there is room again")?
     let model = "claude/${w.model(.Claude)?}"

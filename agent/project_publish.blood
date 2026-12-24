@@ -119,7 +119,7 @@ priv fn publish_edits(setup: Setup, turn: Publication, f: Folder) -> str needs {
     fail Refused { text: "Main moved four times. The commits are here for the next turn." }
 }
 
-pub fn publish_now(setup: Setup, place: wire.Place, id: str, token: str, target: str, protected: Vec<str>) -> str needs { http.Client, std.sys.Process, std.sys.Fs } fails { Refused } {
+pub fn publish_now(setup: Setup, place: wire.Place, id: str, token: str, target: str, protected: Vec<str>) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let turn = Publication { thread: id.clone(), place: place.clone(), token: token.clone(), publish_to: target.clone(), protected: protected.clone() }
     let sha = publish_edits(setup, turn, folder_of(setup, place)?)?
     if sha.is_empty() { "There are no unpublished changes." } else { "Published $sha to main." }

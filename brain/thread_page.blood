@@ -112,11 +112,11 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if thread.is_empty() && !project.is_empty() && w.projects.find(project) is .Some(p) && p.folder.is_empty() {
         let default_mode = w.pref(.Project(project.clone()), "project.workspace-mode")
         if default_mode.is_empty() { default_mode = w.pref_or(.Workspace(workspace.clone()), "threads.workspace-mode", "worktree") }
-        let from_origin = w.pref_or(.Workspace(workspace.clone()), "threads.from-origin", "on") != "off"
+        let from_origin = w.project_choice(project, workspace, "git.newest", w.pref_or(.Project(project.clone()), "origin", w.pref_or(.Workspace(workspace.clone()), "threads.from-origin", "on"))) != "off"
         let prev_wt = w.pref(.Person(q.user.clone()), "composer.prev-worktree.$project")
         kit.div(mut h, "line small workspace-bar")
         select(mut h, "composer.workspace-mode", "workspace_mode", "Workspace mode", [("worktree", "New worktree"), ("local", "Local checkout")], default_mode)
-        kit.open(mut h, "input", [("type", "text"), ("name", "base_branch"), ("data-c", "composer.base-branch"), ("class", "quiet ws-branch"), ("value", p.base.clone()), ("placeholder", "Base branch"), ("aria-label", "Base branch")])
+        w.compose_place(mut h, project)
         kit.open(mut h, "label", [("class", "check")])
         let origin_attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "from_origin"), ("value", "on"), ("data-c", "composer.from-origin")]
         if from_origin { origin_attrs.push(("checked", "")) }
@@ -125,7 +125,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         kit.close(mut h, "label")
         let wt_opts: Vec<(str, str)> = [("", "Fresh folder")]
         for existing in w.threads.rows.values() {
-            if existing.project == project && !existing.is_archived() && existing.folder.is_empty() {
+            if existing.project == project && !existing.is_archived() && existing.folder.is_empty() && w.has_own_tree(existing) {
                 wt_opts.push((existing.id.clone(), short(existing.title, 28)))
             }
         }
@@ -198,6 +198,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     w.stamp_place(mut h, t)
     h.safe(w.draw_guest_requests(id))
     h.safe(w.draw_away(t))
+    h.safe(w.draw_prep(t.id))
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
     h.safe(w.draw_lost_folder(t))
@@ -224,6 +225,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
             h.safe(w.draw_stand(t))
             h.safe(w.draw_lost_folder(t))
             h.safe(w.draw_away(t))
+            h.safe(w.draw_prep(t.id))
             .Some(Drawn { topic: "thread:$id", html: h.finish() })
         }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
@@ -268,6 +270,12 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.pull_mark(mut h, t.id)
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)
+    if !t.host.is_empty() && w.has_git(t) && w.pref(.Workspace(t.workspace.clone()), "git.row") == "on" {
+        kit.open(mut h, "a", [("class", "btn ghost head-branch"), ("data-c", "thread.branch"), ("href", "?panel=changes"), ("title", "The branch of this thread, and everything about Git")])
+        kit.icon(mut h, "fork/green")
+        kit.elem(mut h, "span", [], w.shown_branch(t))
+        kit.close(mut h, "a")
+    }
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
     let helper = w.is_helper(t.id)
     // Stop also ends what works for this thread while its own turn is over.
@@ -520,10 +528,10 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let chosen_host = q.field("host")
         if !chosen_host.is_empty() && !w.hosts.has(chosen_host) { chosen_host = "" }
         let existing_wt = q.field("existing_worktree")
-        if !existing_wt.is_empty() && !w.threads.has(existing_wt) { existing_wt = "" }
+        if !existing_wt.is_empty() && (q.field("project").is_empty() || !q.field("bot").is_empty()) { return .Missing }
         let n = NewThread {
             workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
-            project: q.field("project"), host: chosen_host, folder: existing_wt.clone(), mode: q.field("mode"), plan: q.field("plan"),
+            project: q.field("project"), host: chosen_host, mode: q.field("mode"), plan: q.field("plan"),
         }
         if split_model(base_model) is .Some(m) {
             n.provider = .Some(m.0.clone())
@@ -535,12 +543,16 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
         let proj_for_wt = n.project.clone()
         let id = w.create_thread(n)
+        let why = w.choose_place(id, q)
+        if !why.is_empty() {
+            w.drop_prefs(.Thread(id.clone()))
+            w.threads.drop(id)
+            w.touch("side")
+            return .Say(why)
+        }
         if !proj_for_wt.is_empty() {
             let ws_mode = q.field("workspace_mode")
-            if ws_mode == "local" || ws_mode == "worktree" { w.set_pref(.Thread(id.clone()), "start.mode", ws_mode) }
-            let base_br = q.field("base_branch").trim()
-            if !base_br.is_empty() { w.set_pref(.Thread(id.clone()), "start.base", base_br) }
-            w.set_pref(.Thread(id.clone()), "start.from-origin", if q.field("from_origin") == "on" { "on" } else { "off" })
+            if ws_mode == "local" || ws_mode == "worktree" { w.set_pref(.Thread(id.clone()), "start.from-origin", if q.field("from_origin") == "on" { "on" } else { "off" }) }
             w.set_pref(.Person(q.user.clone()), "composer.prev-worktree.$proj_for_wt", if existing_wt.is_empty() { id.clone() } else { existing_wt })
         }
         if w.projects.rows.get_cloned(q.field("project")) is .Some(p) { if !p.folder.is_empty() { let _ = w.choose_suite(id, p, q) } }

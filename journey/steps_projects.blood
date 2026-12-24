@@ -183,9 +183,12 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("Describe canal routes", "#log")?
     b.see("No changes", "#diff")?
     b.click_for("changes.push", .Sends("/changes/$thread/push"))?
-    let branch = "refs/heads/noe/$thread"
+    // A model has named the branch after the task by now, or it still has the first name.
+    b.see("Pushed ", "#action")?
+    let name = b.read("document.querySelector('[data-c=\"git.branch\"]').textContent.trim()")?
+    let branch = "refs/heads/$name"
     let end = ticks() + b.patience_ms
-    while project_git(w, ["branch", "--list", "noe/$thread"])?.is_empty() {
+    while project_git(w, ["branch", "--list", name.clone()])?.is_empty() {
         if ticks() > end { fail Fault.Wrong("Push did not create $branch in the local origin") }
         nap(100)
     }

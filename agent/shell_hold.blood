@@ -39,6 +39,7 @@ priv struct Holder {
     all: bool = false,
     reset: bool = true,
     fresh: bool = true,
+    /// Something new was written since the last lines were told, and when that was.
     drawn: u64 = 0,
     looked: u64 = 0,
     noted: u64 = 0,

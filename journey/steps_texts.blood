@@ -175,6 +175,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let anthropic = texts_test_model(mut b, w)?
     b.click_for("text-service.test", .Text("It works."))?
     b.proves("t3.generate.providers")
+    b.proves("t3.generated-text.small-api")
 
     b.step("The sign-in to OpenRouter leads to its page, and comes back only with its own state")?
     b.open("${w.origin}/settings/texts")?

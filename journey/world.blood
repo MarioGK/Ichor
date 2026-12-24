@@ -42,6 +42,8 @@ pub struct World {
     pub brain_env: Vec<str> = [],
     /// Settings that both agents get from their next start, such as another PATH. They go before the usual ones.
     pub agent_env: Vec<str> = [],
+    /// The same for the server for work.
+    pub worker_env: Vec<str> = [],
     /// Settings for Claude Code when this machine reaches it through a gateway instead of its own sign-in.
     priv claude_env: Vec<str> = [],
     priv caddy: Option<Program> = Option.None,
@@ -49,6 +51,7 @@ pub struct World {
     priv bots: Option<Program> = Option.None,
     priv workers: Option<Program> = Option.None,
     priv accounts: Option<Program> = Option.None,
+    priv locked: Option<Program> = Option.None,
     /// A second server for work, see `World.start_spare`.
     priv spare: Option<Program> = Option.None,
     priv spare_token: str = "",
@@ -820,6 +823,35 @@ pub fn World.start_agents_again(mut w: World) needs { Drive } fails { Fault } {
     w.start_workers()?
 }
 
+/// Serves a folder over HTTP to whoever knows the name and password, as a private Git host does. Returns its address.
+pub fn World.start_locked(mut w: World, folder: str, name: str, password: str) -> str needs { Drive } fails { Fault } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let c = std.sys.command(file)
+    c.args = ["hash-password", "--plaintext", password.clone()]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("Caddy cannot hash a password: $e") }
+    let port = free_port()?
+    w.write("Lockedfile", """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        http://127.0.0.1:$port {
+            basic_auth {
+                $name ${out.stdout.trim()}
+            }
+            root * $folder
+            file_server
+        }
+        """)?
+    let locked = Program.start("The locked host", file, ["run", "--config", "${w.folder}/Lockedfile", "--adapter", "caddyfile"], w.env("locked")?, w.folder, "${w.folder}/locked.log")?
+    let ready = try locked.wait_for_port(port, READY_MS)
+    stop(std.mem.replace(mut w.locked, .Some(move locked)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+    "http://127.0.0.1:$port"
+}
+
 /// Where a text can be read in what Noe wrote down: its log, its journal and its database.
 pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
     let found: Vec<str> = []
@@ -843,6 +875,7 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
     env.append_cloned(w.claude_env)
+    if role == "workers" { env.append_cloned(w.worker_env) }
     // The home folder of an agent is empty here, so it would download its own.
     if chromium() is .Some(program) { env.push("NOE_BROWSER_PROGRAM=$program") }
     // `run.sh` puts the real programs there.
@@ -966,12 +999,13 @@ pub fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { files, line, far, workers, spare, bots, brain, caddy, accounts, near, ending, api, database, made, .. } = move w
+    let World { files, line, far, workers, spare, bots, brain, caddy, accounts, locked, near, ending, api, database, made, .. } = move w
     stop(move line)
     stop(move far)
     stop(move files)
     stop(move accounts)
     stop(move near)
+    stop(move locked)
     stop(move workers)
     stop(move spare)
     stop(move bots)

@@ -162,6 +162,7 @@ priv fn put_show(mut p: Pages, said: wire.Said) {
         .Opens { thread, .. } => "opens:$thread"
         .Ports { view } => "ports:${view.thread}"
         .Aside { turn, .. } => "$turn.aside"
+        .Progress { order, .. } => "progress:$order"
         _ => "other"
     }
     let json = if said is .Shell { view } { joined_view(p, key, view) } else { std.json.encode(wire.Event { body: said.clone() }) }

@@ -81,6 +81,8 @@ pub struct Host {
     pub programs: str = "",
     /// What its machine is. See `wire/machine.blood`.
     pub about: wire.Machine = wire.Machine {},
+    /// Its agent knows `wire.AgentTask.Git`.
+    pub git: bool = false,
     /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
     pub machine: str = "",
 }

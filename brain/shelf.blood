@@ -13,7 +13,7 @@ pub fn World.spot_of(w: World, s: Shelf, path: str) -> Option<FilePlace> {
         "t" => {
             let t = w.threads.rows.get_cloned(s.id)?
             if t.host.is_empty() { return .None }
-            .Some(FilePlace { host: t.host.clone(), place: w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() }), path: path.clone() })
+            .Some(FilePlace { host: t.host.clone(), place: w.place_of(t, w.own_branch(t)), path: path.clone() })
         }
         "b" => {
             let b = w.bots.rows.get_cloned(s.id)?

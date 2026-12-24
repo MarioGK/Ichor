@@ -95,19 +95,23 @@ priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str, commi
     let _ = try std.sys.Fs.remove("$index.lock")
     let tree = match taken { .Ok(t) => t.clone(), .Err(e) => fail Refused { text: e.text.clone() } }
     let _ = git(setup, old.path, ["worktree", "prune"])?
-    let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit])?
+    let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit.clone()])?
     // The files of the tree come into the folder. Then the index goes back to the commit, so that they are changes again.
     let _ = git(setup, path, ["read-tree", "-u", "--reset", tree])?
     let _ = git(setup, path, ["reset", "-q"])?
+    // The clone is `repo.git` in the folder of the project. The copy can lie on another disk, beside the old folder.
+    let repo = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+    let home = std.path.parent(repo) catch { _ => fail Refused { text: "The clone of the project has no place." } }
+    keep_note(home, thread, TreeNote { plan: tree_note(home, std.path.file_name(old.path) ?? "").plan.clone(), path, start: commit })?
 }
 
 /// Every file of a folder as a tree of Git, also new ones.
-priv fn tree_of(setup: Setup, folder: str, index: str) -> str needs { std.sys.Process } fails { Refused } {
+pub fn tree_of(setup: Setup, folder: str, index: str) -> str needs { std.sys.Process } fails { Refused } {
     let _ = with_index(setup, folder, ["add", "-A"], index)?
     with_index(setup, folder, ["write-tree"], index)?.trim()
 }
 
-priv fn with_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
+pub fn with_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
     let out = git_raw(setup, folder, args, index)?
     if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr.trim(), 4000) } }
     out.stdout.clone()

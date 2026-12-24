@@ -532,6 +532,11 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
         w.touch(part)
         return
     }
+    if what is .Agent(.Git(_)) && !(match w.hosts.find(host) { .Some(h) => h.git, .None => false }) {
+        w.seen.insert(part.clone(), Answer { error: "This server still has to install the new version of Noe. Try again in a few minutes.", at: now() })
+        w.touch(part)
+        return
+    }
     // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
     let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
     let order = w.order(host, .Ask { place, what: asked })
