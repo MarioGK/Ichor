@@ -5,9 +5,6 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Open Noe and select a signed-in journey model")?
     b.enter(w)?
     b.end_feature(.Ok(()))
-    b.feature("Repository delivery rules")
-    let rules = try quest_rules(mut b, w)
-    b.end_feature(move rules)
     b.patience_ms = 180_000
     b.feature("Select the approved model for the isolated workspace")
     b.step("Restrict automatic model choices to the journey model")?
@@ -20,6 +17,10 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("The God reviews a delivery against the owner’s notes")
     let review = try quest_review(mut b, w)
     b.end_feature(move review)
+    // Keep the policy-only repositories out of the scratch Quests' project lists.
+    b.feature("Repository delivery rules")
+    let rules = try quest_rules(mut b, w)
+    b.end_feature(move rules)
     b.feature("Room and workspace requests")
     let requests = try quest_requests(mut b, w)
     b.end_feature(move requests)
@@ -118,6 +119,7 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         """)?
     b.proves("noe.quest.parallel")
     b.proves("noe.quest.distribute")
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":2,\"y\":2}")?
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?
     b.wait_for("all workers and the combined check have passed", "document.querySelectorAll('#mission-list .task-row.done').length===7 && document.querySelector('#mission-head .report')")?
@@ -251,7 +253,7 @@ priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let model = flow_model(mut b,w,true)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Soundings")?
-    b.fill("bot-new.purpose", "Review harbor reports against the owner's words. Use $model for all Party roles. Return a report missing any requested value, even if the Judge verified the file.")?
+    b.fill("bot-new.purpose", "Use scratch worktrees only, omit project. Use $model for every Party role. Return reports missing required values even if the Judge verified the file.")?
     b.choose("bot-new.model",model)?
     b.click_for("bot-new.save",.Page("/t/"))?
     queue_quiet(mut b)?
