@@ -67,9 +67,9 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
     let _ = access_status(w, by_cookie(words[3]), .Get, "/", "", 401)?
 
     b.step("A device that is used stays signed in for 30 days from then")?
-    if w.direct(by_cookie(words[1]), .Get, "/settings/devices", agent: PHONE)?.status != 200 { fail Fault.Wrong("The phone is not signed in") }
-    b.see("just now", "#sessions .session[data-kind=phone]")?
-    b.wait_for("its end has moved", "[...document.querySelectorAll('#sessions .session[data-kind=phone]')].some(e => e.innerText.includes('until ' + new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)))")?
+    b.wait_for("its end is tomorrow", "[...document.querySelectorAll('#sessions .session')].some(e => e.innerText.includes('100.64.0.7') && e.innerText.includes('until ' + new Date(Date.now() + 864e5).toISOString().slice(0, 10)))")?
+    let _ = access_status(w, by_cookie(words[1]), .Get, "/settings/devices", "", 200)?
+    b.wait_for("it was used just now, and its end has moved", "[...document.querySelectorAll('#sessions .session')].some(e => /100[.]64[.]0[.]7[^]*Last used just now/.test(e.innerText) && e.innerText.includes('until ' + new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)))")?
     b.proves("t3.access.session-lifetime")
 
     b.step("Sign one phone out while it is open")?
@@ -83,9 +83,9 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
 
     b.step("The list says so at once, and a question comes first")?
     become(mut b, w, w.cookie, "/settings/devices")?
-    b.wait_for("one phone is left", "document.querySelectorAll('#sessions .session[data-kind=phone]').length === 1")?
-    b.click_and_answer("devices.revoke", false, .Any, "")?
-    b.wait_for("a no changes nothing", "document.querySelectorAll('#sessions .session[data-kind=phone]').length === 1")?
+    b.wait_for("one phone is gone", "document.querySelectorAll('#sessions .session').length === 3 && !document.querySelector('#sessions').innerText.includes('100.64.0.8')")?
+    b.click_and_answer("devices.revoke", false, .Any, "100.64.0.7")?
+    b.wait_for("a no changes nothing", "document.querySelectorAll('#sessions .session').length === 3")?
     b.proves("t3.access.sessions-list")
     b.proves("t3.access.sessions-revoke")
     b.proves("old.access.sessions")
@@ -98,7 +98,6 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
     b.wait_for("what it may not do is off, with the reason", "[...document.querySelectorAll('[data-c=\"devices.revoke\"], [data-c=\"devices.others\"], [data-c=\"devices.token\"]')].every(e => e.disabled && e.title.startsWith('This device does not have the right'))")?
     b.look("devices-limited")?
     let _ = access_status(w, by_cookie(words[4]), .Post, "/settings/devices/others", "", 403)?
-    b.proves("t3.access.scopes-denied")
 
     b.step("A token that only reads")?
     become(mut b, w, w.cookie, "/settings/devices")?
@@ -144,7 +143,7 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
     b.proves("t3.access.scopes")
 
     b.step("Revoke a token, then everything else")?
-    b.click_and_answer("devices.revoke", true, .Gone("Night report"), "")?
+    b.click_and_answer("devices.revoke", true, .Gone("Night report"), "Night report")?
     let _ = access_status(w, by_token(reads), .Get, "/t", "", 401)?
     b.proves("t3.access.token-issue")
     b.click_and_answer("devices.others", false, .Any)?
@@ -223,7 +222,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     if tried < 60 { fail Fault.Wrong("Only $tried addresses were tried") }
     let after = w.documents("threads")?
     if before != after { fail Fault.Wrong("A viewer has changed a thread") }
-    for path in ["/settings/secrets", "/settings/accounts", "/settings/audit", "/settings/audit/export", "/fleet"] { let _ = access_status(w, by_cookie(vera), .Get, path, "", 403)? }
+    for path in ["/settings/secrets", "/settings/accounts", "/settings/audit", "/export/audit", "/fleet"] { let _ = access_status(w, by_cookie(vera), .Get, path, "", 403)? }
     // A token of a viewer that asks for more is a token of a viewer.
     let token = access_status(w, by_cookie(vera), .Post, "/settings/devices/token", "label=More&days=5&preset=usual", 200)?
     let from = token.find("noe_") ?? fail Fault.Wrong("There is no token in the answer")
@@ -251,7 +250,6 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     let _ = access_status(w, by_cookie(vera), .Post, "/settings/secrets/save", "name=small&value=abcd", 200)?
     b.proves("old.access.change-role")
     b.proves("old.access.roles")
-    b.proves("old.access.members-list")
 
     b.step("Removing a person ends their access at once")?
     become(mut b, w, vera, page)?
@@ -274,11 +272,10 @@ priv fn audit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("audit.find", .Page("q=journey"))?
     b.see("Collaborator in Main")?
     b.gone("Vera Lind renamed")?
-    b.proves("old.audit.log")
 
     b.step("Download the log")?
     b.click("audit.export")?
-    let lines = access_status(w, by_cookie(w.cookie), .Get, "/settings/audit/export", "", 200)?.trim().lines()
+    let lines = access_status(w, by_cookie(w.cookie), .Get, "/export/audit", "", 200)?.trim().lines()
     if lines.len() < 60 { fail Fault.Wrong("The download has only ${lines.len()} lines") }
     if !lines.all({ l => l.starts_with("{\"at\":\"20") && l.contains("\"person\":") && l.ends_with("}") }) { fail Fault.Wrong("The download has a line that is no JSON") }
     b.proves("old.audit.export")

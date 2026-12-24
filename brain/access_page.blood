@@ -155,7 +155,7 @@ pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys
     kit.open(mut h, "div", [("id", "sessions"), ("class", "list")])
     for s in w.sessions_of(user) {
         let d = device_of(s.agent)
-        kit.open(mut h, "div", [("class", "session"), ("data-key", s.key()), ("data-kind", if s.kind.is_empty() { d.kind.clone() } else { s.kind.clone() })])
+        kit.open(mut h, "article", [("class", "session"), ("data-key", s.key()), ("data-kind", if s.kind.is_empty() { d.kind.clone() } else { s.kind.clone() })])
         kit.icon(mut h, if !s.kind.is_empty() { "key/green" } else if d.kind == "bot" { "bot/slate" } else { "globe/blue" })
         kit.div(mut h, "grow session-about")
         kit.div(mut h, "line")
@@ -180,7 +180,7 @@ pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys
         kit.say(mut h, "muted small", std.text.join(more, " · "))
         kit.end(mut h)
         kit.button(mut h, "devices.revoke", "Revoke", "", .Plain, .Sure { url: "/settings/devices/${s.key()}/revoke", question: "Sign out ${s.name()}? It stops at once." })
-        kit.end(mut h)
+        kit.close(mut h, "article")
     }
     kit.end(mut h)
     h.finish()

@@ -26,6 +26,8 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Settings.** A feature with settings has a page `/settings/<name>` and one line in `settings_tabs` in `brain/settings.blood`. The page calls `settings_tabs` first thing inside its `wrap`. Do not add entries to the menu. Part 1 owns `brain/shell.blood`, `web/noe.css` and the look of Settings.
 
+**Rights.** Every new address needs a line in `access_rules` in `brain/access.blood`, and every new kind of topic one in `topic_right`. Do not check roles anywhere else. Without a line only the owner gets in, so it is easy to miss: test as a viewer. A page that may offer less asks `q.can("right")`.
+
 **Right panel.** Its tabs are Missions, Changes, Files, Terminal and Browser. Part 1 owns the frame in `World.work_panel`. Others add one tab with one function that draws it: a line in `panel_tabs` and one in `World.work_panel`. Links inside the panel start with `?panel=<tab>`.
 
 **Tools of Noe for models** join in `World.tools_for` and `World.use_tool`, tools that need the machine in `agent/tools.blood`.

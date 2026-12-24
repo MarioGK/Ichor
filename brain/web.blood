@@ -134,7 +134,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             }
             if first == "put" || first == "shelf" {
                 world.with_mutex { mut w => w.audit_after(q, w.audit_before(q), .Done) }
-                passage_call(world, relays, meta, req, q)
+                return passage_call(world, relays, meta, req, q)
             }
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
@@ -150,7 +150,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if first == "settings" || first == "fleet" || first == "p" { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
-        if first == "settings" && second == "audit" && q.at(2) == "export" {
+        if first == "export" && second == "audit" {
             let lines = ""
             world.with_mutex { mut w => lines = w.audit_export(q) }
             return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))

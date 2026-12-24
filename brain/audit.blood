@@ -131,7 +131,7 @@ priv struct AuditLine { at: str, person: str, email: str, device: str, what: str
 
 pub fn audit_time(at: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: at.to_i64() * 1_000_000 }) }
 
-/// The newest entries as JSON lines, for `/settings/audit/export`.
+/// The newest entries as JSON lines, for `/export/audit`.
 pub fn World.audit_export(w: World, q: Req) -> str {
     let out = std.bytes.Bytes.new()
     for a in w.audit_list(q.workspace, q.asked("q"), AUDIT_EXPORT) {
@@ -154,12 +154,12 @@ pub fn World.audit_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.open(mut h, "input", [("name", "q"), ("data-c", "audit.term"), ("aria-label", "Search the log"), ("placeholder", "A person, a change or a name"), ("value", term.clone()), ("class", "grow")])
     kit.button(mut h, "audit.find", "Search", "search", .Icon, .Submit)
     h.raw("</form>")
-    let to = "/settings/audit/export"
+    let to = "/export/audit"
     if !term.is_empty() {
         to.push("?q=")
         std.url.encode_component(mut to, term)
     }
-    kit.open(mut h, "a", [("class", "btn"), ("href", to), ("download", "noe-audit.jsonl"), ("data-c", "audit.export")])
+    kit.open(mut h, "a", [("class", "btn"), ("href", to), ("data-c", "audit.export")])
     kit.icon(mut h, "down")
     kit.elem(mut h, "span", [], "Download")
     kit.close(mut h, "a")

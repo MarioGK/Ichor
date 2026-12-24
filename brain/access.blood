@@ -279,7 +279,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/remove", "people.write", "Removed a person")
         rule("POST /settings/places", "people.write", "Changed the workspaces of a person")
         rule("POST /settings/people/**", "people.write")
-        rule("GET /settings/audit/**", "audit.read")
+        rule("GET /settings/audit", "audit.read")
+        rule("GET /export/audit", "audit.read")
 
         // Reading.
         rule("GET /", "threads.read")

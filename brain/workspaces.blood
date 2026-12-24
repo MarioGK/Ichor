@@ -176,7 +176,7 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
         }
     }
     let first = q.at(0)
-    if page && !early && first != "image" && first != "page" && first != "raw" && q.workspace != kept {
+    if page && !early && first != "image" && first != "page" && first != "raw" && first != "export" && q.workspace != kept {
         let to = q.workspace.clone()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
     }

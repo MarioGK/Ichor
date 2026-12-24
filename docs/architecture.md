@@ -313,6 +313,19 @@ Every address needs a session, the token of a server or the token of a running t
 - Signing out, taking a person off the list or removing a server also ends their live updates.
 - Text from models, files and Git is escaped. The screen of a terminal is HTML from a server, so `kit/screen.blood` lets only the tags of a screen through.
 
+### Who may do what
+
+`brain/access.blood` decides it, and nothing else does. `web.blood` asks `World.refusal` once for every page and every change, before it looks at the body, and `World.act` asks again before it changes something.
+
+- A person has a role in each workspace: viewer, collaborator or owner (`members`). People from before there were roles are collaborators.
+- A session is a browser with a cookie, or a program with a token (`Authorization: Bearer noe_...`). It can be limited to some rights, to workspaces, and to one thread. It never may more than its person, and what it signs in never may more than itself.
+- `access_rules` names the right for each kind of address, and `topic_right` the one for each live topic. **A new address or topic needs a line there.** Without one only an owner of everything gets through, in a session without limits.
+- The page gets the same rules when some right is missing, and `web/access.js` turns off what the brain would refuse. That is only for people: the brain decides.
+- When a role changes, a session ends or a person leaves, the open pages of that person load again or stop at once (`cut_off`).
+- For another way into Noe use `World.open_session` (it returns the word once and keeps only its SHA-256), `World.session_with`, `World.rights_in` and `World.close_session`. A session lives for `days` after its last use, and `ends` limits it in any case.
+
+Every change is in the audit log (`audit.blood`), also a refused one. The words come from the rule of the address. The log never has a value of the vault.
+
 ## Encryption
 
 ```text
