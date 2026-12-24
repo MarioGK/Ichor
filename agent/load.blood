@@ -20,7 +20,23 @@ pub fn load_now(setup: Setup, mut last: Ticks, turns: u64) -> wire.Load needs { 
     let mem = read_proc("/proc/meminfo")
     l.memory_total = meminfo(mem, "MemTotal:")
     l.memory = l.memory_total - std.num.min(l.memory_total, meminfo(mem, "MemAvailable:"))
+    l.cpu_pressure = load_pressure("cpu")
+    l.memory_pressure = load_pressure("memory")
+    l.io_pressure = load_pressure("io")
     l
+}
+
+priv fn load_pressure(resource: str) -> str needs { std.sys.Fs } {
+    for line in read_proc("/proc/pressure/$resource").lines() {
+        if !line.starts_with("some ") { continue }
+        for word in words(line) {
+            if !word.starts_with("avg10=") { continue }
+            let value = word[6..].clone()
+            let n = std.num.parse_f64(value) ?? return ""
+            if n >= 0.0 && n <= 100.0 { return "$value%" }
+        }
+    }
+    ""
 }
 
 priv fn output(program: str, args: Vec<str>) -> str needs { std.sys.Process } {

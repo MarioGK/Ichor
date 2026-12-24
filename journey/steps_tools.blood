@@ -21,6 +21,12 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Thread launch and attachments")
     let threads = try tool_launches(mut b, w, model)
     b.end_feature(move threads)
+    b.feature("Thread management")
+    let manage = try tool_conversations(mut b, w, model)
+    b.end_feature(move manage)
+    b.feature("Worker capabilities")
+    let worker = try tool_worker_steps(mut b, w, model)
+    b.end_feature(move worker)
     b.feature("Workflow control")
     tool_workflows(mut b, w, model)?
 }
@@ -77,6 +83,12 @@ priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.open("${w.origin}/t/$run")?
     b.see("YUZU47", "#turns .it .md")?
     b.proves("t3.tools.run-scheduled")
+    b.step("Set a once-only appointment and switch it to webhook delivery")?
+    let _ = queue_start(mut b, w, model, "Use Noe create_routine named Late fruit for once 2037-08-20 14:30 in UTC with model $model and instructions 'Reply only PEACH'. Use list_routines. Then change_routine to schedule none, list again, and delete_routine for this routine. Reply only APPOINTMENT.")?
+    b.see("APPOINTMENT", "#turns .it .md")?
+    tool_heard(mut b, "2037")?
+    tool_heard(mut b, "Only events start it.")?
+    tool_heard(mut b, "Deleted Late fruit.")?
     b.step("An interval brings the agent back to the very same thread")?
     let here = b.where()?
     b.fill("composer.text", "Use Noe create_routine named Early fruit with model $model, schedule every 1, same_conversation true, instructions 'Use list_routines to find Early fruit and delete_routine to delete it. Reply only LEMONTIME.' Reply only EXPECTING now and end your turn.")?
@@ -87,6 +99,7 @@ priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fai
     tool_heard(mut b, "Deleted Early fruit.")?
     if b.where()? != here { fail Fault.Wrong("The routine continued in a different conversation.") }
     b.proves("t3.tools.wake-later")
+    b.proves("t3.tools.schedule")
 }
 
 priv fn tool_pages(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
@@ -144,6 +157,94 @@ priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.proves("t3.tools.thread-send-files")
 }
 
+priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Find another conversation by its contents, rename it, and read its activity newest first")?
+    let target = queue_start(mut b, w, model, "Use send_to_user to show the word PIPPIN37. Then reply only LARCH72.")?
+    b.see("LARCH72", "#turns .it .md")?
+    b.gone("Stop", "#head")?
+    let id = target.split("/t/")[1].split("?")[0].clone()
+    let controller = queue_start(mut b, w, model, "Use Noe tools. Search threads with text PIPPIN37, then read_thread on $id with newest_first true and activity true. Read the send_to_user call again with item set to its entry id. Use rename_thread on $id to name it Copper orchard. Use search_threads for Copper orchard. Reply only FOUND47.")?
+    b.see("FOUND47", "#turns .it .md")?
+    tool_heard(mut b, "thread $id")?
+    tool_heard(mut b, "the title fits")?
+    b.wait_for("both searches lead to the other conversation", "[...document.querySelectorAll('#turns details')].filter(e=>e.querySelector('summary .what')?.textContent==='Search threads' && e.querySelector('pre:last-child')?.textContent.includes('$id')).length>=2")?
+    b.proves("t3.tools.thread-search")
+    b.wait_for("latest answer before the tool, then a separate full entry", "(()=>{const values=[...document.querySelectorAll('#turns details pre:last-child')].map(e=>e.textContent);return values.some(t=>/LARCH72[\\s\\S]*send_to_user[\\s\\S]*Shown in this conversation/.test(t))&&values.some(t=>/Input:[\\s\\S]*PIPPIN37[\\s\\S]*Output:[\\s\\S]*Shown in this conversation/.test(t))})()")?
+    b.proves("t3.tools.thread-read")
+    b.open(target)?
+    b.see("Copper orchard", "#head")?
+    b.proves("t3.tools.thread-rename")
+    b.step("Pin, snooze, settle and archive another thread and check the lists after each change")?
+    b.open(controller)?
+    b.fill("composer.text", "Use only Noe tools, sequentially. Call list_threads with limit 1 and follow its next cursor. Use organize_thread on $id to pin, list_threads search Copper, unpin, snooze indefinitely, list_threads state snoozed, wake, settle, list_threads state settled. Reply only SETTLED47.")?
+    b.press("Enter")?
+    b.see("SETTLED47", "#turns .it .md")?
+    tool_heard(mut b, "Next cursor: 1 of")?
+    for state in ["pinned", "snoozed until 0", "settled"] {
+        b.wait_for("the list shows the model, link and $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('[Copper orchard](/t/$id)') && t.includes('$model') && t.includes(', $state')))")?
+    }
+    b.proves("t3.tools.thread-list")
+    b.fill("composer.text", "Use Noe organize_thread on $id to reopen, then archive. Use list_threads state archived. Restore $id, mark unread and use list_threads state open search Copper. Finally organize_thread settle your own conversation and reply only FINISHED47.")?
+    b.press("Enter")?
+    b.see("FINISHED47", "#turns .it .md")?
+    for state in ["archived", "unread"] { b.wait_for("the list shows $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('/t/$id') && t.includes(', $state')))")? }
+    for verb in ["unpin", "wake", "reopen", "restore"] { tool_heard(mut b, ": $verb applied.")? }
+    tool_heard(mut b, "This thread will settle")?
+    b.wait_for("the controller settled and the other thread is open again", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side [data-thread=\"'+location.pathname.split('/').pop()+'\"]')")?
+    b.proves("t3.tools.thread-organize")
+}
+
+priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Ask the worker to refresh its models and read its load and preferences")?
+    let chosen = model.split("/")[1].clone()
+    let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
+    b.see("CHECKED47", "#turns .it .md")?
+    for word in [model.clone(), "Refresh requested.", "Permission of what you start:", "account):", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
+    b.open("${w.origin}/fleet")?
+    b.wait_for("only the worker's setting changed", "[...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].filter(e=>!e.checked).length===1 && [...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server')&&c.querySelector('[data-c=\"fleet.go-on\"]:not(:checked)'))")?
+    b.open(source)?
+    b.fill("composer.text", "Use tool_call to run manage_server action go_on on this server. Reply only RESET47.")?
+    b.press("Enter")?
+    b.see("RESET47", "#turns .it .md")?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("retry is on again", "document.querySelectorAll('[data-c=\"fleet.go-on\"]:checked').length===2")?
+    b.proves("t3.tools.environment-read")
+}
+
+pub fn tool_mcp_steps(mut b: Browser, w: World, base: str, model: str) needs { Drive } fails { Fault } {
+    b.step("An agent adds an MCP server and reads it back after discovery")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    defer tool_restore(mut b, usual)
+    let source = queue_start(mut b, w, model, "Find manage_mcp_server with t3_tool_search, then invoke it using tool_call with JSON arguments to add a workspace server named fruittools at $base/counter/mcp. Use list to confirm. Reply only ADDED47.")?
+    b.see("ADDED47", "#turns .it .md")?
+    tool_heard(mut b, "fruittools: enabled")?
+    let settings = "${w.origin}/settings/tools"
+    b.open(settings)?
+    b.pick("connections.open", "fruittools", .Page("/settings/tools/co_"))?
+    let server = b.where()?
+    b.see("Show the counter", "#connection")?
+    b.open(source)?
+    b.fill("composer.text", "Use tool_call with manage_mcp_server to read fruittools, replace its url with $base/door/mcp and disable it. Read it again. Reply only CHANGED47.")?
+    b.press("Enter")?
+    b.see("CHANGED47", "#turns .it .md")?
+    tool_heard(mut b, "fruittools: disabled")?
+    b.open(settings)?
+    b.wait_for("the same server changed address and is switched off", "[...document.querySelectorAll('#connectionlist .card')].some(c=>c.querySelector('a')?.href==='$server' && c.innerText.includes('/door/mcp') && c.innerText.includes('Switch on'))")?
+    b.open(source)?
+    b.fill("composer.text", "Call manage_mcp_server via tool_call to enable fruittools and then remove it. Reply only REMOVED47.")?
+    b.press("Enter")?
+    b.see("REMOVED47", "#turns .it .md")?
+    tool_heard(mut b, "fruittools: enable applied.")?
+    tool_heard(mut b, "fruittools: remove applied.")?
+    b.open(settings)?
+    b.gone("fruittools", "#connectionlist")?
+    b.see("counter", "#connectionlist")?
+    b.proves("t3.tools.mcp-servers")
+}
+
+priv fn tool_restore(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
 priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A worker validates a workflow, and two starts with the same request id make one run")?
     let list = "${w.origin}/settings/flows"
@@ -191,7 +292,7 @@ pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault
 }
 
 priv fn tool_heard(mut b: Browser, text: str) needs { Drive } fails { Fault } {
-    b.wait_for("the tool answered $text", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes(${std.json.encode(text)}))")?
+    b.wait_for("the tool answered $text", "[...document.querySelectorAll('#turns details .step-body pre:last-child')].some(e => e.textContent.includes(${std.json.encode(text)}))")?
 }
 
 /// The peers part has a real repository and a thread on its side branch.
@@ -263,6 +364,12 @@ pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs
     tool_heard(mut b, "Chosen pear")?
     tool_heard(mut b, "bench.html#saved")?
     b.proves("t3.tools.preview-dialog")
+    b.wait_for("one wait used all four conditions and saw the changed page", "[...document.querySelectorAll('#turns details')].some(e=>e.querySelector('summary .what')?.textContent==='Browser wait' && ['selector','element','url','text'].every(k=>e.querySelector('pre')?.textContent.includes(k)) && e.querySelector('pre:last-child')?.textContent.includes('Pear saved'))")?
+    b.fill("composer.text", "Use only browser_run with the exact JavaScript expression [document.querySelector('.done').innerText,location.hash,6*7]. Reply only EVALUATED.")?
+    b.press("Enter")?
+    b.see("EVALUATED", "#turns .it .md")?
+    tool_heard(mut b, "[\"Pear saved\",\"#saved\",42]")?
+    b.proves("t3.tools.preview-evaluate-wait")
 
     b.step("Read a frame, inspect browser errors and save a screenshot")?
     b.fill("composer.text", "Call browser_read, then browser_log, then browser_picture with title Bench. Reply only CHECKED.")?
@@ -291,4 +398,33 @@ pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs
     b.see("BACKGROUND", "#turns .it .md")?
     b.wait_for("the original tab stayed selected and the second tab navigated", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent); return rows.some(t=>t.includes('bench.html#saved (in front)')&&t.includes('2. Guest book')) && rows.some(t=>t.includes('1. Tool bench')&&t.includes('2. Tool bench')&&t.includes('bench.html?check=2 (in front)'))})()")?
     b.proves("t3.tools.preview-open")
+    tool_gestures(mut b, w, port)?
+}
+
+priv fn tool_gestures(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
+    b.step("Use buttons, modifiers, drag and drop, upload and scroll on a local page")?
+    let page = r#"<!doctype html><title>Fruit stand</title>
+      <button id="crate">Crate</button><button id="cart">Cart</button><button id="price">Price</button>
+      <input aria-label="Name" id="buyer"><select aria-label="Fruit" id="fruit"><option>Choose</option><option>Lime</option></select>
+      <input aria-label="Receipt" type="file" id="receipt"><p id="results"></p><div style="height:3000px"></div><p>Bottom shelf</p>
+      <script>
+        const mark = t => results.textContent+=' '+t
+        price.onmouseenter=()=>mark('HOVER42'); price.oncontextmenu=e=>{e.preventDefault();mark('RIGHT42')}
+        price.onclick=e=>{if(e.detail===3)mark('TRIPLE42')}
+        let held=false; crate.onmousedown=()=>held=true; cart.onmouseup=()=>{if(held)mark('DROP42')}; document.onmouseup=()=>held=false
+        buyer.onkeydown=e=>{if(e.ctrlKey&&e.key==='a')mark('CTRL42='+buyer.value)}; fruit.onchange=()=>mark('CHOICE42='+fruit.value)
+        receipt.onchange=async()=>mark('FILE42='+(await receipt.files[0].text()).trim()); onscroll=()=>{if(scrollY>2000)mark('SCROLL42')}
+      </script>"#
+    std.sys.write_text("${w.folder}/pages/stand.html", page) catch { e => fail Fault.Wrong("Cannot write the stand page: $e") }
+    let id = b.read("location.pathname.split('/').pop()")?
+    std.sys.write_text("${w.folder}/workers/data/scratch/$id/ticket.txt", "PERSIMMON") catch { e => fail Fault.Wrong("Cannot write the receipt: $e") }
+    b.fill("composer.text", "Use only Noe browser_open and browser_act. Open http://127.0.0.1:$port/stand.html. Hover Price, right click Price, click Price with count 3, drag Crate to Cart, type Ivy into Name and press Control+a there, choose Lime for Fruit, upload ticket.txt to Receipt, and scroll to bottom. Reply only DELIVERED.")?
+    b.press("Enter")?
+    b.see("DELIVERED", "#turns .it .md")?
+    for word in ["HOVER42", "RIGHT42", "TRIPLE42", "DROP42", "CTRL42=Ivy", "CHOICE42=Lime", "FILE42=PERSIMMON", "Bottom shelf"] { tool_heard(mut b, word)? }
+    b.fill("composer.text", "Use browser_read with find SCROLL42 and reply only LOOKED.")?
+    b.press("Enter")?
+    b.see("LOOKED", "#turns .it .md")?
+    tool_heard(mut b, "SCROLL42")?
+    b.proves("t3.tools.preview-act")
 }

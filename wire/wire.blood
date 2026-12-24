@@ -373,7 +373,11 @@ pub struct Model {
 }
 
 @derive(std.Json, std.Eq)
-pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [] }
+pub struct Load {
+    pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [],
+    /// Percentage of time some task stalled over the last ten seconds. Empty when the OS doesn't report it.
+    pub cpu_pressure: str = "", pub memory_pressure: str = "", pub io_pressure: str = "",
+}
 
 /// How much of a plan is used up, as the program of the provider says it without calling a model.
 @derive(std.Json, std.Eq)

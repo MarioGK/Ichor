@@ -26,10 +26,10 @@ pub struct ManageServer {
 pub struct ForgetLink { @kit.Args(required: true) pub name: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "manage_mcp_server", about: "Add, replace or switch an MCP server. Use only vault references for credentials. Omit project for workspace scope.")
+@kit.Args(tool: "manage_mcp_server", about: "List, read or change MCP servers. Use only vault references for credentials. Omit project for workspace scope.")
 pub struct ManageMcpServer {
-    @kit.Args(required: true, choices: "add|replace|remove|enable|disable") pub action: str = "",
-    @kit.Args(required: true) pub name: str = "",
+    @kit.Args(required: true, choices: "list|read|add|replace|remove|enable|disable") pub action: str = "",
+    @kit.Args(about: "Required except for list") pub name: str = "",
     pub project: str = "", pub url: str = "", pub command: str = "", pub args: Vec<str> = [],
     @kit.Args(about: "Name: $${VAULT_NAME}") pub headers: Vec<str> = [],
     @kit.Args(about: "NAME=$${VAULT_NAME}") pub env: Vec<str> = [],
@@ -76,6 +76,10 @@ priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> n
     let s = "${h.name} (${h.id}), ${h.system}, version ${h.version}, connected: ${w.online(h.id)}, paused: ${h.paused}, retry interrupted turns: ${w.goes_on(h.id)}."
     if w.loads.get_view(h.id) is .Some(l) {
         s.push(" CPU ${l.cpu}%, memory ${l.memory} of ${l.memory_total} bytes, disk ${l.disk_free} bytes free, ${l.turns} turns.")
+        s.push(" Pressure (last 10 seconds):")
+        for p in [("CPU", l.cpu_pressure.clone()), ("memory", l.memory_pressure.clone()), ("I/O", l.io_pressure.clone())] {
+            s.push(" ${p.0} ${if p.1.is_empty() { "unavailable" } else { p.1.clone() }};")
+        }
     }
     .Ok(s)
 }
@@ -122,6 +126,24 @@ priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) ->
     let here = by.thread.workspace.clone()
     let project = if a.project.is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     if w.policy.denies("mcpGateway") { return .Err("MCP is disabled.") }
+    if a.action == "list" || a.action == "read" {
+        if a.action == "read" && a.name.is_empty() { return .Err("Name a server to read.") }
+        let lines: Vec<str> = []
+        for c in w.connections.rows.values() {
+            if c.workspace != here || c.project != project || !c.link.is_empty() || !c.proposed.is_empty() || (!a.name.is_empty() && c.name != a.name) { continue }
+            let kind = if c.kind == .Command { "command" } else { "address" }
+            let description = "${c.name}: ${if c.off { "disabled" } else { "enabled" }}, $kind, ${c.tools.len()} tools."
+            if a.action == "read" {
+                // Even command arguments and URL paths can contain credentials. Return names only.
+                for p in c.headers { description.push(" Header: ${p.name}.") }
+                for p in c.env { description.push(" Variable: ${p.name}.") }
+                for tool in c.tools { description.push("\n${tool.name}${if tool.off { " (off)" } else { "" }}") }
+            }
+            lines.push(description)
+        }
+        if lines.is_empty() && a.action == "read" { return .Err("No such server.") }
+        return .Ok(if lines.is_empty() { "No servers in this scope." } else { w.mask(std.text.join(lines, "\n")) })
+    }
     let old = w.connection_named(here, a.name, project)
     if old.is_some() && a.action == "add" { return .Err("That name is in use.") }
     if old.is_none() && a.action != "add" { return .Err("No such server.") }

@@ -915,11 +915,11 @@ pub fn World.tools_as_text(w: World, by: Caller) -> str {
     let out = "## MCP servers"
     let any = false
     for c in w.connections.rows.values() {
-        if c.workspace != t.workspace { continue }
+        if !w.mcp_in_scope(t, c) && (c.proposed.is_empty() || c.workspace != t.workspace || c.proposed != t.bot) { continue }
         any = true
         let on: u64 = 0
         for x in c.tools { if !x.off { on += 1 } }
-        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if c.off { "switched off" } else if !reaches(t, c.workspace, c.wide, c.rules) { "not for this conversation" } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${c.name}__…" }
+        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if c.off { "switched off" } else if !w.mcp_enabled(t, c.id, reaches(t, c.workspace, c.wide, c.rules)) { "not for this conversation" } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${c.name}__…" }
         out.push("\n- ${c.name} (${if c.kind == .Address { host_of_url(c.url) } else { c.command.clone() }}): $state")
     }
     if !any { out.push("\nNone.") }

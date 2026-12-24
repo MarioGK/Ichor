@@ -38,6 +38,8 @@ pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
     if w.selected_profile(t) is .Some(a) { s.push(", account ${a.label()} (${t.provider.name()}@${a.id}/${t.model})") }
     if !t.turn.is_empty() { s.push(", turn ${t.turn}") }
     if t.is_pinned() { s.push(", pinned") }
+    if t.unread { s.push(", unread") }
+    if t.settled { s.push(", settled") }
     if t.is_archived() { s.push(", archived") }
     if t.is_asleep() { s.push(", snoozed until ${t.stand.until}") }
     if !t.queue.is_empty() { s.push(", ${t.queue.len()} messages wait") }
