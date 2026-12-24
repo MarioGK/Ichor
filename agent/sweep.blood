@@ -22,13 +22,17 @@ pub fn sweep(setup: Setup, trees: Vec<wire.SweepTree>, known: Vec<str>, keep: st
         Steps.step("Worktrees", "run", "$i of ${trees.len()}")
         note_swept(mut out, sweep_tree(setup, t, keep, dry))
     }
-    for o in orphans(setup, known) { note_swept(mut out, o) }
+    if keep.is_empty() { for o in orphans(setup, known) { note_swept(mut out, o) } }
     if captures > 0 { for o in old_files(setup, "browser/threads", "captures", captures, dry) { note_swept(mut out, o) } }
     if logs > 0 { for o in old_files(setup, "tmp", "logs", logs, dry) { note_swept(mut out, o) } }
     std.json.encode(out)
 }
 
-priv fn note_swept(mut out: wire.Swept, s: wire.SweptTree) { if out.trees.len() < SWEPT_MOST { out.trees.push(s.clone()) } else { out.more += 1 } }
+priv fn note_swept(mut out: wire.Swept, s: wire.SweptTree) {
+    if s.outcome != "gone" && out.trees.len() < SWEPT_MOST { out.trees.push(s.clone()); return }
+    if s.kind == "tree" && (s.outcome == "gone" || s.outcome == "removed") { out.gone.push(s.thread.clone()) }
+    if s.outcome != "gone" { out.more += 1 }
+}
 
 priv fn sweep_tree(setup: Setup, t: wire.SweepTree, keep: str, dry: bool) -> wire.SweptTree needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let s = wire.SweptTree { thread: t.thread.clone(), why: t.why.clone() }
@@ -139,7 +143,8 @@ priv fn save_rest(setup: Setup, home: str, repo: str, path: str, thread: str, br
     sweep_modules(setup, path)?
     // Commits stay on their branch in the clone. Without a branch nothing would hold them.
     let on = git(setup, path, ["branch", "--show-current"])?.trim()
-    if on.is_empty() && !git(setup, path, ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--remotes"])?.trim().is_empty() { fail Refused { text: "There are commits on no branch." } }
+    if on.is_empty() { fail Refused { text: "The worktree is not on a branch." } }
+    if on != branch { fail Refused { text: "The branch changed to $on. Review it in Changes first." } }
     if fresh > 0 && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", kept_ref(thread)]) { fail Refused { text: "A previous copy of new files is still waiting to be restored." } }
     if dry { return }
     if fresh > 0 { save_fresh(setup, repo, path, thread)? }

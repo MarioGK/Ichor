@@ -26,7 +26,9 @@ pub fn World.has_own_tree(w: World, t: Thread) -> bool {
 
 priv fn World.tree_plan(w: World, t: Thread, host: str) -> wire.TreePlan {
     wire.TreePlan {
-        local: w.pref_or(.Thread(t.id.clone()), "start.from-origin", w.git_choice(t, "git.newest", w.pref_or(.Project(t.project.clone()), "origin", "on"))) == "off", modules: w.git_choice(t, "git.modules", ""), sparse: w.git_choice(t, "git.sparse", ""),
+        local: w.pref_or(.Thread(t.id.clone()), "start.from-origin", w.git_choice(t, "git.newest", w.pref_or(.Project(t.project.clone()), "origin", "on"))) == "off",
+        modules: w.pref_or(.Thread(t.id.clone()), "git.modules", w.layer_value(t.project, host, t.workspace, "git.modules", "all").value),
+        sparse: w.pref_or(.Thread(t.id.clone()), "git.sparse", w.layer_value(t.project, host, t.workspace, "git.sparse", "").value),
         home: w.pref(.Host(host.clone()), "git.trees"), fast: w.git_choice(t, "git.fast", "off") == "on",
     }
 }

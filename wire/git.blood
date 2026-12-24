@@ -90,7 +90,12 @@ pub struct SweptTree {
 }
 
 @derive(std.Json, std.Eq)
-pub struct Swept { pub trees: Vec<SweptTree> = [], pub more: u64 = 0 }
+pub struct Swept {
+    pub trees: Vec<SweptTree> = [],
+    pub more: u64 = 0,
+    /// A worktree past the limit of the visible report still needs to be restored on the next turn.
+    pub gone: Vec<str> = [],
+}
 
 /// The state of a worktree. Files with their lines, and how the branch compares with its upstream and its base.
 @derive(std.Json, std.Eq)

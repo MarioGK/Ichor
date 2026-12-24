@@ -23,7 +23,9 @@ priv fn with_paths(args: Vec<str>, paths: Vec<str>) -> Vec<str> {
 
 pub fn stage_files(setup: Setup, f: Folder, paths: Vec<str>, on: bool) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     check_paths(paths)?
-    for x in tree_state(setup, f)?.files { if on && x.kind == "U" && (paths.is_empty() || paths.contains(x.path)) { fail Refused { text: "${x.path} has a conflict. Settle it first." } } }
+    for path in conflicts_of(setup, f)? {
+        if paths.is_empty() || paths.contains(path) { fail Refused { text: "$path has a conflict. Settle it first." } }
+    }
     let _ = git(setup, f.path, with_paths(if on { ["add", "-A"] } else { ["reset", "-q", "HEAD"] }, paths))?
 }
 
@@ -111,11 +113,12 @@ pub fn go_git(setup: Setup, f: Folder, go: wire.GitGo) -> str needs { std.sys.Pr
 priv fn commit_chosen(setup: Setup, f: Folder, go: wire.GitGo, before: wire.GitState, mut went: wire.GitWent) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
     if go.message.trim().is_empty() && !go.amend { fail Refused { text: "Write a message for the commit." } }
     if go.message.len() > 10_000 { fail Refused { text: "The message is longer than 10,000 characters." } }
-    for x in before.files { if x.kind == "U" { fail Refused { text: "${x.path} has a conflict. Settle it first." } } }
+    if conflicts_of(setup, f)?.get_cloned(0) is .Some(path) { fail Refused { text: "$path has a conflict. Settle it first." } }
     if go.amend && before.over == 0 { fail Refused { text: "The last commit belongs to ${before.base} and cannot be changed here." } }
     check_paths(go.paths)?
     Steps.step(STEP_COMMIT, "run", "")
-    let some = before.files.any({ x => x.staged })
+    // Status shows at most 2,000 files. A staged path can be beyond that limit.
+    let some = !(git_raw(setup, f.path, ["diff", "--cached", "--quiet"], "")?.status is .Code(0))
     if !go.paths.is_empty() { let _ = git(setup, f.path, with_paths(["add", "-A"], go.paths))? } else if !some { let _ = git(setup, f.path, ["add", "-A"])? }
     let staged = zero_list(git(setup, f.path, ["diff", "--cached", "--name-only", "--no-renames", "-z"])?)
     let takes = if go.paths.is_empty() { staged.clone() } else { staged.filter { s => go.paths.contains(s) } }
@@ -123,7 +126,7 @@ priv fn commit_chosen(setup: Setup, f: Folder, go: wire.GitGo, before: wire.GitS
     let good = takes.filter { t => !with_key.contains(t) }
     let held = takes.filter { t => with_key.contains(t) }
     for h in held { let _ = git(setup, f.path, ["reset", "-q", "HEAD", "--", h.clone()])? }
-    if good.is_empty() && !go.amend { fail Refused { text: if held.is_empty() { "There is nothing to commit." } else { held_text(held) } } }
+    if good.is_empty() && (!go.amend || !held.is_empty()) { fail Refused { text: if held.is_empty() { "There is nothing to commit." } else { held_text(held) } } }
     let args: Vec<str> = ["--literal-pathspecs", "commit"]
     if go.amend { args.push("--amend") }
     if go.message.trim().is_empty() { args.push("--no-edit") } else { args.push("--message=${go.message.trim()}") }
@@ -157,7 +160,7 @@ priv fn push_branch(setup: Setup, f: Folder, over: bool, mut went: wire.GitWent)
         return
     }
     Steps.step(STEP_PUSH, "run", "")
-    let to = if s.upstream.is_empty() { s.branch.clone() } else { s.upstream.replace("origin/", "") }
+    let to = if s.upstream.is_empty() { s.branch.clone() } else { s.upstream[7..s.upstream.len()].clone() }
     let args: Vec<str> = ["push", "--progress", "--set-upstream"]
     if over && !s.upstream.is_empty() { args.push("--force-with-lease=$to:${git(setup, f.path, ["rev-parse", "refs/remotes/${s.upstream}"])?.trim()}") }
     args.push("origin")
@@ -229,7 +232,13 @@ pub fn settle_file(setup: Setup, f: Folder, path: str, side: str) needs { std.sy
     if !conflicts_of(setup, f)?.contains(path) { fail Refused { text: "This file has no conflict any more." } }
     if side == "ours" || side == "theirs" {
         // A side that deleted the file has nothing to check out.
-        if !git_ok(setup, f.path, ["checkout", "--$side", "--", path.clone()]) { let _ = git(setup, f.path, ["rm", "-q", "-f", "--", path.clone()])?; return }
+        let stage = if side == "ours" { "2" } else { "3" }
+        let entries = git(setup, f.path, ["ls-files", "--unmerged", "-z", "--", path.clone()])?
+        if !zero_list(entries).any({ line => line.split("\t")[0].ends_with(" $stage") }) {
+            let _ = git(setup, f.path, ["rm", "-q", "-f", "--", path.clone()])?
+            return
+        }
+        let _ = git(setup, f.path, ["checkout", "--$side", "--", path.clone()])?
     } else {
         let text = std.sys.Fs.read_text("${f.path}/$path") ?? ""
         if text.lines().any({ l => l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") }) { fail Refused { text: "There are still marks of the conflict in $path." } }
@@ -252,12 +261,12 @@ pub fn end_middle(setup: Setup, f: Folder, how: str) needs { std.sys.Process, st
 pub fn explained(e: Refused) -> Refused {
     let low = std.text.lower(e.text)
     let known: [(str, str); 19] = [
-        ("host key verification failed", "The server does not know the key of this Git host. Connect once by hand with ssh on the server, and check the key.")
+        ("host key verification failed", "The server does not know the key of this Git host. Check the host address in the project settings or use its HTTPS address.")
         ("permission denied (publickey", "The Git host does not accept the SSH key of the server. Add the key there, or use an HTTPS address.")
-        ("authentication failed", "The Git host does not accept the sign-in of the server. Sign in to Git on the server again.")
-        ("could not read username", "The server is not signed in at the Git host. Sign in to Git on the server.")
-        ("could not read password", "The server is not signed in at the Git host. Sign in to Git on the server.")
-        ("invalid username or", "The Git host does not accept the sign-in of the server. Sign in to Git on the server again.")
+        ("authentication failed", "The Git host does not accept the sign-in of the server. Check the account in Settings, Source control.")
+        ("could not read username", "The server is not signed in at the Git host. Check the account in Settings, Source control.")
+        ("could not read password", "The server is not signed in at the Git host. Check the account in Settings, Source control.")
+        ("invalid username or", "The Git host does not accept the sign-in of the server. Check the account in Settings, Source control.")
         ("could not resolve host", "The Git host cannot be found. Check the address and the network of the server.")
         ("connection refused", "The Git host does not answer. Try again later.")
         ("connection timed out", "The Git host does not answer. Try again later.")

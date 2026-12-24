@@ -149,7 +149,11 @@ priv fn clear_rest(path: str) needs { std.sys.Fs } fails { Refused } {
 
 /// The commit that a new branch starts from: the branch of the remote, or the one of this server.
 priv fn start_of(setup: Setup, repo: str, wish: TreeWish, local: bool) -> str needs { std.sys.Process } {
-    if local && !wish.base.is_empty() && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/${wish.base}"]) { return "refs/heads/${wish.base}" }
+    if !wish.base.is_empty() && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/${wish.base}"]) {
+        if local { return "refs/heads/${wish.base}" }
+        let upstream = (git(setup, repo, ["rev-parse", "--symbolic-full-name", "${wish.base}@{upstream}"]) ?? "").trim()
+        if upstream.starts_with("refs/remotes/origin/") && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", upstream.clone()]) { return upstream }
+    }
     base_of(setup, repo, wish.base)
 }
 

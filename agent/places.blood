@@ -82,7 +82,7 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
         defer std.sys.Fs.close_quiet(move held)
         let plan = tree_note(home, thread).plan.clone()
         if local_base { plan.local = true }
-        if submodules { plan.modules = "" }
+        if submodules && plan.modules.is_empty() { plan.modules = "all" }
         provide { NoSteps } {
             path = make_tree(setup, TreeWish { thread: thread.clone(), url: url.clone(), base: base.clone(), branch: branch.clone() }, plan)?
             let _ = fill_modules(setup, path, plan, url)?

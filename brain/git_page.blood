@@ -79,6 +79,7 @@ pub fn World.git_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
     let what = q.at(2)
+    if w.is_swept_now(id) { return .Say("This folder is being checked for cleanup. Try again shortly.") }
     if what == "cancel-setup" { return w.cancel_setup(id) }
     if what == "refresh" { w.look_at_git(t, q.at(3) == "fetch"); return .Done }
     if !w.has_git(t) { return .Say("Git of this thread cannot be reached right now.") }
@@ -156,8 +157,13 @@ priv fn World.hand_conflicts(mut w: World, t: Thread) -> Reply needs { Change } 
 /// `/changes/<thread>/commit` and `/push`, for a project.
 pub fn World.git_go(mut w: World, t: Thread, q: Req) -> Reply needs { Change } {
     let id = t.id.clone()
+    if w.is_swept_now(id) { return .Say("This folder is being checked for cleanup. Try again shortly.") }
     if w.git_busy(id) { return .Say("Git is still busy with the step before.") }
     let how = q.field("how")
+    if how == "branch" {
+        let why = w.git_guard(t)
+        if !why.is_empty() { return .Say(why) }
+    }
     let push = q.at(2) == "push"
     if q.field("message").len() > 10_000 { return .Say("The message is longer than 10,000 characters.") }
     let go = wire.GitGo { commit: !push, push: push || how == "both", message: q.field("message").trim(), amend: how == "amend", over: q.at(3) == "over" }
@@ -191,6 +197,8 @@ priv fn World.follow_wish(mut w: World, t: Thread, wish: GitWish) needs { Change
 }
 
 priv fn World.name_wish(mut w: World, t: Thread, wish: GitWish, answer: str) needs { Change } {
+    let why = w.git_guard(t)
+    if !why.is_empty() { w.git_failed(t.id, why); return }
     let name = w.branch_name(t.workspace, t.project, answer)
     if name.is_empty() { name = "${w.branch_prefix(t.workspace, t.project)}${branch_words(short_title(if wish.go.message.is_empty() { t.title } else { wish.go.message }), false)}" }
     if name.ends_with("/") || name.is_empty() { name.push("update") }

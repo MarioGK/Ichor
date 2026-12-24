@@ -573,7 +573,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = usual
     b.proves("old.composer.mention-repo")
 
-    b.step("Commit and push one repository of a thread")?
+    b.step("Switch between the changes of two repositories")?
     let _ = px_sh(w, "echo change >> $tree/api/README.md; echo new > $tree/packages/ui/button.css")?
     open_panel(mut b, "changes")?
     b.see("2 repositories changed", "#suite")?
@@ -585,8 +585,13 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("README.md", "#panel")?
     b.choose("changes.repo", "packages/ui")?
     b.see("button.css", "#diff")?
+    b.gone("README.md", "#diff")?
     b.choose("changes.repo", "api")?
     b.see("README.md", "#diff")?
+    b.gone("button.css", "#diff")?
+    b.proves("old.git.multi-repo")
+
+    b.step("Push the changes of the selected repository")?
     px_expand(mut b, "api")?
     b.fill("suite.message", "Change the interface")?
     b.click_for("suite.commit", .Text("↑1"))?

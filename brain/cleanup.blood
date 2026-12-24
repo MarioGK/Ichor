@@ -42,6 +42,7 @@ pub fn World.is_swept_now(w: World, thread: str) -> bool {
 /// Why a folder must stay, whatever the rules say.
 priv fn World.tree_in_use(w: World, t: Thread) -> str {
     if !t.turn.is_empty() || !t.queue.is_empty() || (t.state != .Idle && t.state != .Failed) { return "The thread works." }
+    if w.git_busy(t.id) || w.looks.values().any({ l => l.part == "switch:${t.id}" || l.part == "discard:${t.id}" }) { return "Git is busy in this folder." }
     if !t.copy_from.is_empty() || w.is_preparing(t.id) { return "The thread is being prepared." }
     if w.threads.rows.values().any({ x => x.folder == t.id }) { return "Another thread works in this folder." }
     // A shell keeps its folder, also while nobody looks. A command that ended does not.
@@ -110,7 +111,9 @@ pub fn World.start_sweep(mut w: World, workspace: Option<str>, by_hand: bool) ->
     for host in hosts {
         for keep in ["", "any", "tracked"] {
             let (go, stay) = w.sweep_list(host, workspace, keep)
-            for s in stay { report.trees.push(CleanEntry { host: host.clone(), tree: s.clone() }) }
+            for s in stay {
+                if report.trees.len() < 200 { report.trees.push(CleanEntry { host: host.clone(), tree: s.clone() }) } else { report.more += 1 }
+            }
             // One question of each server also names lost folders and old files.
             if go.is_empty() && !(keep == "" && (by_hand || captures + logs > 0)) { continue }
             for g in go { names.push("${g.thread}|") }
@@ -118,7 +121,7 @@ pub fn World.start_sweep(mut w: World, workspace: Option<str>, by_hand: bool) ->
             w.look(host, .Scratch { thread: "sweep" }, .Agent(.Git(.Sweep { trees: go, known: known.clone(), keep: keep.clone(), captures: if keep == "" { captures } else { 0 }, logs: if keep == "" { logs } else { 0 } })), "sweep:$keep:$host")
         }
     }
-    w.seen.insert("sweeping", Answer { text: names, at: now() })
+    if asked { w.seen.insert("sweeping", Answer { text: names, at: now() }) }
     if asked || by_hand { w.seen.insert("swept", Answer { text: std.json.encode(report), at: now() }) }
     w.touch_cleaned()
     asked
@@ -141,14 +144,19 @@ pub fn World.sweep_done(mut w: World, part: str, answer: Answer) needs { Change 
     if !answer.error.is_empty() { report.errors.push("${w.host_name(host)}: ${answer.error}") }
     for s in got.trees {
         if s.outcome == "gone" || s.outcome == "removed" {
-            if w.threads.has(s.thread) && s.kind == "tree" {
-                w.set_pref(.Thread(s.thread.clone()), "git.gone", "${now()}")
-                let _ = w.seen.remove("diff:${s.thread}")
-                w.touch("head:${s.thread}")
-            }
+            if s.kind == "tree" { got.gone.push(s.thread.clone()) }
         }
         if s.outcome == "gone" { continue }
         if report.trees.len() < 200 { report.trees.push(CleanEntry { host: host.clone(), tree: s.clone() }) } else { report.more += 1 }
+    }
+    for id in got.gone {
+        let .Some(t) = w.threads.find(id) else { continue }
+        if t.host != host || !w.is_swept_now(id) { continue }
+        w.set_pref(.Thread(id.clone()), "git.gone", "${now()}")
+        let _ = w.seen.remove("diff:$id")
+        let _ = w.seen.remove("git:$id")
+        w.touch("git:$id")
+        w.touch("head:$id")
     }
     report.more += got.more
     w.seen.insert("swept", Answer { text: std.json.encode(report), at: now() })

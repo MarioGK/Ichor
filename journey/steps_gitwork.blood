@@ -35,6 +35,14 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.look("branch-at-thread")?
     b.click_for("thread.branch", .Page("panel=changes"))?
     b.see("noe/th_work", "git.branch")?
+    open_panel(mut b, "details")?
+    b.wait_for("Git is hidden in Details by default", "!document.querySelector('[data-detail=gitActions]')")?
+    b.right_click("details.branch")?
+    b.pick("details.item", "Git", .Any)?
+    b.see("Commit, push and compare", "[data-detail=gitActions]")?
+    b.press("Escape")?
+    b.click_for("details.git", .Page("panel=changes"))?
+    b.see("noe/th_work", "git.branch")?
     b.proves("t3.git.details-row")
 
     gitwork_files(mut b, w, tree)?
@@ -128,6 +136,7 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     b.see("All 1 file +1 −0", ".git-sum")?
     b.fill("changes.message", "Add grey")?
     b.click_for("changes.both", .Text("long tests"))?
+    b.wait_for("the commit has finished and the push runs", "[...document.querySelectorAll('#git-state .git-steps li')].map(e => e.dataset.state).join(' ') === 'done run'")?
     b.click_for("git.cancel", .Text("This was cancelled."))?
     b.see("The commit is made, but it was not pushed.", "#action")?
     b.see("1 ahead of origin/noe/th_work", ".git-counts")?
@@ -212,7 +221,6 @@ priv fn gitwork_branches(mut b: Browser, w: World, tree: str) needs { Drive } fa
     b.gone("noe/th_mate", "git.switch")?
     b.pick("git.switch", "noe/th_work", .Text("Now on noe/th_work."))?
     b.proves("old.git.branches")
-    b.proves("old.git.worktrees")
 
     b.step("Notice that the branch changed outside of Noe")?
     let _ = git_run(tree, w.folder, ["switch", "-q", "paint/new-boats"])?
@@ -277,14 +285,21 @@ priv fn gitwork_conflicts(mut b: Browser, w: World, tree: str) needs { Drive } f
 
 priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails { Fault } {
     b.step("A model writes the message and names the branch")?
-    let _ = w.model(.Claude)?
+    let model = git_journey_model(w)?
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.model-small", model)?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/t/th_work?panel=changes")?
+    gitwork_hook(w, "pre-commit", "echo checking the new branch; sleep 4")?
     git_put("$tree/docs/opening-hours.md", "# Opening hours\n\nThe harbour is open from 6 to 22 on every day.\n")?
     gitwork_again(mut b)?
     b.see("All 1 file +3 −0", ".git-sum")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.click_for("changes.ways", .Text("Commit on a new branch"))?
-    b.click_for("changes.on-branch", .Text("Write the message"))?
+    b.click_for("changes.on-branch", .Text("checking the new branch"))?
+    b.wait_for("the new branch is ready before the commit finishes", "[...document.querySelectorAll('#git-state .git-steps li')].map(e => e.dataset.state).join(' ') === 'done run'")?
+    b.see("New branch", "#git-state .git-steps")?
     b.look("message-written")?
     b.see("Committed ", "#action")?
     b.patience_ms = usual
@@ -294,6 +309,8 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     let branch = git_run(tree, w.folder, ["branch", "--show-current"])?
     if !branch.starts_with("noe/") || branch == "noe/th_work" { fail Fault.Wrong("The branch has no name from the change: $branch") }
     b.see(branch, "git.branch")?
+    gitwork_hook(w, "pre-commit", "")?
+    b.proves("t3.git.progress")
     b.proves("t3.git.commit-generated")
     b.proves("t3.git.commit-new-branch")
 
@@ -323,24 +340,29 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     if fourth.starts_with("SHIPLOG") || !fourth.starts_with("Add ") { fail Fault.Wrong("The history says \"Add ...\", and the message is: $fourth") }
     b.proves("t3.generated-text.style")
 
-    gitwork_writer(mut b, w, tree)?
-
     b.step("The files change on the page while the model works, and a taken branch leads to its folder")?
     b.open("${w.origin}/t/th_work?panel=changes")?
-    b.see("Nothing to commit or push.", "#git-state ~ form")?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.see("Publish the branch", "changes.push")?
+    b.choose("composer.model", model)?
     b.fill("composer.text", "Write the word soup into docs/soup.md with one shell command. Then run the command sleep 25. Then reply only with ready.")?
     b.click_for("composer.send", .Text("Working"))?
     b.patience_ms = 60_000
     b.wait_for("the new file is listed while the model still works", "document.querySelector('.git-files')?.textContent.includes('docs/soup.md') && !!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.see("All 1 file +1 −0", ".git-sum")?
+    b.see("over main", ".git-counts")?
+    b.proves("t3.branches.status")
     b.wait_for("the model is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
+    b.step("A branch that is already checked out takes the thread to its folder")?
     b.press("Control+Shift+G")?
     b.fill("git.find", "th_mate")?
     b.pick("git.switch", "noe/th_mate", .Text("From here on this thread works in the folder of \"Mend the nets\"."))?
     b.see("noe/th_mate", "git.branch")?
     if git_run(tree, w.folder, ["status", "--porcelain"])?.is_empty() { fail Fault.Wrong("The old folder lost its changes") }
     b.proves("t3.branches.switch")
+    b.proves("old.git.worktrees")
+    b.step("Choose the writer for commits on the second branch")?
+    gitwork_writer(mut b, w, git_tree(w, "th_mate")?)?
 }
 
 /// Lets a model write the message for a new file, and returns its first line.
@@ -351,8 +373,8 @@ priv fn gitwork_written(mut b: Browser, w: World, tree: str, file: str, text: st
     b.see("All 1 file", ".git-sum")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
-    b.click_for("changes.commit", .Text("Write the message"))?
-    b.see("Committed ", "#action")?
+    b.click_for("changes.commit", .Sends("/commit"))?
+    b.wait_for("the new message, after the previous one", "!document.querySelector('#git-state .git-steps') && document.querySelector('#action')?.innerText.includes('Committed ') && !document.querySelector('.git-files')")?
     b.patience_ms = usual
     if gitwork_head(w, tree)? == before { fail Fault.Wrong("There is no new commit") }
     git_run(tree, w.folder, ["log", "-1", "--format=%s"])?
@@ -373,8 +395,9 @@ priv fn gitwork_writer(mut b: Browser, w: World, tree: str) needs { Drive } fail
     b.click_for("text-service.save", .Sends("/settings/texts/service"))?
     b.see("The list is up to date.", "#text-services")?
     b.open("${w.origin}/settings/texts")?
-    let own = b.read("[...document.querySelectorAll('[data-c=\"texts.model-git\"] option')].map(o => o.value).filter(v => v.startsWith('service:') && v.includes('haiku')).pop() || ''")?
-    if own.is_empty() { fail Fault.Wrong("The menu for Git does not offer the models of the service") }
+    let approved = texts_test_model(mut b, w)?
+    let own = b.read("[...document.querySelectorAll('[data-c=\"texts.model-git\"] option')].map(o => o.value).find(v => v.startsWith('service:') && v.endsWith('/$approved')) || ''")?
+    if own.is_empty() { fail Fault.Missing("The service has no approved model for Git") }
     b.choose("texts.model-git", own)?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     let _ = gitwork_written(mut b, w, tree, "docs/bells.md", "The bell rings in fog.\n")?

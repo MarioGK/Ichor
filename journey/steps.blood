@@ -524,6 +524,9 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.feature("Git and worktrees")
             let done = try git_steps(mut b, mut w)
             b.end_feature(move done)
+            b.feature("Git hosts and sign-in")
+            let hosts = try git_addresses(mut b, mut w)
+            b.end_feature(move hosts)
         }
         "gitwork" => {
             b.feature("Commits, branches and conflicts")

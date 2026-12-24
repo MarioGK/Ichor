@@ -27,12 +27,16 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
 
     git_clean(mut b, mut w, project)?
     git_rules(mut b, w, project)?
-    git_addresses(mut b, mut w)?
-    let model = w.model(.Claude)?
+    let model = git_journey_model(w)?
     git_setup(mut b, w, project, model)?
     git_start(mut b, w, project, model)?
     git_share(mut b, w, project, model)?
     git_again(mut b, w, project, model)?
+}
+
+priv fn git_journey_model(w: World) -> str fails { Fault } {
+    if (try w.model(.Codex)) is .Ok(id) { return "codex/$id" }
+    "claude/${w.model(.Claude)?}"
 }
 
 priv fn git_run(folder: str, home: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
@@ -85,7 +89,7 @@ priv fn git_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } {
 priv fn git_setup(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("Watch a worktree being prepared")?
     b.open("${w.origin}/p/$project")?
-    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.model", model)?
     b.fill("composer.text", "Reply only with ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -95,7 +99,7 @@ priv fn git_setup(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.wait_for("the setup command runs after the other steps", "[...document.querySelectorAll('#prep li')].map(e => e.dataset.state).join(' ') === 'done done done done run wait'")?
     b.see("tail of the setup", "#prep .git-lines")?
     b.look("preparing")?
-    b.wait_for("the steps are gone and Claude answered", "document.querySelector('#prep').hidden && document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("the steps are gone and the model answered", "document.querySelector('#prep').hidden && document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
     let tree = git_tree(w, thread)?
     for f in ["lib/crane/crane.txt", "lib/crane/bolt/bolt.txt", "docs/guide.md"] { if !(std.sys.Fs.exists("$tree/$f") ?? false) { fail Fault.Wrong("$f is missing in the worktree") } }
@@ -232,7 +236,7 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
 
 /// Starts a thread on the page of the project and returns its id.
 priv fn git_send(mut b: Browser, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.model", model)?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.where()?.split("/t/")[1].split("?")[0].clone()
@@ -241,7 +245,7 @@ priv fn git_send(mut b: Browser, model: str, text: str) -> str needs { Drive } f
 priv fn git_answered(mut b: Browser) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 90_000
-    b.wait_for("Claude to answer", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("the model to answer", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
 }
 
@@ -324,7 +328,7 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.step("Another prefix, no prefix, and names by the kind of work")?
     for (mode, prefix) in [("prefix", "Dock/two"), ("prefix", "-"), ("meaning", "")] {
         b.open("${w.origin}/settings/texts?project=$project")?
-        b.choose("texts.branch", mode)?
+        if b.value("texts.branch")? != mode { b.choose("texts.branch", mode)? }
         b.fill("texts.prefix", prefix)?
         b.click_for("texts.save", .Sends("/settings/texts/save"))?
         b.open("${w.origin}/p/$project")?
@@ -393,6 +397,8 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     git_answered(mut b)?
     let shared = git_run(git_tree(w, first)?, w.folder, ["branch", "--show-current"])?
     b.see(shared, "article.it .md")?
+    let path = git_tree(w, first)?
+    b.wait_for("both worktree tools returned the shared path and branch", "[...document.querySelectorAll('#turns details pre:last-child')].filter(e => e.textContent.includes(${std.json.encode(path)}) && e.textContent.includes(${std.json.encode(shared)})).length >= 2")?
     if git_tree_exists(w, second) { fail Fault.Wrong("The second thread got a worktree of its own") }
     b.proves("t3.worktrees.reuse")
     b.proves("t3.worktrees.status-tool")
@@ -580,13 +586,14 @@ priv fn git_try(mut b: Browser, w: World, name: str, url: str) needs { Drive } f
     b.fill("project.name", name)?
     b.fill("project.url", url)?
     b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", git_journey_model(w)?)?
     b.fill("composer.text", "Reply only with ready.")?
     b.click_for("composer.send", .Page("/t/th_"))?
 }
 
 priv fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Known failures of Git say what to do")?
-    let _ = w.model(.Claude)?
+    let _ = git_journey_model(w)?
     git_try(mut b, w, "Nobody there", "http://127.0.0.1:9/a.git")?
     b.see("The Git host does not answer. Try again later.", "#prep")?
     b.see("Git said:", "#prep")?
@@ -608,7 +615,7 @@ priv fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     c.args = ["+x", "${w.folder}/askpass.sh"]
     let _ = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("chmod: $e") }
     w.stop_workers()?
-    w.worker_env = ["GIT_ASKPASS=${w.folder}/askpass.sh"]
+    w.worker_env = ["T3CODE_GIT_PRESERVE_ASKPASS=1", "GIT_ASKPASS=${w.folder}/askpass.sh"]
     w.start_workers()?
     b.open("${w.origin}/settings/servers")?
     b.patience_ms = 40_000
