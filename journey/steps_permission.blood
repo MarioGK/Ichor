@@ -267,6 +267,9 @@ priv fn running_questions(mut b: Browser, w: World) needs { Drive } fails { Faul
 }
 
 /// Words of the model in the thread, as a condition.
+/// The text of a conversation together with its finished work, which only arrives when somebody opens it.
+priv const ALL_WORK: str = "([...document.querySelectorAll('#turns details[data-load]:not([open])')].forEach(e => { e.open = true }), document.querySelector('#turns').textContent)"
+
 priv fn model_says(pattern: str) -> str { "[...document.querySelectorAll('.it')].some(e => $pattern.test(e.innerText))" }
 
 priv fn permission_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -498,9 +501,9 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     let short_one = b.where()?
 
     b.step("The model asks for three values in one card")?
-    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Login of the test server, the reason To sign in there, the url https://example.com/login, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
+    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Login of the test server, the reason To sign in there, the url http://login.test/new, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
     asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.save\"]')")?
-    b.wait_for("label, reason, link, fields and the longest time", "(t => ['Login of the test server', 'To sign in there', 'https://example.com/login', 'Email address', 'Code (optional)', 'It waits 60 minutes.'].every(x => t.includes(x)))(document.querySelector('#asks').innerText) && document.querySelector('[data-c=\"give.link\"]').href === 'https://example.com/login'")?
+    b.wait_for("label, reason, link, fields and the longest time", "(t => ['Login of the test server', 'To sign in there', 'http://login.test/new', 'Email address', 'Code (optional)', 'It waits 60 minutes.'].every(x => t.includes(x)))(document.querySelector('#asks').innerText) && document.querySelector('[data-c=\"give.link\"]').href === 'http://login.test/new'")?
     b.look("secret-request")?
     b.fill("give.text", "anna@example.com")?
     b.click_for("give.save", .Text("Password is missing."))?
@@ -509,8 +512,8 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click("give.show")?
     b.wait_for("the value is shown", "document.querySelector('[data-c=\"give.value\"]').type === 'text'")?
     b.click_for("give.save", .Sends("/give"))?
-    asked_long(mut b, "the command got the right value, in the same turn", "document.querySelector('#turns').textContent.includes('${brain.sha256(ONCE)}') && document.querySelectorAll('#turns .turn').length === 1")?
-    b.wait_for("the visible one too, and the path is gone at the second reading", "(t => t.includes('anna@example.com') && /No such file/i.test(t))(document.querySelector('#turns').textContent)")?
+    asked_long(mut b, "the command got the right value, in the same turn", "$ALL_WORK.includes('${brain.sha256(ONCE)}') && document.querySelectorAll('#turns .turn').length === 1")?
+    b.wait_for("the visible one too, and the path is gone at the second reading", "(t => t.includes('anna@example.com') && /No such file/i.test(t))($ALL_WORK)")?
     asked_long(mut b, "the model is done", model_says("/entered/i"))?
     if b.read("document.documentElement.outerHTML")?.contains(ONCE) { fail Fault.Wrong("The page shows the value") }
     let places = w.places_with(ONCE)?
@@ -546,6 +549,7 @@ priv fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fau
     asked_long(mut b, "the model is done", model_says("/finished/i"))?
     b.proves("t3.approval.subagent")
     b.pick("about.open", "Folder maker", .Page("/t/th_he"))?
+    open_work(mut b)?
     b.see("mkdir helper_folder", "item.command")?
     b.see("takes no messages", "#read-only")?
     b.click_for("read-only.parent", .Page("/t/th_"))?

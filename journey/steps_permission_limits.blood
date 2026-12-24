@@ -11,7 +11,7 @@ pub fn permission_ceiling(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.step("A subagent cannot have more permission than the thread that starts it")?
     begin(mut b, w, "ask", "Call the tool delegate_task of the server noe with the task: Use the Bash tool to run exactly this command: mkdir child_folder and then reply done. Give it the title Folder child and the mode full. It is refused. Then call delegate_task again with the same task and title and without a mode. After that reply only with the word started.")?
     approve_when(mut b, "full")?
-    asked_long(mut b, "the call was refused with a reason", "document.querySelector('#turns').textContent.includes('so nothing that it starts can have')")?
+    asked_long(mut b, "the call was refused with a reason", "$ALL_WORK.includes('so nothing that it starts can have')")?
     approve_when(mut b, "delegate_task")?
 
     b.step("What the subagent asks is in the thread that started it, with its name, and can be answered there")?
@@ -29,11 +29,10 @@ pub fn permission_ceiling(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click("composer.plan")?
     b.fill("composer.text", "Call the tool delegate_task of the server noe with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    asked_long(mut b, "the subagent, after a request if there is one", "[...document.querySelectorAll('#turns a')].some(e => e.innerText.includes('Planning child')) || document.querySelector('[data-c=\"approval.allow\"]')")?
+    asked_long(mut b, "the subagent, after a request if there is one", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child')) || document.querySelector('[data-c=\"approval.allow\"]')")?
     if b.controls()?.contains("approval.allow") { b.click_for("approval.allow", .Sends("/allow"))? }
-    asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns a')].some(e => e.innerText.includes('Planning child'))")?
-    let child = b.read("[...document.querySelectorAll('#turns a')].find(e => e.innerText.includes('Planning child')).href")?
-    b.open(child)?
+    asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
+    b.pick("about.open", "Planning child", .Page("/t/th_"))?
     b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
     asked_long(mut b, "its plan", "document.querySelector('.plan-card')")?
     b.proves("t3.permissions.plan-mode")
@@ -223,7 +222,7 @@ pub fn permission_reference(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.fill("give.from", reference)?
     b.click_for("give.save", .Sends("/give"))?
     asked_long(mut b, "the model is done", model_says("/opened/i"))?
-    b.wait_for("1Password gave a value", "!document.querySelector('#turns').textContent.includes('could not read the reference')")?
+    b.wait_for("1Password gave a value", "(t => document.querySelector('#turns .turn-work[open] .step') && !t.includes('could not read the reference'))($ALL_WORK)")?
     b.proves("t3.secret.request-reference")
 }
 

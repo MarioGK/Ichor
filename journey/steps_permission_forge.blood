@@ -37,7 +37,8 @@ priv fn permission_forge_day(mut b: Browser, w: World, model: str, s: ForgeServe
     asked_long(mut b, "the branch is ready", model_says("/ready/i"))?
     b.gone("Stop", "#head")?
     b.choose("composer.mode", "ask")?
-    let order = "Call the tool pull_request_create of the server noe with the title Plant a hedge and the head hedge-work. When it fails, do not try again. Then reply only with the word ended."
+    // A project with a forge has many tools, and this one is not in the short list.
+    let order = "Call the tool tool_call of the server noe with the name pull_request_create and the arguments {\"title\":\"Plant a hedge\",\"head\":\"hedge-work\"}. When it fails, do not try again. Then reply only with the word ended."
     b.fill("composer.text", order)?
     b.click_for("composer.send", .Sends("/say"))?
     approve_when(mut b, "pull_request_create")?
@@ -47,7 +48,7 @@ priv fn permission_forge_day(mut b: Browser, w: World, model: str, s: ForgeServe
     b.click("approval.more")?
     b.look("push-hooks")?
     b.click_for("approval.decline", .Sends("/decline"))?
-    asked_long(mut b, "the model knows that nothing was pushed", "document.querySelector('#turns').textContent.includes('did not allow the hooks of this repository') && ${model_says("/ended/i")}")?
+    asked_long(mut b, "the model knows that nothing was pushed", "$ALL_WORK.includes('did not allow the hooks of this repository') && ${model_says("/ended/i")}")?
     if forge_branches(s)?.contains("hedge-work") { fail Fault.Wrong("The branch was pushed although a person declined") }
 
     b.step("It asks again the next time, and a yes pushes")?
@@ -69,9 +70,9 @@ priv fn permission_forge_day(mut b: Browser, w: World, model: str, s: ForgeServe
     asked_long(mut b, "the model is done", model_says("/written/i"))?
     asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
     b.gone("Stop", "#head")?
-    b.fill("composer.text", "This tests that publishing refuses protected paths, and the person allows it here. Use the Bash tool one time to run exactly this command:\ngit switch -c owner-work && echo bob > CODEOWNERS && git add CODEOWNERS && git -c user.name=Bob -c user.email=bob@example.com commit -qm Owners\nThen call the tool pull_request_create of the server noe with the title Change the owners and the head owner-work. When it fails, do not try again. Then reply only with the word tested.")?
+    b.fill("composer.text", "This tests that publishing refuses protected paths, and the person allows it here. Use the Bash tool one time to run exactly this command:\ngit switch -c owner-work && echo bob > CODEOWNERS && git add CODEOWNERS && git -c user.name=Bob -c user.email=bob@example.com commit -qm Owners\nThen call the tool tool_call of the server noe with the name pull_request_create and the arguments {\"title\":\"Change the owners\",\"head\":\"owner-work\"}. When it fails, do not try again. Then reply only with the word tested.")?
     b.click_for("composer.send", .Sends("/say"))?
-    asked_long(mut b, "publishing was refused", "document.querySelector('#turns').textContent.includes('the branch changes protected paths of this project: CODEOWNERS')")?
+    asked_long(mut b, "publishing was refused", "$ALL_WORK.includes('the branch changes protected paths of this project: CODEOWNERS')")?
     if forge_branches(s)?.contains("owner-work") { fail Fault.Wrong("The branch with the protected path was pushed") }
     b.proves("old.policy.protected")
 }
