@@ -99,7 +99,7 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     [
         CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), SteerQuest.entry(), MessageThread.entry(),
         ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(), SuggestBot.entry(),
-        McpWorkspace.entry(), McpModel.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(),
+        McpWorkspace.entry(), ModelRules.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(),
     ]
 }
 
@@ -107,7 +107,7 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
     if name == "message_bot" && !by.thread.agent.is_empty() { return w.message_bot(by, read_args<MessageBot>(args)?) }
     if !is_bot(by) { return .Err("There is no tool named $name.") }
     if name == "workspace_info" { return w.mcp_workspace(by, read_args<McpWorkspace>(args)?) }
-    if name == "set_bot_model" { return w.mcp_set_model(by, read_args<McpModel>(args)?) }
+    if name == "model_rules" { return w.use_model_rules(by, read_args<ModelRules>(args)?) }
     if name == "read_skill" { return w.mcp_read_skill(by, read_args<McpReadSkill>(args)?) }
     if name == "save_skill" { return w.mcp_save_skill(by, read_args<McpSaveSkill>(args)?) }
     if name == "add_bot_rule" { return w.mcp_rule(by, read_args<McpBotRule>(args)?) }
