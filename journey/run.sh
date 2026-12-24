@@ -111,7 +111,7 @@ case "$(uname -sm)" in
 esac
 wait
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
-if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
+if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} && " $* " != *" signins "* ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")
 export NOE_JOURNEY
 exec blood test journey --show-output

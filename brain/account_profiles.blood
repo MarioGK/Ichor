@@ -9,6 +9,7 @@ pub struct AccountProfile {
     pub color: str = "",
     pub binary: str = "",
     pub home: str = "",
+    pub shadow: str = "",
     pub endpoint: str = "",
     pub args: str = "",
     pub models: Vec<str> = [],
@@ -93,16 +94,26 @@ pub fn AccountProfile.key_name(a: AccountProfile) -> str {
 }
 
 pub fn World.profile_ready(w: World, workspace: str, a: AccountProfile) -> bool {
-    if !w.policy.allows(a.provider) || (w.policy.fixed(a.provider) && (!a.endpoint.is_empty() || !a.home.is_empty())) { return false }
+    if !w.policy.allows(a.provider) || (w.policy.fixed(a.provider) && (!a.endpoint.is_empty() || !a.home.is_empty() || !a.shadow.is_empty())) { return false }
     if a.method == "own" {
         let .Some(pool) = w.pools.get_view(a.pool_key) else { return false }
         return pool.up && pool.accounts.any({ x => x.provider == a.provider && !x.off && x.broken.is_empty() })
     }
     if a.method == "shared" { return w.workspace_doc(workspace).offers.any({ o => o.provider == a.provider }) }
-    if a.method == "server" { return w.may_use_servers(workspace) && w.hosts.rows.values().any({ h => h.offers.any({ o => o.provider == a.provider && o.signed_in }) }) }
+    if a.method == "server" { return w.may_use_servers(workspace) && w.hosts.rows.values().any({ h => w.local_profile_ready(h, a, workspace) }) }
     if a.method == "enterprise" || a.method == "platform" { return !a.project.is_empty() && !a.location.is_empty() }
     let .Some(s) = w.secret_of(a.key_name(), "", workspace, "profile:${a.id}") else { return false }
     w.values.contains(s.id)
+}
+
+pub fn World.local_profile_ready(w: World, h: Host, a: AccountProfile, workspace: str) -> bool {
+    if !a.shadow.is_empty() { return w.pref(.Host(h.id.clone()), a.shadow_key(workspace)) == "ready" }
+    h.offers.any({ o => o.provider == a.provider && o.signed_in })
+}
+
+pub fn AccountProfile.shadow_key(a: AccountProfile, workspace: str) -> str {
+    let parts: Vec<str> = [workspace.clone(), a.id.clone(), a.home.clone(), a.shadow.clone()]
+    "account.shadow.${sha256(std.json.encode(parts))}"
 }
 
 pub fn World.selected_profile(w: World, t: Thread) -> Option<AccountProfile> {
@@ -135,7 +146,7 @@ pub fn World.profile_launch(w: World, t: Thread) -> wire.ProviderLaunch {
         let kind = match a.method { "key" => "gemini-api-key", "enterprise" => "oauth-business", _ => "agent-platform" }
         google_settings = "{\"auth\":{\"type\":\"$kind\"},\"gcp\":{\"project\":${std.json.encode(a.project)},\"location\":${std.json.encode(a.location)}}}"
     }
-    wire.ProviderLaunch { vars, endpoint, google_settings, binary: a.binary.clone(), args: profile_args(a.args) ?? [] }
+    wire.ProviderLaunch { vars, endpoint, google_settings, shadow: a.shadow.clone(), binary: a.binary.clone(), args: profile_args(a.args) ?? [] }
 }
 
 pub fn World.stop_profile(mut w: World, workspace: str, id: str, project: str) needs { Change } {
@@ -179,10 +190,11 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !among(["", "blue", "violet", "pink", "teal", "orange", "green", "sky"], a.color) { return .Missing }
             a.binary = q.field("binary").trim()
             a.home = q.field("home").trim()
+            a.shadow = q.field("shadow").trim()
             a.endpoint = q.field("endpoint").trim()
             a.args = q.field("args").trim()
             if (!q.can(EVERYTHING) || w.policy.fixed(a.provider)) && !creating && w.account_profile(workspace, id) is .Some(previous) {
-                if !previous.binary.is_empty() || !previous.home.is_empty() || !previous.args.is_empty() { return .Say("Only the installation owner can edit this account when launch settings are unlocked.") }
+                if !previous.binary.is_empty() || !previous.home.is_empty() || !previous.shadow.is_empty() || !previous.args.is_empty() { return .Say("Only the installation owner can edit this account when launch settings are unlocked.") }
             }
             a.project = q.field("cloud").trim()
             a.location = q.field("region").trim()
@@ -197,7 +209,11 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !a.home.is_empty() && !a.home.starts_with("/") && !a.home.starts_with("~/") { return .Say("Use an absolute config folder or start with ~/.") }
             if !a.binary.is_empty() && !a.binary.starts_with("/") && !a.binary.starts_with("~/") && !profile_name_ok(a.binary, false) { return .Say("Use an absolute program path or a command name.") }
             if a.name.len() > 90 || a.args.len() > 4096 || profile_args(a.args).is_none() { return .Say("Check the display name and the quotes in the launch arguments.") }
-            if !a.args.is_empty() || !a.home.is_empty() || !a.binary.is_empty() {
+            if !a.shadow.is_empty() {
+                if a.provider != .Codex || method != "server" { return .Say("For a shadow home choose Codex and Existing CLI sign-in on each server.") }
+                if (!a.shadow.starts_with("/") && !a.shadow.starts_with("~/")) || a.shadow == a.home || (a.home.is_empty() && a.shadow == "~/.codex") { return .Say("Choose a separate absolute shadow folder or start with ~/.") }
+            }
+            if !a.args.is_empty() || !a.home.is_empty() || !a.shadow.is_empty() || !a.binary.is_empty() {
                 if !q.can(EVERYTHING) { return .Say("Only the installation owner can change how a program starts.") }
                 if w.policy.fixed(a.provider) { return .Say("${w.policy.organization} manages how this program starts.") }
             }

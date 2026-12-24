@@ -15,7 +15,7 @@ pub fn World.profile_available(w: World, host: Host, t: Thread, requested: str =
     if w.policy.fixed(a.provider) && (!a.endpoint.is_empty() || !a.home.is_empty()) { return false }
     if w.model_choices_of(t.workspace).providers_off.contains(a.provider.name()) { return false }
     if !host.gate || a.provider != t.provider || !w.profile_enabled(a, t.project) || !w.profile_ready(t.workspace, a) { return false }
-    if a.method == "server" { return host.offers.any({ o => o.provider == t.provider && o.signed_in }) }
+    if a.method == "server" { return w.local_profile_ready(host, a, t.workspace) }
     !a.binary.is_empty() || host.offers.any({ o => o.provider == t.provider })
 }
 

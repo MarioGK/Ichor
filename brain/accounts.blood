@@ -357,6 +357,7 @@ priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str, installe
     kit.elem(mut h, "span", [("class", "grow")], msg)
     kit.button(mut h, "accounts.setup", "Set up", "spark/blue", .Plain, .Go("/welcome?agent=${name_of(p)}"))
     kit.button(mut h, "accounts.go", "Sign in", "key", .Plain, .Go("/settings/accounts"))
+    kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
     kit.end(mut h)
 }
 
@@ -407,6 +408,7 @@ pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) needs { st
         kit.div(mut h, "line notice sign-in-note now")
         kit.elem(mut h, "span", [("class", "grow")], "$label is unavailable. Check its sign-in or choose another account.")
         kit.button(mut h, "accounts.go", "Accounts", "key", .Plain, .Go("/settings/accounts"))
+        kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
         kit.end(mut h)
         return
     }

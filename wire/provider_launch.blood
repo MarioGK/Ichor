@@ -4,6 +4,7 @@ namespace wire
 @derive(std.Json)
 pub struct ProviderLaunch {
     pub binary: str = "",
+    pub shadow: str = "",
     pub args: Vec<str> = [],
     pub vars: Vec<Pair> = [],
     pub endpoint: str = "",

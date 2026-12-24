@@ -9,7 +9,7 @@ priv const LOGIN_MS: u64 = 15 * 60 * 1000
 /// Output that is searched for a link and a code.
 priv const HEARD: u64 = 200_000
 
-pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str = "")
+pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str, config: str, shadow: str, binary: str)
     needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } fails { Refused } {
     crew.terminals.start(id, me)
     let start = Launch { words: [] }
@@ -27,11 +27,17 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
             }
         }
     }
-    let program = cli(crew.setup.env, start.words[0])
+    let base = crew.setup.env.clone()
+    if provider == .Codex && !shadow.is_empty() {
+        base = codex_shadow(base, config, shadow, false)?
+        start.words.append_cloned(["-c", "cli_auth_credentials_store=\"file\""])
+        if !binary.is_empty() { start.words[0] = provider_path(binary, base) }
+    }
+    let program = cli(base, start.words[0])
     let args = start.words.slice(1, start.words.len())
     let env: Vec<(str, str)> = []
     // The browser is the one of the person, not one on this server.
-    for e in with_env(with_env(program_env(crew.setup.env, start.env), "TERM", "xterm-256color"), "BROWSER", "true") {
+    for e in with_env(with_env(program_env(base, start.env), "TERM", "xterm-256color"), "BROWSER", "true") {
         let at = e.find("=") ?? 0
         if at > 0 { env.push((e[0..at].clone(), e[at + 1..e.len()].clone())) }
     }
@@ -100,6 +106,15 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         continue
     }
     let _ = p.kill_and_close()
+    if provider == .Codex && !shadow.is_empty() {
+        let status = std.sys.command(program)
+        status.args = ["login", "status", "-c", "cli_auth_credentials_store=\"file\""]
+        status.env = .Some(base)
+        status.timeout_ns = 10_000_000_000
+        let checked = std.sys.Process.run_status(status) catch { e => fail refused(e) }
+        if checked.status is .Code(0) { Report.show(.Login { terminal: id.clone(), url: "", ready: true }) }
+        return
+    }
     if provider == .Antigravity {
         if std.sys.Fs.exists(antigravity_path()) ?? false { let _ = try std.sys.Fs.remove("${antigravity_path()}.before") }
         else { let _ = try std.sys.Fs.rename("${antigravity_path()}.before", antigravity_path()) }
@@ -167,7 +182,7 @@ priv fn type_in(mut p: pty.Pty, text: str) needs { std.sys.Clock, pty.PtySys, st
     let from: u64 = 0
     let tries: u64 = 0
     while from < text.len() && tries < 200 {
-        let sent = p.write_some(bytes.view_of()[from..text.len()]) catch { _ => 0 }
+        let sent = p.write_some(bytes.view_of()[from..text.len()]) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { return } }
         from += sent
         if sent == 0 {
             tries += 1

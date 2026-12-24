@@ -2,7 +2,7 @@
 /// its link and its code, and sends back what the person pastes. Only the owner can do that, because the account counts.
 namespace brain
 
-pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false, pub way: str = "" }
+pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false, pub way: str = "", pub profile: str = "", pub shadow_key: str = "" }
 
 pub fn title_of(p: wire.Provider) -> str { p.title() }
 
@@ -87,7 +87,7 @@ pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
         return h.finish()
     }
     let l = term.login ?? SignIn { provider: .Claude }
-    let done = match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false }
+    let done = if !l.shadow_key.is_empty() { w.pref(.Host(term.host.clone()), l.shadow_key) == "ready" } else { match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false } }
     kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack signin over" } else { "stack signin" })])
     let name = title_of(l.provider)
     if l.over {
@@ -95,6 +95,7 @@ pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
         kit.badge(mut h, if done { .Good } else { .Bad }, if done { "Signed in" } else { "Not signed in" })
         kit.elem(mut h, "span", [("class", "grow")], if done { "$name is ready on this server." } else { "The program ended before the sign-in was complete." })
         let url = "/fleet/${term.host}/login/${name_of(l.provider)}"
+        if !l.profile.is_empty() { url.push("?profile=${l.profile}") }
         let machine = match w.hosts.find(term.host) { .Some(x) => x.name.clone(), .None => term.host.clone() }
         kit.button(mut h, "login.again", if done { "Sign in with another account" } else { "Try again" }, "", .Plain, if done { .Sure { url, question: "Change the sign-in on $machine? Threads using it stop and keep their history." } } else { .Post(url) })
         kit.end(mut h)
@@ -129,7 +130,17 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(3)
     if provider_of(id) is .Some(provider) {
         if !w.policy.allows(provider) { return .Say("${w.policy.organization} has disabled ${provider.title()}.") }
-        if w.offer_of(host, provider) is .Some(o) && o.signed_in { w.stop_local(host, provider) }
+        let login = SignIn { provider: provider.clone(), way: q.asked("way") }
+        let place = wire.Place.Login { provider: provider.clone(), way: q.asked("way") }
+        if !q.asked("profile").is_empty() {
+            let .Some(a) = w.account_profile(q.workspace, q.asked("profile")) else { return .Missing }
+            if !q.can(EVERYTHING) || a.provider != .Codex || provider != .Codex || a.shadow.is_empty() || w.policy.fixed(provider) || !w.may_use_servers(q.workspace) { return .Missing }
+            login.profile = a.id.clone()
+            login.shadow_key = a.shadow_key(q.workspace)
+            w.set_pref(.Host(host.clone()), login.shadow_key, "")
+            for other in w.account_profiles(q.workspace) { if other.shadow == a.shadow { w.stop_profile(q.workspace, other.id, "") } }
+            place = .Login { provider: .Codex, home: a.home.clone(), shadow: a.shadow.clone(), binary: a.binary.clone() }
+        } else if w.offer_of(host, provider) is .Some(o) && o.signed_in { w.stop_local(host, provider) }
         // One sign-in at a time. The one before is not needed any more.
         let old: Vec<str> = []
         w.terminals.for_each({ key, t => if t.user == q.user && t.login.is_some() { old.push(key.clone()) } })
@@ -137,8 +148,8 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.terminals.remove(key) is .Some(t) { let _ = w.order(t.host, .Terminal { id: key.clone(), place: .Login { provider: provider.clone() }, what: .Close }) }
         }
         id = new_id("pty")
-        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(SignIn { provider: provider.clone(), way: q.asked("way") }) })
-        let _ = w.order(host, .Terminal { id: id.clone(), place: .Login { provider: provider.clone(), way: q.asked("way") }, what: .Open { cols: 80, rows: 24 } })
+        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(login) })
+        let _ = w.order(host, .Terminal { id: id.clone(), place, what: .Open { cols: 80, rows: 24 } })
         return .Go("/fleet/$host/login/$id")
     }
     // The page says its size at any time, also when the program has ended.
@@ -160,9 +171,15 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 /// The program on the server has a link, and maybe a code.
-pub fn World.login_found(mut w: World, host: str, id: str, url: str, code: str) {
+pub fn World.login_found(mut w: World, host: str, id: str, url: str, code: str, ready: bool) needs { store.Db } {
     let .Some(term) = w.terminals.get_cloned(id) else { return }
     let .Some(l) = term.login.clone() else { return }
+    if ready && term.host == host && !l.shadow_key.is_empty() && !l.over {
+        w.set_pref(.Host(host.clone()), l.shadow_key, "ready")
+        w.touch_models()
+        w.touch("accounts")
+        return
+    }
     if term.host != host || !url.starts_with("https://") || url.len() > 4000 || code.len() > 40 { return }
     l.url = url.clone()
     l.code = code.clone()

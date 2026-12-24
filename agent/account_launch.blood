@@ -74,6 +74,12 @@ pub fn provider_args(args: Vec<str>, env: Vec<str>) -> Vec<str> {
 }
 
 pub fn local_sign_out(setup: Setup, id: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    // A server configured for file storage can forget its own copy without revoking other devices.
+    if id == "antigravity" && setup.env.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1") {
+        let path = provider_path("~/.gemini/antigravity-cli/antigravity-oauth-token", setup.env)
+        std.sys.Fs.remove(path) catch { _ => fail Refused { text: "The server could not remove its Antigravity sign-in file." } }
+        return
+    }
     let cmd = std.sys.command(cli(setup.env, cli_of(id)))
     cmd.args = match id { "claude" => ["auth", "logout"], "codex" | "antigravity" => ["logout"], _ => fail Refused { text: "Choose a sign-in to remove in Accounts." } }
     cmd.env = .Some(setup.env.clone())

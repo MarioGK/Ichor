@@ -116,7 +116,9 @@ pub fn AccountPolicy.client(p: AccountPolicy, ip: str) -> bool {
     p.clients.contains(if among(["", "127.0.0.1", "::1", "::ffff:127.0.0.1"], ip) { "local-browser" } else { "remote" })
 }
 pub fn AccountPolicy.denies(p: AccountPolicy, feature: str) -> bool { !(jpart(p.limits, feature).as_bool() ?? true) }
-pub fn AccountPolicy.links_enabled(p: AccountPolicy) -> bool { !p.denies("linkedEnvironments") && !p.denies("connect") }
+pub fn AccountPolicy.connect_enabled(p: AccountPolicy) -> bool { p.clients.contains("remote") && !p.denies("connect") }
+pub fn AccountPolicy.links_enabled(p: AccountPolicy) -> bool { !p.denies("linkedEnvironments") && p.connect_enabled() }
+pub fn AccountPolicy.layout_enabled(p: AccountPolicy) -> bool { !p.denies("worktreeLayoutCommands") && !p.denies("layoutCommands") }
 pub fn AccountPolicy.locked(p: AccountPolicy, name: str) -> bool { jflag(jpart(p.settings, name), "locked") }
 pub fn AccountPolicy.pins(p: AccountPolicy, provider: wire.Provider) -> std.json.Value {
     let pins = jpart(jpart(p.limits, "providers"), "instances")
@@ -143,6 +145,7 @@ pub fn AccountPolicy.launch(p: AccountPolicy, provider: wire.Provider, move laun
     if p.fixed(provider) {
         launch.args = []
         launch.binary = ""
+        launch.shadow = ""
         launch.vars = launch.vars.filter { v => among(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"], v.name) }
     }
     if pin.get_view("binaryPath").is_some() { launch.binary = jtext(pin, "binaryPath") }

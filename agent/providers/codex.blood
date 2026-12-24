@@ -4,6 +4,7 @@ namespace agent
 fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
     let cmd = provider_command(job, "codex")
     cmd.args = ["app-server"]
+    if !job.turn.launch.shadow.is_empty() { cmd.args.append_cloned(["-c", "cli_auth_credentials_store=\"file\""]) }
     for name in job.turn.hidden_servers { cmd.args.push("-c"); cmd.args.push("mcp_servers.${quoted(name)}.enabled=false") }
     if !job.turn.hidden_skills.is_empty() {
         let home = std.sys.Env.var("HOME") ?? ""

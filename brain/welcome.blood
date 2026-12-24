@@ -9,13 +9,13 @@ priv const IMPORT_ALL_PREF: str = "import.show-all"
 
 priv const PRIMARY_AGENTS: [str; 3] = ["claude", "codex", "antigravity"]
 
-priv fn vendor_install_cmd(id: str) -> str {
+priv fn vendor_package(id: str) -> str {
     match id {
-        "claude" => "npm install -g @anthropic-ai/claude-code"
-        "codex" => "npm install -g @openai/codex"
+        "claude" => "@anthropic-ai/claude-code"
+        "codex" => "@openai/codex"
         "antigravity" => "ACP Registry binary: antigravity-acp"
-        "opencode" => "npm install -g opencode-ai"
-        "pi" => "npm install -g @earendil-works/pi-coding-agent"
+        "opencode" => "opencode-ai"
+        "pi" => "@earendil-works/pi-coding-agent"
         _ => "Install via Settings, Providers"
     }
 }
@@ -95,7 +95,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
     kit.div(mut h, "line")
     kit.div(mut h, "grow")
     kit.elem(mut h, "h2", [], "1. Set up agents")
-    kit.say(mut h, "muted small", "Install and sign in to Claude, Codex and Antigravity on your worker server.")
+    kit.say(mut h, "muted small", "Setup takes about a minute. Install the program, sign in and wait for Ready.")
     kit.end(mut h)
     let queue = w.pref(.Host("noe"), WELCOME_QUEUE)
     if !queue.is_empty() {
@@ -113,6 +113,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
     }
     for id in order {
         let .Some(p) = provider_of(id) else { continue }
+        if !w.policy.allows(p) { continue }
         let highlighted = !focus.is_empty() && focus == id
         let installed = w.provider_installed(p)
         let signed = w.has_provider(workspace, p)
@@ -132,7 +133,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
         w.provider_sign(mut h, p)
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [], w.provider_title(p))
-        kit.say(mut h, "muted small mono", vendor_install_cmd(id))
+        kit.say(mut h, "muted small mono", vendor_package(id))
         kit.end(mut h)
         kit.badge(mut h, tone, word)
         if !busy_text.is_empty() {
@@ -315,6 +316,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Go("/")
         }
         "pair" => {
+            if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
             let code = w.add_pairing(Pairing {
                 id: "", kind: "device", user: q.user.clone(), label: "Phone",
                 rights: usual_rights(), within: [], only: "", ends: 0, until: now() + PAIR_MS,
@@ -340,7 +342,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             let missing: Vec<str> = []
             for id in PRIMARY_AGENTS {
                 let .Some(p) = provider_of(id) else { continue }
-                if !w.has_provider(q.workspace, p) { missing.push(id.clone()) }
+                if w.policy.allows(p) && !w.has_provider(q.workspace, p) { missing.push(id.clone()) }
             }
             if missing.is_empty() { return .Say("Claude, Codex and Antigravity are already ready.") }
             w.set_pref(.Host("noe"), WELCOME_QUEUE, std.text.join(missing, ", "))
@@ -355,6 +357,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
         "setup" => {
             let id = q.at(2)
             let .Some(p) = provider_of(id) else { return .Missing }
+            if !w.policy.allows(p) { return .Say("${w.policy.organization} has disabled ${p.title()}.") }
             let .Some(host) = w.welcome_worker() else { return .Say("Connect a worker server first.") }
             if !w.provider_installed(p) {
                 let r = w.set_up_provider(host, p, "install")

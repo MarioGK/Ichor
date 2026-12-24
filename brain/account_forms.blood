@@ -16,7 +16,8 @@ pub fn profile_methods(p: wire.Provider) -> Vec<(str, str)> {
 
 pub fn profile_label(mut h: http.HtmlBuf, a: AccountProfile) {
     if !a.color.is_empty() { kit.elem(mut h, "span", [("class", "signin-accent"), ("style", "background:var(--${a.color})")], "") }
-    kit.elem(mut h, "strong", [("class", "grow")], a.label())
+    if a.label().contains("@") { signin_email(mut h, a.label()) }
+    else { kit.elem(mut h, "strong", [("class", "grow")], a.label()) }
 }
 
 pub fn World.profile_rows(w: World, mut h: http.HtmlBuf, workspace: str, p: wire.Provider) needs { std.sys.Clock } {
@@ -94,6 +95,10 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
         kit.elem(mut h, "summary", [("data-c", "profile.advanced")], "Program, folder and arguments")
         profile_input(mut h, "binary", "Binary path", a.binary, p.program())
         profile_input(mut h, "home", "Config folder", a.home, match p { .Claude => "~/.claude", .Codex => "~/.codex", .Other { .. } => "~/.pi/agent", _ => "~/.gemini" })
+        if p == .Codex {
+            profile_input(mut h, "shadow", "Shadow home (optional)", a.shadow, "~/.codex-work")
+            kit.say(mut h, "muted small", "For Existing CLI sign-in, choose a separate empty folder for file-based credentials. Codex shares settings and conversations with the config folder.")
+        }
         profile_input(mut h, "args", "Launch arguments", a.args)
         kit.close(mut h, "details")
     }
@@ -110,6 +115,9 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
         kit.open(mut h, "details", [("class", "signin-programs")])
         kit.elem(mut h, "summary", [("data-c", "profile.programs")], "Check the saved program on a server")
         for host in w.hosts.rows.values() {
+            if !a.shadow.is_empty() && !w.policy.fixed(p) && w.may_use_servers(workspace) {
+                kit.button(mut h, "profile.shadow-login", "Sign in on ${host.name}", "key", .Plain, .Sure { url: "/fleet/${host.id}/login/codex?profile=$id", question: "Change the Codex login in ${a.shadow} on ${host.name}? Active turns using this login stop. History stays." })
+            }
             kit.open(mut h, "div", [("class", "line signin-program"), ("data-program", "/settings/accounts/profile-program/$id/${host.id}")])
             kit.say(mut h, "grow", host.name)
             kit.button(mut h, "profile.check", "Check version", "reload", .Plain, .Here("noe.accountProgram(el,'check')"))

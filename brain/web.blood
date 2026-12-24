@@ -62,7 +62,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let second = parts.get_cloned(1) ?? ""
         if !among(["agent", "_noe", "web", "hook"], first) {
             let ok = false
-            world.with_mutex { mut w => ok = w.policy.client(sender_of(req)) && (first != "pair" || !w.policy.denies("connect")) }
+            world.with_mutex { mut w => ok = w.policy.client(sender_of(req)) && (first != "pair" || w.policy.connect_enabled()) }
             if !ok { return .Reply(http.Response.text(403, "Organization policy does not allow this connection.")) }
         }
         match first {
@@ -317,7 +317,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if first == "api" && second == "diagnostics" && q.at(2) == "files" { return .Reply(ops_folder(config.data, q.at(3))) }
         if first == "api" && second == "diagnostics" && q.at(2) == "memory" { return .Reply(ops_brain_memory()) }
         if first == "api" && second == "diagnostics" { return .Reply(ops_api(world, q)) }
-        if first == "api" && second == "releases" { return .Reply(ops_release(config)) }
+        if first == "api" && second == "releases" {
+            let enabled = false
+            world.with_mutex { mut w => enabled = w.policy.updates }
+            if !enabled { return .Reply(http.Response.text(403, "Updates disabled by organization policy.")) }
+            return .Reply(ops_release(config))
+        }
         if first == "settings" && second == "updates" {
             let track = ops_track(config)
             world.with_mutex { mut w => w.track = track.clone() }

@@ -143,6 +143,9 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         p.archived = true
     } else {
         let f = try { ProjectFields.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "project", message } }
+        if !w.policy.layout_enabled() && !f.setup.trim().is_empty() && f.setup != p.setup {
+            return .Wrong { form: "project", message: "${w.policy.organization} has disabled automatic worktree commands." }
+        }
         // The address is stored as it is and shown to people and models.
         let words = f.url.split("/")
         for start in ["https://", "http://"] {

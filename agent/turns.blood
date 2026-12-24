@@ -70,7 +70,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, .. } => {
                 let error = try {
-                    if place is .Login { provider, way, .. } { run_login(crew, me, id, provider, way)? }
+                    if place is .Login { provider, way, home, shadow, binary, .. } { run_login(crew, me, id, provider, way, home, shadow, binary)? }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -139,6 +139,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
         services = l.services.clone()
     }
     env = provider_environment(turn, env)
+    if turn.provider == .Codex && !turn.launch.shadow.is_empty() { env = codex_shadow(env, "", turn.launch.shadow, true)? }
     if turn.browses { crew.browsers.seat(turn, folder.path) }
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)

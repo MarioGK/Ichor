@@ -48,14 +48,21 @@ pub fn World.signin_failure(w: World, mut h: http.HtmlBuf, t: Thread, turn: Turn
     let text = std.text.ascii_lower_str(turn.error)
     let auth = ["401", "unauthorized", "sign in", "sign-in", "auth_unavailable", "not logged in", "login", "revoked", "invalid_grant", "token expired", "authentication", "api key", "refresh_token"]
     let login = auth.any({ s => text.contains(s) })
-    let broken = ["not installed", "unsupported version", "not found", "no such file", "not available", "unavailable", "unknown model", "does not support", "quota", "rate limit", "reached its limit"]
-    if !login && !broken.any({ s => text.contains(s) }) { return }
+    let limited = ["quota", "rate limit", "reached its limit", "too many requests"].any({ s => text.contains(s) })
+    let reason = if login { "needs a new sign-in. Your conversation is saved." }
+        else if limited { "has reached its limit. Check usage or choose another account." }
+        else if text.contains("not installed") || text.contains("no such file") { "is not installed on this server." }
+        else if text.contains("unsupported version") || text.contains("too old") { "needs a supported version. Update the program on the server." }
+        else if text.contains("unknown model") || text.contains("does not support") { "does not offer this model. Refresh the model list or choose another model." }
+        else if text.contains("unavailable") || text.contains("not available") { "is unavailable. Check the server and try again." }
+        else if text.contains("not found") || text.contains("could not start") || text.contains("cannot start") { "could not start. Check or repair the program on the server." }
+        else { return }
     let name = match w.selected_profile(t) { .Some(a) => a.label(), .None => title_of(turn.provider) }
     let url = if turn.host.is_empty() { "/settings/providers" } else { provider_url(turn.host, turn.provider) }
     let account = match w.selected_profile(t) { .Some(a) if a.method != "shared" && a.method != "own" => "/settings/accounts?profile=${a.id}", _ => "/settings/accounts" }
     kit.div(mut h, "line notice sign-in-note now")
-    kit.elem(mut h, "span", [("class", "grow")], if login { "$name needs a new sign-in. Your conversation is saved." } else { "$name could not start this model. Check the program on the server." })
-    kit.button(mut h, "accounts.go", if login { "Sign in" } else { "Check server" }, "key", .Plain, .Go(if login { account } else { url }))
+    kit.elem(mut h, "span", [("class", "grow")], "$name $reason")
+    kit.button(mut h, "accounts.go", if login { "Sign in" } else if limited { "Usage" } else { "Check server" }, "key", .Plain, .Go(if login { account } else if limited { "/settings/usage" } else { url }))
     kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
     kit.end(mut h)
 }
@@ -112,7 +119,11 @@ pub fn World.confirm_google_logout(w: World, mut h: http.HtmlBuf, q: Req) {
     if url.is_empty() && !w.profile_gate(t, t.host) && !t.host.is_empty() { url = "${provider_url(t.host, t.provider)}/sign-out" }
     if url.is_empty() { kit.say(mut h, "notice", "Choose the Antigravity sign-in to remove below."); return }
     kit.card(mut h, "Sign out of $name?", "Threads using this login will stop. Their history stays in Noe.")
-    kit.button(mut h, "signin.logout", "Sign out", "", .Danger, .Sure { url, question: w.shared_warning(t.workspace, t.provider, "Sign out") })
+    let question = if url.ends_with("/sign-out") {
+        let machine = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "this server" }
+        "Sign out of Antigravity on $machine? Active turns sharing this login stop. Threads keep their history."
+    } else { w.shared_warning(t.workspace, t.provider, "Sign out") }
+    kit.button(mut h, "signin.logout", "Sign out", "", .Danger, .Sure { url, question })
     kit.button(mut h, "signin.keep", "Keep signed in", "", .Ghost, .Go("/t/${t.id}"))
     kit.end(mut h)
 }
@@ -144,7 +155,7 @@ pub fn World.stop_local(mut w: World, host: str, provider: wire.Provider) needs 
     let ids: Vec<str> = []
     w.threads.rows.for_each({ _, t =>
         if t.host != host || t.provider != provider || t.turn.is_empty() || t.state == .Queued || w.profile_gate(t, host) { return }
-        if w.selected_profile(t) is .Some(a) && a.method != "server" { return }
+        if w.selected_profile(t) is .Some(a) && (a.method != "server" || !a.shadow.is_empty()) { return }
         ids.push(t.id.clone())
     })
     for id in ids { w.stop(id) }

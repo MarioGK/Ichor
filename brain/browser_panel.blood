@@ -14,6 +14,7 @@ pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
     ])
     let v = w.browsers.get_cloned(t.id) ?? wire.BrowserView { thread: t.id.clone() }
     browser_bar(mut h, v)
+    if w.policy.denies("browserCookieImport") { kit.say(mut h, "hint", "${w.policy.organization} has disabled importing browser cookies. Sign in directly in this browser.") }
     browser_state(mut h, v)
     kit.open(mut h, "div", [("class", "browser-page"), ("tabindex", "0"), ("data-c", "browser.page"), ("aria-label", "The page. Click, scroll and type in it.")])
     browser_image(mut h, v.image)
@@ -154,6 +155,7 @@ pub fn World.browser_picture(mut w: World, host: str, turn: str, title: str, pic
 pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if q.at(2) == "import-cookies" && w.policy.denies("browserCookieImport") { return .Say("${w.policy.organization} has disabled importing browser cookies.") }
     let looks = q.at(2) == "look"
     if t.host.is_empty() || !w.reachable(t.host) { return if looks { .Done } else { .Say(w.why_away(t.host, "The server is offline.")) } }
     let what: wire.BrowserHand = match q.at(2) {

@@ -143,7 +143,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
                 for o in w.orders.remove(host) ?? [] { if o.id != order { left.push(o.clone()) } }
                 w.orders.insert(host.clone(), move left)
             }
-            .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
+            .Login { terminal, url, code, ready } => w.login_found(host, terminal, url, code, ready)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
             .Browser { view } => w.browser_seen(host, view, mut frames)
             .DeviceHost { report } => w.device_host_seen(host, report)
