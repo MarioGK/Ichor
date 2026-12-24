@@ -131,8 +131,9 @@ Rule for pushing at the start: `bryta`, `terrascale`, `ts-orchestrator` and `Ich
 itself like any other repository, from a workspace of its own: its Leaders go on working through the restart, and a release that does not start goes back to the
 one before by itself.
 
-**Workspaces are closed-off areas.** Each has its own subscriptions (Claude, Codex and the others), secrets, servers or a part of a server of its own, and memory. A new
-workspace starts with none of another one. The owner may share a single account or server with chosen workspaces, and take it back at any time.
+**Workspaces are closed-off areas.** Each has its own subscriptions (Claude, Codex and the others), secrets and memory. Servers are one pool
+for all of them ([servers.md](servers.md)): on every server each workspace has a closed box of its own. A new
+workspace starts with none of another one. The owner may share a single account with chosen workspaces, and take it back at any time.
 
 ## Leaders grow
 
