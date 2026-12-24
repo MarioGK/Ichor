@@ -63,9 +63,16 @@
   }
   function measure(t) {
     const c = cell(t), s = getComputedStyle(t.screen)
+    // Temporary tools shorten the viewport, but must not reflow the pty and
+    // replace a selection when find closes or new output arrives.
+    let height = t.screen.clientHeight
+    for (const bar of consoleOf(t).querySelectorAll(':scope > :is(.term-find,.term-latest)')) {
+      const style = getComputedStyle(bar)
+      height += bar.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
+    }
     return {
       cols: Math.max(2, Math.floor((t.screen.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / c.width)),
-      rows: Math.max(2, Math.floor((t.screen.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / c.height)),
+      rows: Math.max(2, Math.floor((height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / c.height)),
     }
   }
   function size(t) {

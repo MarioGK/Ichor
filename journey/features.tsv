@@ -1485,7 +1485,7 @@ t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_F
 t3.settings.inheritance	open	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	open	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	open	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
-t3.settings.project-order	open	Order of projects	By last message (default), by creation or by hand with dragging.
+t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	open	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	open	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
 t3.settings.scope-project	open	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
@@ -1519,7 +1519,7 @@ t3.t3json.import-scripts	open	Import actions from the file	Actions of t3.json ar
 t3.t3json.invalid	open	Warning for a broken file	A t3.json that cannot be read is named in the settings, with the hint that everything in it is ignored.
 t3.t3json.json-schema	open	Published schema for editors	A JSON schema gives completion and checks in editors.
 t3.t3json.read	open	Settings file in the repository	t3.json in the root (schema at t3.codes/schema/t3.json) holds iconPath, defaultThreadEnvMode, worktreeSubmodules, worktreeSparsePatternsPath, ignoreRepositories, worktreeLayout and up to 50 scripts. Values count after project and environment settings.
-t3.telemetry.client-errors	open	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
+t3.telemetry.client-errors	proven	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
 t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
 t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
 t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
