@@ -361,8 +361,8 @@ priv fn preview_long(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.press("Enter")?
     b.see("const boat199999 =", ".cm-content")?
     b.see("only for reading", ".viewer")?
-    b.click_for("editor.wrap", .Text("Wrap on"))?
     b.click_for("editor.wrap", .Text("Wrap off"))?
+    b.click_for("editor.wrap", .Text("Wrap on"))?
     b.look("previews-long")?
 
     b.step("A file of 80 MB with four million lines is loaded after a question")?

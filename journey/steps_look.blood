@@ -39,6 +39,10 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done6 = try look_thread_steps(mut b, mut w)
     b.end_feature(move done6)
     look_again(mut b, w)?
+    b.feature("Files and changes")
+    let files = try look_file_steps(mut b, mut w)
+    b.end_feature(move files)
+    look_again(mut b, w)?
     b.feature("Old tool calls")
     let done7 = try look_old_calls(mut b, mut w)
     b.end_feature(move done7)
@@ -169,8 +173,13 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     look_kept(mut b)?
 
     b.step("More and less contrast, and back to the usual")?
+    b.wait_for("from 50 to 200, and 100 usually", "(e => e.min === '50' && e.max === '200' && e.value === '100')(document.querySelector('[data-c=\"look.contrast\"]'))")?
+    let border = "getComputedStyle(document.querySelector('.btn:not(.ghost, .main)')).borderTopColor"
+    let quiet = b.read(border)?
+    b.set_time("look.contrast", "200")?
+    b.wait_for("the edges of controls are clearer", "$border !== ${std.json.encode(quiet)} && ${brand_contrast("line-strong", "bg")} > 1.75")?
     b.set_time("look.contrast", "150")?
-    b.wait_for("brighter quiet words", "(v => v && v !== '#a2abb9')(getComputedStyle(document.documentElement).getPropertyValue('--muted').trim())")?
+    b.wait_for("brighter quiet words", "(v => v && v !== 'light-dark(#54555d, #a8a9b0)' && !v.includes('#a8a9b0'))(getComputedStyle(document.documentElement).getPropertyValue('--muted').trim())")?
     b.see("150%", "[data-row=\"look.contrast\"]")?
     b.set_time("look.contrast", "50")?
     b.wait_for("darker quiet words", "document.querySelector('#look-style').textContent.includes('--muted:')")?
@@ -194,6 +203,7 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
 priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The font and the size of everything")?
     b.open("${w.origin}/settings/look")?
+    b.wait_for("from 12 to 20, and 14 usually", "(e => e.min === '12' && e.max === '20' && e.value === '14')(document.querySelector('[data-c=\"look.size.text\"]'))")?
     b.fill("look.font.text", "DejaVu Sans Mono")?
     b.press("Tab")?
     b.wait_for("the font", "getComputedStyle(document.body).fontFamily.startsWith('\"DejaVu Sans Mono\"')")?
@@ -207,6 +217,7 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("t3.appearance.font-interface")
 
     b.step("One font for code and the terminal, until they are separate")?
+    b.wait_for("from 10 to 18, and 12.5 usually", "(e => e.min === '10' && e.max === '18' && e.value === '12.5')(document.querySelector('[data-c=\"look.size.code\"]'))")?
     b.fill("look.font.code", "DejaVu Sans Mono")?
     b.press("Tab")?
     b.set_time("look.size.code", "16")?
@@ -230,7 +241,6 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click("look.fonts")?
     mark_is(mut b, "data-fonts", "")?
     for name in ["Font for code", "Size of code"] { b.pick("look.usual", name, .Any)? }
-    b.proves("t3.appearance.font-code")
     b.proves("t3.appearance.font-prompt")
     b.proves("t3.appearance.font-separate")
 
@@ -243,6 +253,15 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("addresses, keys, passwords and money that come later", "(p => { p.id = 'try'; p.textContent = 'at 10.1.2.3 with sk-abcdefgh12345678, password: hunter2secret, for $$1,250.00'; document.querySelector('#main .wrap').append(p); return true })(document.createElement('p'))")?
     b.wait_for("all four are covered", "[...CSS.highlights.get('private')].filter(r => r.startContainer.parentElement?.id === 'try').length === 4")?
     b.wait_for("away with it", "(document.querySelector('#try').remove(), true)")?
+    b.open("${w.origin}/t/th_0190eeeeeeee0000000003")?
+    b.fill("composer.text", "Write to anna@example.com from 10.1.2.3 and reply with the word Fine.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the message is covered on the screen", "[...CSS.highlights.get('private')].some(r => r.startContainer.parentElement?.closest('#turns .mine') && r.startContainer.data.includes('anna@example.com'))")?
+    let end = ticks() + 15_000
+    while !w.documents("items")?.any({ d => d.contains("th_0190eeeeeeee0000000003") && d.contains("Write to anna@example.com from 10.1.2.3") }) {
+        if ticks() > end { fail Fault.Wrong("the message was not kept as it was written") }
+        nap(300)
+    }
     b.open("${w.origin}/settings/look")?
     b.click("look.private")?
     b.wait_for("nothing is covered", "CSS.highlights.get('private').size === 0")?
@@ -312,15 +331,19 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
 
     b.step("Own rules, without anything that loads a file")?
     b.click("theme-editor.rules")?
-    b.fill("theme-editor.css", ".side { letter-spacing: 1px; }\n@import 'https://example.com/a.css';\n.bar { background: url(https://example.com/b.png); opacity: .9; }")?
+    b.fill("theme-editor.css", ".side { letter-spacing: 1px; }\n@import 'https://example.com/a.css';\n.bar { background: url(https://example.com/b.png); opacity: .9; }\n.side-foot { background-image: image-set('https://example.com/c.png' 1x); }\n.side-head { background-image: url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=); }")?
     style_is(mut b, "a rule works", ".side", "letterSpacing", "1px")?
     style_is(mut b, "the rest of a rule stays", ".bar", "opacity", "0.9")?
-    b.wait_for("nothing from outside is in it", "!document.querySelector('#theme-style').textContent.includes('example.com')")?
+    b.wait_for("nothing from outside is in it", "(t => !t.includes('example.com') && !t.includes('image-set') && !t.includes('@import'))(document.querySelector('#theme-style').textContent)")?
+    b.wait_for("a picture that is in the rules stays", "getComputedStyle(document.querySelector('.side-head')).backgroundImage.startsWith('url(\"data:image/gif')")?
     b.wait_for("not more than 100,000 characters", "document.querySelector('[data-c=\"theme-editor.css\"]').maxLength === 100000 && fetch('/settings/look/import', { method: 'POST', body: new URLSearchParams({ theme: JSON.stringify({ name: 'Long', dark: { page: '#101010', accent: '', colors: [] }, css: '/'.repeat(100001) }) }) }).then(r => r.json()).then(d => d.error.includes('100,000'))")?
     b.press("Tab")?
     b.wait_for("Tab writes spaces", "document.querySelector('[data-c=\"theme-editor.css\"]').value.endsWith('}  ')")?
+    b.wait_for("to the beginning", "(document.activeElement.setSelectionRange(0, 0), true)")?
+    b.press("Tab")?
+    b.wait_for("the first line moves in", "document.querySelector('[data-c=\"theme-editor.css\"]').value.startsWith('  .side {')")?
     b.press("Shift+Tab")?
-    b.wait_for("Shift and Tab take them away or leave the text", "document.activeElement.dataset.c === 'theme-editor.css'")?
+    b.wait_for("Shift and Tab move it out again", "document.querySelector('[data-c=\"theme-editor.css\"]').value.startsWith('.side {') && document.activeElement.dataset.c === 'theme-editor.css'")?
 
     b.step("Make the editor small, and save the theme")?
     b.click("theme-editor.small")?
@@ -331,7 +354,13 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/m")?
     token_is(mut b, "bg", "#102030")?
     style_is(mut b, "its rules hold on every page", ".side", "letterSpacing", "1px")?
+    // Rules that spoil the page go away by keys, from any page.
+    b.press("Alt+Control+a")?
+    b.pick("palette.theme", "Ichor", .Any)?
+    style_is(mut b, "the way back by keys", ".side", "letterSpacing", "normal")?
     b.open("${w.origin}/settings/look")?
+    b.pick("theme.use", "Harbour", .Any)?
+    token_is(mut b, "bg", "#102030")?
     b.proves("t3.appearance.theme-css")
 
     b.step("Change it again, give it a picture, and close without saving")?
@@ -370,7 +399,6 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.pick("theme.menu", "Ocean", .Text("No longer the default for all"))?
     b.click_for("theme.default", .Any)?
     b.see("Ichor", ".theme-card.on")?
-    b.proves("t3.appearance.theme-server-default")
 
     b.step("Remove a theme, and what used it goes back to Ichor")?
     b.pick("theme.use", "Harbour 2", .Any)?
@@ -429,6 +457,7 @@ priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.step("Choose a theme in the palette, by keys")?
     b.press("Alt+Control+a")?
     b.see("Ocean", "#matches")?
+    b.wait_for("two circles in the colors of each theme", "(row => { const c = [...row.querySelectorAll('.theme-circle')].map(e => getComputedStyle(e).background + getComputedStyle(e).borderColor); return c.length === 2 && c[0] !== c[1] && [...row.querySelectorAll('.theme-circle')].every(e => e.checkVisibility() && e.offsetWidth > 8) })([...document.querySelectorAll('.palette-theme')].find(e => e.textContent.includes('Ocean')))")?
     b.look("palette-themes")?
     b.pick("palette.theme", "Ember", .Any)?
     token_is(mut b, "bg", "#17100b")?
@@ -441,6 +470,12 @@ priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     token_is(mut b, "bg", "#120f1d")?
     b.click("palette.theme-light")?
     b.press("Escape")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Light")?
+    look_kept(mut b)?
+    token_is(mut b, "bg", "#f7f5fe")?
+    b.choose("look.mode", "Dark")?
+    look_kept(mut b)?
     b.proves("t3.appearance.theme-picker")
 }
 
@@ -517,6 +552,7 @@ priv fn look_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     w.write_threads([
         brain.Thread { id: LOOK_THREAD, title: "Settings", named: true, host: "ho_workers", created: now, updated: now }
         brain.Thread { id: "th_0190eeeeeeee0000000001", title: "Harbour watch", named: true, host: "ho_workers", parent: LOOK_THREAD, state: .Failed, unread: true, created: now, updated: now }
+        brain.Thread { id: "th_0190eeeeeeee0000000003", title: "Post", named: true, host: "ho_workers", created: now, updated: now }
         brain.Thread { id: "th_0190eeeeeeee0000000002", title: "Lamp oil", named: true, host: "ho_workers", created: now, updated: now }
     ])?
     let asks: Vec<brain.Ask> = [brain.Ask { id: "as_0190eeeeeeee00000001", thread: "th_0190eeeeeeee0000000002", question: "Which oil?", options: ["Olive", "Rape"], at: now }]
@@ -598,7 +634,6 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.click_for("code.wrap", .Any)?
     b.wait_for("but this one", "$pre.scrollWidth <= $pre.clientWidth")?
     with_look(mut b, w, "look.wrap", "")?
-    b.proves("t3.appearance.word-wrap")
 
     b.step("The width of the right panel, by hand, for each thread or for all")?
     b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
@@ -656,6 +691,10 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.wait_for("nothing moves at all", "[...document.querySelectorAll('*')].every(e => !parseFloat(getComputedStyle(e).transitionDuration) || getComputedStyle(e).transitionProperty === 'none')")?
     b.choose("look.motion", "Like this device")?
     look_kept(mut b)?
+    b.wait_for("they change softly again", "parseFloat(getComputedStyle(document.querySelector('.btn')).transitionDuration) > 0")?
+    b.media([("prefers-reduced-motion", "reduce")])?
+    b.wait_for("a device that wants less motion gets it", "[...document.querySelectorAll('*')].every(e => !parseFloat(getComputedStyle(e).transitionDuration) || getComputedStyle(e).transitionProperty === 'none')")?
+    b.media([])?
     b.proves("old.prefs.motion")
 
     b.step("Thinner letters are a choice on a Mac only")?
@@ -682,6 +721,64 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("t3.appearance.density-touch")
 }
 
+/// The font of code and the wrapping in files and in changes, and formulas in a preview.
+priv fn look_file_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Files and changes follow the font of code and the choice to wrap")?
+    let thread = "th_0190ffffffff0000000001"
+    let folder = "${w.folder}/workers/data/scratch/$thread"
+    keeping_repo(w, folder)?
+    for (name, text) in [("keel.md", "# Keel\n$LOOK_LINE\n"), ("tides.py", "$LOOK_LINE\n"), ("tide.md", "The tide is $$\\frac{a}{b}$$ high.\n")] { std.sys.write_text("$folder/$name", text) catch { e => fail Fault.Wrong("$name cannot be written: $e") } }
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: thread.clone(), title: "Files of the harbour", named: true, host: "ho_workers", created: brain.now(), updated: brain.now() }])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/look")?
+    b.fill("look.font.code", "DejaVu Sans Mono")?
+    b.press("Tab")?
+    b.set_time("look.size.code", "16")?
+    look_kept(mut b)?
+    let file = "${w.origin}/t/$thread?panel=files&mode=read&path=tides.py"
+    let changes = "${w.origin}/t/$thread?panel=changes"
+    let editor = "getComputedStyle(document.querySelector('.cm-content'))"
+    let line = "getComputedStyle(document.querySelector('#panel .dl.add > code'))"
+    b.open(file)?
+    b.see("harbour.read_all", ".cm-content")?
+    b.wait_for("a file has the font of code", "$editor.fontSize === '16px' && $editor.fontFamily.includes('DejaVu Sans Mono')")?
+    b.wait_for("its long lines wrap", "document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")?
+    b.open(changes)?
+    b.see("harbour.read_all", "#panel .dl.add")?
+    b.wait_for("changes have it too, and wrap", "$line.fontSize === '16px' && $line.fontFamily.includes('DejaVu Sans Mono') && $line.whiteSpaceCollapse === 'preserve' && $line.textWrapMode === 'wrap'")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.wrap")?
+    look_kept(mut b)?
+    b.open(file)?
+    b.see("harbour.read_all", ".cm-content")?
+    b.wait_for("no file wraps", "!document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")?
+    b.open(changes)?
+    b.see("harbour.read_all", "#panel .dl.add")?
+    b.wait_for("no change wraps", "$line.textWrapMode === 'nowrap'")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.wrap")?
+    for name in ["Font for code", "Size of code"] { b.pick("look.usual", name, .Any)? }
+    look_kept(mut b)?
+    b.proves("t3.appearance.word-wrap")
+    b.proves("t3.appearance.font-code")
+
+    b.step("A preview of Markdown draws formulas when somebody wants that")?
+    let preview = "${w.origin}/t/$thread?panel=files&mode=view&path=tide.md"
+    b.open(preview)?
+    b.wait_for("the source usually", "document.querySelector('#panel .md .math .tex').checkVisibility() && !document.querySelector('#panel .md .math math').checkVisibility()")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.math")?
+    look_kept(mut b)?
+    b.open(preview)?
+    b.wait_for("the formula", "document.querySelector('#panel .md .math mfrac').checkVisibility() && !document.querySelector('#panel .md .math .tex').checkVisibility()")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.math")?
+    look_kept(mut b)?
+    b.proves("t3.appearance.math-setting")
+}
+
 priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Dates, times and numbers of a region")?
     let page = "${w.origin}/settings/look"
@@ -701,6 +798,12 @@ priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     look_kept(mut b)?
     b.see("1.234,5 tokens", "#main")?
     b.see("23.12.2026", "#main")?
+    b.choose("look.region", "United Kingdom")?
+    look_kept(mut b)?
+    b.see("23/12/2026", "#main")?
+    b.see("1,234.5 tokens", "#main")?
+    b.choose("look.region", "Germany")?
+    look_kept(mut b)?
     b.open("${w.origin}/t/$LOOK_THREAD")?
     b.wait_for("a message has the 12 hours too", "/(AM|PM)/i.test(document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent)")?
     b.wait_for("the name of a thread and what people wrote stay", "document.querySelector('.bar .title').textContent === 'Settings'")?
@@ -723,9 +826,10 @@ priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
 priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A model changes the look when a person asks for it")?
     let model = "claude/${w.model(.Claude)?}"
-    let _ = b.start_thread(w, "-", "Give Ichor itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.", model)?
+    let _ = b.start_thread(w, "-", "Give Ichor itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"},\"css\":\".app{background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=)}\"}. Then answer with the word done.", model)?
     b.patience_ms = 180_000
     token_is(mut b, "bg", "#002b36")?
+    b.wait_for("with the picture behind the page", "getComputedStyle(document.querySelector('.app')).backgroundImage.startsWith('url(\"data:image/gif')")?
     b.patience_ms = 15_000
     b.open("${w.origin}/settings/look")?
     b.see("Lagoon", ".theme-card.on")?
@@ -774,6 +878,15 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         items.push(brain.Item { id: "${key}d", thread: t.0.clone(), turn: "tu_$key", n: 4, kind: .Command, input: "cat moon.txt", output: "no such file", failed: true, at })
         items.push(brain.Item { id: "${key}e", thread: t.0.clone(), turn: "tu_$key", n: 5, text: "Four meters.", at })
     }
+    // The quiet one is 20 days old and its memory was shortened: only a long output from before that goes.
+    let quiet = "it_0190cccccccc0000000002"
+    let long = "a long table of tides ".repeat(150)
+    let outputs: [(str, u64, str); 2] = [("f", 6, long.clone()), ("h", 8, "$long and after")]
+    for (name, n, output) in outputs {
+        items.push(brain.Item { id: "$quiet$name", thread: threads[1].0.clone(), turn: "tu_$quiet", n, kind: .Command, input: "cat table.txt", output: output.clone(), at: now - 20 * day })
+    }
+    items.push(brain.Item { id: "${quiet}g", thread: threads[1].0.clone(), turn: "tu_$quiet", n: 7, author: .Ichor, kind: .Notice, tool: "compact", text: "", at: now - 20 * day })
+    items.push(brain.Item { id: "it_0190cccccccc0000000001p", thread: threads[0].0.clone(), turn: "tu_plan", n: 9, kind: .Plan, text: "Measure the tide every hour.", at: now - 31 * day })
     w.write_threads(list)?
     w.write_items(items)?
     w.start_brain()?
@@ -805,34 +918,78 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         if gone { b.wait_for("the row says so", "document.querySelector('#turns .expired')?.textContent.includes('output expired')")? }
         else { b.wait_for("no row says so", "!document.querySelector('#turns .expired')")? }
     }
+    let items_now = w.documents("items")?
+    if !items_now.any({ d => d.contains("Measure the tide every hour.") }) { fail Fault.Wrong("the plan of the old thread is gone") }
+    if items_now.any({ d => d.contains("${quiet}f") && d.contains("a long table of tides") }) { fail Fault.Wrong("a long output from before the memory was shortened is still there") }
+    if !items_now.any({ d => d.contains("${quiet}h") && d.contains("and after") }) { fail Fault.Wrong("an output from after the memory was shortened is gone") }
     b.proves("t3.labs.delete-old-tool-calls")
     b.proves("t3.threads.storage.tool-calls")
     tidy_is(mut b, w, false)?
 }
 
 priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
+    b.step("Another browser of the same person has the look, and the archive and the names of threads are kept too")?
     b.open("about:blank")?
     w.stop_brain()?
     let at = brain.now()
-    let phone = brain.random_hex(24)
-    // The same person with another browser.
-    w.write_people([], [(phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 })])?
+    let (phone, guest) = (brain.random_hex(24), brain.random_hex(24))
+    // The same person with another browser, and somebody else in the workspace.
+    w.write_people([brain.User { id: "us_lina", email: "lina@example.com", name: "Lina", since: at }], [
+        (phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 }), (guest.clone(), brain.Session { id: "", user: "us_lina", until: at + 86_400_000 }),
+    ])?
+    w.write_threads([
+        brain.Thread { id: "th_0190abababab0000000001", title: "Old nets", named: true, host: "ho_workers", created: at, updated: at }
+        brain.Thread { id: "th_0190abababab0000000002", title: "Broken oar", named: true, host: "ho_workers", created: at, updated: at }
+    ])?
     w.start_brain()?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
     look_kept(mut b)?
+    b.pick("theme.use", "Grove", .Any)?
+    token_is(mut b, "bg", "#0d1510")?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/t/th_0190abababab0000000001/rename", "title=New+nets", 204)?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/threads/archive", "thread=th_0190abababab0000000002", 200)?
     b.open("about:blank")?
     b.cookie(w.origin, "ichor_session", phone)?
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/th_0190abababab0000000001")?
     mark_is(mut b, "data-width", "wide")?
+    token_is(mut b, "bg", "#0d1510")?
+    b.see("New nets", ".bar .title")?
+    b.open("${w.origin}/settings/archive")?
+    b.see("Broken oar", "#main")?
     b.open("about:blank")?
     b.cookie(w.origin, "ichor_session", w.cookie)?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Comfortable")?
     look_kept(mut b)?
     b.pick("theme.use", "Ichor", .Any)?
+    token_is(mut b, "bg", "#000000")?
     b.proves("old.prefs.synced")
+
+    b.step("A default for all reaches an open page and one that comes back, once, and an own choice after it wins")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", guest)?
+    b.open("${w.origin}/settings/look")?
+    token_is(mut b, "bg", "#000000")?
+    b.wait_for("a mark on this page", "(window.same = true)")?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/look/theme/ocean/default", "", 200)?
+    token_is(mut b, "bg", "#09141d")?
+    b.wait_for("without loading the page again", "window.same === true")?
+    b.open("${w.origin}/settings/look")?
+    token_is(mut b, "bg", "#09141d")?
+    b.pick("theme.use", "Ember", .Any)?
+    token_is(mut b, "bg", "#17100b")?
+    b.open("${w.origin}/settings/look")?
+    token_is(mut b, "bg", "#17100b")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
+    b.open("${w.origin}/settings/look")?
+    token_is(mut b, "bg", "#09141d")?
+    b.pick("theme.menu", "Ocean", .Text("No longer the default for all"))?
+    b.click_for("theme.default", .Any)?
+    b.pick("theme.use", "Ichor", .Any)?
+    token_is(mut b, "bg", "#000000")?
+    b.proves("t3.appearance.theme-server-default")
 
     b.step("The branch stays below the composer when somebody wants that")?
     b.open("${w.origin}/p")?

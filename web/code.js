@@ -35,7 +35,8 @@
   const size = () => read('ichor-code-size', 0)
   const showSize = () => { if (size()) document.documentElement.style.setProperty('--editor-size', size() + 'px'); else document.documentElement.style.removeProperty('--editor-size') }
   showSize()
-  const wraps = path => read('ichor-code-wrap', null) ?? /\.(md|markdown|txt|log)$/i.test(path)
+  // The choice of the look for all long lines, until somebody said something else for files with the button or Alt+Z.
+  const wraps = () => read('ichor-code-wrap', null) ?? document.documentElement.dataset.wrap !== 'off'
 
   let now = null       // the editor that is on the page
   let kept = null      // where the cursor was before the file was loaded again
@@ -169,7 +170,7 @@
           lib.indentOnInput(), lib.indentUnit.of(step === '\t' ? '\t' : step.length > 8 ? '  ' : step), lib.syntaxHighlighting(colors), lib.bracketMatching(), lib.closeBrackets(), lib.rectangularSelection(), lib.crosshairCursor(),
           lib.highlightActiveLine(), lib.highlightActiveLineGutter(), lib.highlightSelectionMatches(), lib.search({ top: true, createPanel: () => ({ dom: bar = findBar(codeTarget(view, lib), pickedText()), top: true }) }),
           keymap.of([...lib.closeBracketsKeymap, ...lib.defaultKeymap, ...lib.searchKeymap.filter(k => !['Mod-f', 'Mod-Alt-g', 'Alt-g'].includes(k.key)), ...lib.historyKeymap, ...lib.foldKeymap, lib.indentWithTab]),
-          language.of(speak(id)), wrap.of(wraps(path) ? EditorView.lineWrapping : []), EditorState.readOnly.of(!!fixed), EditorView.contentAttributes.of({ 'aria-label': label, 'data-c': 'files.text' }),
+          language.of(speak(id)), wrap.of(wraps() ? EditorView.lineWrapping : []), EditorState.readOnly.of(!!fixed), EditorView.contentAttributes.of({ 'aria-label': label, 'data-c': 'files.text' }),
           EditorView.decorations.of(v => {
             const n = v.state.field(here)
             if (!n) return lib.Decoration.none
@@ -246,7 +247,7 @@
     })
     const setup = {
       view, find, goLine, toggleWrap, listCommands, jump, language: id,
-      wraps: wraps(path), speak: name => view.dispatch({ effects: language.reconfigure(speak(name)) }),
+      wraps: wraps(), speak: name => view.dispatch({ effects: language.reconfigure(speak(name)) }),
     }
     if (line && line <= view.state.doc.lines) {
       const row = view.state.doc.line(line), anchor = Math.min(row.to, row.from + Math.max(0, (column || 1) - 1))

@@ -459,7 +459,6 @@ priv fn render_formulas(mut b: Browser, w: World, blocks: str) needs { Drive } f
     b.proves("t3.markdown.math")
     b.fill("composer.text", "so $$x^2$$ stays")?
     b.wait_for("the composer draws no formula", "!document.querySelector('#composer math') && document.querySelector('#composer [name=text]').value.includes('x^2')")?
-    b.proves("t3.appearance.math-setting")
     b.proves("t3.message.copy-selection")
     render_look(mut b, w, "look.math", "")?
     render_look(mut b, w, "look.wrap", "")?

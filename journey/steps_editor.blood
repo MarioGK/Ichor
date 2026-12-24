@@ -462,6 +462,8 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
 
     b.step("Wrapping, another language and larger text")?
     let wrap = "getComputedStyle(document.querySelector('.cm-content')).whiteSpaceCollapse + getComputedStyle(document.querySelector('.cm-content')).textWrapMode"
+    b.see("Wrap on", "editor.wrap")?
+    b.press("Alt+z")?
     b.see("Wrap off", "editor.wrap")?
     b.press("Alt+z")?
     b.see("Wrap on", "editor.wrap")?

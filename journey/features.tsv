@@ -323,7 +323,7 @@ old.policy.rules	dead	Rules for a repository in a file	.ichor/policy.toml with r
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
 old.prefs.motion	proven	Reduce motion	Follow the device or always reduce.
-old.prefs.synced	proven	Preferences for each person	Archive, pins and names of threads are stored for the person on the server; the look in the browser.
+old.prefs.synced	open	Look, archive and names kept on the server	The look is kept on the server for the person, and names and the archive of threads for the workspace, so another browser has them.
 old.projects.archive	proven	Archive a project	Takes it off the lists (CLI).
 old.projects.attach-repo	proven	Add and remove a repository later	Settings, Repositories; the server clones it with its own sign-in.
 old.projects.ci-status	open	See checks and deployment of a commit	repo_status gives unpublished edits, checks with compiler errors and failed tests, and the deployment; with wait it returns when all is over.
@@ -510,22 +510,22 @@ t3.appearance.color-mode	proven	Light, dark or system mode	System, Light or Dark
 t3.appearance.composer-context	proven	Keep branch controls below the composer	Default off: branch and worktree controls stay visible below the composer after the thread has started; otherwise only before the first message.
 t3.appearance.contrast	proven	Contrast of colors and borders	Slider from 50 to 200 percent, default 100, for text, colors and borders of the whole interface. Reset button.
 t3.appearance.density-touch	proven	Sizes for touch and small screens	Targets grow on touch screens, text fields use 16 px so a phone does not zoom, sheets replace side panels.
-t3.appearance.effort-display	proven	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
+t3.appearance.effort-display	open	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
 t3.appearance.environment-badge	proven	Mark of a test version	Nightly and development builds are told apart in the sidebar head by artwork, a version pill or nothing.
-t3.appearance.font-code	proven	Font and size of code	Monospace font and size 10 to 18, default 13, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
-t3.appearance.font-interface	proven	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 16, with preview.
+t3.appearance.font-code	proven	Font and size of code	Monospace font and size 10 to 18, default 12.5, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
+t3.appearance.font-interface	proven	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 14, with preview.
 t3.appearance.font-prompt	proven	Font and size of the composer	Own font and size 12 to 20, default 14, for the box where prompts are written.
 t3.appearance.font-separate	proven	Separate fonts switch	Off: one font for text and one monospace font. On: prompt, code and terminal are set one by one.
 t3.appearance.font-smoothing	proven	Thinner text on macOS	Switch for grayscale smoothing, default on, only shown on macOS.
 t3.appearance.font-terminal	proven	Font and size of the terminal	Own font and size 8 to 20, default 12. The terminal computes its columns again.
 t3.appearance.glass	proven	Opacity of menus and dialogs	Slider from 40 to 100, default 80: how solid menus, dialogs and the composer are.
 t3.appearance.html-width	proven	Width of HTML previews	Match chat (default), Wide or Full: pages from agents may be wider than the messages, which stay centered.
-t3.appearance.math-setting	proven	Switch for math rendering	Render math per device, default off, for replies and Markdown previews; the composer never typesets.
+t3.appearance.math-setting	proven	Switch for math rendering	Draw formulas, default off, for replies and Markdown previews; the composer never typesets.
 t3.appearance.navigation-entries	dropped	Hide entries of the navigation	Pull requests, Issues, Usage and similar entries can be hidden from the sidebar; they stay in the palette. On phones the first four enabled tabs show and the order can be changed.
 t3.appearance.panel-animations	proven	Speed of panel animations	0 to 400 ms, default 0, with a small preview.
 t3.appearance.shared-panel-width	proven	One width for the right panel	Off by default: each thread keeps its own panel width. On: one width everywhere. The panel is resized by dragging its edge and can be maximized.
 t3.appearance.sidebar-row-layout	dropped	Choose what thread rows show	Drag items (project, branch, environment, pull request, issues, terminals, agents, time, spacer) between top line, title line, bottom line and hidden. Mobile has its own layout, icon or icon with name, and equal or fitted height.
-t3.appearance.theme-agent	proven	Agent changes the look	Tools t3_theme_read and t3_theme_set let an agent publish a theme, set light, dark or system, a background image and the layout of thread rows, for example 'give T3 Code a solarized theme'. Only with full access.
+t3.appearance.theme-agent	open	Agent changes the look	Tools read_look and set_look let an agent publish a theme with colors, rules and a picture behind the page, and set light, dark or system, for example 'give Ichor a solarized theme', when the person asks for it.
 t3.appearance.theme-background	proven	Background image	A JPEG, PNG or WebP up to 16 MB beside a published theme becomes var(--theme-background-image) for its CSS; deleting the file removes it.
 t3.appearance.theme-css	proven	Custom CSS in a theme	A theme can carry up to 100,000 characters of CSS, edited with Tab and Shift+Tab. @import, image-set and url() other than data: and #id are ignored. Recovery by switching the theme with a shortcut or on the server.
 t3.appearance.theme-editor	proven	Theme editor	Create, edit or duplicate a theme in a floating panel over the live app: name, light or dark palette, two colors from which the rest is derived, or Advanced with every color (background, surfaces, text, border, accent, messages, code, search, context, sidebar, terminal, status), a filter for colors, minimize, save as active.
@@ -537,7 +537,7 @@ t3.appearance.theme-pair	proven	Different themes for light and dark	Pick the lig
 t3.appearance.theme-picker	proven	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
 t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
 t3.appearance.theme-search	dropped	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
-t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
+t3.appearance.theme-server-default	proven	Default theme for all clients	ichor theme set <id>, or the menu of a theme, sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show tells it.
 t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
 t3.appearance.time-format	proven	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
@@ -984,11 +984,11 @@ t3.keys.thread-undo	open	Undo the last action on threads	thread.undo mod+z short
 t3.keys.usage	proven	Usage page by key	usage.open mod+u; on the page c, t, l for cost, tokens, limits and mod+shift+1 to 4 for day, week, month, quarter.
 t3.labs.background-compaction	proven	Compact context beside the turn	Providers shorten the context while the turn goes on.
 t3.labs.boring-sidebar	dropped	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
-t3.labs.delete-old-tool-calls	proven	Delete old tool calls	Default off: above 1 GiB of database, tool calls and reasoning of subagents go after 2 idle days and of other threads after 30, long tool output from before a compaction after 2 days. Messages, answers, plans and failures stay.
+t3.labs.delete-old-tool-calls	proven	Delete old tool calls	Default on, with a switch: above 1 GiB of threads, tool calls and reasoning of subagents go after 2 idle days and of other threads after 30, long tool output from before a compaction after 2 days. Messages, answers, plans and failures stay.
 t3.labs.guest-links	dropped	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
 t3.labs.thread-groups	dropped	Switch for thread groups	Default off; and tint the background of a group in its color.
 t3.labs.workflows	dropped	Switch for workflows	Default off: durable workflows from the folder of the server run only while it is on; number of skipped runs kept, 0 to 10,000, default 500.
-t3.language.formats	proven	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
+t3.language.formats	proven	Dates and numbers of the region	Times, dates and numbers follow the region, in English, also English of another region.
 t3.language.interface	dropped	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
 t3.language.push-language	dropped	Notifications in own language	Texts of toasts and notifications use the chosen language.
 t3.licenses.page	proven	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
@@ -1802,7 +1802,7 @@ t3.threads.snooze.wake	dropped	A snoozed thread wakes	At its time, by "Wake" or 
 t3.threads.split.proactive	dropped	Panel opens by itself for new subagents	Setting "proactive panels" (off): the Subagents tab opens when a new subagent starts. After closing it, it stays closed until the next subagent starts
 t3.threads.split.reopen-closed	dropped	Reopen a closed panel or tab	Ctrl/Cmd+Shift+T opens the view closed last: side chat, subagent, file, browser and others
 t3.threads.split.right-panel	dropped	Open another thread beside the current one	Subagents, side chats and linked threads open as a tab in the right panel. Ctrl or Cmd and click, or the middle button, opens them in the main view; "Open in main view" promotes a tab. Setting "Open subagents and side chats in": panel or main
-t3.threads.storage.tool-calls	proven	Clear old tool calls	Labs setting: when the database is above 1 GB, tool calls and thoughts of subagents idle for 2 days and other threads idle for 30 days are deleted, and long ones from before a compaction after 2 days; messages stay. The row says "output expired"
+t3.threads.storage.tool-calls	proven	Clear old tool calls	Setting in Storage: when the threads take more than 1 GB, tool calls and thoughts of subagents idle for 2 days and other threads idle for 30 days are deleted, and long ones from before a compaction after 2 days; messages stay. The row says "output expired"
 t3.threads.tags.hide	dropped	Hide tagged threads	Two server settings: a list of tags and a switch. While on, all clients leave those threads and their subagents and side chats out of lists and search. No page changes these settings
 t3.threads.tags.set	dropped	Tags on threads	A thread can have tags: one line, up to 64 characters, matched exactly. They can be set only through the API (command thread.tag.set); web and mobile have no control to add one
 t3.threads.title.agent-tool	proven	Agent renames a thread	t3_thread_update renames its own or another thread, or asks for a new title
