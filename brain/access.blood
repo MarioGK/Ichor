@@ -654,7 +654,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/merge-back", "git.write", "Merged a fork into its parent")
         rule("POST /t/*/child|force-stop|resume|stop-team|stop-with-agents", "threads.write", "Changed a thread")
         rule("POST /t/*/fork|edit|again|rewrite|back|compose|undraft|away|promote|steer|unqueue|stop-child|stop-work/*", "threads.write", "Changed a thread")
-        rule("POST /t/*/card/branch|cancel-setup|error|give-back|limit-now|limit-off|limit-on|restore|retry-setup|take|without-setup", "threads.write", "Changed a thread")
+        rule("POST /t/*/card/branch|cancel-setup|error|give-back|limit-now|limit-on|restore|retry-setup|take|without-setup", "threads.write", "Changed a thread")
         rule("POST /t/*/goal/clear|pause|resume", "threads.write", "Changed the goal")
         rule("POST /t/*/stand/never|open|unarchive|wake", "threads.write", "Changed a thread")
         rule("POST /t/*/lost/check|choose|without", "threads.write", "Changed a thread")

@@ -70,7 +70,6 @@ pub fn World.thread_card_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             w.set_pref(.Thread(id.clone()), "limit.until", "")
             let _ = w.resume(id)
         }
-        "limit-off" => if t.state == .Queued { w.end_turn(t.turn, wire.End { result: .Stopped }) }
         "limit-on" => {
             let until = w.limit_until(id)
             if w.newest_turn(id) is .Some(x) && t.turn.is_empty() && until > now() { w.retry_later(id, x.id, until) }
@@ -181,19 +180,20 @@ pub fn World.note_setup(mut w: World, thread: str, error: str) needs { store.Db 
 /// When the provider of a thread has quota again, in milliseconds. 0 when nothing is known or it is over.
 pub fn World.limit_until(w: World, thread: str) -> u64 { std.num.parse_u64(w.pref(.Thread(thread.clone()), "limit.until")) ?? 0 }
 
+/// Whether the card stands there: nothing waits, and somebody can still say that the last message goes on. While a turn waits,
+/// `World.draw_limit_note` says all of it, so that no page has two times for one limit.
+pub fn World.limit_card_shows(w: World, t: Thread) -> bool needs { std.sys.Clock } { t.turn.is_empty() && w.limit_until(t.id) > now() }
+
 priv fn World.limit_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
-    let until = w.limit_until(t.id)
-    if until <= now() { return }
-    let waits = t.state == .Queued && (match w.turns.find(t.turn) { .Some(x) => x.not_before > now(), .None => false })
-    if !waits && !t.turn.is_empty() { return }
+    if !w.limit_card_shows(t) { return }
+    let until = match w.all_used_up(t.workspace, t.provider, t.model) { .Some(q) => q.until * 1000, .None => w.limit_until(t.id) }
     let when = w.when(w.own_zone(t.workspace), until, now()).replace("Today", "today").replace("Tomorrow", "tomorrow")
     card_open(mut h, "limit", "ask", "clock/amber", "${t.provider.title()} has reached its limit")
     kit.end(mut h)
-    kit.say(mut h, "muted small", if waits { "This goes on by itself $when." } else { "There is room again $when." })
+    kit.say(mut h, "muted small", "There is room again $when.")
     kit.div(mut h, "line")
     kit.button(mut h, "limit.now", "Go on now", "play", .Plain, .Post("/t/${t.id}/card/limit-now"))
-    if waits { kit.button(mut h, "limit.off", "Do not go on by itself", "", .Ghost, .Post("/t/${t.id}/card/limit-off")) }
-    else { kit.button(mut h, "limit.on", "Go on $when", "clock", .Plain, .Post("/t/${t.id}/card/limit-on")) }
+    kit.button(mut h, "limit.on", "Go on $when", "clock", .Plain, .Post("/t/${t.id}/card/limit-on"))
     kit.end(mut h)
     kit.close(mut h, "section")
 }

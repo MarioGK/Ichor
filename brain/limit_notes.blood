@@ -70,13 +70,13 @@ pub fn World.draw_limit_note(w: World, mut h: http.HtmlBuf, t: Thread) needs { s
     let zone = w.own_zone(t.workspace)
     let waits = match w.turns.find(t.turn) { .Some(x) => x.state == .Queued && x.not_before > at, .None => false }
     let spent = w.all_used_up(t.workspace, t.provider, t.model)
-    if !waits && spent is .None { return }
+    if !waits && (spent is .None || w.limit_card_shows(t)) { return }
     let url = "/t/${t.id}/limit"
     kit.div(mut h, "line notice limit-note")
     kit.icon(mut h, "clock/violet")
     kit.div(mut h, "grow")
     let what = match spent { .Some(q) => "${title_of(t.provider)} has used up ${q.name}.", .None => "${title_of(t.provider)} has reached its limit." }
-    let until = match spent { .Some(q) => q.until * 1000, .None => std.num.parse_u64(w.pref(.Thread(t.id.clone()), UNTIL)) ?? 0 }
+    let until = match spent { .Some(q) => q.until * 1000, .None => std.num.max(std.num.parse_u64(w.pref(.Thread(t.id.clone()), UNTIL)) ?? 0, w.limit_until(t.id)) }
     let auto = match w.turns.find(t.turn) { .Some(x) => x.not_before < NEVER, .None => true }
     let then = if until <= at { "" } else if !waits { " It starts again ${w.when(zone, until, at)}." } else if auto { " This thread goes on by itself ${w.when(zone, until, at)}." } else { " It starts again ${w.when(zone, until, at)}, and this thread waits for you." }
     kit.elem(mut h, "span", [], "$what$then")

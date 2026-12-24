@@ -145,14 +145,17 @@ priv fn agents_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A used-up limit says when it goes on, and leaves the choice")?
     b.open("${w.origin}/t/th_limited")?
-    b.see("Claude has reached its limit", "#cards")?
-    b.see("This goes on by itself", "#cards")?
-    b.look("card-limit")?
-    b.wait_for("with the time of the reset", "/goes on by itself (today|tomorrow) (at )?\\d{1,2}[:.]\\d{2}/.test(document.querySelector('#cards').innerText)")?
-    b.click_for("limit.off", .Text("There is room again"))?
+    b.see("Claude has reached its limit", ".limit-note")?
+    b.wait_for("with the time of the reset", "/goes on by itself (today|tomorrow) (at )?\\d{1,2}[:.]\\d{2}/i.test(document.querySelector('.limit-note').innerText)")?
+    b.wait_for("said once", "!document.querySelector('#card-limit')")?
+    b.look("limit-waits")?
+    b.click_for("limit.cancel", .Text("There is room again"))?
     b.gone("Waiting for a server", "#head")?
-    b.click_for("limit.on", .Text("This goes on by itself"))?
+    b.wait_for("again said once", "document.querySelector('#card-limit') && !document.querySelector('.limit-note')")?
+    b.look("card-limit")?
+    b.click_for("limit.on", .Text("This thread goes on by itself"))?
     b.see("Waiting for a server", "#head")?
+    b.wait_for("one place", "!document.querySelector('#card-limit')")?
     b.click_for("limit.now", .Gone("Claude has reached its limit"))?
 
     b.step("The end of a settled thread says so, and opens it again")?

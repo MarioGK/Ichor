@@ -133,10 +133,19 @@ priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("thread.child", .Text("It sees only this text."))?
 }
 
-/// Archives the open thread with the menu of its head, and sees this answer.
-priv fn queue_archive(mut b: Browser, answer: str) needs { Drive } fails { Fault } {
+/// The menu of the head, as a click with the other button opens it.
+priv fn queue_head_menu(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("the menu of the thread", "(document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 30 })), true)")?
-    b.click_for("thread.archive", .Text(answer.clone()))?
+    b.wait_for("it is open", "!!document.querySelector('[data-c=\"thread.archive\"]')?.getClientRects().length")?
+}
+
+/// Opens the panel with the party.
+priv fn queue_party(mut b: Browser) needs { Drive } fails { Fault } {
+    if !b.controls()?.contains("panel.subagents") {
+        b.click_for("panel.toggle", .Page("panel="))?
+        b.wait_for("the panel has its tabs", "!!document.querySelector('[data-c=\"panel.subagents\"]')?.getClientRects().length")?
+    }
+    b.click_for("panel.subagents", .Page("panel=subagents"))?
 }
 
 /// Uses "Send now" of one waiting message.
@@ -311,15 +320,16 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("1 of 8 at work", "#team")?
     b.click_for("thread.menu", .Text("Settle"))?
     b.click_for("thread.settle", .Text("Its party still works for this thread. Stop it or wait for it first."))?
-    b.press("Escape")?
+    close_menus(mut b)?
     // The archive refuses it for the same reason, and takes the thread when its party has stopped.
-    queue_archive(mut b, "Its party still works for this thread. Stop it or wait for it first.")?
-    b.open(parent)?
-    b.wait_for("it can still be written to", "document.querySelector('#composer') && !document.querySelector('#stand')?.innerText.includes('Archived')")?
-    b.click_for("team.show", .Page("panel=subagents"))?
+    queue_head_menu(mut b)?
+    b.wait_for("the archive says why it cannot be used", "(e => e.disabled && e.title.includes('Its party still works for this thread'))(document.querySelector('[data-c=\"thread.archive\"]'))")?
+    close_menus(mut b)?
+    b.see("1 of 8 at work", "#team")?
     b.click_for("thread.stop", .Text("None works right now"))?
     b.gone("Waiting for a server", "#head")?
-    queue_archive(mut b, "Archived.")?
+    queue_head_menu(mut b)?
+    b.click_for("thread.archive", .Text("Archived."))?
     b.open(parent)?
     b.see("It takes no messages.", "#stand")?
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
@@ -358,7 +368,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.choose("thread-settings.enter", "steer")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?
     b.open(thread)?
-    b.fill("composer.text", "Run the shell command `sleep 545` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
+    b.fill("composer.text", "Run the shell command `sleep 545` in the foreground. Then reply with the word MAPLE. If you are cut off and told to go on, never run the command again: use no tool at all, and reply only with the word BIRCH instead of MAPLE.")?
     b.press("Enter")?
     queue_later(mut b, "sleep 545", "item.command")?
     // While the command runs, nobody can read the message.
@@ -581,8 +591,10 @@ priv fn queue_codex(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let model = "codex/${w.model(.Codex)?}"
     b.open("${w.origin}/fleet")?
     queue_until(mut b, "the worker offers Codex", "[...document.querySelectorAll('#fleet .card .offer')].some(x => x.innerText.includes('Codex') && x.querySelector('.dot.good'))")?
+    let limited = "!!document.querySelector('.limit-note')?.innerText.includes('Codex has')"
     let thread = queue_start(mut b, w, model, "Start exactly one subagent with your own tool spawn_agent. Give it exactly this task: Run the shell command `printf 'inner-%s' 7321 && sleep 8` and then reply with exactly: one two three. Wait for its result with your own tool for waiting. After that run the shell command `printf 'outer-%s' 4107` yourself. Then reply only with the word HARVEST.")?
-    queue_until(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Codex'))")?
+    queue_until(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Party member of Codex')) || $limited")?
+    if b.read("String($limited)")? == "true" { fail Fault.Missing("The account of Codex on this machine has used up its limit: ${b.read("document.querySelector('.limit-note').innerText.split(String.fromCharCode(10))[0]")?}") }
     b.click_for("about.open", .Page("/t/th_he"))?
     b.see("takes no messages", "#read-only")?
     queue_shows(mut b, "composer.text", false)?
@@ -693,7 +705,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("A model reads how its subagent is doing, and cancels it with everything below it")?
     let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 553 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
     queue_later(mut b, "HIRED", "#turns .it .md")?
-    open_panel(mut b, "subagents")?
+    queue_party(mut b)?
     queue_later(mut b, "Waits for its party", "#team")?
     b.see("1 of 1 at work", "#team")?
     let deadline = ticks() + QUEUE_MS
@@ -716,7 +728,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Chooser\", the model $model and this task: \"Call the tool ask_user with the question Which number? and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then reply only with the word ASKING and end your turn. When the result arrives, reply only with NUMBER= and the number, without a space.")?
     queue_later(mut b, "Which number?", "#asks")?
     b.see("Chooser", "#asks")?
-    open_panel(mut b, "subagents")?
+    queue_party(mut b)?
     b.see("Needs input", "#team")?
     b.see("one of the party needs you", "#queue")?
     b.look("queue-child-asks")?
@@ -760,7 +772,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Use delegate_task with model $model and title Picker47. Its task is: Call ask_user with question Which apple 47? and end your turn immediately. End your own turn with PICKER47.")?
     queue_later(mut b, "Which apple 47?", "#asks")?
     queue_later(mut b, "PICKER47", "#turns .it .md")?
-    open_panel(mut b, "subagents")?
+    queue_party(mut b)?
     queue_until(mut b, "the child ended its turn but its question remains", "[...document.querySelectorAll('#team .team-row')].some(e=>e.innerText.includes('Picker47') && e.innerText.includes('Needs input') && !e.querySelector('[data-c=\"team.stop\"]'))")?
     queue_send(mut b, "Use task_status for Picker47, then cancel_task on its id. Leave its question unanswered. Reply only CANCELLED47.")?
     queue_says(mut b, "CANCELLED47")?
@@ -1005,7 +1017,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_later(mut b, "Party member", "#turns .about")?
     queue_says(mut b, "TWEET")?
     queue_thinks(mut b, w, thread, model, "")?
-    open_panel(mut b, "subagents")?
+    queue_party(mut b)?
     b.see(chosen.replace("antigravity/", ""), "#team")?
     b.proves("t3.threads.delegate.mention-model")
     let _ = other
