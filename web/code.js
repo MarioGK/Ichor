@@ -238,7 +238,10 @@
     }
     // Other scripts can use the editor like a text field.
     Object.defineProperties(view.contentDOM, {
-      name: { value: 'text' }, value: { get: () => view.state.doc.toString() },
+      name: { value: 'text' }, value: {
+        get: () => view.state.doc.toString(),
+        set: text => { if (!fixed) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }) },
+      },
       select: { value: () => { view.focus(); lib.selectAll(view) } },
     })
     const setup = {
@@ -300,7 +303,7 @@
     box.replaceChildren(...(words ? [el('span', { class: 'grow' }, words), ...buttons.map(([c, text, run]) => el('button', { c, class: 'btn', onclick: run }, text))] : []))
   }
   const setText = (form, text) => {
-    const { view } = now
+    const { view } = setups.get(form)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
   }
 
@@ -425,8 +428,9 @@
   let inPanel = false
   for (const what of ['pointerdown', 'focusin']) addEventListener(what, e => { inPanel = !!e.target.closest?.('#panel, #over') }, true)
   function findHere() {
-    if (now?.view.dom.isConnected) return now.find()
-    const view = byId('shelf-view') ?? byId('over-view'), pages = view?.querySelector('.pdf')
+    const view = byId('over-view') ?? byId('shelf-view'), pages = view?.querySelector('.pdf')
+    const active = setups.get(view?.querySelector('form[data-edit]')) ?? now
+    if (active && view?.contains(active.view.dom)) return active.find()
     if (pages?.findIn) return pages.findIn()
     const root = view?.querySelector('.md, .book-page, .document, .notebook')
     if (!root) return false

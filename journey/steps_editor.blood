@@ -128,6 +128,15 @@ pub fn finding_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.pull("panel.resize", -300.0)?
     editor_search(mut b, d)?
     editor_menus(mut b, w, d)?
+    b.step("Quick open indexes the first 25,000 file names")?
+    preview_command("python3 -c \"from pathlib import Path; p=Path('${d.folder}/anchors'); p.mkdir(); [(p/('anchor-%05d.txt'%i)).touch() for i in range(25001)]\"")?
+    b.press("Control+p")?
+    b.fill("finder.text", "anchor-24999")?
+    b.see("anchor-24999.txt", "finder.hit")?
+    b.fill("finder.text", "anchor-25000")?
+    b.see("No file has these letters", "#finds-note")?
+    b.press("Escape")?
+    b.proves("t3.files.quick-open")
 }
 
 priv fn editor_tree(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
@@ -548,7 +557,6 @@ priv fn editor_search(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.fill("finder.text", "buoy")?
     b.wait_for("200 results at most", "document.querySelectorAll('#finds .find').length === 200")?
     b.press("Escape")?
-    b.proves("t3.files.quick-open")
     b.proves("old.editor.go-to-file")
 
     b.step("Search in all files, with case, words and regular expressions")?
@@ -712,6 +720,9 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     said?
 
     b.step("A link opens the file over the chat, and from there in the panel")?
+    let page = b.where()?.split("?")[0].clone()
+    render_choice(mut b, w, "chat.files", "dialog")?
+    b.open("$page?panel=off")?
     editor_link(mut b, "one line")?
     b.see("two boats", "#over .cm-here")?
     b.wait_for("only this line is marked, and the panel is still closed", "document.querySelectorAll('#over .cm-here').length === 1 && document.querySelector('#panel').hidden")?
@@ -747,15 +758,30 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.files.outside")
 
     b.step("With the setting, links open the panel every time")?
-    let page = b.where()?.split("?")[0].clone()
-    open_settings(mut b, "files", "/settings/files")?
-    b.choose("editors.links", "panel")?
-    b.click_for("editors.save", .Text("Settings saved."))?
+    render_choice(mut b, w, "chat.files", "panel")?
     b.open("$page?panel=off")?
     editor_link(mut b, "one line")?
     b.see("two boats", "#panel .cm-here")?
     b.wait_for("no window opened", "!document.querySelector('#over')")?
     b.proves("t3.files.dialog")
+    b.step("A model checks a page privately, then shows it in the thread")?
+    b.fill("composer.text", "Call the Noe tool html_preview with the html string <h1>Quay</h1> and width 390. After you have the preview picture, use html_render with that same HTML and title Quay. Reply only QUAYDONE.")?
+    b.press("Enter")?
+    b.patience_ms = 120_000
+    tool_response(mut b, "QUAYDONE")?
+    b.wait_for("the preview returned a picture", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Preview image at 390px'))")?
+    b.size(1800, 900)?
+    let frame = "document.querySelector('.it .frame:has(iframe[title=Quay])')"
+    b.wait_for("one isolated page inline", "document.querySelectorAll('#turns iframe').length === 1 && $frame?.offsetWidth === document.querySelector('#turns').clientWidth && $frame.querySelector('iframe').sandbox.value === 'allow-scripts'")?
+    b.click_for("item.page.large", .Text("Close"))?
+    b.wait_for("the page fills the window", "$frame.offsetWidth >= innerWidth - 34")?
+    b.click_for("item.page.large", .Text("Open large"))?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.page.width", "Wide")?
+    b.choose("look.mode", "Light")?
+    b.open("$page?panel=off")?
+    b.wait_for("a wide page in light mode", "$frame?.offsetWidth > document.querySelector('#turns').clientWidth && getComputedStyle($frame.querySelector('iframe')).colorScheme.includes('light')")?
+    b.proves("t3.previews.html-render")
     let _ = d
 }
 

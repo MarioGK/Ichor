@@ -38,7 +38,7 @@
     await send(`/shelf/t/${thread}/file?path=`, { name }).catch(() => null)
     await noe.visit(`/t/${thread}?panel=files&mode=edit&path=${encodeURIComponent(name)}`)
     for (let i = 0; i < 100; i++) {
-      const area = document.querySelector('#panel [data-c="files.text"]')
+      const area = document.querySelector('#panel .cm-content[data-c="files.text"]')
       if (area) {
         area.value = text
         area.dispatchEvent(new Event('input', { bubbles: true }))

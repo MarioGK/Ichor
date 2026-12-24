@@ -121,7 +121,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     kit.open(mut h, "main", [
         ("data-local-usage", w.usage_level(q.session)),
         ("data-frontend", if w.preview(q.session, "custom_frontend") { "yes" } else { "no" }),
-        ("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q)), ("data-file-links", w.links_open(q.user)), ("data-area", if in_settings(q) { "/settings" } else { "" }),
+        ("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q)), ("data-area", if in_settings(q) { "/settings" } else { "" }),
         ("data-on:click", "$$side = false"), ("data-project", match about { .Some(a) => if a.kind == "project" { a.id.clone() } else if a.thread is .Some(t) { t.project.clone() } else { "" }, .None => "" }),
     ])
     h.safe(p.main)
@@ -169,7 +169,7 @@ priv fn view_of(q: Req) -> str {
     let out = "/${std.text.join(q.path, "/")}"
     let aside = !q.asked("panel").is_empty()
     for p in q.query {
-        let own = match p.0 { "panel" | "mode" | "path" | "mission" | "agent" | "other" | "file" | "line" | "to" | "tab" => true, _ => false }
+        let own = match p.0 { "panel" | "mode" | "path" | "mission" | "agent" | "other" | "file" | "line" | "column" | "to" | "tab" => true, _ => false }
         if !(aside && own) { out.push("&${p.0}=${p.1}") }
     }
     out

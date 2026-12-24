@@ -47,18 +47,18 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.look("answer-links")?
     b.wait_for("a click opens the file in the panel", "($links[0].click(), true)")?
     b.see("const kettle = 2", "#panel")?
-    b.wait_for("at its line", "document.querySelector('#panel .cl.here')?.innerText.includes('kettle')")?
+    b.wait_for("at its line", "document.querySelector('#panel .cm-here')?.innerText.includes('kettle')")?
     close_panel(mut b)?
     render_choice(mut b, w, "chat.files", "dialog")?
     b.open(thread)?
     b.wait_for("the window opens", "($links[0].click(), true)")?
-    b.see("const kettle = 2", "#file-dialog")?
+    b.see("const kettle = 2", "#over")?
     b.look("file-dialog")?
-    b.click("file-dialog.close")?
-    b.wait_for("the window is closed", "!document.querySelector('#file-dialog')?.checkVisibility()")?
+    b.click("over.close")?
+    b.wait_for("the window is closed", "!document.querySelector('#over')?.checkVisibility()")?
     b.wait_for("the window once more", "($links[0].click(), true)")?
-    b.see("const kettle = 2", "#file-dialog")?
-    b.click_for("file-dialog.panel", .Page("path="))?
+    b.see("const kettle = 2", "#over")?
+    b.click_for("over.panel", .Page("path="))?
     b.see("const kettle = 2", "#panel")?
     close_panel(mut b)?
     render_choice(mut b, w, "chat.files", "panel")?

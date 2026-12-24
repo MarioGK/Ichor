@@ -111,36 +111,11 @@
     await noe.visit('?panel=browser')
     await fetch(`/browser/${thread}/open`, { method: 'POST', body: new URLSearchParams({ url }) })
   }
-  // The file in a window above the page. It is the same view as in the panel.
-  async function inDialog(url) {
-    const answer = await fetch(url, { headers: { 'Noe-Part': '1' } })
-    if (!answer.ok) return noe.visit(url)
-    const page = new DOMParser().parseFromString(await answer.text(), 'text/html'), body = page.querySelector('#panel .panel-body')
-    if (!body) return noe.visit(url)
-    document.getElementById('file-dialog')?.remove()
-    const box = document.createElement('div')
-    box.id = 'file-dialog'
-    box.className = 'dialog file-dialog'
-    box.popover = 'auto'
-    box.setAttribute('role', 'dialog')
-    box.setAttribute('aria-label', 'File')
-    const head = document.createElement('div')
-    head.className = 'dialog-head'
-    head.innerHTML = '<h2 class="grow">File</h2><button type="button" class="btn ghost" data-c="file-dialog.panel">Open in the panel</button><button type="button" class="btn ghost" data-c="file-dialog.close">Close</button>'
-    head.querySelector('[data-c="file-dialog.panel"]').onclick = () => { box.remove(); noe.visit(url) }
-    head.querySelector('[data-c="file-dialog.close"]').onclick = () => box.remove()
-    box.append(head, body)
-    box.addEventListener('toggle', e => { if (e.newState === 'closed') box.remove() })
-    document.querySelector('.app').append(box)
-    box.showPopover()
-  }
   document.addEventListener('click', e => {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
     const a = e.target.closest?.('#scroll a[href]')
     if (!a) return
-    // Beside a panel that already shows files, a second view of a file would be one too many.
-    if (a.matches('.file-link, .hit-line') && root.dataset.files === 'dialog' && !document.querySelector('#panel #shelf-look, #panel [data-c="files.text"]')) { e.preventDefault(); e.stopPropagation(); inDialog(a.getAttribute('href')) }
-    else if (a.matches('.md a') && outside(a) && root.dataset.web === 'panel') { e.preventDefault(); e.stopPropagation(); inPanel(a.href) }
+    if (a.matches('.md a') && outside(a) && root.dataset.web === 'panel') { e.preventDefault(); e.stopPropagation(); inPanel(a.href) }
   }, true)
 
   // --- What the menus do ---

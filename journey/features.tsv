@@ -147,7 +147,7 @@ old.editor.copy	proven	Copy path or contents	Buttons copy the path of the file a
 old.editor.draft	open	Unsaved text survives a reload	Text is kept in the browser for each file and offered again, also when the file changed since.
 old.editor.go-to-file	proven	Go to a file by name	Ctrl+P and part of the name; Enter opens the best match.
 old.editor.monaco	proven	Code editor with highlighting	Monaco with code colors, find, go to line, undo, several cursors and command list (F1). Files up to 2 MB.
-old.editor.new-file	open	Create a file	Name with folders creates and opens it.
+old.editor.new-file	proven	Create a file	Name with folders creates and opens it.
 old.editor.readonly-note	open	Say why a file cannot be edited	The status bar gives the reason.
 old.editor.resize	proven	Change the width of the file tree	A handle between tree and editor, also with the arrow keys.
 old.editor.save-conflict	proven	Do not overwrite newer files	When the file changed meanwhile the editor offers Keep mine and Load latest.
@@ -800,7 +800,7 @@ t3.files.menu	proven	Menu of a file	Open in new tab, open preview, open with an 
 t3.files.outside	open	Read files outside the folder	Files elsewhere on the host open for reading only.
 t3.files.quick-open	open	Open a file by name	mod+p finds files with loose matching, up to 200 results from an index of 25,000 files.
 t3.files.search-contents	proven	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
-t3.files.tabs	open	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
+t3.files.tabs	proven	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
 t3.find.bar	open	Find in the thread	Ctrl/Cmd+F opens a bar that searches all messages and plans, up to 200 characters, also turns that are not loaded. It shows 3/17, Enter and Shift+Enter step, and Escape closes.
 t3.find.reveal	open	Find opens what is folded	Matches inside folded messages, plans, details and hidden steps are opened and marked.
 t3.find.visuals	open	Find text inside visuals	Text of a shown page is saved when published and can be found; the frame gets an outline.
@@ -1136,7 +1136,7 @@ t3.outside.mcp-server	open	T3 as an MCP server for other agents	https://<address
 t3.outside.revoke	open	See and end access of apps	Settings, Sharing and access lists connected apps with name, level, last use; each can be revoked.
 t3.outside.setup-dialog	open	Guide to connect an app	'Use T3 Code in another app (MCP)' in the palette: choose Claude, Codex, ChatGPT, Poke or another, the level, then one click or commands to copy, with a one-time code and its end time.
 t3.panel.maximize	proven	Make the panel large	mod+alt+e fills the window; 'Open in main view'.
-t3.panel.reopen	open	Open a closed tab again	mod+shift+t brings back the last closed tabs in order.
+t3.panel.reopen	proven	Open a closed tab again	mod+shift+t brings back the last closed tabs in order.
 t3.panel.resize	proven	Change the width of the panel	Drag the edge; one width for all threads or for each.
 t3.panel.tabs	open	Right panel with free tabs	Browser, terminal, files, diff, pull request, linked items, device, subagents and side chat as tabs in any number; order by dragging, rename, close others, to the right or all.
 t3.panel.toggle	proven	Show and hide the panel	Button and mod+alt+b.
@@ -1254,7 +1254,7 @@ t3.pr-watch.watch	open	Watch a pull request	A person (eye icon) or agent lets th
 t3.pr-watch.working	open	Watched threads count as working	The thread stays in 'Working' while checks run and is not settled by itself.
 t3.previews.archive	proven	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
 t3.previews.audio-video	open	Sound and video	Players with position; formats of the browser.
-t3.previews.code	open	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
+t3.previews.code	proven	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
 t3.previews.draw-on-image	open	Draw on an image	Pen, arrow, text, eraser, colors and undo on an attached picture; the drawn copy is attached.
 t3.previews.epub	proven	Books	EPUB with chapters, text size, sound and video; no books with copy protection.
 t3.previews.font	open	Fonts	Sample text in the font, up to 10 MB.
@@ -1262,14 +1262,14 @@ t3.previews.html	proven	Rendered HTML	In a locked frame without access to the ap
 t3.previews.html-render	open	Agent shows a page in the thread	html_render puts a self-made page into the thread, html_preview lets the agent see it before as a picture; inline or wide, full screen, follows the theme.
 t3.previews.image	open	Images with zoom	Fit, real size, zoom with buttons, wheel and pinch; up to 32 megapixels; HEIF and TIFF are decoded.
 t3.previews.json	proven	JSON made readable	Shown with indentation and colors, source on a button.
-t3.previews.large-remote	open	Load large files on request	Beyond the limit for remote machines 'Load anyway' asks first.
+t3.previews.large-remote	proven	Load large files on request	Beyond the limit for remote machines 'Load anyway' asks first.
 t3.previews.markdown	proven	Rendered Markdown	Rendered with images, links, tables, diagrams; source view on a button.
 t3.previews.mermaid	open	Diagram files	.mmd files as diagrams, source on a button; risky ones stay source.
 t3.previews.notebook	proven	Jupyter notebooks	Cells with saved outputs, version 4, up to 500 cells; never runs code.
 t3.previews.office	open	Word, Excel and PowerPoint	docx, xlsx, pptx and OpenDocument as pages, sheets and slides, up to 50 MB; 250,000 rows; password asked when locked.
 t3.previews.pdf	open	PDF viewer	Own viewer with pages, zoom up to 3, fit width, search, links; 2,000 pages at most.
 t3.previews.rtf	open	Rich text documents	RTF as text, up to 500 pages.
-t3.previews.sqlite	open	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
+t3.previews.sqlite	proven	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
 t3.previews.svg	proven	SVG as a picture	Shown as an image without running scripts, source on a button.
 t3.previews.table	proven	CSV and TSV as table	Fast table with all rows, source on a button.
 t3.project-settings.agent-access	open	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.

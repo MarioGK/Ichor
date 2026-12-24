@@ -541,7 +541,13 @@
     const sheets = sizes.map((_, i) => el('div', { class: 'pdf-page', 'data-page': i + 1 }))
     room.append(...sheets)
     const page = el('span', { class: 'muted small num', role: 'status' })
-    const now = () => { const mid = scroller.scrollTop + scroller.clientHeight / 3; let i = sheets.findIndex(s => s.offsetTop + s.offsetHeight > mid); return i < 0 ? sheets.length - 1 : i }
+    const now = () => {
+      if (scroller.scrollTop <= 0) return 0
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) return sheets.length - 1
+      const mid = scroller.scrollTop + scroller.clientHeight / 2
+      const i = sheets.findIndex(s => s.offsetTop + s.offsetHeight > mid)
+      return i < 0 ? sheets.length - 1 : i
+    }
     const tell = () => { page.textContent = `Page ${now() + 1} of ${doc.numPages}, ${Math.round(scale * 100)}%` }
     const fit = () => Math.max(.1, (scroller.clientWidth - 24) / Math.max(...sizes.slice(0, 50).map(s => s.w)))
     let laid = false
@@ -569,8 +575,11 @@
       sheet.replaceChildren(c, layer)
       const text = new lib.TextLayer({ textContentSource: p.streamTextContent(), container: layer, viewport: view })
       await text.render()
+      const annotations = await p.getAnnotations()
+      // A new zoom or search may have replaced the page while its text was being laid out.
+      if (!layer.isConnected || sheet.dataset.drawn !== mark) return
       marks(i, text)
-      for (const a of await p.getAnnotations()) {
+      for (const a of annotations) {
         if (a.subtype !== 'Link' || !(a.url || a.dest)) continue
         const [x1, y1] = view.convertToViewportPoint(a.rect[0], a.rect[1]), [x2, y2] = view.convertToViewportPoint(a.rect[2], a.rect[3]), place = `left: ${Math.min(x1, x2)}px; top: ${Math.min(y1, y2)}px; width: ${Math.abs(x2 - x1)}px; height: ${Math.abs(y2 - y1)}px`
         // Only addresses of the web, in a tab of their own.
@@ -641,7 +650,17 @@
         for (const s of sheets) s.dataset.drawn = ''
         show()
       }
-      const show = () => { const m = found[at]; if (m) { if (m.range?.startContainer.isConnected) m.range.startContainer.parentElement.scrollIntoView({ block: 'center' }); else go(m.page) } draw(); paint() }
+      const show = () => {
+        const m = found[at]
+        if (m) {
+          if (m.range?.startContainer.isConnected) {
+            const r = m.range.getBoundingClientRect()
+            scroller.scrollTop += r.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 4
+          } else go(m.page)
+        }
+        draw()
+        paint()
+      }
       root.prepend(bar)
       bar.start()
     }
@@ -658,6 +677,13 @@
   }
 
   // --- Zoom of pictures with the wheel, two fingers, and moving a large one ---
+
+  document.addEventListener('load', e => {
+    const image = e.target
+    if (image.matches?.('.picture-box > img') && image.naturalWidth * image.naturalHeight > 32e6) {
+      image.closest('.picture').replaceChildren(quiet('Noe shows pictures of up to 32 megapixels. Download this one.', true))
+    }
+  }, true)
 
   // The point under the pointer stays where it is.
   function zoomAt(frame, by, x, y) {

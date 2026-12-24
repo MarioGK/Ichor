@@ -46,7 +46,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
     entries.filter { entry =>
         let name = tool_name(entry)
         let local = match name {
-            "send_to_user" | "show_page" | "read_conversation" | "ask_user" | "wait_for_background" | "submit_result" => true
+            "send_to_user" | "show_page" | "html_render" | "read_conversation" | "ask_user" | "wait_for_background" | "submit_result" => true
             _ => false
         }
         let right = match name {

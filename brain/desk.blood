@@ -262,9 +262,6 @@ priv const EDITORS: [(str, str, str); 21] = [
 ]
 
 pub fn World.saves_itself(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "files.autosave") != "off" }
-/// Where a link to a file in the chat opens: `window` or `panel`.
-pub fn World.links_open(w: World, user: str) -> str { w.pref_or(.Person(user.clone()), "files.links", "window") }
-
 /// What the menu "Open in" needs: how this server is reached, and the editors of the person, the favorite first.
 @derive(std.Json)
 priv struct OpenIn { ssh: str = "", editors: Vec<OwnEditor> = [] }
@@ -294,14 +291,6 @@ pub fn World.file_settings_page(w: World, q: Req) -> Page {
 
     kit.card(mut h, "For you", "")
     kit.form_open(mut h, "editors", "/settings/files/mine")
-    kit.open(mut h, "label", [("class", "field")])
-    h.raw("<span class=\"label\">Open links to files from the chat</span><select name=\"links\" data-c=\"editors.links\">")
-    for x in [("window", "In a window over the chat"), ("panel", "In the panel")] {
-        let o: Vec<(str, str)> = [("value", x.0.clone())]
-        if w.links_open(q.user) == x.0 { o.push(("selected", "")) }
-        kit.elem(mut h, "option", o, x.1)
-    }
-    h.raw("</select></label>")
     let mine = w.pref(.Person(q.user.clone()), "files.editors").split(" ")
     h.raw("<div class=\"field\"><span class=\"label\">Editors on your computer</span><small>Files are on your servers, and an editor opens them over SSH. Tick the ones that you have, because a web page cannot see that.</small>")
     kit.div(mut h, "editor-list")
@@ -360,7 +349,6 @@ pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !is_ssh(p.1.trim()) { return .Wrong { form: "editors", message: "An SSH address looks like me@server." } }
             w.set_pref(.Host(id), "files.ssh", p.1.trim())
         }
-        w.set_pref(.Person(q.user.clone()), "files.links", if q.field("links") == "panel" { "panel" } else { "" })
         w.set_pref(.Person(q.user.clone()), "files.editors", std.text.join(chosen, " "))
         if EDITORS.any({ e => e.0 == q.field("first") }) { w.set_pref(.Person(q.user.clone()), "files.editor", q.field("first")) }
         return .Say("Settings saved.")

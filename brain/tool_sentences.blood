@@ -28,7 +28,7 @@ priv fn tool_verbs(name: str) -> (str, str, str) {
         "start_mission" => ("Start", "Started", "mission"), "read_mission" => ("Read", "Read", "mission"), "finish_mission" => ("Finish", "Finished", "mission")
         "plan_mission" => ("Plan the mission", "Planned the mission", ""), "add_task" => ("Add the task", "Added the task", ""), "change_task" => ("Change the task", "Changed the task", ""), "drop_task" => ("Drop the task", "Dropped the task", ""), "finish_task" => ("Finish the task", "Finished the task", "")
         "create_agent" => ("Create the agent", "Created the agent", ""), "change_agent" => ("Change the agent", "Changed the agent", ""), "list_agents" => ("List the agents", "Listed the agents", ""), "message_bot" => ("Write to the bot", "Wrote to the bot", "")
-        "list_projects" => ("List the projects", "Listed the projects", ""), "read_conversation" => ("Read the earlier conversation", "Read the earlier conversation", ""), "read_room" => ("Read the room", "Read the room", ""), "show_page" => ("Show the page", "Showed the page", ""), "send_to_user" => ("Send a message", "Sent a message", "")
+        "list_projects" => ("List the projects", "Listed the projects", ""), "read_conversation" => ("Read the earlier conversation", "Read the earlier conversation", ""), "read_room" => ("Read the room", "Read the room", ""), "show_page" | "html_render" => ("Show the page", "Showed the page", ""), "send_to_user" => ("Send a message", "Sent a message", "")
         _ => ("", "", "")
     }
 }

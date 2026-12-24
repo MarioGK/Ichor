@@ -47,6 +47,9 @@ pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.feature("PDF documents")
     let pdf = try preview_pdf(mut b, d)
     b.end_feature(move pdf)
+    b.feature("Sharing and saving from a phone")
+    let phone = try preview_phone(mut b, d)
+    b.end_feature(move phone)
     b.feature("Large files")
     b.size(1280, 800)?
     preview_long(mut b, d)?
@@ -313,6 +316,28 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("viewer.unlock", .Text("Page 1 of 2"))?
     b.see("Harbour report", ".textLayer")?
     b.proves("t3.previews.pdf")
+}
+
+priv fn preview_phone(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Open the PDF by itself and save a picture on a phone")?
+    b.size(390, 844)?
+    preview_open(mut b, d, "paper.pdf")?
+    b.see("Page 1 of 2", ".pdf-tools")?
+    ask_page(mut b, "the phone gets the PDF itself", "const a = document.querySelector('.pdf-tools a'); const r = await fetch(a.href); return a.target === '_blank' && r.headers.get('content-type').startsWith('application/pdf') && (await r.text()).startsWith('%PDF-')")?
+    b.click("files.alone")?
+    preview_command("python3 -c \"import zipfile; open('${d.folder}/boat.png', 'wb').write(zipfile.ZipFile('${d.folder}/harbour.zip').read('Papers/boat.png'))\"")?
+    preview_open(mut b, d, "boat.png")?
+    b.wait_for("the boat is visible", "document.querySelector('.picture-box img')?.naturalWidth === 48")?
+    b.click_for("files.menu", .Text("Download"))?
+    b.click("file.download")?
+    ask_page(mut b, "the original picture can be saved", "const r = await fetch(document.querySelector('.picture-box img').src + '&download=1'); return r.headers.get('content-disposition').includes('boat.png') && (await r.arrayBuffer()).byteLength === 180")?
+    if b.read("typeof navigator.share")? != "function" {
+        b.click("files.share")?
+        if b.clipboard()? != b.where()? { fail Fault.Wrong("The link of the photo was not copied.") }
+        fail Fault.Missing("This browser has no system share sheet or Photos library. The download and copy-link fallback worked.")
+    }
+    b.click("files.share")?
+    fail Fault.Missing("The browser cannot see whether the picture reached Photos.")
 }
 
 priv fn preview_long(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {

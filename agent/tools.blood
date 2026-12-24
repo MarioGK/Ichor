@@ -92,7 +92,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
             let params = c.field("params")?
             let args = if params.opt_field("arguments")? is .Some(a) { std.text.from_utf8_lossy(a.raw()?) } else { "{}" }
             let call = wire.Call { name: params.field("name")?.as_str()?, args }
-            if call.name == "show_page" && !bridge.browser.is_empty() {
+            if (call.name == "show_page" || call.name == "html_render") && !bridge.browser.is_empty() {
                 let page = ask_agent(bridge, BrowserCall { token: bridge.token.clone(), name: "browser_document", args: call.args.clone() })
                 if page.failed { return result(id, "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(page.text)}}],\"isError\":true}") }
                 call.args = page.text.clone()

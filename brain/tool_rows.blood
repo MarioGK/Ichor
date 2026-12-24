@@ -6,7 +6,7 @@ pub fn World.tool_destination(w: World, i: Item) -> (str, str) {
     if i.failed { return ("", "") }
     if name.starts_with("browser_") { return ("/t/${i.thread}?panel=browser", "Open browser") }
     if name == "ask_secret" || name == "request_secret" || name == "ask_user" { return ("/asks", "Questions") }
-    if name == "show_page" || name == "html_preview" {
+    if name == "show_page" || name == "html_render" || name == "html_preview" {
         let path = (try std.json.Cursor.new(i.input).str_or("path", "")).ok() ?? ""
         if !path.is_empty() && !path.starts_with("/") && !path.contains("..") { return (Shelf { kind: "t", id: i.thread.clone() }.page("view", path), "Open file") }
     }

@@ -237,13 +237,15 @@ pub fn shelf_manage(mut h: http.HtmlBuf, s: Shelf, path: str, folder: bool) {
 
 /// Download and the page above, beside the name of a file.
 pub fn shelf_links(mut h: http.HtmlBuf, s: Shelf, path: str) {
+    // Sharing needs a typed file (PDF or image) so the phone offers the right applications.
+    let kind = kind_of_file(path)
+    let share = if kind == .Pdf || kind == .Image { s.raw(path) } else { "${s.raw(path)}&download=1" }
+    kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js(share)},fileName:${kit.js(file_name_of(path))},url:location.href})"))
     if s.kind == "t" {
-        kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js("${s.raw(path)}&download=1")},fileName:${kit.js(file_name_of(path))},url:location.href})"))
         kit.button(mut h, "files.menu", "What to do with this file", "more", .Icon, .Here("noeFileMenu(el, ${std.json.encode(path).replace("$$", "\\u0024").replace("@", "\\u0040")}, false)"))
         return
     }
     kit.button(mut h, "files.download", "Download", "down", .Icon, .Go("${s.raw(path)}&download=1"))
-    kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js("${s.raw(path)}&download=1")},fileName:${kit.js(path)},url:location.href})"))
     if s.kind != "f" { kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go(s.page("manage", path))) }
 }
 

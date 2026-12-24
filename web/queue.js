@@ -158,7 +158,7 @@
 
 // Ctrl+S saves the editor of a file of a bot. The key belongs to this field.
 document.addEventListener('keydown', e => {
-  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's' || !e.target.matches?.('[data-c="files.text"]')) return
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's' || !e.target.matches?.('textarea[data-c="files.text"]')) return
   e.preventDefault()
   e.stopImmediatePropagation()
   e.target.form.requestSubmit()

@@ -470,8 +470,8 @@
     box.addEventListener('click', e => { if (e.target.closest('a[data-c="over.panel"]')) box.hidePopover() })
   }
   addEventListener('click', e => {
-    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || byId('main')?.dataset.fileLinks !== 'window') return
-    const link = e.target.closest?.('#main .md a[href]')
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || document.documentElement.dataset.files !== 'dialog') return
+    const link = e.target.closest?.('#main .md a[href], #scroll .hit-line[href]')
     if (!link || !thread()) return
     const url = new URL(link.href, location.href)
     if (url.origin !== location.origin || url.pathname !== location.pathname || url.searchParams.get('panel') !== 'files' || !url.searchParams.get('path')) return
