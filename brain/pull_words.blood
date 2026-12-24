@@ -78,8 +78,16 @@ priv fn World.draw_media(w: World, mut h: http.HtmlBuf, l: PullLook, url: str) {
 /// Asks for a file with the sign-in. The forge may send it to another place, which gets no token.
 pub fn fetch_media(p: ForgePlace, url: str) -> Result<PullMedia, ForgeFault> needs { Outside } {
     if !is_forge_media(url, p) { return .Err(.Refused("This is no file of ${p.host}.")) }
+    if !p.through.is_empty() {
+        let got = forge_through(p, ForgeAsk { path: "/", accept: "application/x-noe-pull-media", body: url.clone() })?
+        let bytes = std.enc.base64_decode_vec(got.body, .Standard) catch { _ => return .Err(.Broken("The linked Noe returned an unreadable file.")) }
+        let mime = kind_of_bytes(bytes.view_of())
+        if mime.is_empty() || bytes.len() > MEDIA_BYTES { return .Err(.Refused("This file cannot be shown.")) }
+        return .Ok(PullMedia { bytes, mime })
+    }
     let to = url.clone()
-    let headers: Vec<(str, str)> = [("Accept", "*/*"), ("Authorization", if p.kind == .GitHub { "Bearer ${p.token}" } else { "token ${p.token}" })]
+    let headers: Vec<(str, str)> = [("Accept", "*/*")]
+    if origin_of(to) == origin_of(p.web) { headers.push(("Authorization", if p.kind == .GitHub { "Bearer ${p.token}" } else { "token ${p.token}" })) }
     for _ in 0..4 {
         let got = match curl_bytes(CurlAsk { url: to.clone(), method: "GET", headers: headers.clone(), limit_ms: 60_000 }) { .Ok(x) => x.clone(), .Err(why) => return .Err(.Broken(why)) }
         let next = header_in(got.headers, "location")

@@ -32,7 +32,8 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("pull.note-edit", .Text("Edit your comment"))?
     b.fill("note-edit.text", "Which soil do roses need?")?
     b.click_for("note-edit.save", .Text("Which soil do roses need?"))?
-    b.see("edited", ".pr-note")?
+    b.see("Which soil do roses need?", ".pr-note")?
+    gt.wait_for("ann", "/repos/bob/garden/issues/1/comments", "Which soil do roses need?")?
     b.wait_for("65,536 letters fit", "document.querySelector('[data-c=\"pull-comment.text\"]').maxLength === 65536")?
     b.fill("pull-comment.text", "Not this year.")?
     b.click_for("pull-comment.close", .Text("Closed."))?

@@ -128,13 +128,19 @@ pub fn serve_link(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config)
             }
         }
         .Forge { id, place, ask } => {
-            let e = match forge_send(place, ask) {
+            let e = if ask.accept == "application/x-noe-pull-media" {
+                match fetch_media(place, ask.body) {
+                    .Ok(m) => ForgeErrand { done: true, status: 200, body: std.enc.base64_str(m.bytes.view_of(), .Standard) }
+                    .Err(f) => ForgeErrand { done: true, error: f.text() }
+                }
+            } else { match forge_send(place, ask) {
                 .Ok(a) => {
                     let kept: Vec<wire.Pair> = []
                     for h in a.headers { for n in ["link", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset", "x-total-count", "content-type"] { if h.0 == n { kept.push(wire.Pair { name: h.0.clone(), value: h.1.clone() }) } } }
                     ForgeErrand { done: true, status: a.status, headers: kept, body: a.body.clone() }
                 }
                 .Err(f) => ForgeErrand { done: true, error: f.text() }
+            }
             }
             world.with_mutex { mut w => w.linking.errands.insert(id, e.clone()) }
         }
@@ -296,7 +302,7 @@ pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<Forge
         for f in l.forges {
             if !f.starts_with("$host=") { continue }
             let kind = kind_named(f[host.len() + 1..f.len()].clone())?
-            let web = forge_web(kind, host)
+            let web = if host.starts_with("127.0.0.1:") || host.starts_with("localhost:") { "http://$host" } else { forge_web(kind, host) }
             return .Some(ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web, token: w.linking.words.get_cloned(l.id)?, viewer: l.name.clone(), through: l.url.clone(), read_only: !l.acts || allow != "act" })
         }
     }

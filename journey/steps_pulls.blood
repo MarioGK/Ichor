@@ -50,6 +50,7 @@ priv fn pull_route(mut b: Browser, w: World, mut other: World, fj: ForgeServer) 
     open_pull(mut b, w, fj, "cellar/1")?
     b.see("Store the wine", "#pull-head")?
     b.see("Private", "#pull-head")?
+    b.wait_for("the other Noe returns the private picture", "document.querySelector('.pr-text img.pr-media')?.naturalWidth === 10")?
     b.see("This sign-in may not write here.")?
     b.open("${other.origin}/settings/links")?
     b.choose("links.pulls", "act")?
@@ -497,6 +498,8 @@ priv fn pull_live_steps(mut b: Browser, mut w: World, fj: ForgeServer, gt: Forge
     b.pick("pulls.open", "Plant roses", .Page("/bob/garden/1"))?
     b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
     b.wait_for("it is kept", "(document.documentElement.dataset.pullsKept ?? '').includes('/garden/1')")?
+    b.expect_offline(true)
+    defer { b.expect_offline(false) }
     w.stop_brain()?
     let offline = try pull_offline(mut b, w, f)
     w.start_brain()?
