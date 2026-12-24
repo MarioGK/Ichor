@@ -7,6 +7,7 @@ namespace brain
 pub struct ProjectList {
     @kit.Args(about: "Optional part of a name, folder or address") pub search: str = "",
     @kit.Args(about: "How many to leave out, for the next page") pub skip: u64 = 0,
+    @kit.Args(about: "Page size, from 1 to 100") pub limit: u64 = 100,
     @kit.Args(about: "Also those that are archived") pub archived: bool = false,
 }
 
@@ -30,7 +31,8 @@ pub struct ProjectUpdate {
     @kit.Args(about: "Another name") pub name: str = "",
     @kit.Args(about: "Settings as name=value, such as project.pull=on. An empty value takes the choice back") pub settings: Vec<str> = [],
     @kit.Args(about: "The icon: lucide:rocket:teal, emoji:🚀, letters:RB:blue, file:assets/logo.svg, or auto") pub icon: str = "",
-    @kit.Args(about: "Actions as a JSON list like scripts in noe.json. They are added, or replace the one with the same name") pub scripts: str = "",
+    @kit.Args(about: "Replace the project's actions with a JSON list like scripts in noe.json. Use [] to clear them") pub scripts: str = "",
+    @kit.Args(about: "Replace the additional folders with these absolute paths on the worker. Use [] to clear them") pub tracked: Vec<str> = [],
     @kit.Args(about: "on or off: first in every list") pub pin: str = "",
     @kit.Args(about: "on or off: out of the lists, with everything kept") pub archive: str = "",
 }
@@ -104,7 +106,7 @@ pub fn World.project_call(mut w: World, by: Caller, name: str, args: str) -> Opt
         "project_clone" => match read_args<ProjectClone>(args) { .Ok(a) => return .Some(w.clone_for_model(by, a)), .Err(e) => .Err(e.clone()) }
         "project_list" => match read_args<ProjectList>(args) { .Ok(a) => w.list_for_model(by, a), .Err(e) => .Err(e.clone()) }
         "project_read" => match read_args<ProjectRead>(args) { .Ok(a) => w.read_for_model(by, a), .Err(e) => .Err(e.clone()) }
-        "project_update" => match read_args<ProjectUpdate>(args) { .Ok(a) => w.update_for_model(by, a), .Err(e) => .Err(e.clone()) }
+        "project_update" => match read_args<ProjectUpdate>(args) { .Ok(a) => w.update_for_model(by, a, (std.json.Value.parse(args) ?? .Null).get_view("tracked").is_some()), .Err(e) => .Err(e.clone()) }
         "project_delete" => match read_args<ProjectDelete>(args) { .Ok(a) => w.delete_for_model(by, a), .Err(e) => .Err(e.clone()) }
         "project_create" => match read_args<ProjectCreate>(args) { .Ok(a) => return .Some(w.create_for_model(by, a)), .Err(e) => .Err(e.clone()) }
         _ => return .None
@@ -122,7 +124,7 @@ priv fn World.list_for_model(w: World, by: Caller, a: ProjectList) -> Result<str
     }
     if all.is_empty() { return .Ok("No project fits.") }
     let from = std.num.min(a.skip, all.len())
-    let to = std.num.min(from + 100, all.len())
+    let to = std.num.min(from + std.num.clamp(a.limit, 1, 100), all.len())
     let out = std.text.join(all.slice(from, to), "\n")
     if to < all.len() { out.push("\n${all.len() - to} more. Go on with skip $to.") }
     .Ok(out)
@@ -134,6 +136,7 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     let file = w.project_file(p.id)
     let s = "${p.name} (${p.id})\nPlace: ${w.project_where(p)}\nBase branch: ${if p.base.is_empty() { "none" } else { p.base.clone() }}\nIcon: ${w.icon_words(p)}\nPinned: ${if w.pref(.Project(p.id.clone()), "side.pinned") == "on" { "yes" } else { "no" }}\nArchived: ${if p.archived { "yes" } else { "no" }}"
     s.push("\n\nRepositories:")
+    for path in p.more { s.push("\n- Tracked folder: $path") }
     let named = w.collection_sources(p.id)
     for i in 0..named.len() { s.push("\n- ${named[i].alias}${if i == 0 { " (primary)" } else { "" }}  ${named[i].branch}  ${named[i].address}") }
     for r in f.repos { s.push("\n- ${if r.path.is_empty() { "." } else { r.path.clone() }}  ${r.state}  ${r.branch}  ${r.remote}") }
@@ -153,10 +156,12 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     .Ok(s)
 }
 
-priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Result<str, str> needs { Change } {
+priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, tracking: bool) -> Result<str, str> needs { Change } {
     let p = w.project_for_model(by, a.project)?
     let own: Whose = .Project(p.id.clone())
     // Everything is checked before anything changes.
+    if tracking && p.folder.is_empty() { return .Err("Additional folders need a project on a worker.") }
+    let more = tracked_folders(p.folder, a.tracked)?
     for x in [a.pin.clone(), a.archive.clone()] { if !x.is_empty() && x != "on" && x != "off" { return .Err("pin and archive are on or off.") } }
     let chosen: Vec<(str, str)> = []
     let model = w.pref(own, "project.model")
@@ -200,7 +205,19 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
     for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
     if said.contains("project.fetch") || said.contains("project.pull") { w.reset_project_fetch(p.workspace, .OneProject(p.id.clone())) }
     if !icon.is_empty() { w.set_pref(own, "icon", if icon == "auto" { "" } else { icon }); if icon.starts_with("file:") || icon == "auto" { w.ask_facts(p) }; w.touch("icon-now:${p.id}"); said.push("icon") }
-    if !scripts.is_empty() { w.put_scripts(p, scripts); said.push("actions") }
+    if tracking {
+        let _ = w.projects.edit(p.id, { mut x => x.more = more.clone() })
+        if w.projects.rows.get_cloned(p.id) is .Some(updated) { w.ask_facts(updated) }
+        said.push("tracked folders")
+    }
+    if !a.scripts.trim().is_empty() {
+        if w.has_own_actions(p.id) {
+            for old in w.actions_for(p.id) { if !scripts.any({ x => x.name == old.name }) { w.actions.drop(old.id) } }
+        }
+        w.set_pref(own, "actions.own", "1")
+        w.put_scripts(p, scripts)
+        said.push("actions")
+    }
     if !a.pin.is_empty() { w.set_pref(own, "side.pinned", if a.pin == "on" { "on" } else { "" }); said.push("pin") }
     if !a.archive.is_empty() { let on = a.archive == "on"; let _ = w.projects.edit(p.id, { mut x => x.archived = on }); said.push("archive") }
     if said.is_empty() { return .Err("Name something to change.") }

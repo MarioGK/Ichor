@@ -18,6 +18,17 @@ priv fn cli_project_path(text: str) -> bool {
     text.starts_with("/") && text != "/" && !text.contains("\n") && !text.contains("\0") && text.trim() == text && std.path.normalize(text) == text
 }
 
+/// The client and the project tools can name folders before the worker has inspected them.
+pub fn tracked_folders(root: str, paths: Vec<str>) -> Result<Vec<str>, str> {
+    let more: Vec<str> = []
+    for path in paths {
+        if !cli_project_path(path) || path == root || path.starts_with("$root/") { return .Err("Tracked folders must be outside the project.") }
+        if !more.contains(path) { more.push(path.clone()) }
+        if more.len() > wire.PROJECT_REPOS_MOST { return .Err("A project takes up to ${wire.PROJECT_REPOS_MOST} more folders.") }
+    }
+    .Ok(more)
+}
+
 pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<str, str> needs { Change } {
     let r = std.json.decode<ProjectRequest>(raw) catch { _ => return .Err("Invalid project request.") }
     let host = r.host.clone()
@@ -36,12 +47,7 @@ pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<st
     if matches.len() > 1 { return .Err("Several projects match. Give the project ID or server.") }
     if creating {
         if !cli_project_path(r.project) { return .Err("Give an absolute folder on the worker.") }
-        let more: Vec<str> = []
-        for path in r.track {
-            if !cli_project_path(path) || path == r.project || path.starts_with("${r.project}/") { return .Err("Tracked folders must be outside the project.") }
-            if !more.contains(path) { more.push(path.clone()) }
-        }
-        if more.len() > wire.PROJECT_REPOS_MOST { return .Err("A project takes up to ${wire.PROJECT_REPOS_MOST} more folders.") }
+        let more = tracked_folders(r.project, r.track)?
         if matches.is_empty() {
             let b = wire.Browsed { path: r.project.clone() }
             let id = w.add_folder(q.workspace, host, b, if name.is_empty() { last_name(r.project) } else { name }, more)?

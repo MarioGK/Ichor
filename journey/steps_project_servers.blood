@@ -59,7 +59,9 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("collection.name", "Ferry")?
     b.fill("collection.slug", "ferry")?
     b.pick("collection.from", "From Dock Yard", .Text("web · main"))?
-    b.pick("collection.reuse", "web · main", .Any)?
+    let web = b.words_of("[...document.querySelectorAll('[data-c=\"collection.reuse\"]')].find(e=>e.closest('label').innerText.includes('web · main'))?.value ?? ''")?
+    if !web.ends_with(":web") { fail Fault.Wrong("Dock Yard did not offer its web repository") }
+    b.pick("collection.reuse", web, .Any)?
     b.click_for("collection.save", .Page("/p/pr_ferry-"))?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("web · main · file://$code/boat", "#project-facts")?

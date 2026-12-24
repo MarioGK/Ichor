@@ -377,10 +377,10 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("Paddle", "side.project")?
     b.proves("t3.projects.tool-clone")
     b.step("Update, list and read the registered project")?
-    px_say(mut b, model, "$only Call project_update for Paddle to set name Canoe, pin on, icon letters:CN:blue, settings [project.pull=on, project.model=$model] and scripts JSON with a single action Sail running echo sailing. Call project_list with search Canoe, then project_read for Canoe. Reply only READCANOE.", "READCANOE")?
+    px_say(mut b, model, "$only Call project_update for Paddle to set name Canoe, pin on, icon letters:CN:blue, tracked [${w.folder}/code/lib], settings [project.pull=on, project.model=$model] and scripts JSON with a single action Sail running echo sailing. Call project_list with limit 1, then with search Canoe, then project_read for Canoe. Reply only READCANOE.", "READCANOE")?
     b.see("Canoe", "side.project")?
     open_work(mut b)?
-    for text in ["Canoe", to, "Sail: echo sailing", "project.pull = on", "project.model = $model", "Pinned: yes"] {
+    for text in ["Go on with skip 1.", "Canoe", to, "Tracked folder: ${w.folder}/code/lib", "Sail: echo sailing", "project.pull = on", "project.model = $model", "Pinned: yes"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
     }
     b.wait_for("both list and read to have been used", "['project list','project read'].every(n=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes(n)&&e.textContent.includes('Canoe')))")?
