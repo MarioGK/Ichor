@@ -27,6 +27,9 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Worker capabilities")
     let worker = try tool_worker_steps(mut b, w, model)
     b.end_feature(move worker)
+    b.feature("Private requests")
+    let secrets = try tool_secret_steps(mut b, w, model)
+    b.end_feature(move secrets)
     b.feature("Workflow control")
     tool_workflows(mut b, w, model)?
 }
@@ -245,6 +248,33 @@ pub fn tool_mcp_steps(mut b: Browser, w: World, base: str, model: str) needs { D
 
 priv fn tool_restore(mut b: Browser, patience: u64) { b.patience_ms = patience }
 
+priv fn tool_secret_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Ask privately for a one-use file and a visible field, and decline without sharing either")?
+    let _ = queue_start(mut b, w, model, "Use the Noe request_secret tool with label Pick fruit, reason To confirm the order, url https://example.org/order, delivery file, fields [\"pin|Order code|hidden|hint=Six digits\",\"name|Shop|visible|optional\"], minutes 2. The person will decline. Reply only DECLINED47.")?
+    b.see("It waits 2 minutes.", "#asks")?
+    b.see("To confirm the order", "#asks")?
+    b.see("Shop (optional)", "#asks")?
+    b.wait_for("a hidden input with a hint, a plain input and a setup link", "document.querySelector('#asks [data-c=\"give.value\"][type=password]')?.placeholder==='Six digits' && document.querySelector('#asks [data-c=\"give.text\"][type=text]') && document.querySelector('#asks [data-c=\"give.link\"]')?.href==='https://example.org/order'")?
+    b.click_for("give.decline", .Sends("/decline"))?
+    b.see("DECLINED47", "#turns .it .md")?
+    tool_heard(mut b, "The person declined.")?
+    b.step("Only a name comes back when a person saves an encrypted value")?
+    b.fill("composer.text", "Use Noe request_secret with delivery secretRef, name BASKET_TOKEN, label Basket token, placeholder Enter token and reason To reserve a basket. After I save it, reply only with the vault name. Do not run commands.")?
+    b.press("Enter")?
+    b.see("Save as BASKET_TOKEN in the vault", "#asks")?
+    b.wait_for("the vault card explains the scope and default deadline", "document.querySelector('#asks [data-c=\"give.value\"]')?.placeholder==='Enter token' && ['every conversation in this workspace','10 minutes'].every(t=>document.querySelector('#asks').innerText.includes(t))")?
+    let marker = brain.random_hex(16)
+    b.fill("give.value", marker)?
+    b.click_for("give.save", .Sends("/secret"))?
+    tool_heard(mut b, "Vault reference: BASKET_TOKEN")?
+    b.see("BASKET_TOKEN", "#turns .it .md")?
+    if b.read("document.documentElement.outerHTML")?.contains(marker) { fail Fault.Wrong("The temporary value appeared in the page.") }
+    b.open("${w.origin}/settings/secrets")?
+    b.see("BASKET_TOKEN")?
+    if !w.places_with(marker)?.is_empty() { fail Fault.Wrong("The saved value can be read in plain text.") }
+    b.proves("t3.tools.request-secret")
+}
+
 priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A worker validates a workflow, and two starts with the same request id make one run")?
     let list = "${w.origin}/settings/flows"
@@ -252,7 +282,7 @@ priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.click_for("flows.enable", .Text("New file"))?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "fruit.ts")?
-    b.fill("flows.source", "workflow('fruit',{version:1},async()=>{await ask('variety',{title:'Which variety?',choices:['Red','Yellow'],timeout:300000});return await wait('basket','picked',300000)})")?
+    b.fill("flows.source", "workflow('fruit',{version:1,trigger:'issue.opened'},async(input)=>{if(input===7)await step('retry',()=>{throw Error('Basket missing')});await ask('variety',{title:'Which variety?',choices:['Red','Yellow'],timeout:300000});return await wait('basket','picked',300000)})")?
     b.click_for("flows.save", .Text("Active: fruit v1"))?
     let source = queue_start(mut b, w, model, "Use Noe t3_tool_search to discover workflow then tool_call to call it. Start workflow fruit with request_id firstfruit, repeat that exact start, then list runs. Use store_set with key 'bins' and value '43', then store to read it. End with just GROWING.")?
     b.see("GROWING", "#turns .it .md")?
@@ -277,6 +307,33 @@ priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.see("47", "#flow-run")?
     b.open(list)?
     b.gone("bins: 43", "#flows")?
+    b.step("Discover a trigger, retry a failed step immediately and cancel the run")?
+    b.open(source)?
+    b.fill("composer.text", "Use tool_call for workflow. Read hooks for fruit. Start fruit with request_id repeatfruit and value the JSON number 7. Reply only RETRY47.")?
+    b.press("Enter")?
+    b.see("RETRY47", "#turns .it .md")?
+    tool_heard(mut b, "fruit: issue.opened")?
+    b.open(list)?
+    b.wait_for("a second run", "document.querySelectorAll('#flows a[href*=\"/run/fr_\"]').length===2")?
+    let second = b.read("[...document.querySelectorAll('#flows a[href*=\"/run/fr_\"]')].find(e=>e.href!=='$run').href")?
+    b.open(second)?
+    b.see("retry · backoff", "#flow-run")?
+    b.see("Attempts: 1", "#flow-run")?
+    let stalled = second.replace("$list/run/", "")
+    b.open(source)?
+    b.fill("composer.text", "Call workflow action resume on run $stalled to retry now. Reply only RESUMED47.")?
+    b.press("Enter")?
+    b.see("RESUMED47", "#turns .it .md")?
+    b.open(second)?
+    b.see("Attempts: 2", "#flow-run")?
+    b.open(source)?
+    b.fill("composer.text", "Call workflow action cancel for $stalled with reason Pickers went home. Reply only CANCELLED47.")?
+    b.press("Enter")?
+    b.see("CANCELLED47", "#turns .it .md")?
+    b.open(second)?
+    b.see("v1 · cancelled", "#flow-run")?
+    b.see("Pickers went home", "#flow-run")?
+    b.proves("t3.tools.workflow-tool")
 }
 
 pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
@@ -398,7 +455,9 @@ pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs
     b.fill("composer.text", "Call browser_open with url '$port' and background true. Call browser_window tabs, then browser_window show tab 2. Call browser_open on http://127.0.0.1:$port/bench.html?check=2 in that current tab. List tabs again. Reply only BACKGROUND.")?
     b.press("Enter")?
     b.see("BACKGROUND", "#turns .it .md")?
-    b.wait_for("the original tab stayed selected and the second tab navigated", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent); return rows.some(t=>t.includes('bench.html#saved (in front)')&&t.includes('2. Guest book')) && rows.some(t=>t.includes('1. Tool bench')&&t.includes('2. Tool bench')&&t.includes('bench.html?check=2 (in front)'))})()")?
+    let tabs = b.read("[...document.querySelectorAll('#turns details pre:last-child')].filter(e=>e.textContent.includes('(in front)')).map(e=>e.textContent).slice(-4).join('; ')")?
+    if !tabs.contains("bench.html#saved (in front)") || !tabs.contains("2. Guest book") || !tabs.contains("2. Tool bench") || !tabs.contains("bench.html?check=2 (in front)") { fail Fault.Wrong("Unexpected tabs: $tabs") }
+    b.wait_for("the original tab stayed selected before switching", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.includes('bench.html#saved (in front)')&&e.textContent.includes('2. Guest book')&&e.textContent.includes('localhost:$port'))")?
     b.proves("t3.tools.preview-open")
     tool_gestures(mut b, w, port)?
 }

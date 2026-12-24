@@ -12,6 +12,7 @@ pub fn Browsers.background_tab(b: Browsers, current: BrowserFront, url: str) nee
             let json = b.call(session, "Page.navigate", "{\"url\":${std.json.encode(url)}}", 30_000)?
             let why = (try std.json.Cursor.new(json).str_or("errorText", "")).ok() ?? ""
             if !why.is_empty() { fail Refused { text: "$url does not open: $why" } }
+            b.settle(current.thread, target)
             return
         }
         if browser_now() >= end { fail Refused { text: "The background tab could not be opened." } }

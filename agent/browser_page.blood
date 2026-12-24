@@ -236,12 +236,15 @@ pub fn Browsers.read_page(b: Browsers, thread: str, element: str, find: str, mos
 }
 
 /// Waits until the page in front is loaded and its requests have their answers, but not for ever.
-pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
+pub fn Browsers.settle(b: Browsers, thread: str, target: str = "") needs { std.sys.Clock } {
     std.sys.Clock.sleep(ms(80))
     let begin = browser_now()
     let calm: u64 = 0
     loop {
-        let (loading, open) = b.state.with({ mut s => match s.front_at(thread) { .Some((i, k)) => (s.spaces[i].tabs[k].loading, s.spaces[i].tabs[k].open.len()), .None => (false, 0u64) } })
+        let (loading, open) = b.state.with({ mut s =>
+            let at = if target.is_empty() { s.front_at(thread) } else { s.target_at(target) }
+            match at { .Some((i, k)) => (s.spaces[i].tabs[k].loading, s.spaces[i].tabs[k].open.len()), .None => (false, 0u64) }
+        })
         let now = browser_now()
         if loading || open > 0 { calm = 0 } else if calm == 0 { calm = now }
         if calm > 0 && now >= calm + 150 { break }
@@ -252,16 +255,20 @@ pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
     }
     // A click can have opened a tab.
     let _ = try b.adopt(thread)
-    b.learn_title(thread)
+    if target.is_empty() { b.learn_title(thread) } else { b.learn_tab_title(target) }
 }
 
 /// Chromium does not always say that a page changed its title.
 pub fn Browsers.learn_title(b: Browsers, thread: str) needs { std.sys.Clock } {
     let .Some(f) = b.state.with({ mut s => s.front_of(thread) }) else { return }
     if f.session.is_empty() { return }
-    let json = b.call("", "Target.getTargetInfo", "{\"targetId\":${std.json.encode(f.target)}}") catch { _ => return }
+    b.learn_tab_title(f.target)
+}
+
+priv fn Browsers.learn_tab_title(b: Browsers, target: str) needs { std.sys.Clock } {
+    let json = b.call("", "Target.getTargetInfo", "{\"targetId\":${std.json.encode(target)}}") catch { _ => return }
     let title = try { std.json.Cursor.new(json).field("targetInfo")?.str_or("title", "")? } catch { _ => return }
-    b.state.with { mut s => s.name_tab(f.target, title.clone()) }
+    b.state.with { mut s => s.name_tab(target, title.clone()) }
 }
 
 fn BrowserState.name_tab(mut s: BrowserState, target: str, move title: str) {
