@@ -12,7 +12,7 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.fill("project.setup", "echo first line; echo tail of the setup; sleep 4; test -f lib/crane/crane.txt && test ! -f big/left-out.txt")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.where()?.split("/p/")[1].clone()
-    open_settings(mut b, "worktrees", "/settings/worktrees")?
+    b.open("${w.origin}/settings/worktrees")?
     b.look("worktrees")?
     if b.value("trees.newest")? != "on" || b.value("trees.modules")? != "all" { fail Fault.Wrong("Worktrees do not start with the usual choices") }
     b.choose("trees.scope", "Harbour")?
@@ -31,8 +31,9 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Prepare a new worktree")
     b.step("Choose an available model for the worktree")?
     let model = git_journey_model(w)?
-    git_setup(mut b, w, project, model)?
-    git_start(mut b, w, project, model)?
+    workspace_model(mut b, w, model)?
+    let prepared = git_setup(mut b, w, project, model)?
+    git_start(mut b, w, project, model, prepared)?
     git_share(mut b, w, project, model)?
     git_again(mut b, w, project, model)?
 }
@@ -89,13 +90,9 @@ priv fn git_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } {
     fail Fault.Wrong("There is no worktree of $thread")
 }
 
-priv fn git_setup(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
+priv fn git_setup(mut b: Browser, w: World, project: str, model: str) -> str needs { Drive } fails { Fault } {
     b.step("Watch a worktree being prepared")?
-    b.open("${w.origin}/p/$project")?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Reply only with ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    let thread = b.start_thread(w, project, "Reply only with ready. Do not use tools.", model, ["--title", "Inspect the harbour"])?
     let usual = b.patience_ms
     b.patience_ms = 90_000
     b.see("Preparing the worktree", "#prep")?
@@ -108,8 +105,8 @@ priv fn git_setup(mut b: Browser, w: World, project: str, model: str) needs { Dr
     for f in ["lib/crane/crane.txt", "lib/crane/bolt/bolt.txt", "docs/guide.md"] { if !(std.sys.Fs.exists("$tree/$f") ?? false) { fail Fault.Wrong("$f is missing in the worktree") } }
     if std.sys.Fs.exists("$tree/big/left-out.txt") ?? false { fail Fault.Wrong("The patterns of the sparse checkout did not count") }
     b.proves("t3.worktrees.setup-progress")
-    b.proves("t3.worktrees.sparse")
     b.proves("t3.worktrees.create")
+    tree
 }
 
 /// Makes the worktrees of these threads, as opening their changes does.
@@ -164,7 +161,7 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
     for name in ["clean.quiet", "clean.settled"] { if !b.value(name)?.is_empty() { fail Fault.Wrong("$name is not off in the beginning") } }
     let all: Vec<str> = ["th_git_quiet", "th_git_edited", "th_git_commit", "th_git_fresh", "th_git_squash", "th_git_open", "th_git_empty"]
     git_wake(mut b, w, all)?
-    open_settings(mut b, "worktrees", "/settings/worktrees")?
+    b.open("${w.origin}/settings/worktrees")?
     let scratch = "${w.folder}/workers/data/scratch"
     git_put("$scratch/th_git_notes/notes.txt", "old notes\n")?
     git_put("$scratch/th_git_clone/mine/.git/HEAD", "ref: refs/heads/main\n")?
@@ -217,7 +214,7 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
     for t in ["th_git_quiet", "th_git_commit", "th_git_squash", "th_git_empty"] { if git_tree_exists(w, t) { fail Fault.Wrong("The worktree of $t is still there") } }
     for t in ["th_git_edited", "th_git_open", "th_git_fresh"] { let _ = git_tree(w, t)? }
     for (path, stays) in [("th_git_notes", false), ("th_git_clone", true), ("th_nobody", true)] { if (std.sys.Fs.exists("$scratch/$path") ?? false) != stays { fail Fault.Wrong("$path was treated the wrong way") } }
-    for id in ["t3.worktree-cleanup.inactive", "t3.worktree-cleanup.merged", "t3.worktree-cleanup.unchanged", "t3.worktree-cleanup.scratch", "t3.worktree-cleanup.run-now"] { b.proves(id) }
+    for id in ["t3.worktree-cleanup.inactive", "t3.worktree-cleanup.unchanged", "t3.worktree-cleanup.scratch", "t3.worktree-cleanup.run-now"] { b.proves(id) }
 
     b.step("A removed worktree comes back with its commit and its settings")?
     // Looking at the changes makes nothing. The files bring the folder back.
@@ -237,14 +234,6 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
     for f in ["lib/crane/bolt/bolt.txt", "docs/th_git_commit.md"] { if !(std.sys.Fs.exists("$back/$f") ?? false) { fail Fault.Wrong("$f did not come back") } }
 }
 
-/// Starts a thread on the page of the project and returns its id.
-priv fn git_send(mut b: Browser, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    b.choose("composer.model", model)?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.where()?.split("/t/")[1].split("?")[0].clone()
-}
-
 priv fn git_answered(mut b: Browser) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 90_000
@@ -261,10 +250,10 @@ priv fn git_command(mut b: Browser, w: World, project: str, command: str) needs 
     b.open("${w.origin}/p/$project")?
 }
 
-priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
+priv fn git_start(mut b: Browser, w: World, project: str, model: str, prepared: str) needs { Drive } fails { Fault } {
     b.step("Cancel a preparation, and the message is a draft again")?
     git_command(mut b, w, project, "echo a long build; sleep 90")?
-    let _ = git_send(mut b, model, "Count the cranes. Reply with one word.")?
+    let _ = b.start_thread(w, project, "Count the cranes. Reply with one word.", model)?
     b.see("a long build", "#prep .git-lines")?
     b.click_for("prep.cancel", .Gone("Preparing the worktree"))?
     b.wait_for("the message is in the composer", "document.querySelector('#composer [name=text]').value.includes('Count the cranes')")?
@@ -277,10 +266,11 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.fill("trees.sparse", "tools/no-such.txt")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let broken = git_send(mut b, model, "Reply only with ready.")?
+    let broken = b.start_thread(w, project, "Reply only with ready.", model)?
     b.see("The project has no file tools/no-such.txt with patterns", "#prep")?
     b.look("prepare-failed")?
     if git_tree_exists(w, broken) { fail Fault.Wrong("A half worktree stayed") }
+    b.proves("t3.worktrees.sparse")
     b.open("${w.origin}/settings/worktrees?project=$project")?
     b.fill("trees.sparse", "")?
     b.choose("trees.modules", "off")?
@@ -295,15 +285,18 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     let _ = git_run(origin, w.folder, ["commit", "-q", "-m", "Add the lighthouse"])?
     let _ = git_run(origin, w.folder, ["switch", "-q", "main"])?
     b.open("${w.origin}/p/$project")?
-    b.fill("composer.base-branch", "light")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.fill("project.base", "light")?
     b.wait_for("the list has the branch with its mark", "[...document.querySelectorAll('#base-branches option')].map(o => o.value + ' ' + o.textContent).join('|') === 'feature/lighthouse only on the server'")?
-    b.fill("composer.base-branch", "main")?
+    b.fill("project.base", "main")?
     b.wait_for("main is marked", "document.querySelector('#base-branches option[value=main]')?.textContent.includes('main branch')")?
-    b.fill("composer.base-branch", "ichor/th_git_commit")?
-    b.wait_for("a branch in another folder says so", "[...document.querySelectorAll('#base-branches option')].some(o => o.value === 'ichor/th_git_commit' && o.textContent.includes('in Quiet with a commit') && o.textContent.includes('only here'))")?
-    b.fill("composer.base-branch", "feature/lighthouse")?
+    let local = git_run(prepared, w.folder, ["branch", "--show-current"])?
+    b.fill("project.base", local)?
+    b.wait_for("a local worktree has its thread title", "[...document.querySelectorAll('#base-branches option')].some(o => o.value === ${quoted(local)} && o.textContent.includes('in Inspect the harbour') && o.textContent.includes('only here'))")?
+    b.fill("project.base", "feature/lighthouse")?
     b.look("base-branch")?
-    let lit = git_send(mut b, model, "Write the opening hours of the harbour museum into docs/museum.md: 10 to 18, closed on Mondays. Then reply only with ready.")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    let lit = b.start_thread(w, project, "Write the opening hours of the harbour museum into docs/museum.md: 10 to 18, closed on Mondays. Then reply only with ready.", model)?
     git_answered(mut b)?
     let tree = git_tree(w, lit)?
     if !(std.sys.Fs.exists("$tree/docs/lighthouse.md") ?? false) { fail Fault.Wrong("The thread did not start from the chosen branch") }
@@ -327,6 +320,10 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.see("over feature/lighthouse", ".git-counts")?
     close_panel(mut b)?
     b.proves("t3.worktrees.branch-from-title")
+    b.open("${w.origin}/p/$project")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Gone("Edit project"))?
 
     b.step("Another prefix, no prefix, and names by the kind of work")?
     for (mode, prefix) in [("prefix", "Dock/two"), ("prefix", "-"), ("meaning", "")] {
@@ -335,7 +332,7 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
         b.fill("texts.prefix", prefix)?
         b.click_for("texts.save", .Sends("/settings/texts/save"))?
         b.open("${w.origin}/p/$project")?
-        let next = git_send(mut b, model, "Fix the wrong spelling of the word harbour in docs/guide.md, if there is one. Then reply only with ready.")?
+        let next = b.start_thread(w, project, "Fix the wrong spelling of the word harbour in docs/guide.md, if there is one. Then reply only with ready.", model)?
         let got = git_named(w, next)?
         let good = if mode == "meaning" { got.starts_with("fix/") || got.starts_with("docs/") } else if prefix == "-" { !got.contains("/") && got.contains("-") } else { got.starts_with("Dock/two/") }
         if !good { fail Fault.Wrong("With $mode and the prefix $prefix the branch is $got") }
@@ -352,14 +349,14 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.choose("trees.newest", "off")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let stale = git_send(mut b, model, "Reply only with ready.")?
+    let stale = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     if std.sys.Fs.exists("${git_tree(w, stale)?}/docs/buoy.md") ?? true { fail Fault.Wrong("The thread has a commit that the server did not know") }
     b.open("${w.origin}/settings/worktrees?project=$project")?
     b.choose("trees.newest", "on")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let newest = git_send(mut b, model, "Reply only with ready.")?
+    let newest = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     if !(std.sys.Fs.exists("${git_tree(w, newest)?}/docs/buoy.md") ?? false) { fail Fault.Wrong("The thread did not start from the newest commit") }
     b.proves("t3.worktrees.start-from-origin")
@@ -369,7 +366,7 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.choose("trees.modules", "top")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let top = git_send(mut b, model, "Reply only with ready.")?
+    let top = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     let shallow = git_tree(w, top)?
     if !(std.sys.Fs.exists("$shallow/lib/crane/crane.txt") ?? false) || (std.sys.Fs.exists("$shallow/lib/crane/bolt/bolt.txt") ?? true) { fail Fault.Wrong("Not exactly the submodules of the project are there") }
@@ -391,17 +388,21 @@ priv fn git_named(w: World, thread: str) -> str needs { Drive } fails { Fault } 
 }
 
 priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
-    b.step("A new thread in the worktree of another one")?
-    b.open("${w.origin}/p/$project")?
-    b.press("Control+Shift+L")?
-    b.wait_for("the last worktree is chosen", "document.querySelector('[data-c=\"composer.existing-worktree\"]').value.startsWith('th_')")?
-    let first = b.value("composer.existing-worktree")?
-    let second = git_send(mut b, model, "Which folder is this? Use the tool worktree_status, then list_worktrees, and reply only with the line that begins with Branch, exactly as it is.")?
+    b.step("Ask the model to report its worktree and the other branches")?
+    let first = b.start_thread(w, project, "Reply with ready. Use no tools.", model, ["--title", "Harbour records"])?
     git_answered(mut b)?
+    b.click_for("thread.menu", .Text("Fork in the same folder"))?
+    b.click_for("thread.fork-same", .Text("Harbour records (fork)"))?
+    let second = b.where()?.split("/t/")[1].split("?")[0].clone()
+    b.fill("composer.text", "Use the Ichor tools worktree_status and list_worktrees, searching for them if necessary. Reply only with the line that begins with Branch from the first result.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 90_000
     let shared = git_run(git_tree(w, first)?, w.folder, ["branch", "--show-current"])?
     b.see(shared, "article.it .md")?
     let path = git_tree(w, first)?
     b.wait_for("both worktree tools returned the shared path and branch", "[...document.querySelectorAll('#turns details pre:last-child')].filter(e => e.textContent.includes(${std.json.encode(path)}) && e.textContent.includes(${std.json.encode(shared)})).length >= 2")?
+    git_answered(mut b)?
+    b.patience_ms = 15_000
     if git_tree_exists(w, second) { fail Fault.Wrong("The second thread got a worktree of its own") }
     b.proves("t3.worktrees.status-tool")
 
@@ -409,7 +410,7 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.fill("composer.text", "Run the command sleep 25 in the shell, then reply only with ready.")?
     b.click_for("composer.send", .Text("Working"))?
     b.open("${w.origin}/t/$first?panel=changes")?
-    let title = b.read("document.querySelector('#side [data-c=\"side.thread\"][href*=\"$second\"] .name').textContent.trim()")?
+    let title = "Harbour records (fork)"
     b.click_for("git.branch", .Text("New branch"))?
     b.fill("git.find", "while-busy")?
     b.click_for("git.new", .Text("Another thread works in this folder: ${title}"))?
@@ -420,11 +421,14 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
 
     b.step("Work in the folder of the project itself")?
     b.open("${w.origin}/p/$project")?
-    b.choose("composer.workspace-mode", "local")?
-    let third = git_send(mut b, model, "Reply only with ready.")?
+    b.click_for("project.settings", .Page("/settings"))?
+    px_set(mut b, "project.place", "The folder of the project", "here")?
+    let third = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     if git_tree_exists(w, third) || git_run(git_tree(w, project)?, w.folder, ["branch", "--show-current"])? != "main" { fail Fault.Wrong("The thread does not work in the folder of the project") }
     b.proves("t3.worktrees.current-checkout")
+    b.open("${w.origin}/p/$project/settings")?
+    px_set(mut b, "project.place", "A new worktree", "tree")?
 
     b.step("Copy the files of a worktree on write")?
     b.open("${w.origin}/settings/worktrees?project=$project")?
@@ -432,7 +436,7 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.choose("trees.fast", "on")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let quick = git_send(mut b, model, "Reply only with ready.")?
+    let quick = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     let copy = git_tree(w, quick)?
     let cache = "${std.path.parent(std.path.parent(copy) ?? "") ?? ""}/cache"
@@ -447,7 +451,7 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.fill("trees.home", "${w.folder}/other-disk")?
     b.click_for("trees.home-save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let far = git_send(mut b, model, "Reply only with ready.")?
+    let far = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     let found = (std.sys.Fs.list("${w.folder}/other-disk") ?? []).any({ k => std.sys.Fs.exists("${w.folder}/other-disk/${k.name}/$far/docs/guide.md") ?? false })
     if !found || git_tree_exists(w, far) { fail Fault.Wrong("The worktree is not on the other disk") }
@@ -588,9 +592,7 @@ priv fn git_try(mut b: Browser, w: World, name: str, url: str) needs { Drive } f
     b.fill("project.name", name)?
     b.fill("project.url", url)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", git_journey_model(w)?)?
-    b.fill("composer.text", "Reply only with ready.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, name, "Reply only with ready.", git_journey_model(w)?)?
 }
 
 pub fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -617,7 +619,8 @@ pub fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     c.args = ["+x", "${w.folder}/askpass.sh"]
     let _ = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("chmod: $e") }
     w.stop_workers()?
-    w.worker_env = ["T3CODE_GIT_PRESERVE_ASKPASS=1", "GIT_ASKPASS=${w.folder}/askpass.sh"]
+    w.worker_env = ["T3CODE_GIT_PRESERVE_ASKPASS=1", "GIT_ASKPASS=${w.folder}/askpass.sh",
+        "GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"]
     w.start_workers()?
     b.open("${w.origin}/settings/servers")?
     b.patience_ms = 40_000
@@ -649,7 +652,7 @@ priv fn git_again(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.choose("trees.fast", "")?
     b.click_for("trees.save", .Text("Settings saved."))?
     b.open("${w.origin}/p/$project")?
-    let id = git_send(mut b, model, "Reply only with ready.")?
+    let id = b.start_thread(w, project, "Reply only with ready.", model)?
     git_answered(mut b)?
     let tree = git_tree(w, id)?
     git_put("$tree/docs/kept.md", "kept\n")?

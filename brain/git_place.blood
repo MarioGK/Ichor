@@ -5,16 +5,17 @@ namespace brain
 /// Whether a thread works in the folder that the whole project shares.
 pub fn is_shared_place(t: Thread) -> bool { !t.project.is_empty() && t.folder == t.project }
 
-/// The branch picker in the project composer.
-pub fn World.compose_place(w: World, mut h: http.HtmlBuf, project: str) {
-    let .Some(p) = w.projects.rows.get_cloned(project) else { return }
-    // The browser searches in this list while somebody types.
+/// The default branch for new worktrees, chosen in the project settings.
+pub fn World.project_base_field(w: World, mut h: http.HtmlBuf, p: Project) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Base branch")
     kit.open(mut h, "input", [
-        ("name", "base_branch"), ("data-c", "composer.base-branch"), ("aria-label", "Start from branch"), ("title", "Start from branch"), ("list", "base-branches"), ("autocomplete", "off"), ("spellcheck", "false"),
-        ("class", "quiet base-branch"), ("placeholder", "from ${p.base}"), ("data-on:focus__once", "@post('/git-base/$project')"),
-        ("data-on:input__debounce.250ms", "@post('/git-base/$project?search=' + encodeURIComponent(el.value))"),
+        ("name", "base"), ("value", p.base.clone()), ("required", ""), ("data-c", "project.base"), ("list", "base-branches"), ("autocomplete", "off"), ("spellcheck", "false"),
+        ("data-on:focus__once", "@post('/git-base/${p.id}')"),
+        ("data-on:input__debounce.250ms", "@post('/git-base/${p.id}?search=' + encodeURIComponent(el.value))"),
     ])
-    h.safe(w.draw_bases(project))
+    h.safe(w.draw_bases(p.id))
+    kit.close(mut h, "label")
 }
 
 pub fn World.draw_bases(w: World, project: str) -> http.SafeHtml {
@@ -59,7 +60,7 @@ pub fn World.choose_place(mut w: World, id: str, q: Req) -> str needs { Change }
 }
 
 /// Every thread in the folder of the project is on the same server.
-priv fn World.join_project_folder(mut w: World, t: Thread, branch: str) -> str needs { Change } {
+pub fn World.join_project_folder(mut w: World, t: Thread, branch: str) -> str needs { Change } {
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return "" }
     let host = w.pref(.Project(p.id.clone()), "git.main_host")
     if !w.hosts.has(host) {

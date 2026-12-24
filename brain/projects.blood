@@ -83,7 +83,9 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id", "project-heading-icon:$id"], main: h.finish() }) }
     kit.dialog(mut h, "project", "Edit project")
     kit.form_open(mut h, "project", "/p/$id")
-    for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
+    for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) {
+        if f.name == "base" { w.project_base_field(mut h, p) } else { kit.input(mut h, "project", f) }
+    }
     w.ops_group_field(mut h, .Project(id.clone()), true)
     menu_field(mut h, "Continue interrupted turns after restart")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))

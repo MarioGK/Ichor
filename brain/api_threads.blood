@@ -217,6 +217,13 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         w.set_pref(.Thread(id.clone()), "start.mode", "worktree")
         let _ = w.threads.edit(id, { mut t => t.folder = "" })
     }
+    if a.base.trim().is_empty() && a.branch.trim().is_empty() {
+        let t = w.api_find_thread(id)?
+        if !t.project.is_empty() && t.bot.is_empty() && w.setting_of(t.project, "project.place") == "here" && t.folder.is_empty() {
+            let why = w.join_project_folder(t, "")
+            if !why.is_empty() { w.delete_thread(id, false); return .Err(why) }
+        }
+    }
     if !a.branch.trim().is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = a.branch.trim() }) }
     if !a.schema.trim().is_empty() { w.ask_for_data(id, a.schema.trim()) }
     w.speak(id, q.user, a.message, [])

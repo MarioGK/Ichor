@@ -50,7 +50,7 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     gitwork_push(mut b, w, tree)?
     gitwork_branches(mut b, w, tree)?
     gitwork_conflicts(mut b, w, tree)?
-    gitwork_model(mut b, w, tree)?
+    gitwork_model(mut b, w, tree, project)?
 }
 
 /// Asks the server again, as opening the tab does.
@@ -285,7 +285,7 @@ priv fn gitwork_conflicts(mut b: Browser, w: World, tree: str) needs { Drive } f
     b.click_for("changes.push", .Text("The Git host refused the push"))?
 }
 
-priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails { Fault } {
+priv fn gitwork_model(mut b: Browser, w: World, tree: str, project: str) needs { Drive } fails { Fault } {
     b.step("A model writes the message and names the branch")?
     let model = git_journey_model(w)?
     b.open("${w.origin}/settings/texts")?
@@ -317,7 +317,6 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     b.proves("t3.git.commit-new-branch")
 
     b.step("Conventional commits, own rules, and a model that only writes for Git")?
-    let project = b.read("document.querySelector('#side [data-c=\"side.project\"]').getAttribute('href').split('/p/')[1]")?
     b.open("${w.origin}/settings/texts?project=$project")?
     b.choose("texts.style", "conventional")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
@@ -346,7 +345,7 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     b.step("The files change on the page while the model works, and a taken branch leads to its folder")?
     b.open("${w.origin}/t/th_work?panel=changes")?
     b.see("Publish the branch", "changes.push")?
-    b.choose("composer.model", model)?
+    prepare_model(mut b, model)?
     b.fill("composer.text", "Write the word soup into docs/soup.md with one shell command. Then run the command sleep 25. Then reply only with ready.")?
     b.click_for("composer.send", .Text("Working"))?
     b.patience_ms = 60_000

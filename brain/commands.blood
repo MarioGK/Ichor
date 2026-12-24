@@ -118,7 +118,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "modelPicker.toggle", group: "Settings", name: "Choose the model of the workspace god", keys: [("mod+shift+m", FREE)], act: "show:workspace-model.model", words: "provider", sign: "spark/violet" },
         Command { id: "modelPicker.previousProvider", group: "Composer", name: "Provider before in the list of models", keys: [("mod+shift+arrowup", "modelPickerOpen")], act: "run:pickProvider:-1", quiet: true },
         Command { id: "modelPicker.nextProvider", group: "Composer", name: "Next provider in the list of models", keys: [("mod+shift+arrowdown", "modelPickerOpen")], act: "run:pickProvider:1", quiet: true },
-        Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.base-branch or click:git.branch or panel:changes", words: "git", sign: "fork/slate" },
+        Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "click:git.branch or panel:changes", words: "git", sign: "fork/slate" },
         Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "run:dictate", words: "voice speech microphone", sign: "pulse/pink" },
         Command { id: "composer.pastePlain", group: "Composer", name: "Paste as plain text", keys: [("mod+shift+v", "composerFocus")], act: "run:pastePlain", words: "raw text unformatted", sign: "paste/slate" },
 
