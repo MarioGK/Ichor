@@ -49,6 +49,7 @@ priv fn fast_run(mut b: Browser, mut w: World, mut other: World) needs { Drive, 
     b.see("Log entry 500", "#turns")?
 
     b.step("An export that ends in the middle is read again")?
+    b.away = true
     w.stop_brain()?
     w.write("cut", "")?
     let mark = fast_log(log)?.len()
@@ -56,6 +57,7 @@ priv fn fast_run(mut b: Browser, mut w: World, mut other: World) needs { Drive, 
     let again = try w.start_brain()
     w.api = direct
     if again is .Err(f) { fail f.clone() }
+    b.heard_again()?
     if std.sys.Fs.exists("${w.folder}/cut") ?? true { fail Fault.Wrong("The export was not cut off") }
     if !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("Reading the database again") { fail Fault.Wrong("Half of an export passed for the whole database") }
     let (whole, _) = fast_export(log, mark)?
