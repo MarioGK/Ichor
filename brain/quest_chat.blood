@@ -26,13 +26,7 @@ pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,
         "pause" => w.pause_mission(m.id, i.from)
         "resume" => w.resume_mission(m.id, i.from)
         "stop" => w.give_up_mission(m, i.from)
-        "change" => {
-            w.revise(m.id, "", i.from, "Changed the request: ${i.text}")
-            let _ = w.missions.edit(m.id, { mut x => x.original.push("\n\nOwner update: ${i.text}"); x.goal.push("\n${i.text}") })
-            w.say(m.thread, .Noe, "", "The owner changed the request. Update the plan and its checks: ${i.text}", [])
-            if w.threads.rows.get_cloned(m.thread) is .Some(lead) && !lead.queue.is_empty() { w.steer(m.thread, lead.queue[lead.queue.len() - 1].id) }
-            w.touch_mission(m.id)
-        }
+        "change" => w.update_quest(m.bot, m.id, [i.id.clone()], i.text)?
         _ => return .Err("Choose change, pause, resume or stop.")
     }
     .Ok("Quest updated.")

@@ -32,7 +32,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     if is_guide_thread(by.thread) { return w.allowed_tools(by, [GiveReviewGuide.entry()]) }
     if w.mission_of(by.thread).is_some() {
         let quest = w.mission_tools(by)
-        if by.thread.task.is_empty() { quest.push(AskUser.entry()) }
+        if by.thread.task.is_empty() && !w.quest_read_only(by.thread) { quest.push(AskUser.entry()) }
         return w.allowed_tools(by, quest)
     }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ShowPage.entry().replace("show_page", "html_render"), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
