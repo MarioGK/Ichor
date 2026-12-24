@@ -19,3 +19,12 @@
 .acp-session > .grow { min-width: 0; }
 .acp-session > .btn { flex: none; }
 .acp-service { border-top: 1px solid var(--line); padding-top: 12px; }
+.key-pages { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.key-page { display: none; align-items: center; gap: 4px; min-height: 24px; color: var(--link); }
+.key-page svg { width: 13px; height: 13px; }
+/* Only the page of the chosen service. */
+form:has(option[value="openai"]:checked) [data-service="openai"], form:has(option[value="anthropic"]:checked) [data-service="anthropic"], form:has(option[value="google"]:checked) [data-service="google"],
+form:has(option[value="mistral"]:checked) [data-service="mistral"], form:has(option[value="xai"]:checked) [data-service="xai"], form:has(option[value="openrouter"]:checked) [data-service="openrouter"],
+form:has(option[value="groq"]:checked) [data-service="groq"], form:has(option[value="deepseek"]:checked) [data-service="deepseek"], form:has(option[value="opencode"]:checked) [data-service="opencode"] { display: inline-flex; }
+.account-work { flex-wrap: wrap; }
+.account-work input.tiny { width: 58px; min-height: 26px; }

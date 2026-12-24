@@ -15,7 +15,7 @@ derive() { printf '%s' "$secret:$1" | sha256sum | cut -d' ' -f1; }
 
 declare -A pids ports
 start() {
-    local id=$1 port=$2
+    local id=$1 port=$2 strategy=${3:-fill-first}
     mkdir -p "$data/$id"
     # Never without a key: with an empty list the program answers everybody.
     cat >"$run/$id.yaml" <<CONFIG
@@ -26,13 +26,14 @@ management: { allow-remote: false, disable-control-panel: true }
 access: { api-keys: ["$(derive "$id")"] }
 oauth: { auth-dir: "$data/$id" }
 # One account until its quota is used up, then the next one. A conversation stays with its account while it can.
-routing: { strategy: "fill-first", session-affinity: true }
+routing: { strategy: "$strategy", session-affinity: true }
 requests: { streaming: { keepalive-seconds: 15 } }
 observability: { logs: { request-log: false, error-logs-max-files: 1 } }
 CONFIG
     (cd "$data/$id" && HOME="$data/$id" MANAGEMENT_PASSWORD=$(derive "$id:manage") exec cli-proxy-api -config "$run/$id.yaml") >"$run/$id.log" 2>&1 &
     pids[$id]=$!
-    ports[$id]=$port
+    # Another port or strategy is a new start.
+    ports[$id]="$port $strategy"
     say "accounts of $id"
 }
 end() {
@@ -50,11 +51,11 @@ while :; do
     # Without an answer everything stays as it is: a brain that restarts must not end the accounts.
     if list=$(curl -s -f -m 5 -K "$run/brain.curl" "$NOE_BRAIN/agent/pools"); then
         declare -A want=()
-        while read -r port id; do
-            [[ $port =~ ^[0-9]{4,5}$ && $id =~ ^[A-Za-z0-9_]{1,60}$ ]] && want[$id]=$port
+        while read -r port id strategy; do
+            [[ $port =~ ^[0-9]{4,5}$ && $id =~ ^[A-Za-z0-9_]{1,60}$ ]] && want[$id]="$port ${strategy:-fill-first}"
         done <<<"$list"
         for id in "${!pids[@]}"; do [[ ${want[$id]:-} == "${ports[$id]}" ]] || { say "ends $id"; end "$id"; }; done
-        for id in "${!want[@]}"; do [[ -n ${pids[$id]:-} ]] || start "$id" "${want[$id]}"; done
+        for id in "${!want[@]}"; do [[ -n ${pids[$id]:-} ]] || start "$id" ${want[$id]}; done
     fi
     for id in "${!pids[@]}"; do
         kill -0 "${pids[$id]}" 2>/dev/null && continue

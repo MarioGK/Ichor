@@ -301,6 +301,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     if !room && !helper {
         kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
         if !(w.place_of(t, t.branch) is .Bot { .. }) && !t.host.is_empty() { kit.button(mut h, "thread.fork-same", "Fork in the same folder", "folder", .Item, .Post("/t/${t.id}/fork?folder=same")) }
+        kit.button(mut h, "thread.restart", "Restart the agent", "reload", .Item, .Post("/t/${t.id}/restart"))
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
         kit.button(mut h, "thread.child", "New subagent", "bot", .Item, .Show("new-child"))
         if t.agent.is_empty() && !t.bot.is_empty() && w.taken_by(t.id).is_empty() { kit.button(mut h, "thread.take", "Take over from the bot", "user", .Item, .Post("/t/${t.id}/card/take")) }
@@ -680,6 +681,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !why.is_empty() { return .Say(why) }
             w.say(id, .Person, q.user, "/compact", [])
         }
+        "restart" => return w.restart_agent(id)
         "fresh" => {
             w.fresh_memory(id)
         }

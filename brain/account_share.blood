@@ -1,0 +1,76 @@
+/// How the accounts of one provider share the work: one after the other until its quota is used up, in turn, or by what is
+/// left of their quotas. An account can have a rank, which goes first, and a weight.
+namespace brain
+
+priv const SHARES: [(str, str); 3] = [("fill", "Use up one account, then the next"), ("turn", "In turn, by weight"), ("quota", "By what is left of the quota")]
+
+priv fn World.share_of(w: World, workspace: str) -> str { w.pref_or(.Workspace(workspace.clone()), "accounts.share", "fill") }
+
+/// The word for `accounts.sh`, with a space in front. Nothing for the usual one, which a script from before this knows too.
+pub fn World.account_strategy(w: World, pool: str) -> str { if w.share_of(pool) == "fill" { "" } else { " weighted-round-robin" } }
+
+pub fn World.draw_account_share(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let options: Vec<(str, str)> = []
+    for s in SHARES { options.push((s.0.clone(), s.1.clone())) }
+    kit.open(mut h, "form", [("class", "line account-share"), ("data-on:change", "@post('/settings/accounts/share', {contentType: 'form'})")])
+    kit.elem(mut h, "span", [("class", "grow")], "Several accounts of one provider")
+    select(mut h, "accounts.share", "share", "How accounts share the work", options, w.share_of(workspace))
+    kit.close(mut h, "form")
+}
+
+/// Rank, weight and counts below an account.
+pub fn World.draw_account_work(w: World, mut h: http.HtmlBuf, workspace: str, a: PoolAccount) {
+    let active: u64 = 0
+    w.turns.rows.for_each({ _, t => if t.state == .Running && t.account == a.name { active += 1 } })
+    let query = "?name="
+    std.url.encode_component(mut query, a.name)
+    kit.open(mut h, "form", [("class", "line account-work"), ("data-on:change", "@post('/settings/accounts/tune$query', {contentType: 'form'})")])
+    kit.elem(mut h, "span", [("class", "grow muted small num")], "${if active > 0 { "$active working now · " } else { "" }}${a.worked + a.failed} requests · ${a.failed} failed")
+    for (name, label, value, low, high) in [("rank", "Rank", "${a.rank}", "0", "100"), ("weight", "Weight", "${a.weight}", "1", "100")] {
+        kit.open(mut h, "label", [("class", "small muted")])
+        h.text("$label ")
+        kit.open(mut h, "input", [("type", "number"), ("name", name.clone()), ("data-c", "accounts.$name"), ("value", value.clone()), ("min", low.clone()), ("max", high.clone()), ("class", "tiny")])
+        kit.close(mut h, "label")
+    }
+    kit.close(mut h, "form")
+}
+
+/// The weight of an account when the quota decides: what is left of its tightest limit, in percent.
+pub fn quota_weight(a: PoolAccount) -> u64 {
+    let used: u64 = 0
+    for q in a.limits { used = std.num.max(used, q.used) }
+    std.num.max(1, 100 - std.num.min(100, used))
+}
+
+/// `share` and `tune` of `/settings/accounts/<what>`.
+pub fn World.account_share_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "share" {
+        let want = q.field("share")
+        let known = false
+        for s in SHARES { if s.0 == want { known = true } }
+        if !known { return .Missing }
+        w.set_pref(.Workspace(q.workspace.clone()), "accounts.share", if want == "fill" { "" } else { want })
+        w.touch("accounts")
+        return .Say("Saved. The accounts start again with it in a moment.")
+    }
+    let rank = std.num.parse_u64(q.field("rank")) ?? 101
+    let weight = std.num.parse_u64(q.field("weight")) ?? 0
+    if rank > 100 || weight == 0 || weight > 100 { return .Say("The rank is from 0 to 100, and the weight from 1 to 100.") }
+    let there = match w.pools.get_view(q.workspace) { .Some(p) => p.accounts.any({ a => a.name == q.asked("name") }), .None => false }
+    if !there { return .Missing }
+    w.pool_wishes.push((q.workspace.clone(), .Tune { name: q.asked("name"), rank, weight }))
+    .Say("Saved.")
+}
+
+/// With shares by quota the weights follow what is left. Runs when the accounts were looked at.
+pub fn World.weigh_accounts(mut w: World, workspace: str) {
+    if w.share_of(workspace) != "quota" { return }
+    let wishes: Vec<PoolWish> = []
+    if w.pools.get_view(workspace) is .Some(p) {
+        for a in p.accounts {
+            let want = quota_weight(a)
+            if !a.limits.is_empty() && !a.off && std.num.max(want, a.weight) - std.num.min(want, a.weight) >= 5 { wishes.push(.Tune { name: a.name.clone(), rank: if a.rank > 0 { a.rank.to_u64() } else { 0 }, weight: want }) }
+        }
+    }
+    for x in wishes { w.pool_wishes.push((workspace.clone(), x.clone())) }
+}

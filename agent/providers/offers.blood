@@ -98,7 +98,7 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                     offer.signed_in = !offer.details.is_empty()
                 }
                 .OpenCode => {
-                    offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth")
+                    offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth") || outputs[8].stdout.contains("-free")
                     offer.details = open_models(outputs[8].stdout, outputs[9].stdout)
                     if !place.0.is_empty() {
                         offer.signed_in = !offer.details.is_empty()

@@ -32,6 +32,11 @@ pub struct PoolAccount {
     /// What is left of its plan, from what the provider said with its last answer.
     pub limits: Vec<wire.Quota> = [],
     pub models: Vec<str> = [],
+    /// Requests that worked and that failed since the accounts started, its rank and its weight. See `account_share.blood`.
+    pub worked: u64 = 0,
+    pub failed: u64 = 0,
+    pub rank: i64 = 0,
+    pub weight: u64 = 1,
     /// For Antigravity, a `wire.SignIn`. It never reaches a page, a log or the database.
     pub sign_in: str = "",
 }
@@ -63,6 +68,8 @@ pub enum PoolWish {
     Cancel { state: str },
     Switch { name: str, off: bool },
     Remove { name: str },
+    /// Its rank and weight, see `account_share.blood`.
+    Tune { name: str, rank: u64, weight: u64 },
 }
 
 pub enum PoolNews {
@@ -93,7 +100,7 @@ pub fn World.give_pools(mut w: World) needs { store.Db } {
 priv fn World.pool_list(w: World) -> str {
     let out = ""
     for p in w.account_pools() {
-        if p.number > 0 { out.push("${w.pool_base + p.number} ${workspace_key(p.key)}\n") }
+        if p.number > 0 { out.push("${w.pool_base + p.number} ${workspace_key(p.key)}${w.account_strategy(p.key)}\n") }
     }
     out
 }
@@ -200,6 +207,7 @@ priv fn pool_work(config: Config, job: PoolJob) -> PoolNews needs { http.Client,
         }
         .Cancel { state } => pool_call(config, job, .Delete, "/oauth/session?state=$state", "")
         .Switch { name, off } => pool_call(config, job, .Patch, "/credentials/status", "{\"name\":${std.json.encode(name)},\"disabled\":$off}")
+        .Tune { name, rank, weight } => pool_call(config, job, .Patch, "/credentials/fields", "{\"name\":${std.json.encode(name)},\"priority\":$rank,\"weight\":$weight}")
         .Remove { name } => {
             let path = "/credentials?name="
             std.url.encode_component(mut path, name)
@@ -242,6 +250,10 @@ priv fn pool_accounts(config: Config, job: PoolJob) -> PoolNews needs { http.Cli
         let name = pool_word(f, "name")
         let a = PoolAccount { name: name.clone(), provider: provider.clone(), email: pool_word(f, "email"), off: pool_field(f, "disabled").as_bool() ?? false, limits: quota_limits(provider, pool_field(pool_field(f, "quota"), "signals")) }
         if a.email.is_empty() { a.email = name.replace(".json", "") }
+        a.worked = pool_field(f, "success").as_u64() ?? 0
+        a.failed = pool_field(f, "failed").as_u64() ?? 0
+        a.rank = pool_field(f, "priority").as_i64() ?? 0
+        a.weight = pool_field(f, "weight").as_u64() ?? 1
         if pool_field(f, "requires_sign_in").as_bool() ?? false {
             a.broken = "Access expired or was revoked."
         } else if !a.off && (pool_field(f, "unavailable").as_bool() ?? false) {

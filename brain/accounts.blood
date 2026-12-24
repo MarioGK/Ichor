@@ -3,7 +3,10 @@
 namespace brain
 
 /// Services that OpenCode reaches with a key: name, label, the variable that OpenCode reads, and what its models begin with.
-priv const SERVICES: [(str, str, str, str); 6] = [
+priv const SERVICES: [(str, str, str, str); 9] = [
+    ("openai", "OpenAI", "OPENAI_API_KEY", "openai"),
+    ("anthropic", "Anthropic", "ANTHROPIC_API_KEY", "anthropic"),
+    ("google", "Google Gemini", "GOOGLE_GENERATIVE_AI_API_KEY", "google"),
     ("opencode", "OpenCode Zen and Go", "OPENCODE_API_KEY", "opencode"),
     ("openrouter", "OpenRouter", "OPENROUTER_API_KEY", "openrouter"),
     ("groq", "Groq", "GROQ_API_KEY", "groq"),
@@ -143,6 +146,7 @@ pub fn World.pool_news(mut w: World, job: PoolJob, news: PoolNews) needs { Chang
             if changed {
                 if id.starts_with("ap_") { w.ask_profile_models(id); w.touch("accounts"); w.touch_models(); w.dispatch() }
                 else { w.keep_offers(id) }
+                w.weigh_accounts(id)
             }
             return
         }
@@ -459,12 +463,14 @@ priv fn open_code_keys(mut h: http.HtmlBuf) {
     let services: Vec<(str, str)> = []
     for s in SERVICES { services.push((s.0.clone(), s.1.clone())) }
     select(mut h, "accounts.service", "service", "Service", services, "")
+    draw_key_pages(mut h, services)
     kit.input(mut h, "accounts", kit.Field { name: "value", label: "Key", value: "", kind: "secret", required: true })
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("service"))], "")
     kit.button(mut h, "accounts.save-key", "Save key", "key", .Plain, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
+    draw_opencode_import(mut h)
     kit.end(mut h)
 }
 
@@ -477,6 +483,7 @@ pub fn World.draw_accounts(w: World, workspace: str) -> http.SafeHtml needs { st
     if !w.pools_on { kit.say(mut h, "badge ask wraps", "Shared sign-in is unavailable. You can still sign in on the Servers page.") }
     else if !pool.up { kit.say(mut h, "badge ask wraps", "The accounts do not answer right now. Threads wait or go on as soon as they do.") }
     if pool.accounts.is_empty() && w.account_profiles(workspace).is_empty() { kit.say(mut h, "muted small", "Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.") }
+    if pool.accounts.len() > 1 { w.draw_account_share(mut h, workspace) }
     for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.OpenCode, wire.Provider.Other { id: "pi" }] {
         if !w.policy.allows(p) { continue }
         if p.name() == "pi" {
@@ -496,14 +503,17 @@ pub fn World.draw_accounts(w: World, workspace: str) -> http.SafeHtml needs { st
                 if a.provider != p { continue }
                 any = true
                 w.draw_account(mut h, workspace, a)
+                w.draw_account_work(mut h, workspace, a)
             }
         } else {
             for s in SERVICES {
                 let .Some(x) = w.secret_for_service(workspace, s.0) else { continue }
                 any = true
                 kit.div(mut h, "line account")
-                kit.dot(mut h, .Good, "Ready")
+                let (tone, word) = w.service_key_state(workspace, s.0)
+                kit.dot(mut h, tone, word)
                 kit.elem(mut h, "span", [("class", "grow")], s.1)
+                kit.elem(mut h, "span", [("class", if tone == .Bad { "wrong small" } else { "muted small" })], word)
                 kit.elem(mut h, "span", [("class", "muted small")], "Key added ${ago(x.at, now())}")
                 kit.button(mut h, "accounts.drop-key", "Remove", "trash", .Icon, .Sure { url: "/settings/accounts/drop/${s.0}", question: "Remove the key of ${s.1}?" })
                 kit.end(mut h)
@@ -636,6 +646,12 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.dispatch()
             return .Done
         }
+        "import" => {
+            let services: Vec<(str, str, str)> = []
+            for s in SERVICES { services.push((s.0.clone(), s.1.clone(), s.2.clone())) }
+            return w.import_opencode(q, services)
+        }
+        "share" | "tune" => return w.account_share_act(q)
         "key" => {
             if !w.policy.allows(.OpenCode) { return .Say("${w.policy.organization} has disabled OpenCode.") }
             let service: Option<(str, str, str, str)> = .None
@@ -644,6 +660,7 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "service", message: problem } }
             w.keep_secret(s.2, "", "Key of ${s.1} for OpenCode", q.field("value"), q.field("sealed"), id, s.0)
+            w.check_service_key(id, s.0, q.field("value"))
             w.new_services(id)
             return .Say("The key of ${s.1} is saved.")
         }
@@ -719,7 +736,7 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 /// The keys changed, so the models of OpenCode have to be asked again.
-priv fn World.new_services(mut w: World, workspace: str) needs { Change } {
+pub fn World.new_services(mut w: World, workspace: str) needs { Change } {
     w.edit_workspace(workspace, { mut x => x.offers = x.offers.filter { o => o.provider != .OpenCode } })
     if w.pools.remove(workspace) is .Some(p) {
         p.models_at = 0

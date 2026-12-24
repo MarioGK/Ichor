@@ -1,0 +1,118 @@
+/// Default models for what they are used for: bots, coding and small texts. Also what happens when a provider fails, and
+/// starting the program of a thread anew.
+namespace brain
+
+/// What the choice is for, and what it says.
+priv const MODEL_USES: [(str, str, str); 2] = [("bots", "Bots", "Conversations of bots without a model of their own"), ("coding", "Coding", "Threads in a project, and the agents of bots")]
+
+/// The default model for a new thread: of a bot, for coding, or of the workspace.
+pub fn World.model_for_use(w: World, workspace: str, bot: bool, coding: bool) -> Option<(wire.Provider, str)> {
+    let use = if coding { "coding" } else if bot { "bots" } else { return .None }
+    split_model(profile_choice(w.pref(.Workspace(workspace.clone()), "models.use.$use")).1)
+}
+
+/// The card on top of Settings, Models.
+pub fn World.draw_model_uses(w: World, workspace: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let of: Whose = .Workspace(workspace.clone())
+    kit.open(mut h, "form", [("id", "model-uses"), ("class", "card form"), ("data-on:change", "@post('/settings/models/uses', {contentType: 'form'})")])
+    kit.elem(mut h, "h3", [], "Default models")
+    menu_field(mut h, "New threads")
+    let first = w.default_model(workspace)
+    kit.say(mut h, "small", if first.1.is_empty() { "The provider chooses" } else { w.model_name(workspace, model_key(first.0, first.1)) })
+    kit.close(mut h, "label")
+    for (use, label, hint) in MODEL_USES {
+        menu_field(mut h, label)
+        w.model_menu(mut h, ModelMenu { control: "models.use-$use", name: use.clone(), label: "Default model for ${std.text.lower(label)}", workspace: workspace.clone(), chosen: w.pref(of, "models.use.$use"), none: "Like new threads" })
+        kit.elem(mut h, "small", [], hint)
+        kit.close(mut h, "label")
+    }
+    menu_field(mut h, "Summaries")
+    w.model_menu(mut h, ModelMenu { control: "models.use-summaries", name: "summaries", label: "Default model for summaries", workspace: workspace.clone(), chosen: w.pref(of, "texts.model.small"), none: "The cheapest one" })
+    kit.elem(mut h, "small", [], "Titles, commit messages and other small texts. Settings, Texts has more choices.")
+    kit.close(mut h, "label")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], "Go on with the default model when a provider fails before it did anything")
+    model_switch(mut h, "models.fallback", "Go on with another provider", w.falls_back(workspace), "/settings/models/fallback")
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    h.finish()
+}
+
+pub fn World.model_uses_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let of: Whose = .Workspace(q.workspace.clone())
+    if q.at(2) == "fallback" {
+        w.set_pref(of, "models.fallback", if w.falls_back(q.workspace) { "off" } else { "" })
+        return .Draw(w.draw_model_uses(q.workspace).into_str())
+    }
+    for (use, _, _) in MODEL_USES {
+        let key = q.field(use)
+        if !key.is_empty() && w.model_named(q.workspace, key) is .Err(why) { return .Say(why) }
+        w.set_pref(of, "models.use.$use", key)
+    }
+    let small = q.field("summaries")
+    // A service with a key can write them too. It is chosen in Settings, Texts, and this menu does not know it.
+    if !small.is_empty() || !w.pref(of, "texts.model.small").starts_with("service:") { w.set_pref(of, "texts.model.small", small) }
+    .Say("Saved.")
+}
+
+// Another provider when one fails.
+
+pub fn World.falls_back(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "models.fallback") != "off" }
+
+/// Whether the model did something in a turn. Then nobody else may do it again.
+priv fn World.did_something(w: World, turn: Turn) -> bool {
+    for id in w.by_thread.get_cloned(turn.thread) ?? [] {
+        if w.items.find(id) is .Some(i) { if i.turn == turn.id && i.author == .Model && i.kind != .Notice && i.kind != .Failure && i.kind != .Thinking { return true } }
+    }
+    false
+}
+
+/// Who goes on with the message of a turn that failed at once, or nobody.
+pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> {
+    if end.result != .Failed || end.cut_off || w.did_something(turn) { return .None }
+    let t = w.threads.rows.get_cloned(turn.thread)?
+    if !w.falls_back(t.workspace) || t.provider != turn.provider || t.hush == .Stopped { return .None }
+    // Once for a message, so that two providers that fail do not take turns forever.
+    if w.pref(.Thread(t.id.clone()), "fallback.prompt") == turn.prompt { return .None }
+    let host = w.hosts.rows.get_cloned(turn.host)?
+    let first = w.default_model(t.workspace)
+    let to: Option<(wire.Provider, str)> = if first.0 != turn.provider && w.offers_provider(host, t.workspace, first.0) { .Some((first.0.clone(), first.1.clone())) } else { w.other_model(t.workspace, host, turn.provider, turn.model) }
+    let next = to?
+    if next.0 == turn.provider { .None } else { .Some((next.0.clone(), next.1.clone())) }
+}
+
+/// Hands the message to another provider.
+pub fn World.fall_back(mut w: World, turn: Turn, next: (wire.Provider, str)) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if !t.turn.is_empty() { return }
+    w.set_pref(.Thread(t.id.clone()), "fallback.prompt", turn.prompt)
+    let was = w.provider_title(turn.provider)
+    if !w.change_provider(t, next.0, next.1).is_empty() { return }
+    w.tell_thread(t.id, "$was failed before it did anything, so ${w.provider_title(next.0)} goes on with the same message.")
+    let _ = w.turns.edit(turn.id, { mut x => x.provider = next.0.clone(); x.model = next.1.clone() })
+    w.retry_later(t.id, turn.id, 0)
+    w.dispatch()
+}
+
+// A new start of the program.
+
+/// `/t/<thread>/restart`: the program of the provider starts anew with the same conversation, so that new tools, skills and
+/// sign-ins count. Every turn starts it, so only a running one has to be cut.
+pub fn World.restart_agent(mut w: World, thread: str) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
+    let name = w.provider_title(t.provider)
+    if t.turn.is_empty() || t.state == .Queued { return .Say("The next message starts $name anew, with this conversation and all tools, skills and sign-ins of now.") }
+    w.set_pref(.Thread(thread.clone()), "restart.turn", t.turn)
+    w.stop(thread)
+    .Say("$name starts anew and goes on.")
+}
+
+/// After the end of a turn that was cut for a new start.
+pub fn World.restarted(mut w: World, thread: str, turn: str) needs { Change } {
+    let of: Whose = .Thread(thread.clone())
+    if w.pref(of, "restart.turn") != turn { return }
+    w.set_pref(of, "restart.turn", "")
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if t.turn.is_empty() { w.start_turn(thread, .Noe, "", "You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.", []) }
+}

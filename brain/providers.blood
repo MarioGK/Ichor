@@ -379,7 +379,20 @@ priv fn World.provider_sign_in(w: World, mut h: http.HtmlBuf, x: Host, o: wire.O
         }
         kit.end(mut h)
     }
+    w.program_key(mut h, o.provider, url)
     kit.end(mut h)
+}
+
+/// The key with which a further program works without a sign-in. It is one secret for all servers.
+priv fn World.program_key(w: World, mut h: http.HtmlBuf, p: wire.Provider, url: str) {
+    for (id, name) in PROGRAM_KEYS {
+        if id != p.name() { continue }
+        let there = w.secret_of(name, "", "").is_some()
+        kit.form_open(mut h, "program-key", "$url/key")
+        kit.input(mut h, "program-key", kit.Field { name: "value", label: "Or a key", value: "", kind: "secret", hint: if there { "There is one. It counts on every server, and a new one replaces it." } else { "It counts on every server and is kept as the secret $name." }, required: true })
+        kit.form_end(mut h, "program-key", "Save key")
+        if there { kit.button(mut h, "program-key.drop", "Remove the key", "trash", .Ghost, .Sure { url: "$url/drop-key", question: "Remove the key of ${p.title()} from all servers?" }) }
+    }
 }
 
 /// Which secrets an added agent gets.
@@ -510,6 +523,23 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.touch_models()
             w.dispatch()
             .Done
+        }
+        "key" | "drop-key" => {
+            for (id, name) in PROGRAM_KEYS {
+                if id != p.name() { continue }
+                if q.at(4) == "key" {
+                    let problem = value_problem(q)
+                    if !problem.is_empty() { return .Wrong { form: "program-key", message: problem } }
+                    w.keep_secret(name, "", "Key of ${p.title()}", q.field("value"), q.field("sealed"), "")
+                } else if w.secret_of(name, "", "") is .Some(s) {
+                    w.secrets.drop(s.id)
+                    let _ = w.values.remove(s.id)
+                }
+                w.send_programs()
+                w.touch_providers()
+                return .Say(if q.at(4) == "key" { "Saved. The servers use it now." } else { "Removed." })
+            }
+            .Missing
         }
         "chrome" | "server" | "restart" => w.program_choice_act(q, host, p)
         "sessions" | "session" | "services" | "service" | "logout" => w.acp_act(q, host, p)

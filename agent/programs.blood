@@ -386,7 +386,11 @@ pub fn tend_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, st
 pub fn look_at_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
     let list = crew.programs.with({ mut p => p.list.clone() })
     let ids: Vec<wire.Provider> = []
-    for p in list { ids.push(.Other { id: p.id.clone() }) }
+    for p in list {
+        // A key alone does not mean that the program is here.
+        if known_launch(p.id) is .Some(k) { if find_cli(crew.setup.env, k.words[0]).is_none() { continue } }
+        ids.push(.Other { id: p.id.clone() })
+    }
     for (id, _) in wire.PROGRAMS {
         let p: wire.Provider = .Other { id: id.clone() }
         if ids.contains(p) { continue }

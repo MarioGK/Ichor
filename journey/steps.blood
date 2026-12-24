@@ -38,6 +38,7 @@ pub fn all_parts() -> Vec<str> {
         "acpwork",
         "turns",
         "endpoints",
+        "uses",
         "signins",
         "modelx",
         "texts",
@@ -169,6 +170,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "turns" => {
             b.feature("What happens in a turn")
             let done = try turns_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "uses" => {
+            b.feature("Which model does what")
+            let done = try uses_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "endpoints" => {

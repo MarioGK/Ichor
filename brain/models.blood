@@ -373,6 +373,7 @@ pub fn World.models_page(w: World, q: Req) -> Page {
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Models")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "models.find"), ("data-bind:model-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")])
+    h.safe(w.draw_model_uses(q.workspace))
     for p in w.providers() { h.safe(w.draw_models_of(q.workspace, p)) }
     h.raw("</div></div>")
     Page { title: "Models", on: ["models:${q.workspace}"], main: h.finish() }
@@ -459,6 +460,7 @@ priv fn tokens_word(n: u64) -> str {
 
 /// `/settings/models/<what>?of=<key>`
 pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "uses" || q.at(2) == "fallback" { return w.model_uses_act(q) }
     let key = q.asked("of")
     let c = w.model_choices_of(q.workspace)
     let first = w.default_model(q.workspace)

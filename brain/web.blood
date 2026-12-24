@@ -219,6 +219,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
+            if carries_import(q.path) { seal_import(config.age_key, mut q.sent) }
             if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
             if first == "link" {
                 let said: Option<str> = .None

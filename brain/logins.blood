@@ -60,7 +60,7 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
             let url = "/fleet/${host.id}/login/$id"
             on.push("screen:${sha256(q.user)}:$id")
             h.safe(w.draw_login(id))
-            if p == .Claude || p == .Antigravity {
+            if p == .Claude || p == .Antigravity || p is .Other { .. } {
                 kit.open(mut h, "form", [("class", "line login-code"), ("data-on:submit__prevent", "@post('$url/code', {contentType: 'form'}); evt.target.reset()")])
                 kit.open(mut h, "input", [("type", "text"), ("name", "code"), ("data-c", "login.code"), ("aria-label", "Code from the sign-in page"), ("placeholder", "Paste the code from the sign-in page"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
                 kit.button(mut h, "login.send", "Continue", "", .Main, .Submit)

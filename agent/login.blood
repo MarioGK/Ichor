@@ -127,12 +127,36 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
     if Outbox.is_open() { Outbox.greet(greeting(crew)) }
 }
 
+/// The ways to sign in to the further programs. Each one leads to a link and often to a code, which the page shows, so nobody
+/// has to work in a terminal.
+fn known_ways(id: str) -> Vec<wire.SignInWay> {
+    match id {
+        "cursor" => [wire.SignInWay { id: "browser", name: "Sign in with Cursor", about: "Your Grok Build plan belongs to your Cursor account.", kind: "terminal", args: ["login"] }]
+        "kiro" => [
+            wire.SignInWay { id: "builder", name: "AWS Builder ID", about: "Free, with a link and a code.", kind: "terminal", args: ["login", "--license", "free", "--use-device-flow"] },
+            wire.SignInWay { id: "others", name: "Google, GitHub or your organization", about: "Kiro asks which one. Choose it with the arrow keys and Enter.", kind: "terminal", args: ["login", "--use-device-flow"] },
+        ]
+        "muse" => [wire.SignInWay { id: "device", name: "Sign in with Meta", about: "With a link and a code.", kind: "terminal", args: ["login"] }]
+        "fx" => [
+            wire.SignInWay { id: "vercel", name: "Vercel AI Gateway", about: "Models of many makers, with a link and a code.", kind: "terminal", args: ["login", "vercel"] },
+            wire.SignInWay { id: "google", name: "Google", about: "With Google AI Ultra.", kind: "terminal", args: ["login", "google"] },
+            wire.SignInWay { id: "codex", name: "ChatGPT", about: "With a plan that has Codex.", kind: "terminal", args: ["login", "codex"] },
+            wire.SignInWay { id: "grok", name: "Grok", about: "With a Grok plan.", kind: "terminal", args: ["login", "grok"] },
+        ]
+        _ => []
+    }
+}
+
 /// The command that signs in to one of the further programs. No words mean that the agent does it itself over ACP.
 priv fn login_launch(crew: Crew, provider: wire.Provider, way: str) -> Launch needs { std.sys.Fs } fails { Refused } {
     let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), provider)?
     match provider.name() {
         "pi" => return Launch { words: [l.words[0].clone()], env: l.env.clone() }
-        "cursor" | "kiro" | "muse" | "fx" => return Launch { words: [l.words[0].clone(), "login"], env: l.env.clone() }
+        "cursor" | "kiro" | "muse" | "fx" => {
+            let words: Vec<str> = [l.words[0].clone(), "login"]
+            for w in known_ways(provider.name()) { if w.id == way { words = [l.words[0].clone()]; words.append_cloned(w.args) } }
+            return Launch { words, env: l.env.clone() }
+        }
         _ => {}
     }
     for o in crew.programs.with({ mut p => p.offers.clone() }) {

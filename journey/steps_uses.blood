@@ -1,0 +1,168 @@
+/// Which model does what: defaults for bots, coding and summaries, another provider when one fails or a person chooses it,
+/// starting an agent anew, keys of services, and the sign-ins of the further programs up to their links.
+namespace journey
+
+pub fn uses_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    use_defaults(mut b, w)?
+    use_fallback(mut b, w)?
+    use_switch(mut b, w)?
+    use_restart(mut b, w)?
+    use_free(mut b, w)?
+    use_keys(mut b, w)?
+    use_sign_ins(mut b, w)?
+    use_far(mut b, w)?
+}
+
+priv fn use_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Bots, coding and summaries each have a default model")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    open_settings(mut b, "models", "/settings/models")?
+    provider_wait(mut b, "the models of Pi", "[...(document.querySelector('[data-c=\"models.use-coding\"]')?.options ?? [])].some(o => o.value === 'pi/anthropic/claude-haiku-5-5') || !(setTimeout(() => location.reload(), 1500))", 60)?
+    b.choose("models.use-coding", "pi/anthropic/claude-haiku-5-5")?
+    b.choose("models.use-bots", haiku)?
+    b.choose("models.use-summaries", haiku)?
+    b.see("Saved.")?
+    b.look("model-uses")?
+    b.open("${w.origin}/settings/models")?
+    if b.value("models.use-coding")? != "pi/anthropic/claude-haiku-5-5" || b.value("models.use-bots")? != haiku || b.value("models.use-summaries")? != haiku { fail Fault.Wrong("The choices were not kept") }
+    // A thread in a project without a choice uses the one for coding, and one without a project does not.
+    cli_run("mkdir -p '${w.folder}/ink' && cd '${w.folder}/ink' && git init -q -b main && echo ink > README.md && git add . && git -c user.name=J -c user.email=j@example.com commit -qm start", "the repository cannot be made")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Ink")?
+    b.fill("project.url", "${w.folder}/ink")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(w.origin)?
+    b.choose("composer.project", "Ink")?
+    b.fill("composer.text", "Reply with only the word Sepia.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    turn_says(mut b, "the answer of the model for coding", "Sepia", 120)?
+    b.gone("Stop", "#head")?
+    let text = w.documents("threads")?.find({ d => d.contains("Sepia") }) ?? ""
+    if !text.contains("\"provider\":\"pi\"") { fail Fault.Wrong("The thread in the project did not use the model for coding") }
+    b.proves("old.providers.defaults")
+}
+
+priv fn use_fallback(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The default model goes on when another provider fails at once")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.default", "Latest Haiku", .Sends("/settings/models/default"))?
+    b.open("${w.origin}/settings/providers/endpoints")?
+    b.click_for("endpoints.add", .Text("How menus call it"))?
+    b.fill("endpoint.name", "Silent house")?
+    b.fill("endpoint.url", "http://127.0.0.1:9/v1")?
+    b.fill("endpoint.models", "silent")?
+    b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
+    b.open(w.origin)?
+    let silent = b.read("[...document.querySelectorAll('[data-c=\"composer.model\"] option')].find(o => o.value.endsWith('/silent'))?.value ?? ''")?
+    b.choose("composer.model", silent)?
+    b.fill("composer.text", "Reply with only the word Umber.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    provider_wait(mut b, "who failed and who goes on", "document.querySelector('#turns').innerText.includes('OpenCode failed before it did anything, so Claude goes on with the same message.')", 240)?
+    turn_says(mut b, "the answer of the default model", "Umber", 120)?
+    b.gone("Stop", "#head")?
+    if b.value("composer.model")? != haiku { fail Fault.Wrong("The thread does not show the model that goes on") }
+
+    b.step("With the switch off nobody takes over")?
+    b.open("${w.origin}/settings/models")?
+    b.click_for("models.fallback", .Sends("/settings/models/fallback"))?
+    b.open(w.origin)?
+    b.choose("composer.model", silent)?
+    b.fill("composer.text", "Reply with only the word Ochre.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    provider_wait(mut b, "the turn failed", "document.querySelector('.turn-cut')?.innerText.includes('This turn failed.')", 240)?
+    if b.sees("goes on with the same message", "#turns")? { fail Fault.Wrong("Another provider took over although the switch is off") }
+    b.proves("old.providers.fallback")
+}
+
+priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Another provider goes on with a conversation and knows it")?
+    turn_begin(mut b, w, "claude/${w.model(.Claude)?}", "Remember the word viridian. Reply only: noted.")?
+    turn_says(mut b, "the first provider has it", "noted")?
+    b.gone("Stop", "#head")?
+    b.choose("composer.model", "pi/anthropic/claude-haiku-5-5")?
+    b.fill("composer.text", "Use no tools. Which word did I ask to remember? Reply with only that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the memory of the other provider", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('VIRIDIAN'))", 120)?
+    b.see("From here on pi answers.", "#turns")?
+    b.gone("Stop", "#head")?
+    b.proves("old.providers.switch")
+}
+
+priv fn use_restart(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Restart the agent of a thread from the palette")?
+    turn_begin(mut b, w, "claude/${w.model(.Claude)?}", "Remember the word damask. Then run the command `sleep 187; echo over` with the Bash tool in the foreground. When you are started anew, do not run it again: reply only with the word I asked you to remember, in capital letters.")?
+    provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 187')", 90)?
+    nap(3000)
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Restart the agent")?
+    b.pick("palette.command", "Restart the agent", .Sends("/restart"))?
+    provider_wait(mut b, "the same conversation in a new program", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('DAMASK'))", 120)?
+    b.gone("Stop", "#head")?
+    b.click_for("thread.menu", .Text("Restart the agent"))?
+    b.click_for("thread.restart", .Text("The next message starts Claude anew"))?
+    b.proves("t3.providers.restart-session")
+}
+
+priv fn use_free(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("OpenCode offers its free models without a sign-in")?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Bot server", "OpenCode", "Ready", 90)?
+    b.open("${w.origin}/settings/models")?
+    b.fill("models.find", "-free")?
+    b.wait_for("a free model that can be chosen", "[...document.querySelectorAll('#models-opencode .model')].some(e => e.innerText.includes('-free') && e.offsetParent)")?
+
+    b.step("Import the keys of an OpenCode on another computer")?
+    w.vault()?
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("accounts.import", .Text("The text of auth.json"))?
+    b.look("import-opencode")?
+    b.fill("import-opencode.exported", "not a file")?
+    b.click_for("import-opencode.save", .Text("This is not the text of auth.json."))?
+    // Nobody ever made these keys.
+    let key = "sk-journey-0000-this-key-was-never-made"
+    b.fill("import-opencode.exported", "{\"mistral\":{\"type\":\"api\",\"key\":\"$key\"},\"github-copilot\":{\"type\":\"oauth\",\"refresh\":\"x\",\"access\":\"y\",\"expires\":0}}")?
+    b.click_for("import-opencode.save", .Text("Imported: Mistral. Left out: github-copilot (oauth)."))?
+    b.open("${w.origin}/settings/accounts")?
+    provider_wait(mut b, "the service says that it does not know the key", "document.querySelector('#accounts').innerText.includes('The address does not accept the key.')", 60)?
+    if !w.places_with(key)?.is_empty() { fail Fault.Wrong("The key is written down readable") }
+    b.proves("old.providers.opencode")
+}
+
+priv fn use_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Every service has the link to the page where its key is made")?
+    for (service, host) in [("openai", "platform.openai.com"), ("anthropic", "platform.claude.com"), ("google", "aistudio.google.com"), ("mistral", "console.mistral.ai"), ("xai", "console.x.ai")] {
+        if b.value("accounts.service")? != service { b.choose("accounts.service", service)? }
+        b.wait_for("only the link of $service", "(l => l.length === 1 && l[0].href.startsWith('https://$host'))([...document.querySelectorAll('.key-page')].filter(e => e.offsetParent))")?
+    }
+    b.click("accounts.key-page")?
+    b.click_and_answer("accounts.drop-key", true, .Gone("The address does not accept the key."))?
+
+    b.step("A key that works names its models")?
+    fail Fault.Missing("There is no key of OpenAI, Anthropic, Google, Mistral or xAI on this machine")
+}
+
+priv fn use_sign_ins(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Sign in to fx with a link and a code, and save a key instead")?
+    // The link and the code are real, and nobody uses them.
+    provider_open(mut b, w, "Bot server", "fx")?
+    b.see("Vercel AI Gateway", "#provider")?
+    b.look("provider-ways")?
+    b.pick("provider.login", "Sign in", .Page("/login/pty_"))?
+    provider_wait(mut b, "the link and the code", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://vercel.com/oauth/device') && /[A-Z0-9]{4}-[A-Z0-9]{4}/.test(document.querySelector('.signin').innerText)", 60)?
+    b.look("sign-in-fx")?
+    b.click_for("login.back", .Page("/fleet"))?
+    w.vault()?
+    provider_open(mut b, w, "Bot server", "fx")?
+    b.fill("program-key.value", "vck_journey_this_key_was_never_made")?
+    b.click_for("program-key.save", .Text("Saved. The servers use it now."))?
+    b.see("There is one.", "#provider")?
+    b.click_and_answer("program-key.drop", true, .Text("Removed."))?
+}
+
+/// Everything that is built and that only somebody with an account can see working.
+priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Turns of fx, Kiro, Muse Code and Grok Build")?
+    fail Fault.Missing("Nobody is signed in to fx, Kiro, Muse Code or Grok Build on this machine")
+}

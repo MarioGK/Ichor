@@ -155,7 +155,8 @@ priv fn acp_look(mut t: AcpTalk, services: Vec<wire.Service>, folder: str, end: 
     if o.name == "" { o.name = word(hello, "agentInfo.title") }
     o.version = word(hello, "agentInfo.version")
     o.can = acp_can(field(hello, "agentCapabilities"))
-    let ways = field(hello, "authMethods")
+    o.ways = known_ways(o.provider.name())
+    let ways = if o.ways.is_empty() { field(hello, "authMethods") } else { std.json.Value.Null }
     for i in 0..std.num.min(ways.len(), 32) {
         let m = ways.at(i) ?? .Null
         let names: Vec<str> = []

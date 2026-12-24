@@ -33,6 +33,11 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
     let (provider, model) = w.default_model(workspace)
     let profile = w.pref(.Workspace(workspace.clone()), "account.for.default")
+    if w.model_for_use(workspace, !n.bot.is_empty(), !n.agent.is_empty() || (n.bot.is_empty() && !n.project.is_empty())) is .Some(m) {
+        provider = m.0.clone()
+        model = m.1.clone()
+        profile = ""
+    }
     let effort = ""
     let host = ""
     if w.bots.find(n.bot) is .Some(b) {
@@ -461,6 +466,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     let hold = w.move_holds(turn.thread)
     let taken = !w.taken_by(turn.thread).is_empty()
     w.finish_handoff(turn, state == .Finished && !hold && !taken)
+    let falls = if hold || taken { Option<(wire.Provider, str)>.None } else { w.falls_to(turn, end) }
     let next: Option<Waiting> = .None
     let _ = w.threads.edit(turn.thread, { mut x =>
         x.turn = ""
@@ -470,7 +476,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         if end.context_tokens > 0 && x.epoch == turn.epoch { x.context = end.context_tokens }
         if end.context_limit > 0 { x.context_limit = end.context_limit }
         // Stopping also holds the queue, so that a person can change it first.
-        if !retry && !hold {
+        if !retry && !hold && falls is .None {
             next = take_chosen(mut x)
             if next is .None && state != .Stopped { next = next_waiting(mut x, taken, at) }
             if next.is_some() { x.stand.later = "" }
@@ -485,6 +491,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         w.retry_later(turn.thread, id, w.next_try(turn, end.retry_at * 1000))
         return
     }
+    if falls is .Some(to) { w.fall_back(turn, to); return }
     if next is .Some(q) { w.start_waiting(turn.thread, q) }
     if end.cut_off && !waiting_for_person { w.note_cut(id) } else if state == .Finished { w.note_whole(turn.thread) }
     w.dispatch()
