@@ -40,21 +40,24 @@
   }
 
   const posts = code => [...(code ?? '').matchAll(/@post\((["'])(.*?)\1/g)].map(m => m[2].replaceAll('\\u0024', '$').replaceAll('\\u0040', '@').split('?')[0])
+  const FIELDS = 'input:not([type=hidden]), select, textarea, button, [contenteditable=true]'
   const off = el => {
+    // Other scripts turn their buttons on again.
+    if ('disabled' in el && !el.disabled) el.disabled = true
     if (el.classList.contains('may-not')) return
-    if ('disabled' in el) el.disabled = true
-    else el.setAttribute('aria-disabled', 'true')
+    if (el.isContentEditable) el.contentEditable = 'false'
+    if (!('disabled' in el)) el.setAttribute('aria-disabled', 'true')
     el.classList.add('may-not')
     el.title = why
   }
   function look() {
     for (const el of document.querySelectorAll('[data-on\\:click], [data-on\\:change]')) {
       const to = posts(el.getAttribute('data-on:click') ?? el.getAttribute('data-on:change'))
-      if (to.length && !to.every(x => may('P', x))) el.matches('form') ? el.querySelectorAll('input, select, textarea, button').forEach(off) : off(el)
+      if (to.length && !to.every(x => may('P', x))) el.matches('form') ? el.querySelectorAll(FIELDS).forEach(off) : off(el)
     }
     for (const form of document.querySelectorAll('form')) {
-      const to = posts(form.getAttribute('data-on:submit__prevent') ?? form.getAttribute('data-on:submit'))
-      if (to.length && !to.every(x => may('P', x))) form.querySelectorAll('input:not([type=hidden]), select, textarea, button').forEach(off)
+      const to = form.dataset.post ? [form.dataset.post] : posts(form.getAttribute('data-on:submit__prevent') ?? form.getAttribute('data-on:submit'))
+      if (to.length && !to.every(x => may('P', x))) form.querySelectorAll(FIELDS).forEach(off)
     }
     // A button that only opens a form nobody may send.
     for (const el of document.querySelectorAll('[popovertarget]:not([popovertargetaction])')) {
@@ -71,6 +74,6 @@
     }
   }
   let soon
-  new MutationObserver(() => { soon ??= requestAnimationFrame(() => { soon = null; look() }) }).observe(document.body, { childList: true, subtree: true })
+  new MutationObserver(() => { soon ??= requestAnimationFrame(() => { soon = null; look() }) }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] })
   look()
 })()

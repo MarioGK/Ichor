@@ -211,7 +211,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     become(mut b, w, vera, page)?
     b.see("The tide table of the harbor")?
     b.see("You are a viewer here", "#composer")?
-    b.wait_for("nothing on the page can be sent", "[...document.querySelectorAll('#composer :is(textarea, button, select)')].filter(e => e.checkVisibility()).every(e => e.disabled || e.dataset.c === 'thread.back')")?
+    b.wait_for("nothing on the page can be sent", "(all => all.length > 3 && all.every(e => e.disabled || e.getAttribute('aria-disabled') === 'true'))([...document.querySelectorAll('#composer [data-c]')].filter(e => e.checkVisibility())) && !document.querySelector('#composer [contenteditable=true]')")?
     b.look("viewer-thread")?
     b.open("${w.origin}/settings/people")?
     b.wait_for("no way to change people", "!document.querySelector('[data-c=\"settings.add\"], [data-c=\"settings.remove\"], select[data-c=\"people.role\"]')")?
@@ -234,7 +234,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     b.see("You are a viewer here", "#composer")?
     let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=$VERA&workspace=first&role=collaborator", 200)?
     b.gone("You are a viewer here")?
-    b.wait_for("the composer is open", "!document.querySelector('#composer textarea').disabled")?
+    b.wait_for("the composer is open", "document.querySelector('#composer [contenteditable=true][data-c=\"composer.text\"], #composer textarea[data-c=\"composer.text\"]:not(:disabled)')")?
     let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Tides", 204)?
     b.see("Tides", "#head")?
     let _ = refused_everywhere(w, vera, thread, [
