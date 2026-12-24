@@ -2,7 +2,7 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Project, Quest, Task } from "../src/types.ts"
 
@@ -264,6 +264,8 @@ chmodSync(`${versionDir}/t3`, 0o755)
 const store = await import("../src/store.ts")
 const quests = await import("../src/quests.ts")
 const going = await import("../src/going.ts")
+const models = await import("../src/models.ts")
+const t3 = await import("../src/t3.ts")
 
 need(store.home.startsWith(root), `Store home escaped the temporary folder: ${store.home}`)
 need(store.state.kind === "file", `Expected local file store, got ${store.state.kind}`)
@@ -435,8 +437,11 @@ process.on("SIGTERM", () => { cleanup(); process.exit(143) })
 
 // --- Scenarios ---
 
+const passCheck = json({ passed: true, checks: [{ what: "verify diff", passed: true, saw: "ok" }], problems: [] })
+const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")
+
 try {
-  await scenario("two-task quest is planned, built, judged, pushed and delivered", async c => {
+  await scenario("two-task quest is planned, built, checked, judged, pushed and delivered", async c => {
     const p = c.project({ push: "alone" })
     c.agent(byRole({
       leader: json({
@@ -455,14 +460,16 @@ try {
         t.ship(`Add ${file}`)
         return json({ done: true, summary: `Created ${file}`, checks: [{ what: `read ${file}`, passed: true, saw: file }] })
       },
+      check: passCheck,
       judge: json({ passed: true, evidence: ["alpha.txt and beta.txt are both present"], problems: [] }),
     }))
     const q = c.post(p, { title: "Add two files", goal: "alpha.txt and beta.txt exist on main" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(done.commit && done.commit === c.mainCommit(p), "Judged commit must match main.")
     need(c.mainFile(p, "alpha.txt") === "alpha.txt\n" && c.mainFile(p, "beta.txt") === "beta.txt\n", "Both files must be on main.")
-    need(c.tasks(q.id).length === 2 && c.tasks(q.id).every(t => t.state === "done"), "Both tasks must be done.")
-    need(c.turns.length === 4, `Expected 4 turns (leader, 2 builders, judge), saw ${c.turns.length}.`)
+    const tasks = c.tasks(q.id)
+    need(tasks.length === 2 && tasks.every(t => t.state === "done" && !!t.checked && !!t.commit), "Both tasks must be checked and done.")
+    need(c.turns.length === 6, `Expected 6 turns (leader, 2 builders, 2 checks, judge), saw ${c.turns.length}.`)
   })
 
   await scenario("judge sends it back once, repair fixes it, and it delivers", async c => {
@@ -482,6 +489,7 @@ try {
         t.ship("Write greet.txt")
         return json({ done: true, summary: "Wrote greet.txt", checks: [{ what: "cat greet.txt", passed: true, saw: "helo" }] })
       },
+      check: passCheck,
       judge: [
         json({ passed: false, evidence: ["greet.txt has a typo"], problems: ["Fix typo in greet.txt: write hello instead of helo"] }),
         json({ passed: true, evidence: ["greet.txt now says hello"], problems: [] }),
@@ -497,6 +505,343 @@ try {
     need(done.round === 2, `Expected 2 judging rounds, saw ${done.round}.`)
     need(c.mainFile(p, "greet.txt") === "hello\n", "Repaired greet.txt must be on main.")
     need(c.tasks(q.id).length === 2 && c.tasks(q.id)[1]!.role === "repair", "A repair task must have run.")
+  })
+
+  await scenario("failed check goes back to builder in same thread and only checked commit is merged", async c => {
+    const p = c.project({ push: "alone" })
+    let builderThread = "", builderBranch = "", checkedCommit = "", builderWorktree = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write calc.txt with 42.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Write calc", brief: "Write 42 to calc.txt", role: "builder", done_means: "calc.txt says 42", files: ["calc.txt"], after: [] },
+        ],
+        tests: ["calc.txt says 42"],
+        ask: false,
+      }),
+      builder: [
+        t => {
+          builderThread = t.thread
+          builderBranch = t.branch
+          builderWorktree = t.worktree
+          t.write("calc.txt", "41\n")
+          t.ship("Write 41")
+          return json({ done: true, summary: "Wrote calc.txt (41)", checks: [{ what: "cat calc.txt", passed: true, saw: "41" }] })
+        },
+        t => {
+          need(t.thread === builderThread && t.turn === 2, `Expected repair in same thread (${builderThread}, turn 2), got ${t.thread} turn ${t.turn}.`)
+          need(t.message.includes("calc.txt says 41 instead of 42"), "Builder must receive the check's failure reason.")
+          t.write("calc.txt", "42\n")
+          checkedCommit = t.ship("Fix calc.txt to 42")
+          return json({ done: true, summary: "Fixed calc.txt to 42", checks: [{ what: "cat calc.txt", passed: true, saw: "42" }] })
+        },
+      ],
+      check: [
+        t => {
+          need(t.title.includes("[CHECK]"), `Expected [CHECK] title, got ${t.title}.`)
+          need(t.model === defaultModels.helper, `Expected helper model, got ${t.model}.`)
+          return json({ passed: false, checks: [{ what: "cat calc.txt", passed: false, saw: "41" }], problems: ["calc.txt says 41 instead of 42"] })
+        },
+        () => {
+          // Simulate an extra commit pushed to the builder's branch AFTER t.commit was resolved.
+          writeFileSync(join(builderWorktree, "unverified.txt"), "should not be merged\n")
+          gitCmd(["add", "unverified.txt"], builderWorktree)
+          gitCmd(["commit", "-q", "-m", "Late unverified push"], builderWorktree)
+          gitCmd(["push", "-q", "origin", `HEAD:${builderBranch}`], builderWorktree)
+          return json({ passed: true, checks: [{ what: "cat calc.txt", passed: true, saw: "42" }], problems: [] })
+        },
+      ],
+      judge: json({ passed: true, evidence: ["calc.txt says 42"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Calculate 42", goal: "calc.txt says 42" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const [task] = c.tasks(q.id)
+    need(task && task.commit === checkedCommit, `Expected task.commit ${checkedCommit}, saw ${task?.commit}.`)
+    need(task.checked && task.checked.length > 0, "Expected task.checked summary.")
+    need(task.tried?.length === 1 && task.tried[0]!.includes("41 instead of 42"), "task.tried must record the failed check.")
+    need(done.events?.some(e => e.what === "again" && e.why?.includes("41 instead of 42")), "Quest events must record 'again' with reason.")
+    need(c.mainFile(p, "calc.txt") === "42\n", "Repaired calc.txt must be on main.")
+    let leaked = false
+    try { c.mainFile(p, "unverified.txt"); leaked = true } catch {}
+    need(!leaked, "Only the checked commit must be merged; unverified.txt must not be on main.")
+  })
+
+  await scenario("two failures lead to one new plan that keeps finished work", async c => {
+    const p = c.project({ push: "alone" })
+    let keepRuns = 0, replanSawKeep = false, replanSawFailed = false
+    c.agent(byRole({
+      leader: [
+        json({
+          summary: "Write keep.txt and risky.txt.",
+          hard: 2,
+          tasks: [
+            { n: 1, title: "Write keep", brief: "Create keep.txt", role: "builder", done_means: "keep.txt exists", files: ["keep.txt"], after: [] },
+            { n: 2, title: "Write risky", brief: "Create risky.txt via approach A", role: "builder", done_means: "risky.txt passes", files: ["risky.txt"], after: [1] },
+          ],
+          tests: ["keep.txt and final output exist"],
+          ask: false,
+        }),
+        t => {
+          replanSawKeep = existsSync(join(t.worktree, "keep.txt")) && readFileSync(join(t.worktree, "keep.txt"), "utf8") === "kept\n"
+          replanSawFailed = t.message.includes("approach A broke") && t.message.includes("approach A still broke") && t.message.includes("Created keep.txt")
+          return json({
+            summary: "Keep task 1 and finish via alt.txt.",
+            hard: 2,
+            tasks: [
+              { n: 3, title: "Write alt", brief: "Create alt.txt instead", role: "builder", done_means: "alt.txt exists", files: ["alt.txt"], after: [1] },
+            ],
+            tests: ["keep.txt and alt.txt exist"],
+            ask: false,
+          })
+        },
+      ],
+      builder: t => {
+        if (t.title.includes("Write keep")) {
+          keepRuns++
+          t.write("keep.txt", "kept\n")
+          t.ship("Add keep.txt")
+          return json({ done: true, summary: "Created keep.txt", checks: [{ what: "cat keep.txt", passed: true, saw: "kept" }] })
+        }
+        if (t.title.includes("Write risky")) {
+          t.write("risky.txt", `try ${t.turn}\n`)
+          t.ship(`Risky try ${t.turn}`)
+          return json({ done: true, summary: `Tried risky (${t.turn})`, checks: [{ what: "check risky", passed: true, saw: "ok" }] })
+        }
+        need(existsSync(join(t.worktree, "keep.txt")), "New plan's task must start from quest branch with finished work.")
+        t.write("alt.txt", "alternative\n")
+        t.ship("Add alt.txt")
+        return json({ done: true, summary: "Created alt.txt", checks: [{ what: "cat alt.txt", passed: true, saw: "alternative" }] })
+      },
+      check: t => {
+        if (t.title.includes("Write risky")) {
+          const prev = c.turns.filter(x => x.title.includes("Write risky") && x.title.includes("[CHECK]")).length
+          return json({ passed: false, checks: [], problems: [prev === 1 ? "approach A broke" : "approach A still broke"] })
+        }
+        return passCheck
+      },
+      judge: json({ passed: true, evidence: ["keep.txt and alt.txt are both on the branch"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Replan keeping finished work", goal: "keep.txt and alt.txt exist on main" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.replanned && done.replanned.includes("approach A broke"), "quest.replanned must record what was tried.")
+    need(replanSawKeep, "Leader replanning must start from the quest branch containing keep.txt.")
+    need(replanSawFailed, "Leader replanning prompt must include finished summary and both failure reasons.")
+    need(keepRuns === 1, `Finished task 1 must not be re-run (ran ${keepRuns} times).`)
+    const tasks = c.tasks(q.id)
+    need(tasks.length === 2 && tasks[0]!.n === 1 && tasks[0]!.state === "done" && tasks[1]!.n === 3 && tasks[1]!.after.includes(1),
+      `Expected tasks [1 (done), 3 (after [1])], got ${JSON.stringify(tasks.map(t => ({ n: t.n, state: t.state, after: t.after })))}.`)
+    need(c.mainFile(p, "keep.txt") === "kept\n" && c.mainFile(p, "alt.txt") === "alternative\n", "Both kept and replanned files must be on main.")
+  })
+
+  await scenario("two plans that both fail leave the quest stuck and Try again clears it", async c => {
+    const p = c.project({ push: "alone" })
+    let allowPass = false
+    c.agent(byRole({
+      leader: [
+        json({
+          summary: "First plan.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Plan one task", brief: "Do plan one", role: "builder", done_means: "ok.txt exists", files: ["ok.txt"], after: [] }],
+          tests: ["ok.txt exists"],
+          ask: false,
+        }),
+        json({
+          summary: "Second plan.",
+          hard: 1,
+          tasks: [{ n: 2, title: "Plan two task", brief: "Do plan two", role: "builder", done_means: "ok.txt exists", files: ["ok.txt"], after: [] }],
+          tests: ["ok.txt exists"],
+          ask: false,
+        }),
+      ],
+      builder: t => {
+        if (!allowPass) {
+          const tag = t.title.includes("one") ? "way-one" : "way-two"
+          return json({ done: false, summary: `${tag} failed`, checks: [] })
+        }
+        t.write("ok.txt", "recovered\n")
+        t.ship("Recover after Try again")
+        return json({ done: true, summary: "Wrote ok.txt", checks: [{ what: "cat ok.txt", passed: true, saw: "recovered" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok.txt says recovered"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Two failing plans", goal: "ok.txt exists" })
+    const stuck = await c.waitFor(q.id, x => x.state === "stuck")
+    need(stuck.why?.includes("way-one failed") && stuck.why?.includes("way-two failed"), `Stuck reason must mention both plans, got: ${stuck.why}`)
+    need(c.turns.filter(t => t.title.includes("[LEADER]")).length === 2, "Must replan only once before getting stuck.")
+
+    allowPass = true
+    c.act(stuck, "again")
+    const afterAgain = c.store.get("quest", q.id)!
+    need(afterAgain.replanned === undefined, "Try again must clear quest.replanned.")
+    const [resetTask] = c.tasks(q.id)
+    need(resetTask && resetTask.tries === 0 && !resetTask.tried?.length, "Try again must clear task tries and tried.")
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "ok.txt") === "recovered\n", "Quest must deliver after Try again.")
+  })
+
+  await scenario("lost server with parked work resumes from parked branch on another server", async c => {
+    const p = c.project({ push: "alone" })
+    let firstServer = "", sawParkedFile = false, sawParkedPrompt = false, secondTries = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Write wip.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write wip", brief: "Create wip.txt", role: "builder", done_means: "wip.txt has both lines", files: ["wip.txt"], after: [] }],
+        tests: ["wip.txt has both lines"],
+        ask: false,
+      }),
+      builder: [
+        t => {
+          // Leave unfinished uncommitted work in the worktree and keep turn running while server is parked & lost.
+          t.write("wip.txt", "part-one\n")
+          return { text: "", status: "running" }
+        },
+        t => {
+          sawParkedFile = existsSync(join(t.worktree, "wip.txt")) && readFileSync(join(t.worktree, "wip.txt"), "utf8") === "part-one\n"
+          sawParkedPrompt = /unfinished work/i.test(t.message) && t.message.includes("origin/ichor/q") && t.message.includes("-parked")
+          const cur = c.tasks(q.id)[0]
+          secondTries = cur?.tries ?? 0
+          t.write("wip.txt", `${readFileSync(join(t.worktree, "wip.txt"), "utf8")}part-two\n`)
+          t.ship("Finish parked wip.txt")
+          return json({ done: true, summary: "Finished wip.txt", checks: [{ what: "cat wip.txt", passed: true, saw: "part-one part-two" }] })
+        },
+      ],
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["wip.txt has part-one and part-two"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Resume parked work", goal: "wip.txt has part-one and part-two" })
+    try {
+      const runningTask = await c.waitUntil("task 1 running", () => {
+        const t = c.tasks(q.id)[0]
+        return t?.state === "running" && t.run ? t : undefined
+      })
+      firstServer = runningTask.run!.server
+      const srv = c.store.get("server", firstServer)!
+      const parked = await t3.park(srv, runningTask.run)
+      need(parked.ok, `Parking failed: ${parked.why}`)
+      // Simulate server loss: removing the server makes t3.look fail immediately as lost.
+      c.store.remove("server", firstServer)
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(done.state === "delivered", "Quest must deliver on surviving server.")
+      need(sawParkedFile, "Second try must start with uncommitted wip.txt from parked work.")
+      need(sawParkedPrompt, "prompts.party must tell the builder about earlier unfinished work and origin/<quest branch>.")
+      need(secondTries <= 1, `Lost server must not count as a failed try (tries=${secondTries}).`)
+      need(c.mainFile(p, "wip.txt") === "part-one\npart-two\n", "Combined parked and finished work must be on main.")
+    } finally {
+      if (firstServer && !c.store.get("server", firstServer)) {
+        c.store.save("server", { id: firstServer, ssh: null, on: true })
+        c.store.show("server", { id: firstServer, ssh: null, on: true, load: freshLoad() })
+      }
+    }
+  })
+
+  await scenario("limit hit parks worktree automatically and continues on fallback model", async c => {
+    const fallbackModel = "claudeAgent/claude-sonnet-5-5:medium"
+    const p = c.project({ push: "alone", fallback: "auto", allowed: { party: [fallbackModel] } })
+    let sawParked = false, secondModel = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write lim.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write lim", brief: "Create lim.txt", role: "builder", done_means: "lim.txt has both lines", files: ["lim.txt"], after: [] }],
+        tests: ["lim.txt has both lines"],
+        ask: false,
+      }),
+      builder: [
+        t => {
+          t.write("lim.txt", "before-limit\n")
+          return { text: "usage limit reached (429)", status: "failed" }
+        },
+        t => {
+          secondModel = t.model
+          sawParked = existsSync(join(t.worktree, "lim.txt")) && readFileSync(join(t.worktree, "lim.txt"), "utf8") === "before-limit\n"
+          t.write("lim.txt", `${readFileSync(join(t.worktree, "lim.txt"), "utf8")}after-limit\n`)
+          t.ship("Finish lim.txt")
+          return json({ done: true, summary: "Finished lim.txt", checks: [{ what: "cat lim.txt", passed: true, saw: "ok" }] })
+        },
+      ],
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["lim.txt has both lines"], problems: [] }),
+    }))
+    try {
+      const q = c.post(p, { title: "Park on limit", goal: "lim.txt has both lines" })
+      await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(sawParked, "Limit hit must park the worktree before switching to the fallback model.")
+      need(secondModel === fallbackModel, `Expected fallback model ${fallbackModel}, got ${secondModel}.`)
+      need(c.mainFile(p, "lim.txt") === "before-limit\nafter-limit\n", "lim.txt must contain both parts.")
+    } finally {
+      models.clearLimits()
+    }
+  })
+
+  await scenario("pictures named by builder are taken over into quest.shots", async c => {
+    const p = c.project({ push: "alone" })
+    const shotPath = `${root}/ichor/shots/home.png`
+    c.agent(byRole({
+      leader: json({
+        summary: "Update page and take screenshot.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Update page", brief: "Write page.txt and take a screenshot", role: "builder", done_means: "page.txt exists", files: ["page.txt"], after: [] }],
+        tests: ["page.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("page.txt", "visible change\n")
+        t.ship("Update page")
+        mkdirSync(dirname(shotPath), { recursive: true })
+        writeFileSync(shotPath, TINY_PNG)
+        return json({
+          done: true,
+          summary: "Updated page",
+          checks: [{ what: "cat page.txt", passed: true, saw: "visible change" }],
+          shots: [
+            { file: shotPath, what: "Home page after update" },
+            { file: "/etc/passwd", what: "Must be skipped safely" },
+          ],
+        })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["page.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Visible change", goal: "page.txt exists with screenshot proof" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.shots?.length === 1, `Expected 1 valid shot in quest.shots, got ${JSON.stringify(done.shots)}.`)
+    const shot = done.shots[0]!
+    need(shot.by === "builder" && shot.n === 1 && shot.what === "Home page after update", `Unexpected shot metadata: ${JSON.stringify(shot)}`)
+    const media = c.store.get("media", shot.id)
+    need(media && media.type === "image/png" && media.project === p.id, `Expected stored PNG media for shot ${shot.id}.`)
+  })
+
+  await scenario("check without a usable answer retries once then proceeds with note for Judge", async c => {
+    const p = c.project({ push: "alone" })
+    c.agent(byRole({
+      leader: json({
+        summary: "Write note.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write note", brief: "Create note.txt", role: "builder", done_means: "note.txt exists", files: ["note.txt"], after: [] }],
+        tests: ["note.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("note.txt", "hello\n")
+        t.ship("Add note.txt")
+        return json({ done: true, summary: "Created note.txt", checks: [{ what: "cat note.txt", passed: true, saw: "hello" }] })
+      },
+      check: [
+        "Looks good to me, forgot JSON!",
+        "Still no usable JSON block here.",
+      ],
+      judge: json({ passed: true, evidence: ["note.txt exists and says hello"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Unusable check answers", goal: "note.txt exists on main" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const checks = c.turns.filter(t => t.title.includes("[CHECK]"))
+    need(checks.length === 2, `Expected 2 helper check attempts, saw ${checks.length}.`)
+    const [task] = c.tasks(q.id)
+    need(task?.state === "done" && !!task.checked && /nobody else checked/i.test(task.checked), `Expected task.checked note, got: ${task?.checked}`)
+    need(done.state === "delivered" && c.mainFile(p, "note.txt") === "hello\n", "Quest must still go to Judge and deliver.")
   })
 } finally {
   cleanup()
