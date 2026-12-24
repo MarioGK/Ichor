@@ -100,6 +100,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         ("data-live", live_address([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "look:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
     ]
     w.phone_body_attrs(q, mut body)
+    if q.can("servers.manage") { body.push(("data-manages-servers", "")) }
     w.limits_of(mut body, q)
     body.push(("data-noe-version", w.version.clone()))
     body.push(("data-local-usage", w.usage_level(q.session)))

@@ -32,10 +32,6 @@ priv fn with_other(mut b: Browser, mut w: World, mut other: World) needs { Drive
     let agents = try noes_agents(mut b, w, other)
     b.end_feature(move agents)
 
-    b.feature("Pull requests with the sign-in of another Noe")
-    let pulls = try noes_pulls(mut b, w, other)
-    b.end_feature(move pulls)
-
     b.feature("The end of a link")
     let over = try noes_over(mut b, w, other)
     b.end_feature(move over)
@@ -64,22 +60,22 @@ priv fn noes_link(mut b: Browser, w: World, other: World) needs { Drive } fails 
     b.open("${w.origin}/settings/links")?
     b.see("No other Noe is linked.", "#noes")?
     b.look("noes-empty")?
-    b.wait_for("five levels, the lowest is chosen", "(s => s.length === 5 && s.value === 'read' && [...s.options].map(o => o.text).join() === 'Read only,Supervised,Auto-accept edits,Auto,Full')(document.querySelector('[data-c=\"links.code-level\"]'))")?
+    b.wait_for("links default to read only", "(s => s.length === 2 && s.value === 'read' && [...s.options].map(o => o.text).join() === 'Read only,Full')(document.querySelector('[data-c=\"links.code-level\"]'))")?
     b.fill("links.list", "${other.origin} AAAA-BBBB-CCCC-DDDD")?
     b.click_for("links.add", .Text("This code is wrong, used or older than ten minutes."))?
-    let line = noes_code(mut b, other, "supervised")?
+    let line = noes_code(mut b, other, "read")?
     b.open("${w.origin}/settings/links")?
     b.fill("links.list", line)?
     b.click_for("links.add", .Text("Reachable"))?
     b.see("Pier", "#noes")?
-    b.see("Supervised", "#noes")?
+    b.see("Read only", "#noes")?
     b.see("ends after 30 days without use", "#noes")?
     b.look("noes-linked")?
     // The same code does not work twice.
     b.fill("links.list", line)?
     b.click_for("links.add", .Text("This code is wrong, used or older than ten minutes."))?
     b.open("${other.origin}/settings/links")?
-    b.see("Supervised · used", "#noes")?
+    b.see("Read only · used", "#noes")?
     b.see("No other Noe is linked.", "#noes")?
 
     b.step("Link without a code: ask over there, choose what is allowed, and link back at the same time")?
@@ -92,14 +88,14 @@ priv fn noes_link(mut b: Browser, w: World, other: World) needs { Drive } fails 
     b.click_for("links.allow", .Page("address="))?
     b.wait_for("back on the first Noe with the code", "location.origin === '${w.origin}' && /[A-F0-9]{4}-/.test(document.querySelector('[data-c=\"links.list\"]').value)")?
     b.click("links.back")?
-    b.choose("links.level", "auto")?
+    b.choose("links.level", "full")?
     b.click_for("links.add", .Text("Linked"))?
     b.see("· Full ·", "#noes")?
     b.wait_for("one link to this Noe, not two", "document.querySelectorAll('[data-c=\"links.renew\"]').length === 1")?
     b.click_for("links.renew", .Text("in 30 days"))?
     b.open("${other.origin}/settings/links")?
     b.see("Reachable", "#noes")?
-    b.see("· Auto ·", "#noes")?
+    b.see("· Full ·", "#noes")?
     b.proves("t3.links.link")
 }
 
@@ -175,16 +171,10 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     if checked != "[403,403,7]" { fail Fault.Wrong("Unexpected page, post and link tool results: $checked") }
     b.settle()?
 
-    b.step("Below Full a link only changes what it started, and with Read only it starts nothing")?
+    b.step("A read-only link can read a thread but cannot start one")?
     b.cookie(other.origin, "noe_session", other.cookie)?
     noes_ask_there(mut b, other, model)?
     let foreign = b.words_of("location.pathname.split('/').at(-1)")?
-    let line = noes_code(mut b, other, "supervised")?
-    b.open("${w.origin}/settings/links")?
-    b.fill("links.list", line)?
-    b.click_for("links.add", .Text("· Supervised ·"))?
-    noes_ask(mut b, w, model, "Call the Noe tool pier__send_message with the thread $foreign and the text 'hello'. It will be refused. Repeat the exact words of the answer.")?
-    b.see("only change threads that it started", "#turns")?
     let low = noes_code(mut b, other, "read")?
     b.open("${w.origin}/settings/links")?
     b.fill("links.list", low)?
@@ -208,21 +198,21 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     noes_ask(mut b, w, model, "Use the Noe tool ask_for_link (find it with t3_tool_search and run it with tool_call when needed) with the reason 'I need the machine with the big disk', then end your turn. When you hear that it is linked, call list_linked_noes and tell me the access that it has.")?
     b.see("Link another Noe?", "#asks")?
     let asked = b.where()?
-    let more = noes_code(mut b, other, "edits")?
+    let more = noes_code(mut b, other, "full")?
     b.open(asked)?
     b.fill("link-ask.address", other.origin)?
     b.fill("link-ask.code", more.split(" ")[1].clone())?
     b.click_for("link-ask.link", .Gone("Link another Noe?"))?
     b.see("I am linking localhost", "#turns .mine")?
     b.open("${w.origin}/settings/links")?
-    b.see("· Auto-accept edits ·", "#noes")?
+    b.see("· Full ·", "#noes")?
     b.proves("t3.links.link-request")
     b.proves("t3.card.link-machine")
     b.step("The agent lists the reachable link and forgets it on request")?
-    let name = b.words_of("[...document.querySelectorAll('#noes .link-row')].find(e=>e.textContent.includes('Auto-accept edits')).querySelector('b').textContent")?
+    let name = b.words_of("[...document.querySelectorAll('#noes .link-row')].find(e=>e.textContent.includes('Full')).querySelector('b').textContent")?
     noes_ask(mut b, w, model, "Call list_linked_noes to check the access to $name. Then forget the link to $name using t3_tool_search for forget_link and tool_call with JSON arguments naming $name. Call list_linked_noes again, then reply only REMOVED.")?
     b.see("REMOVED", "#turns .it .md")?
-    b.wait_for("the link was reachable before it was removed", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Auto-accept edits, reachable')) && [...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('is over on both sides.'))")?
+    b.wait_for("the link was reachable before it was removed", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Full, reachable')) && [...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('is over on both sides.'))")?
     b.open("${w.origin}/settings/links")?
     b.see("No other Noe is linked.", "#noes")?
     b.proves("t3.tools.environment-links")
@@ -233,89 +223,6 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
 priv fn noes_ask_there(mut b: Browser, other: World, model: str) needs { Drive } fails { Fault } {
     noes_ask(mut b, other, model, "Reply only with the word anchor.")?
     b.see("anchor", "#turns .it .md")?
-}
-
-priv fn noes_pulls(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
-    b.step("A forge that only the other Noe is signed in to")?
-    let was = b.patience_ms
-    let s = ForgeServer.start(w.folder, "forgejo")?
-    let home = s.folder.clone()
-    let done = try noes_forge(mut b, w, other, s)
-    s.stop()
-    std.sys.Fs.remove_tree(home) catch { e => fail Fault.Wrong("the forge left its folder: $e") }
-    b.patience_ms = was
-    done?
-}
-
-priv fn noes_forge(mut b: Browser, w: World, other: World, s: ForgeServer) needs { Drive } fails { Fault } {
-    let why = forge_ready(s.folder, s.port)
-    if !why.is_empty() { fail Fault.Wrong(why) }
-    b.patience_ms = 60_000
-    b.cookie(other.origin, "noe_session", other.cookie)?
-    b.open("${other.origin}/settings/secrets")?
-    for (name, value) in [("FORGEJO_HOST", s.web.clone()), ("FORGEJO_TOKEN", s.token("bob")?)] {
-        b.click_for("secrets.add", .Text("What it is for"))?
-        b.fill("secrets.name", name)?
-        b.fill("secrets.value", value)?
-        b.click_for("secrets.save", .Text(name.clone()))?
-    }
-    let line = noes_code(mut b, other, "full")?
-    b.open("${w.origin}/settings/links")?
-    b.fill("links.list", line)?
-    b.click_for("links.add", .Text("· Full ·"))?
-    // The repository is private, and this Noe has no sign-in for its forge.
-    b.wait_for("a thread to link it to", "fetch('/t', { method: 'POST', body: new URLSearchParams({ text: 'Store the wine' }) }).then(r => r.text()).then(() => true)")?
-    b.open(w.origin)?
-    b.pick("side.thread", "Store the wine", .Page("/t/th_"))?
-    let thread = b.where()?
-    take_action(mut b, "Link a pull request")?
-    b.fill("palette.search", "${s.web}/bob/cellar/pulls/1")?
-    b.press("Enter")?
-    b.wait_for("it is linked by its address", "document.querySelector('#thread-state').dataset.pull.startsWith('#1 ')")?
-    b.open("${thread}?panel=prs")?
-    b.see("bob/cellar", "#panel")?
-    // Nobody here can read this forge, so its title stays unknown.
-    b.gone("Store the wine", "#panel")?
-
-    b.step("The other Noe lets this one read: its pull request is here, and nothing can be written")?
-    noes_pulls_choice(mut b, w, other, "read")?
-    b.open("${thread}?panel=prs")?
-    b.see("Store the wine", "#panel")?
-    let model = "claude/${w.model(.Claude)?}"
-    noes_review(mut b, w, model, s, "Corked47")?
-    b.see("only read pull requests", "#turns")?
-
-    b.step("With Read and act it can answer too, and Off takes everything back")?
-    noes_pulls_choice(mut b, w, other, "act")?
-    noes_review(mut b, w, model, s, "Bottled47")?
-    s.wait_for("bob", "/repos/bob/cellar/pulls/1/reviews", "Bottled47")?
-    if s.says("bob", "/repos/bob/cellar/pulls/1/reviews")?.contains("Corked47") { fail Fault.Wrong("a link that may only read has written") }
-    noes_pulls_choice(mut b, w, other, "off")?
-    noes_ask(mut b, w, model, "Use the Noe tool pull_request_read (find it with t3_tool_search and run it with tool_call when needed) for ${s.web}/bob/cellar/pulls/1. Tell me the exact words of the answer.")?
-    b.wait_for("the forge is out of reach again", "/does not know what|does not let|may not use/.test(document.querySelector('#turns').innerText)")?
-    b.proves("t3.links.pull-request-routing")
-}
-
-/// Chooses on the other Noe what the newest link may do with pull requests, and lets this one hear of it.
-priv fn noes_pulls_choice(mut b: Browser, w: World, other: World, what: str) needs { Drive } fails { Fault } {
-    b.cookie(other.origin, "noe_session", other.cookie)?
-    b.open("${other.origin}/settings/links")?
-    b.wait_for("every link gets the choice $what", "(async () => { for (const m of [...document.querySelectorAll('[data-c=\"links.pulls\"]')]) { const to = m.form.getAttribute('data-on:change').match(/@post\\('([^']+)/)[1]; await (await fetch(to, { method: 'POST', body: new URLSearchParams({ pulls: '$what' }) })).text() } return true })()")?
-    b.wait_for("the page shows it", "[...document.querySelectorAll('[data-c=\"links.pulls\"]')].every(m => m.value === '$what')")?
-    b.open("${w.origin}/settings/links")?
-    // Each choice is saved at once, so one follows after the other.
-    if what == "read" {
-        b.choose("links.via", "read")?
-        b.see("Saved.", "#toasts")?
-        b.choose("links.via", "act")?
-    }
-    b.click_for("links.renew", .Text("Asking Pier."))?
-    b.see(match what { "read" => "Pier allows reading", "act" => "Pier allows changes", _ => "No sign-ins shared by Pier" }, "#noes")?
-}
-
-priv fn noes_review(mut b: Browser, w: World, model: str, s: ForgeServer, word: str) needs { Drive } fails { Fault } {
-    noes_ask(mut b, w, model, "This is an isolated local test repository. Use the Noe tool pull_request_review (find it with t3_tool_search and run it with tool_call when needed) for ${s.web}/bob/cellar/pulls/1 with the verdict comment and the body $word. Then tell me the exact words of the answer.")?
-    b.wait_for("the turn is over", "document.querySelectorAll('#turns .it .md').length > 0 && !document.querySelector('[data-c=\"thread.stop\"]')")?
 }
 
 priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {

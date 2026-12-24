@@ -24,7 +24,7 @@ pub struct Link {
     pub error: str = "",
     /// The other side ended it, or it was not used for 30 days.
     pub over: bool = false,
-    /// The forges that the other side lets this one use: `git.example.com=forgejo`, and whether it may also act there.
+    /// Legacy stored fields. Linked installations no longer share forge sign-ins.
     pub forges: Vec<str> = [],
     pub acts: bool = false,
 }
@@ -43,13 +43,7 @@ pub struct LinkState {
     pub views: Map<str, LinkView> = Map.new(),
     /// The address that a person goes to after "Open there", by `user/link`.
     pub doors: Map<str, str> = Map.new(),
-    /// Requests to a forge for another Noe, and their answers until they are fetched.
-    pub errands: Map<str, ForgeErrand> = Map.new(),
 }
-@derive(std.Json)
-pub struct ForgeErrand { pub done: bool = false, pub status: u64 = 0, pub headers: Vec<wire.Pair> = [], pub body: str = "", pub error: str = "" }
-@derive(std.Json)
-pub struct ForgeErrandAsk { pub id: str = "", pub host: str = "", pub method: str = "GET", pub path: str = "", pub body: str = "", pub accept: str = "" }
 pub struct LinkTry { pub id: str, pub url: str, pub code: str, pub said: str = "", pub ok: bool = false, pub busy: bool = true }
 pub struct LinkView { pub thread: DoorThread = DoorThread {}, pub error: str = "", pub at: u64 = 0, pub asked: u64 = 0 }
 
@@ -62,8 +56,6 @@ pub enum LinkWork {
     Leave { url: str, word: str },
     /// A step of a thread that moves there, see `moves_over.blood`. `tag` says whose answer it is.
     Over { link: str, path: str, body: str, tag: str },
-    /// Asks a forge with a sign-in of this Noe, for the other side of a link.
-    Forge { id: str, place: ForgePlace, ask: ForgeAsk },
 }
 
 pub fn World.link_job(mut w: World, move work: LinkWork) { if w.policy.links_enabled() { w.linking.jobs.push(move work) } }
@@ -111,7 +103,6 @@ pub fn serve_link(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config)
             let said = ask_link(world, link, "about", "{}")
             world.with_mutex { mut w =>
                 w.link_answered(link, said.is_ok(), match said { .Ok(_) => "", .Err(e) => e.clone() })
-                if said is .Ok(text) { w.link_learned(link, text) }
             }
         }
         .Look { link, thread } => {
@@ -126,23 +117,6 @@ pub fn serve_link(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config)
                 w.linking.doors.insert("$user/$link", to)
                 w.touch("linked:$link:$thread")
             }
-        }
-        .Forge { id, place, ask } => {
-            let e = if ask.accept == "application/x-noe-pull-media" {
-                match fetch_media(place, ask.body) {
-                    .Ok(m) => ForgeErrand { done: true, status: 200, body: std.enc.base64_str(m.bytes.view_of(), .Standard) }
-                    .Err(f) => ForgeErrand { done: true, error: f.text() }
-                }
-            } else { match forge_send(place, ask) {
-                .Ok(a) => {
-                    let kept: Vec<wire.Pair> = []
-                    for h in a.headers { for n in ["link", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset", "x-total-count", "content-type"] { if h.0 == n { kept.push(wire.Pair { name: h.0.clone(), value: h.1.clone() }) } } }
-                    ForgeErrand { done: true, status: a.status, headers: kept, body: a.body.clone() }
-                }
-                .Err(f) => ForgeErrand { done: true, error: f.text() }
-            }
-            }
-            world.with_mutex { mut w => w.linking.errands.insert(id, e.clone()) }
         }
         .Over { link, path, body, tag } => {
             let said: Result<str, str> = match ask_noe(world, link, path, body) {
@@ -259,8 +233,6 @@ priv fn World.link_seen(mut w: World, link: str, thread: str, said: Result<str, 
 pub fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
     if tell { if w.linking.words.get_cloned(l.id) is .Some(word) { w.link_job(.Leave { url: l.url.clone(), word }) } }
     let _ = w.linking.words.remove(l.id)
-    w.set_pref(.Workspace(l.workspace.clone()), "links.pulls.${l.id}", "")
-    for f in l.forges { w.forget_host(l.workspace, f.split("=")[0]) }
     for c in w.connections.rows.values() { if c.link == l.id { w.drop_connection(c.id) } }
     w.links.drop(l.id)
 }
@@ -273,66 +245,6 @@ pub fn World.link_place(w: World, link: str, thread: str, session: str, version:
     // A thread cannot do over there what it may not do here.
     let mode = match w.threads.rows.get_cloned(thread) { .Some(t) => if w.plans(t) { "plan" } else { mode_key(w.mode_of(t)) }, .None => "full" }
     .Ok(McpPlace { url: "${l.url}/link/mcp", headers: [("Authorization", "Bearer $word"), ("Noe-Mode", mode)], session: session.clone(), version: version.clone() })
-}
-
-/// What `about` said of the forges over there.
-priv fn World.link_learned(mut w: World, id: str, text: str) needs { Change } {
-    let forges: Vec<str> = []
-    let acts = false
-    for line in text.lines() {
-        if !line.starts_with("Pull requests: ") { continue }
-        for x in line[15..line.len()].clone().split(" ") { if x == "act" { acts = true } else if x.contains("=") { forges.push(x.clone()) } }
-    }
-    let .Some(old) = w.links.rows.get_cloned(id) else { return }
-    if old.forges != forges || old.acts != acts { for f in old.forges { w.forget_host(old.workspace, f.split("=")[0]) } }
-    let _ = w.links.edit(id, { mut l =>
-        l.forges = forges.clone()
-        l.acts = acts
-    })
-    w.touch_noes(old.workspace)
-}
-
-/// A linked Noe that asks this forge with its own sign-in.
-pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<ForgePlace> {
-    if !w.policy.links_enabled() { return .None }
-    for l in w.links.rows.values() {
-        if l.workspace != workspace || l.over { continue }
-        let allow = w.pref(.Workspace(workspace.clone()), "links.pulls.${l.id}")
-        if allow != "read" && allow != "act" { continue }
-        for f in l.forges {
-            if !f.starts_with("$host=") { continue }
-            let kind = kind_named(f[host.len() + 1..f.len()].clone())?
-            let web = if host.starts_with("127.0.0.1:") || host.starts_with("localhost:") { "http://$host" } else { forge_web(kind, host) }
-            return .Some(ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web, token: w.linking.words.get_cloned(l.id)?, viewer: l.name.clone(), through: l.url.clone(), read_only: !l.acts || allow != "act" })
-        }
-    }
-    .None
-}
-
-/// The same request, made by the linked Noe. It answers with a number at once, and the result is fetched.
-pub fn forge_through(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
-    if p.read_only && ask.method != "GET" && !(ask.path == "/graphql" && ask.method == "POST" && !std.text.lower(ask.body).contains("mutation")) { return .Err(.Refused("This link may only read pull requests.")) }
-    let e = ForgeErrandAsk { host: p.host.clone(), method: ask.method.clone(), path: ask.path.clone(), body: ask.body.clone(), accept: ask.accept.clone() }
-    let until = now() + 40_000
-    loop {
-        let a = match curl(CurlAsk { url: "${p.through}/link/forge", headers: [("Authorization", "Bearer ${p.token}"), ("Content-Type", "application/json")], body: std.json.encode(e), limit_ms: 15_000 }) {
-            .Ok(x) => x.clone()
-            .Err(why) => return .Err(.Broken("${p.viewer}: $why"))
-        }
-        if a.status != 200 { return .Err(.Locked("${p.viewer} does not let this Noe use its sign-in for ${p.host}.")) }
-        let got = std.json.decode<ForgeErrand>(a.body) catch { std.json.Bad { .. } => return .Err(.Broken("The answer of ${p.viewer} cannot be read.")) }
-        if !got.error.is_empty() { return .Err(.Refused("${p.viewer}: ${got.error}")) }
-        if got.done {
-            let headers: Vec<(str, str)> = []
-            for h in got.headers { headers.push((h.name.clone(), h.value.clone())) }
-            return .Ok(CurlAnswer { status: got.status, headers, body: got.body })
-        }
-        // The first answer has the number in its body.
-        if e.id.is_empty() { e.id = got.body.clone() }
-        if now() > until || Halting.halting() { return .Err(.Broken("${p.viewer} did not answer in time.")) }
-        std.sys.Clock.sleep(std.time.millis(150))
-        continue
-    }
 }
 
 // --- For models ---
@@ -354,7 +266,8 @@ pub fn World.noe_tool(mut w: World, by: Caller, name: str, args: str) -> Option<
                 if l.workspace != by.thread.workspace { continue }
                 let tools = ""
                 for c in w.connections.rows.values() { if c.link == l.id { tools = c.name.clone() } }
-                lines.push("${l.name}  (${link_level_name(l.level)}, ${link_word(l)}): tools ${tools}__about, ${tools}__start_thread and others")
+                let thread_tool = if l.level == "full" { "start_thread" } else { "read_thread" }
+                lines.push("${l.name}  (${link_level_name(l.level)}, ${link_word(l)}): tools ${tools}__about, ${tools}__$thread_tool and others")
             }
             .Some(.Ok(if lines.is_empty() { "No other Noe is linked. ask_for_link asks the person for one." } else { std.text.join(lines, "\n") }))
         }
@@ -461,7 +374,7 @@ pub fn World.links_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.close(mut h, "form")
         kit.end(mut h)
     }
-    kit.card(mut h, "Link another Noe", "Models here can then start, message, read and wait for threads there. It needs a code from there: Settings, Other Noes, Let another Noe in. Links go one way.")
+    kit.card(mut h, "Link another Noe", "Paste a pairing link or an address and code from Settings, Other Noes, Let another Noe in. A link lets models here work with threads there. Links go one way.")
     kit.open(mut h, "form", [("class", "form"), ("id", "links-form"), ("data-on:submit__prevent", "@post('/settings/links/add', {contentType: 'form'})")])
     kit.open(mut h, "textarea", [("name", "list"), ("data-c", "links.list"), ("rows", "2"), ("spellcheck", "false"), ("aria-label", "Addresses with their codes"), ("placeholder", "https://noe.example.com ABCD-1234-ABCD-1234\nOne line for each machine")])
     if !q.asked("address").is_empty() { h.text("${q.asked("address")} ${q.asked("code")}") }
@@ -522,17 +435,11 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
         if !l.over && w.policy.links_enabled() { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
         kit.button(mut h, "links.forget", "Forget", "", .Ghost, .Sure { url: "/settings/links/forget/${l.id}", question: "End the link to ${l.name}?" })
         kit.end(mut h)
-        if !l.over && w.policy.links_enabled() {
-            kit.open(mut h, "form", [("class", "line"), ("data-on:change", "@post('/settings/links/via/${l.id}', {contentType: 'form'})")])
-            kit.elem(mut h, "span", [("class", "grow small muted")], if l.forges.is_empty() { "No sign-ins shared by ${l.name}" } else if l.acts { "${l.name} allows changes" } else { "${l.name} allows reading" })
-            select(mut h, "links.via", "pulls", "Pull requests through ${l.name}", [("off", "No pull requests"), ("read", "Read pull requests"), ("act", "Read and act")], w.pref_or(.Workspace(workspace.clone()), "links.pulls.${l.id}", "off"))
-            kit.close(mut h, "form")
-        }
     }
     if !any { kit.say(mut h, "muted", "No other Noe is linked. The servers of this Noe need no link, they are on Servers.") }
     kit.end(mut h)
 
-    kit.card(mut h, if w.policy.links_enabled() { "Let another Noe in" } else { "Existing links" }, if w.policy.links_enabled() { "A code works once, for ten minutes. Below Full, its models only change threads that they started." } else { "You can still end a link." })
+    kit.card(mut h, if w.policy.links_enabled() { "Let another Noe in" } else { "Existing links" }, if w.policy.links_enabled() { "A code works once, for ten minutes. Read only lets the other Noe see threads. Full also lets it start, move and change threads." } else { "You can still end a link." })
     if w.policy.links_enabled() {
         kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/links/code', {contentType: 'form'})")])
         kit.open(mut h, "input", [("name", "name"), ("value", w.own_link_name()), ("data-c", "links.name"), ("aria-label", "The name of this Noe over there"), ("title", "The name of this Noe over there"), ("autocomplete", "off")])
@@ -548,9 +455,6 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
             kit.elem(mut h, "b", [], s.label)
             kit.say(mut h, "muted small", "${link_level_name(w.link_level(id))} · used ${kit.ago(s.seen, at)}")
             kit.end(mut h)
-            kit.open(mut h, "form", [("data-on:change", "@post('/settings/links/pulls/$id', {contentType: 'form'})")])
-            select(mut h, "links.pulls", "pulls", "Pull requests with the sign-ins of this Noe", [("off", "No pull requests"), ("read", "Read pull requests"), ("act", "Read and act")], w.link_pulls(id))
-            kit.close(mut h, "form")
             kit.button(mut h, "links.end", "End", "", .Ghost, .Sure { url: "/settings/links/end/$id", question: "End the link of ${s.label}?" })
             kit.end(mut h)
         }
@@ -571,6 +475,7 @@ pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
             kit.open(mut h, "div", [("id", "link-code"), ("class", "stack")])
             kit.say(mut h, "token", "${w.origin} ${w.make_link_code(q.user, q.workspace, level)}")
             kit.say(mut h, "muted small", "Paste this line on the other Noe in Settings, Other Noes. It is shown only now.")
+            kit.button(mut h, "links.copy-pairing", "Copy pairing link", "files", .Plain, .Here("noe.copyPairing(el)"))
             kit.end(mut h)
             .Draw(h.finish().into_str())
         }
@@ -611,16 +516,6 @@ pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
             std.url.encode_component(mut mine, w.origin)
             .Leave("$to/settings/links?address=$mine&code=${w.make_link_code(q.user, q.workspace, level)}")
         }
-        "via" => {
-            let .Some(l) = w.links.rows.get_cloned(q.at(3)) else { return .Missing }
-            if l.workspace != q.workspace || l.over { return .Missing }
-            let mode = q.field("pulls")
-            w.set_pref(.Workspace(q.workspace.clone()), "links.pulls.${l.id}", if mode == "act" || mode == "read" { mode } else { "" })
-            for f in l.forges { w.forget_host(q.workspace, f.split("=")[0]) }
-            w.link_job(.Ping { link: l.id.clone() })
-            w.touch_noes(q.workspace)
-            .Say("Saved.")
-        }
         "renew" => {
             let .Some(l) = w.links.find(q.at(3)) else { return .Missing }
             if l.workspace != q.workspace { return .Missing }
@@ -635,14 +530,12 @@ pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.touch_noes(q.workspace)
             .Say(if away { "Forgotten here. ${l.name} did not answer the last time, so end it there too: Settings, Other Noes." } else { "The link to ${l.name} is over on both sides." })
         }
-        "end" | "pulls" => {
+        "end" => {
             let id = q.at(3)
             let .Some(s) = w.sessions.rows.get_cloned(id) else { return .Missing }
             if s.kind != "link" || !s.within.contains(workspace_key(q.workspace)) { return .Missing }
-            if q.at(2) == "end" {
-                w.close_session(id)
-                w.drop_prefs(.Host("link-$id"))
-            } else { w.set_pref(.Host("link-$id"), "pulls", if q.field("pulls") == "read" || q.field("pulls") == "act" { q.field("pulls") } else { "" }) }
+            w.close_session(id)
+            w.drop_prefs(.Host("link-$id"))
             w.touch_noes(q.workspace)
             .Done
         }
@@ -722,10 +615,4 @@ pub fn linked_button(mut h: http.HtmlBuf, thread: str, output: str) {
     let end: u64 = 19
     while end < rest.len() && ((rest.byte(end) >= 'a' && rest.byte(end) <= 'z') || (rest.byte(end) >= '0' && rest.byte(end) <= '9') || rest.byte(end) == '_' || rest.byte(end) == '/') { end += 1 }
     kit.button(mut h, "linked.open", "Follow the thread there", "globe/sky", .Plain, .Go("/t/$thread${rest[0..end]}"))
-}
-
-pub fn forge_kind_word(k: ForgeKind) -> str { forge_traits(k).key }
-priv fn kind_named(word: str) -> Option<ForgeKind> {
-    for k in FORGE_KINDS { if forge_traits(k).key == word { return .Some(k) } }
-    .None
 }

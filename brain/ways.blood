@@ -151,7 +151,7 @@ pub fn World.routes_act(mut w: World, q: Req, x: Host) -> Reply needs { Change }
         "add" => {
             let good = url.trim()
             while good.ends_with("/") { good = good[0..good.len() - 1].clone() }
-            if !(good.starts_with("https://") || good.starts_with("http://")) || !is_ssh_address(good.replace("https://", "").replace("http://", "")) { return .Say("Write the whole address, such as https://noe.example.com.") }
+            if !(good.starts_with("https://") || good.starts_with("http://")) || !plain_host_address(good.replace("https://", "").replace("http://", "")) { return .Say("Write the whole address, such as https://noe.example.com.") }
             if list.contains(good) { return .Say("This address is in the list already.") }
             w.set_pref(.Host(x.id.clone()), "ways.asked", good)
             w.try_route(x.id, good)

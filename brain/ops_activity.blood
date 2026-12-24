@@ -76,10 +76,7 @@ pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.C
     .Some(Page { title: "Background activity", main: h.finish() })
 }
 
-pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let id = q.at(2)
-    if !w.hosts.has(id) { return .Missing }
-    let name = q.at(3)
+pub fn World.activity_preset_for(w: World, id: str, name: str) -> wire.ActivityPlan {
     let old = w.activity_plan(id)
     let plan = wire.activity_preset(name)
     plan.awake = old.awake
@@ -87,6 +84,14 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
     plan.metered = old.metered
     plan.folder = old.folder.clone()
     plan.ghq = old.ghq
+    plan
+}
+
+pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(2)
+    if !w.hosts.has(id) { return .Missing }
+    let name = q.at(3)
+    let plan = w.activity_preset_for(id, name)
     if name == "save" {
         plan.profile = "custom"
         plan.folder = q.field("folder").trim()
@@ -102,6 +107,12 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
         plan.checks = q.field("checks") == "on"
         plan.metered = q.field("metered") == "on"
     } else if plan.profile != name { return .Missing }
+    w.save_activity_plan(id, plan)
+    .Go("/settings/background/$id")
+}
+
+pub fn World.save_activity_plan(mut w: World, id: str, plan: wire.ActivityPlan) needs { Change } {
+    let old = w.activity_plan(id)
     w.set_pref(.Host(id.clone()), "activity.plan", std.json.encode(plan))
     if old.metered != plan.metered { let _ = w.asked_prepare.remove(id) }
     if w.activity_due.contains(id) && w.reachable(id) {
@@ -110,5 +121,4 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     w.touch("updates")
     w.touch("side")
-    .Go("/settings/background/$id")
 }

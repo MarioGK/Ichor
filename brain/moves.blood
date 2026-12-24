@@ -576,10 +576,6 @@ pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             w.ask_over(t)
             return .Draw(w.draw_move_box(t).into_str())
         }
-        "adopt" => {
-            w.adopt_over(t)
-            return .Done
-        }
         "start" => {
             let to = q.field("server")
             let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, q.field("project-$to"), q.field("go") == "on") } else { w.start_move(t, to, q.user, "", q.field("go") == "on") }

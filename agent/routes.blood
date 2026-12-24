@@ -45,14 +45,23 @@ pub fn restart_for_routes(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sy
 }
 
 /// Every minute: which address the door would take now. It has checked it already, so changing to it interrupts nothing.
-pub fn look_for_better_route(crew: Crew) needs { std.sys.Process } {
+pub fn look_for_better_route(crew: Crew) needs { std.sys.Process, std.sys.Stdio } {
     let now = crew.route.with({ mut r => r.clone() })
     if now.is_empty() || now == crew.setup.brain { return }
     let c = std.sys.command("curl")
     c.args = ["-q", "-sS", "-m", "8", "-o", "/dev/null", "-D", "-", "${crew.setup.brain}/_noe/livez"]
     c.timeout_ns = 12_000_000_000
-    let out = std.sys.run_bytes(c, 20_000) catch { _ => return }
+    let out = std.sys.run_bytes(c, 20_000) catch { e => { std.sys.Stdio.eprintln("Cannot check the preferred route: $e"); return } }
     for line in std.text.from_utf8_lossy(out.stdout.view_of()).lines() {
         if std.text.ascii_lower_str(line).starts_with("noe-route:") { if line[10..line.len()].trim() != now { crew.again.store(true, .Release) } }
     }
+}
+
+pub fn is_plain_url(url: str) -> bool {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return false }
+    for i in 0..url.len() {
+        let c = url.byte(i)
+        if !is_letter(c) && !is_digit(c) && c != 45 && c != 46 && c != 47 && c != 58 { return false }
+    }
+    true
 }

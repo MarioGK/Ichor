@@ -47,7 +47,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         return stop_port(thread, port, folder)?
     }
     if what is .Agent(.TryRoute { url, who }) { return try_route(url, who) }
-    if what is .Agent(.ServiceInfo { log }) { return service_answer(setup, log) }
+    if what is .Agent(.ServiceInfo { log }) { return if log { service_log() } else { "" } }
     if what is .Agent(.Chats { work }) { return chats(setup, work)? }
     if what is .Agent(.SpeechHealth { origin, seconds }) { return speech_health(origin, seconds) }
     wait_for_copy(setup, place)

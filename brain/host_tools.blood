@@ -13,6 +13,11 @@ priv struct SetServer {
     @kit.Args(about: "A new name, up to 64 characters") pub name: str = "",
     @kit.Args(about: "Whether it gets new threads by itself", choices: "prefer|normal|less|manual") pub threads: str = "",
     @kit.Args(about: "Switch it off, so that it gets no new work, or on", choices: "on|off") pub power: str = "",
+    @kit.Args(about: "Background activity on this server", choices: "balanced|battery|performance") pub background: str = "",
+    @kit.Args(about: "Check for provider updates on this server", choices: "on|off") pub checks: str = "",
+    @kit.Args(about: "Default checkout for new threads throughout the current workspace", choices: "worktree|local") pub checkout: str = "",
+    @kit.Args(about: "Start new worktrees from origin throughout this workspace", choices: "on|off") pub from_origin: str = "",
+    @kit.Args(about: "Default commit style throughout this workspace", choices: "repository|conventional|own") pub writing: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -91,7 +96,28 @@ priv fn World.set_server(mut w: World, by: Caller, a: SetServer) -> Result<str, 
     let name = short(one_line(a.name.trim()), 64)
     let of = Whose.Host(x.id.clone())
     if !a.power.is_empty() && a.power != "on" && a.power != "off" { return .Err("power is on or off.") }
+    let activity = !a.background.is_empty() || !a.checks.is_empty()
+    let defaults = !a.checkout.is_empty() || !a.from_origin.is_empty() || !a.writing.is_empty()
+    if activity || defaults {
+        let .Some(turn) = w.turns.find(by.turn) else { return .Err("This turn has ended.") }
+        let rights = w.turn_rights(turn, by.thread)
+        if !w.personal_tool(turn, by.thread) || (activity && !rights.contains(EVERYTHING)) || (defaults && !rights.contains("settings.write")) { return .Err("You cannot change those settings.") }
+        if !among(["", "balanced", "battery", "performance"], a.background) || !among(["", "on", "off"], a.checks) { return .Err("Unknown background activity setting.") }
+        if a.checks == "on" && !w.policy.updates { return .Err("Provider updates are disabled.") }
+        if !among(["", "worktree", "local"], a.checkout) || !among(["", "on", "off"], a.from_origin) || !among(["", "repository", "conventional", "own"], a.writing) { return .Err("Unknown workspace default.") }
+    }
     match a.threads { "" => (), "prefer" => w.set_pref(of, "fleet.weight", "100"), "normal" => w.set_pref(of, "fleet.weight", "50"), "less" => w.set_pref(of, "fleet.weight", "25"), "manual" => w.set_pref(of, "fleet.weight", "0"), _ => return .Err("threads is prefer, normal, less or manual.") }
+    if activity {
+        let plan = if a.background.is_empty() { w.activity_plan(x.id) } else { w.activity_preset_for(x.id, a.background) }
+        if !a.checks.is_empty() { plan.checks = a.checks == "on" }
+        w.save_activity_plan(x.id, plan)
+    }
+    if defaults {
+        let workspace = Whose.Workspace(by.thread.workspace.clone())
+        if !a.checkout.is_empty() { w.set_pref(workspace, "threads.workspace-mode", a.checkout) }
+        if !a.from_origin.is_empty() { w.set_pref(workspace, "threads.from-origin", a.from_origin) }
+        if !a.writing.is_empty() { w.set_pref(workspace, "texts.style", a.writing) }
+    }
     let _ = w.hosts.edit(x.id, { mut h =>
         if !name.is_empty() { h.name = name.clone() }
         if !a.power.is_empty() { h.paused = a.power == "off" }
@@ -105,24 +131,25 @@ priv fn World.set_server(mut w: World, by: Caller, a: SetServer) -> Result<str, 
 
 /// The question remembers what a yes does.
 priv fn World.ask_server(mut w: World, by: Caller, what: str, question: str, name: str) -> Result<str, str> needs { Change } {
+    if what.starts_with("add:") && w.policy.denies("linkedEnvironments") { return .Err("Adding machines is disabled.") }
     if name.trim().is_empty() { return .Err("The name is empty.") }
     let ask = w.new_ask(by.thread.id, by.thread.task, question, [SERVER_YES, SERVER_NO], "")
     w.set_pref(.Thread(by.thread.id.clone()), "fleet.ask.$ask", what)
     .Ok("The person sees the question. End your turn now.")
 }
 
-/// Runs for every answered question. Nothing when it is about something else.
-pub fn World.server_answered(mut w: World, ask: Ask) needs { Change } {
+/// Only an answer on the page by a person with server rights may approve a fleet change.
+pub fn World.server_answered(mut w: World, q: Req, ask: Ask, answer: str) -> Option<Reply> needs { Change } {
     let of = Whose.Thread(ask.thread.clone())
     let what = w.pref(of, "fleet.ask.${ask.id}")
-    if what.is_empty() { return }
+    if what.is_empty() { return .None }
+    if !q.can("servers.manage") || !w.owns_all(q.user) { return .Some(.Refused("Only a person who manages servers may answer this question.")) }
+    if what.starts_with("add:") && w.policy.denies("linkedEnvironments") { return .Some(.Refused("Adding machines is disabled.")) }
     w.set_pref(of, "fleet.ask.${ask.id}", "")
-    if ask.answer != SERVER_YES { return }
+    if answer != SERVER_YES { return .None }
     let words = what.split(":")
     if words[0] == "remove" {
-        if w.hosts.has(words[1]) {
-            if w.online(words[1]) { let _ = w.order(words[1], .Service { what: .Remove }); w.fleet.removing.insert(words[1].clone(), now()) } else { w.forget_server(words[1]) }
-        }
+        w.remove_server(words[1])
     } else {
         // Nobody knows this token. The person gets a new one with the line to copy.
         let id = new_id("ho")
@@ -130,4 +157,5 @@ pub fn World.server_answered(mut w: World, ask: Ask) needs { Change } {
         w.tell_thread(ask.thread, "The server is in the list. [Connect the machine](/fleet/$id) with Repair on its page.")
     }
     w.touch("fleet")
+    .None
 }

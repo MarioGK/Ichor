@@ -114,6 +114,7 @@ pub fn main() -> u8 {
 priv fn near_brain() -> http.ClientReactorConfig { http.ClientReactorConfig { allow_http: true, allow_private_ips: true } }
 
 priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    if !(std.os.target() is .Linux) || std.text.lower(read_proc("/proc/sys/kernel/osrelease")).contains("microsoft") { fail Refused { text: "The agent requires a Linux machine." } }
     let token = std.sys.Fs.read_text(token_file) catch { _ => fail Refused { text: "The token file $token_file cannot be read." } }
     if token.trim().is_empty() { fail Refused { text: "The token file $token_file is empty." } }
     make_folder(data)?
@@ -177,7 +178,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         tasks.push_linear(fork { carry_lines(crew) })
         tasks.push_linear(fork { send_events(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_programs(crew) } })
-        for i in 0..2 { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { look_after(crew, i) } }) }
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
         stop(crew)
@@ -199,11 +200,6 @@ priv fn mind_browsers(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, s
         tend_browser(crew)
         for t in move tasks { std.tasks.Task.join_ok(move t) }
     }
-}
-
-/// Two tasks that go on all the time. One loop starts them, because the compiler takes no more forks than there are.
-priv fn look_after(crew: Crew, i: u64) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    if i == 0 { report_load(crew) } else { keep_tunnels(crew) }
 }
 
 /// Takes no more orders, stops the turns and lets their last events reach the brain.

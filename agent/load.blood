@@ -1,4 +1,4 @@
-/// How busy this machine is. Linux tells it in `/proc`, macOS through its own programs.
+/// How busy this machine is. Linux reports usage in `/proc`.
 namespace agent
 
 /// Counters of the processors at the last look, because only the difference says something.
@@ -7,13 +7,6 @@ pub struct Ticks { pub busy: u64 = 0, pub all: u64 = 0 }
 
 pub fn load_now(setup: Setup, mut last: Ticks, turns: u64) -> wire.Load needs { std.sys.Fs, std.sys.Process } {
     let l = wire.Load { cpu: 0, memory: 0, memory_total: 0, disk_free: disk_free(output("df", ["-Pk", setup.data.clone()])), turns }
-    if std.os.target() is .MacOs {
-        // The first of the two looks counts from the start of the machine.
-        l.cpu = top_busy(output("top", ["-l", "2", "-n", "0", "-s", "1"]))
-        l.memory_total = std.num.parse_u64(output("sysctl", ["-n", "hw.memsize"]).trim()) ?? 0
-        l.memory = l.memory_total - std.num.min(l.memory_total, vm_free(output("vm_stat", [])))
-        return l
-    }
     let now = proc_ticks(read_proc("/proc/stat"))
     if now.all > last.all && now.busy >= last.busy { l.cpu = std.num.min(100, (now.busy - last.busy) * 100 / (now.all - last.all)) }
     last = now
@@ -86,33 +79,6 @@ priv fn meminfo(text: str, name: str) -> u64 {
     0
 }
 
-/// `CPU usage: 5.1% user, 3.2% sys, 91.6% idle`
-priv fn top_busy(text: str) -> u64 {
-    let busy: u64 = 0
-    for line in text.lines() {
-        if !line.starts_with("CPU usage:") { continue }
-        for part in line.split(",") {
-            if !part.contains("idle") { continue }
-            let idle = std.num.parse_f64(part.replace("% idle", "").trim()) ?? 100.0
-            busy = 100 - std.num.min(100, idle.to_u64())
-        }
-    }
-    busy
-}
-
-priv fn vm_free(text: str) -> u64 {
-    let page: u64 = 16384
-    let pages: u64 = 0
-    for line in text.lines() {
-        if line.contains("page size of ") { page = std.num.max(1, number(words(line), 7)) }
-        for name in ["Pages free:", "Pages inactive:", "Pages speculative:"] {
-            if line.starts_with(name) { pages += std.num.parse_u64(line.replace(name, "").replace(".", "").trim()) ?? 0 }
-        }
-    }
-    pages * page
-}
-
-/// The second line of `df -Pk`: name, blocks, used, free, percent, folder. The name can have spaces.
 priv fn disk_free(text: str) -> u64 {
     let lines = text.lines()
     if lines.len() < 2 { return 0 }

@@ -45,24 +45,30 @@ priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_server(mut b, w, "Work server")?
     b.wait_for("its facts", "['Machine', 'Runs since', 'Addresses', 'Reaches Noe at', 'Version'].every(t => document.querySelector('#host').innerText.includes(t))")?
     b.see("Programs", "#host")?
-    b.see("have their folder here", "#host") catch { Fault.Wrong(_) => b.see("No thread has its folder here", "#host")?, Fault.Missing(why) => fail Fault.Missing(why) }
+    b.pick("host.provider", "Claude", .Page("/settings/providers/ho_workers/claude"))?
+    b.see("Claude", "#provider")?
+    b.click_for("provider.check", .Text("Checking"))?
+    open_server(mut b, w, "Work server")?
+    b.click_for("host.access", .Page("/settings/devices"))?
+    b.see("This device", "#sessions")?
+    open_server(mut b, w, "Work server")?
+    b.click_for("host.links", .Page("/settings/links"))?
+    b.see("No other Noe is linked", "#noes")?
+    open_server(mut b, w, "Work server")?
+    b.wait_for("the server lists its threads", "/have their folder here|No thread has its folder here/.test(document.querySelector('#host').innerText)")?
     b.look("server-page")?
     b.click_for("host.why", .Text("The connection"))?
     b.wait_for("the way to its programs", "(t => t.includes('This device') && t.includes('Noe at') && t.includes('The database of Noe') && t.includes('The server Work server') && /Signed in|Nobody is signed in/.test(t))(document.querySelector('.way').innerText)")?
     b.look("server-way")?
     b.click_for("connection.close", .Any)?
 
-    b.step("Rename it, give it an icon and an address, and keep it on top")?
+    b.step("Rename it, give it an icon, and keep it on top")?
     b.fill("host-set.name", "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde")?
     b.click_for("host-set.save", .Text("more than 64 characters"))?
     b.fill("host-set.name", "Harbor crane")?
     b.choose("host-set.icon", "laptop")?
-    b.fill("host-set.ssh", "crane@100.64.0.7")?
     b.click_for("host-set.save", .Text("Laptop"))?
     b.see("Harbor crane", "#main .bar")?
-    b.click_for("host.commands", .Text("ssh crane@100.64.0.7"))?
-    b.click_for("command.copy", .Any)?
-    b.proves("old.fleet.ssh-command")
     b.click_for("host.pin", .Any)?
     b.wait_for("it is pinned", "document.querySelector('[data-c=\"host.pin\"]').title === 'Take off the top'")?
     b.click_for("host.back", .Page("/fleet"))?
@@ -94,13 +100,24 @@ priv fn servers_choose(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("it is on the server for work", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     b.see("Stay in sight", "side.thread")?
+    let path = b.read("location.pathname")?
+    b.open("${w.origin}/t")?
+    b.choose("threads.server", "Bot server")?
+    b.click_for("threads.filter", .Page("server=ho_bots"))?
+    b.wait_for("the worker thread is filtered out", "!document.querySelector('#main a[href=\"$path\"]')")?
+    b.choose("threads.server", "Work server")?
+    b.click_for("threads.filter", .Page("server=ho_workers"))?
+    b.wait_for("the worker thread is listed", "!!document.querySelector('#main a[href=\"$path\"]')")?
+    let browser = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/141.0"
+    let second = watch_sign_in(mut b, w, browser)?
     open_server(mut b, w, "Work server")?
-    b.click_for("host.here", .Any) catch { Fault.Wrong(_) => (), Fault.Missing(why) => fail Fault.Missing(why) }
-    b.wait_for("its threads are not in the list of this browser", "![...document.querySelectorAll('#side [data-c=\"side.thread\"]')].some(e => e.innerText.includes('Stay in sight'))")?
-    let other = w.direct(by_cookie(w.cookie), .Get, "/t")?
-    if !other.text.contains("Stay in sight") { fail Fault.Wrong("the thread is gone for everybody") }
+    b.click_for("host.here", .Sends("/side/host/"))?
+    b.wait_for("its threads are not in the list of this browser", "!document.querySelector('#side a[href=\"$path\"]')")?
+    let hidden = w.direct(by_cookie(w.cookie), .Get, "/t")?
+    let other = w.direct_as(browser, .Get, "/t", "", second)?
+    if hidden.status != 200 || hidden.text.contains("href=\"$path\"") || other.status != 200 || !other.text.contains("href=\"$path\"") { fail Fault.Wrong("server visibility did not stay on one device") }
     b.click_for("host.here", .Any)?
-    b.see("Stay in sight", "side.thread")?
+    b.wait_for("switching on restores the thread", "!!document.querySelector('#side a[href=\"$path\"]')")?
     b.proves("t3.environments.filter-by-machine")
     b.proves("t3.environments.switch-off")
 
@@ -140,6 +157,8 @@ priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fai
     b.look("server-command")?
     let line = b.read("[...document.querySelectorAll('#new-token .command code')][0].textContent")?
     if !line.contains("/web/agent.sh | bash -s -- --brain ${w.origin} --token noe_") { fail Fault.Wrong("the installation command is missing its address or token") }
+    b.click_for("command.copy", .Any)?
+    if b.read("navigator.clipboard.readText()")? != line { fail Fault.Wrong("the installation line was not copied intact") }
     b.click_for("host.ask", .Text("Nothing secret is in the command"))?
     let ask = b.read("[...document.querySelectorAll('.add-other .command code')][0].textContent")?
     b.click_for("add-host.close", .Any)?
@@ -150,7 +169,7 @@ priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fai
     w.start_installed("${w.folder}/quay", ["NOE_RELEASES=$mirror"])?
     b.patience_ms = 60_000
     b.wait_for("it is connected with its version", "(t => t.includes('Linux') && t.includes('111111111111') && !t.includes('Connecting'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
-    for row in ["t3.environments.add-command", "t3.environments.add", "old.fleet.add"] { b.proves(row) }
+    b.proves("t3.environments.add-command")
     let root = "${w.folder}/quay"
     if (std.sys.Fs.read_text("$root/brain") ?? "").trim() != w.origin || (std.sys.Fs.read_text("$root/token") ?? "").trim() != token || !(std.sys.Fs.exists("$root/data") ?? false) { fail Fault.Wrong("The installer did not initialize the worker address, token and data directory") }
     let machines = w.direct(by_cookie(w.cookie), .Get, "/api/list_servers")?
@@ -166,9 +185,10 @@ priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fai
 
     b.step("Choose the server for a new thread, and see its machine beside the thread")?
     b.open(w.origin)?
-    b.wait_for("the pinned worker comes first", "[...document.querySelector('[data-c=\"composer.host\"]').options].map(o => o.text).join('|') === 'Any server|Work server|Quay'")?
+    b.wait_for("one server picker with the pinned worker first", "document.querySelectorAll('[data-c=\"composer.host\"]').length === 1 && [...document.querySelector('[data-c=\"composer.host\"]').options].map(o => o.text).join('|') === 'Any server|Work server|Quay'")?
     b.press("Control+Shift+h")?
     b.wait_for("the shortcut goes to the list", "document.activeElement?.dataset.c === 'composer.host'")?
+    b.press("Escape")?
     b.wait_for("the next one", "(noe.run('composer.nextHost'), document.querySelector('[data-c=\"composer.host\"]').selectedOptions[0].text === 'Work server')")?
     b.choose("composer.host", "Quay")?
     fleet_model(mut b, "claude/${w.model(.Claude)?}")?
@@ -211,6 +231,11 @@ priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("another server took it", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     b.open(busy)?
     b.wait_for("the turn still runs on the old version", "!!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.see("Quay needs an update", "#server-away")?
+    b.click_for("thread.update-agent", .Text("The agent will update when its work has ended"))?
+    b.click_for("thread.hide-update", .Gone("Quay needs an update"))?
+    b.open(busy)?
+    b.wait_for("the same pair of versions stays dismissed", "document.querySelector('#server-away [data-agent-version]')?.hidden")?
     b.click_for("thread.stop", .Any)?
     b.open("${w.origin}/fleet")?
     b.wait_for("it has the new version", "(t => t.includes('222222222222') && !t.includes('behind'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
@@ -235,12 +260,13 @@ priv fn servers_trouble(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.fill("host-set.memory", "1")?
     b.click_for("host-set.save", .Text("Quay is low on memory"))?
     b.look("server-trouble")?
-    b.click_for("side.strain", .Text("programs wait for more"))?
+    watch_strain(mut b, "Quay")?
+    b.see("programs wait for more", "strain.about")?
     b.look("server-trouble-menu")?
     b.click_for("strain.hide", .Gone("Quay is low on memory"))?
     b.fill("host-set.cpu", "1")?
     b.click_for("host-set.save", .Text("Quay is overloaded"))?
-    b.click_for("side.strain", .Text("Hide for 1 hour"))?
+    watch_strain(mut b, "Quay")?
     b.click_for("strain.hide-hour", .Gone("Quay is overloaded"))?
     b.fill("host-set.cpu", "0")?
     b.fill("host-set.memory", "0")?
@@ -248,7 +274,7 @@ priv fn servers_trouble(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.wait_for("nothing is wrong", "!/It is (low on memory|overloaded)/.test(document.querySelector('#host').innerText)")?
     b.fill("host-set.memory", "1")?
     b.click_for("host-set.save", .Text("Quay is low on memory"))?
-    b.click_for("side.strain", .Text("Hide until tomorrow"))?
+    watch_strain(mut b, "Quay")?
     b.click_for("strain.hide-day", .Gone("Quay is low on memory"))?
     b.fill("host-set.memory", "0")?
     b.click_for("host-set.save", .Any)?
@@ -267,7 +293,6 @@ priv fn servers_trouble(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     if again.status != 401 { fail Fault.Wrong("the token still works after the server was removed: ${again.status}") }
     w.stop_spare()?
     b.proves("t3.environments.remove")
-    b.proves("t3.relay.deregister")
 }
 
 priv fn servers_join(mut b: Browser, mut w: World, line: str) needs { Drive } fails { Fault } {

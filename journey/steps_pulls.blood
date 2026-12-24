@@ -8,67 +8,6 @@ pub fn pullread_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tas
 pub fn pullcode_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "code")? }
 pub fn pullguide_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "guide")? }
 
-/// The second Noe owns the sign-in. The first one has no forge token of its own.
-pub fn pullroute_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
-    b.step("Link another Noe with a private repository")?
-    b.enter(w)?
-    w.vault()?
-    let fj = ForgeServer.start(w.folder, "forgejo")?
-    let other = World.plan("${w.folder}/other")
-    let done = try pull_route(mut b, w, mut other, fj)
-    fj.stop()
-    if World.close(move other) is .Some(left) { std.sys.Stdio.eprintln(left) }
-    done?
-}
-
-priv fn pull_route(mut b: Browser, w: World, mut other: World, fj: ForgeServer) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
-    make_folder(other.folder)?
-    other.lay_ground()?
-    other.origin = "http://localhost:${free_port()?}"
-    other.start_brain()?
-    other.start_agents()?
-    b.enter(other)?
-    let wrong = forge_ready(fj.folder, fj.port)
-    if !wrong.is_empty() { fail Fault.Wrong(wrong) }
-    b.open("${other.origin}/settings/source")?
-    forge_sign_in(mut b, fj, "ann")?
-    b.open("${other.origin}/settings/links")?
-    b.fill("links.name", "Garden office")?
-    b.click_for("links.code", .Text("Paste this line on the other Noe"))?
-    let invite = b.words_of("document.querySelector('#link-code .token').innerText.trim()")?
-    b.open("${w.origin}/settings/links")?
-    b.fill("links.list", invite)?
-    b.click_for("links.add", .Text("Reachable"))?
-    b.wait_for("off on this side", "document.querySelector('[data-c=\"links.via\"]').value === 'off'")?
-    b.open("${other.origin}/settings/links")?
-    b.wait_for("off on the other side", "document.querySelector('[data-c=\"links.pulls\"]').value === 'off'")?
-    b.choose("links.pulls", "read")?
-    b.open("${w.origin}/settings/links")?
-    b.choose("links.via", "act")?
-    b.see("Garden office allows reading")?
-    b.step("The more restrictive end wins, including on a private repository")?
-    open_pull(mut b, w, fj, "cellar/1")?
-    b.see("Store the wine", "#pull-head")?
-    b.see("Private", "#pull-head")?
-    b.wait_for("the other Noe returns the private picture", "document.querySelector('.pr-text img.pr-media')?.naturalWidth === 10")?
-    b.see("This sign-in may not write here.")?
-    b.open("${other.origin}/settings/links")?
-    b.choose("links.pulls", "act")?
-    b.open("${w.origin}/settings/links")?
-    b.click_for("links.renew", .Text("Garden office allows changes"))?
-    open_pull(mut b, w, fj, "garden/1")?
-    b.fill("pull-comment.text", "A question from the office")?
-    b.click_for("pull-comment.save", .Text("Comment sent."))?
-    fj.wait_for("ann", "/repos/bob/garden/issues/1/comments", "A question from the office")?
-    if !w.places_with(fj.token("ann")?)?.is_empty() { fail Fault.Wrong("The first Noe has the token of the second") }
-    b.open("${w.origin}/settings/links")?
-    b.choose("links.via", "read")?
-    b.see("Saved.")?
-    open_pull(mut b, w, fj, "garden/1")?
-    b.see("This sign-in may not write here.")?
-    b.proves("t3.pr-detail.routing")
-}
-
 /// Starts both forges, does one part, and ends them whatever happened.
 priv fn with_forges(mut b: Browser, mut w: World, part: str) needs { Drive, std.tasks.Tasks } fails { Fault } {
     b.step("Open Noe")?
@@ -508,40 +447,6 @@ priv fn pull_live_steps(mut b: Browser, mut w: World, fj: ForgeServer, gt: Forge
     b.see("3 more projects")?
     b.click_for("pulls.projects", .Gone("more projects"))?
     b.proves("t3.pr-list.page")
-
-    b.step("Read what was open without a connection")?
-    b.click_for("side.workspace", .Text("Manage workspaces"))?
-    b.pick("workspace.open", "Main", .Text("What should happen?"))?
-    b.open("${w.origin}/settings/source")?
-    b.click("pulls-links.keep")?
-    b.see("Pull requests that you open are kept on this device.")?
-    b.wait_for("the service worker runs", "navigator.serviceWorker.controller || (navigator.serviceWorker.ready.then(() => true), false)")?
-    b.open("${w.origin}/pulls?host=$f")?
-    b.see("Plant roses", ".pl-all")?
-    b.wait_for("the list is kept", "document.documentElement.dataset.pullsKept")?
-    b.pick("pulls.open", "Plant roses", .Page("/bob/garden/1"))?
-    b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
-    b.wait_for("it is kept", "(document.documentElement.dataset.pullsKept ?? '').includes('/garden/1')")?
-    b.expect_offline(true)
-    defer { b.expect_offline(false) }
-    w.stop_brain()?
-    let offline = try pull_offline(mut b, w, f)
-    w.start_brain()?
-    offline?
-    b.proves("t3.pr-list.offline")
-}
-
-priv fn pull_offline(mut b: Browser, w: World, host: str) needs { Drive } fails { Fault } {
-    b.allow_status(503)
-    b.open("${w.origin}/pulls?host=$host")?
-    b.see("No connection. This copy is from")?
-    b.see("Plant roses", ".pl-all")?
-    b.open("${w.origin}/pulls/$host/bob/garden/1")?
-    b.see("Adds roses to the garden.", ".pr-text")?
-    b.open("${w.origin}/pulls/$host/bob/garden/1?tab=code")?
-    b.see("line five of the garden", ".pr-files")?
-    b.open("${w.origin}/pulls/$host/bob/garden/1?tab=time")?
-    b.see("What a nice garden", ".pr-story")?
 }
 
 /// The id of a project by its name.

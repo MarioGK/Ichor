@@ -119,7 +119,6 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("unpacked:") { w.unpacked_over(part, answer) }
     if part.starts_with("over:") { let _ = w.seen.remove(part) }
     if part.starts_with("route:") { w.route_tried(part, answer) }
-    if part.starts_with("sshnames:") { w.touch("sshnames") }
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
     if part.starts_with("reply:") { w.reply_answer(part, answer) }
@@ -180,6 +179,5 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {
     w.milestone("thread.answered", ask.thread, "answered", ask.question, "")
     w.proposal_answered(ask)
-    w.server_answered(ask)
     if w.task_answered(ask) { return }
 }

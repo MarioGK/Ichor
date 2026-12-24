@@ -36,7 +36,7 @@ priv fn World.charge_of(w: World, json: str, workspace: str, from: str) -> Resul
     let c = std.json.Cursor.new(json)
     let words: Map<str, str> = Map.new()
     for name in ["id", "tool", "source", "provider", "model", "at", "timestamp", "occurredAtUtc"] {
-        let v = try { match c.opt_str(name)? { .Some(x) => x.clone(), .None => "" } } catch { std.json.Bad { .. } => "" }
+        let v = try { match c.opt_str(name)? { .Some(x) => x.clone(), .None => "" } } catch { std.json.Bad { .. } => return .Err("The field $name must be text.") }
         if !v.is_empty() { words.insert(name.clone(), short(v.trim(), 120)) }
     }
     let cost = charge_number(json, ["cost", "costUsd", "cost_usd"])

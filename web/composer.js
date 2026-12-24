@@ -397,7 +397,8 @@
     if (form.reply) body.set('text', noe.chipText(form.reply) + '\n\n' + text)
     const box = form.querySelector('#images'), files = [...box.children]
     const aside = !!form.elements.aside.value, fresh = !!form.elements.fresh.value
-    body.set('once', crypto.randomUUID())
+    // randomUUID requires HTTPS, but a private LAN installation can also serve plain HTTP.
+    body.set('once', crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''))
     function keepHere(taken) {
       if (files.length || !text.trim() || !noe.letters?.take(form, body)) return false
       form.taken = taken
@@ -433,7 +434,7 @@
       return
     }
     row?.remove()
-    if (!answer && keepHere(!!row)) return
+    if ((!answer || [502, 503, 504].includes(answer.status)) && keepHere(!!row)) return
     if (row) back(form, area, text, files, answer)
     else if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is still here.' })
     if (answer) await apply(answer)

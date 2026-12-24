@@ -219,11 +219,13 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
         "answer" => {
             let text = q.field("text").trim()
             if text.is_empty() { return .Say("Write an answer first.") }
+            if w.server_answered(q, a, text) is .Some(reply) { return reply }
             w.answer_ask(a, q.user, text)
         }
         "pick" => {
             let i = std.num.parse_u64(q.at(3)) ?? 99
             let .Some(text) = a.options.get_cloned(i) else { return .Missing }
+            if w.server_answered(q, a, text) is .Some(reply) { return reply }
             w.answer_ask(a, q.user, text)
         }
         "secret" => {

@@ -406,12 +406,12 @@ pub fn World.head_cost(w: World, mut h: http.HtmlBuf, t: Thread) {
 
 /// The dialog of a thread with its memory, the limits of its account and its tokens. A person can hide the parts and put
 /// them in another order. The head of a thread is the same for everybody, so `usage.js` fetches this when it opens.
-pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) {
+pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
     kit.dialog(mut h, "thread-usage", "Usage")
     // The head is drawn again while somebody reads this, and that must not empty it.
     kit.open(mut h, "div", [("id", "thread-usage-parts"), ("data-of", t.id.clone()), ("data-ignore-morph", "")])
     kit.end(mut h)
-    h.raw("<div id=\"thread-machine\"></div>")
+    h.safe(w.draw_thread_machine(t))
     kit.end(mut h)
 }
 

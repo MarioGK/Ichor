@@ -1,0 +1,32 @@
+/// A turn is reserved as soon as it is sent, before the next report from the worker.
+/// Queued turns have no reservation, even when their folder is pinned to this worker.
+namespace brain
+
+pub fn World.at_turn_limit(w: World, h: Host) -> bool {
+    if h.limit == 0 { return false }
+    if w.loads.get_view(h.id) is .Some(l) { if l.turns >= h.limit { return true } }
+    w.host_work(h.id).0 >= h.limit
+}
+
+pub fn World.short_of_memory(w: World, host: str) -> bool {
+    let .Some(l) = w.loads.get_view(host) else { return false }
+    l.memory_total > 0 && l.memory * 100 >= l.memory_total * 95
+}
+
+pub fn World.capacity_blocked(w: World, host: str) -> bool {
+    let .Some(h) = w.hosts.find(host) else { return true }
+    w.is_full(host) || w.short_of_memory(host) || w.at_turn_limit(h)
+}
+
+/// Compare available processor time and free memory across machines of different sizes.
+/// A busy machine can still make progress, but do not start new work without memory.
+pub fn World.fleet_room(w: World, h: Host, weight: u64) -> u64 {
+    if weight == 0 || w.at_turn_limit(h) { return 0 }
+    let .Some(l) = w.loads.get_view(h.id) else { return 1 }
+    if l.memory_total == 0 { return 1 }
+    let free = 100 - std.num.min(100, l.memory * 100 / l.memory_total)
+    if free <= 5 { return 0 }
+    let idle = 100 - std.num.min(99, l.cpu)
+    let cores = std.num.clamp(h.about.cores, 1, 65_536)
+    2 + weight * cores * idle * free / (1 + l.turns)
+}

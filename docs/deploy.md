@@ -147,24 +147,19 @@ is part of the image of the brain: after a change in it run `./up.sh brain` with
 
 ## Install an agent
 
-For servers other than beta. Use a dedicated account.
-Install Git, curl, a SHA-256 tool and the provider CLIs. For HTTPS the script brings
-its own Caddy, which uses loopback port 8791. Use plain HTTP only over
-a private encrypted link. No Blood installation is needed.
+In **Settings → Servers → Add server**, name the Linux machine and choose bots or workers.
+If Noe cannot reach the new machine, copy the private installation line to it once. The agent
+needs Git, Bash, curl and a SHA-256 tool. For HTTPS it uses Caddy on loopback port 8791.
+Use plain HTTP only over a private encrypted link.
 
-Settings, Servers, Add server shows the whole command with its token. By hand it is:
+**Let the machine ask instead** gives a line without a secret. Compare the code on the machine
+with the request in Noe, or paste the machine key fingerprint to pair it. Reject any request you
+do not recognize.
 
-```sh
-curl -fsSL https://noe.mariogk.com/web/agent.sh | bash -s -- --brain https://noe.mariogk.com --token-file /private/noe-token
-```
-
-- The brain knows from the token whether a server runs bots or workers.
-- `--for you@example.com` instead of a token lets the machine ask to join. Compare its code in Settings, Servers.
-- `--route URL` names another address of the same Noe. The agent uses the first one that answers.
-- `--version FULL_SHA` pins a release, and `NOE_RELEASES` names a mirror of the releases.
-- Linux uses a systemd user service (`journalctl --user -u noe-agent`). Enable lingering for unattended startup. macOS uses
-  launchd (`~/.local/share/noe-agent/agent.log`). `NOE_SERVICE=keep` is for a machine without either.
-- `~/.local/share/noe-agent/service --status`, `--cancel` and `--remove` look at it, take a request back, and stop it.
+Open a server to see its log, restart it, repair it or remove it. **Ways to Noe** lets you test
+and order alternative addresses. **Settings → Updates** shows installed versions and the
+controls for managed services. The Linux agent uses a systemd user service when available.
+Without a user service manager, the installer starts a background supervisor that lasts until shutdown.
 
 For the browser of the threads the agent uses `chromium` or Google Chrome on `PATH`, or the one in the folder of
 Playwright. Without one it downloads a pinned build of about 120 MB, and checks its SHA-256, when a thread first needs it.

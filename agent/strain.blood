@@ -41,20 +41,6 @@ priv fn hundredths(text: str) -> u64 {
 pub fn StrainWatch.look(mut s: StrainWatch, setup: Setup, threads: bool) -> wire.Strain needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let x = wire.Strain { disks: disks_of(setup) }
     x.froze = std.mem.replace(mut s.froze, 0)
-    if std.os.target() is .MacOs {
-        // { 2.10 2.30 2.50 }
-        let load = words(output("sysctl", ["-n", "vm.loadavg"]))
-        x.load = hundredths(load.get_cloned(1) ?? "")
-        // macOS gives a level instead of times: 2 is a warning and 4 is critical.
-        let level = std.num.parse_u64(output("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).trim()) ?? 1
-        if level >= 2 { x.memory_some = 1000 }
-        if level >= 4 { x.memory_full = 1000 }
-        // { sec = 1700000000, usec = 0 } ...
-        let began = std.num.parse_u64((words(output("sysctl", ["-n", "kern.boottime"])).get_cloned(3) ?? "").replace(",", "")) ?? 0
-        let at = wall_ms() / 1000
-        if began > 0 && at > began { x.up = at - began }
-        return x
-    }
     x.load = hundredths(words(read_proc("/proc/loadavg")).get_cloned(0) ?? "")
     x.up = hundredths(words(read_proc("/proc/uptime")).get_cloned(0) ?? "") / 100
     let memory = read_proc("/proc/pressure/memory")
@@ -71,7 +57,7 @@ priv struct Program0 { pid: str, parent: str, ticks: u64, memory: u64 }
 /// The threads by what their programs take. A turn is a child of the agent with the name of its thread in its
 /// environment, and everything below it belongs to it.
 priv fn StrainWatch.heaviest(mut s: StrainWatch) -> Vec<wire.Heavy> needs { std.sys.Fs, std.sys.Clock } {
-    let own = std.sys.Fs.read_link("/proc/self") catch { _ => return [] }
+    let own = std.sys.Fs.read_link("/proc/self") ?? return []
     let all: Vec<Program0> = []
     for e in std.sys.Fs.list("/proc") ?? [] {
         if e.name.is_empty() || e.name.byte(0) < 48 || e.name.byte(0) > 57 { continue }
@@ -165,18 +151,11 @@ priv fn disk_line(line: str) -> Option<(str, wire.Disk)> {
 // --- What kind of machine ---
 
 pub fn machine_facts(setup: Setup) -> wire.Machine needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let mac = std.os.target() is .MacOs
     let arch = output("uname", ["-m"]).trim()
     let m = wire.Machine {
-        os: if mac { "macos" } else { "linux" }, arch: if arch == "aarch64" { "arm64" } else { arch.clone() },
+        os: "linux", arch: if arch == "aarch64" { "arm64" } else { arch.clone() },
         user: output("id", ["-un"]).trim(), route: setup.brain.clone(), routes: known_routes(setup), updates: !setup.update_file.is_empty(), reaches: true,
         problem: clip((std.sys.Fs.read_text("${std.sys.Env.var("NOE_SERVICE_HOME") ?? "/nowhere"}/problem") ?? "").trim(), 300),
-    }
-    if mac {
-        m.cores = std.num.parse_u64(output("sysctl", ["-n", "hw.logicalcpu"]).trim()) ?? 0
-        m.kind = mac_kind(output("sysctl", ["-n", "hw.model"]).trim())
-        for line in output("ifconfig", []).lines() { add_address(mut m.addresses, line) }
-        return m
     }
     for line in read_proc("/proc/stat").lines() { if line.starts_with("cpu") && !line.starts_with("cpu ") { m.cores += 1 } }
     for line in output("ip", ["-o", "-4", "addr", "show", "scope", "global"]).lines() { add_address(mut m.addresses, line) }
@@ -195,15 +174,7 @@ priv fn add_address(mut list: Vec<str>, line: str) {
     }
 }
 
-priv fn mac_kind(model: str) -> str {
-    if model.contains("MacBook") { return "laptop" }
-    if model.contains("Macmini") || ["Mac14,3", "Mac14,12", "Mac16,10", "Mac16,11"].any({ x => x == model }) { return "mac-mini" }
-    if ["Mac13,1", "Mac13,2", "Mac14,13", "Mac14,14", "Mac15,14", "Mac16,9"].any({ x => x == model }) { return "mac-studio" }
-    "mac"
-}
-
 priv fn linux_kind() -> str needs { std.sys.Fs } {
-    if std.text.lower(read_proc("/proc/sys/kernel/osrelease")).contains("microsoft") { return "wsl" }
     let maker = std.text.lower("${read_proc("/sys/class/dmi/id/sys_vendor")} ${read_proc("/sys/class/dmi/id/product_name")} ${read_proc("/sys/class/dmi/id/chassis_asset_tag")}")
     for name in ["amazon ec2", "google compute", "openstack", "qemu", "oraclecloud", "digitalocean", "hetzner", "virtual machine", "kvm", "vmware", "firecracker"] { if maker.contains(name) { return "cloud" } }
     // The numbers are from the SMBIOS standard.
@@ -218,8 +189,8 @@ priv fn linux_kind() -> str needs { std.sys.Fs } {
 /// Ends every program that a thread started, also those that left the program of the provider. Linux only knows them by
 /// their environment, and elsewhere stopping the turn has to be enough.
 pub fn end_programs(thread: str) needs { std.sys.Fs, std.sys.Process } {
-    if thread.is_empty() || std.os.target() is .MacOs { return }
-    let own = std.sys.Fs.read_link("/proc/self") catch { _ => return }
+    if thread.is_empty() { return }
+    let own = std.sys.Fs.read_link("/proc/self") ?? return
     let mark = "\0NOE_THREAD=$thread\0"
     let args: Vec<str> = ["-KILL"]
     for e in std.sys.Fs.list("/proc") ?? [] {

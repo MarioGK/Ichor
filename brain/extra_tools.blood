@@ -76,6 +76,10 @@ priv fn World.tool_host(w: World, by: Caller, name: str) -> Result<Host, str> {
 priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> needs { std.sys.Clock } {
     let h = w.tool_host(by, name)?
     let s = "${w.server_text(h)}\nConnected: ${w.online(h.id)}, paused: ${h.paused}, retry interrupted turns: ${w.goes_on(h.id)}."
+    let plan = w.activity_plan(h.id)
+    let workspace = Whose.Workspace(by.thread.workspace.clone())
+    s.push(" Background: ${plan.profile}. Provider update checks: ${plan.checks && w.policy.updates}.")
+    s.push(" Workspace defaults: checkout ${w.pref_or(workspace, "threads.workspace-mode", "worktree")}, start from origin ${w.pref_or(workspace, "threads.from-origin", "on")}, writing style ${w.pref_or(workspace, "texts.style", "repository")}.")
     if w.loads.get_view(h.id) is .Some(l) {
         s.push(" CPU ${l.cpu}%, memory ${l.memory} of ${l.memory_total} bytes, disk ${l.disk_free} bytes free, ${l.turns} turns.")
         s.push(" Pressure (last 10 seconds):")

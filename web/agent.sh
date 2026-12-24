@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs and supervises the agent of Noe for one user, on Linux and macOS. Noe itself serves this file:
+# Installs and supervises the agent of Noe for one user on Linux. Noe itself serves this file:
 #
 #   curl -fsSL https://noe.example.com/web/agent.sh | bash -s -- --brain https://noe.example.com --token noe_...
 #   curl -fsSL https://noe.example.com/web/agent.sh | bash -s -- --brain https://noe.example.com --for you@example.com
@@ -15,24 +15,19 @@ offline=false
 # On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
 # An offline image supplies its own PATH. Host shims can select unrelated programs.
 if [[ ${1:-} != --offline ]]; then
-    export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"
 fi
 # A mirror has the same files at the same places.
 releases=${NOE_RELEASES:-https://github.com/MarioGK/Noe/releases}
+if [[ -n ${WSL_DISTRO_NAME:-} ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+    echo 'The agent requires a Linux machine.' >&2
+    exit 1
+fi
 case "$(uname -sm)" in
     'Linux x86_64') platform=linux-x86_64 caddy=linux_amd64 ;;
     'Linux aarch64') platform=linux-arm64 caddy=linux_arm64 ;;
-    'Darwin arm64') platform=macos-arm64 caddy=mac_arm64 ;;
-    'Darwin x86_64') platform=macos-x86_64 caddy=mac_amd64 ;;
-    *) echo "There is no agent for $(uname -sm). On Windows use WSL: install a distro, and run this command in it." >&2; exit 1 ;;
+    *) echo "This agent requires Linux on x86_64 or arm64." >&2; exit 1 ;;
 esac
-label=noe.agent
-# Independent installations on the same Mac need distinct launchd jobs.
-if [[ -n ${NOE_LAUNCHD_INSTANCE:-} ]]; then
-    [[ $NOE_LAUNCHD_INSTANCE =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || { echo 'Invalid launchd instance name.' >&2; exit 1; }
-    label=$label.$NOE_LAUNCHD_INSTANCE
-fi
-plist="$HOME/Library/LaunchAgents/$label.plist"
 
 say() { echo "$*" >&2; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
@@ -261,32 +256,32 @@ run_agent() {
     wait "$child"
 }
 
-# Without systemd and launchd this keeps the agent alive, for as long as the machine runs.
+# Without systemd this keeps the agent alive, for as long as the machine runs.
 keep_running() {
     cd "$root"
     echo $$ > keeper.pid
     trap 'kill -TERM "$inner" 2>/dev/null || true; wait "$inner" || true; rm -f keeper.pid; exit 0' TERM INT
-    while :; do
+    while [[ -s token ]]; do
         "$root/service" --run >> agent.log 2>&1 &
         inner=$!
         wait "$inner" || true
+        [[ -s token ]] || break
         sleep 5
     done
+    rm -f keeper.pid
 }
 
-# `keep` is for machines without either. `none` leaves it to somebody else, such as web/worker/boot.sh.
+# Keep the agent running when there is no user manager. Explicit `none` leaves it to an external supervisor.
 service_manager() {
     if $offline; then echo systemd
     elif [[ -n ${NOE_SERVICE:-} ]]; then echo "$NOE_SERVICE"
-    elif [[ $platform == macos-* ]]; then echo launchd
-    elif [[ -d /run/systemd/system ]]; then echo systemd
-    else echo none; fi
+    elif [[ -d /run/systemd/system ]] && systemctl --user show-environment >/dev/null 2>&1; then echo systemd
+    else echo keep; fi
 }
 
 stop_service() {
     case "$(service_manager)" in
         systemd) systemctl --user disable --now noe-agent.service 2>/dev/null || true ;;
-        launchd) launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true ;;
         keep)
             [[ -f $root/keeper.pid ]] || return 0
             kill -TERM "$(cat "$root/keeper.pid")" 2>/dev/null || true
@@ -297,31 +292,6 @@ stop_service() {
 start_service() {
     case "$(service_manager)" in
         systemd) install_unit ;;
-        launchd)
-            mkdir -p "$(dirname "$plist")"
-            local home_xml root_xml
-            home_xml=$(printf '%s' "$HOME" | sed 's/\&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g')
-            root_xml=$(printf '%s' "$root" | sed 's/\&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g')
-            cat > "$plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>Label</key><string>$label</string>
-    <key>ProgramArguments</key><array><string>/bin/bash</string><string>$root_xml/service</string><string>--run</string></array>
-    <key>EnvironmentVariables</key><dict>
-        <key>HOME</key><string>$home_xml</string>
-        <key>NOE_AGENT_HOME</key><string>$root_xml</string>
-        <key>NOE_LAUNCHD_INSTANCE</key><string>${NOE_LAUNCHD_INSTANCE:-}</string>
-    </dict>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>ThrottleInterval</key><integer>5</integer>
-    <key>StandardOutPath</key><string>$root_xml/agent.log</string>
-    <key>StandardErrorPath</key><string>$root_xml/agent.log</string>
-</dict></plist>
-PLIST
-            launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-            launchctl bootstrap "gui/$(id -u)" "$plist" ;;
         keep)
             stop_service
             NOE_SERVICE=keep nohup "$root/service" --keep </dev/null >/dev/null 2>&1 & ;;
@@ -480,18 +450,9 @@ case ${1:-} in
         start_service
         exit 0 ;;
     --remove)
-        # Remove only the public key that Noe added on this machine. A key already there belongs to its owner.
-        keys="$HOME/.ssh/authorized_keys"
-        if [[ -s $root/repair.pub && -f $keys && ! -L $keys ]]; then
-            tmp=$(mktemp "$keys.XXXXXX")
-            awk 'NR==FNR { added[$0]=1; next } !($0 in added)' "$root/repair.pub" "$keys" > "$tmp"
-            mv "$tmp" "$keys"
-            rm -f -- "${root:?}/repair.pub"
-        fi
         rm -f -- "${root:?}/token"
         case "$(service_manager)" in
             systemd) remove_service remove ;;
-            launchd) stop_service; rm -f -- "${plist:?}" ;;
             keep) stop_service ;;
         esac
         echo "The agent is stopped. Its data is still in $root/data."
@@ -533,7 +494,6 @@ else
 fi
 if [[ -n $who ]]; then ask_to_join "$who"
 elif [[ -n $token ]]; then printf '%s\n' "$token" > "$root/token.new"
-# Over SSH the standard input is a socket, which cannot be opened by name.
 elif [[ -n $token_file ]]; then cat "$token_file" > "$root/token.new"
 else cat > "$root/token.new"; fi
 [[ -s $root/token.new ]] || { say 'Missing token.'; exit 1; }
@@ -542,7 +502,7 @@ if [[ ! -x $root/caddy ]] && { grep -q '^https://' "$root/brain" || (( ${#more[@
     if [[ -n ${NOE_CADDY:-} ]]; then ln -sfn "$NOE_CADDY" "$root/caddy"; else download_caddy; fi
 fi
 if [[ -n $program ]]; then
-    # Somebody brought the agent along, for example over SSH.
+    # A local installation image already includes the program.
     version=${version:-local}
     [[ $version == local || $version =~ ^[a-f0-9]{64}$ ]] || exit 1
     install -m 700 "$program" "$root/$version.new"

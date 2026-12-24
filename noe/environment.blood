@@ -10,7 +10,7 @@ pub enum EnvironmentCommand {
         json: bool,
     },
     @cli.Command(help: "Make a code with which another Noe links itself to this one")
-    Code { @cli.Command(help: "read, supervised, edits, auto or full", default: "supervised") access: str, json: bool },
+    Code { @cli.Command(help: "read or full", default: "read") access: str, json: bool },
     @cli.Command(help: "Link another Noe with a code from there")
     Link {
         @cli.Command(positional: true, help: "Address of the other Noe") address: str,

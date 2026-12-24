@@ -127,11 +127,7 @@ async function visit(to, entry) {
   ahead = null
   document.documentElement.dataset.visiting = ''
   try {
-    const page = await ready || await load(url, stopper.signal).catch(async error => {
-      const kept = error.name !== 'AbortError' && await noe.copies?.page(url)
-      if (!kept) throw error
-      return kept
-    })
+    const page = await ready || await load(url, stopper.signal)
     if (mine !== turn) return
     const doc = new DOMParser().parseFromString(page.html, 'text/html')
     // Another version of Noe, another workspace with its own menu, a page for people who are not signed in, or no page:
@@ -144,8 +140,6 @@ async function visit(to, entry) {
     const shown = new URL(page.url)
     shown.hash = url.hash
     show(doc, shown, entry)
-    if (page.kept) document.body.dataset.kept = page.kept
-    else delete document.body.dataset.kept
   } catch (error) {
     if (mine !== turn) return
     console.warn(error)

@@ -4,9 +4,9 @@ namespace wire
 /// Facts that stay the same while the agent runs. They come with the greeting.
 @derive(std.Json, std.Eq)
 pub struct Machine {
-    /// `server`, `cloud`, `linux`, `desktop`, `laptop`, `mac-mini`, `mac-studio`, `mac` or `wsl`.
+    /// `server`, `cloud`, `linux`, `desktop` or `laptop`.
     pub kind: str = "",
-    /// `linux` or `macos`, and `x86_64` or `arm64`.
+    /// `linux`, and `x86_64` or `arm64`.
     pub os: str = "",
     pub arch: str = "",
     pub cores: u64 = 0,
@@ -20,7 +20,7 @@ pub struct Machine {
     pub updates: bool = false,
     /// Why the last update did not work, as the service of the agent says it.
     pub problem: str = "",
-    /// It knows `Do.Reach`, `Do.Service` and `Question.Service`, and what belongs to it.
+    /// It knows `Do.Service` and `Question.Service`, and what belongs to it.
     pub reaches: bool = false,
 }
 
@@ -63,41 +63,4 @@ pub enum ServiceStep {
     Restart,
     /// Stops the service and takes it out of the start of the machine. Folders of threads stay.
     Remove,
-}
-
-/// Work on another machine over SSH, for a person who waits at the page.
-@derive(std.Json)
-pub struct Reach {
-    /// `user@host`, or a name from the SSH settings of the server that connects.
-    pub to: str,
-    pub port: u64 = 0,
-    pub what: ReachStep,
-    /// For an installation: the address of Noe for that machine, more of them, and the token.
-    pub brain: str = "",
-    pub routes: Vec<str> = [],
-    pub token: str = "",
-    /// Leave a key there, so that Noe gets in again without a password.
-    pub keep_key: bool = false,
-    /// Forget the local relay after removal. This never opens an SSH session.
-    pub close_tunnel: bool = false,
-}
-
-@derive(Copy, std.Json, std.Eq, std.Show)
-pub enum ReachStep { Install, Restart, Log, Remove }
-
-/// How far it is. With `ask` it waits for an answer of the person, and `hidden` says that it is a password.
-@derive(std.Json)
-pub struct Reached {
-    pub id: str,
-    /// The steps that are done, and the one that goes on now.
-    pub done: Vec<str> = [],
-    pub now: str = "",
-    pub ask: str = "",
-    pub hidden: bool = false,
-    pub error: str = "",
-    pub over: bool = false,
-    /// What the machine said, for the log.
-    pub text: str = "",
-    /// It cannot reach Noe itself, so the server that connects passes its requests on.
-    pub tunnel: bool = false,
 }

@@ -339,13 +339,12 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.choose("rule.hold", "Keep the event for up to 24 hours")?
     b.click_for("rule.save", .Page("/settings/events"))?
     // Both servers are paused, so nobody can take the work.
-    expect_status(github.send("workflow_run", "d-8", workflow_body(43))?, 202, "a workflow without a server")?
+    expect_status(github.send("workflow_run", "d-no-worker", workflow_body(43))?, 202, "a workflow without a server")?
     b.see("Held until a server is there, for 24 hours at most", "#eventlog")?
     b.pick("events.open-rule", "Broken deploy", .Page("/settings/events/rule/ru_"))?
     b.choose("rule.hold", "Skip the event")?
     b.click_for("rule.save", .Page("/settings/events"))?
-    b.see("this rule skips what cannot start at once", "#eventlog")?
-    b.proves("t3.relay.hold-webhooks")
+    wait_long(mut b, "the rule skips the held event", "document.querySelector('#eventlog').innerText.includes('this rule skips what cannot start at once')")?
 
     b.step("Pause and delete the rules, and send an event again")?
     // Both rules are paused, the one of the routine too.
@@ -521,11 +520,19 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
     b.click_for("routines.add-rule", .Page("/settings/events/rule/new"))?
     b.fill("rule.name", "Tide")?
     b.choose("rule.event", "workflow.finished")?
+    b.choose("rule.hold", "Keep the event for up to 24 hours")?
     b.click_for("rule.save", .Text("Starts the routine Quiet look"))?
-    b.open(routine)?
+    hold_servers(mut b)?
+    b.open("${w.origin}/settings/events")?
     expect_status(github.send("workflow_run", "d-13", workflow_body(43))?, 202, "a workflow for the routine")?
-    b.wait_for("a run with a conversation", "document.querySelector('[data-c=\"routines.thread\"]')")?
+    b.see("Held until a server is there, for 24 hours at most", "#eventlog .event:first-of-type")?
+    b.open(routine)?
+    b.wait_for("the routine is still waiting", "!document.querySelector('[data-c=\"routines.thread\"]')")?
+    release_servers(mut b)?
+    b.open(routine)?
+    wait_long(mut b, "the held event starts the routine once", "document.querySelectorAll('[data-c=\"routines.thread\"]').length === 1")?
     wait_long(mut b, "a quiet end", "document.querySelector('#routine').innerText.includes('Nothing new, so nobody got a message')")?
+    b.proves("t3.relay.hold-webhooks")
     b.click_for("routines.thread", .Page("/t/th_"))?
     b.click_for("routine-line.text", .Text("the tide is the same"))?
     b.see("NOTHING NEW", "#turns .md")?

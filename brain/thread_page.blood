@@ -91,7 +91,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         }
         kit.close(mut h, "select")
     }
-    if thread.is_empty() { w.host_choice(mut h) }
+    if thread.is_empty() && !room { w.host_choice(mut h) }
     if !room {
         let pick = w.first_pick(q, workspace, project)
         if w.threads.find(thread) is .Some(t) { pick = ModelPick { key: model_key(t.provider, t.model), effort: t.effort.clone(), options: w.thread_options(t) } }
@@ -543,19 +543,21 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
         }
-        let chosen_host = q.field("host")
-        if !chosen_host.is_empty() && !w.hosts.has(chosen_host) { chosen_host = "" }
         let existing_wt = q.field("existing_worktree")
         if !existing_wt.is_empty() && (q.field("project").is_empty() || !q.field("bot").is_empty()) { return .Missing }
         let n = NewThread {
             workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
-            project: q.field("project"), host: chosen_host, mode: q.field("mode"), plan: q.field("plan"),
+            project: q.field("project"), mode: q.field("mode"), plan: q.field("plan"),
         }
         if split_model(base_model) is .Some(m) {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
         }
-        if q.field("bot").is_empty() { if w.hosts.find(q.field("host")) is .Some(x) { if x.role == .Workers { n.host = x.id.clone() } } }
+        if q.field("bot").is_empty() && !q.field("host").is_empty() {
+            let .Some(x) = w.hosts.find(q.field("host")) else { return .Say("That server was removed. Choose another server.") }
+            if x.role != .Workers || x.paused || !x.machine.is_empty() { return .Say("That server cannot take a new thread. Choose another server.") }
+            n.host = x.id.clone()
+        }
         if !q.field("folder").is_empty() { w.share_folder(mut n, q.field("folder")) }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
@@ -581,6 +583,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.take_pick(q, id)
         w.speak(id, q.user, text, w.keep_files(files))
         if q.field("way") == "background" { return w.started_behind(id) }
+        w.keep_receipt(q.user, message_receipt(q), id)
         return accepted("/t/$id")
     }
     let id = q.at(1)

@@ -167,7 +167,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(host) = w.pick_host(t) else { continue }
         // Pinned folders and mission workers also respect a server pause.
         let .Some(server) = w.hosts.find(host) else { continue }
-        if server.paused || w.is_full(host) || w.drains(host) { continue }
+        if server.paused || w.capacity_blocked(host) || w.drains(host) { continue }
         if !w.has_account(t, host) { continue }
         if w.held_by_limit(turn, t) { continue }
         if w.naming_worktree(turn, t, host) || w.preparing(t, host) { continue }
@@ -201,25 +201,20 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let best = ""
     let best_room: u64 = 0
+    let best_stays = false
     let ts = now()
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !h.machine.is_empty() || !w.online(h.id) || w.is_full(h.id) { continue }
         if !w.profile_available(h, t, profile) { continue }
-        let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
-        if h.limit > 0 && load.turns >= h.limit { continue }
-        // Only a person or a bot that names it sends work to this one.
-        let weight = w.host_weight(h.id)
-        if weight == 0 || w.drains(h.id) { continue }
-        // Free memory in percent, less when the processors are busy or turns run there.
-        let free = 100 - std.num.min(100, load.memory * 100 / std.num.max(1, load.memory_total))
-        let busy = std.num.min(free, load.cpu / 4 + load.turns * 5)
-        let room = (free - busy + 1) * weight
+        let room = w.fleet_room(h, w.host_weight(h.id))
+        if room == 0 || w.drains(h.id) { continue }
         // A machine that was recently offline comes last.
         let offline_at = std.num.parse_u64(w.pref(.Workspace(""), "fleet.offline.${h.id}")) ?? 0
         if offline_at > 0 && ts < offline_at + 86_400_000 { room = std.num.max(1, room / 4) }
         // A machine that is often away gets work only when there is no other one.
-        if !w.often_offline(h.id) { room += 1_000_000 }
-        if room > best_room {
+        let stays = !w.often_offline(h.id)
+        if (stays && !best_stays) || (stays == best_stays && room > best_room) {
+            best_stays = stays
             best_room = room
             best = h.id.clone()
         }

@@ -8,7 +8,7 @@ pub fn fleet_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
 }
 
 pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open a worker's local page at its own address on a phone")?
+    b.step("Open a worker's local page at its own address")?
     w.stop_brain()?
     let now = brain.now()
     w.write_threads([brain.Thread { id: SHELL_THREAD, title: "Harbour forecast", named: true, host: "ho_workers", created: now, updated: now }])?
@@ -27,11 +27,6 @@ pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.size(390, 844)?
     b.open(url)?
     b.wait_for("the local page at a separate address", "location.hostname.startsWith('$port-0190') && document.body.innerText.includes('High tide at noon')")?
-    let _ = b.call("Input.dispatchTouchEvent", r#"{"type":"touchStart","touchPoints":[{"x":130,"y":680}]}"#)?
-    for y in [580u64, 480, 380, 280, 180] { let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":130,\"y\":$y}]}")? }
-    let _ = b.call("Input.dispatchTouchEvent", r#"{"type":"touchEnd","touchPoints":[]}"#)?
-    b.wait_for("the finger scrolled the local page", "window.scrollY > 150")?
-    b.proves("t3.environments.open-on-device")
 
     b.step("Switch off direct access and check a previously opened address")?
     b.size(1280, 800)?

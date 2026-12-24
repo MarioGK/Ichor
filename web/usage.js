@@ -14,9 +14,9 @@ document.addEventListener('keydown', e => {
 {
   const draw = async () => {
     const box = document.getElementById('thread-usage-parts')
-    if (!box) return
-    const answer = await fetch(`/t/${box.dataset.of}/usage`, { method: 'POST' })
-    if (answer.ok) {
+    if (!box || noe.connection.lost) return
+    const answer = await fetch(`/t/${box.dataset.of}/usage`, { method: 'POST' }).catch(() => null)
+    if (answer?.ok) {
       const html = await answer.text()
       if (box.isConnected) box.outerHTML = html
     }

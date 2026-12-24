@@ -6,10 +6,11 @@
   const nodes = () => [...document.querySelectorAll('#map-window a.map-node')]
   const at = n => [parseFloat(n.style.getPropertyValue('--x')), parseFloat(n.style.getPropertyValue('--y'))]
   function place() {
-    for (const m of document.querySelectorAll('#map-window .fleet-map')) {
-      m.style.setProperty('--zoom', scale); m.style.setProperty('--left', x + 'px'); m.style.setProperty('--top', y + 'px')
-      if (m.classList.contains('map-create')) m.style.setProperty('--handle', 1 / scale)
-    }
+    // Live patches replace the nodes. Keep the view on their stable parent.
+    const win = box()
+    if (!win) return
+    win.style.setProperty('--zoom', scale); win.style.setProperty('--left', x + 'px'); win.style.setProperty('--top', y + 'px')
+    win.style.setProperty('--handle', 1 / scale)
   }
   noe.map = {
     zoom(by) { scale = Math.min(2.5, Math.max(.25, scale * (by > 0 ? 1.25 : .8))); place() },

@@ -47,11 +47,17 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.see("The link may only read.", "#move-over .move-server.off")?
     b.click_for("move-thread.close", .Any)?
     let full = noes_code(mut b, other, "full")?
+    b.click_for("links.copy-pairing", .Any)?
+    let pairing = b.read("navigator.clipboard.readText()")?
+    if !pairing.starts_with("${other.origin}/settings/links#pair=") { fail Fault.Wrong("the pairing link does not name the other Noe") }
     b.open("${w.origin}/settings/servers?view=map")?
     b.drag_from_to("document.querySelector('.map-create button')", "document.querySelector('.map-links a')")?
     b.wait_for("the link form has the dropped address", "document.querySelector('[data-c=\"links.list\"]')?.value.trim() === ${quoted(other.origin)}")?
-    b.fill("links.list", full)?
+    b.fill("links.list", "")?
+    b.type_text(pairing)?
+    if b.value("links.list")? != full { fail Fault.Wrong("the pairing link did not fill the address and code") }
     b.click_for("links.add", .Text("· Full ·"))?
+    b.proves("t3.environments.add")
     b.proves("t3.environments.map")
     b.open(thread)?
     over_dialog(mut b)?
@@ -93,33 +99,9 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     move_done(mut b)?
     move_say(mut b, "Which secret color did I tell you at the start of this conversation? Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("teal") { fail Fault.Wrong("the model there does not know the conversation: ${b.read(MOVE_ANSWER)?}") }
-    b.wait_for("a full link leaves nothing to take over", "!document.querySelector('[data-c=\"over.adopt\"]')")?
     b.proves("t3.links.handoff-machine")
     b.proves("t3.threads.move.destinations")
     b.proves("t3.threads.move.choose-project")
-
-    b.step("Over a lower link the thread stays inside of it, until a person there takes it over")?
-    let low = noes_code(mut b, other, "supervised")?
-    over_link(mut b, w, low, "· Supervised ·")?
-    b.open(w.origin)?
-    fleet_model(mut b, model)?
-    b.fill("composer.text", "Do not read or run anything. Reply with the word cedar in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    move_word(mut b, "cedar")?
-    move_done(mut b)?
-    over_dialog(mut b)?
-    b.wait_for("it can go there", "!!document.querySelector('[data-c=\"move.noe\"]')")?
-    b.click("move.noe")?
-    b.click("move.go")?
-    b.click_for("move.save", .Sends("/move/start"))?
-    b.see("This thread went on to Pier", "#turns .note")?
-    let second = b.read("document.querySelector('[data-c=\"over.follow\"]').getAttribute('href').split('/').at(-1)")?
-    b.cookie(other.origin, "noe_session", other.cookie)?
-    b.open("${other.origin}/t/$second")?
-    b.see("it may only do what that link may", "#moving")?
-    b.look("over-fenced")?
-    b.click_and_answer("over.adopt", true, .Gone("it may only do what that link may"))?
-    b.proves("t3.threads.move.adopt")
 }
 
 /// The branch has the name of the thread, which is another one there, and so is what it follows.

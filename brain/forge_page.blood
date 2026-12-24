@@ -178,11 +178,6 @@ priv fn World.pull_reading(w: World, mut h: http.HtmlBuf, q: Req) {
     kit.card(mut h, "Links to pull requests", "")
     kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('/settings/source/reading', {contentType: 'form'}); noe.pullLinks(evt.target.checked)")])
     kit.input(mut h, "pulls-links", kit.Field { name: "inside", label: "Open them in Noe", value: if w.pref(.Person(q.user.clone()), "pulls.links") == "out" { "" } else { "on" }, kind: "switch", hint: "With Ctrl or Cmd a click always opens the page of the forge." })
-    kit.open(mut h, "label", [("class", "field switch")])
-    kit.elem(mut h, "span", [("class", "label")], "Keep pull requests on this device")
-    kit.open(mut h, "input", [("type", "checkbox"), ("data-c", "pulls-links.keep"), ("id", "pulls-keep")])
-    kit.elem(mut h, "small", [], "What you open here can be read again without a connection. Signing out removes it.")
-    kit.close(mut h, "label")
     kit.close(mut h, "form")
     kit.end(mut h)
 }

@@ -31,7 +31,6 @@ priv fn ways_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
     let other = w.direct(by_cookie(w.cookie), .Get, "/settings/servers")?
     if !other.text.contains("Bot server") || !other.text.contains("Work server") { fail Fault.Wrong("another client does not get the same servers") }
-    b.proves("t3.relay.account-environments")
     // The brain has no program of a provider and no folder of a thread: everything runs on the two servers.
     let runs = move_shell(w, w.folder, "ls brain/data")?
     for name in ["projects", "scratch", "bots"] { if runs.split("\n").contains(name) { fail Fault.Wrong("the brain keeps a folder of threads: $runs") } }
@@ -44,14 +43,14 @@ priv fn ways_map(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("fleet.view.map", .Page("view=map"))?
     b.wait_for("a node and a line for each", "document.querySelectorAll('#fleet-map a.map-node').length === 2 && document.querySelectorAll('#fleet-map .map-wire.good').length === 2")?
     b.look("ways-map")?
-    b.wait_for("remember the size", "(window.size = +document.querySelector('#fleet-map').style.getPropertyValue('--zoom')) > 0")?
+    b.wait_for("remember the size", "(window.size = +document.querySelector('#map-window').style.getPropertyValue('--zoom')) > 0")?
     b.click("map.in")?
-    b.wait_for("it is larger", "+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') > window.size")?
+    b.wait_for("it is larger", "+document.querySelector('#map-window').style.getPropertyValue('--zoom') > window.size")?
     b.click("map.out")?
     b.click("map.out")?
-    b.wait_for("it is smaller", "+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') < window.size")?
+    b.wait_for("it is smaller", "+document.querySelector('#map-window').style.getPropertyValue('--zoom') < window.size")?
     b.click("map.fit")?
-    b.wait_for("it fits again", "Math.abs(+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') - window.size) < .001")?
+    b.wait_for("it fits again", "Math.abs(+document.querySelector('#map-window').style.getPropertyValue('--zoom') - window.size) < .001")?
     b.fill("map.find", "work")?
     b.wait_for("only one stays bright", "[...document.querySelectorAll('#fleet-map a.map-node')].filter(n => !n.hasAttribute('data-off')).map(n => n.querySelector('b').textContent).join() === 'Work server'")?
     b.fill("map.find", "")?
@@ -83,6 +82,32 @@ priv fn ways_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("account.devices", .Page("/settings/devices"))?
     open_settings(mut b, "your-account", "/settings/account")?
     b.pick("account.server", "Bot server", .Page("/fleet/ho_bots"))?
+
+    b.step("Two signed-in devices see the same addition, repair and removal")?
+    let browser = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/141.0"
+    let device = watch_sign_in(mut b, w, browser)?
+    b.open("${w.origin}/fleet")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "Wind vane")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    let first = b.read("document.querySelector('#new-token .token').innerText.trim()")?
+    b.click_for("add-host.close", .Any)?
+    let there = w.direct_as(browser, .Get, "/settings/account", "", device)?
+    if there.status != 200 || !there.text.contains("Wind vane") || !there.text.contains("Work server") || there.text.contains(first) { fail Fault.Wrong("the other browser should see the new server without its private token") }
+    b.pick("fleet.open", "Wind vane", .Page("/fleet/ho_"))?
+    b.click_for("mend.line", .Text("Install the agent again"))?
+    let line = b.read("document.querySelector('#mend-said code').textContent")?
+    let next = line.split("--token ").get_cloned(1) ?? ""
+    if next.is_empty() || first == next || w.direct(by_token(first), .Get, "/agent/orders")?.status != 401 { fail Fault.Wrong("repair did not replace the original token") }
+    b.open("${w.origin}/settings/account")?
+    b.see("Firefox on Linux", "#main")?
+    b.click_and_answer("account.deregister", true, .Page("/fleet"), "Wind vane")?
+    b.gone("Wind vane", "#fleet")?
+    let after = w.direct_as(browser, .Get, "/settings/account", "", device)?
+    if after.status != 200 || after.text.contains("Wind vane") || !after.text.contains("Work server") { fail Fault.Wrong("the second device did not see the removal") }
+    if w.direct(by_token(next), .Get, "/agent/orders")?.status != 401 { fail Fault.Wrong("the token still works after account removal") }
+    b.proves("t3.relay.account-environments")
+    b.proves("t3.relay.deregister")
     b.proves("t3.relay.account-page")
 }
 
@@ -145,16 +170,23 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
     b.open(w.origin)?
     fleet_model(mut b, model)?
-    b.fill("composer.text", "This is a test of your noe tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" and threads \"less\". Afterwards write the word lantern.")?
+    b.fill("composer.text", "This is a test of your noe tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
     move_word(mut b, "lantern")?
-    b.wait_for("what the tools said", "(t => t.includes('CPU') && t.includes('free') && t.includes('processors'))(document.querySelector('#turns').textContent)")?
+    b.wait_for("what the tools said", "(t => ['CPU', 'free', 'processors', 'Pressure', 'Linux', 'Version:', 'Background:', 'Workspace defaults:'].every(word => t.includes(word)))(document.querySelector('#turns').textContent)")?
     b.open("${w.origin}/fleet")?
     b.see("Old quay", "#fleet")?
     b.pick("fleet.open", "Old quay", .Page("/fleet/ho_"))?
     b.wait_for("less often", "document.querySelector('[data-c=\"host-set.weight\"]').value === 'Less often'")?
     b.proves("t3.environments.agent-read-machine")
+    let host = b.read("location.pathname.split('/').at(-1)")?
+    b.open("${w.origin}/settings/background/$host")?
+    b.wait_for("battery profile and no provider checks", "document.querySelector('[data-c=\"background.battery\"]').checked && !document.querySelector('[data-c=\"background.checks\"]').checked && document.querySelector('[data-c=\"background.git\"]').value === '0'")?
+    b.open("${w.origin}/settings/threads")?
+    if b.value("thread-settings.workspace-mode")? != "local" || b.value("thread-settings.from-origin")? != "off" { fail Fault.Wrong("the model did not change both thread defaults") }
+    b.open("${w.origin}/settings/texts")?
+    if b.value("texts.style")? != "conventional" { fail Fault.Wrong("the model did not set the commit style") }
     b.proves("t3.environments.agent-set-preferences")
 
     b.open(thread)?
@@ -162,7 +194,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the server Pontoon", "#main")?
     b.look("ways-ask")?
-    b.click_for("task.option", .Any)?
+    b.pick("asks.option", "Yes", .Sends("/pick/"))?
     b.see("The server is in the list.", "#turns")?
     b.open("${w.origin}/fleet")?
     b.see("Pontoon", "#fleet")?
@@ -171,7 +203,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("composer.text", "Now call remove_server with server \"Pontoon\" and why \"A test\". Then end your turn.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("May I remove the server Pontoon", "#main")?
-    b.click_for("task.option", .Any)?
+    b.pick("asks.option", "Yes", .Sends("/pick/"))?
     b.open("${w.origin}/fleet")?
     b.wait_for("it is gone", "document.querySelector('#fleet') && !document.querySelector('#fleet').innerText.includes('Pontoon')")?
     b.proves("old.fleet.tools")

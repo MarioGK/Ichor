@@ -56,7 +56,7 @@ pub fn all_parts() -> Vec<str> {
         "browserx",
         "git",
         "gitwork",
-        "pulls", "pullread", "pullcode", "pullguide", "pullhub", "pullroute",
+        "pulls", "pullread", "pullcode", "pullguide", "pullhub",
         "merge", "mergewatch", "mergetools", "mergemore", "mergefork", "mergeci", "mergequiet",
         "forges",
         "issues", "issuework", "issuemore",
@@ -73,7 +73,6 @@ pub fn all_parts() -> Vec<str> {
         "fleet",
         "offline",
         "servers",
-        "ssh",
         "watch",
         "ways",
         "over",
@@ -588,11 +587,6 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             let done = try mergemore_steps(mut b, mut w)
             b.end_feature(move done)
         }
-        "pullroute" => {
-            b.feature("Pull requests through a linked Noe")
-            let done = try pullroute_steps(mut b, mut w)
-            b.end_feature(move done)
-        }
         "merge" => {
             b.feature("Creating and merging pull requests")
             let done = try merge_steps(mut b, mut w)
@@ -686,11 +680,6 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "servers" => {
             b.feature("The pages of servers")
             let done = try servers_steps(mut b, mut w)
-            b.end_feature(move done)
-        }
-        "ssh" => {
-            b.feature("Machines over SSH")
-            let done = try ssh_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "watch" => {

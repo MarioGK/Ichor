@@ -1,0 +1,31 @@
+/// Commands for the local Linux service.
+namespace agent
+
+priv fn last_lines(text: str, most: u64) -> str {
+    let lines = text.trim().split("\n")
+    let from = if lines.len() > most { lines.len() - most } else { 0 }
+    clip(std.text.join(lines.slice(from, lines.len()), "\n"), 4000)
+}
+
+pub fn service_step(crew: Crew, what: wire.ServiceStep) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
+    let home = std.sys.Env.var("NOE_SERVICE_HOME") ?? ""
+    Report.say(.Bye { why: if what == .Remove { "remove" } else { "restart" } })
+    let end = std.sys.Clock.now() / 1_000_000 + 4_000
+    while Outbox.count() > 0 && std.sys.Clock.now() / 1_000_000 < end { std.sys.Clock.sleep(ms(50)) }
+    if what == .Remove && !home.is_empty() {
+        let c = std.sys.command("bash")
+        c.args = ["$home/service", "--remove"]
+        c.timeout_ns = 30_000_000_000
+        let _ = try std.sys.Process.run_status(c)
+    }
+    std.sys.Stdio.eprintln(if what == .Remove { "Removed" } else { "Starting again" })
+    crew.stopping.store(true, .Release)
+    std.sys.Process.exit(0)
+}
+
+pub fn service_log() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("NOE_SERVICE_HOME") ?? ""
+    let file = if home.is_empty() { "" } else { std.sys.Fs.read_text("$home/agent.log") ?? "" }
+    let text = if file.is_empty() { output("journalctl", ["--user", "-u", "noe-agent", "-n", "200", "--no-pager", "-o", "short-iso"]) } else { file }
+    if text.trim().is_empty() { "This agent writes no log that it can read." } else { last_lines(text, 200) }
+}

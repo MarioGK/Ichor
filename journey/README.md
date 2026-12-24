@@ -52,7 +52,7 @@ starting with `noe-journey-` and leave them in the disposable account. The accou
 
 ### Pull requests
 
-`journey/run.sh pulls pullread pullcode pullguide pullhub pullroute` runs the list, conversation, reviews, guides, GitHub and linked Noe
+`journey/run.sh pulls pullread pullcode pullguide pullhub` runs the list, conversation, reviews, guides and GitHub
 steps. Forgejo and Gitea run on loopback with new users and repositories for each part. The GitHub and GitLab public
 steps only read. For GitHub writes, use `NOE_TEST_GITHUB_REPO` and `NOE_TEST_GITHUB_TOKEN` only for a disposable
 test repository. The journey makes a branch, comments on and reviews a pull request, closes it and deletes the branch.

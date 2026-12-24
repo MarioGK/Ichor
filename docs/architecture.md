@@ -328,15 +328,6 @@ must be enabled for that app on GitHub. `brain/forge_device.blood` gives only th
 Each poll is a separate forge job. Cancelling removes the pending request, so an answer already on its way cannot sign
 the person in. The device code stays in memory. The access and refresh tokens are encrypted with the key of the vault.
 
-**Reading on another Noe.** Both ends of a link start with pull requests switched off in Settings, Other Noes. The
-sign-in stays on the Noe that has it. If either end allows only reading, the other Noe cannot request changes. Images
-and videos take the same route as comments: the Noe with the sign-in fetches the file and sends its contents back.
-
-**Offline reading.** Settings, Source control has a switch for this browser. When enabled, `web/pulls.js` saves the
-lists and pull requests that the person opens, including their timeline, code and guide, in the browser cache. The
-service worker uses a saved page only when the network fails and shows its date. Switching this off or signing out
-clears the cache.
-
 **Names of a repository.** Each repository has one name in Noe, however its address is written. `repo_address` knows the other hosts for SSH,
 the `@` of TanStack Source, and the four ways in which Azure DevOps writes `organization/project/repository`. A project of GitLab can lie in
 several groups, so a path may have more than two parts.
@@ -547,10 +538,16 @@ Every change is in the audit log (`audit.blood`), also a refused one. The words 
 A link lets the models of one Noe work on another one, for example that of another person. `brain/links.blood` is the side that uses it, `brain/link_door.blood` the side that is used.
 
 - A person makes a code there (64 random bits, once, ten minutes). `POST /link/redeem` changes it into a token: a session of the kind `link`, which ends after 30 days without use. The token is encrypted with `age` here, and never reaches a model or a server.
-- That token opens only `/link/**`. `World.refusal` refuses it everywhere else, because its level says more than rights can: below Full it only changes threads that the link started.
-- A link is a connection like an MCP server, so its tools are called like any other. Each call says the permission of the thread that calls, and the door takes the lower one of both.
+- The token opens only `/link/**` for one workspace. Links default to **Read only**, which allows listing, reading and waiting for threads. **Full** also allows starting, messaging, stopping and transferring threads.
+- The link uses MCP. A request from a thread that can only read stays read-only even on a full link.
 - Threads over there keep their files. `?panel=linked&file=<link>/<thread>` asks for their words every two seconds while somebody looks.
-- With a choice on the other side, requests to a forge go through a link too (`forge_through`). They are errands: a number at once, the answer later, so that no request holds the server.
+- A transfer uses the models and accounts at the destination. Each installation keeps its own forge sign-ins.
+
+### Connection recovery
+
+`web/connection.js` reopens the live streams after a disconnect and asks for the current state. It retries when the network returns or the browser wakes. A failed navigation shows a retry page. The service worker never saves a thread for offline reading.
+
+`web/offline.js` keeps unsent text for the person who wrote it and sends messages in order. The message identifier stays the same across retries. The brain keeps the last 40 receipts per person, scoped by workspace and thread. For a new conversation the receipt also records the destination so a retry after a restart opens the original thread.
 
 ## Encryption
 
@@ -590,12 +587,6 @@ they are only entries when a person wrote the message.
   service says that it is gone, it is removed.
 - **Together.** What happens within 4 seconds becomes one notification, and so does everything in the quiet time. A
   device that was off gets one push and then asks for all of its news.
-
-The browser registers `web/sw.js` for offline reading as well as notifications. When a network request fails it can
-show a dated copy. `web/offline.js` keeps up to 80 pages, including the 30 most recent threads, and removes pages
-older than 30 days during cleanup. Settings → Devices shows their sizes and lets you clear them or turn off saving.
-Signing out or changing accounts clears the copies. A device without a connection cannot learn of remote revocation
-until it reconnects, so turn off offline reading on a shared device.
 
 `web/connection.js` reopens lost streams indefinitely, with a maximum wait of five minutes. Coming online or waking
 the browser triggers another try. While disconnected, the composer keeps unsent text in local storage, with its

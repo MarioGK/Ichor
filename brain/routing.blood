@@ -5,7 +5,11 @@ namespace brain
 pub fn World.why_waiting(w: World, t: Thread) -> str needs { std.sys.Clock } {
     if t.state != .Queued || t.turn.is_empty() { return "" }
     if w.pick_host(t) is .Some(id) {
-        if w.hosts.find(id) is .Some(h) { if h.paused { return "${h.name} is paused." } }
+        if w.hosts.find(id) is .Some(h) {
+            if h.paused { return "${h.name} is paused." }
+            if w.at_turn_limit(h) { return "${h.name} is at its turn limit (${h.limit})." }
+            if w.short_of_memory(id) { return "${h.name} has too little free memory." }
+        }
         if w.is_full(id) { return "The disk of its server is almost full." }
         return ""
     }
@@ -13,10 +17,12 @@ pub fn World.why_waiting(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let lines: Vec<str> = []
     for h in w.hosts.rows.values() {
         if h.role != role || (!t.host.is_empty() && h.id != t.host) || !h.machine.is_empty() { continue }
-        let load = w.loads.get_cloned(h.id)
-        let busy = match load { .Some(l) => h.limit > 0 && l.turns >= h.limit, .None => false }
         lines.push(if !w.online(h.id) { "${h.name} is not connected." } else if h.paused { "${h.name} is paused." } else if !w.offers_provider(h, t.workspace, t.provider) { "${h.name} has no sign-in for ${title_of(t.provider)}." }
-            else if w.is_full(h.id) { "The disk of ${h.name} is almost full." } else if busy { "${h.name} is busy with ${h.limit} turns." } else { "${h.name} gets ready." })
+            else if w.is_full(h.id) { "The disk of ${h.name} is almost full." }
+            else if w.at_turn_limit(h) { "${h.name} is at its turn limit (${h.limit})." }
+            else if w.host_weight(h.id) == 0 { "${h.name} is for manual selection only." }
+            else if w.short_of_memory(h.id) { "${h.name} has too little free memory." }
+            else { "${h.name} gets ready." })
     }
     if lines.is_empty() { "There is no server for this yet." } else { std.text.join(lines, " ") }
 }

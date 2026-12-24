@@ -1,8 +1,5 @@
 /// The door for another Noe. A person here makes a code, the other Noe shows it once and gets a token: a session of the kind
 /// `link` with the rights of its level. With it, its models use the tools below at `POST /link/mcp`, which speaks MCP.
-///
-/// A link never may more than its level, and below "Full" it only changes threads that it started. See `links.blood` for the
-/// side that uses a link.
 namespace brain
 
 pub const LINK_DAYS: u64 = 30
@@ -10,7 +7,7 @@ priv const LINK_CODE_MS: u64 = 600_000
 priv const LINK_TRIES: u64 = 30
 
 /// The levels, from the lowest.
-pub fn link_levels() -> Vec<(str, str)> { [("read", "Read only"), ("supervised", "Supervised"), ("edits", "Auto-accept edits"), ("auto", "Auto"), ("full", "Full")] }
+pub fn link_levels() -> Vec<(str, str)> { [("read", "Read only"), ("full", "Full")] }
 pub fn link_level_name(level: str) -> str {
     for l in link_levels() { if l.0 == level { return l.1.clone() } }
     "Read only"
@@ -21,27 +18,11 @@ pub struct LinkCode { pub user: str, pub workspace: str, pub level: str, pub unt
 /// A person comes from another Noe: the address to open, for a minute.
 pub struct LinkEntry { pub user: str, pub rights: Vec<str>, pub workspace: str, pub to: str, pub until: u64 }
 
-/// What a level may do. Reading is what a viewer may, and the others may also write.
-priv fn link_rights(level: str) -> Vec<str> {
-    if level == "read" { return ["threads.read"] }
-    if level == "full" { return usual_rights() }
-    ["threads.read", "threads.write", "files.read"]
-}
-
-/// The permission of threads that a link starts, see `permission.blood`.
-pub fn level_mode(level: str) -> str { match level { "full" => "full", "auto" => "auto", "edits" => "edits", _ => "ask" } }
-
-/// The lower one of the level of a link and the permission of the thread that uses it. What only plans only reads.
-priv fn least_level(level: str, mode: str) -> str {
-    let order = ["read", "supervised", "edits", "auto", "full"]
-    let other = match mode { "full" => "full", "auto" => "auto", "edits" => "edits", "ask" => "supervised", _ => "read" }
-    for l in order { if l == level || l == other { return l.clone() } }
-    "read"
-}
+/// A link can read or work with threads. It never grants account or server administration.
+priv fn link_rights(level: str) -> Vec<str> { if level == "full" { ["threads.read", "threads.write", "files.read", "files.write"] } else { ["threads.read"] } }
 
 /// Kept beside the session, because only a link has them.
-pub fn World.link_level(w: World, session: str) -> str { w.pref_or(.Host("link-$session"), "level", "read") }
-pub fn World.link_pulls(w: World, session: str) -> str { w.pref_or(.Host("link-$session"), "pulls", "off") }
+pub fn World.link_level(w: World, session: str) -> str { if w.pref(.Host("link-$session"), "level") == "full" { "full" } else { "read" } }
 
 /// A new code. It is shown once and works once, for ten minutes.
 pub fn World.make_link_code(mut w: World, user: str, workspace: str, level: str) -> str needs { std.sys.Clock, std.sys.Random } {
@@ -124,7 +105,7 @@ priv struct DoorStart {
     @kit.Args(about: "A short title") pub title: str = "",
 }
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "send_message", about: "Writes into a thread there. Below Full access only into threads that this link started.")
+@kit.Args(tool: "send_message", about: "Writes into a thread there.")
 priv struct DoorSay {
     @kit.Args(about: "The id of the thread", required: true) pub thread: str = "",
     @kit.Args(about: "The message", required: true) pub text: str = "",
@@ -136,7 +117,7 @@ priv struct DoorRead { @kit.Args(about: "The id of the thread", required: true) 
 @kit.Args(tool: "wait_for_thread", about: "Waits until a thread there has finished, failed or needs an answer, up to nine minutes, and returns its last messages.")
 priv struct DoorWait { @kit.Args(about: "The id of the thread", required: true) pub thread: str = "" }
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "stop_thread", about: "Stops the running turn of a thread there. Below Full access only of threads that this link started.")
+@kit.Args(tool: "stop_thread", about: "Stops the running turn of a thread there.")
 priv struct DoorStop { @kit.Args(about: "The id of the thread", required: true) pub thread: str = "" }
 
 @derive(std.Json)
@@ -152,18 +133,17 @@ pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option
     // It has one workspace, whatever its person looked at.
     q.workspace = workspace_id(s.within.get_cloned(0) ?? FIRST)
     match q.at(1) {
-        "mcp" => w.link_mcp(q, body, least_level(w.link_level(q.session), mode))
+        "mcp" => w.link_mcp(q, body, if mode == "full" { w.link_level(q.session) } else { "read" })
         "door" => {
             // Only a full link signs a person in. The others get the address and sign in there themselves.
             let thread = try { std.json.Cursor.new(body).str_or("thread", "")? } catch { std.json.Bad { .. } => "" }
-            let to = if w.threads.has(thread) { "/t/$thread" } else { "/" }
+            let to = if w.door_thread(q, thread).is_ok() { "/t/$thread" } else { "/" }
             if w.link_level(q.session) != "full" { return .Some("${w.origin}$to") }
             let code = random_hex(24)
-            w.linking.entries.insert(sha256(code), LinkEntry { user: q.user.clone(), rights: s.rights.clone(), workspace: q.workspace.clone(), to, until: now() + 60_000 })
+            w.linking.entries.insert(sha256(code), LinkEntry { user: q.user.clone(), rights: link_rights("full").filter { right => s.rights.contains(right) }, workspace: q.workspace.clone(), to, until: now() + 60_000 })
             .Some("${w.origin}/link/enter?code=$code")
         }
         "arrive" => .Some(w.arrive_over(q, q.at(2), body, w.link_level(q.session)))
-        "forge" => .Some(std.json.encode(w.run_errand(q, body)))
         "leave" => {
             w.close_session(q.session)
             w.drop_prefs(.Host("link-${q.session}"))
@@ -172,32 +152,6 @@ pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option
         }
         _ => .Some("")
     }
-}
-
-/// A request to a forge with a sign-in of this Noe, when a person here allowed it for this link. Reading takes `GET`, and
-/// the queries of GitHub, which are sent with `POST`.
-priv fn World.run_errand(mut w: World, q: Req, body: str) -> ForgeErrand needs { Change } {
-    let a = std.json.decode<ForgeErrandAsk>(body) catch { std.json.Bad { .. } => return ForgeErrand { error: "This request cannot be read." } }
-    if !a.id.is_empty() {
-        let key = "${q.session}/${a.id}"
-        let e = w.linking.errands.get_cloned(key) ?? ForgeErrand { error: "Nobody knows this request any more." }
-        if e.done || !e.error.is_empty() { let _ = w.linking.errands.remove(key) }
-        return e
-    }
-    let pulls = w.link_pulls(q.session)
-    if pulls == "off" { return ForgeErrand { error: "This link may not use the pull requests of ${w.own_link_name()}." } }
-    let reads = a.method == "GET" || (a.path == "/graphql" && !std.text.lower(a.body).contains("mutation"))
-    if !reads && pulls != "act" { return ForgeErrand { error: "This link may only read pull requests." } }
-    if !a.path.starts_with("/") { return ForgeErrand { error: "This address is not allowed." } }
-    let place = match w.forge_place(q.workspace, a.host, "") { .Ok(p) => p.clone(), .Err(f) => return ForgeErrand { error: f.text() } }
-    // A link does not lead on to a third Noe.
-    if !place.through.is_empty() || place.token.is_empty() { return ForgeErrand { error: "${w.own_link_name()} has no sign-in for ${a.host}." } }
-    if w.linking.errands.len() > 500 { w.linking.errands = Map.new() }
-    let id = random_hex(8)
-    let key = "${q.session}/$id"
-    w.linking.errands.insert(key.clone(), ForgeErrand {})
-    w.link_job(.Forge { id: key, place, ask: ForgeAsk { method: a.method.clone(), path: a.path.clone(), body: a.body.clone(), accept: a.accept.clone() } })
-    ForgeErrand { body: id }
 }
 
 /// `POST /link/mcp`: one message of MCP. Nothing means that it wants no answer.
@@ -260,40 +214,35 @@ priv fn World.door_call(mut w: World, q: Req, level: str, name: str, args: str) 
                 n.model = m.1.clone()
             }
             let id = w.create_thread(n)
-            w.set_pref(.Thread(id.clone()), "link.from", q.session)
-            // What the model may do there without asking: at most what the link and the asking thread may.
-            w.set_mode(id, level_mode(level), "")
             w.speak(id, q.user, a.text, [])
             .Ok("Started. Thread: $id\nThe person can follow it: noe-link:$id")
         }
         "send_message" => {
             let a = read_args<DoorSay>(args)?
             if a.text.trim().is_empty() { return .Err("The text is empty.") }
-            let t = w.door_thread(q, a.thread, level != "full")?
-            if w.mode_of(t).rank() > (mode_of_key(level_mode(level)) ?? .Ask).rank() { return .Err("That thread may do more than this link, so you cannot write to it.") }
+            let t = w.door_thread(q, a.thread)?
             w.speak(t.id, q.user, a.text, [])
             .Ok(if t.turn.is_empty() { "Sent. It works on it now." } else { "Sent. It waits until the running turn ends." })
         }
         "stop_thread" => {
             let a = read_args<DoorStop>(args)?
-            let t = w.door_thread(q, a.thread, level != "full")?
+            let t = w.door_thread(q, a.thread)?
             w.stop(t.id)
             .Ok("Stopped.")
         }
         "read_thread" | "wait_for_thread" => {
             let a = read_args<DoorRead>(args)?
-            let t = w.door_thread(q, a.thread, false)?
+            let t = w.door_thread(q, a.thread)?
             .Ok(std.json.encode(w.door_view(t)))
         }
         _ => .Err("There is no tool $name.")
     }
 }
 
-/// A thread of this workspace. With `own` only one that this link started.
-priv fn World.door_thread(w: World, q: Req, id: str, own: bool) -> Result<Thread, str> {
+/// A thread in the workspace of the link.
+priv fn World.door_thread(w: World, q: Req, id: str) -> Result<Thread, str> {
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Err("There is no thread $id.") }
     if t.workspace != q.workspace { return .Err("There is no thread $id.") }
-    if own && w.pref(.Thread(id.clone()), "link.from") != q.session { return .Err("This link may only change threads that it started.") }
     .Ok(t)
 }
 
@@ -307,12 +256,6 @@ priv fn World.door_about(w: World, q: Req, level: str) -> str {
     let running: u64 = 0
     w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && t.state == .Running { running += 1 } })
     out.push("\n$running threads run right now.\n")
-    let pulls = w.link_pulls(q.session)
-    if pulls != "off" {
-        let hosts: Vec<str> = []
-        for host in w.forge_hosts(q.workspace) { if w.forge_place(q.workspace, host, "") is .Ok(p) { if !p.token.is_empty() && p.through.is_empty() { hosts.push("$host=${forge_kind_word(p.kind)}") } } }
-        out.push("Pull requests: $pulls ${std.text.join(hosts, " ")}\n")
-    }
     out
 }
 

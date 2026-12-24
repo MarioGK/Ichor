@@ -73,7 +73,7 @@ jobs:
       - uses: ./.github/actions/blood
       - run: |
           mkdir -p out
-          blood build agent.main -o "out/noe-agent-$BLOOD_HOST"
+          if [ "$RUNNER_OS" = Linux ]; then blood build agent.main -o "out/noe-agent-$BLOOD_HOST"; fi
           blood build noe.main -o "out/noe-$BLOOD_HOST"
       - uses: actions/upload-artifact@v4
         with:

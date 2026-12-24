@@ -244,7 +244,6 @@
 
   // --- Notifications of this browser ---
 
-  // The service worker also shows copies of pages, see `offline.js`.
   const register = () => navigator.serviceWorker.register('/web/sw.js', { scope: '/', updateViaCache: 'none' })
   const subscription = async () => (await navigator.serviceWorker.getRegistration('/'))?.pushManager.getSubscription()
   const set = (el, name, value) => { if (el.getAttribute(name) !== value) el.setAttribute(name, value) }

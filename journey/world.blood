@@ -57,12 +57,11 @@ pub struct World {
     /// A second server for work, see `World.start_spare`.
     priv spare: Option<Program> = Option.None,
     priv spare_token: str = "",
-    /// Files for the installer behind Caddy, a line that runs in a shell, and machines that only SSH reaches. See
+    /// Files for the installer behind Caddy and its one-line installation command. See
     /// `machines.blood`.
     pub mirror: str = "",
     priv files: Option<Program> = Option.None,
     priv line: Option<Program> = Option.None,
-    priv far: Option<Program> = Option.None,
     /// Sign-ins that the second server does not get, by the start of their path.
     pub spare_lacks: Vec<str> = [],
     priv near: Option<Program> = Option.None,
@@ -781,7 +780,7 @@ pub fn World.start_spare(mut w: World, token: str) needs { Drive } fails { Fault
     stop(std.mem.replace(mut w.spare, .Some(move spare)))
 }
 
-/// Runs what the installer left in `folder` in the place of the second server, as systemd or launchd would.
+/// Runs what the installer left in `folder` in the place of the second server, as systemd would.
 pub fn World.start_installed(mut w: World, folder: str, more: Vec<str> = [], wrap: Vec<str> = []) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("a rehearsal has only its own servers") }
     stop(std.mem.replace(mut w.spare, .None))
@@ -1001,9 +1000,8 @@ pub fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { files, line, far, workers, spare, bots, brain, caddy, accounts, locked, near, ending, api, database, made, .. } = move w
+    let World { files, line, workers, spare, bots, brain, caddy, accounts, locked, near, ending, api, database, made, .. } = move w
     stop(move line)
-    stop(move far)
     stop(move files)
     stop(move accounts)
     stop(move near)

@@ -50,7 +50,7 @@
         this.on = true
         this.since = this.heard = now.heard = Date.now()
         settled()
-        await this.read(answer.body.getReader())
+        await this.read(answer.body.getReader(), stop.signal)
         throw Error('Noe ended the connection')
       } catch (error) {
         clearTimeout(late)
@@ -61,14 +61,14 @@
         failed(stop.signal.aborted ? stop.signal.reason : error, lived, id)
       }
     }
-    async read(reader) {
+    async read(reader, signal) {
       const words = new TextDecoder()
       let left = '', event = '', data = []
       for (;;) {
         const { done, value } = await reader.read()
-        if (done || this.stop.signal.aborted) return
+        if (done || signal.aborted) return
         this.heard = now.heard = Date.now()
-        const all = (left + words.decode(value, { stream: true })).split('\n')
+        const all = (left + words.decode(value, { stream: true })).split(/\r?\n/)
         left = all.pop()
         for (const line of all) {
           if (line.startsWith('event:')) event = line.slice(6).trim()
@@ -113,7 +113,6 @@
   function failed(error, lived, id) {
     Object.assign(now, { status: error.status ?? 0, error: `${error.message ?? error}`, id: id ?? now.id })
     if (lived > STEADY) now.tries = 0
-    if (now.status === 401 || now.status === 403) noe.copies?.forget()
     if (!now.lost) {
       now.lost = Date.now()
       dispatchEvent(new CustomEvent('noe-lost'))
@@ -183,7 +182,6 @@
   noe.el.button = button
 
   const seconds = n => n >= 90 ? `${Math.round(n / 60)} minutes` : n === 1 ? '1 second' : `${n} seconds`
-  const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   // Why it does not work, in words, and what helps. The first that is true counts.
   function cause() {
@@ -220,9 +218,8 @@
     }
     root.dataset.connection = 'lost'
     // A moment without connection is nothing that anybody has to know.
-    if (Date.now() - now.lost < 1500 && !document.body.dataset.kept) return
+    if (Date.now() - now.lost < 1500) return
     const [kind, what] = cause(), left = Math.max(0, Math.ceil((now.next - Date.now()) / 1000))
-    const copy = document.body.dataset.kept ? ` You see a copy from ${clock(+document.body.dataset.kept)}.` : ''
     const waits = noe.letters?.count() ?? 0
     const more = kind === 'signed-out' ? '' : now.next ? `Next try in ${seconds(left)}.` : 'Trying…'
     const queue = waits ? ` ${waits === 1 ? '1 message waits' : `${waits} messages wait`} here.` : ''
@@ -235,7 +232,7 @@
         button('connection.why', 'Details', () => noe.diagnose()),
       )
     }
-    const text = more + copy + queue, at = strip.querySelector('.connection-more')
+    const text = more + queue, at = strip.querySelector('.connection-more')
     if (at.textContent !== text) at.textContent = text
     strip.hidden = false
     refresh()
@@ -268,7 +265,7 @@
     if (!from || !from.includes('/web/') || !['SCRIPT', 'LINK'].includes(e.target.tagName)) return
     let again = false
     try { again = sessionStorage.getItem('noe-again') !== from; sessionStorage.setItem('noe-again', from) } catch {}
-    if (again && navigator.onLine && !document.body?.dataset.kept) location.reload()
+    if (again && navigator.onLine) location.reload()
     else broken(`${from.split('?')[0]} did not load`)
   }, true)
 

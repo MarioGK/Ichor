@@ -4,6 +4,9 @@
 .fleet-totals b { font-size: 17px; font-weight: 600; }
 .fleet-title { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 4px; }
 .host-name, [data-c="account.server"] { min-height: 28px; display: flex; align-items: center; }
+.host-name { min-width: 8rem; overflow-wrap: anywhere; }
+.host-name h3 { min-width: 0; margin-block: 0; }
+[data-c="charge.last"], [data-c="host.ask"] { min-height: 28px; line-height: 28px; }
 .host-name:hover h3 { text-decoration: underline; text-underline-offset: 3px; }
 .load-bars { display: grid; gap: 7px; }
 .load-bar { display: grid; grid-template-columns: minmax(64px, 104px) minmax(60px, 1fr) minmax(96px, auto); gap: 12px; align-items: center; }
@@ -41,12 +44,9 @@
 .side-ask.calm { background: var(--raised); }
 .side-ask > span, .side-ask > b { display: inline; }
 .side-ask .btn { height: 30px; font-size: 12.5px; }
-.reach-log { margin: 0; padding: 12px; max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--code-bg); color: var(--code-text); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.reach-question { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--code-size)/1.6 var(--mono); }
+.host-log { margin: 0; padding: 12px; max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--code-bg); color: var(--code-text); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .way-step .pre { white-space: pre-wrap; }
 .way-step.ask b { color: var(--ask); }
-#ssh-names { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-#ssh-names:empty { display: none; }
 .add-other { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
 .add-other summary, details.card summary { cursor: pointer; color: var(--muted); }
 .add-other summary { padding: 3px 0; }

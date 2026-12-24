@@ -46,7 +46,8 @@ pub fn World.account_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
             kit.div(mut h, "line work-row")
             kit.dot(mut h, w.host_state(x).tone(), w.host_state(x).word())
             kit.icon(mut h, w.host_sign(x))
-            kit.elem(mut h, "a", [("class", "grow"), ("href", "/fleet/${x.id}"), ("data-c", "account.server")], x.name)
+            if q.can("servers.manage") { kit.elem(mut h, "a", [("class", "grow"), ("href", "/fleet/${x.id}"), ("data-c", "account.server")], x.name) }
+            else { kit.elem(mut h, "span", [("class", "grow")], x.name) }
             let heard = w.host_heard(x)
             kit.elem(mut h, "span", [("class", "muted small")], if heard == 0 { "Never connected" } else { "Heard ${ago(heard, now())}" })
             if q.can("servers.manage") { kit.button(mut h, "account.deregister", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/mend/remove", question: "Remove ${x.name} from this Noe? Its agent can no longer connect." }) }

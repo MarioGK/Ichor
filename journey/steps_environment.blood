@@ -27,11 +27,11 @@ priv fn environment_with(mut b: Browser, w: World, mut other: World) needs { Dri
     let wrong = w.noe_ends(1, ["environment", "link", other.origin.clone(), "--code", "AAAA-BBBB-CCCC-DDDD"])?
     if !wrong.contains("Not linked.") { fail Fault.Wrong("A wrong code was taken: $wrong") }
     let made = other.noe_ends(0, ["environment", "code", "--json"])?
-    must_be("The usual level", json_at(made, "level")?, "supervised")?
+    must_be("The usual level", json_at(made, "level")?, "read")?
     let _ = w.noe_says(["environment", "link", other.origin.clone(), "--code", json_at(made, "code")?], "Linked.")?
     let list = w.noe_ends(0, ["environment", "list", "--json"])?
     must_be("The name of the other one", json_at(list, "0.name")?, "Pier")?
-    must_be("Its level", json_at(list, "0.level")?, "supervised")?
+    must_be("Its level", json_at(list, "0.level")?, "read")?
     must_be("Whether it answers", json_at(list, "0.answers")?, "true")?
     b.open("${w.origin}/settings/links")?
     b.see("Pier", "#noes")?

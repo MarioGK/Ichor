@@ -10,7 +10,6 @@ pub struct NewHost {
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
-    if q.can("servers.manage") && w.is_owner(q.user) { kit.button(mut h, "fleet.ssh", "Add over SSH", "key", .Ghost, .Show("add-ssh")) }
     if q.can("servers.manage") { kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host")) }
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
@@ -46,7 +45,6 @@ pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         h.raw("</div></details>")
     }
     kit.end(mut h)
-    if q.can("servers.manage") && w.is_owner(q.user) { w.reach_dialog(mut h) }
     Page { title: "Servers", on: topics, main: h.finish() }
 }
 
@@ -138,14 +136,12 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
         kit.open(mut h, "div", [("id", "new-token"), ("class", "stack")])
         kit.elem(mut h, "p", [], "Copy this token now. Noe does not show it again.")
         kit.elem(mut h, "pre", [("class", "token")], token)
-        kit.elem(mut h, "p", [], "If Noe cannot reach the machine, copy this line to it once. It installs the agent, starts it in the background and connects it:")
+        kit.elem(mut h, "p", [], "Copy this private line to the Linux machine once. It installs the agent, starts it in the background and connects it:")
         host_command_row(mut h, "The whole command", w.install_command("--token $token"))
-        kit.elem(mut h, "p", [("class", "muted small")], "For Linux, Linux under WSL, or a Mac with Apple silicon. Keep the line private: it contains this server’s token.")
         kit.end(mut h)
         return .Draw(h.finish().into_str())
     }
     if q.at(1) == "join" { return w.joins_act(q) }
-    if q.at(1) == "reach" { return w.reach_act(q) }
     if q.at(1) == "ways" { return w.ways_act(q) }
     let id = q.at(1)
     if !w.hosts.has(id) { return .Missing }
@@ -161,11 +157,7 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
             return .Say("Load balancing updated.")
         }
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
-        "remove" => {
-            if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else {
-                w.forget_server(id)
-            }
-        }
+        "remove" => w.remove_server(id)
         _ => return .Missing
     }
     w.touch("fleet")
@@ -200,6 +192,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
         match w.mask_said(e.body.clone()) {
             .Hello { hello } => w.on_hello(host, hello)
             .Load { load } => {
+                let was_blocked = w.capacity_blocked(host)
                 let quotas = bounded_quotas(load.quotas)
                 let credits = bounded_credits(load.credits)
                 let changed = match w.loads.get_view(host) {
@@ -212,12 +205,12 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
                     cpu_pressure: short(load.cpu_pressure, 12), memory_pressure: short(load.memory_pressure, 12), io_pressure: short(load.io_pressure, 12),
                 })
                 w.judge_strain(host)
+                if was_blocked && !w.capacity_blocked(host) { w.dispatch() }
                 w.touch_machines(host)
                 if changed { for id in w.workspace_ids() { if w.may_use_servers(id) { w.touch("limits:$id") } } }
                 w.touch("fleet")
             }
             .Charges { file, lines } => w.take_charges(host, file, lines)
-            .Reached { state } => w.reached(host, state)
             .Bye { why } => { w.fleet.left.insert(host.clone(), why.clone()) }
             .Confirmed { order } => {
                 let left: Vec<wire.Order> = []
@@ -270,9 +263,7 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
             if (w.asked_prepare.get_cloned(id) ?? 0) + 21_600_000 <= at { w.prepare_release(id, true) }
             continue
         }
-        let busy = false
-        w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
-        if busy { continue }
+        if w.runs_on(id) { continue }
         w.release_queue.insert(id.clone(), at)
     }
     w.send_queued_updates(at)
@@ -306,4 +297,4 @@ pub fn World.install_command(w: World, with: str) -> str {
 }
 
 /// An address that needs no quotes in a shell.
-priv fn is_plain_email(text: str) -> bool { text.contains("@") && is_ssh_address(text) }
+pub fn is_plain_email(text: str) -> bool { text.contains("@") && plain_host_address(text) }

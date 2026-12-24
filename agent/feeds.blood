@@ -4,14 +4,15 @@ namespace agent
 
 priv const FEED_PIECE: u64 = 200_000
 
-pub fn read_feeds(setup: Setup) needs { Report, std.sys.Fs } {
+pub fn read_feeds(setup: Setup) needs { Report, std.sys.Fs, std.sys.Stdio } {
     let folder = "${setup.data}/fleet-feeds"
-    let files = std.sys.Fs.list(folder) catch { _ => return }
+    if !has(folder) { return }
+    let files = std.sys.Fs.list(folder) catch { e => { std.sys.Stdio.eprintln("Cannot list spending logs: $e"); return } }
     for f in files {
         if !f.name.ends_with(".jsonl") { continue }
         let mark = "$folder/.${f.name}.read"
         let from = std.num.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
-        let all = std.sys.Fs.read("$folder/${f.name}") catch { _ => continue }
+        let all = std.sys.Fs.read("$folder/${f.name}") catch { e => { std.sys.Stdio.eprintln("Cannot read a spending log: $e"); continue } }
         // A file that became shorter is a new one.
         if from > all.len() { from = 0 }
         let to = from
@@ -24,6 +25,6 @@ pub fn read_feeds(setup: Setup) needs { Report, std.sys.Fs } {
         }
         if to == from { continue }
         if !lines.is_empty() { Report.say(.Charges { file: f.name.clone(), lines }) }
-        std.sys.Fs.write_atomic(mark, "$to") ?? ()
+        std.sys.Fs.write_atomic(mark, "$to") catch { e => std.sys.Stdio.eprintln("Cannot save the spending log position: $e") }
     }
 }

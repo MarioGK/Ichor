@@ -141,9 +141,6 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.elem(mut h, "small", [], "A new browser shows a code for ten minutes. Compare it on a device where you are signed in, and let it in there. This counts for everybody. When nobody else is signed in, the first one gets in without it.")
     kit.close(mut h, "label")
     kit.end(mut h)
-    kit.card(mut h, "Copies on this device", "")
-    h.raw("<div id=\"copies\" class=\"stack\" data-ignore-morph></div>")
-    kit.end(mut h)
     kit.card(mut h, "What this device may do", "")
     kit.div(mut h, "rights")
     for r in RIGHTS {

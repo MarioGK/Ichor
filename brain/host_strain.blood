@@ -178,16 +178,17 @@ pub fn World.host_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
     if host.is_empty() {
         let list: Vec<kit.Choice> = []
         for x in w.hosts.rows.values() {
-            let s = w.strains_of(x.id)
+            let s = w.strains_of(x.id).filter { issue => !w.is_hidden_strain(q.session, x.id, issue) }
             if !s.is_empty() { list.push(kit.Choice { control: "strain.server", label: x.name.clone(), sign: w.host_sign(x), note: strain_words(s[0].kind), act: .Menu("/menu/h/${x.id}") }) }
         }
         return .Some(kit.choices("Servers in trouble", "", list, []))
     }
     let x = w.hosts.rows.get_cloned(host)?
-    let strains = w.strains_of(host)
+    let strains = w.strains_of(host).filter { issue => !w.is_hidden_strain(q.session, host, issue) }
     let more = q.at(3)
     if more == "thread" {
         let t = w.threads.rows.get_cloned(q.at(4))?
+        if t.host != host || t.workspace != q.workspace { return .None }
         let list: Vec<kit.Choice> = [kit.Choice { control: "strain.open", label: "Open it", sign: "chat/blue", act: .Go("/t/${t.id}") }]
         if q.can("threads.write") {
             list.push(kit.Choice { control: "strain.move", label: "Continue on another server…", sign: "server/sky", act: .Go("/t/${t.id}?move=1") })
@@ -201,6 +202,7 @@ pub fn World.host_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
         if s.kind == "disk" || s.kind == "io" { continue }
         for y in w.heaviest_threads(host, s.kind) {
             let .Some(t) = w.threads.find(y.thread) else { continue }
+            if t.host != host || t.workspace != q.workspace { continue }
             list.push(kit.Choice { control: "strain.thread", label: t.title.clone(), sign: "chat/blue", note: if s.kind == "cpu" { "${tenths(y.cpu)} processors" } else { gigabytes(y.memory) }, act: .Menu("/menu/h/$host/thread/${t.id}") })
         }
     }
@@ -216,7 +218,13 @@ priv fn tenths(hundredths: u64) -> str { "${hundredths / 100}.${hundredths % 100
 pub fn World.hide_strain(mut w: World, q: Req, host: str) -> Reply needs { Change } {
     let until: u64 = match q.at(3) { "over" => 0, "hour" => now() + 3_600_000, "tomorrow" => w.tomorrow(q.workspace), _ => return .Missing }
     let words: Vec<str> = []
-    for s in w.strains_of(host) { words.push("${s.kind}=${s.since}@$until") }
+    let previous = w.pref(.Device(q.session.clone()), "fleet.hide.$host").split(" ")
+    for s in w.strains_of(host) {
+        let prefix = "${s.kind}=${s.since}@"
+        if w.is_hidden_strain(q.session, host, s) {
+            for entry in previous { if entry.starts_with(prefix) { words.push(entry.clone()) } }
+        } else { words.push("$prefix$until") }
+    }
     w.set_pref(.Device(q.session.clone()), "fleet.hide.$host", std.text.join(words, " "))
     w.touch("side")
     .Done

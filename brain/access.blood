@@ -429,7 +429,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /raw/**", "files.read")
         rule("GET /fleet/*/login/**", "servers.manage")
         rule("GET /fleet", "diagnostics.read")
-        rule("GET /fleet/*/reach/*", "servers.manage")
         rule("GET /fleet/*", "servers.manage")
         rule("GET /auth/tools", "accounts.manage")
         rule("GET /auth/openrouter", "accounts.manage")
@@ -599,10 +598,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /fleet/join/**", "servers.manage", "Let a machine join")
         rule("POST /fleet/ways/check", "servers.manage")
         rule("POST /fleet/*/ways/**", "servers.manage", "Changed how a server reaches Noe")
-        rule("POST /fleet/reach/names", "servers.manage")
-        rule("POST /fleet/reach/*/answer", "servers.manage")
-        rule("POST /fleet/reach/*/stop", "servers.manage")
-        rule("POST /fleet/reach", "servers.manage", "Added a server over SSH")
         rule("POST /fleet/*/mend/log", "servers.manage")
         rule("POST /fleet/*/mend/restart", "servers.manage", "Started an agent again")
         rule("POST /fleet/*/mend/remove", "servers.manage", "Removed a server")
@@ -788,7 +783,7 @@ priv fn World.why_not(w: World, q: Req, s: Session, right: str) -> str {
 /// The right that somebody needs to listen to a topic. What is not known here is refused.
 priv fn topic_right(kind: str) -> str {
     match kind {
-        "reach" | "host" | "joins" => "servers.manage"
+        "host" | "joins" => "servers.manage"
         "screen" | "shell" => "terminals.read"
         "backups" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"

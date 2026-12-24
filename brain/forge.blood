@@ -128,8 +128,6 @@ pub struct ForgePlace {
     /// The id of the sign-in, and the name of the person there. Empty without one.
     pub login: str = "",
     pub viewer: str = "",
-    /// The address of a linked Noe that asks with its own sign-in. Then `token` is that of the link, see `links.blood`.
-    pub through: str = "",
     pub read_only: bool = false,
 }
 
@@ -817,7 +815,6 @@ priv fn forge_shows(p: ForgePlace) -> str {
 
 /// Asks and gives back the whole answer, also when it is a refusal. Only a forge that does not answer is a fault.
 pub fn forge_send(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
-    if !p.through.is_empty() { return forge_through(p, ask) }
     let headers: Vec<(str, str)> = [("Accept", ask.accept.clone())]
     if !p.token.is_empty() { headers.push(("Authorization", forge_shows(p))) }
     if p.kind == .GitHub { headers.push(("X-GitHub-Api-Version", "2022-11-28")) }

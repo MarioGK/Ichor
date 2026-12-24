@@ -5,8 +5,7 @@
 ///     here    Packing, Carrying ──── /link/arrive ────> there    a server is chosen, it takes the pack and makes the folder
 ///
 /// Nothing changes here before the other side has said that the thread is there. Then this one is archived with the way to
-/// the new one. Models, permission and accounts are those of the other side. A thread that came over a link below full
-/// access stays inside of that link, until a person there makes it a normal one.
+/// the new one. A move requires a full link and uses the destination's models and accounts.
 namespace brain
 
 pub const OVER: str = "noe:"
@@ -72,7 +71,7 @@ pub fn World.over_targets(w: World, t: Thread) -> Vec<(Link, OverSaid)> {
         if l.workspace != t.workspace { continue }
         let said = w.over.can.get_cloned("${t.id}/${l.id}") ?? OverSaid { step: "asking" }
         if l.over { said = OverSaid { step: "cannot", error: "The link is over. Link it again in Settings, Other Noes." } }
-        else if l.level == "read" { said = OverSaid { step: "cannot", error: "The link may only read." } }
+        else if l.level != "full" { said = OverSaid { step: "cannot", error: "The link may only read." } }
         out.push((l.clone(), said))
     }
     out
@@ -81,7 +80,7 @@ pub fn World.over_targets(w: World, t: Thread) -> Vec<(Link, OverSaid)> {
 /// Asks every linked Noe whether it could take the thread. Runs when the dialog opens.
 pub fn World.ask_over(mut w: World, t: Thread) needs { Change } {
     for l in w.links.rows.values() {
-        if l.workspace != t.workspace || l.over || l.level == "read" { continue }
+        if l.workspace != t.workspace || l.over || l.level != "full" { continue }
         let _ = w.over.can.remove("${t.id}/${l.id}")
         w.link_job(.Over { link: l.id.clone(), path: "/link/arrive/ask", body: std.json.encode(w.over_ask(t, wire.Luggage {}, "", false, "", true)), tag: "can/${t.id}/${l.id}" })
     }
@@ -111,7 +110,7 @@ priv fn World.over_ask(w: World, t: Thread, l: wire.Luggage, prompt: str, go_on:
 /// The project over there that a person chose for the next move of this thread.
 pub fn World.start_over(mut w: World, t: Thread, link: str, by: str, project: str, go_on: bool) -> str needs { Change } {
     let .Some(l) = w.links.rows.get_cloned(link) else { return "This link is gone." }
-    if l.workspace != t.workspace || l.over || l.level == "read" { return "${l.name} cannot take it." }
+    if l.workspace != t.workspace || l.over || l.level != "full" { return "${l.name} cannot take it." }
     if !w.policy.links_enabled() { return "Links to other Noes are switched off." }
     if w.move_holds(t.id) { return "This thread is moving already." }
     let why = w.move_blocker(t)
@@ -246,11 +245,11 @@ priv fn over_no(why: str) -> str { std.json.encode(OverSaid { step: "failed", er
 
 /// `/link/arrive/<step>`, with the token of the link.
 pub fn World.arrive_over(mut w: World, q: Req, step: str, body: str, level: str) -> str needs { Change } {
-    if level == "read" { return over_no("The link may only read.") }
+    if level != "full" { return over_no("The link may only read.") }
     match step {
         "ask" | "begin" => {
             let a = std.json.decode<OverAsk>(body) catch { std.json.Bad { .. } => return over_no("This request cannot be read.") }
-            std.json.encode(w.begin_over(q, a, level))
+            std.json.encode(w.begin_over(q, a))
         }
         "piece" => {
             let p = std.json.decode<OverPiece>(body) catch { std.json.Bad { .. } => return over_no("This piece cannot be read.") }
@@ -286,7 +285,7 @@ priv fn repo_key(url: str) -> str {
     if u.contains("/") { u } else { u.replace(":", "/") }
 }
 
-priv fn World.begin_over(mut w: World, q: Req, a: OverAsk, level: str) -> OverSaid needs { Change } {
+priv fn World.begin_over(mut w: World, q: Req, a: OverAsk) -> OverSaid needs { Change } {
     if !a.only_ask {
         if a.key.is_empty() || a.key.len() > 80 { return OverSaid { step: "cannot", error: "The move has no valid identifier." } }
         // The first reply can be lost. Retrying it must not start another thread or another turn.
@@ -318,10 +317,6 @@ priv fn World.begin_over(mut w: World, q: Req, a: OverAsk, level: str) -> OverSa
     if a.only_ask { return OverSaid { step: "can", server: w.server_name(host) } }
     n.host = host.clone()
     let id = w.create_thread(n)
-    w.set_pref(.Thread(id.clone()), "link.from", q.session)
-    w.set_pref(.Thread(id.clone()), "over.from", short(a.from, 60))
-    // Below full access its agent may only do what the link may.
-    w.set_mode(id, level_mode(level), "")
     let k: u64 = 0
     for i in a.items {
         if k >= OVER_ITEMS { break }
@@ -404,7 +399,7 @@ pub fn World.tick_over(mut w: World) needs { Change } {
     }
 }
 
-/// The notice on a thread that came over a link below full access, and on one that left.
+/// The notice on a thread that moved to another Noe.
 pub fn World.draw_over(w: World, mut h: http.HtmlBuf, t: Thread) {
     let of = Whose.Thread(t.id.clone())
     let to = w.pref(of, "over.to")
@@ -415,23 +410,6 @@ pub fn World.draw_over(w: World, mut h: http.HtmlBuf, t: Thread) {
         kit.button(mut h, "over.follow", "Follow it there", "", .Plain, .Go("?panel=linked&file=$to"))
         kit.end(mut h)
     }
-    let from = w.pref(of, "over.from")
-    let session = w.pref(of, "link.from")
-    if !from.is_empty() && !session.is_empty() && w.link_level(session) != "full" {
-        kit.div(mut h, "line move-line")
-        kit.icon(mut h, "globe/amber")
-        kit.elem(mut h, "span", [("class", "grow")], "It came over the link from $from, so it may only do what that link may.")
-        kit.button(mut h, "over.adopt", "Make it a normal thread", "", .Plain, .Sure { url: "/t/${t.id}/move/adopt", question: "Let this thread do what other threads here may? Its conversation was written on $from." })
-        kit.end(mut h)
-    }
-}
-
-/// A person here takes the thread over from the link.
-pub fn World.adopt_over(mut w: World, t: Thread) needs { Change } {
-    w.set_pref(.Thread(t.id.clone()), "link.from", "")
-    w.set_mode(t.id, mode_key(w.first_mode(t.workspace, t.project)), "")
-    w.touch("moving:${t.id}")
-    w.touch("head:${t.id}")
 }
 
 /// The linked Noes in the dialog. Their answers come one after the other, and each one draws this again.

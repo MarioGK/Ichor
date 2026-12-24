@@ -29,8 +29,6 @@ pub enum Do {
     Reply { turn: str, request: str, reply: Reply },
     /// Ends the turn and every program that its thread started, at once.
     Kill { turn: str, thread: str },
-    /// Works on another machine over SSH. Answers of the person come as `Terminal { what: Write }` with the same id.
-    Reach { id: str, work: Reach },
     Service { what: ServiceStep },
     /// The addresses of Noe that the service of the agent uses, the best one first.
     Routes { urls: Vec<str> },
@@ -167,7 +165,7 @@ pub enum AgentTask {
     /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
     Paths,
     Git(GitWork),
-    /// The last lines of the log of the agent, or the names in the SSH settings of its user.
+    /// The last lines of the log of the agent.
     ServiceInfo { log: bool = true },
     /// Whether this Noe answers at an address: `who` is what it says at `/_noe/who`.
     TryRoute { url: str, who: str },
@@ -390,7 +388,6 @@ pub enum Said {
     Picture { turn: str, title: str, picture: Attachment },
     /// The agent goes and comes back: `update` when another version is installed first, or `restart`.
     Bye { why: str },
-    Reached { state: Reached },
     /// Charges of other programs, from a file in `fleet-feeds`.
     Charges { file: str, lines: Vec<FeedLine> },
 }

@@ -4,18 +4,17 @@ namespace brain
 
 /// How gladly a server takes new threads, in percent of its free capacity.
 priv const WEIGHTS: [(str, u64); 4] = [("Prefer", 100), ("Normal", 50), ("Less often", 25), ("Manual only", 0)]
-priv const HOST_KINDS: str = "automatic|server|cloud|linux|desktop|laptop|mac-mini|mac-studio|mac|wsl"
+priv const HOST_KINDS: str = "automatic|server|cloud|linux|desktop|laptop"
 
 @derive(kit.Form)
 pub struct HostFields {
     @kit.Form(hint: "Up to 64 characters. Empty takes the name of the machine.") pub name: str = "",
-    @kit.Form(label: "Icon", choices: "automatic|server|cloud|linux|desktop|laptop|mac-mini|mac-studio|mac|wsl") pub icon: str = "automatic",
+    @kit.Form(label: "Icon", choices: "automatic|server|cloud|linux|desktop|laptop") pub icon: str = "automatic",
     @kit.Form(label: "New threads", choices: "Prefer|Normal|Less often|Manual only", hint: "Noe gives a new thread to the server with the most free room. With Manual only it goes there when somebody chooses this server.") pub weight: str = "Normal",
     @kit.Form(label: "Turns at the same time", hint: "0 lets its load decide") pub limit: u64 = 0,
     @kit.Form(label: "Warn when memory is used to", hint: "In percent. 0 warns when programs have to wait for memory") pub memory: u64 = 0,
     @kit.Form(label: "Warn when the processors are busy to", hint: "In percent. 0 warns when work waits and almost nothing is idle") pub cpu: u64 = 0,
     @kit.Form(label: "Warn when less disk is free than", hint: "In GB. 0 warns under 20 GB or 15 percent") pub disk: u64 = 0,
-    @kit.Form(label: "Address for SSH", hint: "For the commands below, for example mario@100.64.0.7") pub ssh: str = "",
 }
 
 /// The name in the greeting is "Linux, delta".
@@ -29,13 +28,13 @@ pub fn system_name(h: Host) -> str { h.system[0..h.system.find(", ") ?? h.system
 pub fn World.host_sign(w: World, h: Host) -> str {
     let kind = w.pref_or(.Host(h.id.clone()), "fleet.icon", h.about.kind)
     match kind {
-        "cloud" => "cloud/sky", "linux" => "terminal/sky", "desktop" => "desktop/sky", "laptop" => "laptop/sky", "mac-mini" => "mini/sky", "mac-studio" => "studio/sky", "mac" => "desktop/sky", "wsl" => "frame/sky"
+        "cloud" => "cloud/sky", "linux" => "terminal/sky", "desktop" => "desktop/sky", "laptop" => "laptop/sky"
         _ => "server/sky"
     }
 }
 pub fn World.host_kind(w: World, h: Host) -> str {
     match w.pref_or(.Host(h.id.clone()), "fleet.icon", h.about.kind) {
-        "cloud" => "Cloud machine", "linux" => "Linux machine", "desktop" => "Desktop", "laptop" => "Laptop", "mac-mini" => "Mac mini", "mac-studio" => "Mac Studio", "mac" => "Mac", "wsl" => "Windows with WSL", _ => "Server"
+        "cloud" => "Cloud machine", "linux" => "Linux machine", "desktop" => "Desktop", "laptop" => "Laptop", _ => "Server"
     }
 }
 
@@ -123,7 +122,7 @@ pub fn World.tick_hosts(mut w: World) needs { Change } {
     let at = now()
     for id in w.hosts.rows.keys() {
         let .Some(x) = w.hosts.rows.get_cloned(id) else { continue }
-        let late = w.version.len() == 64 && x.version.len() == 64 && x.version != w.version && w.online(id) && (x.about.os.is_empty() || x.about.updates)
+        let late = w.policy.updates && w.version.len() == 64 && x.version.len() == 64 && x.version != w.version && w.online(id) && (x.about.os.is_empty() || x.about.updates)
         if !late { let _ = w.fleet.behind.remove(id) } else if !w.fleet.behind.contains(id) { w.fleet.behind.insert(id.clone(), at) }
     }
     if at / SLOT_MS == w.fleet.counted { return }
@@ -193,8 +192,22 @@ pub fn World.host_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
     kit.elem(mut h, "small", [], "Off hides them in this browser only. The server goes on working.")
     kit.close(mut h, "label")
     kit.end(mut h)
+    if q.can("diagnostics.read") && w.in_all(q.user) {
+        kit.card(mut h, "Manage this server", "Check a provider, update it or review how this installation is shared.")
+        kit.div(mut h, "line")
+        for p in w.providers() {
+            if w.policy.allows(p) { kit.button(mut h, "host.provider", w.provider_title(p), "", .Plain, .Go(provider_url(x.id, p))) }
+        }
+        kit.end(mut h)
+        if q.can("access.read") {
+            kit.div(mut h, "line")
+            kit.button(mut h, "host.access", "Devices and access", "", .Ghost, .Go("/settings/devices"))
+            if w.policy.links_enabled() { kit.button(mut h, "host.links", "Linked installations", "", .Ghost, .Go("/settings/links")) }
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
     w.host_settings(mut h, x)
-    w.host_commands(mut h, x)
     kit.end(mut h)
     kit.end(mut h)
     .Some(Page { title: x.name.clone(), on: ["fleet", "host:${x.id}"], main: h.finish() })
@@ -306,25 +319,9 @@ priv fn World.host_settings(w: World, mut h: http.HtmlBuf, x: Host) {
     kit.card(mut h, "How Noe uses it", "")
     kit.form(mut h, "host-set", "/fleet/${x.id}/save", HostFields {
         name: x.name.clone(), icon: w.pref_or(of, "fleet.icon", "automatic"), weight: name, limit: x.limit,
-        memory: w.warn_at(x.id, "memory"), cpu: w.warn_at(x.id, "cpu"), disk: w.warn_at(x.id, "disk"), ssh: w.pref(of, "fleet.ssh"),
+        memory: w.warn_at(x.id, "memory"), cpu: w.warn_at(x.id, "cpu"), disk: w.warn_at(x.id, "disk"),
     }, "Save")
     kit.end(mut h)
-}
-
-/// Ready commands for the terminal of a person.
-priv fn World.host_commands(w: World, mut h: http.HtmlBuf, x: Host) {
-    let at = w.pref(.Host(x.id.clone()), "fleet.ssh")
-    if at.is_empty() && !x.about.addresses.is_empty() && !x.about.user.is_empty() { at = "${x.about.user}@${x.about.addresses[0]}" }
-    if at.is_empty() { return }
-    h.raw("<details class=\"card\"><summary data-c=\"host.commands\">Commands for a terminal</summary><div class=\"stack\">")
-    kit.say(mut h, "muted small", "Nobody needs them. Everything here works from this page too.")
-    {
-        let mac = x.about.os == "macos"
-        host_command_row(mut h, "Sign in there", "ssh $at")
-        host_command_row(mut h, "Look at the agent", if mac { "ssh $at tail -n 50 -f '~/.local/share/noe-agent/agent.log'" } else { "ssh $at journalctl --user -u noe-agent -n 50 -f" })
-        host_command_row(mut h, "Start the agent again", if mac { "ssh $at 'launchctl kickstart -k gui/$$(id -u)/noe.agent'" } else { "ssh $at systemctl --user restart noe-agent" })
-    }
-    h.raw("</div></details>")
 }
 
 /// A command with a button that copies it.
@@ -346,11 +343,6 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
             let name = f.name.trim().clone()
             if count_chars(name) > 64 { return .Some(.Wrong { form: "host-set", message: "The name has more than 64 characters." }) }
             if f.memory > 100 || f.cpu > 100 { return .Some(.Wrong { form: "host-set", message: "A percentage goes from 0 to 100." }) }
-            if !f.ssh.is_empty() && !is_ssh_address(f.ssh) { return .Some(.Wrong { form: "host-set", message: "Write the address as user@host." }) }
-            if f.ssh != w.pref(of, "fleet.ssh") {
-                if !w.is_owner(q.user) { return .Some(.Refused("Only the owner can change SSH addresses.")) }
-                if !w.pref(of, "fleet.tunnel").is_empty() { return .Some(.Wrong { form: "host-set", message: "Remove the SSH tunnel before changing its address." }) }
-            }
             let _ = w.hosts.edit(id, { mut h =>
                 h.name = if name.is_empty() { machine_name(x) } else { name.clone() }
                 h.limit = std.num.min(f.limit, 1000)
@@ -358,7 +350,6 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
             w.set_pref(of, "fleet.icon", if f.icon == "automatic" { "" } else { f.icon })
             for y in WEIGHTS { if y.0 == f.weight { w.set_pref(of, "fleet.weight", "${y.1}") } }
             for k in [("memory", f.memory), ("cpu", f.cpu), ("disk", f.disk)] { w.set_pref(of, "fleet.warn.${k.0}", if k.1 == 0 { "" } else { "${k.1}" }) }
-            w.set_pref(of, "fleet.ssh", f.ssh)
             w.judge_strain(id)
             w.touch("fleet")
             w.touch("host:$id")
@@ -376,19 +367,20 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
         "mend" => .Some(w.mend_act(q, x))
         "ways" => .Some(w.routes_act(q, x))
         "update" => {
+            if !w.policy.updates { return .Some(.Say("Updates disabled by ${w.policy.organization}.")) }
             if w.version.len() != 64 || x.version == w.version { return .Some(.Say("It has the version of this Noe.")) }
-            if w.host_work(id).0 > 0 { return .Some(.Say("Something runs there. It updates as soon as that has ended.")) }
-            w.asked_update.insert(id.clone(), now())
-            let _ = w.order(id, .Update { version: w.version.clone() })
+            if !w.online(id) { return .Some(.Say("The server is offline. Noe will try when it reconnects.")) }
+            w.release_queue.insert(id.clone(), now())
+            w.send_queued_updates(now())
             w.touch("host:$id")
+            if w.release_queue.contains(id) { return .Some(.Say("The agent will update when its work has ended.")) }
             .Some(.Done)
         }
         _ => .None
     }
 }
 
-/// `user@host`, `host` or a name from the settings of SSH, with nothing in it that a shell or SSH would take for more.
-pub fn is_ssh_address(text: str) -> bool {
+pub fn plain_host_address(text: str) -> bool {
     if text.is_empty() || text.len() > 255 || text.starts_with("-") || text.contains("@-") { return false }
     for i in 0..text.len() {
         let c = text.byte(i)
@@ -409,11 +401,11 @@ pub fn bounded_machine(m: wire.Machine) -> wire.Machine {
     out.kind = short(m.kind, 20)
     out.os = short(m.os, 20)
     out.arch = short(m.arch, 20)
-    out.user = if is_ssh_address(m.user) { m.user.clone() } else { "" }
+    out.user = if plain_host_address(m.user) { m.user.clone() } else { "" }
     out.route = short(m.route, 300)
     out.problem = short(m.problem, 300)
     out.cores = std.num.min(m.cores, 100_000)
-    out.addresses = m.addresses.filter { a => is_ssh_address(a) }
+    out.addresses = m.addresses.filter { a => plain_host_address(a) }
     out.addresses.truncate(8)
     out.routes.truncate(8)
     out.routes = out.routes.map { r => short(r, 300) }
@@ -424,6 +416,7 @@ pub fn bounded_machine(m: wire.Machine) -> wire.Machine {
 pub fn World.draw_thread_machine(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "thread-machine"), ("class", "stack")])
+    if !t.branch.is_empty() { fact(mut h, "Branch", t.branch) }
     if w.hosts.rows.get_cloned(t.host) is .Some(x) {
         kit.div(mut h, "line")
         kit.icon(mut h, w.host_sign(x))
@@ -446,9 +439,9 @@ pub fn World.touch_machines(mut w: World, host: str) {
     for id in open { if w.threads.find(id) is .Some(t) { if t.host == host { w.touch("machine:$id") } } }
 }
 
-/// The list of servers beside a new thread.
+/// A person can choose a specific worker even if it is currently the only one.
 pub fn World.host_choice(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
     let list: Vec<(str, str)> = [("", "Any server")]
-    for x in w.hosts_in_order() { if x.role == .Workers && x.machine.is_empty() { list.push((x.id.clone(), if w.online(x.id) { x.name.clone() } else { "${x.name} (${std.text.lower(w.host_state(x).word())})" })) } }
+    for x in w.hosts_in_order() { if x.role == .Workers && x.machine.is_empty() && !x.paused { list.push((x.id.clone(), if w.online(x.id) { x.name.clone() } else { "${x.name} (${std.text.lower(w.host_state(x).word())})" })) } }
     if list.len() > 1 { select(mut h, "composer.host", "host", "Server", list, "") }
 }
