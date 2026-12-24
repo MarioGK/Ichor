@@ -6,6 +6,7 @@ namespace wire
 pub struct LocalCall {
     pub server: str,
     pub tool: str = "",
+    pub method: str = "",
     /// The arguments of the tool as JSON.
     pub input: str = "{}",
     pub command: str,
@@ -17,7 +18,29 @@ pub struct LocalCall {
 
 /// A tool as its server describes it. `schema` is the JSON schema of its arguments.
 @derive(std.Json, std.Eq)
-pub struct ToolInfo { pub name: str, pub about: str = "", pub schema: str = "" }
+pub struct ToolInfo { pub name: str, pub about: str = "", pub schema: str = "", pub ui: McpUi = McpUi {} }
+
+@derive(std.Json, std.Eq)
+pub struct McpUi { pub resource: str = "", pub app: bool = true, pub model: bool = true, pub read_only: bool = false }
+
+pub fn mcp_ui(t: std.json.Value) -> McpUi {
+    let meta = t.get("_meta") ?? .Null
+    let ui = meta.get("ui") ?? .Null
+    let uri = (ui.get("resourceUri") ?? .Null).as_str() ?? ((meta.get("ui/resourceUri") ?? .Null).as_str() ?? "")
+    let visible = ui.get("visibility") ?? .Null
+    let flags = t.get("annotations") ?? .Null
+    let out = McpUi { resource: if uri.starts_with("ui://") && uri.len() <= 2048 { uri } else { "" }, read_only: (flags.get("readOnlyHint") ?? .Null).as_bool() ?? false }
+    if !visible.is_null() {
+        out.model = false
+        out.app = false
+        for i in 0..visible.len() {
+            let scope = (visible.at(i) ?? .Null).as_str() ?? ""
+            if scope == "model" { out.model = true }
+            if scope == "app" { out.app = true }
+        }
+    }
+    out
+}
 
 /// A skill that applies to a turn. The files come from `GET /agent/skill`, once for each `hash`.
 @derive(std.Json, std.Eq)
@@ -32,6 +55,13 @@ pub struct SkillFile { pub path: str, pub data: str = "", pub run: bool = false 
 pub struct SkillPack { pub commit: str = "", pub folder: str = "", pub files: Vec<SkillFile> = [], pub others: Vec<SkillSpot> = [] }
 @derive(std.Json, std.Eq)
 pub struct SkillSpot { pub folder: str, pub name: str = "", pub about: str = "" }
+
+/// Safe descriptions only. The worker never returns inline header, argument or environment values from CLI files.
+@derive(std.Json, std.Eq)
+pub struct McpFound {
+    pub name: str, pub kind: str, pub provider: str, pub file: str, pub project: str = "", pub about: str = "",
+    pub command: str = "", pub url: str = "", pub values: str = "", pub disabled: bool = false, pub unsupported: bool = false,
+}
 
 pub const SKILL_FILES: u64 = 200
 pub const SKILL_BYTES: u64 = 2_000_000
@@ -133,7 +163,7 @@ pub const MCP_VERSION: str = "2025-06-18"
 pub fn mcp_request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(method)},\"params\":$params}" }
 pub fn mcp_notice(method: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":${std.json.encode(method)}}" }
 /// The first thing that a client says.
-pub fn mcp_hello() -> str { "{\"protocolVersion\":\"$MCP_VERSION\",\"capabilities\":{},\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}" }
+pub fn mcp_hello() -> str { "{\"protocolVersion\":\"$MCP_VERSION\",\"capabilities\":{\"extensions\":{\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"]}}},\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}" }
 /// What to send for a call of a tool. `input` is JSON.
 pub fn mcp_tool_params(tool: str, input: str) -> str { "{\"name\":${std.json.encode(tool)},\"arguments\":${if input.trim().is_empty() { "{}" } else { input.clone() }}}" }
 
@@ -178,7 +208,7 @@ pub fn mcp_tools(result: str, mut out: Vec<ToolInfo>) -> str {
         if name.is_empty() || name.len() > 200 || out.len() >= TOOLS_MOST { continue }
         let schema = t.get("inputSchema") ?? .Null
         let about = (t.get("description") ?? .Null).as_str() ?? ((t.get("title") ?? .Null).as_str() ?? "")
-        out.push(ToolInfo { name, about: cut_text(about, 4000), schema: if schema.is_object() { schema.encode() } else { "{\"type\":\"object\",\"properties\":{}}" } })
+        out.push(ToolInfo { name, about: cut_text(about, 4000), schema: if schema.is_object() { schema.encode() } else { "{\"type\":\"object\",\"properties\":{}}" }, ui: mcp_ui(t) })
     }
     if out.len() >= TOOLS_MOST { return "" }
     (v.get("nextCursor") ?? .Null).as_str() ?? ""

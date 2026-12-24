@@ -113,6 +113,9 @@ pub struct Turn {
     /// Patterns of paths that it may not change.
     pub protected: Vec<str> = [],
     pub allowed: Vec<str> = [],
+    pub hidden_skills: Vec<str> = [],
+    pub hidden_servers: Vec<str> = [],
+    pub own_servers: bool = false,
 }
 
 @derive(std.Json, std.Eq)
@@ -201,6 +204,7 @@ pub enum Question {
     Skill { url: str = "", branch: str = "", folder: str = "" },
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
+    DiscoverMcp,
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },

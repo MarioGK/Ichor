@@ -1,9 +1,19 @@
 /// Codex app-server. Request ids 1 to 3 set up the session and turn.
 namespace agent
 
-fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
     let cmd = std.sys.command(cli(job.env, "codex"))
     cmd.args = ["app-server"]
+    for name in job.turn.hidden_servers { cmd.args.push("-c"); cmd.args.push("mcp_servers.${quoted(name)}.enabled=false") }
+    if !job.turn.hidden_skills.is_empty() {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let disabled: Vec<str> = []
+        for name in job.turn.hidden_skills {
+            for root in ["$home/.codex", "$home/.agents", "${job.folder}/.agents"] { disabled.push("{path=${quoted("$root/skills/$name/SKILL.md")}, enabled=false}") }
+        }
+        cmd.args.push("-c")
+        cmd.args.push("skills.config=[${std.text.join(disabled, ",")}]")
+    }
     if job.tools.len() > 0 {
         cmd.args.push("-c")
         cmd.args.push("mcp_servers.noe.command=${quoted(job.tools[0])}")

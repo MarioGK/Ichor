@@ -88,7 +88,7 @@ pub fn World.change_yourself(mut w: World, by: Caller, a: ChangeYourself) -> Res
 }
 
 /// Draws a bot again everywhere after somebody changed who it is.
-priv fn World.show_bot(mut w: World, bot: str) {
+pub fn World.show_bot(mut w: World, bot: str) {
     w.note_bot(bot)
     for part in ["side", "bots", "bot:$bot", "bot-face:$bot"] { w.touch(part) }
 }

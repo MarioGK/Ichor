@@ -96,7 +96,7 @@ priv fn World.audit_target(w: World, q: Req) -> str {
 // The page.
 
 /// The changes in a workspace and the commands of its models, newest first.
-priv fn World.audit_list(w: World, workspace: str, term: str, limit: u64) -> Vec<AuditEntry> {
+pub fn World.audit_list(w: World, workspace: str, term: str, limit: u64) -> Vec<AuditEntry> {
     let out: Vec<AuditEntry> = []
     let words = std.text.lower(term.trim())
     w.audit.rows.for_each({ _, a => if a.workspace == workspace && w.audit_has(a, words) { out.push(a.clone()) } })

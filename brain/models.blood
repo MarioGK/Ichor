@@ -180,7 +180,7 @@ pub fn World.model_or_same(w: World, workspace: str, name: str, provider: wire.P
 // --- Effort ---
 
 /// The levels of effort that a model takes. An empty key is the default model. `.None` means that nobody knows.
-priv fn World.known_efforts(w: World, workspace: str, key: str) -> Option<Vec<str>> {
+pub fn World.known_efforts(w: World, workspace: str, key: str) -> Option<Vec<str>> {
     let (provider, model) = split_model(key) ?? w.default_model(workspace)
     let shared: Option<Vec<str>> = .None
     for m in w.all_models(workspace) {

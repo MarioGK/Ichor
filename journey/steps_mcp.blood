@@ -1,7 +1,277 @@
 /// MCP apps and tools.
 namespace journey
 
-pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
-    b.enter(w)?
+pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } fails { Fault } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
+    defer std.sys.Net.close_quiet(move listener)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(listener) catch { e => fail Fault.Wrong("no port: $e") }}"
+    let memory = std.sync.Mutex.new<McpMemory>(McpMemory {})
+    defer drop_memory(move memory)
+    let done = std.sync.Atomic.new<bool>(false)
+    let ended: Result<(), Fault> = .Ok(())
+    scope {
+        let server = fork { provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 64 }) } { serve_mcp(listener, base, memory, done) } }
+        defer server.join_ok()
+        defer done.store(true, .Release)
+        ended = try mcp_day(mut b, mut w, base, memory)
+    }
+    ended?
 }
+
+priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    w.stop_brain()?
+    let now = brain.now()
+    w.write_threads([brain.Thread { id: "th_counter", title: "Counter", named: true, host: "ho_workers", created: now, updated: now }])?
+    w.start_brain()?
+    b.enter(w)?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "counter")?
+    b.fill("connection-add.url", "$base/counter/mcp")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    b.see("Show the counter", "#connection")?
+    let address = b.where()?
+    b.end_feature(.Ok(()))
+    b.feature("Thread choices")
+    let switches = try mcp_switches(mut b, w, address)
+    b.end_feature(move switches)
+    b.feature("MCP sign-in in a thread")
+    let signin = try mcp_signin(mut b, w, base)
+    b.end_feature(move signin)
+    b.feature("Finding servers and skills")
+    let found = try mcp_found(mut b, w, base)
+    b.end_feature(move found)
+    b.feature("Interactive MCP apps")
+    b.open(address)?
+    b.step("Open the counter from a real tool call")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.patience_ms = 120_000
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Call the tool counter__show once with no arguments and then reply only DONE. Do not use any other tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.wait_for("app read its resource, received its result and called its server from an opaque origin", "document.querySelector('noe-mcp iframe')?.style.height==='185px'")?
+    b.wait_for("the turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.look("mcp-app")?
+    b.step("Open the app large with either control, return, close it and open it again")?
+    b.click_for("mcp.large", .Text("Exit full screen"))?
+    b.wait_for("app fills viewport", "document.querySelector('noe-mcp :popover-open').clientWidth >= innerWidth-2")?
+    b.press("Escape")?
+    b.gone("Exit full screen")?
+    mcp_click(mut b, 0)?
+    b.see("Exit full screen")?
+    b.click_for("mcp.large", .Gone("Exit full screen"))?
+    b.click_for("mcp.close", .Text("Show app"))?
+    b.click_for("mcp.show", .Gone("Show app"))?
+    b.wait_for("app starts again", "document.querySelector('noe-mcp iframe')?.style.height==='185px'")?
+    b.proves("t3.mcp-app.fullscreen")
+
+    b.step("Decline changes, links, messages and files, then approve a single change")?
+    let requests: Vec<(u64, str)> = [(1, "Run increment?"), (2, "Open this link?"), (3, "Send this message"), (4, "counter.txt (3 bytes)")]
+    for (n, word) in requests {
+        mcp_click(mut b, n)?
+        b.see(word, ".mcp-question")?
+        b.click_for("mcp.decline", .Gone(word.clone()))?
+    }
+    if memory.with({ mut m => m.counter }) != 0 { fail Fault.Wrong("The count changed without permission") }
+    mcp_click(mut b, 1)?
+    b.see("Run increment?")?
+    b.click_for("mcp.allow", .Gone("Run increment?"))?
+    b.wait_for("the new count returned to the frame", "document.querySelector('noe-mcp iframe')?.style.height==='186px'")?
+    if memory.with({ mut m => m.counter }) != 1 { fail Fault.Wrong("The increment did not run exactly once") }
+    b.step("The next message sees the selection made in the app")?
+    b.fill("composer.text", "What is the selection code in the MCP app data supplied with this message? Reply only with the code. No tools.")?
+    b.click_for("composer.send", .Text("Mango741"))?
+    b.see("Mango741", "#turns .it .md")?
+    b.proves("t3.mcp.apps")
+    b.proves("t3.mcp-app.show")
+    b.step("Leaving the page disconnects the app")?
+    mcp_click(mut b, 5)?
+    b.see("The app left its page and stopped.")?
+    b.wait_for("the navigated frame was removed", "!document.querySelector('noe-mcp iframe')")?
+}
+
+priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fails { Fault } {
+    b.step("Choose a skill and a server just for this thread")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("skills.write", .Text("When to use it"))?
+    b.fill("skill-write.name", "counting")?
+    b.fill("skill-write.about", "When counting pears")?
+    b.fill("skill-write.text", "Count pears in pairs.")?
+    b.click_for("skill-write.save", .Page("/settings/skills/sk_"))?
+    b.click_for("skill.switch", .Text("Switch on"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("thread.menu", .Text("Tools and skills"))?
+    b.click_for("thread.tools", .Text("Settings: off · Here: off"))?
+    b.look("thread-tools")?
+    b.pick("thread-tools.switch", "counter", .Text("Settings: on · Here: off"))?
+    b.pick("thread-tools.switch", "counting", .Text("Settings: off · Here: on"))?
+    b.click_for("thread-tools.close", .Gone("Settings: off · Here: on"))?
+    b.fill("composer.text", "$$count")?
+    b.see("counting", "#suggest")?
+    b.press("Enter")?
+    b.wait_for("a skill chip", "document.querySelector('#composer [data-kind=skill]') || document.querySelector('#composer [name=text]').value.includes('noe:skill')")?
+    b.fill("composer.text", "")?
+    b.open(address)?
+    b.see("Switch off", "#connection")?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("thread.menu", .Text("Tools and skills"))?
+    b.click_for("thread.tools", .Text("Settings: on · Here: off"))?
+    b.see("Server · Workspace")?
+    b.see("Skill · Workspace")?
+    b.pick("thread-tools.reset", "counter", .Text("Settings: on · Here: on"))?
+    b.pick("thread-tools.reset", "counting", .Text("Settings: off · Here: off"))?
+    b.click_for("thread-tools.close", .Gone("Settings: on · Here: on"))?
+    b.fill("composer.text", "$$count")?
+    b.wait_for("the disabled skill is absent", "!document.querySelector('#suggest [data-value=counting]')")?
+    b.fill("composer.text", "")?
+    b.proves("t3.mcp.thread-switches")
+}
+
+priv fn mcp_signin(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+    b.step("The thread offers sign-in and the final address")?
+    w.vault()?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "the_door")?
+    b.fill("connection-add.url", "$base/door/mcp")?
+    b.click_for("connection-add.client-more", .Text("Client id"))?
+    b.fill("connection-add.client", "journey-client")?
+    b.fill("connection-add.issuer", base)?
+    b.fill("connection-add.endpoint", "$base/token")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    b.see("Somebody has to sign in", "#connection")?
+    let address = b.where()?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("mcp.signin", .Text("Continue at 127.0.0.1"))?
+    b.look("mcp-signin")?
+    b.fill("mcp.address", "wrong address")?
+    b.click_for("mcp.finish", .Text("Paste the final address starting with"))?
+    b.click_for("mcp.login-close", .Gone("Paste the final address"))?
+    b.click_for("mcp.signin", .Text("Continue at 127.0.0.1"))?
+    b.click_for("mcp.login-open", .Any)?
+    b.wait_for("the sign-in page opened separately", "document.querySelector('[data-c=\"mcp.login-open\"]').target==='_blank'")?
+    let link = b.read("document.querySelector('[data-c=\"mcp.login-open\"]').href")?
+    b.open(link)?
+    b.click_for("mcp.allow", .Text("/auth/tools?code="))?
+    let back = b.read("document.body.innerText.trim()")?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("mcp.signin", .Text("Continue at 127.0.0.1"))?
+    b.fill("mcp.address", back)?
+    b.click_for("mcp.finish", .Gone("Sign in to the_door"))?
+    b.open(address)?
+    b.see("first.letter", "#connection")?
+    b.click_and_answer("connection.signout", true, .Gone("Sign out"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("mcp.disable", .Gone("Sign in to the_door"))?
+    b.open(address)?
+    b.click_for("connection.switch", .Text("Switch off"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("mcp.dismiss", .Gone("Sign in to the_door"))?
+    b.open(address)?
+    b.see("Sign in", "#connection")?
+    b.open("${w.origin}/t/th_counter")?
+    b.gone("Sign in to the_door")?
+    b.proves("t3.mcp-app.sign-in")
+    b.proves("t3.mcp.sign-in-in-chat")
+}
+
+priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+    b.step("Read the worker's provider files without copying their literal values")?
+    let home = "${w.folder}/workers"
+    make_folder("$home/.claude/skills/oranges")?
+    std.sys.write_text("$home/.claude/skills/oranges/SKILL.md", "---\nname: oranges\ndescription: Count oranges in a basket\n---\nCount from the top.") catch { e => fail Fault.Wrong("write skill: $e") }
+    std.sys.write_text("$home/.claude/CLAUDE.md", "Use lowercase titles.") catch { e => fail Fault.Wrong("write rules: $e") }
+    std.sys.write_text("$home/.claude.json", "{\"mcpServers\":{\"found_here\":{\"url\":\"$base/key/mcp\",\"headers\":{\"X-Api-Key\":\"$MCP_KEY\"},\"disabled\":true}}}") catch { e => fail Fault.Wrong("write settings: $e") }
+    defer { let _ = try std.sys.Fs.remove("$home/.claude.json") }
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("mcp.discover", .Text("Find in agents"))?
+    b.click_for("mcp.scan", .Text("found_here"))?
+    b.see("Disabled in agent")?
+    b.see(".claude.json")?
+    b.click_for("mcp.hide", .Text("Enable"))?
+    b.click_for("mcp.hide", .Gone("Enable"))?
+    b.click_for("mcp.import", .Text("How it is reached"))?
+    b.wait_for("inline value never reached the browser", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
+    b.click_for("connection-add.save", .Text("Enter the value of X-Api-Key again"))?
+    b.fill("connection-add.headers", "X-Api-Key: $MCP_KEY")?
+    b.click("connection-add.private_headers")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    b.see("Adds two whole numbers", "#connection")?
+    b.click_for("connection.edit", .Text("Headers"))?
+    b.fill("connection-edit.name", "found_renamed")?
+    b.click("connection-edit.private_headers")?
+    b.click_for("connection-edit.save", .Sends("/save"))?
+    b.see("found_renamed", "#connection")?
+    b.see("Works", "#connection")?
+    b.wait_for("key stays private after rename", "!document.documentElement.outerHTML.includes('$MCP_KEY') && document.querySelector('[data-c=\"connection-edit.headers\"]').value.includes('$${X_API_KEY}')")?
+    b.proves("t3.mcp.secrets")
+    b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
+    b.step("Provider skills and rules appear on the Skills page")?
+    b.open("${w.origin}/settings/skills")?
+    b.see("Count oranges in a basket")?
+    b.see("CLAUDE.md")?
+    b.click_for("mcp.hide", .Text("Enable"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.fill("composer.text", "$$")?
+    b.see("This thread has no skills yet", "#suggest")?
+    b.fill("composer.text", "")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("mcp.hide", .Gone("Enable"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.fill("composer.text", "$$orange")?
+    b.see("oranges", "#suggest")?
+    b.press("Enter")?
+    b.wait_for("provider skill inserted", "document.querySelector('#composer [name=text]').value.includes('noe:skill/oranges')")?
+    b.fill("composer.text", "")?
+}
+
+priv fn mcp_click(mut b: Browser, n: u64) needs { Drive } fails { Fault } {
+    let frame = "document.querySelector('noe-mcp iframe')"
+    let _ = b.read("($frame.scrollIntoView({block:'center', behavior:'instant'}),'')")?
+    b.mouse_at(frame, "click", 0.0, n.to_f64() * 30.0 - 77.0)?
+}
+
+pub fn counter_reply(mut m: McpMemory, body: str) -> http.Response {
+    let v = std.json.Value.parse(body) ?? .Null
+    let id = (v.get("id") ?? .Null).as_u64() ?? return http.Response.status(202)
+    let params = v.get("params") ?? .Null
+    let result = match (v.get("method") ?? .Null).as_str() ?? "" {
+        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"counter","version":"1"}}"#
+        "tools/list" => r#"{"tools":[{"name":"show","description":"Show the counter","inputSchema":{"type":"object","properties":{}},"_meta":{"ui":{"resourceUri":"ui://counter/view"}}},{"name":"increment","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["app"]}}},{"name":"value","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}"#
+        "resources/read" => {
+            let uri = (params.get("uri") ?? .Null).as_str() ?? ""
+            let app = uri == "ui://counter/view"
+            "{\"contents\":[{\"uri\":${std.json.encode(uri)},\"mimeType\":\"${if app { "text/html;profile=mcp-app" } else { "text/plain" }}\",\"text\":${std.json.encode(if app { COUNTER_APP } else { "Counter" })}}]}"
+        }
+        "tools/call" => {
+            if (params.get("name") ?? .Null).as_str() == .Some("increment") { m.counter += 1 }
+            "{\"content\":[{\"type\":\"text\",\"text\":\"${m.counter}\"}],\"structuredContent\":{\"count\":${m.counter}}}"
+        }
+        _ => "{}"
+    }
+    json_reply("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+priv const COUNTER_APP: str = """
+    <style>body{margin:0}button{display:block;width:100%;height:30px}</style>
+    <button>Expand</button><button>Count</button><button>Link</button><button>Message</button><button>Save</button><button>Leave</button>
+    <script>
+    const send=(method,params={},id)=>parent.postMessage({jsonrpc:'2.0',id,method,params},'*')
+    const actions=[()=>send('ui/request-display-mode',{mode:'fullscreen'},10),()=>send('tools/call',{name:'increment'},11),
+      ()=>send('ui/open-link',{url:'https://example.org/'},12),()=>send('ui/message',{content:[{type:'text',text:'The counter'}]},13),
+      ()=>send('ui/download-file',{contents:[{type:'resource',resource:{uri:'file:///counter.txt',text:'123'}}]},14),()=>location.replace('about:blank')]
+    document.querySelectorAll('button').forEach((b,i)=>b.onclick=actions[i])
+    let result
+    onmessage=({data:m})=>{
+      if(m.id===1)send('ui/notifications/initialized')
+      if(m.method==='ui/notifications/tool-result') {result=m.params.structuredContent.count;send('resources/read',{uri:'counter://title'},2)}
+      if(m.id===2 && m.result?.contents[0].text==='Counter')send('tools/call',{name:'value'},3)
+      if(m.id===3 && m.result?.structuredContent.count===result && self.origin==='null' && !document.referrer)send('ui/notifications/size-changed',{height:185})
+      if(m.id===11 && m.result?.structuredContent.count===1)send('ui/update-model-context',{content:[{type:'text',text:'Selection code: Mango741'}]},4)
+      if(m.id===4 && m.result)send('ui/notifications/size-changed',{height:186})
+    }
+    send('ui/initialize',{},1)
+    </script>
+    """

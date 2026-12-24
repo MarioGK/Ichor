@@ -14,7 +14,18 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
     }
     let skills = if job.skills.is_empty() { "" } else { ",\"skills\":{\"paths\":[${std.json.encode("${job.skills}/${skill_place(.OpenCode)}")}]}" }
     // A tool of an MCP server can take minutes.
-    std.sys.write_text(path, "{\"permission\":${open_rules(job.turn)},\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills}") catch {
+    for name in job.turn.hidden_servers {
+        if !server.is_empty() { server.push(",") }
+        server.push("${quoted(name)}:{\"enabled\":false}")
+    }
+    let permission = open_rules(job.turn)
+    if !job.turn.hidden_skills.is_empty() {
+        let rules = "\"*\":\"allow\""
+        for name in job.turn.hidden_skills { rules.push(",${quoted(name)}:\"deny\"") }
+        let base = if permission.starts_with("{") { permission[1..permission.len()].clone() } else { "\"*\":\"allow\"}" }
+        permission = "{\"skill\":{$rules},$base"
+    }
+    std.sys.write_text(path, "{\"permission\":$permission,\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills}") catch {
         std.sys.IoError { .. } => { let _ = try std.sys.Fs.remove(path); return "" },
     }
     path

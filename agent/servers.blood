@@ -72,6 +72,14 @@ priv fn answer_local(move old: Option<LocalServer>, call: wire.LocalCall, end: u
         .Err(why) => (wire.Called { text: why, failed: true }, .None)
         .Ok(server) => {
             let s = move server
+            if !call.method.is_empty() {
+                let answer = match s.ask(call.method, call.input, end) {
+                    .Ok(text) => wire.Called { text: wire.cut_text(text, wire.RESULT_TEXT) }
+                    .Err(why) => wire.Called { text: why, failed: true }
+                }
+                return (answer, .Some(move s))
+            }
+            if call.tool.is_empty() { return (wire.Called { text: "Ready" }, .Some(move s)) }
             match s.ask("tools/call", wire.mcp_tool_params(call.tool, call.input), end) {
                 .Ok(result) => (wire.mcp_called(result), .Some(move s))
                 .Err(why) => {

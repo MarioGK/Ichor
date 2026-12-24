@@ -214,7 +214,7 @@ priv fn World.keep_offers(mut w: World, workspace: str) needs { Change } {
 }
 
 /// Asks a server for the models of Antigravity and OpenCode, which their programs have to say.
-priv fn World.ask_models(mut w: World, workspace: str) needs { Change } {
+pub fn World.ask_models(mut w: World, workspace: str) needs { Change } {
     let pool = w.pools.remove(workspace) ?? Pool {}
     let due = now() > pool.models_at + MODELS_MS
     let asked = false

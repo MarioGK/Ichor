@@ -21,7 +21,7 @@ pub fn connections_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.
     ended?
 }
 
-priv fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
+pub fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
     b.step("A signed-in person opens Noe")?
@@ -208,7 +208,9 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     }
 
     b.step("Sign out")?
-    b.click_for("connection.signout", .Gone("Sign out"))?
+    b.click_and_answer("connection.signout", false, .Any)?
+    b.see("Sign out", "#connection")?
+    b.click_and_answer("connection.signout", true, .Gone("Sign out"))?
     b.see("Sign in", "#connection")?
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
 }

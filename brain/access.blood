@@ -65,7 +65,7 @@ pub fn reading_rights() -> Vec<str> {
     out
 }
 
-priv fn among(list: [str], word: str) -> bool {
+pub fn among(list: [str], word: str) -> bool {
     for x in list { if x == word { return true } }
     false
 }
@@ -379,6 +379,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/find", "threads.read")
         rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
+        rule("POST /t/*/app/*/start", "threads.write", "Called an MCP app")
+        rule("POST /t/*/app/**", "threads.write")
+        rule("POST /t/*/tools/**", "threads.write", "Changed tools for a thread")
         rule("POST /t/*/stop", "threads.write", "Stopped a turn")
         rule("POST /t/*/rename", "threads.write", "Renamed a thread")
         rule("POST /t/*/back/*/files", "files.write", "Put the files of a thread back")

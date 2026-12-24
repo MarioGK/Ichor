@@ -20,14 +20,14 @@ pub struct Offered {
 pub struct OfferGroup { pub name: str, pub list: Vec<Offered> = [], pub note: str = "" }
 
 /// Who asks: the composer of a thread, or of a new one with this bot and project.
-pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str, pub project: str, pub user: str }
+pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str, pub project: str, pub user: str, pub model: str = "" }
 
 priv const FOUND_EACH: u64 = 12
 priv const PATHS_OLD_MS: u64 = 10_000
 
 /// `POST /composer/<what>`.
 pub fn World.composer_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let who = Asking { thread: w.threads.rows.get_cloned(q.field("thread")), workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project"), user: q.user.clone() }
+    let who = Asking { thread: w.threads.rows.get_cloned(q.field("thread")), workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project"), user: q.user.clone(), model: q.field("model") }
     if who.thread is .Some(t) { if t.workspace != q.workspace { return .Missing } }
     match q.at(1) {
         "suggest" => .Draw(draw_suggestions(w.suggestions(who, q.field("sign"), short(q.field("word"), 200), q.field("start") == "1")).into_str())
@@ -42,7 +42,7 @@ priv fn World.suggestions(mut w: World, who: Asking, sign: str, word: str, start
     match sign {
         "@" => [w.offer_bots(who, term), w.offer_files(who, term), w.offer_threads(who, term), w.offer_projects(who, term), w.offer_models(who, term), w.offer_servers(term)]
         "$" => [w.offer_skills(who, term, false)]
-        "/" => [w.offer_commands(who, term, start), w.offer_skills(who, term, true)]
+        "/" => [w.offer_commands(who, term, start), w.offer_skills(who, term, true), w.mcp_commands(who, term)]
         _ => []
     }
 }
@@ -204,6 +204,12 @@ priv fn World.offer_skills(w: World, who: Asking, term: str, slash: bool) -> Off
     let t = who.thread ?? Thread { id: "", workspace: who.workspace.clone(), bot: who.bot.clone(), project: who.project.clone() }
     let word = if term.starts_with("skill:") { term[6..term.len()].clone() } else { term.clone() }
     let found: Vec<(u64, Offered)> = []
+    let provider = if split_model(who.model) is .Some(m) { m.0.clone() } else { t.provider.clone() }
+    for row in w.mcp_provider_entries(t) {
+        if row.kind != "skill" || !row.provider.contains(title_of(provider)) || w.mcp_disabled(t, "skill", t.host).contains(row.name) { continue }
+        let fit = fits_word(plain_text(row.name), word)
+        if fit > 0 { found.push((fit, Offered { sign: "book/pink", name: row.name.clone(), about: "${row.provider} · ${short(row.about, 90)}", chip: .Some(("skill", row.name.clone())) })) }
+    }
     for r in w.skills_for(t) {
         let .Some(s) = w.skills.find(r.id) else { continue }
         let fit = fits_word(plain_text(s.name), word)

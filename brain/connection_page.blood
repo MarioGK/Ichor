@@ -49,10 +49,11 @@ priv fn World.connections_page(w: World, q: Req) -> Page needs { std.sys.Clock }
     kit.say(mut h, "muted", "MCP servers give the models more tools. Every conversation on every server gets the ones that apply to it.")
     h.safe(w.draw_connections(q.workspace))
     h.safe(w.draw_allowances(q.workspace, ""))
+    w.mcp_discovery_form(mut h, q.workspace)
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "add-connection", "Add MCP server")
-    connection_form(mut h, "connection-add", "/settings/tools/add", Connection { id: "" }, "Add server")
+    w.connection_form(mut h, "connection-add", "/settings/tools/add", Connection { id: "", workspace: q.workspace.clone() }, "Add server")
     kit.end(mut h)
     kit.dialog(mut h, "paste-connections", "Paste JSON")
     kit.form_open(mut h, "connection-paste", "/settings/tools/paste")
@@ -69,8 +70,9 @@ priv fn pair_lines(pairs: Vec<wire.Pair>, sign: str) -> str {
 }
 
 /// The form for a new server and for one that is there.
-priv fn connection_form(mut h: http.HtmlBuf, control: str, url: str, c: Connection, submit: str) {
+priv fn World.connection_form(w: World, mut h: http.HtmlBuf, control: str, url: str, c: Connection, submit: str) {
     kit.form_open(mut h, control, url)
+    w.mcp_project_field(mut h, control, c)
     kit.input(mut h, control, kit.Field { name: "name", label: "Name", value: c.name.clone(), hint: "Short, such as github", required: true })
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "How it is reached")
@@ -79,16 +81,20 @@ priv fn connection_form(mut h: http.HtmlBuf, control: str, url: str, c: Connecti
     kit.div(mut h, "for-address stack")
     kit.input(mut h, control, kit.Field { name: "url", label: "Address", value: c.url.clone(), hint: "For example https://mcp.example.com/mcp" })
     kit.input(mut h, control, kit.Field { name: "headers", label: "Headers", value: pair_lines(c.headers, ": "), kind: "area", hint: "One per line, as Name: value. A key goes into the vault by itself. $${NAME} takes a secret that is already there." })
+    kit.input(mut h, control, kit.Field { name: "private_headers", label: "Keep all header values secret", value: "", kind: "switch" })
     kit.open(mut h, "details", [("class", "replace")])
     kit.elem(mut h, "summary", [("data-c", "$control.client-more")], "Sign-in with a client of your own")
     kit.input(mut h, control, kit.Field { name: "client", label: "Client id", value: c.client.clone(), hint: "Only when the server does not take new clients by itself" })
     kit.input(mut h, control, kit.Field { name: "client_secret", label: "Client secret", value: c.client_secret.clone(), kind: "secret" })
+    kit.input(mut h, control, kit.Field { name: "issuer", label: "OAuth issuer", value: c.issuer.clone(), hint: "Required for a client secret on a different site." })
+    kit.input(mut h, control, kit.Field { name: "endpoint", label: "Token endpoint", value: c.endpoint.clone(), hint: "Exact address if the issuer sends tokens through another site." })
     kit.close(mut h, "details")
     kit.end(mut h)
     kit.div(mut h, "for-command stack")
     kit.input(mut h, control, kit.Field { name: "command", label: "Command", value: c.command.clone(), hint: "For example npx. It has to be installed on the workers." })
     kit.input(mut h, control, kit.Field { name: "args", label: "Arguments", value: std.text.join(c.args, "\n"), kind: "area", hint: "One per line" })
     kit.input(mut h, control, kit.Field { name: "env", label: "Environment", value: pair_lines(c.env, "="), kind: "area", hint: "One per line, as NAME=value. A key goes into the vault by itself. $${NAME} takes a secret that is already there." })
+    kit.input(mut h, control, kit.Field { name: "private_env", label: "Keep all environment values secret", value: "", kind: "switch" })
     kit.end(mut h)
     kit.form_end(mut h, control, submit)
 }
@@ -131,11 +137,12 @@ pub fn World.draw_connections(w: World, workspace: str) -> http.SafeHtml needs {
             kit.end(mut h)
             kit.say(mut h, "muted small mono wraps", connection_place_text(c))
             if first { kit.say(mut h, "", "${w.name_from(c.proposed)}: ${c.why}") }
-            kit.say(mut h, "muted small", w.reach_text(c.wide, c.rules))
+            kit.say(mut h, "muted small", "${w.mcp_scope_text(c)} · ${w.reach_text(c.wide, c.rules)}")
             kit.end(mut h)
         }
     }
     if !any { kit.empty(mut h, "No MCP servers yet", "Add one here, or let a bot propose one.") }
+    w.mcp_inventory(mut h, workspace, false)
     kit.end(mut h)
     h.finish()
 }
@@ -152,7 +159,7 @@ priv fn World.connection_page(w: World, q: Req) -> Option<Page> needs { std.sys.
     kit.card(mut h, "", "")
     kit.open(mut h, "details", [("class", "replace")])
     kit.elem(mut h, "summary", [("data-c", "connection.edit")], "Change the settings")
-    connection_form(mut h, "connection-edit", "/settings/tools/${c.id}/save", c, "Save")
+    w.connection_form(mut h, "connection-edit", "/settings/tools/${c.id}/save", c, "Save")
     kit.close(mut h, "details")
     kit.end(mut h)
     kit.end(mut h)
@@ -179,6 +186,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     kit.badge(mut h, tone, word)
     kit.end(mut h)
     kit.say(mut h, "muted small mono wraps", connection_place_text(c))
+    kit.say(mut h, "muted small", w.mcp_scope_text(c))
     if !c.error.is_empty() { kit.elem(mut h, "div", [("class", "wrong wraps"), ("role", "status")], c.error) }
     if !c.proposed.is_empty() {
         kit.say(mut h, "", "${w.name_from(c.proposed)} proposes it: ${c.why}")
@@ -203,7 +211,10 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     if c.kind == .Address {
         let signed = !c.auth.sealed.is_empty()
         kit.button(mut h, "connection.signin", if signed { "Sign in again" } else { "Sign in" }, "key", if c.locked { .Main } else { .Ghost }, .Post("$url/signin"))
-        if signed { kit.button(mut h, "connection.signout", "Sign out", "", .Ghost, .Post("$url/signout")) }
+        if signed { kit.button(mut h, "connection.signout", "Sign out", "", .Ghost, .Sure { url: "$url/signout", question: "Sign out of ${c.name} for everyone using this server?" }) }
+    } else {
+        let eager = w.pref(.Workspace(c.workspace.clone()), "mcp.eager.$id") == "on"
+        kit.button(mut h, "connection.eager", if eager { "Start on first use" } else { "Start with every session" }, "", .Plain, .Post("$url/eager"))
     }
     kit.button(mut h, "connection.switch", if c.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("$url/switch"))
     kit.button(mut h, "connection.remove", "Remove", "trash", .Icon, .Sure { url: "$url/remove", question: "Remove ${c.name}? Its tools and its secrets go too." })

@@ -28,7 +28,7 @@ pub struct ListAgents {}
 @kit.Args(tool: "start_thread", about: "Gives an agent a new piece of work. It runs on another machine. Its result arrives in this conversation as a message, so end your turn instead of waiting.")
 pub struct StartThread {
     @kit.Args(about: "Id or name of the agent", required: true) pub agent: str = "",
-    @kit.Args(about: "The whole task. The agent sees nothing else: goal, context, limits, and when it is done.", required: true) pub task: str = "",
+    @kit.Args(about: "The whole task, up to 8,000 characters: goal, context, limits, and when it is done.", required: true) pub task: str = "",
     @kit.Args(about: "A short title, at most six words") pub title: str = "",
     @kit.Args(about: "Id or name of the project to work in. Without one the thread gets an empty folder.") pub project: str = "",
     @kit.Args(about: "True when it should only plan and change nothing. Its plan arrives here. message_thread lets it begin.") pub plan: bool = false,
@@ -93,12 +93,17 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     [
         CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), MessageThread.entry(),
         ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(), SuggestBot.entry(),
+        McpWorkspace.entry(), McpModel.entry(), McpReadSkill.entry(), McpSaveSkill.entry(),
     ]
 }
 
 pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if name == "message_bot" && !by.thread.agent.is_empty() { return w.message_bot(by, read_args<MessageBot>(args)?) }
     if !is_bot(by) { return .Err("There is no tool named $name.") }
+    if name == "workspace_info" { return w.mcp_workspace(by, read_args<McpWorkspace>(args)?) }
+    if name == "set_bot_model" { return w.mcp_set_model(by, read_args<McpModel>(args)?) }
+    if name == "read_skill" { return w.mcp_read_skill(by, read_args<McpReadSkill>(args)?) }
+    if name == "save_skill" { return w.mcp_save_skill(by, read_args<McpSaveSkill>(args)?) }
     match name {
         "create_agent" => w.create_agent(by, read_args<CreateAgent>(args)?)
         "change_agent" => w.change_agent(by, read_args<ChangeAgent>(args)?)
@@ -156,11 +161,15 @@ priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<s
     let bot = by.thread.bot.clone()
     let agent = w.agent_or_error(bot, a.agent)?
     if a.task.trim().is_empty() { return .Err("The task is empty.") }
+    let count: u64 = 0
+    for _ in a.task.chars() { count += 1 }
+    if count > 8000 { return .Err("A task can have up to 8,000 characters.") }
     let project = w.project_or_error(bot, a.project)?
+    let task = w.mcp_handoff(by.thread, project, a.task.trim())
     let id = w.create_thread(NewThread {
         title: short(one_line(a.title.trim()), 80), bot: bot.clone(), agent: agent.id.clone(), project, parent: by.thread.id.clone(), plan: if a.plan { "on" } else { "" },
     })
-    w.say(id, .Bot, bot, a.task.trim(), [])
+    w.say(id, .Bot, bot, task, [])
     let waits = match w.threads.rows.get_cloned(id) { .Some(t) => t.state == .Queued, .None => false }
     .Ok("${agent.name} has the task in the thread $id. ${if waits { "No server is free yet, so it starts by itself as soon as one is. " } else { "" }}The result arrives here as a message. Do not wait for it: go on with something else, or end your turn.")
 }

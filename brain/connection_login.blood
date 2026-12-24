@@ -77,6 +77,10 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
     }
     // Older servers are their own place to sign in.
     let issuer = if info.authorization_servers.is_empty() { origin_of(url) } else { info.authorization_servers[0].clone() }
+    if !c.issuer.is_empty() {
+        if !info.authorization_servers.is_empty() && !info.authorization_servers.contains(c.issuer) { return .Err("The server did not name the configured issuer.") }
+        issuer = c.issuer.clone()
+    } else if !secret.is_empty() && origin_of(issuer) != origin_of(url) { return .Err("Set the OAuth issuer before sharing a client secret with another site.") }
     check_login_url(issuer, near)?
     let at = IssuerInfo {}
     let looked = known_places(issuer, "oauth-authorization-server")
@@ -98,6 +102,9 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
         if base != (if at.issuer.ends_with("/") { at.issuer[0..at.issuer.len() - 1].clone() } else { at.issuer.clone() }) { return .Err("The place to sign in calls itself ${at.issuer} and not $issuer.") }
     }
     for x in [at.authorization_endpoint.clone(), at.token_endpoint.clone()] { check_login_url(x, near)? }
+    if !c.endpoint.is_empty() {
+        if at.token_endpoint != c.endpoint { return .Err("The token endpoint differs from the configured address.") }
+    } else if !secret.is_empty() && origin_of(at.token_endpoint) != origin_of(issuer) { return .Err("Set the exact token endpoint before sharing a client secret with another site.") }
     let auth = ConnectionAuth { issuer: at.issuer.clone(), authorize: at.authorization_endpoint.clone(), token: at.token_endpoint.clone(), resource: if info.resource.is_empty() { url[0..url.find("?") ?? url.len()].clone() } else { info.resource.clone() } }
     auth.scope = hint_value(hint, "scope")
     if auth.scope.is_empty() { auth.scope = std.text.join(info.scopes_supported, " ") }
@@ -134,7 +141,7 @@ priv fn known_places(url: str, name: str) -> Vec<str> {
 }
 
 /// A server that is not nearby must not send the brain to a machine that is.
-priv fn check_login_url(url: str, near: bool) -> Result<(), str> {
+pub fn check_login_url(url: str, near: bool) -> Result<(), str> {
     check_address(url)?
     if !near && (is_near(host_of_url(url)) || !url.starts_with("https://")) { return .Err("The server names a place to sign in that cannot be used: ${host_of_url(url)}.") }
     .Ok(())
@@ -193,6 +200,7 @@ priv fn finish_login(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
         match kept {
             .Ok(k) => {
                 w.keep_tokens(id, l.auth, k.0, k.1)
+                if w.connections.find(id) is .Some(c) { w.mcp_notice_changed(c.workspace) }
                 w.end_conversations(id)
                 w.test_connection(id)
             }

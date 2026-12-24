@@ -8,7 +8,7 @@ pub const MCP_KEY: str = "tall-green-lamp-731k"
 pub const WEATHER_KEY: str = "quiet-river-stone-58"
 
 /// What the sign-in remembers: the code that is good now, its challenge, and the token and renewal key that are good.
-pub struct McpMemory { challenge: str = "", client: str = "", access: str = "", refresh: str = "", renewed: u64 = 0, count: u64 = 0 }
+pub struct McpMemory { challenge: str = "", client: str = "", access: str = "", refresh: str = "", renewed: u64 = 0, count: u64 = 0, counter: u64 = 0 }
 
 priv const OLD_STREAM: u32 = 3
 
@@ -24,6 +24,7 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
         b.add(.Get, "/authorize", 8)?
         b.add(.Get, "/allow", 9)?
         b.add(.Post, "/token", 10)?
+        b.add(.Post, "/counter/mcp", 11)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let body = std.bytes.to_str(req.body_bytes()) ?? ""
@@ -59,12 +60,17 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
                 let state = http.Form.get_cloned(form, "state") ?? ""
                 let right = memory.with({ mut m =>
                     m.challenge = http.Form.get_cloned(form, "code_challenge") ?? ""
-                    m.client == (http.Form.get_cloned(form, "client_id") ?? "") && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
+                    let client = http.Form.get_cloned(form, "client_id") ?? ""
+                    (client == "journey-client" || m.client == client) && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
                 })
                 if !right { return .Reply(http.Response.status(400)) }
+                if http.Form.get_cloned(form, "client_id") == .Some("journey-client") {
+                    return .Reply(http.Response.text(200, "$back?code=good-code&state=$state&iss=$base"))
+                }
                 .Reply(http.Response.empty(302).with_header("Location", "$back?code=good-code&state=$state&iss=$base"))
             }
             10 => .Reply(memory.with({ mut m => token_reply(mut m, http.Form.parse(body)) }))
+            11 => .Reply(memory.with({ mut m => counter_reply(mut m, body) }))
             _ => .Reply(http.Response.status(meta.match_status))
         }
     }
@@ -75,7 +81,7 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
     }
 }
 
-priv fn json_reply(move text: str) -> http.Response { http.Response.text(200, move text).with_content_type("application/json") }
+pub fn json_reply(move text: str) -> http.Response { http.Response.text(200, move text).with_content_type("application/json") }
 
 /// Tokens last one second, so that Noe has to renew them, and every renewal key works once.
 priv fn token_reply(mut m: McpMemory, form: Vec<(str, str)>) -> http.Response {

@@ -45,6 +45,10 @@ pub struct Connection {
     pub why: str = "",
     pub ask: str = "",
     pub created: u64 = 0,
+    pub revision: str = "",
+    pub project: str = "",
+    pub issuer: str = "",
+    pub endpoint: str = "",
 }
 
 /// An exception for one bot, agent or project.
@@ -52,7 +56,7 @@ pub struct Connection {
 pub struct Reach { pub who: str = "", pub on: bool = false }
 
 @derive(std.Json, std.Eq)
-pub struct ConnectionTool { pub name: str = "", pub about: str = "", pub schema: str = "", pub off: bool = false }
+pub struct ConnectionTool { pub name: str = "", pub about: str = "", pub schema: str = "", pub off: bool = false, pub ui: wire.McpUi = wire.McpUi {} }
 
 /// The sign-in with OAuth. `sealed` holds the tokens and the secret of the client, encrypted with age.
 @derive(std.Json, std.Eq)
@@ -88,6 +92,7 @@ pub struct ConnectionState {
     pub renewing: Set<str> = Set.new(),
     /// Conversations with servers, one for each thread.
     pub sessions: Map<str, McpPlace> = Map.new(),
+    pub context: Map<str, str> = Map.new(),
 }
 
 pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u64 }
@@ -95,7 +100,9 @@ pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u6
 pub struct ConnectionJob { pub connection: str, pub work: ConnectionWork }
 pub enum ConnectionWork {
     Test,
-    Call { call: str, turn: str, thread: str, tool: str, input: str },
+    Call { call: str, turn: str, thread: str, tool: str, input: str, revision: str },
+    App { call: str, thread: str, item: str, method: str, params: str, approved: bool },
+    Catalog { call: str, turn: str, thread: str, method: str, params: str },
     Login { user: str },
     Finish { code: str, login: ConnectionLogin },
 }
@@ -115,7 +122,7 @@ pub fn reaches(t: Thread, workspace: str, wide: bool, rules: Vec<Reach>) -> bool
 pub fn World.connections_for(w: World, t: Thread) -> Vec<Connection> {
     let out: Vec<Connection> = []
     if is_tidy(t) { return out }
-    w.connections.rows.for_each({ _, c => if !c.off && c.proposed.is_empty() && reaches(t, c.workspace, c.wide, c.rules) { out.push(c.clone()) } })
+    w.connections.rows.for_each({ _, c => if w.mcp_in_scope(t, c) && w.mcp_enabled(t, c.id, !c.off && reaches(t, c.workspace, c.wide, c.rules)) { out.push(c.clone()) } })
     out
 }
 
@@ -124,7 +131,7 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
     let out: Vec<str> = []
     for c in w.connections_for(by.thread) {
         for t in c.tools {
-            if t.off { continue }
+            if t.off || !t.ui.model { continue }
             out.push("{\"name\":${std.json.encode(wire.tool_label(c.name, t.name))},\"description\":${std.json.encode(t.about)},\"inputSchema\":${if t.schema.is_empty() { "{\"type\":\"object\"}" } else { t.schema.clone() }}}")
         }
     }
@@ -133,11 +140,10 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
 
 /// A call to a tool of a server. Nothing waits here: the brain makes the call in the background, or the agent does it.
 pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -> wire.Called needs { Change } {
-    let server = label[0..label.find("__") ?? label.len()].clone()
     for c in w.connections_for(by.thread) {
-        if c.name != server { continue }
+        if !label.starts_with("${c.name}__") { continue }
         for t in c.tools {
-            if t.off || wire.tool_label(c.name, t.name) != label { continue }
+            if t.off || !t.ui.model || wire.tool_label(c.name, t.name) != label { continue }
             if input.len() > 1_000_000 { return wire.Called { text: "The arguments are larger than 1 MB.", failed: true } }
             if c.kind == .Command {
                 return match w.local_call(c, by.thread, t.name, input) {
@@ -147,7 +153,7 @@ pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -
             }
             let id = new_id("ca")
             w.connecting.open.insert(id.clone(), by.turn.clone())
-            w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Call { call: id.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), tool: t.name.clone(), input: input.clone() } })
+            w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Call { call: id.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), tool: t.name.clone(), input: input.clone(), revision: c.revision.clone() } })
             return wire.Called { text: "", wait: id }
         }
     }
@@ -167,7 +173,7 @@ pub fn World.call_result(mut w: World, by: Caller, id: str) -> wire.Called {
 }
 
 /// Everything that an agent needs to run a server. The values travel with the call and are never written down.
-priv fn World.local_call(w: World, c: Connection, t: Thread, tool: str, input: str) -> Result<wire.LocalCall, str> {
+pub fn World.local_call(w: World, c: Connection, t: Thread, tool: str, input: str) -> Result<wire.LocalCall, str> {
     let env: Vec<wire.Pair> = []
     for p in c.env { env.push(wire.Pair { name: p.name.clone(), value: w.fill(p.value, t, c.id)? }) }
     let hide: Vec<str> = []
@@ -183,7 +189,8 @@ priv fn secret_refs(text: str) -> Result<Vec<str>, str> {
     let at: u64 = 0
     while (try text.find_from("$${", at)).ok() is .Some(from) {
         let end = text.find_from("}", from) ?? return .Err("A $${ has no end.")
-        out.push(secret_name(text[from + 2..end].clone())?)
+        let ref = text[from + 2..end].clone().replace("env:", "")
+        out.push(secret_name(ref[0..ref.find(":-") ?? ref.len()].clone())?)
         at = end + 1
     }
     .Ok(out)
@@ -192,8 +199,14 @@ priv fn secret_refs(text: str) -> Result<Vec<str>, str> {
 /// Puts the values of the vault into a text. A value of the server itself wins over one of the bot, and that over one
 /// for everybody.
 pub fn World.fill(w: World, text: str, t: Thread, owner: str) -> Result<str, str> {
-    let out = text.clone()
+    let out = ""
+    let cursor: u64 = 0
     for name in secret_refs(text)? {
+        let start = text.find_from("$${", cursor) ?? return .Err("A variable could not be read.")
+        let end = text.find_from("}", start) ?? return .Err("A variable could not be read.")
+        let part = text[start..end].clone()
+        out.push(text[cursor..start].clone())
+        cursor = end + 1
         let best: u64 = 0
         let value = ""
         w.secrets.rows.for_each({ id, s =>
@@ -205,9 +218,13 @@ pub fn World.fill(w: World, text: str, t: Thread, owner: str) -> Result<str, str
                 }
             }
         })
-        if best == 0 { return .Err("The secret $name is not in the vault, or this conversation may not use it. A person can add it in Settings, Secrets.") }
-        out = out.replace("$${$name}", value)
+        if best == 0 || value.is_empty() {
+            if (try part.find(":-")).ok() is .Some(at) { value = part[at + 2..part.len()].clone() }
+            else if best == 0 { return .Err("The secret $name is not in the vault, or this conversation may not use it. A person can add it in Settings, Secrets.") }
+        }
+        out.push(value)
     }
+    out.push(text[cursor..text.len()].clone())
     .Ok(out)
 }
 
@@ -241,6 +258,11 @@ priv fn is_open_header(name: str) -> bool {
 @derive(std.Json)
 pub struct ConnectionDraft {
     pub name: str = "",
+    pub project: str = "",
+    pub issuer: str = "",
+    pub endpoint: str = "",
+    pub private_headers: bool = false,
+    pub private_env: bool = false,
     pub kind: ConnectionKind = ConnectionKind.Address,
     pub url: str = "",
     pub headers: Vec<wire.Pair> = [],
@@ -257,13 +279,18 @@ pub struct ConnectionVault { pub server: str, pub name: str, pub value: str, pub
 
 /// Checks a draft, and takes every secret value out of it. `${NAME}` stays in its place.
 pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
-    if !wire.is_plain_name(d.name, 24) { return .Err("The name needs 1 to 24 small letters, digits or dashes, such as github.") }
-    if d.name == "noe" { return .Err("The name noe is taken by the tools of Noe.") }
+    if !mcp_name(d.name) { return .Err("Start with a letter and use up to 48 small letters, digits, dashes or underscores.") }
+    if d.name == "noe" || d.name == "t3-code" || d.name == "t3-code-direct" { return .Err("The name ${d.name} is reserved.") }
     if d.kind == .Address {
         d.command = ""
         d.args = []
         d.env = []
         check_address(d.url)?
+        for address in [d.issuer.clone(), d.endpoint.clone()] {
+            if address.is_empty() { continue }
+            if d.client.is_empty() || address.contains("$${") { return .Err("Use a client id and a fixed OAuth address.") }
+            check_login_url(address, is_near(host_of_url(d.url)))?
+        }
         for i in 0..d.headers.len() {
             let name = d.headers[i].name.clone()
             if name.is_empty() { return .Err("A header has no name.") }
@@ -271,7 +298,7 @@ pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> R
                 let b = name.byte(k)
                 if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_') { return .Err("$name is not the name of a header.") }
             }
-            d.headers[i].value = hide_value(d.name, name, d.headers[i].value, !is_open_header(name) && (is_private(name, d.headers[i].value) || d.headers[i].value.len() >= 8), mut vault)?
+            d.headers[i].value = hide_value(d.name, name, d.headers[i].value, d.private_headers || (!is_open_header(name) && (is_private(name, d.headers[i].value) || d.headers[i].value.len() >= 8)), mut vault)?
         }
         if !d.client_secret.is_empty() { d.client_secret = hide_value(d.name, "CLIENT_SECRET", d.client_secret, true, mut vault)? }
         return .Ok(())
@@ -280,6 +307,8 @@ pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> R
     d.headers = []
     d.client = ""
     d.client_secret = ""
+    d.issuer = ""
+    d.endpoint = ""
     if d.command.trim().is_empty() || d.command.contains("\n") { return .Err("${d.name} needs a command, such as npx.") }
     if d.command.trim().contains(" ") && !d.command.starts_with("/") { return .Err("Write only the program as the command. Its arguments go into their own field, one per line.") }
     if d.args.len() > 100 { return .Err("${d.name} has too many arguments.") }
@@ -298,7 +327,7 @@ pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> R
         let name = d.env[i].name.clone()
         if !is_variable(name) { return .Err("$name is not a name for a variable.") }
         if name.starts_with("NOE_") || name.starts_with("LD_") || name.starts_with("DYLD_") { return .Err("The variable $name is used by the system.") }
-        d.env[i].value = hide_value(d.name, name, d.env[i].value, is_private(name, d.env[i].value), mut vault)?
+        d.env[i].value = hide_value(d.name, name, d.env[i].value, d.private_env || is_private(name, d.env[i].value), mut vault)?
     }
     .Ok(())
 }
@@ -320,6 +349,7 @@ priv fn is_variable(name: str) -> bool {
 /// The value as it may be stored. A secret goes into the vault under the name of its header or variable.
 priv fn hide_value(server: str, name: str, given: str, secret: bool, mut vault: Vec<ConnectionVault>) -> Result<str, str> {
     let value = given.trim().replace("$${env:", "$${")
+    if value == "ENTER_VALUE" { return .Err("Enter the value of $name again, or remove it.") }
     if !secret_refs(value)?.is_empty() || value.is_empty() || !secret { return .Ok(value) }
     let front = ""
     for word in ["Bearer ", "bearer ", "Basic ", "token "] {
@@ -409,7 +439,8 @@ priv fn read_drafts(sent: Vec<(str, str)>, mut out: Vec<ConnectionDraft>) -> Res
     if !q.field("json").trim().is_empty() { return read_pasted(q.field("json"), mut out) }
     if q.field("kind").is_empty() { return .Err("Paste the settings of a server first.") }
     let d = ConnectionDraft {
-        name: wire.plain_name(q.field("name"), 24), kind: if q.field("kind") == "command" { .Command } else { .Address }, url: q.field("url").trim(),
+        name: std.text.ascii_lower_str(q.field("name").trim()), kind: if q.field("kind") == "command" { .Command } else { .Address }, url: q.field("url").trim(),
+        project: q.field("project"), issuer: q.field("issuer").trim(), endpoint: q.field("endpoint").trim(), private_headers: q.field("private_headers") == "on", private_env: q.field("private_env") == "on",
         command: q.field("command").trim(), client: q.field("client").trim(), client_secret: q.field("client_secret").trim(),
     }
     d.headers = read_pairs(q.field("headers"), ":")?
@@ -445,7 +476,12 @@ priv fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str>
         let s = values[i].clone()
         let name = keys[i].clone()
         if !s.is_object() { return .Err("$name does not describe a server.") }
-        let d = ConnectionDraft { name: wire.plain_name(name, 24) }
+        let d = ConnectionDraft { name: std.text.ascii_lower_str(name.trim()) }
+        let oauth = s.get("oauth") ?? .Null
+        d.client = text_at(oauth, "clientId")
+        d.client_secret = text_at(oauth, "clientSecret")
+        d.issuer = text_at(oauth, "issuer")
+        d.endpoint = text_at(oauth, "tokenEndpoint")
         for key in ["url", "serverUrl", "httpUrl"] { if d.url.is_empty() { d.url = text_at(s, key) } }
         d.kind = if d.url.is_empty() { .Command } else { .Address }
         let command = s.get("command") ?? .Null
@@ -481,9 +517,9 @@ priv fn pairs_of(v: std.json.Value) -> Vec<wire.Pair> {
 
 // --- Changes ---
 
-pub fn World.connection_named(w: World, workspace: str, name: str) -> Option<Connection> {
+pub fn World.connection_named(w: World, workspace: str, name: str, project: str = "") -> Option<Connection> {
     let found: Option<Connection> = .None
-    w.connections.rows.for_each({ _, c => if c.workspace == workspace && c.name == name { found = .Some(c.clone()) } })
+    w.connections.rows.for_each({ _, c => if c.workspace == workspace && c.name == name && c.project == project { found = .Some(c.clone()) } })
     found
 }
 
@@ -521,13 +557,17 @@ priv fn World.drop_connection_secret(mut w: World, id: str) needs { Change } {
 pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
     let c = old.clone()
     // Another place is another account.
-    if c.url != d.url || c.client != d.client {
+    if c.url != d.url || c.client != d.client || c.issuer != d.issuer || c.endpoint != d.endpoint || c.client_secret != d.client_secret {
         c.auth = ConnectionAuth {}
         c.sse = false
         c.locked = false
         w.forget_tokens(c.id)
     }
     c.name = d.name.clone()
+    c.revision = new_id("rev")
+    c.project = d.project.clone()
+    c.issuer = d.issuer.clone()
+    c.endpoint = d.endpoint.clone()
     c.kind = d.kind
     c.url = d.url.clone()
     c.headers = d.headers.clone()
@@ -556,7 +596,7 @@ pub fn World.forget_tokens(mut w: World, id: str) {
 }
 
 /// One thing at a time for each server. Something that never ended, such as a worker that went away, does not block it.
-priv fn World.claim_connection(mut w: World, id: str) -> bool needs { std.sys.Clock } {
+pub fn World.claim_connection(mut w: World, id: str) -> bool needs { std.sys.Clock } {
     if (w.connecting.busy.get_cloned(id) ?? 0) + 180_000 > now() { return false }
     w.connecting.busy.insert(id.clone(), now())
     true
@@ -618,7 +658,7 @@ pub fn World.connection_tested(mut w: World, id: str, found: Result<Vec<wire.Too
             for t in list {
                 let off = false
                 for old in c.tools { if old.name == t.name { off = old.off } }
-                tools.push(ConnectionTool { name: t.name.clone(), about: w.mask(t.about), schema: t.schema.clone(), off })
+                tools.push(ConnectionTool { name: t.name.clone(), about: w.mask(t.about), schema: t.schema.clone(), off, ui: t.ui.clone() })
             }
         }
     }
@@ -672,12 +712,15 @@ pub fn World.tick_connections(mut w: World) needs { Change } {
 pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.allowances_act(q) is .Some(done) { return done }
     let id = q.at(2)
+    if id == "discover" { return w.mcp_discover(q) }
+    if id == "hide" { return w.mcp_hide(q) }
     if id == "add" || id == "paste" {
         let form = if id == "add" { "connection-add" } else { "connection-paste" }
         let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form, message: why } }
         let names: Vec<str> = []
         for d in drafts {
-            if names.contains(d.name) || w.connection_named(q.workspace, d.name) is .Some(_) { return .Wrong { form, message: "There is already a server with the name ${d.name}." } }
+            if !d.project.is_empty() && w.workspace_of_project(d.project) != .Some(q.workspace.clone()) { return .Missing }
+            if names.contains(d.name) || w.connection_named(q.workspace, d.name, d.project) is .Some(_) { return .Wrong { form, message: "There is already a server with the name ${d.name}." } }
             names.push(d.name.clone())
         }
         let last = ""
@@ -690,17 +733,31 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(c) = w.connections.rows.get_cloned(id) else { return .Missing }
     if c.workspace != q.workspace { return .Missing }
     match q.at(3) {
+        "login" => return w.mcp_login_act(q, c)
+        "eager" => {
+            if c.kind != .Command || !c.proposed.is_empty() { return .Missing }
+            let key = "mcp.eager.$id"
+            let on = w.pref(.Workspace(c.workspace.clone()), key) == "on"
+            w.set_pref(.Workspace(c.workspace.clone()), key, if on { "" } else { "on" })
+        }
+        "dismiss" => {
+            w.set_pref(.Workspace(c.workspace.clone()), "mcp.dismiss.$id", "yes")
+            w.mcp_notice_changed(c.workspace)
+        }
         "save" => {
             let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form: "connection-edit", message: why } }
             let .Some(d) = drafts.get_cloned(0) else { return .Missing }
-            if w.connection_named(c.workspace, d.name) is .Some(other) { if other.id != id { return .Wrong { form: "connection-edit", message: "There is already a server with the name ${d.name}." } } }
+            if !d.project.is_empty() && w.workspace_of_project(d.project) != .Some(q.workspace.clone()) { return .Missing }
+            if w.connection_named(c.workspace, d.name, d.project) is .Some(other) { if other.id != id { return .Wrong { form: "connection-edit", message: "There is already a server with the name ${d.name}." } } }
             w.keep_connection(c, d, vault)
             return .Go("/settings/tools/$id")
         }
         "test" => w.test_connection(id)
         "switch" => {
             let _ = w.connections.edit(id, { mut x => x.off = !x.off })
+            w.end_conversations(id)
             if c.off { w.test_connection(id) }
+            w.mcp_notice_changed(c.workspace)
         }
         "remove" => {
             w.drop_connection(id)
@@ -726,6 +783,7 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
                 x.auth.since = 0
                 x.locked = true
             })
+            w.mcp_notice_changed(c.workspace)
         }
         "tool" => {
             let label = q.at(4)

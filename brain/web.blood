@@ -224,8 +224,10 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
         if first == "page" {
             let html: Option<str> = if second == "showcase" { .Some(SHOWCASE_HTML.clone()) } else { .None }
-            world.with_mutex { mut w => if w.items.find(second) is .Some(i) { if i.kind == .Page { html = .Some(i.output.clone()) } } }
+            let app = false
+            world.with_mutex { mut w => if w.items.find(second) is .Some(i) { if i.kind == .Page { html = .Some(i.output.clone()); app = !i.mcp.server.is_empty() } } }
             let .Some(text) = html else { return .Reply(http.Response.status(404)) }
+            if app { return .Reply(mcp_frame(text)) }
             // The page comes from a model. It gets the rules of the frame, not those of Noe.
             let own = if q.asked("source") == "1" { http.Response.text(200, text) } else { http.Response.text(200, kit.wrap_frame(text)).with_content_type("text/html; charset=utf-8") }
             return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()))
@@ -402,7 +404,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
 priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub, std.sys.Process } {
     let token = req.bearer() ?? ""
-    if what == "tool" || what == "tools" || what == "call" || what == "skill" {
+    if what == "tool" || what == "tools" || what == "call" || what == "skill" || what == "eager" {
         let reply = http.Response.status(401)
         world.with_mutex { mut w => reply = w.tool_call(token, req, what) }
         return .Reply(reply)

@@ -316,6 +316,7 @@ pub struct Item {
     pub tool: str = "",
     pub input: str = "",
     pub output: str = "",
+    pub mcp: McpApp = McpApp {},
     pub done: bool = true,
     pub failed: bool = false,
     pub files: Vec<str> = [],

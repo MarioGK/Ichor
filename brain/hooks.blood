@@ -94,6 +94,10 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("pull-push:") || part.starts_with("pull-commit:") || part.starts_with("pull-text:") { w.pull_make_answer(part, answer) }
     if part.starts_with("forge-") { w.forge_answer(part, answer) }
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
+    if part.starts_with("mcp-found:") {
+        let bits = part.split(":")
+        if bits.len() == 4 { w.touch("connectionlist:${bits[1]}"); w.touch("skilllist:${bits[1]}") }
+    }
     if part.starts_with("skill-get:") { w.skill_answer(part, answer) }
 }
 

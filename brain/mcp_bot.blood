@@ -1,0 +1,126 @@
+/// Bot tools read only the caller's workspace. No account file, process environment or vault value is part of a reply.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "workspace_info", about: "Read this workspace's settings and tools, last 30 days of usage, audit (owner only), enabled models or your bot's saved model. Refresh asks connected accounts for models.")
+pub struct McpWorkspace {
+    @kit.Args(choices: "settings|usage|audit|models|model|refresh", required: true) pub section: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "set_bot_model", about: "Change your own bot's provider, model and effort for future turns. Omit provider and model together to use the workspace default.")
+pub struct McpModel {
+    pub provider: str = "",
+    pub model: str = "",
+    @kit.Args(choices: "low|medium|high|xhigh", required: true) pub effort: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_skill", about: "Read an enabled skill's SKILL.md in parts of up to 20,000 characters. List names with list_tools_and_skills.")
+pub struct McpReadSkill { @kit.Args(required: true) pub name: str = "", pub offset: u64 = 0 }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "save_skill", about: "Propose a new workspace skill for approval. Give a lowercase name, description and up to 32,000 characters of instructions.")
+pub struct McpSaveSkill {
+    @kit.Args(required: true) pub name: str = "",
+    @kit.Args(required: true) pub description: str = "",
+    @kit.Args(required: true) pub instructions: str = "",
+}
+
+pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str, str> {
+    for s in w.skills_for(by.thread) {
+        if s.name != a.name { continue }
+        for f in w.files_of(s.id) {
+            if f.path != "SKILL.md" { continue }
+            let text = w.mask(skill_text(f) ?? "")
+            let at: u64 = 0
+            let count: u64 = 0
+            let from: u64 = 0
+            while at < text.len() {
+                if count == a.offset { from = at }
+                if count >= a.offset && count - a.offset == 20_000 { break }
+                at += std.text.decode_char(text, at).len
+                count += 1
+            }
+            if a.offset >= count { return .Ok("End of skill.") }
+            return .Ok(text[from..at].clone())
+        }
+    }
+    .Err("There is no enabled skill with that name.")
+}
+
+pub fn World.mcp_save_skill(mut w: World, by: Caller, a: McpSaveSkill) -> Result<str, str> needs { Change } {
+    if !wire.is_plain_name(a.name, 64) || a.description.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("Give a skill name, description and instructions.") }
+    let n: u64 = 0
+    for _ in a.instructions.chars() { n += 1 }
+    if n > 32_000 { return .Err("Use at most 32,000 characters.") }
+    if w.too_many_proposals(by.thread.bot) { return .Err("A person has to decide about the open proposals first.") }
+    let f = SkillFetch { workspace: by.thread.workspace.clone(), thread: by.thread.id.clone(), why: short(one_line(a.description), 500) }
+    let text = "---\nname: ${a.name}\ndescription: ${std.json.encode(one_line(a.description))}\n---\n\n${a.instructions}"
+    w.take_skill(f, wire.SkillPack { files: [text_file("SKILL.md", text, false)] })?
+    .Ok("Saved for a person to review. It will be available after approval.")
+}
+
+pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<str, str> needs { Change } {
+    let space = by.thread.workspace.clone()
+    let out = ""
+    match a.section {
+        "settings" => {
+            let (provider, model) = w.default_model(space)
+            out = "Default model: ${model_key(provider, model)}\n${w.tools_as_text(by)}"
+        }
+        "model" => {
+            let .Some(b) = w.bots.find(by.thread.bot) else { return .Err("The bot is gone.") }
+            out = "Saved model: ${if b.model.is_empty() { "workspace default" } else { model_key(b.provider, b.model) }}. Effort: ${b.effort}."
+        }
+        "usage" => {
+            let sum = CostSum {}
+            let at = now()
+            w.turns.rows.for_each({ _, x => if x.ended + 2_592_000_000 >= at && w.workspace_of_thread(x.thread) == .Some(space.clone()) { sum.add(w.tally_turn(x)) } })
+            out = "Last 30 days: ${sum.tokens()} tokens. ${cost_words(sum)}"
+        }
+        "audit" => {
+            let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
+            let .Some(i) = w.items.find(turn.prompt) else { return .Err("No current message.") }
+            if i.author != .Person || w.rank_in(i.from, space) != .Some(Rank.Owner) { return .Err("Only an owner may request the audit log.") }
+            for entry in w.audit_list(space, "", 50) { out.push("${entry.at} ${entry.what} ${entry.target} ${entry.result}\n") }
+        }
+        "models" | "refresh" => {
+            if a.section == "refresh" { w.ask_models(space) }
+            for m in w.menu_models(space) { out.push("${m.key}: ${std.text.join(m.efforts, ", ")}\n") }
+        }
+        _ => return .Err("Choose settings, usage, audit, model, models or refresh.")
+    }
+    .Ok(short(w.mask(out), 40_000))
+}
+
+pub fn World.mcp_set_model(mut w: World, by: Caller, a: McpModel) -> Result<str, str> needs { Change } {
+    if a.provider.is_empty() != a.model.is_empty() || !among(["low", "medium", "high", "xhigh"], a.effort) { return .Err("Give the provider and model together, and a valid effort.") }
+    let key = if a.model.is_empty() { "" } else { "${a.provider}/${a.model}" }
+    let (provider, model) = w.model_named(by.thread.workspace, key)?
+    if w.known_efforts(by.thread.workspace, key) is .Some(levels) && !levels.is_empty() && !levels.contains(a.effort) { return .Err("This model does not support that effort.") }
+    let _ = w.bots.edit(by.thread.bot, { mut b => b.provider = provider.clone(); b.model = model.clone(); b.effort = a.effort.clone() })
+    let (p, m) = if key.is_empty() { w.default_model(by.thread.workspace) } else { (provider, model) }
+    let _ = w.threads.edit(by.thread.id, { mut t => t.provider = p.clone(); t.model = m.clone(); t.effort = a.effort.clone() })
+    w.show_bot(by.thread.bot)
+    w.touch("head:${by.thread.id}")
+    w.mcp_workspace(by, McpWorkspace { section: "model" })
+}
+
+/// Only completed, visible words of the parent count. No thoughts, files, tool results or other projects.
+pub fn World.mcp_handoff(w: World, parent: Thread, project: str, task: str) -> str {
+    if parent.project != project { return task.clone() }
+    let shown = w.shown_items(parent.id)
+    let n = shown.len()
+    let lines: Vec<str> = []
+    while n > 0 && lines.len() < 4 {
+        n -= 1
+        let .Some(i) = w.items.find(shown[n]) else { continue }
+        if i.kind != .Text || !i.done || (i.author != .Person && i.author != .Model) { continue }
+        lines.push("${if i.author == .Person { "Person" } else { "Bot" }}: ${short(w.mask(i.text), 1500)}")
+    }
+    if lines.is_empty() { return task.clone() }
+    let out = "Recent conversation from the parent thread, for background only:\n"
+    while !lines.is_empty() { out.push("${std.json.encode(lines.pop() ?? "")}\n") }
+    "$out\nAssignment:\n$task"
+}

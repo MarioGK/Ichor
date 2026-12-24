@@ -31,8 +31,8 @@ pub enum McpFault {
 }
 
 priv const CONNECT_MS: u64 = 15_000
-priv const TEST_MS: u64 = 40_000
-priv const TOOL_MS: u64 = 540_000
+pub const TEST_MS: u64 = 40_000
+pub const TOOL_MS: u64 = 540_000
 priv const ANSWER_BYTES: u64 = 20_000_000
 
 /// One request.
@@ -321,12 +321,27 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                 let found = read_tools(world, config, j.connection)
                 world.with_mutex { mut w => w.connection_tested(j.connection, found) }
             }
-            .Call { call, turn, thread, tool, input } => {
+            .App { call, thread, item, method, params, approved } => mcp_app_job(world, config, j.connection, thread, item, call, method, params, approved)
+            .Catalog { call, turn, thread, method, params } => {
+                let answer = ask_connection(world, config, j.connection, thread, method, params, TEST_MS)
+                world.with_mutex { mut w =>
+                    let _ = w.connecting.open.remove(call)
+                    let called = match answer {
+                        .Ok(text) => wire.Called { text: wire.cut_text(w.mask(text), wire.RESULT_TEXT) }
+                        .Err(why) => wire.Called { text: w.mask(why), failed: true }
+                    }
+                    w.connecting.results.insert(call.clone(), ConnectionResult { called, turn: turn.clone(), at: now() })
+                }
+            }
+            .Call { call, turn, thread, tool, input, revision } => {
                 let until = now() + TOOL_MS
                 let said = wire.Called { text: "", failed: true }
                 loop {
                     said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
-                        .Ok(result) => wire.mcp_called(result)
+                        .Ok(result) => {
+                            publish_mcp_app(world, config, j.connection, revision, thread, turn, tool, input, result)
+                            wire.mcp_called(result)
+                        }
                         .Err(why) => wire.Called { text: why, failed: true }
                     }
                     // Another Noe answers at once how a thread stands. Waiting for it happens here.
@@ -359,7 +374,7 @@ priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
 
 /// Asks a server with everything around it: the values of the vault, the token, the conversation of the thread, and a
 /// second try when one of them is too old.
-priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64) -> Result<str, str> needs { Change, Outside } {
+pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64) -> Result<str, str> needs { Change, Outside } {
     let key = "$id/$thread"
     let last = "The server did not answer."
     for round in 0..3 {
@@ -402,6 +417,7 @@ priv fn World.note_way(mut w: World, id: str, sse: bool) needs { Change } {
 
 /// Somebody has to sign in before this server works again.
 priv fn World.lock_connection(mut w: World, id: str) needs { Change } {
+    if w.connections.find(id) is .Some(c) && !c.locked { w.mcp_notice_changed(c.workspace) }
     let _ = w.connections.edit(id, { mut x => x.locked = true })
     w.touch_connection(id)
 }
