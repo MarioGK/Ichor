@@ -186,10 +186,12 @@ a.g-quest:hover { border-color: var(--line-hover); }
 .g-skills { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .g-skills li { padding: 3px 10px; border-radius: 99px; background: var(--raised); color: var(--soft); font-size: 12.5px; }
 .g-past h3 { font-size: 13.5px; margin: 5px 0 8px; }
-.g-past ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
-.g-past li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 13.5px; color: var(--soft); }
+.g-past ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.g-past li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; font-size: 13.5px; color: var(--soft); }
 .g-past li a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .g-past li a:hover { text-decoration: underline; }
 .g-past li small { color: var(--faint); font-size: 12.5px; }
+/* A quest of a leader is easy to hit with a finger, on the team and in what a leader remembers. */
+[data-c="team.quest"] { display: inline-block; max-width: 100%; line-height: 26px; }
 
 @media (max-width: 860px) {
   .g-page { padding: 18px 16px 40px; gap: 26px; } .g-page h1 { font-size: 24px; }
