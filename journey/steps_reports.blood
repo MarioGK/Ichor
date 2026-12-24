@@ -86,8 +86,8 @@ pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.feedback.mode")
     b.proves("t3.feedback.agent-report-mode")
     b.proves("t3.card.feedback")
-    b.click_for("triage.open", .Page("/?triage=1"))?
-    b.see("The model gets a playbook", "#composer")?
+    b.click_for("triage.open", .Page("/triage"))?
+    b.see("The model gets a playbook")?
 }
 
 /// Waits for something that a model has to do first.

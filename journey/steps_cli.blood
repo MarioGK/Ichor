@@ -47,7 +47,10 @@ pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let chats = try import_steps(mut b, w)
     b.end_feature(move chats)
 
-    b.feature("Usage, missions, bots and routines from scripts")
+    b.feature("Routines and events from scripts")
+    b.end_feature(try cli_routine_steps(mut b, w))
+
+    b.feature("Usage, Quests and Gods from scripts")
     let models = try cli_model_steps(mut b, w)
     b.end_feature(move models)
 
@@ -74,8 +77,15 @@ priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     let bad = w.ichor(["voice", "test-proxy", "--json"])?
     if bad.code != 1 || json_at(bad.out, "status")? != "unconfigured" { fail Fault.Wrong("A non-origin speech address was accepted") }
     b.step("A worker checks the speech service without exposing the address or key")?
-    let .Some(origin) = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_URL") else { fail Fault.Missing("No dedicated speech proxy address for the journey") }
-    let .Some(key) = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_TOKEN") else { fail Fault.Missing("No dedicated speech proxy key for the journey") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = std.sys.Fs.read_text("$home/.config/ichor/speech.json") ?? std.sys.Fs.read_text("$home/.config/noe/speech.json") ?? ""
+    let speech = std.json.decode<brain.SpeechFile>(file) ?? brain.SpeechFile {}
+    let origin = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_URL") ?? speech.url.trim()
+    if origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
+    if origin.ends_with("/v1") { origin = origin[0..origin.len() - 3].clone() }
+    if origin.is_empty() { fail Fault.Missing("No dedicated speech proxy address for the journey") }
+    let key = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_TOKEN") ?? speech.token.trim()
+    if key.is_empty() { fail Fault.Missing("No dedicated speech proxy key for the journey") }
     let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_URL"], origin)?
     let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_TOKEN"], key)?
     let live = w.ichor(["voice", "test-proxy", "--json"])?
