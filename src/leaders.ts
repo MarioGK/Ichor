@@ -1,9 +1,10 @@
 /** The lasting Leaders of a workspace: who takes a quest, what they know, how they grow, and the tavern where they talk. */
 import { levelOf, memoryRoom, pointsFor } from "./level.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, save } from "./store.ts"
 import type { Leader, Memory, Project, Quest, Skill, Tavern } from "./types.ts"
 
-export { levelOf }
+export { levelOf, looksSecret }
 
 export const MOST_LEADERS = 8
 export const NOTE = 300
@@ -19,20 +20,6 @@ const DAY = 86_400_000
 type Hero = Leader & { done?: string[] }
 
 // --- Text from agents is untrusted ---
-
-const SECRET = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY/,
-  /\b(sk|rk|pk)[-_](live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/,
-  /\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_)[A-Za-z0-9_-]{10,}/,
-  /\b(AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i,
-  /\bbearer\s+(?=[A-Za-z._~+\/=-]*\d)[A-Za-z0-9._~+\/=-]{16,}/i,
-  /(pass(word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|_key|credential)s?["'`]?\s*(\bis\b|=|:)\s*["'`]?(?=[^\s"'`]*[0-9!@#$%^&*+])[^\s"'`]{6,}/i,
-  // A long mix of large and small letters and digits is a key far more often than a word.
-  /\b(?=[A-Za-z0-9_+=-]*[a-z])(?=[A-Za-z0-9_+=-]*[A-Z])(?=[A-Za-z0-9_+=-]*\d)[A-Za-z0-9_+=-]{32,}/,
-]
-export const looksSecret = (text: string) => SECRET.some(r => r.test(text))
 
 /** One line of at most `max` characters, or nothing when it is no text or holds a key. */
 export function line(text: unknown, max = NOTE): string | undefined {
@@ -181,9 +168,9 @@ export function delivered(q: Quest, learned: { memory?: string[]; skills?: { nam
 
 const tavern = (project: string) => all("tavern").filter(t => t.project === project).sort((a, b) => a.at - b.at)
 
-/** Writes into the tavern. Nothing comes back when it is refused: empty, a key, said before, or the quest has used up its share. */
+/** Writes into the tavern. A person's keys are hidden; a Leader's message is refused when empty, a key, said before, or over its share. */
 export function speak(p: string, x: { quest?: string; from: string; kind: Tavern["kind"]; text: string }): Tavern | undefined {
-  const text = line(x.text, x.kind === "you" ? 1_000 : 600)
+  const text = x.kind === "you" ? hide(x.text).replace(/\s+/g, " ").trim().slice(0, 1_000).trim() : line(x.text, 600)
   if (!text) return
   if (x.kind === "leader") {
     const before = tavern(p).filter(t => t.kind === "leader" && t.quest === x.quest && (x.quest || t.at > Date.now() - DAY))

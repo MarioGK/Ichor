@@ -3,6 +3,7 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { db, sha, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
+import { hide } from "./secret.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
 import type { Change, Docs, Kind, Message, Room } from "./types.ts"
@@ -52,8 +53,11 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return inRoom(room) ? { id, name, type, size, by, at, room } as Docs["media"] : undefined
     }
     case "project": {
-      const { id, name } = doc as Docs["project"]
-      return s.gods.has(id) ? { id, name } as Docs["project"] : undefined
+      const { id, name, halls } = doc as Docs["project"]
+      if (!s.gods.has(id)) return
+      const own = halls && Object.entries(halls).filter(([r]) => s.rooms.has(r))
+        .map(([r, run]) => [r, { started: run.started, ...(run.ended !== undefined && { ended: run.ended }) }])
+      return { id, name, ...(own?.length && { halls: Object.fromEntries(own) }) } as Docs["project"]
     }
     default: return
   }
@@ -228,16 +232,24 @@ export function kick(me: Me, id: string, user: string) {
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
 
+/** First 12 digits of the page's id and 12 hex digits hashed from both, so each God gets its own tag. */
+const derived = (id: string, project: string) => id.slice(0, 12) + sha(`${id}:${project}`).slice(0, 12)
+
 /** A message in a room. A God hears it when it is named, or when it is the only one there. Others are talk among people. */
-export function say(me: Me, x: { room: string; project?: string; text: string; media: string[] }) {
+export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[] }) {
   let room = mine(me, x.room)
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
+  if (x.id && get("message", x.id)) return
+  const text = hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)
   const gods = room.gods.flatMap(id => get("project", id) ?? [])
-  const named = gods.filter(p => names(x.text, p.name))
+  const named = gods.filter(p => names(text, p.name))
   const asked = named.length ? named : gods.length === 1 ? gods : []
   const media = x.media.length ? x.media : undefined
-  for (const p of asked) wish(p, { text: x.text, by: me.id, room: room.id, media })
-  if (!asked.length) save("message", { id: newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text: x.text, media, at: Date.now() })
+  if (asked.length) {
+    // Derived ids go first and the page's own id last, so a resend after a crash completes what is missing.
+    for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media })
+    wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media })
+  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, at: Date.now() })
 }

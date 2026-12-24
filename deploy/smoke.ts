@@ -1,10 +1,56 @@
-/** Starts Ichor with an empty home and looks at what must never break: the page, who gets in, what a guest sees, files and
- *  the API. It needs no network: a make-believe TerraScale on this machine signs the guest in. */
+/** Starts Ichor with an empty home and looks at what must never break: the page, who gets in, what a guest sees, files,
+ *  the API, confirmed messages, hidden keys, memory and room reading. It needs no network: a make-believe TerraScale on
+ *  this machine signs the guest in. */
+import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { hide, looksSecret } from "../src/secret.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = 20_000 + Math.floor(Math.random() * 20_000), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
+
+// --- Keys and passwords: every form in SECRET, ordinary text, URLs and speed ---
+
+const secretCases: [string, string][] = [
+  ["before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter", "before\n(hidden)\nafter"],
+  ["leaked:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=", "leaked:\n(hidden)"],
+  ["use sk_live_1234567890abcdef and rk-test-abcdef1234567890 ok", "use (hidden) and (hidden) ok"],
+  ["ghp_1234567890ab github_pat_1234567890ab glpat-1234567890ab xoxb-1234567890ab npm_1234567890ab", "(hidden) (hidden) (hidden) (hidden) (hidden)"],
+  ["aws AKIAIOSFODNN7EXAMPLE and AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe done", "aws (hidden) and (hidden) done"],
+  ["jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U ok", "jwt (hidden) ok"],
+  ["db postgres://alice:s3cr3t@db.local:5432/app ready", "db postgres://alice:(hidden)@db.local:5432/app ready"],
+  ["Authorization: Bearer abcdefghij123456 please", "Authorization: Bearer (hidden) please"],
+  ["the password is hunter2 and api_key=\"key_123456\" and token: tok!9876", "the password is (hidden) and api_key=\"(hidden)\" and token: (hidden)"],
+  ["raw AbCdEfGhIjKlMnOpQrStUvWxYz012345 and AbCdEfGhIjKlMnOpQrStUvWxYz0123== end", "raw (hidden) and (hidden) end"],
+  ["https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?sig=9ZyXwVuTsRqPoNmLkJiHgFeDcBa0123456789&ok=1",
+    "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?sig=(hidden)&ok=1"],
+]
+for (const [raw, want] of secretCases) {
+  const got = hide(raw)
+  need(got === want, `hide() mismatch:\n  got:  ${got}\n  want: ${want}`)
+  need(hide(got) === got, `hide() is not idempotent on: ${got}`)
+  need(!looksSecret(got), `looksSecret() is still true after hide(): ${got}`)
+}
+
+const plainCases = [
+  "commit 30f3aa73e8b0c44298fc1c149afbf4c8996fb924 and sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "uuid 550e8400-e29b-41d4-a716-446655440000 in /home/user/projects/myApp/src/components/LongComponentName.tsx",
+  "export function renderDashboardComponent(props: Props) { return props.password ? null : undefined }",
+  "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=sharing",
+]
+for (const plain of plainCases) {
+  need(hide(plain) === plain, `Ordinary text was changed: ${plain} -> ${hide(plain)}`)
+  need(!looksSecret(plain), `Ordinary text looked like a secret: ${plain}`)
+}
+
+for (const sample of ["a-".repeat(10_000), "a.".repeat(10_000), "password=a".repeat(2_000), "-----BEGIN A ".repeat(1_540)]) {
+  const t0 = performance.now()
+  hide(sample)
+  const ms = performance.now() - t0
+  need(ms < 50, `hide() took ${ms.toFixed(1)} ms on 20,000 characters.`)
+}
+
+// --- Live server ---
 
 // Just enough of OAuth for one guest, and as strict as it has to be to notice a broken sign-in.
 let asked = new URLSearchParams()
@@ -22,10 +68,14 @@ const fake = Bun.serve({
 const terrascale = `http://127.0.0.1:${fake.port}`
 
 // Nothing of the surroundings goes in, so that no real secret or service is ever touched.
-const app = Bun.spawn([process.execPath, "src/main.ts"], {
+const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit",
   env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
 })
+let app = spawnApp()
+async function waitReady() {
+  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 200 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
+}
 
 /** A page's live connection. `until` waits for something that it was told. */
 function live(cookie: string) {
@@ -33,8 +83,9 @@ function live(cookie: string) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie, origin: url } } as never)
   ws.onmessage = e => { told.push(JSON.parse(String(e.data))) }
   return {
-    async until<T>(what: string, find: (m: any) => T): Promise<NonNullable<T>> {
-      for (const end = Date.now() + 2_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m); if (x) return x as NonNullable<T> }
+    told,
+    async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
+      for (const end = Date.now() + 2_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
       throw new Error(what)
     },
     order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
@@ -43,10 +94,11 @@ function live(cookie: string) {
 }
 const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
 const stay = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init })
+const storedBytes = () => [readFileSync(`${home}/ichor.db`, "utf8"), ...["-wal", "-shm"].map(s => existsSync(`${home}/ichor.db${s}`) ? readFileSync(`${home}/ichor.db${s}`, "utf8") : "")].join("\n")
 
 let code = 0
 try {
-  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 200 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
+  await waitReady()
 
   const page = await fetch(url), html = await page.text(), script = html.match(/src="([^"]+\.js)"/)?.[1]
   need(script && (await fetch(new URL(script, url))).ok, "The page has no script.")
@@ -94,11 +146,130 @@ try {
   need((await stay("/api/state", { headers: { cookie: guestCookie } })).status === 401, "The API answers a guest.")
   const state = await (await fetch(`${url}/api/state`, { headers: bearer })).json() as { projects: unknown[]; quests: unknown[]; servers: unknown[] }
   need(state.projects.length === 1 && state.quests && state.servers, "The API does not show the workspace.")
-  const said = await (await fetch(`${url}/api/say`, { method: "POST", headers: bearer, body: JSON.stringify({ project: project.id, text: "From an agent." }) })).json() as { id: string }
+  const apiId = "aaaaaaaaaaaaaaaaaaaa0001"
+  const said = await (await fetch(`${url}/api/say`, { method: "POST", headers: bearer, body: JSON.stringify({ id: apiId, project: project.id, text: "From an agent." }) })).json() as { id: string; text: string }
+  const saidAgain = await (await fetch(`${url}/api/say`, { method: "POST", headers: bearer, body: JSON.stringify({ id: apiId, project: project.id, text: "Ignored second copy." }) })).json() as { id: string; text: string }
+  need(said.id === apiId && saidAgain.id === apiId && saidAgain.text === "From an agent.", "POST /api/say with a known id did not keep the original message.")
   need((await fetch(`${url}/api/message/${said.id}`, { headers: bearer })).ok, "A message of the API is not there.")
 
+  // Confirmed messages: same id twice in a workspace -> one message, two "got".
+  const wsId = "bbbbbbbbbbbbbbbbbbbb0001"
+  owner.order("say", { id: wsId, project: project.id, text: "Confirmed workspace note." })
+  owner.order("say", { id: wsId, project: project.id, text: "Must not overwrite." })
+  await owner.until("Workspace say did not confirm twice.", (_, all) => all.filter(m => m.got === wsId).length === 2)
+  need(owner.told.filter(m => m.kind === "message" && m.doc?.id === wsId).length === 1, "Workspace say saved a duplicate message.")
+
+  // Refused say with an id answers with wrong + id, without again.
+  const badSayId = "bbbbbbbbbbbbbbbbbbbb0002"
+  owner.order("say", { id: badSayId, project: "missing-workspace", text: "Hello" })
+  const refused = await owner.until("Refused say did not echo its id.", m => m.wrong && m.id === badSayId && m)
+  need(!refused.again, "Permanent refusal of say must not set again.")
+
+  // Guest reusing an owner's message id cannot overwrite or read it.
+  guest.order("say", { id: wsId, room: room.id, text: "Overwrite attempt." })
+  await guest.until("Guest duplicate id was not confirmed.", m => m.got === wsId)
+  const kept = await (await fetch(`${url}/api/message/${wsId}`, { headers: bearer })).json() as { text: string }
+  need(kept.text === "Confirmed workspace note.", "Guest overwrote an owner's message.")
+  need(!JSON.stringify(guest.told).includes("Confirmed workspace note."), "Guest saw an owner's message content.")
+
+  // Same id twice in a room without Gods -> one message, two "got".
+  const room0Id = "cccccccccccccccccccc0001"
+  guest.order("say", { id: room0Id, room: room.id, text: "Talk without Gods." })
+  guest.order("say", { id: room0Id, room: room.id, text: "Talk without Gods again." })
+  await guest.until("Room talk did not confirm twice.", (_, all) => all.filter(m => m.got === room0Id).length === 2)
+  need(guest.told.filter(m => m.kind === "message" && m.doc?.id === room0Id).length === 1, "Room talk saved twice.")
+
+  // Same id twice in a room with two Gods -> one message per God with distinct last-6 hex ids, two "got".
+  owner.order("project", { url: "https://example.invalid/second-god.git" })
+  const project2 = await owner.until("Second workspace cannot be added.", m => m.kind === "project" && m.doc?.name === "second-god" && m.doc)
+  owner.order("room", { id: room.id, gods: [project.id, project2.id] })
+  await owner.until("Room did not add both Gods.", m => m.kind === "room" && m.doc?.gods?.length === 2)
+  const room2Id = "dddddddddddddddddddd0001"
+  owner.order("say", { id: room2Id, room: room.id, text: "@owners-own @second-god do this once." })
+  owner.order("say", { id: room2Id, room: room.id, text: "@owners-own @second-god do this once." })
+  await owner.until("Two-God room say did not confirm twice.", (_, all) => all.filter(m => m.got === room2Id).length === 2)
+  const twoGodMsgs = owner.told.filter(m => m.kind === "message" && m.doc?.room === room.id && m.doc?.text === "@owners-own @second-god do this once.").map(m => m.doc)
+  need(twoGodMsgs.length === 2, `Expected 2 messages for two Gods, saw ${twoGodMsgs.length}.`)
+  need(twoGodMsgs.some(m => m.id === room2Id && m.project === project.id), "First God did not keep the page's id.")
+  const derivedMsg = twoGodMsgs.find(m => m.project === project2.id)
+  need(derivedMsg && /^[0-9a-f]{24}$/.test(derivedMsg.id) && derivedMsg.id.startsWith(room2Id.slice(0, 12)) && derivedMsg.id.slice(-6) !== room2Id.slice(-6), "Derived id for second God has wrong shape.")
+
+  // Keys in messages, tavern and routing are hidden on the wire and in the stored file.
+  const secrets = ["sk_live_SmokeWorkspaceKey123456", "RoomSecret99!", "SmokeTavernBearer123456", "RoutePass99!"]
+  owner.order("say", { id: "eeeeeeeeeeeeeeeeeeee0001", project: project.id, text: `Check ${secrets[0]} please` })
+  await owner.until("Workspace secret message did not arrive.", m => m.kind === "message" && m.doc?.id === "eeeeeeeeeeeeeeeeeeee0001")
+  guest.order("say", { id: "eeeeeeeeeeeeeeeeeeee0002", room: room.id, text: `password is ${secrets[1]} ok` })
+  await guest.until("Room secret message did not arrive.", m => m.kind === "message" && m.doc?.id === "eeeeeeeeeeeeeeeeeeee0002")
+  owner.order("tavern", { project: project.id, text: `Use Bearer ${secrets[2]} here` })
+  const tav = await owner.until("Tavern message with key was dropped instead of hidden.", m => m.kind === "tavern" && m.doc?.kind === "you" && m.doc)
+  need(tav.text === "Use Bearer (hidden) here", `Unexpected tavern text: ${tav.text}`)
+  owner.order("project", { id: project.id, routing: `db postgres://u:${secrets[3]}@db.local/app` })
+  await owner.until("Project routing was not updated.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.routing?.includes("(hidden)"))
+
+  // God's memory: add (with key hidden, deduped), guest refused, forget.
+  const memSecret = "sk_live_SmokeMemoryKey123456789"
+  owner.order("memory.add", { project: project.id, text: `Always run tests without ${memSecret}` })
+  const withMem = await owner.until("Memory was not added.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.length === 1 && m.doc)
+  need(withMem.memory[0].from === "the owner" && withMem.memory[0].text === "Always run tests without (hidden)", `Unexpected memory note: ${JSON.stringify(withMem.memory[0])}`)
+  owner.order("memory.add", { project: project.id, text: "always run tests without (hidden)" })
+  guest.order("memory.add", { project: project.id, text: "Guest memory attempt." })
+  await guest.until("Guest was allowed to add memory.", m => m.wrong === "Only the owner can do that.")
+  guest.order("memory.forget", { project: project.id, memory: withMem.memory[0].id })
+  await guest.until("Guest was allowed to forget memory.", (_, all) => all.filter(m => m.wrong === "Only the owner can do that.").length >= 2)
+  owner.order("memory.forget", { project: project.id, memory: withMem.memory[0].id })
+  await owner.until("Memory was not forgotten.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.length === 0)
+
+  // Guest rate-limited say answers with wrong + id + again: true.
+  let rateId = ""
+  for (let i = 0; i < 22; i++) {
+    rateId = `ffffffffffffffffffff00${i.toString(16).padStart(2, "0")}`
+    guest.order("say", { id: rateId, room: room.id, text: `burst ${i}` })
+  }
+  const limited = await guest.until("Rate-limited say did not set again: true.", m => m.wrong && m.id && m.again === true && m)
+  need(limited.again === true, "Rate-limited say must set again: true.")
+
+  // None of the secrets appeared on any socket or in the stored database files.
+  const allWire = JSON.stringify(owner.told) + JSON.stringify(guest.told)
+  const disk = storedBytes()
+  for (const s of [...secrets, memSecret]) {
+    need(!allWire.includes(s), `Secret leaked over socket: ${s}`)
+    need(!disk.includes(s), `Secret leaked into ichor.db: ${s}`)
+  }
+
+  // Restart with seeded halls and a quest to check guest halls filtering and quest add() secret hiding.
   owner.close(); guest.close()
-  console.log("Ichor starts, keeps strangers out, and its page, files and API work.")
+  app.kill()
+  await app.exited
+
+  const db = new Database(`${home}/ichor.db`)
+  const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(project.id)!
+  const pDoc = JSON.parse(pRow.json)
+  pDoc.god = { server: "gamma", thread: "t-owner", link: "https://t3.invalid/owner", model: "claude/opus", started: 100 }
+  pDoc.halls = {
+    [room.id]: { server: "gamma", thread: "t-room", link: "https://t3.invalid/room", model: "claude/opus", started: 200, ended: 250 },
+    "other-room": { server: "delta", thread: "t-other", link: "https://t3.invalid/other", model: "claude/opus", started: 300 },
+  }
+  db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
+  db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify({ id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() })])
+  db.close()
+
+  app = spawnApp()
+  await waitReady()
+  const guest2 = live(guestCookie)
+  const sees2 = await guest2.until("Guest did not reconnect.", m => m.docs && m)
+  const guestProj = sees2.docs.project.find((p: any) => p.id === project.id)
+  need(guestProj && !guestProj.god, "Guest saw owner's god run.")
+  need(guestProj.halls && Object.keys(guestProj.halls).length === 1 && guestProj.halls[room.id], "Guest did not see own room's hall only.")
+  need(JSON.stringify(guestProj.halls[room.id]) === JSON.stringify({ started: 200, ended: 250 }), `Guest hall leaked extra fields: ${JSON.stringify(guestProj.halls[room.id])}`)
+  need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other"), "Guest saw private run details.")
+
+  const questSecret = "sk_live_SmokeQuestSecret1234567"
+  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[] }
+  need(qRes.words?.includes("Add note with (hidden) here") && !JSON.stringify(qRes).includes(questSecret), "Quest add() did not hide key.")
+  need(!storedBytes().includes(questSecret), "Quest secret leaked into ichor.db.")
+
+  guest2.close()
+  console.log("Ichor starts, keeps strangers out, confirms messages, hides keys, manages memory, and its page, files and API work.")
 } catch (e) { console.error(e instanceof Error ? e.message : e); code = 1 }
 app.kill()
 await app.exited

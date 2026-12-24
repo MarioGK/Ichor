@@ -2,9 +2,9 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { looksSecret } from "./leaders.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, bring, clean, limitHit, list, patient, pick, post, spent, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -29,8 +29,10 @@ const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 
-export function wish(p: Project, m: { text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean }): Message {
-  return save("message", { id: newId(), project: p.id, from: "you", text: m.text.trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, at: Date.now(), note: "open", missed: 0 } as Note)
+export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean }): Message {
+  const old = m.id ? get("message", m.id) : undefined
+  if (old) return old
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, at: Date.now(), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -73,7 +75,7 @@ function stateOf(p: Project, room: string | undefined, notes: Note[], files: str
     notes: notes.map(m => `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`),
     quests: quests(p, room),
     // What Ichor knows about the owner stays out of rooms.
-    memory: room ? [] : (p.memory ?? []).slice(-30).map(m => m.text),
+    memory: room ? [] : (p.memory ?? []).map(m => m.text),
     routing: room ? undefined : p.routing,
     leaders: all("leader").filter(l => l.project === p.id).map(l => `${l.name} (${l.field})`),
     gods: all("project").filter(x => x.id !== p.id).map(x => x.name),
