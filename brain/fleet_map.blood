@@ -67,10 +67,11 @@ pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clo
         for link in w.links.rows.values() {
             if link.workspace != q.workspace { continue }
             let x = 475 + (i / 8) * 210
-            let y = (i % 8).to_i64() * 95 - 330
+            let slot = (i % 8).to_i64()
+            let y = if slot % 2 == 0 { slot / 2 * 95 } else { -(slot + 1) / 2 * 95 }
             let good = !link.over && link.error.is_empty()
             h.raw("<svg viewBox=\"-600 -460 1200 920\" aria-hidden=\"true\"><line class=\"map-wire dashed ${if good { "good" } else { "bad" }}\" x1=\"0\" y1=\"0\" x2=\"$x\" y2=\"$y\"/></svg>")
-            kit.open(mut h, "a", [("class", "map-node"), ("href", "/settings/links"), ("data-c", "map.link"), ("data-id", link.id.clone()), ("data-name", std.text.lower(link.name)), ("style", "--x:$x;--y:$y")])
+            kit.open(mut h, "a", [("class", "map-node"), ("href", "/settings/links"), ("data-c", "map.link"), ("data-address", link.url.clone()), ("data-id", link.id.clone()), ("data-name", std.text.lower(link.name)), ("style", "--x:$x;--y:$y")])
             kit.icon(mut h, "globe/sky")
             kit.elem(mut h, "b", [], link.name)
             kit.dot(mut h, if good { .Good } else { .Bad }, if good { "Reachable" } else { "Unavailable" })
@@ -79,9 +80,19 @@ pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clo
             i += 1
         }
         kit.end(mut h)
+        if q.can("access.write") {
+            kit.div(mut h, "fleet-map map-create")
+            kit.open(mut h, "button", [("class", "btn icon"), ("type", "button"), ("data-c", "map.connect"), ("title", "Link another Noe"), ("aria-label", "Link another Noe")])
+            kit.icon(mut h, "plus")
+            kit.close(mut h, "button")
+            kit.end(mut h)
+        }
     }
     kit.end(mut h)
     kit.elem(mut h, "output", [("id", "map-selection"), ("class", "small muted"), ("aria-live", "polite")], "")
+    if q.can("access.read") && q.can("access.write") && w.policy.links_enabled() {
+        kit.say(mut h, "small muted", "Use + to link another Noe. To change a link, drag + to that Noe or select it with Space and activate +. You can review access before linking.")
+    }
     kit.div(mut h, "line small muted map-legend")
     for x in [(kit.Tone.Good, "Connected"), (kit.Tone.Wait, "On its way"), (kit.Tone.Bad, "Away or broken"), (kit.Tone.Idle, "Switched off")] {
         kit.dot(mut h, x.0, x.1)

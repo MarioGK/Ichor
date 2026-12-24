@@ -21,13 +21,10 @@ pub fn ssh_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 220_000
     b.see("Nobody answered within three minutes.", "#reach")?
     b.patience_ms = 60_000
-    b.click_for("reach.server", .Page("/fleet/ho_"))?
-    b.click_and_answer("mend.remove", true, .Any)?
-    b.see("Nobody answered", "body") catch { Fault.Wrong(_) => (), Fault.Missing(why) => fail Fault.Missing(why) }
-    b.open("${w.origin}/fleet")?
-
     b.step("Add it over SSH: confirm its key, give the passphrase, and watch the steps")?
-    ssh_begin(mut b)?
+    let first = b.where()?
+    b.click_for("reach.again", .Sends("/mend/install"))?
+    b.wait_for("a new connection for the same machine", "location.href !== ${quoted(first)} && location.href.startsWith(${quoted(first.split("/reach/")[0])} + '/reach/')")?
     b.see("continue connecting", "#reach-ask")?
     b.fill("reach.answer", "yes")?
     b.click_for("reach.send", .Sends("/answer"))?

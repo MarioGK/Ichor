@@ -7,6 +7,10 @@
 .map-wire { stroke: var(--line-strong); stroke-width: 2; }
 .map-links { z-index: 0; }
 #fleet-map { z-index: 1; }
+.map-create { z-index: 2; }
+.map-create .btn { position: absolute; left: 88px; top: 0; transform: translate(-50%, -50%) scale(var(--handle, 1)); border-radius: 50%; cursor: crosshair; }
+.map-create .btn svg { position: static; width: 17px; height: 17px; }
+.map-links a[data-target] { outline: 3px solid var(--accent); }
 .map-node[data-selected] { outline: 2px solid var(--accent); background: var(--chosen); }
 #map-selection:empty { display: none; }
 .map-wire.good { stroke: var(--good); } .map-wire.bad { stroke: var(--bad); } .map-wire.wait { stroke: var(--busy); }

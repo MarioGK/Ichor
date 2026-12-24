@@ -8,6 +8,7 @@
   function place() {
     for (const m of document.querySelectorAll('#map-window .fleet-map')) {
       m.style.setProperty('--zoom', scale); m.style.setProperty('--left', x + 'px'); m.style.setProperty('--top', y + 'px')
+      if (m.classList.contains('map-create')) m.style.setProperty('--handle', 1 / scale)
     }
   }
   noe.map = {
@@ -40,6 +41,40 @@
     size.observe(win)
     // The brain draws the map again, and it keeps its place.
     const chosen = new Set()
+    // A drag only fills in the address. The shared linking page still requires a code and permission.
+    const plus = win.querySelector('[data-c="map.connect"]')
+    let drag, suppress = false
+    const connect = n => noe.visit('/settings/links' + (n ? '?address=' + encodeURIComponent(n.dataset.address) : ''))
+    plus?.addEventListener('click', e => {
+      if (suppress && e.detail) return
+      const links = nodes().filter(n => n.dataset.address && chosen.has(n.dataset.id))
+      connect(links.length === 1 ? links[0] : null)
+    })
+    plus?.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return
+      e.stopPropagation()
+      suppress = false
+      drag = [e.clientX, e.clientY]
+      plus.setPointerCapture(e.pointerId)
+    })
+    function target(e) {
+      return document.elementFromPoint(e.clientX, e.clientY)?.closest('.map-links [data-address]')
+    }
+    const clear = () => win.querySelector('[data-target]')?.removeAttribute('data-target')
+    plus?.addEventListener('pointermove', e => {
+      if (!drag || !e.isPrimary) return
+      if (Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) > 6) suppress = true
+      clear()
+      target(e)?.setAttribute('data-target', '')
+    })
+    plus?.addEventListener('pointerup', e => {
+      if (!drag || !e.isPrimary) return
+      const link = target(e)
+      drag = null
+      clear()
+      if (suppress && link) connect(link)
+    })
+    plus?.addEventListener('pointercancel', () => { drag = null; clear() })
     const selection = () => {
       const names = []
       for (const n of nodes()) {
@@ -62,6 +97,7 @@
     drawn.observe(win, { childList: true, subtree: true, attributeFilter: ['id', 'data-id'] })
     later.push(() => { size.disconnect(); drawn.disconnect() })
     win.addEventListener('keydown', e => {
+      if (e.target === plus) return
       if (e.key.startsWith('Arrow')) { const n = next(e.target.closest('a.map-node'), e.key); if (n) { e.preventDefault(); n.focus() } }
       else if (e.key === '+' || e.key === '=') noe.map.zoom(1)
       else if (e.key === '-') noe.map.zoom(-1)

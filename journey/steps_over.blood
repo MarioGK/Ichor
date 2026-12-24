@@ -28,6 +28,11 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.see("Pier", ".map-links")?
     b.click_for("map.link", .Page("/settings/links"))?
     b.see("· Read only ·", "#noes")?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.wait_for("focus the linked Noe", "(document.querySelector('.map-links a').focus(), document.activeElement.dataset.c === 'map.link')")?
+    b.press(" ")?
+    b.click_for("map.connect", .Page("/settings/links?address="))?
+    if b.value("links.list")?.trim() != other.origin { fail Fault.Wrong("the link is for the wrong Noe") }
     b.patience_ms = 120_000
 
     b.step("The dialog says why a linked Noe cannot take the thread")?
@@ -42,7 +47,12 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.see("The link may only read.", "#move-over .move-server.off")?
     b.click_for("move-thread.close", .Any)?
     let full = noes_code(mut b, other, "full")?
-    over_link(mut b, w, full, "· Full ·")?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.drag_from_to("document.querySelector('.map-create button')", "document.querySelector('.map-links a')")?
+    b.wait_for("the link form has the dropped address", "document.querySelector('[data-c=\"links.list\"]')?.value.trim() === ${quoted(other.origin)}")?
+    b.fill("links.list", full)?
+    b.click_for("links.add", .Text("· Full ·"))?
+    b.proves("t3.environments.map")
     b.open(thread)?
     over_dialog(mut b)?
     b.see("No project there has the repository of this thread.", "#move-over .move-server.off")?

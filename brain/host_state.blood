@@ -122,6 +122,10 @@ pub fn World.tick_states(mut w: World) needs { Change } {
     if turned.is_empty() { return }
     w.touch("fleet")
     for host in turned { w.touch("host:$host") }
+    // Installation can finish before the new agent makes its first connection.
+    for run in w.fleet.reaching.values() {
+        if turned.contains(run.host) && run.state.over { w.touch("reach:${run.id}") }
+    }
     let open: Vec<str> = []
     for t in w.fleet.listened.keys() { if t.starts_with("thread:") { open.push(t[7..t.len()].clone()) } }
     for id in open { if w.threads.find(id) is .Some(t) { if turned.contains(t.host) { w.touch("away:$id"); w.touch("machine:$id") } } }
