@@ -21,11 +21,11 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "@Keeper Plan the large and expensive move of the harbor records. Keep the working directory $folder in the Leader's brief. Do not access it. Show the plan and wait for my go."
     b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
-    b.see("Waits for you","article.quest-card")?
+    b.see("Waiting for the owner of the workspace","#turns article.quest-card")?
     let title = b.read("document.querySelector('article.quest-card strong').innerText")?
     if b.read("String(Array.from(document.querySelector('article.quest-card strong').innerText).length <= 60)")? != "true" || !std.text.lower(title).contains("harbor") { fail Fault.Wrong("Expected a short title naming the harbor result: $title") }
-    for card in ["article.quest-card", "#room-aside .room-quest", "a.quest-card"] {
-        if card == "a.quest-card" { b.open(home)? }
+    for card in ["#turns article.quest-card", "#room-aside .room-quest", "#turns a.quest-card"] {
+        if card == "#turns a.quest-card" { b.open(home)? }
         b.see(title,"$card strong")?
         b.gone("/tmp/",card)?
         b.gone(folder,card)?
@@ -47,10 +47,11 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("mission.open-edit", .Text("Edit quest"))?
     for bad in ["Move /tmp/harbor", "Move C:\\harbor", "Move ${m.id}", "Move within 300 tokens", "Plan the move of all the records from the harbor office to the archive by next month"] {
         b.fill("mission.edit.title",bad)?
-        b.click_for("mission.edit.save",.Text(if bad.len() > 60 { "at most 60 characters" } else { "without paths" }))?
+        b.click_for("mission.edit.save",.Sends("/edit"))?
+        b.see(if bad.len() > 60 { "at most 60 characters" } else { "without paths" })?
     }
     b.click_for("edit-mission.close",.Gone("Edit quest"))?
     b.open(home)?
-    b.see(title,"a.quest-card strong")?
+    b.see(title,"#turns a.quest-card strong")?
     b.proves("noe.quest.title")
 }
