@@ -141,7 +141,7 @@ pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeK
     for k in [ForgeKind.Forgejo, ForgeKind.Gitea] { if w.vault_forge_web(workspace, k, host).is_some() { return .Some(k) } }
     // An own GitLab is mostly called so. Somebody who signs in says it for sure.
     if std.text.lower(host[0..host.find(":") ?? host.len()]).split(".").contains("gitlab") { return .Some(.GitLab) }
-    if host.ends_with(".ghe.com") || host == w.vault_word(workspace, "GH_HOST") { return .Some(.GitHub) }
+    if host.ends_with(".ghe.com") || (!host.is_empty() && host == w.vault_host(workspace, .GitHub)) { return .Some(.GitHub) }
     if w.link_for_forge(workspace, host) is .Some(p) { return .Some(p.kind) }
     .None
 }
@@ -157,6 +157,7 @@ priv fn World.vault_word(w: World, workspace: str, name: str) -> str {
 /// The names that the programs of the forges use for a token, and for the host that it belongs to.
 priv fn vault_names(kind: ForgeKind) -> (str, str) {
     match kind {
+        .GitHub => ("GH_ENTERPRISE_TOKEN", "GH_HOST")
         .GitLab => ("GITLAB_TOKEN", "GITLAB_HOST")
         .Forgejo => ("FORGEJO_TOKEN", "FORGEJO_HOST")
         .Gitea => ("GITEA_TOKEN", "GITEA_INSTANCE_URL")
@@ -194,9 +195,14 @@ priv fn World.vault_host(w: World, workspace: str, kind: ForgeKind) -> str {
 
 /// A token of the vault goes only to the host that is named beside it, or else to the public one.
 priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) -> str {
+    if kind == .GitHub && (host == "github.com" || host.ends_with(".ghe.com")) {
+        let token = w.vault_word(workspace, "GH_TOKEN")
+        return if token.is_empty() { w.vault_word(workspace, "GITHUB_TOKEN") } else { token }
+    }
     let name = vault_names(kind).0
     if name.is_empty() || w.vault_host(workspace, kind) != host { return "" }
     let token = w.vault_word(workspace, name)
+    if kind == .GitHub && token.is_empty() { return w.vault_word(workspace, "GITHUB_ENTERPRISE_TOKEN") }
     if kind == .Bitbucket && token.is_empty() {
         for prefix in ["", "T3CODE_"] {
             let access = w.vault_word(workspace, "${prefix}BITBUCKET_ACCESS_TOKEN")
@@ -234,9 +240,7 @@ priv fn World.own_forge_place(w: World, workspace: str, host: str, repo: str) ->
     for l in all { if w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
     let web = w.vault_forge_web(workspace, kind, host) ?? forge_web(kind, host)
     let p = ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web }
-    if kind == .GitHub {
-        p.token = if host == "github.com" || host.ends_with(".ghe.com") { w.github_token(workspace, "") } else { w.vault_word(workspace, "GH_ENTERPRISE_TOKEN") }
-    } else { p.token = w.vault_token(workspace, kind, host) }
+    p.token = w.vault_token(workspace, kind, host)
     if !p.token.is_empty() { p.viewer = w.forging.viewers.get_cloned(sha256(p.token)) ?? "" }
     .Ok(p)
 }

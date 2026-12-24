@@ -71,7 +71,10 @@ pub fn World.write_guide(mut w: World, workspace: str, at: PullRef, user: str) -
     if !w.guides_on(workspace) { return .Err("Review guides are off. A person can switch them on in Settings, Source control.") }
     let .Some(p) = w.project_of_pull(workspace, at) else { return .Err("${at.repo} is no project here. Add it first, so that a server can read it.") }
     let g = w.guide_of(workspace, at) ?? PullGuide { id: guide_id(workspace, at), workspace: workspace.clone(), at: at.clone() }
-    if g.state == .Writing && !g.thread.is_empty() && w.threads.has(g.thread) { return .Err("This guide is being written already.") }
+    if !g.thread.is_empty() && w.threads.has(g.thread) {
+        if g.state == .Writing { return .Err("This guide is being written already.") }
+        return .Err("The previous guide is finishing. Try again in a moment.")
+    }
     let n = NewThread { title: "Guide for ${at.repo} #${at.number}", workspace: workspace.clone(), project: p.id.clone(), task: "guide:${g.id}", mode: "ask", plan: "on" }
     if split_model(w.guide_choice(workspace, p.id, "model")) is .Some(m) {
         n.provider = .Some(m.0)
@@ -132,7 +135,8 @@ pub fn World.guide_ready(mut w: World, part: str, answer: Answer) needs { Change
 priv fn World.guide_of_thread(w: World, thread: str) -> Option<PullGuide> {
     let .Some(t) = w.threads.find(thread) else { return .None }
     if !is_guide_thread(t) { return .None }
-    w.pull_guides.rows.get_cloned(t.task[6..t.task.len()].clone())
+    let g = w.pull_guides.rows.get_cloned(t.task[6..t.task.len()].clone())?
+    if g.thread == thread { .Some(g) } else { .None }
 }
 
 priv fn World.guide_prompt(w: World, g: PullGuide) -> str {
@@ -165,6 +169,7 @@ pub struct GiveReviewGuide { @kit.Args(about: "The JSON list of stops", required
 
 priv fn World.take_guide(mut w: World, by: Caller, a: GiveReviewGuide) -> Result<str, str> needs { Change } {
     let .Some(g) = w.guide_of_thread(by.thread.id) else { return .Err("No guide is wanted here.") }
+    if g.state != .Writing || g.reading.is_empty() { return .Err("This guide is no longer waiting for an answer.") }
     let list = std.json.decode<Vec<GuideStop>>(a.stops) catch { e => return .Err("stops is no JSON list of stops: $e") }
     if list.is_empty() { return .Err("A guide needs at least one stop.") }
     if list.len() > GUIDE_STOPS { return .Err("Use at most $GUIDE_STOPS stops.") }

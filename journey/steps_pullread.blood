@@ -96,8 +96,11 @@ priv fn pull_people_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Dri
     b.click_for("pull-people.save", .Text("Request taken back."))?
     b.wait_for("the request is gone, the review stays", "!$requested && [...document.querySelectorAll('.pr-reviewer')].some(e => e.textContent.includes('cid') && e.textContent.includes('Commented'))")?
     b.proves("t3.pr-detail.reviewers")
+}
 
+priv fn pull_sign_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
     b.step("Signs under the text and under comments")?
+    open_pull(mut b, w, gt, "garden/1")?
     b.click_for("pull.signs", .Any)?
     b.look("pull-signs")?
     b.wait_for("eight signs", "document.querySelectorAll('.pr-sign-menu:popover-open button').length === 8")?
@@ -107,6 +110,10 @@ priv fn pull_people_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Dri
     let _ = gt.change("bob", "POST", "/repos/bob/garden/issues/1/reactions", "{\"content\":\"rocket\"}")?
     b.click_for("pull.refresh", .Text("🚀 2"))?
     b.click_for("pull.sign", .Text("🚀 1"))?
+    b.wait_for("only Bob's reaction remains", "document.querySelector('.pr-text .pr-sign')?.title === 'bob' && !document.querySelector('.pr-text .pr-sign.mine')")?
+    b.pick("pull.signs", "What a nice garden", .Any)?
+    b.pick("pull.react", "🚀", .Any)?
+    b.wait_for("Ann reacted to the comment too", "[...document.querySelectorAll('.pr-note')].some(n => n.textContent.includes('What a nice garden') && n.querySelector('.pr-sign.mine')?.title === 'ann')")?
     b.proves("t3.pr-detail.reactions")
 }
 

@@ -83,7 +83,7 @@ priv fn pull_guide_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Driv
     b.step("A model reads a guide and starts others")?
     let project = pull_project(mut b, w, "Garden")?
     b.open("${w.origin}/p/$project")?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Do these three steps with the tools of Noe, one after the other. First call read_pull_request_guide with pull \"1\". Then call write_pull_request_guides with pulls [\"2\"]. Then call write_pull_request_guides with pulls being a list of the numbers 1 to 21 as texts. Then answer with the state of the first guide, and quote word for word what the last call answered.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.patience_ms = GUIDE_WAIT_MS
