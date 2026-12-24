@@ -104,7 +104,7 @@ pub fn World.files_are_back(mut w: World, part: str, answer: Answer) needs { Cha
     if w.threads.find(id) is .Some(x) { if !old.is_empty() || x.strands.len() > 1 { w.set_pref(.Thread(id.clone()), "undo.files.${x.strands[x.strands.len() - 2].id}", done.undo) } }
     w.tell_thread(id, back_report(done, !t.project.is_empty()))
     if !b.text.is_empty() { w.say(id, .Person, b.user, b.text, b.files) }
-    if w.seen.contains("diff:$id") { w.refresh_changes(id) }
+    w.files_changed(id)
     w.touch("goback:$id")
 }
 

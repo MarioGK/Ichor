@@ -151,7 +151,8 @@ pub fn draw_text(mut h: http.HtmlBuf, path: str, text: str, code: bool, line: u6
     let source = http.HtmlBuf.with_capacity(shown.len() * 2)
     kit.highlight(mut source, extension_of(path), shown)
     let html = source.finish().into_str()
-    h.raw("<div class=\"code numbered\"><pre><code>")
+    kit.open(mut h, "div", [("class", "code numbered"), ("data-path", path.clone())])
+    h.raw("<pre><code>")
     // Colors never reach over the end of a line, so each line is whole by itself.
     let n: u64 = 0
     for l in html.split("\n") {

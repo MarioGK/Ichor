@@ -52,6 +52,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
     if w.threads.find(thread) is .Some(t) { workspace = t.workspace.clone() }
     if !room { w.sign_in_notes(mut h, workspace) }
+    if !thread.is_empty() { note_place(mut h) }
     image_controls(mut h)
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
         let who: Vec<(str, str)> = [("", "No bot")]
@@ -114,6 +115,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.raw(edit_closed())
     h.raw("<div id=\"move-box\"></div>")
     h.safe(w.draw_moving(id))
+    w.stamp_place(mut h, t)
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
     w.composer(mut h, q, id, "/t/$id/say")

@@ -86,7 +86,7 @@
 .diff-note { font-family: var(--sans); white-space: normal; background: none; }
 .diff-path { border-bottom: 1px solid var(--line); background: none; color: var(--muted); }
 .chg { min-width: max-content; }
-.patch:not(.split) .chg.same > .olds { display: none; }
+.patch .chg.same > .olds { display: none; }
 .dl { display: grid; grid-template-columns: 44px 44px 1fr; scroll-margin: 40px; }
 .dl:target { box-shadow: inset 2px 0 0 var(--ask); }
 .dl > i { font-style: normal; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; }
@@ -106,12 +106,13 @@
 .plain:has(.hunk) .dl > i { padding-right: 6px; }
 /* Side by side: the old part of each group left, the new part right. Long lines wrap so that both stay in step. */
 @media (min-width: 861px) {
-  .patch.split .chg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }
-  .patch.split .olds { border-right: 1px solid var(--line); min-width: 0; }
-  .patch.split .news { min-width: 0; }
-  .patch.split .dl { grid-template-columns: 44px minmax(0, 1fr); }
-  .patch.split .olds .dl > i:nth-child(2), .patch.split .news .dl > i:first-child { display: none; }
-  .patch.split .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  body[data-diff~="split"] .patch .chg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }
+  body[data-diff~="split"] .patch .chg.same > .olds { display: block; }
+  body[data-diff~="split"] .patch .olds { border-right: 1px solid var(--line); min-width: 0; }
+  body[data-diff~="split"] .patch .news { min-width: 0; }
+  body[data-diff~="split"] .patch .dl { grid-template-columns: 44px minmax(0, 1fr); }
+  body[data-diff~="split"] .patch .olds .dl > i:nth-child(2), body[data-diff~="split"] .patch .news .dl > i:first-child { display: none; }
+  body[data-diff~="split"] .patch .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 @media (max-width: 860px) {
   .patch-bar .btn { display: none; }

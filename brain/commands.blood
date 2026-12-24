@@ -77,7 +77,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "chat.new", group: "Threads", name: "New thread", keys: [("mod+n", FREE), ("mod+shift+o", FREE)], act: "run:new", words: "chat conversation", sign: "chat/blue" },
         Command { id: "chat.newLocal", group: "Threads", name: "New thread in…", keys: [("mod+shift+n", FREE)], act: "menu:new-in", words: "project", sign: "folder/teal" },
         Command { id: "chat.newWithoutProject", group: "Threads", name: "New thread without a project", keys: [("mod+alt+n", FREE)], act: "go:/", words: "chat", sign: "plus/blue" },
-        Command { id: "chat.find", group: "Threads", name: "Find in this thread", keys: [("mod+f", "!terminalFocus && !previewFocus")], act: "run:find", words: "search messages", sign: "search/blue" },
+        Command { id: "chat.find", group: "Threads", name: "Find in this thread", keys: [("mod+f", "!terminalFocus && !previewFocus")], act: "run:findInDiff or run:find", words: "search messages changes diff", sign: "search/blue" },
         Command { id: "chat.citeSelection", group: "Threads", name: "Cite the marked text", act: "run:cite", words: "quote selection", sign: "chat/slate" },
         Command { id: "thread.stop", group: "Threads", name: "Stop the model", keys: [("escape", "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))")], act: "click:thread.stop", words: "interrupt cancel", sign: "stop/slate" },
         Command { id: "thread.settle", group: "Threads", name: "Settle or open again", keys: [("mod+shift+s", FREE)], act: "run:settleThread or click:thread.settle", words: "done finish close", sign: "check/green" },

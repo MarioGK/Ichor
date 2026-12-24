@@ -308,6 +308,7 @@ pub fn icon(mut h: http.HtmlBuf, name: str) {
         "tag" => "M12 2H2v10l9.3 9.3a1 1 0 0 0 1.4 0l8.6-8.6a1 1 0 0 0 0-1.4zM7 7h.01"
         "sliders" => "M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h7M15 18h5M13 16v4"
         "mail" => "M2 5h20v14H2zM2 6l10 7L22 6"
+        "up" => "m18 15-6-6-6 6"
         "left" => "m12 19-7-7 7-7M19 12H5"
         "reload" => "M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"
         "out" => "M15 3h6v6M10 14 21 3M18 13v8H3V6h8"

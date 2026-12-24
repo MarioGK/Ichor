@@ -16,7 +16,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.note_work(thread, turn)
     w.care_after_turn(thread, turn)
     w.trial_after_turn(thread)
-    if w.seen.contains("diff:$thread") { w.refresh_changes(thread) }
+    w.files_changed(thread)
     w.bot_after_turn(thread, turn)
     w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
@@ -58,7 +58,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
     w.routine_checked(part, answer)
-    if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
+    if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }
     if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
     if part.starts_with("safe:") { w.safe_answer(part, answer) }

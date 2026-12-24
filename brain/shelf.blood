@@ -52,6 +52,9 @@ pub struct ShelfChange {
     /// Files are saved without the button.
     pub auto: bool = false,
     pub ask: wire.Question,
+    /// A view of the tab Changes, and why there is nothing to ask for it. See `diff_view.blood`.
+    pub diff: Option<DiffAsk> = Option.None,
+    pub wrong: str = "",
 }
 
 pub fn World.shelf_change(w: World, q: Req, path: str) -> Option<ShelfChange> {
@@ -73,6 +76,7 @@ pub fn World.shelf_change(w: World, q: Req, path: str) -> Option<ShelfChange> {
         _ => {
             // Attachments are what somebody sent. They can be read and not changed.
             if c.shelf.kind == "f" { return .None }
+            if c.what == "diff" && c.shelf.kind == "t" { return w.diff_change(q) }
             match c.what {
                 "save" => {
                     let text = q.field("text").replace("\r\n", "\n")
@@ -120,6 +124,7 @@ pub fn shelf_result(c: ShelfChange, a: Answer) -> str {
     let h = http.HtmlBuf.new()
     let s = c.shelf
     if c.what == "look" { draw_look(mut h, c, a) }
+    else if c.what == "diff" { draw_diff(mut h, c, a) }
     else if c.what == "save" {
         kit.open(mut h, "span", [("id", "shelf-saved"), ("role", "status"), ("class", if a.error.is_empty() { "muted" } else { "wrong" })])
         h.text(if a.error.is_empty() { "Saved." } else { a.error.clone() })

@@ -197,6 +197,8 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             .Some(ChipSays { here: "the server \"${h.name}\"", below: "The server \"${h.name}\" has the id ${h.id} and runs ${h.system}. It is ${if t.host == h.id { "the one you work on" } else { "another one than you work on" }}." })
         }
         "skill" => .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read its SKILL.md first." })
+        // It has the lines in a fence of its own, and the words of the person after them.
+        "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
         _ => .Some(ChipSays { here: "\"${s.label}\"", below: "### ${s.label}\n${fenced_text(value)}" })
     }
 }

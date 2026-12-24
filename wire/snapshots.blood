@@ -54,9 +54,23 @@ pub struct Compare {
     pub repo: str = "",
     /// Leaves out lines where only white space changed.
     pub calm: bool = false,
+    /// Every line of each file, and not only those around a change.
+    pub whole: bool = false,
     /// Patches only for these files. Empty takes the first ones.
     pub files: Vec<str> = [],
+    /// Only these lines of the newer state of a file, instead of everything else.
+    pub part: Option<FilePart> = Option.None,
+    /// So many commits of the branch go along.
+    pub commits: u64 = 0,
 }
+
+/// Lines of a file, from 1. `to` is 0 for everything until the end.
+@derive(std.Json, std.Eq)
+pub struct FilePart { pub file: str, pub from: u64, pub to: u64 = 0 }
+
+/// A file with more changed lines waits until somebody asks for it, and so do all after the first ones.
+pub const DIFF_LINES: u64 = 2000
+pub const DIFF_FILES: u64 = 32
 
 /// The answer to `Compare`. `files` are all of them, tracked ones first, and `patch` has the first ones. The patches of
 /// `later` have to be asked for.
@@ -72,4 +86,8 @@ pub struct Compared {
     pub files: Vec<Changed> = [],
     pub patch: str = "",
     pub later: Vec<str> = [],
+    pub commits: Vec<Commit> = [],
+    /// The answer to `Compare.part`, and how many lines the file has.
+    pub lines: Vec<str> = [],
+    pub total: u64 = 0,
 }

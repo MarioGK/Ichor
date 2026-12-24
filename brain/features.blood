@@ -84,6 +84,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "search" => .Some(w.search_page(q))
         "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
+        "settings" if q.at(1) == "diffs" => .Some(w.diff_settings(q))
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
@@ -131,6 +132,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
+        "diffs" => w.diff_act(q)
         "attach" => w.attach_act(q)
         "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
@@ -163,7 +165,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     match kind {
-        "diff" | "log" | "action" => w.draw_changes(kind, id)
+        "action" => w.draw_action(id)
+        "stamp" => w.draw_stamp(id)
         "goback" => w.draw_going_back(id)
         "browser" => w.draw_browser(id)
         "ports" => .Some(Drawn { topic: "shell:$id", html: w.draw_ports(id) })

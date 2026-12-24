@@ -6,7 +6,7 @@ namespace journey
 pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
         "move", "refusals", "moving", "lost", "handover",
-        "undo", "undocut",
+        "undo", "undocut", "undodiff", "undolook",
         "sidebar",
         "views",
         "composer",
@@ -162,6 +162,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "undo" => {
             b.feature("Undo, rewind and diffs")
             let done = try undo_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undodiff" => {
+            b.feature("Two states side by side")
+            let done = try undo_diff_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undolook" => {
+            b.feature("How changes look")
+            let done = try undo_look_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "undocut" => {

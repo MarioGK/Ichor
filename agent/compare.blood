@@ -2,10 +2,6 @@
 /// whole thread.
 namespace agent
 
-/// So many patches come with the list of files. The page asks for the next ones when somebody scrolls there.
-priv const COMPARE_GROUP: u64 = 32
-/// A file with more changed lines waits until somebody asks for it.
-priv const COMPARE_LINES: u64 = 2000
 priv const COMPARE_BYTES: u64 = 2_000_000
 priv const COMPARE_BASES: u64 = 200
 
@@ -21,6 +17,11 @@ pub fn compare(setup: Setup, place: wire.Place, f: Folder, ask: wire.Compare) ->
     let out = wire.Compared { branch: git(setup, path, ["branch", "--show-current"])?.trim(), repos: repos.clone() }
     let usual = if repo.is_empty() && !f.base.is_empty() { f.base.clone() } else { compare_base(setup, path) }
     let pair = compare_pair(setup, place, path, snapshot_skip(repos, repo), usual, ask.sides)?
+    if ask.part is .Some(part) {
+        compare_lines(setup, path, pair.to, part, mut out)?
+        return out
+    }
+    if ask.commits > 0 && git_ok(setup, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) { out.commits = log(setup, Folder { path: path.clone() }, "", ask.commits)? }
     out.base = pair.base.clone()
     if ask.sides is .Branch { .. } { out.bases = compare_bases(setup, path) }
     out.commit = pair.commit.clone()
@@ -32,11 +33,14 @@ pub fn compare(setup: Setup, place: wire.Place, f: Folder, ask: wire.Compare) ->
     for x in out.files {
         let asked = !ask.files.is_empty()
         if asked && !ask.files.contains(x.path) { continue }
-        if !asked && (want.len() >= COMPARE_GROUP || x.added + x.removed > COMPARE_LINES) { out.later.push(x.path.clone()) } else { want.push(x.path.clone()) }
+        // What there is to say about it is in the list already.
+        if x.binary { continue }
+        if !asked && (want.len() >= wire.DIFF_FILES || x.added + x.removed > wire.DIFF_LINES) { out.later.push(x.path.clone()) } else { want.push(x.path.clone()) }
     }
     if want.is_empty() { return out }
     let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     if ask.calm { args.push("-w") }
+    if ask.whole { args.push("--unified=1000000") }
     for a in [pair.from.clone(), pair.to.clone(), "--"] { args.push(a.clone()) }
     args.append_cloned(want)
     let patch = git(setup, path, args)?
@@ -50,6 +54,23 @@ pub fn compare(setup: Setup, place: wire.Place, f: Folder, ask: wire.Compare) ->
     out.patch = if end == 0 { "" } else { patch[0..end + 1].clone() }
     for i in 0..want.len() { if !out.patch.contains(" b/${want[i]}\n") { out.later.push(want[i].clone()) } }
     out
+}
+
+/// At most this many lines come at once. The page asks again for the rest.
+priv const COMPARE_PART: u64 = 1000
+
+priv fn compare_lines(setup: Setup, path: str, commit: str, part: wire.FilePart, mut out: wire.Compared) needs { std.sys.Process } fails { Refused } {
+    let text = git(setup, path, ["show", "$commit:${part.file}"])?
+    let all = text.split("\n")
+    // The last line break ends a line and begins none.
+    if !all.is_empty() && all[all.len() - 1].is_empty() { let _ = all.try_pop() }
+    out.total = all.len()
+    let end = if part.to == 0 { all.len() } else { std.num.min(part.to, all.len()) }
+    let i = std.num.max(part.from, 1)
+    while i <= end && out.lines.len() < COMPARE_PART {
+        out.lines.push(clip(all[i - 1], 10_000))
+        i += 1
+    }
 }
 
 /// A changed mode or link has no lines, and is a change all the same.

@@ -217,7 +217,7 @@ priv const MADE_FIRST: u64 = 8
 
 /// What a turn made or changed, at its end.
 pub fn World.draw_made(w: World, mut h: http.HtmlBuf, t: Turn) {
-    if t.files.is_empty() || t.ended == 0 { return }
+    if t.ended == 0 || w.draw_changed(mut h, t) || t.files.is_empty() { return }
     let s = Shelf { kind: "t", id: t.thread.clone() }
     kit.open(mut h, "div", [("class", "made"), ("id", "made-${t.id}")])
     kit.say(mut h, "muted small", if t.files.len() == 1 { "1 file made or changed" } else { "${t.files.len()} files made or changed" })

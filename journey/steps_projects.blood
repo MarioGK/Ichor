@@ -155,19 +155,21 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
 
     b.step("Review the changed line and send a comment")?
     open_panel(mut b, "changes")?
-    b.see("Select a line to comment.", "#diff")?
+    b.see("Select a line to comment", "#diff")?
     b.see("First guide", "#log")?
     b.look("changes")?
     b.pick("changes.file", "docs/guide.md", .Gone("Canal routes"))?
     b.pick("changes.file", "docs/guide.md", .Text("Canal routes"))?
-    b.click("changes.split")?
-    b.wait_for("the split diff", "document.querySelector('#diff .patch.split')")?
+    b.click_for("changes.split", .Sends("/diffs/layout/split"))?
+    b.wait_for("the split diff", "document.querySelector('#diff .olds').getBoundingClientRect().right <= document.querySelector('#diff .news').getBoundingClientRect().left + 1")?
     b.look("split-diff")?
-    b.pick("changes.line", "Canal routes", .Text("docs/guide.md:new:1"))?
+    b.pick("changes.line", "Canal routes", .Text("docs/guide.md, line 1"))?
     b.fill("changes.comment", "Keep this heading. Reply only OK without editing files.")?
     b.look("line-comment")?
-    b.click_for("changes.send", .Text("Review comments"))?
-    b.see("docs/guide.md:new:1 · Keep this heading", ".mine")?
+    b.click_for("changes.add", .Text("guide.md:1"))?
+    b.look("line-comment-waits")?
+    b.click_for("composer.send", .Text("Comment on the files"))?
+    b.see("Keep this heading", ".mine")?
     b.patience_ms = 60_000
     b.wait_for("the review turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
@@ -189,6 +191,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
         fail Fault.Wrong("The pushed guide has the wrong contents")
     }
     b.see(project_git(w, ["rev-parse", branch.clone()])?, "#action")?
+    b.pick("changes.show-commit", "Describe canal routes", .Page("view=commit"))?
     b.click_and_answer("changes.revert", true, .Text("Revert \"Describe canal routes\""))?
     close_panel(mut b)?
     open_panel(mut b, "files")?

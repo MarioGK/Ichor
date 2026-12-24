@@ -210,3 +210,304 @@ priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails {
     b.click_for("message.cancel", .Gone("Files stay as they are now."))?
     undo_said(mut b, "aspen")?
 }
+
+// --- Changes ---
+
+/// Opens the tab with a view, waits for the answer of the server, and returns what stands there.
+priv fn undo_view(mut b: Browser, w: World, thread: str, view: str) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/t/$thread?panel=changes&view=$view")?
+    undo_drawn(mut b)?
+}
+
+priv fn undo_drawn(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    b.wait_for("the changes are there", "document.querySelector('#diff .patch-bar, #diff .empty, #diff .diff-title, #diff .diff-commit')")?
+    b.words_of("document.querySelector('#diff').innerText")?
+}
+
+priv fn undo_has(what: str, text: str, has: Vec<str>, lacks: Vec<str>) fails { Fault } {
+    for x in has { if !text.contains(x) { fail Fault.Wrong("$what does not show \"$x\": $text") } }
+    for x in lacks { if text.contains(x) { fail Fault.Wrong("$what shows \"$x\", which does not belong there: $text") } }
+}
+
+/// The names in the list of files, in their order in the patch.
+priv const UNDO_FILES: str = "[...document.querySelectorAll('#diff details.file')].map(e => e.dataset.file).join(' ')"
+
+pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    undo_ground(w)?
+    let repo = "${w.folder}/garden"
+    let _ = undo_shell(w, repo, "for i in $$(seq 1 104); do git -c user.name=J -c user.email=j@example.com commit -q --allow-empty -m \"Day $$i\"; done; git branch spring HEAD~50")?
+    let base = undo_git(w, repo, ["rev-parse", "HEAD~104"])?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+
+    b.step("Changed files stand under the answer, and open the diff at the file")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", repo.clone())?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md && printf 'P\\0NG1234567' > photo.png", "maple")?
+    b.patience_ms = usual
+    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let tree = undo_tree(w, thread)?
+    let card = b.words_of("document.querySelector('.changed').innerText")?
+    undo_has("the card", card.replace("\n", " "), ["4 files changed", "+2", "herbs.txt", "old.txt", "deleted", "plan.md", "photo.png", "binary"], [])?
+    b.look("undo-card")?
+    b.pick("made.file", "plan.md", .Page("show=plan.md"))?
+    b.see("roses", "#diff")?
+    b.wait_for("only this file is open", "[...document.querySelectorAll('#diff details.file[open]')].map(e => e.dataset.file).join() === 'plan.md'")?
+    b.proves("t3.diffs.changed-files-card")
+    b.look("undo-turn")?
+
+    b.step("A binary file says what changed")?
+    b.pick("changes.file", "photo.png", .Text("Binary file changed from 9 bytes to 11 bytes."))?
+    b.proves("t3.diffs.binary")
+
+    b.step("One turn shows only its own work, and not what a merge brought in")?
+    // Somebody else goes on in the project meanwhile.
+    let _ = undo_shell(w, repo, "echo hive > bees.txt && git add -A && git -c user.name=J -c user.email=j@example.com commit -qm 'Bees of others'")?
+    b.patience_ms = 90_000
+    undo_do(mut b, "git add -A && git commit -qm Mine && git fetch -q origin && git merge -q --no-edit origin/main && echo own >> plan.md", "birch")?
+    b.patience_ms = usual
+    undo_same("the file of the others", undo_text(tree, "bees.txt"), "hive\n")?
+    undo_has("the latest turn", undo_view(mut b, w, thread, "latest")?, ["Latest turn", "1 file", "+1", "plan.md"], ["bees.txt", "herbs.txt"])?
+    let menu = b.words_of("[...document.querySelectorAll('[data-c=\"changes.view\"] option')].map(e => e.textContent).join('|')")?
+    undo_has("the list of views", menu, ["Latest turn|", "2. Run exactly", "1. Run exactly"], [])?
+    let older = b.read("[...document.querySelectorAll('[data-c=\"changes.view\"] option')].at(-1).value")?
+    b.choose("changes.view", older)?
+    b.see("herbs.txt", "#diff")?
+    undo_has("the first turn", undo_drawn(mut b)?, ["4 files", "herbs.txt", "old.txt"], ["bees.txt", "own"])?
+    b.proves("t3.diffs.turn")
+
+    b.step("Everything from the start of the thread, up to a turn")?
+    undo_has("the thread", undo_view(mut b, w, thread, "thread")?, ["The whole thread", "4 files", "herbs.txt", "photo.png"], ["bees.txt"])?
+    b.click_for("changes.unfold", .Text("own"))?
+    b.see("roses", "#diff")?
+    b.choose("changes.view", older)?
+    b.click_for("changes.until", .Text("From the start of the thread to this turn"))?
+    b.click_for("changes.unfold", .Text("roses"))?
+    b.gone("own", "#diff .patch")?
+    b.click_for("changes.only", .Text("Turn: Run exactly"))?
+    b.proves("t3.diffs.thread")
+
+    b.step("The whole branch against its base, or against another branch")?
+    b.choose("changes.view", "branch")?
+    b.see("(automatic)", "#diff")?
+    undo_has("the branch", undo_drawn(mut b)?, ["herbs.txt", "plan.md", "old.txt", "against"], ["bees.txt"])?
+    let bases = b.words_of("[...document.querySelectorAll('[data-c=\"changes.base\"] option')].map(e => e.textContent).join('|')")?
+    undo_has("the list of branches", bases, ["origin/main (automatic)", "origin/spring", "noe/$thread"], [])?
+    b.look("undo-branch")?
+    b.choose("changes.base", "origin/spring")?
+    b.see("bees.txt", "#diff")?
+    b.proves("t3.diffs.branch")
+
+    b.step("One commit of the newest hundred, with its id to copy")?
+    b.wait_for("a hundred commits", "document.querySelectorAll('[data-c=\"changes.show-commit\"]').length === 100")?
+    b.pick("changes.show-commit", "Mine", .Page("view=commit"))?
+    b.see("Mine", "#diff .diff-commit")?
+    undo_has("the commit", undo_drawn(mut b)?, ["Mine", "UTC", "herbs.txt", "4 files"], ["bees.txt", "own"])?
+    b.look("undo-commit")?
+    b.read("(navigator.clipboard.writeText = async t => { window.copied = t }, '')")?
+    b.click_for("changes.copy-commit", .Text("Copied"))?
+    undo_same("the copied id", b.read("window.copied")?, undo_git(w, tree, ["log", "-1", "--format=%H", "--grep=^Mine$$"])?)?
+    b.proves("t3.diffs.commit")
+
+    b.step("A link to a commit of the project opens it here, and with Control in the browser")?
+    b.patience_ms = 90_000
+    b.fill("composer.text", "It began with [the first commit](https://forge.example/team/garden/commit/$base). Reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    undo_said(mut b, "cedar")?
+    b.patience_ms = usual
+    b.read("(document.querySelector('#turns .md a[href*=\"/commit/\"]').click(), '')")?
+    b.see("Plant the garden", "#diff .diff-commit")?
+    let left = b.read("(() => { let gone = 'nothing'; const see = e => { gone = String(e.defaultPrevented); e.preventDefault() }; addEventListener('click', see); document.querySelector('#turns .md a[href*=\"/commit/\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); removeEventListener('click', see); return gone })()")?
+    undo_same("whether Noe took the click with Control", left, "false")?
+    b.proves("t3.diffs.commit-links")
+
+    b.step("The shortcut opens and closes the tab")?
+    b.press("Control+d")?
+    b.wait_for("the panel is closed", "document.querySelector('#panel').hidden")?
+    b.press("Control+d")?
+    b.wait_for("the tab is open", "document.querySelector('#panel [data-c=\"panel.changes\"][aria-current=page]')")?
+    b.proves("t3.diffs.toggle-shortcut")
+}
+
+/// What is not committed: many files, large ones, finding, folding and every choice. The files are written by the step, so
+/// this needs a model only to give the thread its folder.
+pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    undo_ground(w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    undo_do(mut b, "true", "maple")?
+    b.patience_ms = usual
+    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let tree = undo_tree(w, thread)?
+    let _ = undo_shell(w, tree, "mkdir -p many src tests && for i in $$(seq 10 59); do echo clay $$i > many/pot-$$i.txt; done; sed -i '30s/.*/clay row/' beds/rows.txt; seq 1 3000 > big.txt; printf 'const soil = \"clay\"\nfunction dig(deep) { return deep + 1 }\n' > src/soil.js; echo check > tests/soil.test.js; printf 'beans\n  peas\n' > plan.md")?
+
+    b.step("What is not committed: known files first, then new ones, and more while scrolling")?
+    let words = undo_view(mut b, w, thread, "working")?
+    undo_has("the changes", words, ["54 files", "rows.txt", "pot-10.txt", "big.txt", "soil.js"], ["plan.md"])?
+    let order = b.read(UNDO_FILES)?
+    if !order.starts_with("beds/rows.txt ") { fail Fault.Wrong("The known file does not come first: $order") }
+    b.proves("t3.diffs.uncommitted")
+    b.wait_for("the first group of patches", "document.querySelectorAll('#diff details.file .hunks').length === 32")?
+    b.read("(document.querySelector('.diff-later').scrollIntoView(), '')")?
+    b.wait_for("the other patches", "document.querySelectorAll('#diff details.file .hunks').length === 53")?
+    b.pick("changes.file", "big.txt", .Text("Load 3000 changed lines"))?
+    b.look("undo-large")?
+    b.click_for("changes.load", .Gone("Load 3000 changed lines"))?
+    b.wait_for("the large file", "document.querySelectorAll('[data-file=\"big.txt\"] .news .dl').length === 3000")?
+    b.proves("t3.diffs.large")
+
+    b.step("The tree jumps to a file, and code has its colors")?
+    b.look("undo-tree")?
+    b.wait_for("the tree has states", "document.querySelector('.tree-file[title=\"Changed: beds/rows.txt\"] .tree-m') && document.querySelector('.tree-file[title=\"Added: src/soil.js\"] .tree-a')")?
+    b.pick("changes.jump", "soil.js", .Any)?
+    b.wait_for("the file is open and in view", "(e => e.open && e.getBoundingClientRect().top < innerHeight && e.getBoundingClientRect().top >= 0)(document.querySelector('[data-file=\"src/soil.js\"]'))")?
+    b.wait_for("the words of the language have colors", "[...document.querySelectorAll('[data-file=\"src/soil.js\"] .t-kw')].some(e => e.textContent === 'const') && document.querySelector('[data-file=\"src/soil.js\"] .t-str')")?
+    b.proves("t3.diffs.file-tree")
+    b.proves("t3.diffs.highlight")
+    b.proves("old.diff.file-list")
+
+    b.step("Lines that did not change come from the whole file")?
+    b.pick("changes.jump", "rows.txt", .Any)?
+    b.pick("changes.gap", "Show 26 unchanged lines", .Gone("Show 26 unchanged lines"))?
+    b.wait_for("the first line of the file", "document.getElementById('beds/rows.txt:new:1')?.innerText.trim().endsWith('1')")?
+    b.pick("changes.gap", "Show the rest", .Text("The end of the file."))?
+    b.wait_for("the last line of the file", "document.getElementById('beds/rows.txt:new:60')?.innerText.trim().endsWith('60')")?
+    b.look("undo-context")?
+    b.proves("t3.diffs.expand-context")
+
+    b.step("Fold and unfold all, and how files start")?
+    b.click("changes.fold")?
+    b.wait_for("all are folded", "!document.querySelector('#diff details.file[open]')")?
+    b.click("changes.unfold")?
+    b.wait_for("all are open", "!document.querySelector('#diff details.file:not([open])')")?
+    b.click_for("changes.options", .Text("Files start folded"))?
+    b.look("undo-options")?
+    b.click("diffs.fold")?
+    b.press("Escape")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.wait_for("files start open now", "document.querySelector('[data-file=\"beds/rows.txt\"][open]')")?
+    b.click_for("changes.options", .Text("Files start folded"))?
+    b.click("diffs.fold")?
+    b.press("Escape")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.wait_for("files start folded again", "document.querySelector('[data-file=\"beds/rows.txt\"]') && !document.querySelector('#diff details.file[open]')")?
+    b.proves("t3.diffs.fold")
+
+    b.step("Find in all files, also in folded ones")?
+    b.wait_for("the changes have the focus", "(document.querySelector('[data-c=\"changes.file\"]').focus(), true)")?
+    b.press("Control+f")?
+    b.fill("changes.find", "clay row")?
+    b.see("1 found", "#diff-find")?
+    b.wait_for("its file is open and the others are not", "[...document.querySelectorAll('#diff details.file[open]')].map(e => e.dataset.file).join() === 'beds/rows.txt'")?
+    b.fill("changes.find", "clay 1")?
+    b.see("10 found", "#diff-find")?
+    b.press("Enter")?
+    b.see("1 of 10", "#diff-find")?
+    b.press("Enter")?
+    b.see("2 of 10", "#diff-find")?
+    b.press("Shift+Enter")?
+    b.see("1 of 10", "#diff-find")?
+    b.click_for("changes.find-previous", .Text("10 of 10"))?
+    b.click_for("changes.find-next", .Text("1 of 10"))?
+    b.look("undo-find")?
+    b.click("changes.find-close")?
+    b.click("changes.search")?
+    b.wait_for("the field is back", "document.activeElement.matches('[data-c=\"changes.find\"]')")?
+    b.press("Escape")?
+    b.proves("t3.diffs.find")
+
+    b.step("Leave out files with tests")?
+    b.see("soil.test.js", "#diff")?
+    b.click_for("changes.options", .Text("Hide test files"))?
+    b.click("diffs.tests")?
+    b.press("Escape")?
+    b.gone("soil.test.js", "#diff")?
+    b.see("soil.js", "#diff")?
+    b.proves("t3.diffs.hide-tests")
+
+    b.step("White space alone is no change, until somebody wants to see it")?
+    b.gone("plan.md", "#diff")?
+    b.click_for("changes.options", .Text("Hide white space changes"))?
+    b.click("diffs.calm")?
+    b.press("Escape")?
+    b.see("plan.md", "#diff")?
+    b.proves("t3.diffs.whitespace")
+
+    b.step("Long lines wrap, and the colors change for people who cannot tell red from green")?
+    let _ = undo_shell(w, tree, "git checkout -q -- . && git clean -fdq && seq 1 400 | tr '\\n' ' ' >> plan.md")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.see("398 399 400", "#diff")?
+    b.wait_for("the line is longer than the panel", "(e => e.scrollWidth > e.clientWidth + 100)(document.querySelector('#diff .hunks'))")?
+    b.click_for("changes.options", .Text("Wrap long lines"))?
+    b.click("diffs.wrap")?
+    b.wait_for("the line fits", "(e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#diff .hunks'))")?
+    b.proves("t3.diffs.wrap")
+    let green = b.read("getComputedStyle(document.querySelector('#diff .plus')).color")?
+    b.click("diffs.blue")?
+    b.press("Escape")?
+    b.wait_for("other colors", "getComputedStyle(document.querySelector('#diff .plus')).color !== ${std.json.encode(green)}")?
+    b.look("undo-blue")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.see("398 399 400", "#diff")?
+    b.wait_for("both choices stay", "getComputedStyle(document.querySelector('#diff .plus')).color !== ${std.json.encode(green)} && (e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#diff .hunks'))")?
+    b.proves("t3.diffs.colors")
+
+    b.step("Side by side stays chosen, and Settings has the same choices")?
+    b.click_for("changes.split", .Sends("/diffs/layout/split"))?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.wait_for("old and new stand beside each other", "document.querySelector('#diff .olds').getBoundingClientRect().right <= document.querySelector('#diff .news').getBoundingClientRect().left + 1")?
+    b.proves("t3.diffs.layout")
+    b.proves("old.diff.monaco")
+    b.click_for("changes.options", .Text("More in Settings"))?
+    b.click_for("changes.settings", .Page("/settings/diffs"))?
+    b.look("undo-settings")?
+    if b.value("diffs.layout")? != "split" { fail Fault.Wrong("Settings do not know the layout") }
+    b.choose("diffs.layout", "auto")?
+    b.click("diffs.whole")?
+    let _ = undo_shell(w, tree, "git checkout -q -- . && sed -i '30s/.*/clay row/' beds/rows.txt")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.wait_for("the whole file is there, below each other in this narrow panel", "document.getElementById('beds/rows.txt:new:60') && document.querySelector('#diff .same > .olds').getClientRects().length === 0")?
+    b.wait_for("with room the same choice is side by side", "(p => { p.style.cssText = 'position:fixed;inset:0;z-index:50;width:1200px'; const o = document.querySelector('#diff .same > .olds').getClientRects().length > 0; p.style.cssText = ''; return o })(document.querySelector('#panel'))")?
+    b.proves("old.diff.preferences")
+
+    b.step("The patch as text, and the menu of a file")?
+    b.read("(navigator.clipboard.writeText = async t => { window.copied = t }, '')")?
+    b.click_for("changes.file-menu", .Text("Copy the path"))?
+    b.look("undo-file-menu")?
+    b.click("changes.copy-path")?
+    undo_same("the copied path", b.read("window.copied")?, "beds/rows.txt")?
+    b.click_for("changes.reveal", .Page("mode=list&path=beds"))?
+    b.see("rows.txt", "files.open")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.click_for("changes.file-menu", .Text("Open the file"))?
+    b.click_for("changes.open", .Page("path=beds%2Frows.txt"))?
+    b.see("clay row", ".panel .code")?
+    b.proves("t3.diffs.open-file")
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.click_for("changes.options", .Text("Show the patch as text"))?
+    b.click_for("changes.plain", .Text("+clay row"))?
+    b.see("diff --git a/beds/rows.txt", "#diff pre")?
+    b.look("undo-plain")?
+    b.read("(navigator.clipboard.writeText = async t => { window.copied = t }, '')")?
+    b.click_for("code.copy", .Text("Copied"))?
+    b.wait_for("the whole patch was copied", "window.copied.startsWith('diff --git a/beds/rows.txt') && window.copied.includes('+clay row')")?
+    b.proves("old.diff.patch")
+}

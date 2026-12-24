@@ -30,7 +30,7 @@ document.addEventListener('toggle', async e => {
 }
 
 const byId = id => document.getElementById(id)
-const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line']
+const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'view', 'repo', 'base', 'show', 'plain']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [follow, terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
@@ -332,20 +332,6 @@ function terminals(root, later) {
   }
 }
 
-
-// The patch can refresh while review notes are being written.
-document.addEventListener('click', e => {
-  const line = e.target.closest?.('#diff .dl[id]')
-  if (!line) return
-  const label = document.createElement('label'), note = document.createElement('textarea')
-  label.textContent = line.id.replaceAll('%20', ' ')
-  note.name = 'line:' + label.textContent
-  note.dataset.c = 'changes.comment'
-  note.rows = 2
-  label.append(note)
-  document.querySelector('#comments').append(label)
-  note.focus()
-})
 
 // --- The first page ---
 

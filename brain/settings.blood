@@ -7,7 +7,7 @@ pub fn settings_pages() -> Vec<(str, str)> {
         ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
-        ("How work runs", ""), ("Threads", "/settings/threads"), ("Side list", "/settings/list"), ("Archive", "/settings/archive"), ("Texts", "/settings/texts"), ("Terminal", "/settings/terminal"), ("Actions", "/settings/actions"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
+        ("How work runs", ""), ("Threads", "/settings/threads"), ("Side list", "/settings/list"), ("Archive", "/settings/archive"), ("Texts", "/settings/texts"), ("Terminal", "/settings/terminal"), ("Actions", "/settings/actions"), ("Files", "/settings/files"), ("Diffs", "/settings/diffs"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
     ]
 }
 

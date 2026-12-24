@@ -306,12 +306,25 @@ pub fn changed_between(setup: Setup, path: str, from: str, to: str, only: Option
         let .Some(at) = places.lookup(part[2]) else { continue }
         all[at].added = std.num.parse_u64(part[0]) ?? 0
         all[at].removed = std.num.parse_u64(part[1]) ?? 0
-        if part[0] == "-" {
+        if part[0] == "-" || is_binary_name(part[2]) {
+            all[at].added = 0
+            all[at].removed = 0
             all[at].binary = true
             all[at].note = binary_note(blob_size(setup, path, from, part[2]), blob_size(setup, path, to, part[2]))
         }
     }
     all
+}
+
+/// Git calls a file text when its beginning looks like it, as that of many a PDF does.
+priv fn is_binary_name(path: str) -> bool {
+    let dot = path.rfind(".") ?? return false
+    let kinds: [str; 34] = [
+        "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "heic", "tif", "tiff", "bmp", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "webm", "mov",
+        "mkv", "ttf", "otf", "woff", "woff2", "zip", "gz", "tgz", "jar", "7z", "sqlite", "docx", "xlsx", "pptx",
+    ]
+    let end = std.text.lower(path[dot + 1..path.len()])
+    kinds.any({ k => k == end })
 }
 
 priv fn blob_size(setup: Setup, path: str, commit: str, file: str) -> Option<u64> needs { std.sys.Process } {

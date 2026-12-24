@@ -551,6 +551,25 @@ pub fn Browser.drag(mut b: Browser, control: str, text: str, onto: str) needs { 
     b.check()?
 }
 
+/// Presses on the control with one text, moves to the one with another and lets go there, as when somebody marks several
+/// lines.
+pub fn Browser.sweep(mut b: Browser, control: str, text: str, onto: str) needs { Drive } fails { Fault } {
+    let to = b.reach(control, onto)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=5 {
+        let part = i.to_f64() / 5.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + (to.x - from.x) * part},\"y\":${from.y + (to.y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${to.x},\"y\":${to.y}}")?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
 /// Click the visible button and supply real files to the input that opened the chooser.
 pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
