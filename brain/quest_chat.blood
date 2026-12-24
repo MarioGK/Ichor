@@ -94,6 +94,16 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     if c.all > 0 { draw_steps(mut h, tasks) }
     let active: Vec<str> = []
     let models: Vec<str> = []
+    if !room {
+        for id in [m.thread.clone(), m.partner_thread.clone()] {
+            let .Some(leader) = w.threads.find(id) else { continue }
+            let key = model_key(leader.provider, leader.model)
+            if key.is_empty() { continue }
+            let reason = w.pref(.Thread(id.clone()), "quest.model.reason")
+            let description = if reason.is_empty() { "Leader: $key" } else { "Leader: $key · $reason" }
+            if !models.contains(description) { models.push(description) }
+        }
+    }
     for task in tasks {
         if task.state == .Dropped { continue }
         if waiting { kit.elem(mut h, "span", [], "${task.n}. ${task.title}") }

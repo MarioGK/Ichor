@@ -528,6 +528,8 @@ pub struct Mission {
     pub tavern_files: Vec<str> = [],
     pub tavern_rank: u64 = 0,
     pub tavern_after: Vec<str> = [],
+    /// The God's request, resolved against the workers when the Quest is claimed.
+    pub leader_model: str = "",
     pub id: str,
     pub leader: str = "",
     /// Empty on older Quests. Open notices have no Leader thread until the first claim.

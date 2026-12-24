@@ -5,6 +5,20 @@ pub fn World.quest_model_instructions(w: World, workspace: str) -> str needs { s
     "\n${w.task_model_words(workspace)}"
 }
 
+/// A Leader can take an open Quest long after the God posted it. Use current availability.
+pub fn World.leader_conversation(mut w: World, m: Mission, home: Thread, leader: str, title: str) -> str needs { Change } {
+    let request = if m.leader_model.is_empty() { model_key(home.provider, home.model) } else { m.leader_model.clone() }
+    let pick = w.quest_choice(m.workspace, request)
+    let n = NewThread { title: title.clone(), bot: m.bot.clone(), agent: leader.clone(), project: m.project.clone(), provider: .Some(home.provider.clone()), model: home.model.clone() }
+    if pick is .Some(model) {
+        n.provider = .Some(model.provider.clone())
+        n.model = model.model.clone()
+    }
+    let id = w.create_thread(n)
+    if pick is .Some(model) && !model.reason.is_empty() { w.set_pref(.Thread(id.clone()), "quest.model.reason", model.reason) }
+    id
+}
+
 /// Resolve again when the task starts. Offers can change while the plan is being reviewed.
 pub fn World.quest_selection(w: World, workspace: str, requested: str) -> (str, str) needs { std.sys.Clock } {
     if requested.is_empty() || !profile_choice(requested).0.is_empty() { return (requested.clone(), "") }
