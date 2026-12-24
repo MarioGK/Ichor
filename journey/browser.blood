@@ -39,6 +39,8 @@ pub struct Browser {
     priv chooser: u64 = 0,
     /// A status of 400 or above that the current step wants to see.
     priv allowed: u64 = 0,
+    /// Keys that are held down, as the protocol counts them.
+    priv held: u64 = 0,
 
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
@@ -714,25 +716,56 @@ priv fn Browser.mouse(mut b: Browser, at: Spot) needs { Drive } fails { Fault } 
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,$place}")?
 }
 
+/// Holds Control, Shift, Alt or Meta down until `release`. Every key in between has it.
+pub fn Browser.hold(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.drain()?
+    b.held = modifier_bit(name)
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"$name\",\"code\":\"${name}Left\",\"windowsVirtualKeyCode\":${modifier_number(name)},\"modifiers\":${b.held}}")?
+}
+pub fn Browser.release(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.held = 0
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"$name\",\"code\":\"${name}Left\",\"windowsVirtualKeyCode\":${modifier_number(name)},\"modifiers\":0}")?
+    b.settle()?
+    b.check()?
+}
+
+priv fn modifier_number(name: str) -> u64 { match name { "Shift" => 16, "Control" => 17, "Alt" => 18, _ => 91 } }
+priv fn modifier_bit(name: str) -> u64 { match name { "Alt" => 1, "Control" => 2, "Meta" => 4, "Shift" => 8, _ => 0 } }
+
+/// A key such as "Enter", "s", "[" or "Control+Shift+s". "к@KeyR" is a key of another layout: what it writes, and where it is.
 priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
-    let held: u64 = 0
+    let held = b.held
     let key = name.clone()
-    let extra: [(str, u64); 4] = [("Alt+", 1), ("Control+", 2), ("Meta+", 4), ("Shift+", 8)]
-    for (word, bit) in extra {
-        if key.starts_with(word) {
-            held += bit
-            key = key[word.len()..].clone()
+    while (try key.find("+")).ok() is .Some(at) {
+        let bit = modifier_bit(key[0..at].clone())
+        if bit == 0 { break }
+        held += bit
+        key = key[at + 1..].clone()
+    }
+    let place = ""
+    if (try key.find("@")).ok() is .Some(at) {
+        if at > 0 {
+            place = key[at + 1..].clone()
+            key = key[0..at].clone()
         }
     }
     let (code, number, text): (str, u64, str) = match key {
         "Enter" => ("Enter", 13, "\r"), "Escape" => ("Escape", 27, ""), "Tab" => ("Tab", 9, ""), "Backspace" => ("Backspace", 8, "")
         "ArrowUp" => ("ArrowUp", 38, ""), "ArrowDown" => ("ArrowDown", 40, ""), "ArrowLeft" => ("ArrowLeft", 37, ""), "ArrowRight" => ("ArrowRight", 39, "")
+        "PageUp" => ("PageUp", 33, ""), "PageDown" => ("PageDown", 34, ""), "End" => ("End", 35, ""), "Home" => ("Home", 36, ""), "ContextMenu" => ("ContextMenu", 93, "")
+        "F2" => ("F2", 113, ""), "F6" => ("F6", 117, ""), "F10" => ("F10", 121, "")
+        "[" | "{" => ("BracketLeft", 219, key.clone()), "]" | "}" => ("BracketRight", 221, key.clone()), "," | "<" => ("Comma", 188, key.clone()), "." | ">" => ("Period", 190, key.clone())
+        "/" | "?" => ("Slash", 191, key.clone()), "`" => ("Backquote", 192, key.clone()), "=" | "+" => ("Equal", 187, key.clone()), "-" => ("Minus", 189, key.clone())
         _ => {
-            if key.len() != 1 { fail Fault.Wrong("there is no key $key") }
+            if key.len() != 1 && place.is_empty() { fail Fault.Wrong("there is no key $key") }
             let upper = std.text.upper(key)
-            ("Key$upper", upper.byte(0).to_u64(), if held == 0 || held == 8 { key.clone() } else { "" })
+            let digit = key.len() == 1 && key.byte(0) >= '0' && key.byte(0) <= '9'
+            (if digit { "Digit$key" } else { "Key$upper" }, if key.len() == 1 { upper.byte(0).to_u64() } else { 0 }, key.clone())
         }
     }
+    if !place.is_empty() { code = place.clone() }
+    // With Control, Alt or Meta a key writes nothing. Enter keeps its character.
+    if held != 0 && held != 8 && key != "Enter" { text = "" }
     let common = "\"key\":${quoted(key)},\"code\":\"$code\",\"windowsVirtualKeyCode\":$number,\"modifiers\":$held"
     let down = if text.is_empty() { "rawKeyDown" } else { "keyDown" }
     let typed = if text.is_empty() { "" } else { ",\"text\":${quoted(text)}" }

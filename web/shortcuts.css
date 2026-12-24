@@ -1,0 +1,19 @@
+/* Settings, Shortcuts */
+.key-group h4 { margin: 18px 0 4px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.key-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.key-boxes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.key-clash { color: var(--ask); }
+.key-clash:empty { display: none; }
+#keys-edit { width: min(560px, calc(100vw - 24px)); }
+#keys-text { width: min(680px, calc(100vw - 24px)); }
+.key-rule { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.key-rule .line { flex-wrap: nowrap; }
+.key-rule input[name="key"] { flex: 1; min-width: 0; font-family: var(--mono); }
+.key-when > summary { min-height: 24px; cursor: pointer; }
+.key-when > .field { margin-top: 12px; }
+.key-new > summary { width: max-content; list-style: none; }
+.key-new > summary::-webkit-details-marker { display: none; }
+.key-new > .key-rule { margin-top: 10px; }
+.when-builder { display: grid; gap: 8px; margin-top: 10px; justify-items: start; }
+.when-line { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 6px; width: 100%; }
+@media (max-width: 860px) { .when-line { grid-template-columns: 1fr auto; } .when-line > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }

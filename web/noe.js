@@ -365,48 +365,6 @@ function compose(root, later) {
   })
 }
 
-// The palette's results are regular links. Keep typing in the search field.
-const palette = document.querySelector('#palette')
-let searching
-function search() {
-  const term = palette.querySelector('input').value
-  const request = fetch('/palette', {method:'POST', body:new URLSearchParams({term})})
-    .then(r => { if (!r.ok) throw Error(); return r.text() })
-    .then(html => {
-      if (searching === request) palette.querySelector('#matches').outerHTML = html
-    }).catch(() => {
-      if (searching === request) palette.querySelector('#matches').textContent = 'Search failed. Try again.'
-    })
-  searching = request
-}
-palette?.querySelector('input').addEventListener('input', search)
-// It stays while pages change, so it asks again whenever it opens.
-// This event comes before the change, so the field is empty before anybody types.
-palette?.addEventListener('beforetoggle', e => { if (e.newState === 'open') palette.querySelector('input').value = '' })
-palette?.addEventListener('toggle', e => {
-  if (e.newState === 'open') { palette.querySelector('input').focus(); search() }
-})
-addEventListener('keydown', async e => {
-  if (!palette) return
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault()
-    palette.togglePopover()
-  }
-  if (!palette.matches(':popover-open')) return
-  const enter = e.key === 'Enter' && e.target.matches('input')
-  if (!enter && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-  e.preventDefault()
-  const pending = searching
-  await pending
-  if (searching !== pending || !palette.matches(':popover-open')) return
-  const links = [...palette.querySelectorAll('#matches a')]
-  if (enter) links[0]?.click()
-  else {
-    const i = links.indexOf(e.target)
-    links[e.key === 'ArrowDown' ? (i + 1) % links.length : i <= 0 ? links.length - 1 : i - 1]?.focus()
-  }
-})
-
 // The patch can refresh while review notes are being written.
 document.addEventListener('click', e => {
   const line = e.target.closest?.('#diff .dl[id]')
@@ -423,6 +381,7 @@ document.addEventListener('click', e => {
 
 // --- The first page ---
 
+if (localStorage.getItem('noe-side') === 'hidden') document.querySelector('.app')?.classList.add('side-hidden')
 start('main')
 start('panel')
 mark()

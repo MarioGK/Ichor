@@ -78,6 +78,8 @@ priv fn World.look_from(mut w: World, q: Req) needs { Change } {
     let tab = "${q.user}:${short(q.field("tab"), 40)}"
     let page = short(q.field("page"), 200)
     if page.is_empty() || !w.may_see(q.user, page) { let _ = w.watching.remove(tab) } else {
+        let new = match w.watching.get_view(tab) { .Some(x) => x.page != page, .None => true }
+        if new { w.note_visit(q.user, page) }
         w.watching.insert(tab, Watching { user: q.user.clone(), page: page.clone(), until: at + WATCH_MS })
         w.saw_page(q.user, page)
     }

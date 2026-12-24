@@ -37,6 +37,7 @@ pub fn sign_of(name: str) -> str {
         "Notifications" | "What Noe tells you" => "bell/blue"
         "Quiet time" => "clock/violet"
         "For one bot" => "bot/violet"
+        "Shortcuts" => "key/teal"
         "Usage" | "Tokens in the last 30 days" => "chart/green"
         "Cost in the last 30 days" | "Prices" => "coin/green"
         "What is left of the plans" => "pulse/sky"

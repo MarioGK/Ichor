@@ -1,0 +1,25 @@
+/* The palette, keys, and what `web/keys.js` draws. */
+#palette { width: min(640px, calc(100vw - 24px)); padding: 14px; overflow: hidden; }
+#palette:popover-open { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.palette-field { display: flex; gap: 8px; }
+.palette-field input { flex: 1; min-width: 0; }
+#palette #matches { max-height: min(56dvh, 520px); }
+.matches-title { padding: 12px 10px 4px; color: var(--faint); font-size: 12px; }
+.matches-title:first-child { padding-top: 4px; }
+#matches .item { text-decoration: none; }
+#matches .item > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#matches .item > small { color: var(--muted); font-size: 12.5px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#matches .item[aria-selected="true"] { background: var(--active); }
+#matches .item:hover:not([aria-selected="true"]) { background: none; }
+.palette-foot { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.palette-foot button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.palette-foot button:hover { color: var(--text); }
+kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--raised); color: var(--muted); font: 11.5px/1 var(--sans); white-space: nowrap; }
+#chord { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 60; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--raised); color: var(--muted); font-size: 13px; }
+/* The menu can be out of the way on a wide screen. */
+@media (min-width: 861px) {
+  .app.side-hidden { grid-template-columns: minmax(0, 1fr); }
+  .app.side-hidden.wide { grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 440px); }
+  .app.side-hidden .side { display: none; }
+  .app.side-hidden .bar .open-side { display: inline-flex; }
+}

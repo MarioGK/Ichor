@@ -231,7 +231,7 @@ old.nav.reopen	open	Reopen the last closed thread	Menu entry goes back to the th
 old.nav.saved-views	open	Saved views	Save a project or thread as a view, open or remove it from a menu; kept per person and workspace in the browser.
 old.nav.settings-search	open	Search in Settings	Filters all sections by provider, model, secret, member and more, with the number of matches.
 old.nav.setup-hint	open	Say what is missing at the start	Without a provider the first page leads to the setup.
-old.nav.shortcut-edit	open	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
+old.nav.shortcut-edit	proven	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
 old.nav.shortcut-help	open	List of all shortcuts	? or Mod+/ opens a searchable list by group.
 old.nav.shortcuts	open	Keyboard shortcuts for places and work	About 60: Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 project, Alt+Shift+1 to 9 worker, Alt+J and K next worker, Alt+arrows project, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
 old.nav.sidebar-toggle	open	Hide the menu on a wide screen	Mod+B hides and shows it, and the browser remembers.
@@ -894,7 +894,7 @@ t3.issues.saved-views	open	Save a set of issue filters	Named views on the device
 t3.issues.scope	open	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
 t3.issues.state	open	Move an issue to another state	The states of the tracker itself are offered: open and closed, or the columns of Linear and the transitions of Jira.
 t3.issues.tools	open	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
-t3.keys.change	open	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
+t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	open	Cite selection by key	chat.citeSelection, without a default.
 t3.keys.composer-pickers	open	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.
 t3.keys.composer-send	open	Ways of sending by key	sendAlternate mod+enter while a turn runs, sendBackground mod+alt+enter, sendAndNewThread, sendAndNextThread, steerQueuedMessage mod+shift+enter, editQueuedMessage alt+up, stash mod+s.
@@ -907,9 +907,9 @@ t3.keys.history	open	Back and forward by key	navigation.back mod+[ and navigatio
 t3.keys.layout	open	Shortcuts on other keyboard layouts	Keys are found by position and character, so shortcuts work on German, Cyrillic and other layouts and with Option on a Mac.
 t3.keys.model-picker	open	Model picker by key	modelPicker.jump.1 to 9, previous and next provider mod+shift+up and down, arrows between providers, models and efforts.
 t3.keys.new-thread	open	New thread by key	chat.new mod+n or mod+shift+o, newLocal mod+shift+n, newWithoutProject mod+alt+n.
-t3.keys.page	open	List of all shortcuts	Settings, Keybindings lists every command in groups (navigation, threads, composer, terminal, preview and diff, appearance, project scripts) with keys and conditions; searchable; says that a browser may keep some keys.
+t3.keys.page	proven	List of all shortcuts	Settings, Keybindings lists every command in groups (navigation, threads, composer, terminal, preview and diff, appearance, project scripts) with keys and conditions; searchable; says that a browser may keep some keys.
 t3.keys.palette-actions	open	Run any action from the palette	Actions besides places: new thread in a project or without one, triage, find in thread, copy links, link a pull request, share, restart the agent session, go to file, search in project, new or clone project, pull requests, issues, workflows, usage, settings, themes, pin project, thread menu, forwarded ports. '>' shows actions only. Shortcuts are shown.
-t3.keys.palette-toggle	open	Open the palette by key	commandPalette.toggle, mod+k.
+t3.keys.palette-toggle	proven	Open the palette by key	commandPalette.toggle, mod+k.
 t3.keys.panel-toggle	open	Panel by key	rightPanel.toggle mod+alt+b, threadPanel.toggle mod+shift+b, rightPanel.new mod+t, rightPanel.close mod+w, maximize mod+alt+e.
 t3.keys.panels-by-key	open	Diff, preview and terminal by key	diff.toggle mod+d, preview.toggle mod+shift+j, terminal.toggle mod+j.
 t3.keys.pr-number	open	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.

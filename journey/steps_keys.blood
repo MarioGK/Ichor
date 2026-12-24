@@ -2,6 +2,80 @@
 namespace journey
 
 pub fn keys_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("The palette opens and closes with its keys, and a sign limits it")?
     b.enter(w)?
+    b.press("Control+k")?
+    b.see("Find or open", "#palette")?
+    b.see("New thread", "palette.command")?
+    b.look("keys-palette")?
+    b.press("Escape")?
+    b.gone("Find or open", "#palette")?
+    b.press("Control+k")?
+    b.see("New thread", "palette.command")?
+    b.press("Control+k")?
+    b.gone("Find or open", "#palette")?
+    b.proves("t3.keys.palette-toggle")
+
+    shortcut_steps(mut b, mut w)?
+}
+
+priv fn shortcut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Every command is on the page with shortcuts, in groups, and the search finds them")?
+    open_settings(mut b, "shortcuts", "/settings/keys")?
+    b.see("Ctrl+Shift+S", "#keys-list")?
+    b.wait_for("the groups with their commands", "(g => ['Threads', 'Composer', 'Navigation', 'Panel', 'Terminal', 'Browser', 'Appearance'].every(n => g.includes(n)))([...document.querySelectorAll('.key-group')].filter(e => e.querySelectorAll('.key-row').length > 1).map(e => e.querySelector('h4').innerText))")?
+    b.see("the browser keeps Ctrl+N", "#main")?
+    b.see("when the page Usage is open", "#keys-list")?
+    b.wait_for("the usual condition is the title of the keys", "[...document.querySelectorAll('.key-boxes [title]')].some(e => e.title === 'not when a terminal has the focus')")?
+    b.look("shortcuts")?
+    b.fill("keys.search", "settle")?
+    b.wait_for("only what fits", "(r => r.length > 0 && r.length < 6 && r.some(e => e.dataset.command === 'thread.settle'))([...document.querySelectorAll('.key-row')].filter(e => e.checkVisibility()))")?
+    b.fill("keys.search", "ctrl+shift+s")?
+    b.wait_for("the keys find it too", "(r => r.length === 1 && r[0].dataset.command === 'thread.settle')([...document.querySelectorAll('.key-row')].filter(e => e.checkVisibility()))")?
+    b.proves("t3.keys.page")
+
+    b.step("Press other keys for a command, hear about a clash, add a second one, remove, unassign and reset")?
+    edit_keys(mut b, "go.missions", "Missions")?
+    b.look("shortcut-dialog")?
+    b.wait_for("the field with the keys", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"keys.key\"]'))")?
+    b.press("Control+k")?
+    b.see("Also for Find or open", "#keys-form")?
+    b.press("Alt+m")?
+    b.see("Also for Panel over the whole window", "#keys-form")?
+    b.press("Control+Shift+y")?
+    b.wait_for("the pressed keys are in the field", "document.querySelector('[data-c=\"keys.key\"]').value === 'mod+shift+y' && !document.querySelector('#keys-form .key-clash').textContent")?
+    b.click_for("keys.save", .Sends("/settings/keys/save"))?
+    b.see("Ctrl+Shift+Y", "#keys-list")?
+    b.see("Changed", "#keys-list")?
+    b.click("keys.add")?
+    b.wait_for("a second field", "(e => (e.focus(), document.activeElement === e))(document.querySelector('.key-new [data-c=\"keys.key\"]'))")?
+    b.press("Alt+y")?
+    b.wait_for("save the second one", "(document.querySelector('.key-new [data-c=\"keys.save\"]').click(), true)")?
+    b.see("Alt+Y", "#keys-list")?
+    b.click_for("keys-edit.close", .Gone("Add a shortcut"))?
+    b.press("Alt+y")?
+    b.wait_for("the new keys work", "location.pathname === '/m'")?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.press("Control+Shift+y")?
+    b.wait_for("the other new keys work", "location.pathname === '/m'")?
+    open_settings(mut b, "shortcuts", "/settings/keys")?
+    edit_keys(mut b, "go.missions", "Missions")?
+    b.click_for("keys.remove", .Sends("/settings/keys/remove"))?
+    b.gone("Ctrl+Shift+Y", "#keys-list")?
+    b.see("Alt+Y", "#keys-list")?
+    b.click_for("keys.none", .Text("This command has no keys."))?
+    b.gone("Alt+Y", "#keys-list")?
+    b.click_for("keys.reset", .Gone("This command has no keys."))?
+    b.see("G M", "#keys-list")?
+    b.click_for("keys-edit.close", .Gone("Add a shortcut"))?
+    b.proves("t3.keys.change")
+    b.proves("old.nav.shortcut-edit")
+}
+
+/// Opens the dialog for one command. The search leaves only its row.
+priv fn edit_keys(mut b: Browser, command: str, name: str) needs { Drive } fails { Fault } {
+    b.fill("keys.search", command)?
+    b.wait_for("only this command", "(r => r.length === 1 && r[0].dataset.command === '$command')([...document.querySelectorAll('.key-row')].filter(e => e.checkVisibility()))")?
+    b.click_for("keys.edit", .Text("Add a shortcut"))?
+    b.see(name, "#keys-form")?
 }

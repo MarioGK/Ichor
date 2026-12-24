@@ -72,6 +72,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
+        "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
@@ -94,6 +95,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "p" => w.project_act(q)
         "threads" => w.bulk_threads(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
+        "settings" if q.at(1) == "keys" => if q.at(2) == "clash" { .Data(std.json.encode(w.key_clash(q))) } else { w.shortcuts_act(q) }
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
@@ -101,7 +103,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "attach" => w.attach_act(q)
         "terminal" => w.terminal_act(q)
         "browser" => w.browser_act(q)
-        "palette" => .Draw(w.matches_for(q.workspace, q.field("term")).into_str())
+        "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
@@ -116,6 +118,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
+    if kind == "keylist" { return .Some(Drawn { topic: part.clone(), html: w.draw_key_list(w.person_by_key(id)) }) }
+    if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
@@ -142,7 +146,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()

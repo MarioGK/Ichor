@@ -1,15 +1,20 @@
 /// Preferences, access and usage for the whole workspace.
 namespace brain
 
-/// The pages of Settings: each one is a line here. A page calls this first thing inside its `wrap`, with its own name.
-pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.div(mut h, "settings-nav")
-    kit.tabs(mut h, "settings", [
-        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
+/// The pages of Settings: each one is a line here. A name without an address is the heading of the pages after it.
+pub fn settings_pages() -> Vec<(str, str)> {
+    [
+        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"), ("Shortcuts", "/settings/keys"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("How work runs", ""), ("Threads", "/settings/threads"), ("Texts", "/settings/texts"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
-    ], tab)
+    ]
+}
+
+/// A page of Settings calls this first thing inside its `wrap`, with its own name.
+pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
+    kit.div(mut h, "settings-nav")
+    kit.tabs(mut h, "settings", settings_pages(), tab)
     kit.end(mut h)
 }
 

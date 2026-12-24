@@ -1,0 +1,257 @@
+/// Everything that a person can do with a key or from the palette, in one list. The shortcuts, the palette, the page
+/// Settings, Shortcuts and the hints on buttons all come from it, so a new command is one line here and nothing else.
+///
+/// `act` says what happens. Several with ` or ` between them are tried from left to right, and a command whose act is not
+/// possible on the page is not in the palette and leaves its key to the browser:
+///
+/// - `go:/settings` opens a page.
+/// - `click:thread.settle` uses the control with this `data-c`, also when it is in a closed menu. Most commands are this.
+/// - `show:composer.model` goes to a field and opens its list.
+/// - `panel:files` shows this tab of the right panel, or closes the panel when the tab is open.
+/// - `menu:projects` opens this list inside the palette, see `World.palette_list`.
+/// - `run:back` calls `noe.commands.back` in the browser. A script adds its own functions there.
+namespace brain
+
+pub struct Command {
+    /// Never changes, because people keep shortcuts under it.
+    pub id: str,
+    /// One of `command_groups`.
+    pub group: str,
+    pub name: str,
+    /// The usual keys, each with the condition under which they work. Empty is always. See `conditions.blood`.
+    pub keys: Vec<(str, str)> = [],
+    pub act: str,
+    /// More words that find it.
+    pub words: str = "",
+    pub sign: str = "",
+    /// Too small for the palette, such as "thread 4 of the list". It is only on the page with shortcuts.
+    pub quiet: bool = false,
+}
+
+pub fn command_groups() -> Vec<str> { ["Threads", "Composer", "Go to", "Navigation", "Panel", "Files and code", "Terminal", "Browser", "Project scripts", "Workspaces", "Appearance", "Usage", "Palette"] }
+
+/// Not while somebody types into a terminal.
+priv const FREE: str = "!terminalFocus"
+/// Not while somebody types anywhere but in the composer.
+priv const CALM: str = "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)"
+
+pub fn commands() -> Vec<Command> {
+    let all: Vec<Command> = [
+        Command { id: "commandPalette.toggle", group: "Palette", name: "Find or open", keys: [("mod+k", FREE)], act: "run:palette", quiet: true },
+        Command { id: "palette.actions", group: "Palette", name: "Find an action", act: "run:palette:>", words: "commands", sign: "bolt/orange" },
+        Command { id: "palette.projects", group: "Palette", name: "Go to a project", keys: [("mod+p", "!terminalFocus && !threadOpen")], act: "run:palette:@", words: "switch project", sign: "folder/teal" },
+        Command { id: "palette.threads", group: "Palette", name: "Go to a thread", keys: [("mod+e", FREE)], act: "run:palette:#", words: "switch thread", sign: "chat/blue" },
+        Command { id: "palette.settings", group: "Palette", name: "Find a setting", keys: [("mod+,", FREE)], act: "run:palette::", words: "settings search preferences", sign: "gear/slate" },
+        Command { id: "palette.shortcuts", group: "Palette", name: "List of shortcuts", keys: [("?", ""), ("mod+/", FREE)], act: "run:palette:?", words: "keyboard keys help hotkeys", sign: "key/green" },
+
+        Command { id: "go.home", group: "Go to", name: "Home", keys: [("g h", "")], act: "go:/", words: "start overview", sign: "home/blue", quiet: true },
+        Command { id: "go.questions", group: "Go to", name: "Questions", keys: [("g n", "")], act: "go:/asks", words: "needs you requests approvals", sign: "bell/amber" },
+        Command { id: "go.activity", group: "Go to", name: "Activity", keys: [("g v", "")], act: "go:/activity", words: "feed news triage", sign: "pulse/blue" },
+        Command { id: "go.search", group: "Go to", name: "Search", keys: [("/", "")], act: "go:/search", words: "messages find", sign: "search/blue" },
+        Command { id: "go.threads", group: "Go to", name: "Threads", keys: [("g t", "")], act: "go:/t", words: "conversations", sign: "chat/blue" },
+        Command { id: "go.bots", group: "Go to", name: "Bots", keys: [("g b", "")], act: "go:/b", words: "agents", sign: "bot/violet" },
+        Command { id: "go.rooms", group: "Go to", name: "Rooms", keys: [("g r", "")], act: "go:/rooms", sign: "users/pink" },
+        Command { id: "go.projects", group: "Go to", name: "Projects", keys: [("g p", "")], act: "go:/p", words: "repositories", sign: "folder/teal" },
+        Command { id: "go.missions", group: "Go to", name: "Missions", keys: [("g m", "")], act: "go:/m", words: "workflows", sign: "flag/orange" },
+        Command { id: "go.settings", group: "Go to", name: "Settings", keys: [("g s", "")], act: "go:/settings", sign: "gear/slate" },
+        Command { id: "usage.open", group: "Usage", name: "Usage", keys: [("mod+u", FREE), ("g a", "")], act: "go:/settings/usage", words: "cost tokens limits money analytics", sign: "chart/green" },
+        Command { id: "usage.cost", group: "Usage", name: "Show cost", keys: [("c", "usagePageOpen")], act: "click:usage.cost", quiet: true },
+        Command { id: "usage.tokens", group: "Usage", name: "Show tokens", keys: [("t", "usagePageOpen")], act: "click:usage.tokens", quiet: true },
+        Command { id: "usage.limits", group: "Usage", name: "Show limits", keys: [("l", "usagePageOpen")], act: "click:usage.limits", quiet: true },
+        Command { id: "usage.period.day", group: "Usage", name: "Usage of a day", keys: [("mod+shift+1", "usagePageOpen")], act: "click:usage.day", quiet: true },
+        Command { id: "usage.period.week", group: "Usage", name: "Usage of a week", keys: [("mod+shift+2", "usagePageOpen")], act: "click:usage.week", quiet: true },
+        Command { id: "usage.period.month", group: "Usage", name: "Usage of a month", keys: [("mod+shift+3", "usagePageOpen && !isMac"), ("mod+alt+3", "usagePageOpen && isMac")], act: "click:usage.month", quiet: true },
+        Command { id: "usage.period.quarter", group: "Usage", name: "Usage of a quarter", keys: [("mod+shift+4", "usagePageOpen && !isMac"), ("mod+alt+4", "usagePageOpen && isMac")], act: "click:usage.quarter", quiet: true },
+
+        Command { id: "navigation.back", group: "Navigation", name: "Back", keys: [("mod+[", FREE)], act: "run:back", words: "history previous page", sign: "left" },
+        Command { id: "navigation.forward", group: "Navigation", name: "Forward", keys: [("mod+]", FREE)], act: "run:forward", words: "history next page", sign: "out" },
+        Command { id: "navigation.last", group: "Navigation", name: "Last place", keys: [("alt+`", FREE)], act: "run:last", words: "recent toggle", sign: "clock/blue" },
+        Command { id: "workspace.focusNext", group: "Navigation", name: "Focus the next area", keys: [("f6", ""), ("mod+f6", "")], act: "run:area:1", words: "accessibility region", sign: "frame/slate" },
+        Command { id: "workspace.focusPrevious", group: "Navigation", name: "Focus the area before", keys: [("shift+f6", ""), ("mod+shift+f6", "")], act: "run:area:-1", words: "accessibility region", sign: "frame/slate" },
+        Command { id: "sidebar.toggle", group: "Navigation", name: "Show or hide the menu", keys: [("mod+b", FREE)], act: "run:sidebar", words: "sidebar list", sign: "panel/slate" },
+        Command { id: "project.next", group: "Navigation", name: "Next project", keys: [("alt+arrowdown", "!terminalFocus && !editableFocus")], act: "run:project:1", sign: "folder/teal" },
+        Command { id: "project.previous", group: "Navigation", name: "Project before", keys: [("alt+arrowup", "!terminalFocus && !editableFocus")], act: "run:project:-1", sign: "folder/teal" },
+        Command { id: "project.new", group: "Navigation", name: "New project", act: "go:/p", words: "add clone repository", sign: "plus/teal" },
+
+        Command { id: "chat.new", group: "Threads", name: "New thread", keys: [("mod+n", FREE), ("mod+shift+o", FREE)], act: "run:new", words: "chat conversation", sign: "chat/blue" },
+        Command { id: "chat.newLocal", group: "Threads", name: "New thread in…", keys: [("mod+shift+n", FREE)], act: "menu:new-in", words: "project", sign: "folder/teal" },
+        Command { id: "chat.newWithoutProject", group: "Threads", name: "New thread without a project", keys: [("mod+alt+n", FREE)], act: "go:/", words: "chat", sign: "plus/blue" },
+        Command { id: "chat.find", group: "Threads", name: "Find in this thread", keys: [("mod+f", "!terminalFocus && !previewFocus")], act: "run:find", words: "search messages", sign: "search/blue" },
+        Command { id: "chat.citeSelection", group: "Threads", name: "Cite the marked text", act: "run:cite", words: "quote selection", sign: "chat/slate" },
+        Command { id: "thread.stop", group: "Threads", name: "Stop the model", keys: [("escape", "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))")], act: "click:thread.stop", words: "interrupt cancel", sign: "stop/slate" },
+        Command { id: "thread.settle", group: "Threads", name: "Settle or open again", keys: [("mod+shift+s", FREE)], act: "click:thread.settle", words: "done finish close", sign: "check/green" },
+        Command { id: "thread.pin", group: "Threads", name: "Pin or unpin", keys: [("mod+shift+p", FREE)], act: "click:thread.pin", sign: "star/blue" },
+        Command { id: "thread.snooze", group: "Threads", name: "Snooze", act: "click:thread.snooze", words: "later remind", sign: "clock/violet" },
+        Command { id: "thread.group", group: "Threads", name: "Put into a group", act: "click:thread.group", words: "folder category", sign: "layers/teal" },
+        Command { id: "thread.toggleRead", group: "Threads", name: "Mark read or unread", act: "click:thread.unread", sign: "eye/slate" },
+        Command { id: "thread.rename", group: "Threads", name: "Rename", act: "click:thread.rename", words: "title", sign: "edit/slate" },
+        Command { id: "thread.regenerateTitle", group: "Threads", name: "Find a new title", act: "click:thread.retitle", words: "rename regenerate", sign: "spark/violet" },
+        Command { id: "thread.fork", group: "Threads", name: "Fork from here", act: "click:thread.fork", words: "copy branch", sign: "fork/slate" },
+        Command { id: "thread.fresh", group: "Threads", name: "Start with a fresh memory", act: "click:thread.fresh", words: "restart session clear context", sign: "undo/slate" },
+        Command { id: "thread.move", group: "Threads", name: "Move to another server", act: "click:thread.move", words: "handoff machine", sign: "server/sky" },
+        Command { id: "thread.archive", group: "Threads", name: "Archive", act: "click:thread.archive", sign: "layers/slate" },
+        Command { id: "thread.delete", group: "Threads", name: "Delete", act: "click:thread.delete", words: "remove", sign: "trash/slate" },
+        Command { id: "thread.popout", group: "Threads", name: "Open in its own window", act: "click:thread.popout or run:popout", words: "pop out", sign: "out/slate" },
+        Command { id: "thread.usage", group: "Threads", name: "Usage of this thread", act: "click:thread.usage", words: "context cost tokens", sign: "chart/green" },
+        Command { id: "thread.copyReference", group: "Threads", name: "Copy the link", keys: [("mod+shift+c", FREE)], act: "run:copyLink", words: "url address reference share", sign: "out/slate" },
+        Command { id: "thread.undo", group: "Threads", name: "Undo the last action on threads", keys: [("mod+z", "!terminalFocus && !editableFocus")], act: "click:toast.undo", words: "settle archive snooze", sign: "undo/slate" },
+        Command { id: "thread.next", group: "Threads", name: "Next thread", keys: [("mod+shift+]", ""), ("ctrl+tab", "isDesktop"), ("alt+j", FREE)], act: "run:thread:1", words: "down", sign: "down/blue" },
+        Command { id: "thread.previous", group: "Threads", name: "Thread before", keys: [("mod+shift+[", ""), ("ctrl+shift+tab", "isDesktop"), ("alt+k", FREE)], act: "run:thread:-1", words: "up previous", sign: "send/blue" },
+        Command { id: "thread.recent.next", group: "Threads", name: "Switch to a recent thread", act: "run:recent:1", words: "last used", sign: "clock/blue", quiet: true },
+        Command { id: "thread.recent.previous", group: "Threads", name: "Switch to a recent thread, backwards", act: "run:recent:-1", quiet: true },
+        Command { id: "thread.previousTurn", group: "Threads", name: "Message before", act: "run:turn:-1", words: "jump prompt turn previous up", sign: "send/slate" },
+        Command { id: "thread.nextTurn", group: "Threads", name: "Next message", act: "run:turn:1", words: "jump prompt turn down", sign: "down/slate" },
+        Command { id: "pullRequest.link", group: "Threads", name: "Link a pull request", act: "click:pull.link", words: "pr merge request", sign: "fork/green" },
+        Command { id: "pullRequest.copyNumber", group: "Threads", name: "Copy the number of the pull request", keys: [("mod+shift+k", FREE)], act: "click:pull.copy-number", words: "pr", sign: "fork/green" },
+
+        Command { id: "composer.focus", group: "Composer", name: "Write a message", act: "show:composer.text", words: "focus composer", sign: "edit/blue" },
+        Command { id: "composer.sendAlternate", group: "Composer", name: "Send the other way: wait or steer", keys: [("mod+enter", "composerFocus && turnRunning")], act: "run:sendOther", quiet: true },
+        Command { id: "composer.sendBackground", group: "Composer", name: "Start in the background", keys: [("mod+enter", "composerFocus && draftThreadRoute"), ("mod+alt+enter", "composerFocus && draftThreadRoute")], act: "run:sendBackground", quiet: true },
+        Command { id: "composer.sendAndNewThread", group: "Composer", name: "Send and begin a new thread", keys: [("mod+alt+enter", "composerFocus && !draftThreadRoute")], act: "run:sendNew", quiet: true },
+        Command { id: "composer.sendAndNextThread", group: "Composer", name: "Send and go to the next thread", keys: [("mod+enter", "composerFocus && !draftThreadRoute && !turnRunning")], act: "run:sendNext", quiet: true },
+        Command { id: "thread.steerQueuedMessage", group: "Composer", name: "Send the first waiting message now", keys: [("mod+shift+enter", FREE), ("ctrl+enter", "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)")], act: "click:queue.steer or click:queue.start", words: "steer queue", sign: "send/blue" },
+        Command { id: "thread.editQueuedMessage", group: "Composer", name: "Edit the last waiting message", keys: [("alt+arrowup", "composerFocus")], act: "run:editWaiting", words: "queue", sign: "edit/slate" },
+        Command { id: "composer.stash", group: "Composer", name: "Put the draft aside", keys: [("mod+s", FREE)], act: "click:composer.stash", words: "stash save", sign: "layers/slate" },
+        Command { id: "composer.attach", group: "Composer", name: "Attach files", act: "click:composer.attach", words: "upload picture", sign: "file/sky" },
+        Command { id: "modelPicker.toggle", group: "Composer", name: "Choose the model", keys: [("mod+shift+m", FREE)], act: "show:composer.model", words: "provider", sign: "spark/violet" },
+        Command { id: "composer.effort", group: "Composer", name: "Choose the effort", keys: [("mod+shift+e", FREE)], act: "show:composer.effort", words: "thinking reasoning", sign: "brain/pink" },
+        Command { id: "composer.increaseEffort", group: "Composer", name: "More effort", keys: [("ctrl+shift+.", CALM)], act: "run:effort:1", words: "thinking reasoning", sign: "brain/pink" },
+        Command { id: "composer.decreaseEffort", group: "Composer", name: "Less effort", keys: [("ctrl+shift+,", CALM)], act: "run:effort:-1", words: "thinking reasoning", sign: "brain/pink" },
+        Command { id: "composer.host", group: "Composer", name: "Choose the server", keys: [("mod+shift+h", FREE)], act: "show:composer.host", words: "machine environment", sign: "server/sky" },
+        Command { id: "composer.mode", group: "Composer", name: "Choose the permissions", keys: [("mod+shift+a", FREE)], act: "show:composer.mode", words: "access approval", sign: "key/green" },
+        Command { id: "composer.workspace", group: "Composer", name: "Choose the folder or worktree", keys: [("mod+shift+x", FREE)], act: "show:composer.place", words: "workspace checkout", sign: "folder/teal" },
+        Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.branch", words: "git", sign: "fork/slate" },
+        Command { id: "composer.previousWorktree", group: "Composer", name: "Use the worktree of the last thread", keys: [("mod+shift+l", FREE)], act: "click:composer.previous-worktree", words: "folder", sign: "folder/teal" },
+        Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "click:composer.dictate", words: "voice speech microphone", sign: "pulse/pink" },
+
+        Command { id: "rightPanel.toggle", group: "Panel", name: "Show or hide the panel", keys: [("mod+alt+b", ""), ("mod+shift+b", FREE), ("alt+b", FREE)], act: "click:panel.toggle", words: "right side", sign: "panel/slate" },
+        Command { id: "rightPanel.toggleMaximized", group: "Panel", name: "Panel over the whole window", keys: [("mod+alt+e", ""), ("alt+m", FREE)], act: "click:panel.full", words: "maximize wide full", sign: "frame/slate" },
+        Command { id: "rightPanel.new", group: "Panel", name: "New tab in the panel", keys: [("mod+t", "rightPanelOpen && !terminalFocus")], act: "click:browser.new or menu:panel", quiet: true },
+        Command { id: "rightPanel.close", group: "Panel", name: "Close the panel or its tab", keys: [("mod+w", FREE), ("alt+w", FREE)], act: "run:closePanel", quiet: true },
+        Command { id: "view.reopenClosed", group: "Panel", name: "Open the last closed tab again", keys: [("mod+shift+t", "")], act: "run:reopen", words: "reopen undo close", sign: "undo/slate" },
+        Command { id: "panel.missions", group: "Panel", name: "Missions in the panel", act: "panel:missions", sign: "flag/orange" },
+        Command { id: "diff.toggle", group: "Panel", name: "Changes of this thread", keys: [("mod+d", FREE)], act: "panel:changes", words: "diff commit git", sign: "diff/green" },
+        Command { id: "terminal.toggle", group: "Panel", name: "Terminal of this thread", keys: [("mod+j", "")], act: "panel:terminal", words: "shell console", sign: "terminal/slate" },
+        Command { id: "preview.toggle", group: "Panel", name: "Browser of this thread", keys: [("mod+shift+j", "")], act: "panel:browser", words: "preview web", sign: "globe/blue" },
+
+        Command { id: "filePicker.toggle", group: "Files and code", name: "Go to a file", keys: [("mod+p", "!terminalFocus && threadOpen")], act: "run:goToFile", words: "open find", sign: "files/sky" },
+        Command { id: "projectSearch.toggle", group: "Files and code", name: "Search in the files", keys: [("mod+shift+f", FREE)], act: "run:searchFiles", words: "grep content project", sign: "search/sky" },
+        Command { id: "editor.openFavorite", group: "Files and code", name: "Open in the editor", keys: [("mod+o", "")], act: "click:editor.open", words: "code cursor zed", sign: "code/violet" },
+
+        Command { id: "terminal.new", group: "Terminal", name: "New terminal", keys: [("mod+n", "terminalFocus")], act: "click:terminal.new or click:terminal.open", sign: "terminal/slate" },
+        Command { id: "terminal.split", group: "Terminal", name: "Split the terminal to the side", keys: [("mod+d", "terminalFocus")], act: "click:terminal.split", sign: "terminal/slate" },
+        Command { id: "terminal.splitVertical", group: "Terminal", name: "Split the terminal down", keys: [("mod+shift+d", "terminalFocus")], act: "click:terminal.split-down", sign: "terminal/slate" },
+        Command { id: "terminal.close", group: "Terminal", name: "Close the terminal", keys: [("mod+w", "terminalFocus"), ("alt+w", "terminalFocus")], act: "click:terminal.close", sign: "x/slate" },
+        Command { id: "terminal.next", group: "Terminal", name: "Next terminal", keys: [("ctrl+alt+]", "terminalFocus && !isMac"), ("cmd+shift+]", "terminalFocus && isMac")], act: "click:terminal.next", quiet: true },
+        Command { id: "terminal.previous", group: "Terminal", name: "Terminal before", keys: [("ctrl+alt+[", "terminalFocus && !isMac"), ("cmd+shift+[", "terminalFocus && isMac")], act: "click:terminal.previous", quiet: true },
+
+        Command { id: "preview.refresh", group: "Browser", name: "Load the page again", keys: [("mod+r", "previewFocus")], act: "click:browser.reload", words: "refresh", sign: "reload/blue" },
+        Command { id: "preview.focusUrl", group: "Browser", name: "Go to the address of the browser", keys: [("mod+l", "previewFocus")], act: "show:browser.url", sign: "globe/blue" },
+        Command { id: "preview.zoomIn", group: "Browser", name: "Zoom in", keys: [("mod+=", "previewFocus"), ("mod++", "previewFocus")], act: "click:browser.zoom-in", quiet: true },
+        Command { id: "preview.zoomOut", group: "Browser", name: "Zoom out", keys: [("mod+-", "previewFocus")], act: "click:browser.zoom-out", quiet: true },
+        Command { id: "preview.resetZoom", group: "Browser", name: "Usual size", keys: [("mod+0", "previewFocus")], act: "click:browser.zoom-reset", quiet: true },
+        Command { id: "preview.find", group: "Browser", name: "Find in the page of the browser", keys: [("mod+f", "previewFocus")], act: "click:browser.find", quiet: true },
+
+        Command { id: "theme.select", group: "Appearance", name: "Choose a theme", keys: [("mod+alt+a", FREE)], act: "run:themes", words: "colors look", sign: "eye/violet" },
+        Command { id: "appearance.cycle", group: "Appearance", name: "Light, dark or like the system", keys: [("mod+alt+shift+a", FREE)], act: "run:appearance", words: "mode theme", sign: "eye/violet" },
+        Command { id: "themeEditor.toggle", group: "Appearance", name: "Edit the theme", keys: [("mod+alt+shift+t", "")], act: "run:themeEditor", words: "colors", sign: "edit/violet" },
+
+        Command { id: "workspace.switch", group: "Workspaces", name: "Switch the workspace", act: "menu:workspaces", sign: "layers/teal" },
+        Command { id: "workspace.new", group: "Workspaces", name: "New workspace", keys: [("g c", "")], act: "go:/settings/workspaces", words: "add", sign: "plus/teal" },
+    ]
+    for i in 1..=9 {
+        all.push(Command { id: "thread.jump.$i", group: "Threads", name: "Thread $i of the menu", keys: [("mod+$i", "isDesktop && !modelPickerOpen"), ("alt+shift+$i", FREE)], act: "run:jump:$i", quiet: true })
+        all.push(Command { id: "project.jump.$i", group: "Navigation", name: "Project $i of the menu", keys: [("alt+$i", FREE)], act: "run:projectJump:$i", quiet: true })
+        all.push(Command { id: "workspace.jump.$i", group: "Workspaces", name: "Workspace $i", keys: [("g $i", "")], act: "run:workspace:$i", quiet: true })
+    }
+    // The pages of Settings are commands by themselves.
+    for page in settings_pages() {
+        if page.1.is_empty() || page.1 == "/settings" || page.1 == "/settings/usage" { continue }
+        all.push(Command { id: "go:${page.1}", group: "Go to", name: "Settings · ${page.0}", act: "go:${page.1}", sign: kit.sign_of(page.0) })
+    }
+    all
+}
+
+/// A shortcut: keys such as `mod+shift+s` or `g h`, the command and the condition. `mod` is Cmd on a Mac and else Ctrl. The
+/// condition `false` keeps a command without keys.
+@derive(std.Json, std.Eq)
+pub struct KeyRule { pub key: str = "", pub command: str = "", pub when: str = "" }
+
+pub const MOST_KEY_RULES: u64 = 256
+priv const KEY_PREF: str = "keys.rules"
+
+/// What a person chose. It is in the database, so all of their devices have it.
+pub fn World.own_key_rules(w: World, user: str) -> Vec<KeyRule> {
+    let text = w.pref(.Person(user.clone()), KEY_PREF)
+    if text.is_empty() { return [] }
+    std.json.decode<Vec<KeyRule>>(text) catch { std.json.Bad { .. } => [] }
+}
+
+pub fn World.keep_key_rules(mut w: World, user: str, rules: Vec<KeyRule>) needs { store.Db } {
+    w.set_pref(.Person(user.clone()), KEY_PREF, if rules.is_empty() { "" } else { std.json.encode(rules) })
+    w.touch("keys:${person_key(user)}")
+    w.touch("keylist:${person_key(user)}")
+}
+
+/// The usual keys of a command.
+pub fn Command.rules(c: Command) -> Vec<KeyRule> {
+    let out: Vec<KeyRule> = []
+    for k in c.keys { out.push(KeyRule { key: k.0.clone(), command: c.id.clone(), when: k.1.clone() }) }
+    out
+}
+
+/// All shortcuts of a person. The last one that fits wins. A command that they changed has only their keys, and every
+/// other one the usual keys, also those that a new version of Noe brings.
+pub fn World.key_rules(w: World, user: str, all: Vec<Command>) -> Vec<KeyRule> {
+    let own = w.own_key_rules(user)
+    let changed: Set<str> = Set.new()
+    for r in own { let _ = changed.insert(r.command.clone()) }
+    let out: Vec<KeyRule> = []
+    for c in all { if !changed.contains(c.id) { out.append_move(c.rules()) } }
+    out.append_move(move own)
+    out
+}
+
+@derive(std.Json)
+priv struct SentCommand { id: str, name: str, act: str }
+@derive(std.Json)
+priv struct SentCommands { commands: Vec<SentCommand>, rules: Vec<KeyRule> }
+
+/// The list for `web/keys.js`. It is on every page and is drawn again on all devices when a shortcut changes.
+pub fn World.draw_commands(w: World, user: str) -> http.SafeHtml {
+    let all = commands()
+    let sent = SentCommands { commands: [], rules: w.key_rules(user, all) }
+    for c in all { sent.commands.push(SentCommand { id: c.id.clone(), name: c.name.clone(), act: c.act.clone() }) }
+    let h = http.HtmlBuf.with_capacity(32_768)
+    kit.elem(mut h, "i", [("id", "commands"), ("hidden", ""), ("data-list", std.json.encode(sent))], "")
+    h.finish()
+}
+
+/// `mod+shift+s` as people read it. `keys.js` writes the signs of a Mac there.
+pub fn keys_text(key: str) -> str {
+    let steps: Vec<str> = []
+    for step in key.split(" ") {
+        let parts: Vec<str> = []
+        // "mod++" is the plus itself.
+        let plus = step.ends_with("++") || step == "+"
+        for p in (if plus { step[0..step.len() - 1].clone() } else { step.clone() }).split("+") { if !p.is_empty() { parts.push(key_word(p)) } }
+        if plus { parts.push("+") }
+        steps.push(std.text.join(parts, "+"))
+    }
+    std.text.join(steps, " ")
+}
+
+priv fn key_word(part: str) -> str {
+    match part {
+        "mod" | "ctrl" => "Ctrl", "cmd" | "meta" => "Cmd", "alt" => "Alt", "shift" => "Shift"
+        "arrowup" => "↑", "arrowdown" => "↓", "arrowleft" => "←", "arrowright" => "→"
+        "enter" => "Enter", "escape" | "esc" => "Esc", "tab" => "Tab", "space" => "Space", "backspace" => "Backspace", "delete" => "Delete"
+        _ => std.text.upper(part)
+    }
+}
+
+/// The keys of a command in small boxes.
+pub fn draw_keys(mut h: http.HtmlBuf, key: str) {
+    if key.is_empty() { return }
+    kit.elem(mut h, "kbd", [("data-keys", key.clone())], keys_text(key))
+}

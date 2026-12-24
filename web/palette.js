@@ -1,0 +1,124 @@
+'use strict'
+// The palette: `brain/palette.blood` finds, and this keeps the field, the marked result and the lists inside of it.
+{
+  const box = document.getElementById('palette')
+  if (box) {
+    const field = box.querySelector('input'), back = document.getElementById('palette-in')
+    let menu = '', asking = null, before = null, marked = null
+    const matches = () => box.querySelector('#matches')
+    const open = () => box.matches(':popover-open')
+    const results = () => [...matches().querySelectorAll('.item')]
+
+    function search() {
+      const term = field.value
+      const request = fetch('/palette', { method: 'POST', body: new URLSearchParams({ term, menu, at: location.pathname }) })
+        .then(r => { if (!r.ok) throw Error(); return r.text() })
+        .then(html => {
+          if (asking !== request) return
+          matches().outerHTML = html
+          tidy()
+        }).catch(() => { if (asking === request) matches().textContent = 'Search failed. Try again.' })
+      asking = request
+    }
+    // Leaves out what the open page cannot do, and headings with nothing below them.
+    function tidy() {
+      const list = matches()
+      for (const el of list.querySelectorAll('[data-command]')) if (!noe.can(el.dataset.command)) el.remove()
+      for (const el of list.querySelectorAll('.matches-title')) if (!el.nextElementSibling || el.nextElementSibling.matches('.matches-title')) el.remove()
+      results().forEach((el, i) => { el.id = 'match-' + i })
+      mark(results()[0])
+    }
+    function mark(el) {
+      marked?.removeAttribute('aria-selected')
+      marked = el ?? null
+      if (!el) return field.removeAttribute('aria-activedescendant')
+      el.setAttribute('aria-selected', 'true')
+      field.setAttribute('aria-activedescendant', el.id)
+      el.scrollIntoView({ block: 'nearest' })
+    }
+    function enter(name, term = '') {
+      menu = name
+      field.value = term
+      back.hidden = !name
+      back.querySelector('span').textContent = name ? 'Back' : ''
+      search()
+    }
+
+    // Opens the palette, with a sign or with one of its lists, or closes it.
+    noe.palette = (term = '', list = '') => {
+      if (open() && !term && !list) return box.hidePopover()
+      if (!open()) box.showPopover()
+      enter(list, term)
+      field.focus()
+    }
+    noe.commands.palette = term => noe.palette(term)
+
+    async function take(el, tab) {
+      if (!el) return
+      const url = el.getAttribute('href')
+      if (field.value.trim() && url) fetch('/palette/pick', { method: 'POST', body: new URLSearchParams({ term: field.value, url }), keepalive: true })
+      if (tab && url) { window.open(url, '_blank', 'noopener'); return }
+      const { command, act } = el.dataset
+      // Its list stays inside of the palette.
+      if (!command && !act) { box.hidePopover(); return noe.visit(url) }
+      const inside = command && document.getElementById('commands').dataset.list.includes(`"id":"${command}"`) && noe.leads(command)
+      if (inside) return enter(inside)
+      box.hidePopover()
+      if (command) noe.run(command)
+      else noe.act(act)
+    }
+    noe.leads = id => JSON.parse(document.getElementById('commands').dataset.list).commands.find(c => c.id === id)?.act.match(/^menu:(.+?)( or |$)/)?.[1]
+
+    field.addEventListener('input', search)
+    back.addEventListener('click', () => { enter(''); field.focus() })
+    box.addEventListener('click', e => {
+      const scope = e.target.closest('[data-scope]')
+      if (scope) { enter('', scope.dataset.scope); field.focus(); return }
+      const el = e.target.closest('#matches .item')
+      if (!el || e.button) return
+      const link = !!el.getAttribute('href')
+      if (link && (e.ctrlKey || e.metaKey || e.shiftKey)) return
+      e.preventDefault()
+      take(el)
+    })
+    box.addEventListener('pointermove', e => {
+      const el = e.target.closest('#matches .item')
+      if (el && el !== marked) mark(el)
+    }, { passive: true })
+    box.addEventListener('beforetoggle', e => {
+      if (e.newState !== 'open') return
+      before = document.activeElement
+      menu = ''
+      field.value = ''
+      back.hidden = true
+    })
+    // The page can be another one since the last time, so it asks again whenever it opens.
+    box.addEventListener('toggle', e => {
+      if (e.newState === 'open') { field.focus(); if (!asking || !menu) search(); return }
+      asking = null
+      // Back to the message that somebody writes, or to where they were.
+      const now = document.activeElement
+      if (now && now !== document.body && !box.contains(now) && now !== before) return
+      if (document.querySelector(':popover-open')) return
+      const composer = document.querySelector('#main #composer textarea')
+      ;(composer?.checkVisibility() && matchMedia('(pointer: fine)').matches ? composer : before?.isConnected ? before : null)?.focus({ preventScroll: true })
+    })
+    box.addEventListener('keydown', async e => {
+      if (e.isComposing) return
+      const number = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) ? +e.key : 0
+      const keys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Enter']
+      if (e.key === 'Backspace' && !field.value && menu) { e.preventDefault(); return enter('') }
+      if (!number && !keys.includes(e.key)) return
+      if (e.key === 'Enter' && e.target !== field) return
+      e.preventDefault()
+      const waiting = asking
+      await waiting
+      if (asking !== waiting || !open()) return
+      const all = results(), at = all.indexOf(marked)
+      if (number) return take(all[number - 1])
+      if (e.key === 'Enter') return take(marked ?? all[0], e.ctrlKey || e.metaKey)
+      const by = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key]
+      mark(all[Math.abs(by) === 1 ? (at + by + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + by))])
+    })
+  }
+}
