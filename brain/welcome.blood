@@ -401,7 +401,18 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Host("ichor"), WELCOME_QUEUE, "")
             match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
-        "workspace" => w.new_workspace_act(q)
+        "workspace" => {
+            let first = w.workspace_ids().all({ id => w.is_bare(id) })
+            let r = w.new_workspace_act(q)
+            if first {
+                if w.sessions.find(q.session) is .Some(s) && !s.workspace.is_empty() {
+                    w.edit_workspace(s.workspace, { mut x => x.own = true })
+                    w.touch("accounts")
+                    w.touch_models()
+                }
+            }
+            r
+        }
         "pair" => {
             if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
             let code = w.add_pairing(Pairing {

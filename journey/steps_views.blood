@@ -508,7 +508,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.proves("t3.threads.search.threads")
 
     b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
-    let _ = b.call_god(w, "Drafts", "Keep track of project notes.", views_model(w))?
+    b.open(w.origin)?
     b.wait_for("the workspace chat has a composer", "location.pathname.startsWith('/t/th_') && !!document.querySelector('#composer')")?
     let chat_path = decoded<str>(b.ask("location.pathname")?)?
     b.fill("composer.text", "Draft sync alpha notes")?
