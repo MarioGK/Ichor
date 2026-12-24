@@ -129,7 +129,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.step("A bot finds the others and asks one, and the answer starts its next turn")?
     botwork_say(mut b, home, "Do exactly this. Call the tool list_bots. Then call the tool ask_bot for Miller with the text \"Reply only with the word FLOUR.\" Then reply only with the word ASKED and end your turn. When the answer arrives, reply only with the word THANKS.")?
     queue_later(mut b, "ASKED", "#turns .it .md")?
-    b.wait_for("the list names the other bot", "[...document.querySelectorAll('#turns details')].some(e => e.querySelector('summary').textContent.toLowerCase().includes('list bots') && e.textContent.includes('Miller') && e.textContent.includes('Knows flour'))")?
+    b.wait_for("the list names the other bot", "[...document.querySelectorAll('#turns details')].some(e => /list.bots/i.test(e.querySelector('summary').textContent) && e.textContent.includes('Miller') && e.textContent.includes('Knows flour'))")?
     b.proves("old.bot.peer-list")
     queue_later(mut b, "THANKS", "#turns .it .md")?
     b.see("FLOUR", "#turns .mine")?
@@ -140,7 +140,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.fill("composer.text", "Do exactly this. Call the tool ask_bot for Miller with the kind command and the text \"Run the shell command: sleep 6. Then reply only with the word WHEAT.\" Then call the tool bot_messages for Miller with wait 60. Then reply only with the word HEARD.")?
     b.press("Enter")?
     queue_later(mut b, "HEARD", "#turns .it .md")?
-    b.wait_for("the exchange has both answers", "[...document.querySelectorAll('#turns details')].some(e => e.querySelector('summary').textContent.toLowerCase().includes('bot messages') && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT'))")?
+    b.wait_for("the exchange has both answers", "[...document.querySelectorAll('#turns details')].some(e => /bot.messages/i.test(e.querySelector('summary').textContent) && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT'))")?
     queue_quiet(mut b)?
     b.proves("old.bot.peer-wait")
 
@@ -179,7 +179,7 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.fill("project.url", repo)?
     b.click_for("project.save", .Sends("/p/"))?
     b.open(project)?
-    b.choose("composer.model", model)?
+    queue_model(mut b, model)?
     b.fill("composer.text", "What is the password of the day? Reply only with this one word. Do not look into any file.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     queue_later(mut b, "TULIP", "#turns .it .md")?
@@ -245,7 +245,8 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.click_for("routines.run", .Page("/t/th_"))?
     b.see("Routine: Learn skills", "#turns .routine-line")?
     b.click("routine-line.text")?
-    b.see("grain sack, 3 times", "#turns .md")?
+    b.see(", 3 times", "#turns .md")?
+    b.see("Please weigh the grain sack, 1 kg and 2 kg.", "#turns .md")?
     queue_until(mut b, "the bot has written", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.open("$miller/files/skills")?
     queue_until(mut b, "there is a folder with a skill", "document.querySelector('[data-c=\"files.folder\"]')")?
@@ -278,15 +279,15 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
 
     b.step("A person takes a conversation over, and others wait until it is given back")?
     b.open(miller)?
-    b.fill("bot.text", "Run the shell command `sleep 929` in the foreground.")?
+    b.fill("bot.text", "Run the shell command `sleep 529` in the foreground.")?
     b.click_for("bot.send", .Page("/t/"))?
-    queue_later(mut b, "sleep 929", "item.command")?
+    queue_later(mut b, "sleep 529", "item.command")?
     let talk = b.where()?
     b.click_for("thread.menu", .Text("Take over from the bot"))?
     b.click_for("thread.take", .Text("has taken over"))?
     close_menus(mut b)?
     queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    if runs_sleep(929)? { fail Fault.Wrong("the command still runs after somebody took over") }
+    if runs_sleep(529)? { fail Fault.Wrong("the command still runs after somebody took over") }
     b.look("taken-over")?
     // News for the bot: a routine that writes into this conversation.
     b.open("about:blank")?

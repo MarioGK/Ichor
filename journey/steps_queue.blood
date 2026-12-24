@@ -146,6 +146,9 @@ priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("thread.child", .Text("It sees only this text."))?
 }
 
+/// Chooses a model, unless the page has kept it from the last thread.
+pub fn queue_model(mut b: Browser, model: str) needs { Drive } fails { Fault } { if b.value("composer.model")? != model { b.choose("composer.model", model)? } }
+
 /// Whether a control can be seen.
 pub fn queue_shows(mut b: Browser, control: str, yes: bool) needs { Drive } fails { Fault } {
     b.wait_for("$control is ${if yes { "there" } else { "not there" }}", "!!document.querySelector('[data-c=\"$control\"]')?.getClientRects().length === $yes")?
@@ -359,9 +362,9 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.choose("thread-settings.enter", "steer")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?
     b.open(thread)?
-    b.fill("composer.text", "Run the shell command `sleep 945` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
+    b.fill("composer.text", "Run the shell command `sleep 545` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
     b.press("Enter")?
-    queue_later(mut b, "sleep 945", "item.command")?
+    queue_later(mut b, "sleep 545", "item.command")?
     b.fill("composer.text", "Say please too.")?
     b.see("Send into turn", "composer.send")?
     b.press("Enter")?
@@ -390,7 +393,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.press("Escape")?
     queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.see("Not read. It goes along with your next message", "#turns .steer-state")?
-    if runs_sleep(945)? { fail Fault.Wrong("the command still runs after Stop") }
+    if runs_sleep(545)? { fail Fault.Wrong("the command still runs after Stop") }
     b.proves("old.agents.stop")
     b.proves("t3.queue.delivery")
     b.proves("t3.threads.queue.steer-state")
@@ -448,9 +451,9 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.proves("t3.threads.queue.send-now")
 
     b.step("A server that does not react is stopped by force")?
-    b.fill("composer.text", "Run the shell command `sleep 971` in the foreground.")?
+    b.fill("composer.text", "Run the shell command `sleep 571` in the foreground.")?
     b.press("Enter")?
-    queue_later(mut b, "sleep 971", "item.command")?
+    queue_later(mut b, "sleep 571", "item.command")?
     w.hang_workers()?
     b.click_for("thread.stop", .Text("Stopping"))?
     let seen = try queue_later(mut b, "The agent does not react to Stop", "#queue")
@@ -468,7 +471,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.see("ended by force", "#turns")?
     queue_until(mut b, "nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let end = ticks() + 30_000
-    while runs_sleep(971)? {
+    while runs_sleep(571)? {
         if ticks() > end { fail Fault.Wrong("the command still runs after Force stop") }
         nap(500)
     }
@@ -523,7 +526,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.gone("tick-3", "#team")?
 
     b.step("Work that only a person can end shows that it needs them, and can be stopped")?
-    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: echo open-the-door; sleep 963. Then call the tool wait_for_background with person true. Then reply only with the word PLEASE and end your turn. When you hear that the command ended or was stopped, reply only with the word THANKS.")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: echo open-the-door; sleep 563. Then call the tool wait_for_background with person true. Then reply only with the word PLEASE and end your turn. When you hear that the command ended or was stopped, reply only with the word THANKS.")?
     b.press("Enter")?
     queue_later(mut b, "PLEASE", "#turns .it .md")?
     queue_later(mut b, "Waits for you", "#turns .working")?
@@ -533,7 +536,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("aside.stop", .Sends("/stop-work/"))?
     b.gone("open-the-door", "#team")?
     queue_quiet(mut b)?
-    if runs_sleep(963)? { fail Fault.Wrong("the command still runs after it was stopped") }
+    if runs_sleep(563)? { fail Fault.Wrong("the command still runs after it was stopped") }
     b.proves("t3.threads.delegate.background-work")
     b.proves("t3.tools.background-wait")
     b.proves("t3.tool.background")
@@ -620,13 +623,13 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.proves("t3.tools.structured-output")
 
     b.step("A model reads how its subagent is doing, and cancels it with everything below it")?
-    let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 953 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
+    let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 553 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
     queue_later(mut b, "HIRED", "#turns .it .md")?
     open_panel(mut b, "subagents")?
     queue_later(mut b, "Waits for subagents", "#team")?
     b.see("1 of 1 at work", "#team")?
     let deadline = ticks() + QUEUE_MS
-    while !runs_sleep(953)? {
+    while !runs_sleep(553)? {
         if ticks() >= deadline { fail Fault.Wrong("The grandchild never started its command.") }
         nap(100)
     }
@@ -635,7 +638,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_tool(mut b, "task status", "waits for 1 subagents of its own")?
     b.see("None works right now", "#team")?
     queue_quiet(mut b)?
-    if runs_sleep(953)? { fail Fault.Wrong("the command of the grandchild still runs") }
+    if runs_sleep(553)? { fail Fault.Wrong("the command of the grandchild still runs") }
     b.gone("is done: Foreman", "#turns .note")?
     b.proves("t3.threads.delegate.status-cancel")
     b.proves("t3.tools.task-cancel")
@@ -775,28 +778,28 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.tools.thread-configure")
 
     b.step("A message can wait, go into the turn, take its place, or begin afresh, and its answer can be data")?
-    queue_send(mut b, "Run the shell command `sleep 941` in the foreground.")?
-    queue_later(mut b, "sleep 941", "item.command")?
+    queue_send(mut b, "Run the shell command `sleep 541` in the foreground.")?
+    queue_later(mut b, "sleep 541", "item.command")?
     b.open(reader)?
     queue_send(mut b, "Do exactly this. Call the tool message_thread for the thread $side with mode queue and the text \"Reply only with the word LATER.\" Then again with mode steer and the text \"A word for you: SOONER.\" Then again with mode restart, the schema {\"type\":\"object\",\"required\":[\"word\"],\"properties\":{\"word\":{\"type\":\"string\"}}} and the text \"Call the tool submit_result with the data {\\\"word\\\":\\\"PEAR\\\"}. Then reply only with the word SENT.\" Then call the tool wait_for_thread for it with 45 seconds. Then reply only with the word WAITED.")?
     queue_says(mut b, "WAITED")?
     queue_tool(mut b, "message thread", "Your message waits for the end of that.")?
     queue_tool(mut b, "message thread", "reads your message before its next step")?
     queue_tool(mut b, "message thread", "The running turn stops")?
-    if runs_sleep(941)? { fail Fault.Wrong("the command still runs after a restart of the turn") }
+    if runs_sleep(541)? { fail Fault.Wrong("the command still runs after a restart of the turn") }
     b.open("${w.origin}/t/$side")?
     b.see("A word for you: SOONER.", "#turns .mine")?
     queue_tool(mut b, "submit result", "The data fits and is kept.")?
     queue_says(mut b, "LATER")?
     b.open(reader)?
-    queue_send(mut b, "Do exactly this. Call the tool wait_for_thread for the thread $side with 45 seconds. Then call the tool message_thread for it with mode fresh and the text \"Run the shell command sleep 939 in the foreground.\" Then run the shell command: sleep 8. Then call the tool stop_thread for it. Then reply only with the word HALTED.")?
+    queue_send(mut b, "Do exactly this. Call the tool wait_for_thread for the thread $side with 45 seconds. Then call the tool message_thread for it with mode fresh and the text \"Run the shell command sleep 539 in the foreground.\" Then run the shell command: sleep 8. Then call the tool stop_thread for it. Then reply only with the word HALTED.")?
     queue_says(mut b, "HALTED")?
     queue_tool(mut b, "wait for thread", "PEAR")?
     b.proves("t3.tools.thread-wait")
     b.open("${w.origin}/t/$side")?
     b.see("The model starts with a fresh memory here.", "#turns")?
     queue_quiet(mut b)?
-    if runs_sleep(939)? { fail Fault.Wrong("the command still runs after stop_thread") }
+    if runs_sleep(539)? { fail Fault.Wrong("the command still runs after stop_thread") }
     b.step("Stopping all work holds the queue until a person chooses what to do with it")?
     queue_send(mut b, "Run the shell command sleep 937 in the foreground.")?
     queue_later(mut b, "sleep 937", "item.command")?

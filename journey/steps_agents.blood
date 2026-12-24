@@ -66,6 +66,7 @@ priv fn agent_seeds(model: str) -> Seeds needs { std.sys.Clock } {
     for i in 1..=14 {
         s.threads.push(brain.Thread { id: "th_done_$i", title: "Finished work $i", named: true, provider: .Claude, model: model.clone(), settled: true, created: at, updated: at - i * 60_000 })
     }
+    s.threads.push(brain.Thread { id: "th_put_away", title: "Put away", named: true, provider: .Claude, model: model.clone(), stand: brain.Stand { archived: at }, created: at, updated: at })
     // A mission that waits, with a thread for one of its phases.
     s.threads.push(brain.Thread { id: "th_lead", title: "Lead the harvest", named: true, provider: .Claude, model: model.clone(), created: at, updated: at })
     s.threads.push(brain.Thread { id: "th_phase", title: "Pick the apples", named: true, provider: .Claude, model: model.clone(), task: "ta_pick", parent: "th_lead", created: at, updated: at })
@@ -160,7 +161,6 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the menu of the thread", "(document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 30})), true)")?
     b.click_for("thread.archive", .Text("Archived."))?
     b.see("It takes no messages.", "#stand")?
-    b.open("${w.origin}/t/th_done_3")?
     b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
 

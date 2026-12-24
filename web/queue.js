@@ -168,13 +168,16 @@
   const FIELDS = 'textarea[data-most], textarea[data-most-lines]'
   document.addEventListener('input', e => { if (e.target.matches?.(FIELDS)) count(e.target) })
   // An editor is drawn when its file has arrived.
-  noe.features.main.push((root, later) => {
+  const watch = (root, later) => {
     const all = () => { for (const area of root.querySelectorAll(FIELDS)) if (!area.counted) { area.counted = true; count(area) } }
     const changes = new MutationObserver(all)
     changes.observe(root, { childList: true, subtree: true })
     later.push(() => changes.disconnect())
     all()
-  })
+  }
+  noe.features.main.push(watch)
+  // The first page has started before this script was there.
+  watch(document.getElementById('main'), [])
   noe.fillText = (control, text) => {
     const area = document.querySelector(`[data-c="${control}"]`)
     area.value = text

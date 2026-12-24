@@ -14,17 +14,17 @@ old.access.roles	proven	Roles owner, collaborator and viewer	Each member has one
 old.access.sessions	proven	Revoke one session of a device	A person ends one of their sessions by id (HTTP /cmd/sessions/{id}/revoke).
 old.access.show-password	open	Show or hide the password	A button in the password field toggles its text.
 old.access.step-up	open	Ask for the password again	Sensitive actions such as unfreeze, key rotation, approving an event handler and resolving effects need a password entered in the last 10 minutes. /auth/step-up asks for it.
-old.agents.children	open	Links to the sub-agents	An agent page links to each of its sub-agents with their state.
+old.agents.children	proven	Links to the sub-agents	An agent page links to each of its sub-agents with their state.
 old.agents.filter	open	Filter agents by text	From 7 agents on a field filters by title, project and activity.
-old.agents.finished-short	open	Show only the last finished agents	The group Finished shows 12; a button shows all.
+old.agents.finished-short	proven	Show only the last finished agents	The group Finished shows 12; a button shows all.
 old.agents.message	open	Write to a running or idle agent	A box below the conversation sends to the agent: while it works the message steers it, otherwise it continues.
 old.agents.page	open	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
-old.agents.side-by-side	open	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
-old.agents.start	open	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
+old.agents.side-by-side	proven	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
+old.agents.start	proven	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
 old.agents.start-child	proven	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
 old.agents.stop	open	Stop an agent	Stop ends the running turn and the commands that it started.
 old.agents.strip	open	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
-old.agents.task-banner	open	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
+old.agents.task-banner	proven	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
 old.agents.working-count	open	Number of working agents in the menu	The menu entry Agents shows how many work right now.
 old.api.health	proven	Health and version addresses	/_noe/livez, /_noe/readyz and /_noe/version answer without a session.
 old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Noe-Csrf, with a clientCommandId so that a repeat does nothing.
@@ -35,14 +35,14 @@ old.audit.commands	open	Every shell command recorded	Agent threads and the audit
 old.audit.export	proven	Download the audit log	/audit export gives up to 10,000 entries as JSON lines.
 old.audit.log	open	Audit log of the workspace	Each control such as created, approved, server paired, secret set or shell command is stored with person, target, result and time. Settings shows it as a searchable list.
 old.bot.files	open	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
-old.bot.instructions	open	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
+old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
 old.bot.one-per-project	open	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
 old.bot.peer-list	open	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
 old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
 old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
-old.bot.rule-capture	open	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
-old.bot.rule-pin	open	Pin a rule	A pinned rule comes first and wins over others.
-old.bot.rule-undo	open	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
+old.bot.rule-capture	proven	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
+old.bot.rule-pin	proven	Pin a rule	A pinned rule comes first and wins over others.
+old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
 old.bot.rules	open	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
 old.bot.skill-learning	open	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
 old.bot.skills-list	open	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
@@ -1584,19 +1584,19 @@ t3.threads.copy.reference	proven	Copy a reference	Ctrl/Cmd+Shift+C copies the ad
 t3.threads.copy.thread-link	proven	Copy a link to a thread	"Copy link" gives an address that opens in T3 Code on every device and becomes a thread chip when pasted into a composer. Only people with access to the machine can open it
 t3.threads.delegate.background-work	proven	Thread waits for background work	A thread stays Working while shells, monitors or cloud tasks that its agent marked still run; a dialog lists them with state and output; needsUserAction turns it into "action needed"
 t3.threads.delegate.capabilities	open	Agent asks which models it can use	orchestrator_capabilities lists providers, models, options and modes, short or by search, also for a linked machine
-t3.threads.delegate.launch-thread	open	Agent starts normal threads	t3_thread_launch (one, with project or scratch, base branch, worktree, title, model, review of a pull request, wake once) and create_threads (several in this checkout). They show in the sidebar; the starting thread has a row "Created thread" with "Open chat"
+t3.threads.delegate.launch-thread	proven	Agent starts normal threads	t3_thread_launch (one, with project or scratch, base branch, worktree, title, model, review of a pull request, wake once) and create_threads (several in this checkout). They show in the sidebar; the starting thread has a row "Created thread" with "Open chat"
 t3.threads.delegate.mention-model	open	Name a model for a subagent	"@opus" or "@opus:opencode" in the prompt becomes a chip and tells the agent which model to delegate to, without changing the thread
 t3.threads.delegate.native	open	Subagents of the provider itself	Subagents that Claude, Codex and others start show as read-only threads with their messages and tool calls; approvals name them; writing goes to the parent
 t3.threads.delegate.other-machine	open	Subagent on another machine	With target.environmentId the child runs as a normal thread on a linked machine; the parent wakes when it is done and the person can watch it live, read-only
 t3.threads.delegate.panel	open	Panel with all subagents	Tab Subagents in the right panel and rows in the conversation: name, model, state, time; "Show more" in place; open one beside or in the main view; stop one or a whole workflow; "Needs approval" and "Needs input" marks; the parent shows a bar while they run
 t3.threads.delegate.questions	open	Questions of subagents reach the person	Approvals and questions of a child show in the child and in the parent with its name, and can be answered there
 t3.threads.delegate.read-send	open	Agent reads, writes to and waits for threads	t3_thread_list, t3_thread_read (messages or all activity, in pages, single long items), t3_thread_send (auto, queue, steer, restart, fresh session, files, result as data), t3_thread_wait (45 seconds), t3_thread_interrupt, t3_pending_request (read and answer questions), t3_thread_configure (model)
-t3.threads.delegate.result	open	Results wake the parent	When subagents finish, fail or ask, the parent gets one message for those that end together, or keeps waiting until all are done. Results already read are not sent again
-t3.threads.delegate.sender	open	Show who sent a message	Messages of another agent, a schedule or T3 Code itself carry a sender line for the model and a visible author with a link to that thread
-t3.threads.delegate.start	open	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
+t3.threads.delegate.result	proven	Results wake the parent	When subagents finish, fail or ask, the parent gets one message for those that end together, or keeps waiting until all are done. Results already read are not sent again
+t3.threads.delegate.sender	proven	Show who sent a message	Messages of another agent, a schedule or T3 Code itself carry a sender line for the model and a visible author with a link to that thread
+t3.threads.delegate.start	proven	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
 t3.threads.delegate.status-cancel	open	Agent reads and cancels a subagent	task_status: state (working, waiting for children, result available) and result; reading marks it delivered. task_cancel stops its turns, its own subagents and its watches
 t3.threads.delegate.stop-with-parent	proven	Stopping a thread stops its subagents	Stop on the parent also stops delegated work; archiving waits until it is done or cancelled
-t3.threads.delegate.structured-result	open	Result as data	A message can ask for a result that fits a JSON schema; the agent returns it with t3_submit_output, wrong data is refused with the reason; the CLI has --output-schema
+t3.threads.delegate.structured-result	proven	Result as data	A message can ask for a result that fits a JSON schema; the agent returns it with t3_submit_output, wrong data is refused with the reason; the CLI has --output-schema
 t3.threads.details.card	open	Card with details of the thread	Beside the conversation: environment, checkout or worktree, open in editor, project scripts, branch and pull request, Git actions, repositories, changes, servers, automations, lineage, side chats, agent tasks, usage limits, context window, machine load. Toggled with Ctrl/Cmd+Shift+B
 t3.threads.details.customize	open	Choose rows of the details card	Right-click the card or Settings, Appearance: show or hide each of the 16 items, drag them into another order, reset
 t3.threads.details.dev-servers	open	Running dev servers of a thread	Lists local servers started by the terminals or the agent with their ports; a click opens the browser panel, Stop ends one, a port can be forwarded to this computer
