@@ -5,8 +5,7 @@ pub fn Waiting.needs_own_turn(q: Waiting) -> bool { q.fresh_memory || !q.output_
 
 pub fn World.tool_can_steer(w: World, by: Caller, other: Turn, t: Thread) -> bool needs { std.sys.Clock } {
     let .Some(turn) = w.turns.find(by.turn) else { return false }
-    let rights = w.turn_rights(turn, by.thread)
-    w.turn_rights(other, t).all({ right => rights.contains(right) })
+    w.may_steer_as(turn.tool_session, other, t)
 }
 
 pub fn World.tool_question(w: World, a: Ask) -> bool {

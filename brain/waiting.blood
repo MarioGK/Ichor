@@ -36,7 +36,7 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
         }
         let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })
     }
-    w.start_turn(thread, q.author, q.from, q.text, q.files, q.tool_session)
+    w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()))
     w.schedule_started(thread, q)
 }
 
@@ -97,6 +97,8 @@ pub fn World.save_waiting(mut w: World, q: Req, t: Thread, files: Vec<str>) -> R
     let text = q.field("text")
     let _ = w.threads.edit(t.id, { mut x => for y in mut x.queue { if y.id == id {
         y.text = text.clone()
+        y.tool_session = q.session.clone()
+        y.from = q.user.clone()
         y.files = kept.clone()
         y.model = model.clone()
         y.effort = effort.clone()
@@ -109,6 +111,7 @@ pub fn World.save_waiting(mut w: World, q: Req, t: Thread, files: Vec<str>) -> R
 pub fn World.queue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     let id = t.id.clone()
     if q.at(3) == "all" {
+        if t.queue.any({ x => x.author == .Person && x.tool_session != q.session }) { return .Say("Only combine messages from the current session.") }
         w.join_queue(t)
         return .Done
     }

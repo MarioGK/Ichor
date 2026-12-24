@@ -1,10 +1,13 @@
 /// A turn inherits the caller's Noe session across queues and delegation. The id alone cannot sign in.
 namespace brain
 
-pub fn World.tool_session_for(w: World, t: Thread, author: Author) -> str {
-    if !w.tool_session.is_empty() { return w.tool_session.clone() }
-    if author == .Noe { if w.newest_turn(t.id) is .Some(previous) { return previous.tool_session.clone() } }
-    ""
+/// A background action cannot borrow a session just because it was last in this thread.
+pub fn World.may_steer_as(w: World, session: str, running: Turn, t: Thread) -> bool needs { std.sys.Clock } {
+    if session == running.tool_session { return true }
+    let rights = w.turn_rights(Turn { id: "", thread: t.id.clone(), tool_session: session.clone() }, t)
+    if !rights.contains("threads.write") { return false }
+    if w.sessions.find(session) is .Some(s) && (!s.only.is_empty() || s.kind == "link") { return false }
+    w.turn_rights(running, t).all({ right => rights.contains(right) })
 }
 
 pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { std.sys.Clock } {
@@ -25,7 +28,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
     let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("threads.write") { return [] }
     let scoped = match w.sessions.find(turn.tool_session) { .Some(s) => !s.only.is_empty() || s.kind == "link", .None => false }
-    let full = (w.turn_mode(by.thread, turn.host) is .Ok(.Full)) && !w.plans(by.thread)
+    let full = (w.turn_mode(by.thread, turn.host) is .Ok(.Full)) && !turn.plan && !w.plans(by.thread)
     entries.filter { entry =>
         let name = tool_name(entry)
         let local = match name {

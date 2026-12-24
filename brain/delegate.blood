@@ -377,7 +377,9 @@ pub fn World.wake_starter(mut w: World, thread: str, turn: str) needs { Change }
     w.set_pref(.Thread(thread.clone()), "wake.once", "")
     if !w.threads.has(to) { return }
     let answer = w.last_answer(thread, turn)
+    let previous = std.mem.replace(mut w.tool_session, x.tool_session.clone())
     w.say(to, .Noe, thread, "**Thread** $what: ${link_to(t)}${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
+    w.tool_session = previous
 }
 
 // --- The queue ---
@@ -421,7 +423,7 @@ priv fn World.manage_queue(mut w: World, by: Caller, a: ManageQueue) -> Result<s
         "send_now" => {
             if !w.open_asks(thread).is_empty() || !w.taken_by(thread).is_empty() { return .Err("This thread waits for a person.") }
             if w.turns.find(t.turn) is .Some(turn) {
-                if mine.needs_own_turn() || turn.state == .Queued || !w.tool_can_steer(by, turn, t) { return .Err("This message cannot go into the running turn.") }
+                if mine.needs_own_turn() || turn.state == .Queued || !w.tool_can_steer(by, turn, t) || !w.may_steer_as(mine.tool_session, turn, t) { return .Err("This message cannot go into the running turn.") }
             }
             if t.turn.is_empty() { w.send_first(thread, mine) } else { w.steer(thread, mine.id) }
             .Ok(if t.turn.is_empty() { "The thread starts with it now." } else { "The running turn gets it before its next step." })

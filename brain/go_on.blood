@@ -92,9 +92,9 @@ pub fn World.tick_go_on(mut w: World) needs { Change } {
         if !w.online(t.host) && w.hosts.has(t.host) { continue }
         w.set_pref(.Thread(id.clone()), "go-on.at", "")
         // A person was faster.
-        if w.cut_turn(t) is .None { continue }
+        let .Some(previous) = w.cut_turn(t) else { continue }
         w.tell_thread(id, "The server restarted while this ran. The model goes on where it stopped.")
-        w.start_turn(id, .Noe, "", GO_ON, [])
+        w.start_turn(id, .Noe, "", GO_ON, [], .Some(previous.tool_session.clone()))
     }
 }
 
