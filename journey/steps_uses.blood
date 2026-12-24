@@ -170,6 +170,15 @@ priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("An account is renewed before its access ends, and no server gets more than a short pass")?
     b.end_feature(.Err(Fault.Missing("Nobody has signed in to an account of a workspace on this machine")))
     b.feature("Pictures of Codex")
+    let picture = try uses_picture(mut b, w)
+    b.end_feature(move picture)
+}
+
+/// A picture that Codex makes itself is in the answer, and not only a file on the server.
+priv fn uses_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Codex makes a picture")?
-    b.end_feature(.Err(Fault.Missing("Codex is not signed in on this machine")))
+    let _ = b.start_thread(w, "-", "Make one picture with your own tool for making images: a plain red circle on a white background, as small and simple as possible. Do not write code for it. Then reply only: done.", "codex/${w.model(.Codex)?}")?
+    provider_wait(mut b, "the picture in the answer", "[...document.querySelectorAll('#turns article:not(.mine) img')].some(i => i.naturalWidth > 100)", 300)?
+    b.look("uses-codex-picture")?
+    b.proves("t3.providers.image-generation")
 }

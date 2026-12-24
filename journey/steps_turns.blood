@@ -164,7 +164,8 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
         b.click_for("composer.send", .Sends("/say"))?
         turn_says(mut b, "the size of the file ($why)", size)?
         b.gone("Stop", "#head")?
-        b.wait_for("the model used the path of the file", "[...document.querySelectorAll('#turns [data-c=\"item.command\"], #turns [data-c=\"item.tool\"]')].some(e => e.textContent.includes('stat'))")?
+        whole_open(mut b)?
+        b.wait_for("the model used the path of the file", "[...document.querySelectorAll('#turns details')].some(e => /stat -c/.test(e.textContent) && e.textContent.includes('attachments/'))")?
     }
     b.step("Files over the limits are refused before anything is sent")?
     cli_run("truncate -s 11M '$place/big.png'; truncate -s 3G '$place/huge.bin'", "the large files cannot be made")?

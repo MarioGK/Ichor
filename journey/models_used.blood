@@ -63,6 +63,8 @@ priv fn models_of_turns(turns: Vec<brain.Turn>) -> Vec<Spoke> {
     let found: Vec<Spoke> = []
     for t in turns {
         for u in t.used { found.push(Spoke { model: u.model.clone(), run: t.id.clone() }) }
+        // An address that the steps added themselves, and that never answered.
+        if t.state == .Failed && t.model.starts_with("own-") { continue }
         if t.used.is_empty() && t.started > 0 && !t.model.is_empty() { found.push(Spoke { model: t.model.clone(), run: t.id.clone() }) }
     }
     found
