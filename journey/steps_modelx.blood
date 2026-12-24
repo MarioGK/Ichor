@@ -26,6 +26,14 @@ pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn mention_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Name a model with an @ in a message")?
     let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", "Claude", .Text("Add Claude"))?
+    b.fill("profile.id", "Coast")?
+    b.fill("profile.label", "North coast")?
+    b.choose("profile.method", "server")?
+    b.fill("profile.models", "haiku")?
+    b.click_for("profile.save", .Text("Remove account"))?
     b.open(w.origin)?
     b.choose("composer.model", model)?
     b.fill("composer.text", "")?
@@ -33,11 +41,16 @@ priv fn mention_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("Latest Haiku", "#suggest")?
     b.press("Enter")?
     b.see("Latest Haiku", "composer.chip")?
-    composer_type(mut b, "is this? Reply with the exact provider/model identifier from the helper instructions, including the slash. Use no tool.")?
+    b.fill("composer.text", "")?
+    composer_type(mut b, "Which @haiku:coast")?
+    b.see("haiku · North coast", "#suggest")?
+    b.press("Enter")?
+    b.see("haiku · North coast", "composer.chip")?
+    composer_type(mut b, "is this? Reply with the exact provider@account/model identifier from the helper instructions, including the slash. Use no tool.")?
     b.look("model-mention")?
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_over(mut b)?
-    b.see(model, "#turns .it .md")?
+    b.see("claude@Coast/haiku", "#turns .it .md")?
     if b.value("composer.model")? != model { fail Fault.Wrong("The mention changed the model of the thread") }
     b.proves("t3.models.mention")
 }

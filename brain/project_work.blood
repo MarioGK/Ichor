@@ -111,8 +111,9 @@ pub fn World.project_work_act(mut w: World, q: Req, p: Project) -> Reply needs {
         return .Say("${title_of(x)} ${if value.is_empty() { "follows the workspace" } else if value == "on" { "is on" } else { "is off" }} in ${p.name}.")
     }
     for f in ["model", "spare"] { if !q.field(f).is_empty() && split_model(q.field(f)) is .None { return .Wrong { form: "pwork", message: "Choose a model from the list." } } }
-    w.set_pref(own, PROJECT_MODEL, q.field("model"))
-    w.set_pref(own, PROJECT_EFFORT, if q.field("model").is_empty() { "" } else { w.fit_effort(p.workspace, q.field("model"), q.field("effort")) })
+    let pick = sent_pick(q)
+    if w.project_pick(p.id) is .Some(old) { if pick.key == old.key { pick.options = old.options.clone() } }
+    w.keep_default_pick(own, p.workspace, pick)
     w.set_pref(own, PROJECT_SPARE, q.field("spare"))
     .Say("Settings saved.")
 }

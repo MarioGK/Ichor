@@ -7,7 +7,7 @@ namespace brain
 pub struct ModelPick { pub key: str = "", pub effort: str = "", pub options: Vec<wire.Pair> = [] }
 
 priv const THREAD_OPTIONS: str = "model.options"
-priv const PROJECT_MODEL: str = "model.default"
+priv const DEFAULT_PICK: str = "model.default"
 priv fn last_pick(workspace: str) -> str { "model.last.$workspace" }
 
 priv fn read_pick(text: str) -> Option<ModelPick> {
@@ -69,7 +69,11 @@ pub fn World.first_pick(w: World, q: Req, workspace: str, project: str) -> Model
         // An address can have an old or a short name.
         return ModelPick { key: match w.model_named(workspace, q.asked("model")) { .Ok(m) => model_key(m.0, m.1), .Err(_) => q.asked("model") } }
     }
-    if w.project_pick(project) is .Some(p) { return p }
+    if w.project_model(project, workspace) is .Some(m) {
+        let key = model_key(m.0, m.1)
+        if w.project_pick(project) is .Some(p) { if profile_choice(p.key).1 == key { return p } }
+        return ModelPick { key: w.pref(.Project(project.clone()), PROJECT_SPARE) }
+    }
     if read_pick(w.pref(.Person(q.user.clone()), last_pick(workspace))) is .Some(p) {
         if w.model_named(workspace, p.key, project).is_ok() { return ModelPick { key: p.key.clone(), effort: w.fit_effort(workspace, p.key, p.effort), options: w.fit_options(workspace, p.key, p.options) } }
     }
@@ -80,7 +84,7 @@ pub fn World.first_pick(w: World, q: Req, workspace: str, project: str) -> Model
 
 /// The default of a workspace with its effort and options, as long as it is not chosen by hand. Its key is empty.
 pub fn World.default_pick(w: World, workspace: str) -> ModelPick {
-    let p = read_pick(w.pref(.Workspace(workspace.clone()), PROJECT_MODEL)) ?? return ModelPick {}
+    let p = read_pick(w.pref(.Workspace(workspace.clone()), DEFAULT_PICK)) ?? return ModelPick {}
     let first = w.default_model(workspace)
     if p.key == model_key(first.0, first.1) { ModelPick { effort: p.effort.clone(), options: p.options.clone() } } else { ModelPick {} }
 }
@@ -89,16 +93,19 @@ pub fn World.default_pick(w: World, workspace: str) -> ModelPick {
 pub fn World.project_pick(w: World, project: str) -> Option<ModelPick> {
     if project.is_empty() { return .None }
     let of = Whose.Project(project.clone())
-    if read_pick(w.pref(of, PROJECT_MODEL)) is .Some(p) { return .Some(p) }
-    let key = w.pref(of, "project.model")
-    if key.is_empty() { .None } else { .Some(ModelPick { key }) }
+    if read_pick(w.pref(of, DEFAULT_PICK)) is .Some(p) { return .Some(p) }
+    let key = w.pref(of, PROJECT_MODEL)
+    if key.is_empty() { .None } else { .Some(ModelPick { key, effort: w.pref(of, PROJECT_EFFORT) }) }
 }
 
 /// The effort and the options that belong to the default of a project or a workspace. An empty key takes a default away.
 pub fn World.keep_default_pick(mut w: World, of: Whose, workspace: str, p: ModelPick) needs { store.Db } {
     let kept = ModelPick { key: p.key.clone(), effort: w.fit_effort(workspace, p.key, p.effort), options: w.fit_options(workspace, p.key, p.options) }
-    w.set_pref(of, PROJECT_MODEL, if kept.key.is_empty() { "" } else { std.json.encode(kept) })
-    if of is .Project(_) { w.set_pref(of, "project.model", kept.key) }
+    w.set_pref(of, DEFAULT_PICK, if kept.key.is_empty() { "" } else { std.json.encode(kept) })
+    if of is .Project(_) {
+        w.set_pref(of, PROJECT_MODEL, kept.key)
+        w.set_pref(of, PROJECT_EFFORT, if kept.key.is_empty() { "" } else { kept.effort.clone() })
+    }
 }
 
 /// A new default counts at once for everybody, also for people who chose another model before.

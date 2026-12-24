@@ -212,7 +212,8 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
         }
         "model" => {
             let _ = split_model(value)?
-            .Some(ChipSays { here: "the model `$value`", below: "The person names the model `$value`, so that a part of this goes to it. Give that part to a subagent with `delegate_task` and this model. Your own model stays as it is." })
+            if !w.profile_problem(t.workspace, "", t.project, value).is_empty() { return .None }
+            .Some(ChipSays { here: "the model `$value`", below: "For a helper, use `$value` as the exact model argument to `delegate_task`, including any @account before the slash. Your own model stays as it is." })
         }
         "server" => {
             let h = w.hosts.rows.get_cloned(value)?

@@ -216,13 +216,29 @@ priv fn World.offer_models(w: World, who: Asking, term: str) -> OfferGroup {
     let name = term[0..cut].clone()
     let from = if cut < term.len() { term[cut + 1..term.len()].clone() } else { "" }
     let found: Vec<(u64, Offered)> = []
-    for m in w.all_models(who.workspace) {
+    let rows = w.all_models(who.workspace)
+    for m in rows {
         if !m.on || m.servers == 0 { continue }
         let provider = name_of(m.provider)
         if !from.is_empty() && !provider.starts_with(from) { continue }
         let fit = std.num.max(fits_word(plain_text(m.id), name), fits_word(plain_text(m.name), name))
         if fit == 0 && cut == term.len() { fit = if provider.starts_with(name) { 3 } else { 0 } }
         if fit > 0 { found.push((fit, Offered { sign: "spark/violet", name: m.name.clone(), about: provider, chip: .Some(("model", m.key.clone())) })) }
+    }
+    let project = match who.thread { .Some(t) => t.project.clone(), .None => who.project.clone() }
+    for a in w.account_profiles(who.workspace) {
+        if !w.profile_enabled(a, project) || !w.profile_ready(who.workspace, a) { continue }
+        let provider = a.provider.name()
+        let account = plain_text(a.id)
+        let label = plain_text(a.label())
+        if !from.is_empty() && !provider.starts_with(from) && !account.starts_with(from) && !label.starts_with(from) { continue }
+        for id in w.profile_models(a, rows) {
+            let key = "$provider@${a.id}/$id"
+            let fit = fits_word(plain_text(id), name)
+            if fit == 0 && cut == term.len() { fit = std.num.max(fits_word(account, name), fits_word(label, name)) }
+            if fit == 0 || !w.profile_problem(who.workspace, "", project, key).is_empty() { continue }
+            found.push((fit, Offered { sign: "spark/violet", name: "$id · ${a.label()}", about: provider, chip: .Some(("model", key)) }))
+        }
     }
     out.list = best_offers(move found, 8)
     out
