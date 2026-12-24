@@ -111,12 +111,14 @@ priv fn tool_messages(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.proves("t3.tools.send-to-user")
 
     b.step("The workspace counts completed and failed tool calls separately")?
-    b.fill("composer.text", "Call the Ichor tool send_to_user exactly once with an empty message so Ichor rejects it. Do not retry. Reply only REJECTED.")?
+    b.fill("composer.text", "Call the Ichor tool send_to_user exactly once with an empty message so Ichor rejects it. Do not retry. Then use tool_call for list_threads with arguments {\"limit\":\"not a number\"} exactly once. Reply only REJECTED.")?
     b.press("Enter")?
     tool_heard(mut b, "Write a message first.")?
+    tool_heard(mut b, "The arguments do not fit")?
     tool_response(mut b, "REJECTED")?
     b.open("${w.origin}/settings/usage")?
-    b.wait_for("one success and one failure", "['ok','failed'].every(code=>[...document.querySelectorAll('.work-row')].some(r=>r.textContent.includes('send_to_user') && r.querySelector('.badge')?.textContent === code && r.querySelector('.num')?.textContent === '1'))")?
+    let counts = "[['send_to_user','ok'],['send_to_user','failed'],['list_threads','invalid_arguments']].every(([name,code])=>[...document.querySelectorAll('.work-row')].some(r=>r.querySelector('.grow')?.textContent===name && r.querySelector('.badge')?.textContent===code && r.querySelector('.num')?.textContent==='1'))"
+    b.wait_for("success, rejected message and invalid arguments are counted separately", counts)?
     b.open("${w.origin}/settings/telemetry")?
     b.click_for("usage.off", .Text("This browser: off"))?
     b.open("${w.origin}/t/$id")?
@@ -125,7 +127,7 @@ priv fn tool_messages(mut b: Browser, w: World, model: str) needs { Drive } fail
     tool_response(mut b, "PURPLE")?
     b.wait_for("the new message is shown", "[...document.querySelectorAll('#turns strong')].some(s=>s.textContent==='Plum')")?
     b.open("${w.origin}/settings/usage")?
-    b.wait_for("collection stopped", "[...document.querySelectorAll('.work-row')].some(r=>r.textContent.includes('send_to_user') && r.querySelector('.badge')?.textContent === 'ok' && r.querySelector('.num')?.textContent === '1')")?
+    b.wait_for("collection stopped", counts)?
     b.proves("t3.tools.analytics")
 }
 
@@ -412,12 +414,22 @@ priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     queue_send(mut b, "Use Ichor list_models with refresh true and search $chosen. Then use list_models to search for Pear harvest and again for sonnet. Answer only READY47.")?
     tool_response(mut b, "READY47")?
     for word in ["@Pears/$chosen (Pear harvest)", "account)", "Refresh requested.", "claude/sonnet (off in Settings, Models)"] { tool_heard(mut b, word)? }
-    b.wait_for("refresh lists the default, favorite, browser and levels of the worker", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e=>e.textContent.includes('Refresh requested.') && e.textContent.split('\\n').some(l=>l.startsWith('$driver on Work server (') && l.includes(', browser')) && e.textContent.split('\\n').some(l=>l.startsWith('- $model,') && l.includes('(favorite) (default)') && ('$driver' !== 'Claude' || l.includes('effort: low, medium, high'))))")?
+    b.wait_for("refresh lists the default, favorite, browser and levels of the worker", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e=>e.textContent.includes('Refresh requested.') && e.textContent.split('\\n').some(l=>l.startsWith('$driver on Work server (') && l.includes(', browser')) && e.textContent.split('\\n').some(l=>l.split(/[ ,]/)[1]==='$model' && l.includes('(favorite) (default)') && ('$driver' !== 'Claude' || l.includes('effort: low, medium, high'))))")?
     b.proves("t3.tools.capabilities")
     b.step("Read worker load and change just the worker's restart preference")?
     let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
     tool_response(mut b, "CHECKED47")?
-    for word in [model.clone(), "Refresh requested.", "account)", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
+    for word in [model.clone(), "Refresh requested.", "account)", "Work server (ho_workers)", "retry interrupted turns: true", "retry interrupted turns: false"] { tool_heard(mut b, word)? }
+    let matched = false
+    for doc in w.documents("hosts")? {
+        let host = std.json.decode<brain.Host>(doc) ?? continue
+        if host.id != "ho_workers" { continue }
+        tool_heard(mut b, "Version: ${host.version}.")?
+        tool_heard(mut b, "${host.system}, ${host.about.arch}, ${host.about.cores} processors")?
+        matched = true
+    }
+    if !matched { fail Fault.Wrong("The reported worker is missing.") }
+    b.wait_for("both reads report CPU, memory, disk and pressure", "[...document.querySelectorAll('#turns .step-body pre:last-child')].filter(e=>e.textContent.includes('Work server (ho_workers)') && /CPU [0-9]+%, memory [0-9]+ of [1-9][0-9]* bytes, disk [0-9]+ bytes free, [0-9]+ turns[.] Pressure .*CPU [^;]+; memory [^;]+; I\\/O [^;]+;/.test(e.textContent)).length >= 2")?
     b.open("${w.origin}/fleet")?
     b.wait_for("only the worker's setting changed", "[...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].filter(e=>!e.checked).length===1 && [...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server')&&c.querySelector('[data-c=\"fleet.go-on\"]:not(:checked)'))")?
     b.open(source)?

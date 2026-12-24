@@ -18,6 +18,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.step("Settings has every page, and old addresses still work")?
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    b.wait_for("the menu marks Settings", "document.querySelector('#side [aria-current=page]')?.dataset.c === 'side.settings'")?
     b.wait_for("the current page is Servers", "document.querySelector('.settings-nav [aria-current=page]')?.dataset.c === 'settings.servers'")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
