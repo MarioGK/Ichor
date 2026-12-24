@@ -140,6 +140,7 @@ pub fn short_title(text: str) -> str {
 
 /// Sends every waiting turn that a server can take.
 pub fn World.dispatch(mut w: World) needs { Change } {
+    let moved = false
     let waiting: Vec<str> = []
     let at = now()
     w.threads.rows.for_each({ _, t =>
@@ -160,8 +161,18 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         }
         if !t.project.is_empty() && w.is_cloning(t.project) { continue }
         if w.route_task(t, turn) { continue }
-        // A thread or a routine from before can have a provider that is gone. The default model goes on when it may.
-        if t.provider is .Other { .. } { w.end_turn(id, wire.End { result: .Failed, error: t.provider.gone() }); continue }
+        // A thread or a routine from before can have a provider that is gone. The model of the workspace goes on with it.
+        if t.provider is .Other { .. } {
+            let first = w.default_model(t.workspace)
+            let problem = if first.0 is .Other { .. } { t.provider.gone() } else { w.change_provider(t, first.0, first.1) }
+            if !problem.is_empty() { w.end_turn(id, wire.End { result: .Failed, error: problem }); continue }
+            let _ = w.turns.edit(id, { mut x =>
+                x.provider = first.0.clone()
+                x.model = first.1.clone()
+            })
+            moved = true
+            continue
+        }
         let refused = w.project_refuses(t)
         if !refused.is_empty() { w.end_turn(id, wire.End { result: .Failed, error: refused }); continue }
         let .Some(host) = w.pick_host(t) else { continue }
@@ -173,6 +184,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if w.naming_worktree(turn, t, host) || w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
+    if moved { w.dispatch() }
 }
 
 /// The server for a new bot, also one that is not connected right now.

@@ -51,7 +51,13 @@ priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.endsWith('/silent'))"
     provider_wait(mut b, "the model of the address in the menu", "!!$row", 60)?
     let silent = b.read("$row.value")?
+    // While the servers are held back the thread gets that model, and the workspace gets the cheap one back.
+    hold_servers(mut b)?
     turn_begin(mut b, w, silent, "Reply with only the word Umber.")?
+    let thread = b.where()?
+    workspace_model(mut b, w, haiku)?
+    release_servers(mut b)?
+    b.open(thread)?
     provider_wait(mut b, "who failed and who goes on", "document.querySelector('#turns').innerText.includes('OpenCode failed before it did anything, so Claude goes on with the same message.')", 240)?
     turn_says(mut b, "the answer of the other model", "Umber", 120)?
     b.gone("Stop", "#head")?

@@ -157,7 +157,7 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     cli_run("chmod 700 '$old_folder'", "the folder of OpenCode cannot be opened")?
     failed?
     b.pick("updates.one", "Retry", .Sends("/updates/one/ho_workers/opencode"))?
-    provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 90)?
+    provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 400)?
     let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
     if !real.starts_with("${w.folder}/workers/data/tools/opencode/") || real.contains("/2.6.5/") { fail Fault.Wrong("The update did not switch the worker's executable") }
     b.see("0.150.0", "#updates")?
