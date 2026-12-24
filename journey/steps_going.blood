@@ -2,9 +2,9 @@
 namespace journey
 
 /// These commands have no keys until somebody gives them some.
-priv const KEYS_TO_MOVE: str = r#"[{"key":"ctrl+`","command":"thread.recent.next"},{"key":"alt+u","command":"thread.previousTurn"},{"key":"alt+i","command":"thread.nextTurn"}]"#
+priv const KEYS_TO_MOVE: str = r#"[{"key":"ctrl+`","command":"thread.recent.next"},{"key":"ctrl+shift+`","command":"thread.recent.previous"},{"key":"alt+u","command":"thread.previousTurn"},{"key":"alt+i","command":"thread.nextTurn"}]"#
 
-pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn going_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Fourteen threads, one of them with seventy messages")?
     b.enter(w)?
     going_seed(mut b, mut w)?
@@ -135,12 +135,23 @@ priv fn going_numbers(mut b: Browser, w: World, one: str, two: str, three: str) 
     b.proves("t3.threads.navigation.shortcuts")
 }
 
-priv fn going_recent(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn recent_order(mut b: Browser, order: str, selected: str) needs { Drive } fails { Fault } {
+    b.wait_for("this window's last ten chats, in order", "(a=>a.map(e=>e.dataset.url.slice(11)).join(' ')==='$order' && a.every(e=>e.textContent==='Talk '+Number(e.dataset.url.slice(11)) && (e.getAttribute('aria-selected')==='true')===(e.dataset.url==='/t/th_talk_$selected')))([...document.querySelectorAll('#recent .item')])")?
+}
+
+priv fn going_recent(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Switch between the threads that were open last")?
     write_keys(mut b, w, KEYS_TO_MOVE)?
-    for n in ["09", "10", "11"] { b.open("${w.origin}/t/th_talk_$n")? }
-    b.go("/t/th_talk_03")?
-    b.go("/t/th_talk_05")?
+    let other = Browser.start("${w.folder}/recent", "${b.shots}/recent")?
+    defer Browser.stop(move other)
+    other.cookie(w.origin, "ichor_session", w.cookie)?
+    for n in ["01", "02", "04", "06", "07", "08", "09", "10", "11", "03", "05"] { b.open("${w.origin}/t/th_talk_$n")? }
+    for n in ["11", "10", "09", "08", "07", "06", "05", "04", "03", "02", "01"] { other.open("${w.origin}/t/th_talk_$n")? }
+    other.hold("Control")?
+    other.press("Shift+`")?
+    recent_order(mut other, "01 02 03 04 05 06 07 08 09 10", "10")?
+    other.release("Control")?
+    at_page(mut other, "/t/th_talk_10")?
     // One tap goes to the one before.
     b.hold("Control")?
     b.press("`")?
@@ -148,7 +159,7 @@ priv fn going_recent(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     at_page(mut b, "/t/th_talk_03")?
     b.hold("Control")?
     b.press("`")?
-    b.wait_for("ten threads, the last ones first", "(a => a.length === 10 && a[0].textContent === 'Talk 3' && a[1].textContent === 'Talk 5' && a[1].getAttribute('aria-selected') === 'true')([...document.querySelectorAll('#recent .item')])")?
+    recent_order(mut b, "03 05 11 10 09 08 07 06 04 02", "05")?
     let _ = b.shot("going-recent")?
     b.press("Tab")?
     b.press("Tab")?
@@ -172,7 +183,6 @@ priv fn going_recent(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("palette.search", "open before")?
     b.pick("palette.command", "Thread that was open before", .Any)?
     b.wait_for("the thread before", "location.pathname === window.wanted")?
-    b.proves("old.nav.reopen")
 }
 
 priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
