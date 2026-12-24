@@ -96,6 +96,8 @@ pub enum ForgeWork {
     Matches { at: PullRef, sign: str, term: str },
     Artifacts { at: PullRef },
     Act { at: PullRef, act: PullAct },
+    /// What a watched pull request says now, for the link with this id.
+    Watch { at: PullRef, link: str },
 }
 
 /// Something that a person or a model does to a pull request.
@@ -129,6 +131,7 @@ priv fn job_key(j: ForgeJob) -> str {
         .People { at, term } => "people ${at.path()} $term"
         .Matches { at, sign, term } => "match ${at.path()} $sign$term"
         .Artifacts { at } => "artifacts ${at.path()}"
+        .Watch { at, link } => "watch ${at.path()} $link"
         // Two comments with the same words are two comments.
         .Act { at, .. } => return "act ${j.user} ${at.path()} ${j.form}"
     }
@@ -293,6 +296,7 @@ pub enum ForgeNews {
     Fits(Vec<ForgeMatch>),
     Papers(Vec<PullArtifact>),
     Thread(PullThread),
+    Now(PullNow),
     Done,
 }
 
@@ -321,7 +325,7 @@ pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
 priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
     match work {
         .Read { at } | .Labels { at } | .Artifacts { at } => .Some(at.clone())
-        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Act { at, .. } => .Some(at.clone())
+        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Act { at, .. } | .Watch { at, .. } => .Some(at.clone())
         _ => .None
     }
 }
@@ -365,6 +369,12 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Matches { at, sign, term } => .Ok(.Fits(forge_matches(p, at.repo, sign, term)?))
         .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
         .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
+        .Watch { at, .. } => {
+            let x = forge_pull(p, at.repo, at.number)?
+            let time = forge_timeline(p, x)?
+            let merging = forge_merging(p, x, time)?
+            .Ok(.Now(PullNow { checks: forge_checks(p, at.repo, x.head_sha)?, time, merging, viewer: p.viewer.clone(), pull: x }))
+        }
     }
 }
 
@@ -506,6 +516,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             }
             if bare { let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Files { at: at.clone(), commit: "", more: "" } }) }
             w.put_row(ws, pull)
+            w.links_hear(ws, pull)
         }
         .Files { at, commit, more } => if got is .Changed(f) {
             w.edit_seen(ws, at) { mut s =>
@@ -528,6 +539,11 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
         .Labels { at } => if got is .Names(l) { w.edit_seen(ws, at) { mut s => s.labels = l.clone() } }
         .People { at, term } => if got is .Crowd(l) { w.edit_seen(ws, at) { mut s => s.people = l.clone(); s.people_for = term.clone() } }
         .Matches { at, sign, term } => if got is .Fits(l) { w.edit_seen(ws, at) { mut s => s.matches = l.clone(); s.matches_for = "$sign$term" } }
+        .Watch { link, .. } => if got is .Now(x) {
+            w.links_hear(ws, x.pull)
+            w.put_row(ws, x.pull)
+            w.watch_heard(link, x)
+        }
         .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()) } }
         .Act { at, act } => {
             if got is .Thread(t) {
@@ -609,6 +625,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
             d.error = why.clone()
             s.diffs.insert(commit.clone(), move d)
         }
+        .Watch { link, .. } => w.watch_failed(link, why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

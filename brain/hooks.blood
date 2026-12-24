@@ -50,6 +50,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_go_on()
     w.tick_forges()
     w.tick_actions()
+    w.tick_pull_watches()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.

@@ -1,0 +1,368 @@
+/// What a forge can do around merging: opening a pull request, merging it when the checks pass, bringing its branch up to
+/// date, the merge queue, undoing it, and the logs of its checks. It belongs to `forge.blood` and follows its rules: every
+/// function waits for the network, so none may run while the world is locked.
+namespace brain
+
+/// A pull request to open. `head` has the owner and a colon in front when the branch is in a fork.
+@derive(std.Json, std.Eq)
+pub struct NewPull {
+    pub head: str = "",
+    pub base: str = "",
+    pub title: str = "",
+    pub text: str = "",
+    pub draft: bool = false,
+    pub labels: Vec<str> = [],
+}
+
+/// A place in the merge queue. `position` begins with 1, and 0 means that it is in none.
+@derive(std.Json, std.Eq)
+pub struct PullQueue { pub position: u64 = 0, pub state: str = "", pub removed: str = "", pub removed_at: u64 = 0, pub why: str = "" }
+
+/// What decides about merging and is not part of the pull request itself.
+@derive(std.Json, std.Eq)
+pub struct PullMerging {
+    /// Commits of the base that the branch does not have.
+    pub behind: u64 = 0,
+    /// It merges by itself when the checks pass.
+    pub auto: bool = false,
+    pub queue: PullQueue = PullQueue {},
+    /// Workflows of a fork that wait until somebody lets them run.
+    pub waiting: Vec<str> = [],
+}
+
+/// The end of the log of one check. `about` says why there is none.
+@derive(std.Json, std.Eq)
+pub struct CheckLog { pub name: str = "", pub url: str = "", pub text: str = "", pub cut: bool = false, pub about: str = "" }
+
+/// What a forge can do of this.
+@derive(Copy)
+pub struct MergeTraits {
+    pub auto: bool = true,
+    pub update: bool = true,
+    pub delete: bool = true,
+    pub revert: bool = false,
+    pub approve: bool = false,
+    pub queue: bool = false,
+    pub logs: bool = false,
+    /// Every forge here can take credits out of a message, because Noe writes the message itself.
+    pub message: bool = true,
+}
+
+pub fn merge_traits(kind: ForgeKind) -> MergeTraits {
+    match kind {
+        .GitHub => MergeTraits { revert: true, approve: true, queue: true, logs: true }
+        .Forgejo | .Gitea => MergeTraits {}
+    }
+}
+
+priv fn mf_repo(repo: str) -> str { "/repos/${url_path(repo)}" }
+priv fn mf_pull(x: Pull) -> str { "${mf_repo(x.repo)}/pulls/${x.number}" }
+
+/// The repository that has the branch: a fork, or the one of the pull request.
+pub fn Pull.head_place(x: Pull) -> str { if x.head_repo.is_empty() { x.repo.clone() } else { x.head_repo.clone() } }
+
+// --- Opening ---
+
+/// The open pull request of a branch, if there is one.
+pub fn forge_pull_of_branch(p: ForgePlace, repo: str, head: str) -> Result<Option<Pull>, ForgeFault> needs { Outside } {
+    let cut = head.find(":") ?? 0
+    let branch = if cut == 0 { head.clone() } else { head[cut + 1..head.len()].clone() }
+    let owner = if cut == 0 { repo[0..repo.find("/") ?? repo.len()].clone() } else { head[0..cut].clone() }
+    let path = match p.kind {
+        .GitHub => "${mf_repo(repo)}/pulls?state=open&per_page=20&head=${url_part("$owner:$branch")}"
+        .Forgejo | .Gitea => "${mf_repo(repo)}/pulls?state=open&limit=50&sort=recentupdate"
+    }
+    for x in jeach(forge_get(p, path)?, { v => pull_of_rest(p, repo, v) }) {
+        let from = x.head_place()
+        if x.head == branch && std.text.lower(from[0..from.find("/") ?? from.len()]) == std.text.lower(owner) { return .Ok(.Some(x.clone())) }
+    }
+    .Ok(.None)
+}
+
+pub fn forge_open_pull(p: ForgePlace, repo: str, n: NewPull) -> Result<Pull, ForgeFault> needs { Outside } {
+    let wip = p.kind != .GitHub && n.draft
+    let title = if wip { "WIP: ${n.title}" } else { n.title.clone() }
+    let more = if p.kind == .GitHub { ",\"draft\":${n.draft}" } else { "" }
+    let body = "{\"head\":${std.json.encode(n.head)},\"base\":${std.json.encode(n.base)},\"title\":${std.json.encode(title)},\"body\":${std.json.encode(n.text)}$more}"
+    let x = pull_of_rest(p, repo, forge_json(p, ForgeAsk { method: "POST", path: "${mf_repo(repo)}/pulls", body })?)
+    if n.labels.is_empty() { return .Ok(x) }
+    let all = forge_labels(p, repo)?
+    forge_set_labels(p, x, all.filter { l => n.labels.contains(l.name) }, true)?
+    .Ok(x)
+}
+
+// --- Merging ---
+
+/// Everything around merging that the pull request itself does not say.
+pub fn forge_merging(p: ForgePlace, x: Pull, time: PullTimeline) -> Result<PullMerging, ForgeFault> needs { Outside } {
+    let out = PullMerging {}
+    if x.state != .Open { return .Ok(out) }
+    let head = if x.head_repo.is_empty() { x.head_sha.clone() } else { "${x.head_repo[0..x.head_repo.find("/") ?? 0]}:${x.head}" }
+    match p.kind {
+        .GitHub => {
+            if forge_get(p, "${mf_repo(x.repo)}/compare/${url_part(x.base)}...${url_part(head)}?per_page=1") is .Ok(v) { out.behind = jnumber(v, "behind_by") }
+            if p.token.is_empty() { return .Ok(out) }
+            let v = jdeep(mf_graph(p, MF_STATE, "{\"id\":${std.json.encode(x.node)}}")?, "node")
+            out.auto = jpart(v, "autoMergeRequest").is_object()
+            let q = jpart(v, "mergeQueueEntry")
+            out.queue.position = jnumber(q, "position")
+            out.queue.state = std.text.lower(jtext(q, "state")).replace("_", " ")
+            if jdeep(v, "timelineItems.nodes").at_view(0) is .Some(e) {
+                out.queue.removed = jtext(e, "id")
+                out.queue.removed_at = jtime(e, "createdAt")
+                out.queue.why = std.text.lower(jtext(e, "reason")).replace("_", " ")
+            }
+            if !x.head_repo.is_empty() { out.waiting = mf_waiting(p, x)? }
+        }
+        .Forgejo | .Gitea => {
+            // Which commits of the base are missing is the comparison the other way round.
+            if x.head_repo.is_empty() { if forge_get(p, "${mf_repo(x.repo)}/compare/${url_part(x.head)}...${url_part(x.base)}") is .Ok(v) { out.behind = jnumber(v, "total_commits") } }
+            for e in time.events { match e.what { "pull_scheduled_merge" => { out.auto = true }, "pull_cancel_scheduled_merge" => { out.auto = false }, _ => {} } }
+        }
+    }
+    .Ok(out)
+}
+
+priv const MF_STATE: str = """
+    query($$id:ID!){node(id:$$id){... on PullRequest{autoMergeRequest{mergeMethod} mergeQueueEntry{position state}
+    timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}}}}}
+    """
+
+/// A question to the GraphQL interface of GitHub. `hub_ask` turns its refusals into faults.
+priv fn mf_graph(p: ForgePlace, query: str, variables: str) -> Result<std.json.Value, ForgeFault> needs { Outside } { hub_ask(p, query, variables) }
+
+priv fn mf_waiting(p: ForgePlace, x: Pull) -> Result<Vec<str>, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${mf_repo(x.repo)}/actions/runs?head_sha=${url_part(x.head_sha)}&status=action_required&per_page=50")?
+    .Ok(jeach(jpart(v, "workflow_runs"), { r => "${jnumber(r, "id")}" }))
+}
+
+/// How somebody wants to merge. Empty words leave the message to the forge.
+@derive(std.Json, std.Eq)
+pub struct MergeWish {
+    /// One of `Pull.merges`.
+    pub how: str = "",
+    /// The commit that was read. Another one is refused.
+    pub sha: str = "",
+    /// Wait until the checks pass.
+    pub auto: bool = false,
+    pub title: str = "",
+    pub text: str = "",
+}
+
+pub fn forge_merge(p: ForgePlace, x: Pull, m: MergeWish) -> Result<(), ForgeFault> needs { Outside } {
+    if m.sha.is_empty() { return .Err(.Moved("Load the pull request before you merge it.")) }
+    if !m.auto && m.title.is_empty() && m.text.is_empty() { return forge_change(p, x, .Merge { how: m.how.clone(), sha: m.sha.clone() }) }
+    match p.kind {
+        .GitHub => {
+            if m.auto {
+                let way = match m.how { "squash" => "SQUASH", "rebase" => "REBASE", _ => "MERGE" }
+                let query = "mutation($$id:ID!,$$way:PullRequestMergeMethod!,$$sha:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$$id,mergeMethod:$$way,expectedHeadOid:$$sha}){clientMutationId}}"
+                let _ = mf_graph(p, query, "{\"id\":${std.json.encode(x.node)},\"way\":\"$way\",\"sha\":${std.json.encode(m.sha)}}")?
+                return .Ok(())
+            }
+            let body = "{\"merge_method\":${std.json.encode(m.how)},\"sha\":${std.json.encode(m.sha)},\"commit_title\":${std.json.encode(m.title)},\"commit_message\":${std.json.encode(m.text)}}"
+            mf_moved(forge_do(p, "PUT", "${mf_pull(x)}/merge", body))
+        }
+        .Forgejo | .Gitea => {
+            let way = if m.how == "fast-forward" { "fast-forward-only" } else { m.how.clone() }
+            let words = if m.title.is_empty() { "" } else { ",\"MergeTitleField\":${std.json.encode(m.title)},\"MergeMessageField\":${std.json.encode(m.text)}" }
+            let body = "{\"Do\":${std.json.encode(way)},\"head_commit_id\":${std.json.encode(m.sha)},\"merge_when_checks_succeed\":${m.auto}$words}"
+            mf_moved(forge_do(p, "POST", "${mf_pull(x)}/merge", body))
+        }
+    }
+}
+
+priv fn mf_moved(r: Result<(), ForgeFault>) -> Result<(), ForgeFault> {
+    match r {
+        .Ok(_) => .Ok(())
+        .Err(.Moved(why)) => .Err(.Moved(if std.text.lower(why).contains("head") { "There are new commits. Load them before you merge." } else { why.clone() }))
+        .Err(other) => .Err(other.clone())
+    }
+}
+
+/// Merging when the checks pass is switched off again.
+pub fn forge_stop_auto(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => {
+            let _ = mf_graph(p, "mutation($$id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$$id}){clientMutationId}}", "{\"id\":${std.json.encode(x.node)}}")?
+            .Ok(())
+        }
+        .Forgejo | .Gitea => forge_do(p, "DELETE", "${mf_pull(x)}/merge", "")
+    }
+}
+
+/// Takes it out of the merge queue.
+pub fn forge_leave_queue(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> needs { Outside } {
+    if p.kind != .GitHub { return .Err(.Refused("${forge_traits(p.kind).name} has no merge queue.")) }
+    let _ = mf_graph(p, "mutation($$id:ID!){dequeuePullRequest(input:{id:$$id}){clientMutationId}}", "{\"id\":${std.json.encode(x.node)}}")?
+    .Ok(())
+}
+
+/// Brings the base into the branch, by a merge or by a rebase.
+pub fn forge_update_branch(p: ForgePlace, x: Pull, rebase: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => {
+            let way = if rebase { "REBASE" } else { "MERGE" }
+            let query = "mutation($$id:ID!,$$sha:GitObjectID!,$$way:PullRequestBranchUpdateMethod!){updatePullRequestBranch(input:{pullRequestId:$$id,expectedHeadOid:$$sha,updateMethod:$$way}){clientMutationId}}"
+            let _ = mf_graph(p, query, "{\"id\":${std.json.encode(x.node)},\"sha\":${std.json.encode(x.head_sha)},\"way\":\"$way\"}")?
+            .Ok(())
+        }
+        .Forgejo | .Gitea => match forge_do(p, "POST", "${mf_pull(x)}/update?style=${if rebase { "rebase" } else { "merge" }}", "") {
+            .Err(.Moved(_)) => .Err(.Refused("The base cannot be brought in, because both changed the same lines."))
+            other => other
+        }
+    }
+}
+
+/// Deletes the branch of a pull request that is over. One that another pull request needs stays.
+pub fn forge_delete_branch(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> needs { Outside } {
+    if x.state == .Open { return .Err(.Refused("The pull request is still open, so its branch stays.")) }
+    if x.head.is_empty() || (x.head_repo.is_empty() && x.head == x.base) { return .Err(.Refused("This branch cannot be deleted.")) }
+    let repo = mf_repo(x.head_place())
+    let path = match p.kind { .GitHub => "$repo/git/refs/heads/${url_path(x.head)}", .Forgejo | .Gitea => "$repo/branches/${url_path(x.head)}" }
+    forge_do(p, "DELETE", path, "")
+}
+
+/// Opens a pull request that takes a merged one back. Returns its number.
+pub fn forge_revert(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> needs { Outside } {
+    if !merge_traits(p.kind).revert { return .Err(.Refused("${forge_traits(p.kind).name} cannot open a revert from outside.")) }
+    if x.state != .Merged { return .Err(.Refused("Only a merged pull request can be reverted.")) }
+    let v = mf_graph(p, "mutation($$id:ID!){revertPullRequest(input:{pullRequestId:$$id}){revertPullRequest{number}}}", "{\"id\":${std.json.encode(x.node)}}")?
+    .Ok(jnumber(jdeep(v, "revertPullRequest.revertPullRequest"), "number"))
+}
+
+/// Lets the workflows of a fork run. Returns how many there were.
+pub fn forge_approve_runs(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> needs { Outside } {
+    if !merge_traits(p.kind).approve { return .Err(.Refused("${forge_traits(p.kind).name} does not ask for this.")) }
+    let runs = mf_waiting(p, x)?
+    for id in runs { forge_do(p, "POST", "${mf_repo(x.repo)}/actions/runs/$id/approve", "")? }
+    .Ok(runs.len())
+}
+
+// --- Checks ---
+
+/// The number of a job in the address of a check at GitHub: `.../actions/runs/1/job/2`.
+priv fn mf_job(url: str) -> str {
+    let at = url.find("/job/") ?? return ""
+    let rest: str = url[at + 5..url.len()].clone()
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+    rest[0..end].clone()
+}
+
+/// Whether a check counts as failed.
+pub fn PullCheck.failed(c: PullCheck) -> bool { c.status == "failure" || c.status == "cancelled" }
+
+/// The checks that somebody means: the one with this name, or all that failed.
+pub fn checks_meant(list: Vec<PullCheck>, name: str) -> Result<Vec<PullCheck>, ForgeFault> {
+    let out = list.filter { c => if name.is_empty() { c.failed() } else { std.text.lower(c.name) == std.text.lower(name) } }
+    if !out.is_empty() { return .Ok(out) }
+    if name.is_empty() { return .Err(.Missing("No check has failed.")) }
+    let names: Vec<str> = []
+    for c in list { names.push(c.name.clone()) }
+    .Err(.Missing("There is no check called \"$name\".${if names.is_empty() { "" } else { " There are: ${std.text.join(names, ", ")}." }}"))
+}
+
+/// The last lines of a text, and whether something was left out.
+pub fn last_lines(text: str, most: u64) -> (str, bool) {
+    let lines = text.lines()
+    if lines.len() <= most { return (text.clone(), false) }
+    (std.text.join(lines.slice(lines.len() - most, lines.len()), "\n"), true)
+}
+
+/// The end of the log of each check, 1 to 2000 lines.
+pub fn forge_logs(p: ForgePlace, x: Pull, name: str, lines: u64) -> Result<Vec<CheckLog>, ForgeFault> needs { Outside } {
+    let most = std.num.clamp(if lines == 0 { 200 } else { lines }, 1, 2000)
+    let out: Vec<CheckLog> = []
+    for c in checks_meant(forge_checks(p, x.repo, x.head_sha)?, name)? {
+        let log = CheckLog { name: c.name.clone(), url: c.url.clone() }
+        let job = if merge_traits(p.kind).logs { mf_job(c.url) } else { "" }
+        if job.is_empty() {
+            // Another program made this check, so its own page has the log.
+            log.about = if c.about.is_empty() { "${p.host} has no log of this check. Its address has more." } else { "${c.about}. ${p.host} has no log of this check. Its address has more." }
+        } else {
+            match mf_job_log(p, x.repo, job) {
+                .Ok(text) => {
+                    let (end, cut) = last_lines(text, most)
+                    log.text = end
+                    log.cut = cut
+                }
+                .Err(f) => { log.about = f.text() }
+            }
+        }
+        out.push(move log)
+    }
+    .Ok(out)
+}
+
+/// GitHub answers with an address at another place, which works for a minute and needs no token. It must not get ours.
+priv fn mf_job_log(p: ForgePlace, repo: str, job: str) -> Result<str, ForgeFault> needs { Outside } {
+    let got = match curl(CurlAsk { url: "${p.api}${mf_repo(repo)}/actions/jobs/$job/logs", method: "GET", post: false, headers: [("Authorization", "Bearer ${p.token}"), ("Accept", "application/vnd.github+json")], body: "", limit_ms: 25_000 }) {
+        .Ok(a) => a.clone()
+        .Err(why) => return .Err(.Broken("${p.host}: $why"))
+    }
+    if got.status == 200 { return .Ok(got.body) }
+    let to = header_in(got.headers, "location")
+    if got.status < 300 || got.status > 399 || !to.starts_with("https://") { return .Err(.Missing("${p.host} has no log of this check any more, or the sign-in may not read it.")) }
+    match curl(CurlAsk { url: to, method: "GET", post: false, headers: [], body: "", limit_ms: 25_000 }) {
+        .Ok(a) => if a.status == 200 { .Ok(a.body.clone()) } else { .Err(.Missing("The log of this check is gone.")) }
+        .Err(why) => .Err(.Broken("${p.host}: $why"))
+    }
+}
+
+/// Starts checks again. Each name comes back with why it could not be started, or nothing.
+pub fn forge_rerun(p: ForgePlace, x: Pull, name: str) -> Result<Vec<(str, str)>, ForgeFault> needs { Outside } {
+    let out: Vec<(str, str)> = []
+    for c in checks_meant(forge_checks(p, x.repo, x.head_sha)?, name)? {
+        let job = if merge_traits(p.kind).logs { mf_job(c.url) } else { "" }
+        if job.is_empty() {
+            out.push((c.name.clone(), "Another program made this check, so only that one can start it again."))
+            continue
+        }
+        out.push((c.name.clone(), match forge_do(p, "POST", "${mf_repo(x.repo)}/actions/jobs/$job/rerun", "") { .Ok(_) => "", .Err(f) => f.text() }))
+    }
+    .Ok(out)
+}
+
+// --- Credits of agents ---
+
+priv const CREDIT_MAILS: [str; 6] = ["noreply@anthropic.com", "claude@anthropic.com", "noreply@openai.com", "codex@openai.com", "cursoragent@cursor.com", "copilot@github.com"]
+priv const CREDIT_NAMES: [str; 10] = ["claude", "claude code", "codex", "cursor", "github copilot", "copilot", "opencode", "grok", "antigravity", "noe"]
+
+/// Whether a line of a message only says that an agent helped. Lines about people never do.
+priv fn is_agent_credit(line: str) -> bool {
+    let t = std.text.lower(line.trim())
+    for mark in ["- ", "* "] { if t.starts_with(mark) { t = t[2..t.len()].trim() } }
+    if t.starts_with("co-authored-by:") {
+        if !t.ends_with(">") { return false }
+        let from = t.rfind("<") ?? return false
+        let mail: str = t[from + 1..t.len() - 1].clone()
+        return CREDIT_MAILS.any({ m => m == mail }) || mail.ends_with("+copilot@users.noreply.github.com")
+    }
+    if t.starts_with("🤖") { t = t["🤖".len()..t.len()].trim() }
+    let rest = ""
+    for start in ["generated with ", "generated by "] { if t.starts_with(start) { rest = t[start.len()..t.len()].trim() } }
+    if rest.is_empty() { return false }
+    // `[Claude Code](https://claude.com/claude-code)`
+    if rest.starts_with("[") { if (try rest.find("](https://")).ok() is .Some(end) { if (rest.rfind(")") ?? 0) + 2 >= rest.len() { rest = rest[1..end].clone() } } }
+    while rest.ends_with(".") || rest.ends_with("!") { rest = rest[0..rest.len() - 1].clone() }
+    CREDIT_NAMES.any({ n => n == rest })
+}
+
+/// A message without the lines that credit an agent. Code blocks stay as they are.
+pub fn without_credits(message: str) -> str {
+    let out: Vec<str> = []
+    let code = false
+    let gone = false
+    for line in message.split("\n") {
+        if line.trim().starts_with("```") || line.trim().starts_with("~~~") { code = !code }
+        if !code && !line.starts_with("    ") && !line.starts_with("\t") && is_agent_credit(line) {
+            gone = true
+            continue
+        }
+        out.push(line.clone())
+    }
+    if !gone { return message.clone() }
+    while out.len() > 0 && out[out.len() - 1].trim().is_empty() { let _ = out.pop() catch { NotFound => break } }
+    std.text.join(out, "\n")
+}

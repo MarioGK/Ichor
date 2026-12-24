@@ -1,0 +1,179 @@
+/// Opening a pull request from a thread. The steps wait for a server, a model and a forge, one after the other:
+///
+///     World.make_pull ── the server commits and pushes ── a model writes what is missing ── the forge opens it
+///
+/// A person begins it with a form and a model with the tool `pull_request_create`. Both get the same refusals.
+namespace brain
+
+/// One that is on its way. Only in memory: after a restart somebody begins again, and finds what was pushed already.
+pub struct PullMaking {
+    pub thread: str,
+    pub user: str = "",
+    /// The call of a tool that waits for it, with its turn.
+    pub call: str = "",
+    pub turn: str = "",
+    pub ask: wire.Publish = wire.Publish {},
+    pub title: str = "",
+    pub text: str = "",
+    pub draft: bool = false,
+    pub labels: Vec<str> = [],
+    pub made: wire.Published = wire.Published {},
+    /// What happens right now, for the page.
+    pub step: str = "",
+    pub at: u64 = 0,
+}
+
+priv const MAKE_MS: u64 = 300_000
+
+/// Begins. Returns why it cannot, or nothing.
+pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(m.thread) else { return "This thread is gone." }
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return "This thread belongs to no project, so it has no repository for a pull request." }
+    if t.host.is_empty() { return "This thread has not worked on a server yet, so it has no branch." }
+    let .Some(at) = w.repo_at(p.workspace, p.url) else { return "The address of the project does not name a repository at a forge." }
+    match w.forge_place(p.workspace, at.0, at.1) {
+        .Err(f) => return f.text()
+        .Ok(place) => if place.token.is_empty() { return "Noe is not signed in to ${at.0}. A person can do that at [Settings, Source control](/settings/source)." }
+    }
+    if w.forging.making.get_view(t.id) is .Some(old) { if old.at + MAKE_MS > now() { return "A pull request of this thread is being opened already." } }
+    m.at = now()
+    m.step = "Pushing the branch…"
+    let ask = m.ask.clone()
+    w.forging.making.insert(t.id.clone(), move m)
+    w.touch("pull-make:${t.id}")
+    w.look(t.host, w.place_of(t, t.branch), .Publish { ask }, "pull-push:${t.id}")
+    ""
+}
+
+priv fn World.making_step(mut w: World, thread: str, step: str) {
+    let .Some(m) = w.forging.making.remove(thread) else { return }
+    m.step = step.clone()
+    w.forging.making.insert(thread.clone(), move m)
+    w.touch("pull-make:$thread")
+}
+
+/// Ends it. `text` is for whoever began.
+priv fn World.making_over(mut w: World, thread: str, good: bool, text: str) needs { std.sys.Clock } {
+    let .Some(m) = w.forging.making.remove(thread) else { return }
+    w.touch("pull-make:$thread")
+    if m.call.is_empty() { w.forge_say(m.user, "pull-new", good, text) } else { w.finish_pull_call(m.call, m.turn, good, text) }
+}
+
+/// The server or a model answered.
+pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let (kind, thread) = split_part(part)
+    let .Some(m) = w.forging.making.get_cloned(thread) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if !answer.error.is_empty() {
+        w.making_over(thread, false, answer.error)
+        return
+    }
+    match kind {
+        "pull-push" => {
+            let made = std.json.decode<wire.Published>(answer.text) catch { std.json.Bad { .. } => { w.making_over(thread, false, "The server sent an answer that cannot be read."); return } }
+            if made.wants_message {
+                w.making_step(thread, "Writing the message of the commit…")
+                w.ask_pull_text(t, .Commit, w.commit_prompt(t.workspace, t.project, made.changes, made.examples))
+                return
+            }
+            m.made = made.clone()
+            let want = m.title.is_empty()
+            w.forging.making.insert(thread.clone(), move m)
+            if !want {
+                w.open_made(thread)
+                return
+            }
+            w.making_step(thread, "Writing the title and the text…")
+            let facts = PullFacts { base: made.base.clone(), changes: made.changes.clone(), commits: made.commits.clone(), examples: made.examples.clone(), template: made.template.clone(), talk: w.talk_of(t.id, 16_000) }
+            w.ask_pull_text(t, .Pull, w.pull_prompt(t.workspace, t.project, facts))
+        }
+        "pull-commit" => {
+            m.ask.message = commit_message(answer.text)
+            if m.ask.message.is_empty() {
+                w.making_over(thread, false, "The model wrote no message for the commit. Commit yourself, then try again.")
+                return
+            }
+            let ask = m.ask.clone()
+            w.forging.making.insert(thread.clone(), move m)
+            w.making_step(thread, "Committing and pushing…")
+            w.look(t.host, w.place_of(t, t.branch), .Publish { ask }, "pull-push:$thread")
+        }
+        "pull-text" => {
+            let (title, text) = written_parts(answer.text)
+            if title.is_empty() {
+                w.making_over(thread, false, "The model wrote no title. Write one yourself.")
+                return
+            }
+            m.title = short(title, 200)
+            // What a person wrote stays.
+            if m.text.is_empty() { m.text = text }
+            w.forging.making.insert(thread.clone(), move m)
+            w.open_made(thread)
+        }
+        _ => {}
+    }
+}
+
+priv enum MadeText { Commit, Pull }
+
+priv fn World.ask_pull_text(mut w: World, t: Thread, what: MadeText, prompt: str) needs { Change } {
+    let part = match what { .Commit => "pull-commit:${t.id}", .Pull => "pull-text:${t.id}" }
+    let why = w.write_text(TextJob { kind: .Git, workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt: prompt.clone(), part })
+    if !why.is_empty() { w.making_over(t.id, false, "$why You can also write it yourself.") }
+}
+
+/// The conversation as text, for whoever writes about it: its newest part.
+priv fn World.talk_of(w: World, thread: str, most: u64) -> str {
+    let out: Vec<str> = []
+    let size: u64 = 0
+    let ids = w.shown_items(thread)
+    let i = ids.len()
+    while i > 0 && size < most {
+        i -= 1
+        let .Some(x) = w.items.find(ids[i]) else { continue }
+        if x.kind != .Text || x.text.trim().is_empty() { continue }
+        let line = "${if x.author == .Person { "Person" } else { "Model" }}: ${short(chips_as_words(x.text), 3000)}"
+        size += line.len()
+        out.push(line)
+    }
+    out.reverse()
+    std.text.join(out, "\n\n")
+}
+
+/// Everything is there: the forge opens it, or says that the branch has one already.
+priv fn World.open_made(mut w: World, thread: str) needs { Change } {
+    let .Some(m) = w.forging.making.get_cloned(thread) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
+    let .Some(at) = w.repo_at(p.workspace, p.url) else { return }
+    w.making_step(thread, "Opening the pull request…")
+    let pull = NewPull { head: m.made.branch.clone(), base: m.made.base.clone(), title: m.title.clone(), text: m.text.clone(), draft: m.draft, labels: m.labels.clone() }
+    let _ = w.forge_want(ForgeJob { workspace: t.workspace.clone(), user: m.user.clone(), work: .Open { host: at.0.clone(), repo: at.1.clone(), thread: thread.clone(), pull } })
+}
+
+/// The forge opened it, or found the one that the branch already had.
+pub fn World.pull_opened(mut w: World, thread: str, x: Pull, fresh: bool) needs { Change } {
+    let .Some(m) = w.forging.making.get_cloned(thread) else { return }
+    let at = x.at()
+    let _ = w.link_pull(thread, at, if m.call.is_empty() { "opened" } else { "model" }, x.url)
+    w.forge_changed(w.workspace_of_thread(thread) ?? "", at.host, at.repo)
+    let left = if m.made.left > 0 { " ${m.made.left} changed ${if m.made.left == 1 { "file is" } else { "files are" }} not committed and not part of it." } else { "" }
+    let name = "${at.repo}#${at.number}"
+    if m.call.is_empty() {
+        w.making_over(thread, true, "${if fresh { "Opened $name." } else { "This branch already had $name." }}$left")
+        return
+    }
+    let next = match w.threads.find(thread) { .Some(t) => if t.parent.is_empty() { "" } else { "\nEnd your answer with: PR ${x.url}, head ${x.head_sha}, checks and reviews." }, .None => "" }
+    w.making_over(thread, true, "${if fresh { "Opened" } else { "The branch already had" }} $name: ${x.url}\nFrom ${x.head} into ${x.base}, commit ${x.head_sha}. It is linked to this conversation.$left$next")
+}
+
+pub fn World.pull_not_opened(mut w: World, thread: str, why: str) needs { std.sys.Clock } { w.making_over(thread, false, why) }
+
+/// Forgets what never came to an end, for example because the server went away.
+pub fn World.tick_making(mut w: World) needs { Change } {
+    let time = now()
+    for id in w.forging.making.keys() {
+        let old = match w.forging.making.get_view(id) { .Some(m) => m.at + MAKE_MS < time, .None => false }
+        if old { w.making_over(id, false, "This took too long. Look at the branch, then try again.") }
+    }
+}
