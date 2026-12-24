@@ -430,6 +430,22 @@ priv fn px_new(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("newproject.name", "agua viva")?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     let _ = px_sh(w, "test -d $made-2/.git")?
+    b.step("Stop at a hundred attempts without replacing any project")?
+    let _ = px_sh(w, "for n in $$(seq 3 100); do mkdir $made-$$n; done")?
+    b.open("${w.origin}/p?add=new")?
+    b.fill("newproject.name", "Agua viva")?
+    b.click_for("newproject.save", .Text("There are 100 folders named agua-viva already."))?
+    let _ = px_sh(w, "test ! -e $made-101; git -C $made log -1 --format=%s | grep -qx 'Start Água Viva!'")?
+    b.step("Keep the repository and explain a refused first commit")?
+    let _ = px_sh(w, "test ! -e workers/.gitconfig")?
+    defer { let _ = try std.sys.Fs.remove("${w.folder}/workers/.gitconfig") }
+    w.write("workers/.gitconfig", "[user]\n\temail = journey@example.com\n\tname = \"\"\n")?
+    b.fill("newproject.name", "Estuary")?
+    b.click_for("newproject.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("its first commit was not made", "#project-facts")?
+    let _ = px_sh(w, "rm workers/.gitconfig; cd $made/../estuary; test -d .git; test -f README.md; test -f icon.svg; ! git rev-parse --verify HEAD 2>/dev/null")?
+    b.proves("t3.projects.new-from-name")
 
     b.step("Make a repository in a folder without one")?
     let _ = px_sh(w, "mkdir -p code/bare-folder")?

@@ -1,4 +1,4 @@
-/// Run against the local forge of the journey. Its token never reaches Git or the model.
+/// Run against the temporary forge of the journey, with a separate Git sign-in in the test worker's home.
 namespace journey
 
 pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -49,15 +49,40 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.see("Now: cid")?
     b.open(b.where()?)?
     b.see("Now: cid")?
+    b.proves("t3.project-settings.source-control-account")
     b.step("Make a private hosted repository when creating a project")?
+    let _ = px_sh(w, "test ! -e workers/.git-credentials; test ! -e workers/.gitconfig")?
+    defer {
+        let _ = try std.sys.Fs.remove("${w.folder}/workers/.git-credentials")
+        let _ = try std.sys.Fs.remove("${w.folder}/workers/.gitconfig")
+    }
+    w.write("workers/.gitconfig", "[credential]\n\thelper = store\n")?
+    w.write("workers/.git-credentials", "http://ann:${s.token("ann")?}@$host\n")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "Orchard")?
     b.choose("newproject.forge", host)?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
-    b.see("The repository and remote are ready, but the push failed.", "#project-facts")?
+    b.see("Published. The branch main is pushed.", "#project-facts")?
     s.wait_for("ann", "/repos/ann/orchard", "\"private\":true")?
-    let _ = px_sh(w, "test \"$$(git -C code/cloned/orchard remote get-url origin)\" = '${s.web}/ann/orchard.git'")?
+    let orchard = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let sha = px_sh(w, "test \"$$(git -C '$orchard' remote get-url origin)\" = '${s.web}/ann/orchard.git'; git -C '$orchard' rev-parse HEAD")?
+    s.wait_for("ann", "/repos/ann/orchard/branches/main", sha)?
+    b.proves("t3.projects.new-with-remote")
+    b.step("Publish an existing repository from the branch the person chose")?
+    b.open("${w.origin}/p?add=new")?
+    b.fill("newproject.name", "Vineyard")?
+    b.click_for("newproject.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    let vine = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let tip = px_sh(w, "cd '$vine'; git switch -qc harvest; git commit -q --allow-empty -m Harvest; git rev-parse HEAD")?
+    b.click_for("project.publish", .Text("Publish Vineyard"))?
+    b.fill("publish.repo", "vineyard")?
+    b.choose("publish.way", "HTTPS")?
+    b.click_for("publish.save", .Sends("/publish"))?
+    b.see("Published. The branch harvest is pushed.", "#project-facts")?
+    s.wait_for("ann", "/repos/ann/vineyard/branches/harvest", tip)?
+    let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = '${s.web}/ann/vineyard.git'; rm workers/.git-credentials")?
     b.step("Publish a local project and keep its remote on a refused push")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "Meadow")?
@@ -72,7 +97,10 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.click_for("publish.save", .Sends("/publish"))?
     b.see("The repository and remote are ready, but the push failed.", "#project-facts")?
     s.wait_for("ann", "/repos/ann/meadow", "\"private\":false")?
-    let _ = px_sh(w, "test \"$$(git -C code/cloned/meadow remote get-url upstream)\" = '${s.web}/ann/meadow.git'")?
+    let meadow = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let _ = px_sh(w, "test \"$$(git -C '$meadow' remote get-url upstream)\" = '${s.web}/ann/meadow.git'")?
+    b.see("Check the sign-in in Settings, Source control", "#project-facts")?
+    b.proves("t3.projects.publish")
 }
 
 pub fn px_live_model(w: World) -> str fails { Fault } {
