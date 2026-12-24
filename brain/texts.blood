@@ -142,7 +142,7 @@ pub fn World.write_text(mut w: World, job: TextJob) -> str needs { Change } {
         .Program { host, provider, model, effort } => {
             let .Some((gate, token, sign_in)) = w.pass_for(host, job.workspace, provider) else { return "No account of ${title_of(provider)} has quota right now." }
             w.seen.insert(job.part.clone(), Answer {})
-            w.look(host, .Packs, .Think { provider, model: model.clone(), effort: effort.clone(), account: job.workspace.clone(), prompt: job.prompt.clone(), gate, token, sign_in }, job.part)
+            w.look(host, .Packs, .Think { endpoints: w.endpoints_for(job.workspace, provider, model), provider, model: model.clone(), effort: effort.clone(), account: job.workspace.clone(), prompt: job.prompt.clone(), gate, token, sign_in }, job.part)
         }
     }
     ""

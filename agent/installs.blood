@@ -180,6 +180,11 @@ pub fn set_up(crew: Crew, id: str, what: str, binary: str = "") -> str needs { O
             if is_managed(crew.setup, path) && path != "${tools_folder(crew.setup.data)}/bin/${cli_of(id)}" { fail Refused { text: "This path selects one specific version. Choose the managed program to update it." } }
             update_program(crew, id, path)?
         }
+        "restart" => {
+            if id != "opencode" { fail Refused { text: "Only the OpenCode service can be restarted." } }
+            crew.note_busy(id, "Restarting")
+            let _ = run_tool(crew.setup, [cli(crew.setup.env, "opencode"), "service", "restart"], "The OpenCode service did not restart.")?
+        }
         "remove" => {
             let home = "${tools_folder(crew.setup.data)}/$id"
             let _ = try std.sys.Fs.remove("${tools_folder(crew.setup.data)}/bin/${cli_of(id)}")
@@ -195,7 +200,7 @@ pub fn set_up(crew: Crew, id: str, what: str, binary: str = "") -> str needs { O
 /// Asks the providers again after a change.
 priv fn look_again(crew: Crew, id: str) needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
     if wire.provider_named(id) is .Some(.Other { .. }) { look_at_programs(crew); return }
-    let found = offers(crew.setup.env)
+    let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
     crew.note_busy(id, "")

@@ -47,6 +47,8 @@ pub enum Do {
     Programs { list: Vec<Program>, mark: str },
     /// Phones, emulators and simulators on this worker. See `devices.blood`.
     Devices { what: DeviceDo },
+    /// `choices` are those of this server, such as ("awake", "off").
+    Programs { list: Vec<Program>, mark: str, choices: Vec<Pair> = [] },
 }
 
 /// The folder where a thread works.
@@ -125,6 +127,8 @@ pub struct Turn {
     /// For Claude: tokens after which it shortens its memory by itself, and whether it prepares that beside the turn.
     pub compact_after: u64 = 0,
     pub compact_ahead: bool = false,
+    /// Addresses that OpenCode gets for this turn.
+    pub endpoints: Vec<Endpoint> = [],
 }
 
 @derive(std.Json, std.Eq)
@@ -158,6 +162,8 @@ pub enum AgentTask {
     ForgeInstall { program: str },
     ForgeToken { program: str, web: str, user: str = "" },
     Registry { fresh: bool = false },
+    /// The models that an address like OpenAI names. The answer is `Vec<str>`.
+    EndpointModels { endpoint: Endpoint },
     ScanSessions { root: str = "" },
     ImportSessions { root: str = "", projects: Vec<str> = [], already: Vec<str> = [] },
 }
@@ -214,7 +220,7 @@ pub enum Question {
     Copy { from: Place, committed: bool = false },
     /// One short answer of a model without tools and without a folder, for example a title. The accounts are those of
     /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
-    Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "" },
+    Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "", endpoints: Vec<Endpoint> = [] },
     /// The same from a service with a key of its own, without the program of a provider. `kind` is `anthropic` or
     /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has.
     Compose { kind: str, url: str, key: str = "", model: str = "", prompt: str = "" },

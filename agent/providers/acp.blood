@@ -168,6 +168,7 @@ priv fn acp_look(mut t: AcpTalk, services: Vec<wire.Service>, folder: str, end: 
     t.serve(services, end)?
     let s = t.ask("session/new", "{\"cwd\":${quoted(folder)},\"mcpServers\":[]}", end)?
     o.signed_in = true
+    o.modes = acp_modes(o)
     o.details = acp_models(s)
     // An agent keeps every session, and nobody wants this one.
     let id = word(s, "sessionId")
@@ -218,8 +219,18 @@ priv fn acp_models(s: std.json.Value) -> Vec<wire.Model> {
 
 // A turn.
 
-/// Modes in which an agent works without asking, by the names that agents give them.
-priv const ACP_FREE: [str; 9] = ["bypassPermissions", "full-access", "fullAccess", "agent-full-access", "yolo", "full", "autopilot", "auto-approve", "dangerously-skip-permissions"]
+
+/// The names that agents give to a mode.
+fn acp_mode_names(mode: wire.Mode) -> Vec<str> {
+    match mode {
+        .Full => ["bypassPermissions", "full-access", "fullAccess", "agent-full-access", "yolo", "full", "autopilot", "auto-approve", "dangerously-skip-permissions"]
+        .Edits => ["acceptEdits", "accept-edits", "auto-edit", "autoEdit", "auto_edit"]
+        _ => ["default", "ask", "manual", "supervised", "suggest"]
+    }
+}
+
+/// The modes that an agent can keep. One without a choice asks about what it thinks is risky, and Noe answers.
+fn acp_modes(o: wire.Offer) -> Vec<wire.Mode> { [.Ask, .Edits, .Full] }
 
 fn Live.acp_command(mut l: Live, job: Job) -> std.sys.Command {
     let cmd = std.sys.command(job.launch[0])
@@ -273,6 +284,7 @@ fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock
             l.acp_flush()
             l.acp_tool(u)
         }
+        "plan" => l.steps(field(u, "entries"), "content")
         "config_option_update" => { l.options = field(u, "configOptions") }
         _ => {}
     }
@@ -322,7 +334,7 @@ priv fn Live.acp_go_on(mut l: Live, job: Job) needs { std.sys.Clock, std.sys.Fs 
         l.stage += 1
         let (category, value) = match l.stage { 1 => ("model", job.turn.model.clone()), 2 => ("thought_level", job.turn.effort.clone()), _ => ("mode", "") }
         let option = acp_option(l.options, category)
-        if category == "mode" { for free in ACP_FREE { if value == "" && acp_values(option).any({ v => v.0 == free }) { value = free.clone() } } }
+        if category == "mode" { for free in acp_mode_names(job.turn.mode) { if value == "" && acp_values(option).any({ v => v.0 == free }) { value = free.clone() } } }
         if value == "" || value == word(option, "currentValue") || (value == "default" && option.is_null()) { continue }
         if !option.is_null() { l.rpc(2 + l.stage, "session/set_config_option", "{\"sessionId\":$id,\"configId\":${quoted(word(option, "id"))},\"value\":${quoted(value)}}") }
         else if category == "model" { l.rpc(2 + l.stage, "session/set_model", "{\"sessionId\":$id,\"modelId\":${quoted(value)}}") }
@@ -340,6 +352,7 @@ priv fn Live.acp_go_on(mut l: Live, job: Job) needs { std.sys.Clock, std.sys.Fs 
             blocks.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
         }
     } else { for path in job.images { blocks.push(",{\"type\":\"text\",\"text\":${quoted("Attached image: $path")}}") } }
+    if l.can.contains("media") { blocks.push(acp_media(job)) }
     let _ = l.acp_prompt(blocks)
     l.source = ""
     l.ready = true
@@ -350,6 +363,7 @@ priv fn Live.acp_open(mut l: Live, job: Job, hello: std.json.Value) {
     let c = field(hello, "agentCapabilities")
     l.can = acp_can(c)
     if field(c, "promptCapabilities.image").as_bool() ?? false { l.can.push("image") }
+    if (field(c, "promptCapabilities.embeddedContext").as_bool() ?? false) && (field(c, "promptCapabilities.audio").as_bool() ?? false) { l.can.push("media") }
     if (field(c, "_meta.claudeCode.promptQueueing").as_bool() ?? false) || (field(c, "_meta.fx.steering").as_bool() ?? false) || (field(hello, "_meta.steering.supported").as_bool() ?? false) || (field(c, "_meta.steering.supported").as_bool() ?? false) { l.can.push("steer") }
     let server = ""
     if job.tools.len() > 0 {
@@ -373,10 +387,12 @@ priv fn Live.acp_open(mut l: Live, job: Job, hello: std.json.Value) {
     } else { l.rpc(2, "session/new", "$args}") }
 }
 
-fn Live.acp_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
+fn Live.acp_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let method = word(v, "method")
     if method != "" {
-        if !field(v, "id").is_null() { l.send(acp_reply(v, true)) }
+        // With full permission nothing asks, and otherwise a person decides.
+        let edits = job.turn.mode == .Edits && (word(v, "params.toolCall.kind") == "edit" || word(v, "params.toolCall.kind") == "read")
+        if !field(v, "id").is_null() { if (job.turn.mode == .Full || edits) && method == "session/request_permission" { l.send(acp_reply(v, true)) } else { let _ = l.agy_request(job, v) } }
         // Loading a session tells everything again that the thread has already.
         else if method == "session/update" && l.ready { l.acp_update(field(v, "params.update")) }
         return

@@ -136,7 +136,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     let _ = try std.sys.Fs.remove_tree("${setup.data}/copying")
     clean_files(setup)
     clean_moves(setup)
-    let found = offers(setup.env)
+    let found = offers(setup.env, ("", ""))
     let browsers = Browsers.open() catch {
         e => {
             std.sys.Stdio.eprintln("The agent cannot listen on this machine: $e")

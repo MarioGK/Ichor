@@ -120,3 +120,16 @@ pub struct AcpSessions { pub list: Vec<AcpSession> = [], pub next: str = "" }
 pub struct AcpSaid { pub person: bool = false, pub item: Item }
 @derive(std.Json, std.Eq)
 pub struct AcpService { pub id: str, pub supported: Vec<str> = [], pub required: bool = false, pub api: str = "", pub url: str = "" }
+
+/// An address that speaks like OpenAI, which OpenCode uses as a provider of its own. The key goes into a variable and
+/// never into a file.
+@derive(std.Json, std.Eq)
+pub struct Endpoint {
+    pub id: str,
+    pub name: str = "",
+    pub url: str = "",
+    /// "responses" or "chat".
+    pub api: str = "chat",
+    pub models: Vec<str> = [],
+    pub key: str = "",
+}

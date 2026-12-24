@@ -22,6 +22,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Agent(.AppRequest { call }) { return local_app_request(call)? }
     if what is .Compose { kind, url, key, model, prompt } { return ask_service(kind, url, key, model, prompt)? }
+    if what is .Agent(.EndpointModels { endpoint }) { return std.json.encode(endpoint_models(setup, endpoint)?) }
     if what is .Agent(.Registry { fresh }) { return std.json.encode(registry_list(setup, fresh)?) }
     if what is .Agent(.ScanSessions { root }) { return std.json.encode(scan_sessions(setup, root)) }
     if what is .Agent(.ImportSessions { root, projects, already }) { return std.json.encode(import_sessions(setup, root, projects, already)) }

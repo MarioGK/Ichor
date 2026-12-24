@@ -76,6 +76,11 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
         }
         return
     }
+    if ty == "imageGeneration" {
+        l.begin(id, "Make a picture", field(item, "revisedPrompt"), "", false)
+        if done { l.codex_picture(item); l.complete(id, "", word(item, "status") == "failed") }
+        return
+    }
     let title = word(item, "tool")
     if title == "" { title = ty.clone() }
     let input = field(item, "arguments")

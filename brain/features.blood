@@ -247,7 +247,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
-        "providers" | "providerone" | "registry" | "setup-provider" | "updates" => w.draw_provider_part(kind, id)
+        "providers" | "providerone" | "registry" | "setup-provider" | "updates" | "endpoints" => w.draw_provider_part(kind, id)
         "welcome" | "welcome-footer" | "import" | "import-scan" | "import-run" => w.draw_welcome_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
@@ -276,6 +276,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if is_pull_topic(topic) { return [topic.clone()] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
+    if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if is_issue_topic(topic) { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }

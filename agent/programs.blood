@@ -15,7 +15,7 @@ priv const REGISTRY_MOST: u64 = 512
 priv const SETUP_WORKERS: u64 = 2
 
 /// What the brain said about programs, and what was found.
-pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
+pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub choices: Vec<wire.Pair> = [], pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
     pub background: Background = Background {},
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
     pub cancelled: Set<str> = Set.new(), pub newest: Map<str, (str, u64)> = Map.new(),
@@ -338,10 +338,11 @@ pub fn probe_ms(env: Vec<str>, provider: wire.Provider, usual: u64) -> u64 {
 }
 
 /// Keeps the list of the brain. The programs are looked at soon.
-pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str) {
+pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str, choices: Vec<wire.Pair>) {
     c.programs.with { mut p =>
         p.list = list.clone()
         p.mark = mark.clone()
+        p.choices = choices.clone()
         p.due = true
     }
 }
@@ -354,6 +355,7 @@ pub fn mind_programs(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs
         tasks.push_linear(fork { report_load(crew) })
         tasks.push_linear(fork { hold_awake(crew) })
         tasks.push_linear(fork { tell_programs(crew) })
+        tasks.push_linear(fork { keep_awake(crew) })
         for i in 0..SETUP_WORKERS { tasks.push_linear(fork { work_on(crew, i, crew.setups) }) }
         tend_programs(crew)
         for t in move tasks { std.tasks.Task.join_ok(move t) }
@@ -466,7 +468,7 @@ pub fn Crew.all_offers(c: Crew) -> Vec<wire.Offer> {
 pub fn probe_again(crew: Crew) -> str needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
     // A person who asks wants to know about the newest versions too.
     crew.programs.with { mut p => p.newest = Map.new() }
-    let found = offers(crew.setup.env)
+    let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
     look_at_programs(crew)

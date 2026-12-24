@@ -46,6 +46,7 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
         } else if own { out.push(o.clone()) }
         else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks, modes: o.modes.clone() }) }
     }
+    w.with_endpoints(h, workspace, mut out)
     out
 }
 

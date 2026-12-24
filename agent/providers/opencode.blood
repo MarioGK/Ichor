@@ -25,7 +25,7 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
         let base = if permission.starts_with("{") { permission[1..permission.len()].clone() } else { "\"*\":\"allow\"}" }
         permission = "{\"skill\":{$rules},$base"
     }
-    std.sys.write_text(path, "{\"permission\":$permission,\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills}") catch {
+    std.sys.write_text(path, "{\"permission\":$permission,\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills${endpoint_settings(job.turn.endpoints)}}") catch {
         std.sys.IoError { .. } => { let _ = try std.sys.Fs.remove(path); return "" },
     }
     path
@@ -44,6 +44,19 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
     let env: Vec<str> = []
     for e in job.env { if !e.starts_with("OPENCODE_CONFIG=") && !e.starts_with("OPENCODE_CONFIG_CONTENT=") && !e.starts_with("OPENCODE_PASSWORD=") && !e.starts_with("OPENCODE_SERVER_PASSWORD=") { env.push(e.clone()) } }
     env.push("OPENCODE_CONFIG=$config")
+    // A server that a person named runs already, with settings of its own.
+    let at = opencode_place(job.choices)
+    if at.0 != "" {
+        env.push("OPENCODE_PASSWORD=${at.1}")
+        l.server = at.0
+        l.server_env = move env
+        if l.open_ask(job, ["GET", "/api/health"]) is .None { l.end.error = "The OpenCode server at ${l.server} does not answer. Look at its address in Settings, Providers."; return }
+        if l.open_knows(job) {
+            l.play(job, notes, l.open_command(job), name)
+            l.open_look_back(job)
+        } else { l.forgot() }
+        return
+    }
     let cmd = provider_command(job, "opencode")
     cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
     cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
@@ -217,4 +230,14 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
         "error" => l.problem(v.encode()),
         _ => (),
     }
+}
+
+/// The address and the password of an OpenCode server that runs somewhere else. Empty means a private one for each turn.
+pub fn opencode_place(choices: Vec<wire.Pair>) -> (str, str) {
+    let (url, password) = ("", "")
+    for c in choices {
+        if c.name == "opencode-url" { url = c.value.clone() }
+        if c.name == "opencode-password" { password = c.value.clone() }
+    }
+    (url, password)
 }

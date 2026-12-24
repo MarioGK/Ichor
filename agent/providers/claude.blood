@@ -21,6 +21,8 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys
     }
     if !t.own_servers { cmd.args.push("--strict-mcp-config") }
     for name in t.hidden_servers { cmd.args.push("--disallowedTools"); cmd.args.push("mcp__${name}__*") }
+    // Claude in Chrome uses the browser of the person who owns this machine, if they have the extension.
+    if job.choices.any({ c => c.name == "chrome" && c.value == "off" }) { cmd.args.push("--no-chrome") } else if has_chrome_claude(job.env) { cmd.args.push("--chrome") }
     if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
     if t.session != "" { cmd.args.push("--resume"); cmd.args.push(t.session.clone()) }
     if l.source != "" {
@@ -43,8 +45,8 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys
     // The result of a resumed conversation counts all of it. This tells what it had used before, without a model.
     if t.session != "" { l.send("{\"type\":\"control_request\",\"request_id\":\"noe-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}") }
     let prompt = t.prompt.clone()
-    for i in 0..job.images.len() { prompt.push("\nRead the attached image at ${job.images[i]}") }
-    l.claude_message(quoted(prompt))
+    let media = claude_media(job)
+    l.claude_message(if media == "" { quoted(prompt) } else { "[{\"type\":\"text\",\"text\":${quoted(prompt)}}$media]" })
     cmd
 }
 

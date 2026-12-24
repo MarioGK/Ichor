@@ -218,6 +218,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         .Devices { what } => {
             let _ = crew.devices.orders.try_send(what.clone())
         }
+        .Programs { list, mark, choices } => crew.keep_programs(list, mark, choices)
     }
 }
 
@@ -324,7 +325,7 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
         look_at_quotas(crew, round, mut quotas)
         let refresh = crew.orders.with({ mut o => std.mem.replace(mut o.refresh_offers, false) })
         if refresh || (round % 30 == 0 && !crew.programs.with({ mut p => p.background.received })) {
-            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env))
+            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() }))))
             for i in 0..found.len() { add_versions(crew, mut found[i]) }
             let changed = crew.offers.with({ mut o =>
                 let other = o != found

@@ -139,6 +139,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.open_vault(config.age_key)
         loaded.vault_ready = !config.age_key.is_empty() && (std.sys.Fs.exists(config.age_key) ?? false)
         loaded.open_services(config.age_key)
+        loaded.open_endpoints(config.age_key)
+        loaded.open_opencode(config.age_key)
         loaded.open_connections(config.age_key)
         loaded.open_links(config.age_key)
         loaded.open_forges(config.age_key)

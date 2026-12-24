@@ -3,6 +3,7 @@ namespace agent
 
 struct Live {
     turn: str,
+    provider: wire.Provider = wire.Provider.Claude,
     end: wire.End,
     done: bool = false,
     ready: bool = false,
@@ -19,6 +20,8 @@ struct Live {
     calls: Map<str, wire.Item> = Map.new(),
     /// When each call began.
     began: Map<str, u64> = Map.new(),
+    /// Its steps, see `limits.blood`.
+    walk: Walk = Walk {},
     drafts: Map<str, str> = Map.new(),
     /// Commands whose output can be read while they run, and when somebody looked last. See `output.blood`.
     watched: Vec<Watched> = [],
@@ -129,8 +132,9 @@ fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
         l.end.error = "The provider has reached its limit."
         if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }
         if msg.contains("workspace") && msg.contains("limit") { l.end.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."; l.end.retry_at = 0; l.end.result = .Failed }
-    } else if msg.contains("auth") || msg.contains("login") || msg.contains("sign in") || msg.contains("logged in") || msg.contains("revoked") || msg.contains("401") || msg.contains("refresh_token") {
-        l.end.error = "Sign in to the provider in Settings, Accounts."
+    } else {
+        let plain = plain_error(l.provider, reason)
+        if plain != "" { l.end.error = plain }
     }
 }
 fn Live.partial(mut l: Live, id: str, kind: wire.ItemKind, delta: str) needs { Report } {
@@ -151,6 +155,7 @@ fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: s
     let title = if command == "" { name.clone() } else { cut(command) }
     let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, about: if command == "" { "" } else { cut(word(input, "description")) }, helper: l.helper.clone() }
     l.began.insert(id.clone(), std.sys.Clock.now())
+    if l.helper == "" { l.step(edit) }
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
@@ -223,6 +228,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
             for i in 0..l.steers.len() {
                 if l.steers[i].way != .Waits { continue }
                 let text = l.steers[i].text.clone()
+                if job.turn.provider == .Claude { l.claude_frees() }
                 let id = match job.turn.provider {
                     .Codex => l.codex_steer(text),
                     .Claude => { l.claude_message(quoted(text)); "sent" }
@@ -258,6 +264,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
             l.line(job, std.bytes.to_str(buf.view_of()[start..at]) ?? "")
             start = at + 1
         }
+        if l.check_steps(job) { end_commands(child.pid().to_u64()); return }
         if start > 0 {
             let rest = std.bytes.Bytes.new()
             rest.push_bytes(buf.view_of()[start..buf.len()])
@@ -277,7 +284,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .OpenCode => "OpenCode",
         .Other { .. } => p.title()
     }
-    let l = Live { turn: job.turn.id.clone(), logs: job.logs.clone(), folder: job.folder.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    let l = Live { walk: walk_of(job), provider: p.clone(), turn: job.turn.id.clone(), logs: job.logs.clone(), folder: job.folder.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
     if job.turn.fork != "" {
         l.source = if p == .Claude { claude_file(job) } else { job.turn.fork.clone() }
         if l.source == "" { l.forgot(); return l.end }

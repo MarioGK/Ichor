@@ -151,6 +151,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "noes" => return .Some(workspace_id(rest))
         "sidelist" | "archive" | "welcome" | "import" | "simulators" => .Some(workspace_id(id))
         // These name the workspace itself.
+        "endpoints" => .Some(workspace_id(id))
         "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
         "flows" => .Some(id.clone())
         "forges" | "pulls" | "pull" => .Some(id.clone())

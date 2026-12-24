@@ -106,7 +106,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
     }
     if provider is .Other { .. } { look_at_programs(crew); return }
     // The brain should know the result before it hears that the program ended.
-    let found = offers(crew.setup.env)
+    let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
     if Outbox.is_open() { Outbox.greet(greeting(crew)) }

@@ -129,6 +129,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
         env = with_env(env, "PATH", if cur_path.is_empty() { dev_bin } else { "$dev_bin:$cur_path" })
     }
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
+    env = endpoint_env(env, turn.endpoints)
     let launch: Vec<str> = []
     let services: Vec<wire.Service> = []
     if turn.provider is .Other { .. } {
@@ -141,10 +142,12 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     if turn.browses { crew.browsers.seat(turn, folder.path) }
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
+    told.prompt.push(office_words(crew.setup, turn))
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
         skills, turn: told, folder: folder.path.clone(), env, images, google: if view.is_empty() { google.clone() } else { view.clone() }, data: crew.setup.data.clone(), logs: "${crew.setup.data}/logs/${turn.thread}", models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
+        media: media_of(crew.setup, turn), choices: crew.programs.with({ mut p => p.choices.clone() }),
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)

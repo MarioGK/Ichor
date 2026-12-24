@@ -65,6 +65,9 @@ priv fn World.program_list(w: World) -> (Vec<wire.Program>, str) {
     (out, mark)
 }
 
+/// The mark of everything that a server gets: the programs and its own choices.
+priv fn World.programs_mark(w: World, host: str, mark: str) -> str { sha256("$mark${std.json.encode(w.program_choices(host))}") }
+
 /// The variable with which a further CLI works without a sign-in.
 priv const PROGRAM_KEYS: [(str, str); 4] = [("cursor", "CURSOR_API_KEY"), ("kiro", "KIRO_API_KEY"), ("muse", "META_API_KEY"), ("fx", "AI_GATEWAY_API_KEY")]
 
@@ -73,14 +76,15 @@ pub fn World.send_programs(mut w: World) needs { Change } {
     let (list, mark) = w.program_list()
     let old: Vec<str> = []
     for h in w.hosts.rows.values() {
-        if h.programs.is_empty() || h.programs == mark || !w.online(h.id) || (list.is_empty() && h.programs == "none") { continue }
-        if w.programs_sent.get_cloned(h.id) == .Some("${h.programs}/$mark") { continue }
+        if h.programs.is_empty() || h.programs == w.programs_mark(h.id, mark) || !w.online(h.id) || (list.is_empty() && h.programs == "none" && w.program_choices(h.id).is_empty()) { continue }
+        if w.programs_sent.get_cloned(h.id) == .Some("${h.programs}/${w.programs_mark(h.id, mark)}") { continue }
         old.push(h.id.clone())
     }
     for id in old {
         let has = match w.hosts.find(id) { .Some(h) => h.programs.clone(), .None => "" }
-        w.programs_sent.insert(id.clone(), "$has/$mark")
-        let _ = w.order(id, .Programs { list: list.clone(), mark: mark.clone() })
+        let own = w.programs_mark(id, mark)
+        w.programs_sent.insert(id.clone(), "$has/$own")
+        let _ = w.order(id, .Programs { list: list.clone(), mark: own, choices: w.program_choices(id) })
     }
 }
 
@@ -152,9 +156,11 @@ pub fn offer_in(h: Host, p: wire.Provider) -> Option<wire.Offer> {
 pub fn World.providers_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(2) == "add" { return .Some(w.program_add_page(q)) }
     if q.at(2) == "updates" { return .Some(w.updates_page(q)) }
+    if q.at(2) == "endpoints" { return .Some(w.endpoints_page(q)) }
     if !q.at(2).is_empty() { return w.provider_page(q) }
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
+    kit.button(mut h, "providers.endpoints", "Own endpoints", "", .Ghost, .Go("/settings/providers/endpoints"))
     kit.button(mut h, "providers.add", "Add provider", "plus", .Plain, .Go("/settings/providers/add"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
@@ -194,6 +200,13 @@ pub fn World.draw_providers(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             kit.say(mut h, "muted small", "A release is installed after it has been the newest for a day, while no agent works.")
             kit.end(mut h)
             model_switch(mut h, "providers.auto", "Update programs by itself on ${x.name}", on, "/settings/providers/${x.id}/auto")
+            kit.end(mut h)
+            kit.div(mut h, "line")
+            kit.div(mut h, "grow")
+            kit.say(mut h, "", "Stay awake while agents work")
+            kit.say(mut h, "muted small", "The machine does not go to sleep before the last turn has ended. Closing the lid still sends it to sleep.")
+            kit.end(mut h)
+            model_switch(mut h, "providers.awake", "Stay awake while agents work on ${x.name}", w.pref(.Host(x.id.clone()), "programs.awake") != "off", "/settings/providers/${x.id}/awake")
             kit.end(mut h)
         }
         kit.end(mut h)
@@ -274,6 +287,7 @@ pub fn World.draw_provider(w: World, host: str, p: wire.Provider) -> http.SafeHt
         w.provider_setup(mut h, x, s, url)
         if s.offer is .Some(o) { if o.busy.is_empty() { w.provider_sign_in(mut h, x, o, url) } }
         if s.offer is .Some(o) { if o.busy.is_empty() { w.draw_acp(mut h, x, o, url) } }
+        if s.offer.is_some() { w.draw_program_choices(mut h, x, p, url) }
         if w.programs.find(p.name()) is .Some(d) { w.program_keys(mut h, d, url) }
     }
     kit.end(mut h)
@@ -410,7 +424,7 @@ priv fn World.program_add_page(w: World, q: Req) -> Page needs { std.sys.Clock }
 }
 
 /// The server that is asked for the registry: a worker that knows the question.
-priv fn World.registry_host(w: World) -> str needs { std.sys.Clock } {
+pub fn World.registry_host(w: World) -> str needs { std.sys.Clock } {
     let found = ""
     for h in w.hosts.rows.values() { if !h.programs.is_empty() && w.online(h.id) && (found.is_empty() || h.role == .Workers) { found = h.id.clone() } }
     found
@@ -464,8 +478,8 @@ priv fn World.registry_row(w: World, mut h: http.HtmlBuf, x: wire.RegistryAgent)
 // Changes.
 
 pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change providers.") }
     let first = q.at(2)
+    if first == "endpoints" { return w.endpoints_act(q) }
     if among(["registry", "command"], first) && (!w.policy.updates || !w.policy.allows(.Other { id: "acp.registry" })) { return .Say("Adding programs disabled by ${w.policy.organization}.") }
     if first == "registry" {
         if !q.at(3).is_empty() { return w.add_registry(q.at(3)) }
@@ -477,6 +491,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
     if first == "updates" { return w.updates_act(q) }
     let .Some(host) = w.hosts.rows.get_cloned(first) else { return .Missing }
     if q.at(3) == "check" { return w.check_providers(host) }
+    if q.at(3) == "awake" { return w.program_choice_act(Req { path: ["settings", "providers", host.id.clone(), "claude", "awake"], ..q.clone() }, host, .Claude) }
     if q.at(3) == "auto" {
         if !w.policy.updates { return .Say("Updates disabled by ${w.policy.organization}.") }
         w.set_pref(.Host(host.id.clone()), "providers.auto", if w.updates_itself(host.id) { "" } else { "1" })
@@ -496,6 +511,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.dispatch()
             .Done
         }
+        "chrome" | "server" | "restart" => w.program_choice_act(q, host, p)
         "sessions" | "session" | "services" | "service" | "logout" => w.acp_act(q, host, p)
         "sign-out" => {
             if !w.is_owner(q.user) || pool_provider(p).is_empty() { return .Missing }
@@ -583,6 +599,7 @@ pub fn World.draw_provider_part(w: World, kind: str, id: str) -> Option<Drawn> n
         "providers" => .Some(Drawn { topic: "providers", html: w.draw_providers() })
         // The answer to an installation is on the page of its provider.
         "setup-provider" => w.draw_provider_part("providerone", id)
+        "endpoints" => .Some(Drawn { topic: "endpoints:$id", html: w.draw_endpoints(workspace_id(id)) })
         "updates" => .Some(Drawn { topic: "updates", html: w.draw_updates() })
         "registry" => .Some(Drawn { topic: "registry", html: w.draw_registry() })
         "providerone" => {

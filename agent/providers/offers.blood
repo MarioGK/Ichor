@@ -42,8 +42,17 @@ fn has_claude_key() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ANTHROPIC
 /// The modes of each program. OpenCode has no reviewer of its own.
 fn modes_of(p: wire.Provider) -> Vec<wire.Mode> { if p == .OpenCode { [.Ask, .Edits, .Full] } else { [.Ask, .Edits, .Auto, .Full] } }
 
+/// OpenCode by itself, or the server that a person named.
+priv fn open_probe(program: str, args: Vec<str>, limit: u64, env: Vec<str>, place: (str, str)) -> std.sys.Command {
+    let words: Vec<str> = if place.0.is_empty() { ["--standalone"] } else { ["--server", place.0.clone()] }
+    words.append_cloned(args)
+    let cmd = probe_cli(program, words, limit)
+    if !place.0.is_empty() { cmd.env = .Some(with_env(env, "OPENCODE_PASSWORD", place.1)) }
+    cmd
+}
+
 /// Installed providers, with no model calls.
-pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let programs = ["claude", "codex", "agy", "opencode"]
     let providers: Vec<wire.Provider> = [.Claude, .Codex, .Antigravity, .OpenCode]
     let paths: Vec<str> = []
@@ -57,9 +66,9 @@ pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys
     commands.push(probe_cli(paths[0], ["auth", "status", "--json"], limits[0]))
     commands.push(probe_cli(paths[1], ["login", "status"], limits[1]))
     commands.push(probe_cli(paths[2], ["models"], limits[2]))
-    commands.push(probe_cli(paths[3], ["--standalone", "auth", "list"], limits[3]))
-    commands.push(probe_cli(paths[3], ["--standalone", "models"], limits[3]))
-    commands.push(probe_cli(paths[3], ["--standalone", "api", "GET", "/api/model"], limits[3]))
+    commands.push(open_probe(paths[3], ["auth", "list"], limits[3], env, place))
+    commands.push(open_probe(paths[3], ["models"], limits[3], env, place))
+    commands.push(open_probe(paths[3], ["api", "GET", "/api/model"], limits[3], env, place))
     commands.push(claude_probe())
     commands.push(command_probe())
     let codex_list = codex_kept()
@@ -91,6 +100,10 @@ pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys
                 .OpenCode => {
                     offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth")
                     offer.details = open_models(outputs[8].stdout, outputs[9].stdout)
+                    if !place.0.is_empty() {
+                        offer.signed_in = !offer.details.is_empty()
+                        if !offer.signed_in { offer.note = "The OpenCode server at ${place.0} does not answer. ${clip(outputs[9].stderr.trim(), 200)}" }
+                    }
                 }
                 .Other { .. } => {}
             }

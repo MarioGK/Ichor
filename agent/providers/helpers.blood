@@ -68,7 +68,7 @@ fn Live.say_aside(l: Live) needs { Report } {
 }
 
 /// Whether the turn has to stay open: for subagents always, and for commands that the model waits for.
-fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" || l.beside.marked.contains("*") || l.beside.marked.contains(w.id) }) }
+fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" || w.kind == "workflow" || l.beside.marked.contains("*") || l.beside.marked.contains(w.id) }) }
 
 /// The model says with a tool of Noe what it waits for. This is read here and not in the brain, so that it counts before the
 /// answer ends.
@@ -126,12 +126,16 @@ fn Live.claude_task(mut l: Live, v: std.json.Value) needs { Report, std.sys.Cloc
                 l.beside.work[i].call = call.clone()
                 if l.beside.monitors.contains(call) { l.beside.work[i].kind = "monitor" }
             }
+            if word(v, "task_type") == "local_workflow" { l.helper_begins(wire.Subagent { id: call.clone(), title: "Workflow ${word(v, "workflow_name")}", task: title.clone() }) }
             if agent { l.helper_begins(wire.Subagent { id: call.clone(), under: l.beside.owner.get_cloned(call) ?? "", title, task: word(v, "prompt") }) }
         }
+        "task_progress" => if !field(v, "workflow_progress").is_null() { l.claude_flow(word(v, "tool_use_id"), field(v, "workflow_progress")) }
         "task_notification" => {
             let call = word(v, "tool_use_id")
             if call == "" { call = l.beside.calls.get_cloned(task) ?? "" }
-            l.helper_ends(call, match word(v, "status") { "completed" => .Done, "failed" => .Failed, _ => .Stopped }, word(v, "summary"))
+            let state: wire.SubagentState = match word(v, "status") { "completed" => .Done, "failed" => .Failed, _ => .Stopped }
+            for id in l.beside.helpers.keys() { if id.starts_with("$call/") { l.helper_ends(id, state, "") } }
+            l.helper_ends(call, state, word(v, "summary"))
         }
         "background_tasks_changed" => {
             let old = l.beside.work.clone()
@@ -141,7 +145,7 @@ fn Live.claude_task(mut l: Live, v: std.json.Value) needs { Report, std.sys.Cloc
                 let t = tasks.at(i) ?? .Null
                 let id = word(t, "task_id")
                 let call = l.beside.calls.get_cloned(id) ?? ""
-                let kind = match word(t, "task_type") { "local_agent" => "agent", "local_bash" => if l.beside.monitors.contains(call) { "monitor" } else { "command" }, _ => "other" }
+                let kind = match word(t, "task_type") { "local_agent" => "agent", "local_bash" => if l.beside.monitors.contains(call) { "monitor" } else { "command" }, "local_workflow" => "workflow", _ => "other" }
                 let output = ""
                 for o in old { if o.id == id { output = o.output.clone() } }
                 l.beside.work.push(wire.Aside { id, kind, title: word(t, "description"), since: count(t, "start_time"), output, call })
@@ -210,6 +214,31 @@ fn Live.claude_goes_on(mut l: Live) needs { Report } {
     l.beside.idle = false
     l.beside.person = false
     l.say_aside()
+}
+
+/// A command or subagent that the model waits for goes on in the background, so that it reads a new message at once.
+fn Live.claude_frees(mut l: Live) {
+    let waits = false
+    for id in l.calls.keys_view() { if l.calls.get_view(id) is .Some(i) { if i.kind == .Command || i.tool == "Task" || i.tool == "Agent" { waits = true } } }
+    if waits { l.send(r#"{"type":"control_request","request_id":"noe-free","request":{"subtype":"background_tasks"}} "#.trim().clone()) }
+}
+
+/// A workflow is a subagent with one below it for each of its agents. Their titles begin with their phase.
+fn Live.claude_flow(mut l: Live, call: str, progress: std.json.Value) needs { Report } {
+    for i in 0..progress.len() {
+        let p = progress.at(i) ?? .Null
+        if word(p, "type") != "workflow_agent" { continue }
+        let id = "$call/${count(p, "index")}"
+        let phase = word(p, "phaseTitle")
+        let label = word(p, "label")
+        l.helper_begins(wire.Subagent { id: id.clone(), under: call.clone(), title: if phase == "" { label } else { "$phase: $label" }, task: word(p, "promptPreview"), model: word(p, "model") })
+        match word(p, "state") {
+            "done" => l.helper_ends(id, .Done, word(p, "resultPreview"))
+            "error" | "failed" => l.helper_ends(id, .Failed, word(p, "error"))
+            "stopped" | "killed" | "skipped" => l.helper_ends(id, .Stopped, "")
+            _ => {}
+        }
+    }
 }
 
 /// Ends one subagent or command. `work` is the call or the task.
