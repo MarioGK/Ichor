@@ -420,6 +420,13 @@ pub fn World.links_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Other Noes")
+    if !w.policy.links_enabled() {
+        w.policy_notice(mut h)
+        kit.say(mut h, "notice", "${w.policy.organization} has disabled links to other Noes.")
+        h.safe(w.draw_noes(q.workspace))
+        h.raw("</div></div>")
+        return Page { title: "Other Noes", on: ["noes:${workspace_key(q.workspace)}"], main: h.finish() }
+    }
     // Somebody comes from another Noe that wants a link and has no code yet.
     let asks = match link_address(q.asked("ask")) { .Ok(u) if !q.asked("ask").is_empty() => u.clone(), _ => "" }
     if !asks.is_empty() {
@@ -462,7 +469,7 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
     let at = now()
     kit.open(mut h, "div", [("id", "noes"), ("class", "stack")])
     let batch = w.linking.batches.get_cloned(workspace) ?? []
-    if !batch.is_empty() {
+    if !batch.is_empty() && w.policy.links_enabled() {
         kit.div(mut h, "card")
         for t in batch {
             kit.div(mut h, "line")
@@ -489,20 +496,22 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
         let days = if left > at { 1 + (left - at - 1) / 86_400_000 } else { 0 }
         kit.say(mut h, "muted small", "${host_of_url(l.url)} · ${link_level_name(l.level)} · ${if l.over { l.error.clone() } else if !l.error.is_empty() { l.error.clone() } else { "ends after 30 days without use, in $days days" }}")
         kit.end(mut h)
-        if !l.over { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
+        if !l.over && w.policy.links_enabled() { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
         kit.button(mut h, "links.forget", "Forget", "", .Ghost, .Sure { url: "/settings/links/forget/${l.id}", question: "End the link to ${l.name}?" })
         kit.end(mut h)
     }
     if !any { kit.say(mut h, "muted", "No other Noe is linked. The servers of this Noe need no link, they are on Servers.") }
     kit.end(mut h)
 
-    kit.card(mut h, "Let another Noe in", "A code works once, for ten minutes. Below Full, its models only change threads that they started.")
-    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/links/code', {contentType: 'form'})")])
-    kit.open(mut h, "input", [("name", "name"), ("value", w.own_link_name()), ("data-c", "links.name"), ("aria-label", "The name of this Noe over there"), ("title", "The name of this Noe over there"), ("autocomplete", "off")])
-    level_menu(mut h, "links.code-level", "read")
-    kit.button(mut h, "links.code", "Make a code", "key", .Plain, .Submit)
-    kit.close(mut h, "form")
-    h.raw("<div id=\"link-code\"></div>")
+    kit.card(mut h, if w.policy.links_enabled() { "Let another Noe in" } else { "Existing links" }, if w.policy.links_enabled() { "A code works once, for ten minutes. Below Full, its models only change threads that they started." } else { "You can still end a link." })
+    if w.policy.links_enabled() {
+        kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/links/code', {contentType: 'form'})")])
+        kit.open(mut h, "input", [("name", "name"), ("value", w.own_link_name()), ("data-c", "links.name"), ("aria-label", "The name of this Noe over there"), ("title", "The name of this Noe over there"), ("autocomplete", "off")])
+        level_menu(mut h, "links.code-level", "read")
+        kit.button(mut h, "links.code", "Make a code", "key", .Plain, .Submit)
+        kit.close(mut h, "form")
+        h.raw("<div id=\"link-code\"></div>")
+    }
     w.sessions.rows.for_each({ id, s =>
         if s.kind == "link" && s.until > at && s.within.contains(workspace_key(workspace)) {
             kit.div(mut h, "line link-row")

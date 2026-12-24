@@ -407,6 +407,15 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 
 priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Check an organization policy and enforce provider and update restrictions")?
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open("${w.origin}/")?
+    if b.value("composer.mode")? != "full" { fail Fault.Wrong("The initial permission was not full") }
+    b.fill("composer.text", "Hold this request until access is reviewed")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let held = b.where()?
+    b.see("Waiting for a server", "#head")?
+    b.open("${w.origin}/settings/accounts")?
     b.click_for("policy.open", .Text("Policy JSON"))?
     b.fill("policy.document", "{}")?
     b.click_for("policy.check", .Text("Use schemaVersion 1"))?
@@ -442,14 +451,44 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.proves("t3.policy.defaults-locks")
     b.open("${w.origin}/")?
     b.wait_for("only Ask first is allowed", "[...document.querySelector('[name=mode]').options].filter(x=>!x.disabled).map(x=>x.value).join()==='ask'")?
+    b.open(held)?
+    b.see("Harbor requires a lower permission mode", "#head")?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("policy.lower", .Gone("Harbor requires a lower permission mode"))?
+    b.open(held)?
+    if b.value("composer.mode")? != "ask" { fail Fault.Wrong("The existing thread still had full permission") }
+    b.gone("Harbor requires a lower permission mode", "#head")?
+    b.fill("composer.text", "This request can now wait for a server")?
+    b.click_for("composer.send", .Text("Waiting for a server"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.proves("t3.policy.max-mode")
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Pause"))?
     b.open("${w.origin}/settings/providers")?
     b.see("Updates disabled by Harbor")?
     b.wait_for("automatic updates are unavailable", "!document.querySelector('[data-c=\"providers.auto\"]')")?
     provider_open(mut b, w, "Bot server", "Claude")?
     b.see("Program changes disabled by Harbor")?
     b.wait_for("manual updates are unavailable", "!document.querySelector('[data-c=\"provider.update\"],[data-c=\"provider.repair\"]')")?
+    b.step("Apply capability limits to the browser and server requests")?
     b.open("${w.origin}/settings/accounts?policy=1")?
-    b.click_and_answer("policy.remove", true, .Gone("Managed by Harbor"))?
+    b.fill("policy.document", r#"{"schemaVersion":1,"organization":"North","limits":{"clients":["local-browser"],"webhookTasks":false,"previewTunnel":false,"linkedEnvironments":false,"connect":false,"mcpGateway":false,"telemetry":false,"browserCookieImport":false,"worktreeLayoutCommands":false,"updates":{"mode":"off"}}}"#)?
+    b.click_for("policy.save", .Text("Managed by North"))?
+    for (path, text, control) in [("/settings/tools", "North has disabled the MCP gateway", "connections.add"), ("/ports", "North has disabled port forwarding", "ports.add"), ("/settings/links", "North has disabled links to other Noes", "links.code"), ("/settings/telemetry", "Locked by North", "usage.full"), ("/settings/updates", "Updates disabled by North", "updates.idle")] {
+        b.open("${w.origin}$path")?
+        b.see(text)?
+        b.wait_for("$control unavailable", "!document.querySelector('[data-c=\"$control\"]')")?
+    }
+    for (path, text) in [("/settings/tools/add", "disabled the MCP gateway"), ("/settings/links/code", "disabled links"), ("/ports/add", "disabled port forwarding"), ("/settings/updates/all", "Updates disabled")] {
+        let blocked = b.read("fetch('$path',{method:'POST',body:new URLSearchParams()}).then(r=>r.text()).then(t=>String(t.includes('$text')))")?
+        if blocked != "true" { fail Fault.Wrong("No policy refusal at $path") }
+    }
+    b.allow_status(403)
+    let refused = b.read("fetch('/hook/disabled',{method:'POST',body:'{}'}).then(async r=>String(r.status===403 && (await r.text()).includes('disabled webhook tasks')))")?
+    if refused != "true" { fail Fault.Wrong("The webhook request did not explain the restriction") }
+    b.step("Restore access by removing the policy")?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.click_and_answer("policy.remove", true, .Gone("Managed by North"))?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? != "3" { fail Fault.Wrong("The locked hour overwrote the original setting") }
     b.open("${w.origin}/settings/accounts?policy=1")?

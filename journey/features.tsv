@@ -1164,7 +1164,7 @@ t3.policy.feature-limits	open	Switch capabilities off by policy	webhookTasks, br
 t3.policy.file	proven	Policy of an organization	A JSON file, macOS profile or Windows registry value with schemaVersion, organization, supportUrl, settings and limits. Read at start; wrong or two sources stop the start.
 t3.policy.limits	open	Limits that nobody can get around	Highest permission mode, kinds of clients, remote access, webhooks, cookie import, preview tunnel, layout commands, linked machines, MCP gateway, telemetry.
 t3.policy.managed	proven	Policy of an administrator	A JSON file, device profile or registry value sets defaults and locks settings for everybody on a machine; locked controls show the organization and a link. The server refuses to start with an invalid policy.
-t3.policy.max-mode	open	Largest permission mode	limits.maxRuntimeMode caps all threads; threads above it cannot run until lowered, and launch settings of providers are then fixed.
+t3.policy.max-mode	proven	Largest permission mode	limits.maxRuntimeMode caps all threads; threads above it cannot run until lowered, and launch settings of providers are then fixed.
 t3.policy.providers	open	Allowed providers and fixed settings	List of allowed providers; environment variables, program path and arguments fixed for all accounts of a provider.
 t3.policy.remote	proven	Signed policy from a web address	A pointer names an https address and public keys (Ed25519); the policy is loaded at each start, the last good copy is kept, and the start fails without one unless required is false.
 t3.policy.updates	open	Control updates centrally	Off, own mirror, no nightly.

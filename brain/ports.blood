@@ -130,6 +130,7 @@ priv fn port_links(mut h: http.HtmlBuf, address: str, name: str, path: str) {
 // The page with all addresses.
 
 pub fn World.ports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    if w.policy.denies("previewTunnel") { return w.policy_blocked_page("Forwarded ports", "port forwarding") }
     let h = http.HtmlBuf.new()
     bar(mut h, "Forwarded ports")
     kit.end(mut h)

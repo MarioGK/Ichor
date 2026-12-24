@@ -359,6 +359,14 @@ priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str) {
 
 /// On top of a thread whose turn waits because nobody signed in to its provider.
 pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if w.above_policy(t) {
+        kit.div(mut h, "line notice")
+        kit.say(mut h, "grow wraps", "${w.policy.organization} requires a lower permission mode. Change Permission before sending.")
+        let limit = mode_of_key(w.policy.maximum) ?? wire.Mode.Ask
+        kit.button(mut h, "policy.lower", "Use ${mode_name(limit)}", "", .Plain, .Post("/t/${t.id}/mode?lower=1"))
+        kit.end(mut h)
+        return
+    }
     if !t.bot.is_empty() && t.state != .Queued && t.state != .Failed { return }
     let id = w.pref(.Thread(t.id.clone()), "account.profile")
     if !id.is_empty() {

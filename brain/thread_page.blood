@@ -406,6 +406,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Go("/settings/accounts?logout=${current.id}")
     }
     if q.at(1).is_empty() || q.at(2) == "say" {
+        if q.at(2) == "say" && w.threads.find(q.at(1)) is .Some(t) && w.above_policy(t) {
+            return .Say("${w.policy.organization} requires a lower permission mode. Change Permission before sending.")
+        }
         let wrong = w.take_chips(q)
         if !wrong.is_empty() { return .Say(wrong) }
     }
@@ -492,7 +495,13 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "plan" => return w.plan_act(q, t)
         "mode" => {
+            if q.asked("lower") == "1" {
+                if w.above_policy(t) { w.set_mode(id, w.policy.maximum, if w.plans(t) { "on" } else { "" }) }
+                return .Go("/t/$id")
+            }
+            if mode_of_key(q.field("mode")) is .Some(m) && m.rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { return .Say("${w.policy.organization} does not allow that mode.") }
             w.set_mode(id, q.field("mode"), q.field("plan"))
+            w.touch("head:$id")
             return .Done
         }
         // From the palette: an address, or the number of a pull request in the repository of the project.

@@ -204,6 +204,17 @@ pub fn World.policy_notice(w: World, mut h: http.HtmlBuf) {
     kit.end(mut h)
 }
 
+pub fn World.policy_blocked_page(w: World, title: str, feature: str) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, title)
+    kit.end(mut h)
+    settings_frame(mut h, title)
+    w.policy_notice(mut h)
+    kit.say(mut h, "notice", "${w.policy.organization} has disabled $feature.")
+    h.raw("</div></div>")
+    Page { title: title.clone(), main: h.finish() }
+}
+
 pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
     kit.button(mut h, "profile.back", "All accounts", "", .Ghost, .Go("/settings/accounts"))
     kit.card(mut h, "Organization policy", "Applies to all workspaces. Never include secrets.")

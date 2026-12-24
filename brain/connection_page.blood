@@ -4,6 +4,7 @@ namespace brain
 
 pub fn World.connection_pages(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) != "settings" { return .None }
+    if q.at(1) == "tools" && w.policy.denies("mcpGateway") { return .Some(w.policy_blocked_page("Tools", "the MCP gateway")) }
     match q.at(1) {
         "tools" => if q.at(2).is_empty() { .Some(w.connections_page(q)) } else { w.connection_page(q) }
         "skills" => if q.at(2).is_empty() { .Some(w.skills_page(q)) } else { w.skill_page(q) }
@@ -13,6 +14,7 @@ pub fn World.connection_pages(w: World, q: Req) -> Option<Page> needs { std.sys.
 
 pub fn World.connection_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     if q.at(0) != "settings" { return .None }
+    if q.at(1) == "tools" && w.policy.denies("mcpGateway") { return .Some(.Say("${w.policy.organization} has disabled the MCP gateway.")) }
     match q.at(1) { "tools" => .Some(w.connections_act(q)), "skills" => .Some(w.skills_act(q)), _ => .None }
 }
 
