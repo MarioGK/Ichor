@@ -3,7 +3,7 @@
   .app { height: calc(var(--phone-height, 100dvh) / var(--zoom)); overscroll-behavior-x: none; }
   .app > .main, .app > .side { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .app:has(> #main[data-view="/"]):has(> #side):not(.panel-open) > :is(#main, #panel-toggle) { display: none; }
-  .app:has(> #main[data-view="/"]):not(.panel-open) > #side { position: relative; width: 100%; transform: none; box-shadow: none; z-index: auto; border: 0; min-height: 0; }
+  .app:has(> #main[data-view="/"]):not(.panel-open) > #side { position: relative; width: 100%; transform: none; transition: none; box-shadow: none; z-index: auto; border: 0; min-height: 0; }
   .app:has(> #main[data-view="/"]) #side .side-head b { font-size: 22px; }
   #side .row.place { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; }
   #side .place :is(.g-god, .place-picture) { width: 42px; height: 42px; font-size: 15px; }

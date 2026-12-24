@@ -141,7 +141,7 @@
       if (!root.isConnected) return
       if (!field || !form.attachFiles) throw Error('The composer is unavailable.')
       if (form.querySelectorAll('#images .chip').length + files.length > 20) throw Error('Remove some attachments before adding these files.')
-      field.value = [field.value, data.dataset.text].filter(Boolean).join('\n\n')
+      field.value = [field.value, data.dataset.shareText].filter(Boolean).join('\n\n')
       field.dispatchEvent(new Event('input', { bubbles: true }))
       form.attachFiles(files)
       const url = new URL(location.href)

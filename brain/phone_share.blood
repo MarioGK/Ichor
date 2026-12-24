@@ -346,7 +346,7 @@ pub fn World.phone_chat(w: World, workspace: str) -> str {
 pub fn World.phone_draft(w: World, mut h: http.HtmlBuf, q: Req, thread: str) {
     let .Some(d) = w.shared_drafts.get_view(q.asked("shared")) else { return }
     if d.user != q.user || d.target != thread || d.workspace != q.workspace { return }
-    kit.open(mut h, "div", [("hidden", ""), ("id", "incoming-share"), ("data-id", d.id.clone()), ("data-text", d.text.clone())])
+    kit.open(mut h, "div", [("hidden", ""), ("id", "incoming-share"), ("data-id", d.id.clone()), ("data-share-text", d.text.clone())])
     for i in 0..d.files.len() {
         kit.elem(mut h, "i", [("data-share-file", "/share/${d.id}/file/$i"), ("data-share-name", d.files[i].name.clone())], "")
     }

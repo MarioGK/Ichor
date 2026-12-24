@@ -125,6 +125,12 @@ priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         }))).then(l => { window.__icons = l.length > 0 && l.every(Boolean) }), window.__icons)
         """)?
     b.wait_for("one service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 1)")?
+    b.see("Ichor as an app")?
+    b.see("Add to Home Screen")?
+    b.wait_for("install card has install button and standalone manifest", """
+        !!document.querySelector('[data-c="notify.install"]')
+        && fetch('/web/app.webmanifest').then(r => r.json()).then(m => m.display === 'standalone')
+    """)?
     b.proves("t3.desktop.app")
     b.proves("old.pwa.install")
 }

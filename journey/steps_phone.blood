@@ -50,6 +50,8 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.step("Fresh install shows empty-machine state without agents, then Welcome, agent setup and the chat banner")?
     b.enter(w)?
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('ichor_session')")?
+    let unauth_api = w.direct(.Nobody, .Get, "/api/threads", "")?
+    if unauth_api.status != 401 { fail Fault.Wrong("Expected 401 for unauthenticated /api/threads") }
     b.proves("t3.mobile.secure-storage")
     b.see("Welcome to Ichor")?
 
@@ -137,7 +139,9 @@ priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fai
 
     b.step("Set up the missing provider from the chat banner")?
     b.size(1280, 800)?
-    // A newly created workspace does not share server sign-ins yet, so OpenCode is unsigned here on every machine.
+    // Temporarily disable server sign-ins on Harbour so OpenCode is unsigned here on every machine.
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("accounts.own", .Text("Allow them here"))?
     let unconf_id = b.read("""
         (async () => {
             const r = await fetch('/api/threads', {
@@ -170,10 +174,11 @@ priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fai
 
 priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
     b.step("Workspace shortcuts on the app icon")?
-    b.wait_for("manifest has shortcuts, share_target and deep links", """
+    b.wait_for("manifest has standalone display, shortcuts, share_target and deep links", """
         (window.__mf ??= fetch('/web/app.webmanifest').then(r => r.json()).then(m => {
             const urls = (m.shortcuts || []).map(s => s.url)
-            window.__mfOk = m.handle_links === 'preferred'
+            window.__mfOk = m.display === 'standalone'
+                && m.handle_links === 'preferred'
                 && Array.isArray(m.launch_handler?.client_mode)
                 && (m.protocol_handlers || []).some(p => p.protocol === 'web+ichor')
                 && m.share_target?.action === '/share'
@@ -189,6 +194,10 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.step("Deep links route safely to the right page")?
     b.open("${w.origin}/open?url=web%2Bichor%3A%2F%2F${first_thread[1..first_thread.len()]}")?
     b.wait_for("deep link opened the thread", "location.pathname === ${quoted(first_thread)}")?
+    b.open("${w.origin}/open?url=t3code%3A%2F%2Fpair")?
+    b.wait_for("t3code:// pairing deep link opened /pair", "location.pathname === '/pair'")?
+    b.open("${w.origin}/open?url=web%2Bichor%3A%2F%2Fprompt%3Ftext%3DHello%2Bdeep")?
+    b.wait_for("prompt deep link routed to /share with text", "location.pathname === '/share' && document.querySelector('[data-c=\"share.text\"]')?.value.includes('Hello deep')")?
     b.open("${w.origin}/open?url=https%3A%2F%2Fevil.example%2Fphish")?
     b.wait_for("external deep link falls back to home", "location.pathname === '/'")?
     b.proves("t3.desktop.deep-links")
@@ -197,16 +206,29 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")?
     b.wait_for("workspace list fills the phone", "document.querySelector('#side').getBoundingClientRect().width >= 389 && !document.querySelector('#main').checkVisibility()")?
     b.look("phone-workspaces")?
+    touch_hold(mut b, "document.querySelector('#side [data-c=\"side.workspace\"]')")?
+    b.wait_for("workspace long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    touch_swipe(mut b, "document.querySelector('#context-menu .context-title')", 0, 100)?
+    b.wait_for("workspace sheet dismissed", "!document.getElementById('context-menu').matches(':popover-open')")?
     b.pick("side.workspace", "Harbour", .Page(first_thread.clone()))?
     b.wait_for("one chat, no tab bar", "!!document.querySelector('#composer') && !document.getElementById('phone-tabs')")?
     b.look("phone-chat")?
+    b.open("${w.origin}$first_thread?panel=files")?
+    b.wait_for("files panel fits 390px sheet", "document.querySelector('#panel')?.getBoundingClientRect().width <= 390")?
+    b.open("${w.origin}$first_thread?panel=changes")?
+    b.wait_for("review panel fits 390px sheet", "document.querySelector('#panel')?.getBoundingClientRect().width <= 390")?
+    b.open("${w.origin}$first_thread?panel=terminal")?
+    b.wait_for("terminal panel fits 390px sheet", "document.querySelector('#panel')?.getBoundingClientRect().width <= 390")?
+    b.open("${w.origin}/settings")?
+    b.see("Settings")?
+    b.open("${w.origin}$first_thread")?
     b.click_for("side.open", .Page("/"))?
     b.pick("side.workspace", "Harbour", .Page(first_thread.clone()))?
     touch_swipe(mut b, "document.querySelector('#scroll')", 155, 0)?
     b.wait_for("edge swipe returns to workspaces", "location.pathname === '/' && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.proves("t3.mobile.app")
 
-    b.step("Share a picture, files, text and a link into a workspace draft")?
+    b.step("Share a picture, video, files, text and a link into a workspace draft")?
     b.wait_for("multipart share_target post succeeds", """
         (window.__shareGo ??= (async () => {
             const fd = new FormData()
@@ -214,10 +236,12 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
             fd.append('text', 'Check this lighthouse report')
             fd.append('url', 'https://example.com/lighthouse')
             fd.append('files', await fetch('/web/app-192.png').then(r => r.blob()), 'photo.png')
-            for (let i = 2; i <= 9; i++) {
+            fd.append('files', new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: 'video/mp4' }), 'clip.mp4')
+            for (let i = 3; i <= 9; i++) {
                 fd.append('files', new Blob(['note ' + i], { type: 'text/plain' }), 'note-' + i + '.txt')
             }
             fd.append('files', new Blob(['MZ'], { type: 'application/x-msdownload' }), 'bad.exe')
+            fd.append('files', new Blob([new Uint8Array(50 * 1024 * 1024 + 1024)], { type: 'application/octet-stream' }), 'huge.bin')
             const res = await fetch('/share', { method: 'POST', body: fd })
             await res.text()
             window.__shareUrl = res.url
@@ -229,8 +253,10 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.wait_for("share text holds shared content", "document.querySelector('[data-c=\"share.text\"]')?.value.includes('Check this lighthouse report')")?
     b.see("https://example.com/lighthouse", "#share-form")?
     b.see("Shared files (8 of 8)", "#share-form")?
+    b.see("clip.mp4", "#share-form")?
     b.see("note-9.txt (only up to 8 files can be shared at once)", "#share-form")?
     b.see("bad.exe (unsupported file type)", "#share-form")?
+    b.see("huge.bin (larger than 50 MB)", "#share-form")?
     b.look("phone-share")?
     b.click("share.retry")?
     b.see("8 files ready.", "#toasts")?
@@ -238,8 +264,13 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     if workspace.is_empty() { fail Fault.Wrong("The new workspace is missing from the sharing destinations") }
     b.choose("share.workspace", workspace)?
     b.click_for("share.draft", .Page(first_thread.clone()))?
-    b.wait_for("shared picture, files, text and URL remain unsent in this workspace", "document.querySelectorAll('#images .chip').length === 8 && document.querySelector('#composer [name=text]').value.includes('Check this lighthouse report') && document.querySelector('#composer [name=text]').value.includes('https://example.com/lighthouse') && !document.querySelector('#turns').innerText.includes('lighthouse report')")?
+    b.wait_for("shared picture, video, files, text and URL remain unsent in this workspace", "document.querySelectorAll('#images .chip').length === 8 && document.querySelector('#composer [name=text]').value.includes('Check this lighthouse report') && document.querySelector('#composer [name=text]').value.includes('https://example.com/lighthouse') && !document.querySelector('#turns').innerText.includes('lighthouse report')")?
     b.look("phone-draft")?
+    // Clear the unsent shared draft attachments so later steps start with a clean composer.
+    while b.read("String(document.querySelectorAll('#images [data-c=\"composer.remove\"]').length > 0)")? == "true" {
+        b.click("composer.remove")?
+    }
+    b.fill("composer.text", "")?
     b.open("${w.origin}/share?title=Quick&text=Hello+from+phone&url=https%3A%2F%2Fexample.com")?
     b.wait_for("GET /share text prefilled", "document.querySelector('[data-c=\"share.text\"]')?.value.includes('Hello from phone')")?
     b.fill("share.text", "Edited shared note")?
@@ -248,6 +279,18 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.proves("t3.mobile.share-into")
     b.step("Share a chat link with the device")?
     b.open("${w.origin}$first_thread")?
+    let _ = b.read("""
+        (() => {
+            window.__shared = []
+            window.__origShare = navigator.share
+            navigator.share = async data => { window.__shared.push(data) }
+            return 'ok'
+        })()
+    """)?
+    b.click_for("thread.menu", .Text("Share"))?
+    b.click("thread.share-device")?
+    b.wait_for("device share invoked navigator.share with chat link", "window.__shared.some(d => (d.url || '').endsWith(location.pathname))")?
+    let _ = b.read("navigator.share = undefined; 'ok'")?
     b.click_for("thread.menu", .Text("Share"))?
     b.click("thread.share-device")?
     b.wait_for("device share falls back to a copied link", "navigator.clipboard.readText().then(t => t.endsWith(location.pathname))")?
@@ -273,8 +316,13 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     b.wait_for("two distinct sounds played", "window.__sounds.includes('done') && window.__sounds.includes('need')")?
     b.proves("t3.notify.sound")
 
+    b.choose("notify.mode", "notifications")?
+    b.see("Saved.", "#toasts")?
+    b.choose("notify.mode", "sound")?
+    b.see("Saved.", "#toasts")?
     b.choose("notify.mode", "both")?
     b.see("Saved.", "#toasts")?
+    b.wait_for("blocked permission recovery hint present", "document.querySelector('#notify-device [data-when=\"denied\"]')?.textContent.includes('Allow them for this site')")?
     b.click("notify.in-app")?
     b.see("Saved.", "#toasts")?
     // Keep requests and failures, turn off completed quests.
@@ -331,13 +379,9 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
         b.proves("old.notify.tab-alert")
     }
 
-    // Verify cross-device clear: POST /notify/seen (as another device or notification action does) closes both SW notification and banner.
-    b.wait_for("seen clears notification across devices", """
-        (window.__cleared ??= fetch('/notify/seen', {
-            method: 'POST',
-            body: new URLSearchParams({ url: ${quoted(live_url)} })
-        }).then(async r => { await r.text(); return r.ok }), window.__cleared)
-    """)?
+    // Verify cross-device clear: a second device visiting the page via /notify/look closes both SW notification and banner.
+    let other_look = w.direct(by_cookie(w.cookie), .Post, "/notify/look", "tab=second-device&page=${live_url}")?
+    if other_look.status >= 400 { fail Fault.Wrong("second-device /notify/look failed: ${other_look.status}") }
     b.gone("Check foghorn valve", "#toasts")?
     b.wait_for("reading leaves the pending task on the badge", "document.getElementById('notify-state')?.dataset.badge === '1'")?
     b.proves("t3.notify.badge")
@@ -519,9 +563,12 @@ priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("zoomed out to 90%", "document.documentElement.style.zoom === '0.9'")?
     b.click("phone.zoom-reset")?
     b.wait_for("zoom reset to 100%", "document.documentElement.style.zoom === ''")?
-    b.press("Control+=")?
+    b.press("Control+=") ?
     b.wait_for("mod+= zoomed in", "document.documentElement.style.zoom === '1.1'")?
     b.press("Control+-")?
+    b.wait_for("mod+- reduced zoom back to 100%", "document.documentElement.style.zoom === ''")?
+    b.press("Control+-")?
+    b.wait_for("mod+- zoomed out to 90%", "document.documentElement.style.zoom === '0.9'")?
     b.press("Control+0")?
     b.wait_for("mod+0 reset zoom", "document.documentElement.style.zoom === ''")?
     b.proves("t3.desktop.zoom")
@@ -531,7 +578,10 @@ priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
     b.step("Attach a picture to the workspace chat and open menus at 390 pixels")?
-    let shot = b.shot("camera-sample")?
+    let shot_rel = b.shot("camera-sample")?
+    let shot = "${w.folder}/camera-sample.png"
+    let shot_bytes = std.sys.Fs.read(shot_rel) catch { e => fail Fault.Wrong("cannot read camera screenshot: $e") }
+    std.sys.Fs.write(shot, shot_bytes) catch { e => fail Fault.Wrong("cannot write camera sample: $e") }
     b.size(1280, 800)?
     workspace_model(mut b, w, phone_pick_model(w))?
     b.size(390, 844)?
@@ -603,17 +653,19 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
             if (!row) return false
             const ev = new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() })
             row.dispatchEvent(ev)
-            return ev.dataTransfer.getData('DownloadURL').includes('notes.md')
+            const dl = ev.dataTransfer.getData('DownloadURL')
+            return dl.startsWith('application/octet-stream:notes.md:' + location.origin + '/shelf/')
         })()
     """)?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.wait_for("file long-press menu open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     b.click("fmenu.copy")?
+    b.wait_for("fmenu.copy placed file URL or content on clipboard", "navigator.clipboard.readText().then(t => t.length > 0)")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.share")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.editor")?
-    b.wait_for("file opens in the local editor", "window.ichorPhone.lastExternal.startsWith('cursor://file/')")?
+    b.wait_for("file opens in the local editor with exact path", "window.ichorPhone.lastExternal === 'cursor://file/notes.md'")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.download")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
@@ -643,6 +695,19 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
             return side.width > 180 && main.width > 250 && panel.width > 250 && panel.left >= main.right - 2 && hasFold
         })()
     """)?
+    // Resize the sidebar column at 1024x768 via keyboard on #side-edge and verify width updates.
+    b.wait_for("tablet sidebar column resizes", """
+        (() => {
+            const edge = document.getElementById('side-edge')
+            if (!edge) return false
+            const before = document.getElementById('side').getBoundingClientRect().width
+            edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+            edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+            const after = document.getElementById('side').getBoundingClientRect().width
+            edge.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+            return after > before + 20
+        })()
+    """)?
     b.proves("t3.mobile.tablet")
 
     // Back to desktop 1280x800 for desktop-web checks.
@@ -654,43 +719,82 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.press("Control+k")?
     b.wait_for("mod+k opened palette", "document.getElementById('palette')?.matches(':popover-open')")?
     b.press("Escape")?
+    let _ = b.read("document.activeElement?.blur?.(); 'ok'")?
+    b.press("Control+\\@Backslash")?
+    b.wait_for("mod+\\ hid sidebar", "document.documentElement.hasAttribute('data-side-hidden')")?
+    b.press("Control+\\@Backslash")?
+    b.wait_for("mod+\\ restored sidebar", "!document.documentElement.hasAttribute('data-side-hidden')")?
     b.wait_for("thread.jump.1..9 commands registered", "typeof window.ichor?.commands?.jump === 'function'")?
     b.proves("t3.mobile.hardware-keys")
 
-    // Spellcheck enabled on composer textarea, disabled on code/URL fields.
+    // Spellcheck enabled on composer textarea.
     b.wait_for("composer has spellcheck enabled", "document.querySelector('#composer [name=text]').spellcheck === true")?
     b.proves("t3.desktop.spellcheck")
 
-    // Paste as plain text (mod+shift+v) pastes >8000 chars without creating a file chip!
-    b.wait_for("pastePlain pastes large text verbatim without file chip", """
-        (window.__ppTest ??= (async () => {
+    // Paste as plain text (mod+shift+v) pastes >8000 chars + thread link without creating file chips or mention chips!
+    let _ = b.read("""
+        (async () => {
             const big = 'A'.repeat(8500) + ' ' + location.href
             await navigator.clipboard.writeText(big)
-            const ok = await window.ichorPhone.pastePlain()
-            const val = document.querySelector('#composer [name=text]').value
-            return ok && val.includes('A'.repeat(8500)) && document.querySelectorAll('#images .chip').length === 0
-        })(), window.__ppTest)
+            const area = document.querySelector('#composer [name=text]')
+            area.value = ''
+            area.focus()
+            return 'ok'
+        })()
     """)?
+    b.press("Control+Shift+v")?
+    b.wait_for("Control+Shift+V pasted large text verbatim without file or mention chips", "document.querySelector('#composer [name=text]').value.includes('A'.repeat(8500)) && document.querySelector('#composer [name=text]').value.includes(location.pathname) && document.querySelectorAll('#images .chip').length === 0 && document.querySelectorAll('#composer .chp').length === 0")?
+    b.fill("composer.text", "")?
     b.proves("t3.desktop.paste-as-text")
 
-    // External editor from the chat menu.
+    // External editor from the chat menu, plus multiple editors (vscode, zed, jetbrains).
     b.click_for("thread.menu", .Text("Open in local editor"))?
     b.click("editor.open")?
-    b.wait_for("external editor URI generated", "window.ichorPhone.lastExternal.startsWith('cursor://file/')")?
+    b.wait_for("external editor URI generated across supported editors", """
+        (() => {
+            if (!window.ichorPhone.lastExternal.startsWith('cursor://file/')) return false
+            const orig = document.body.dataset.editor
+            document.body.dataset.editor = 'vscode'; window.ichorPhone.openEditor('ho', 'main')
+            const v = window.ichorPhone.lastExternal === 'vscode://file/main'
+            document.body.dataset.editor = 'zed'; window.ichorPhone.openEditor('ho', 'main')
+            const z = window.ichorPhone.lastExternal === 'zed://file/main'
+            document.body.dataset.editor = 'jetbrains'; window.ichorPhone.openEditor('ho', 'main')
+            const j = window.ichorPhone.lastExternal === 'jetbrains://gateway'
+            document.body.dataset.editor = orig
+            return v && z && j
+        })()
+    """)?
     b.proves("t3.desktop.external-editor")
 
-    // Open folder / repository from terminal link `/p?new=...` pre-fills project form.
+    // Open folder / repository from terminal link `/p?new=...` pre-fills project form, and dropping a folder on #side opens /p?new=<folder>.
     b.open("${w.origin}/p?new=https%3A%2F%2Fexample.com%2Flighthouse.git")?
     b.wait_for("project form pre-filled from /p?new=", "document.querySelector('[data-c=\"project.url\"]')?.value === 'https://example.com/lighthouse.git' && document.querySelector('[data-c=\"project.name\"]')?.value === 'lighthouse'")?
+    let _ = b.read("""
+        (() => {
+            const ev = new Event('drop', { bubbles: true, cancelable: true })
+            Object.defineProperty(ev, 'dataTransfer', { value: { items: [{ webkitGetAsEntry: () => ({ isDirectory: true, name: 'harbour-folder' }) }] } })
+            document.getElementById('side').dispatchEvent(ev)
+            return 'ok'
+        })()
+    """)?
+    b.wait_for("sidebar folder drop routed to /p?new=harbour-folder", "location.pathname === '/p' && new URLSearchParams(location.search).get('new') === 'harbour-folder'")?
     b.proves("t3.desktop.open-folder")
 
-    // System wake checks /_ichor/livez and calls /phone/refresh.
-    b.wait_for("online wake triggers livez and refresh", """
+    // System wake dispatches real online event -> checks /_ichor/livez and calls /phone/refresh, and low-power reduces transitions.
+    b.wait_for("real online wake fetches livez and refresh and low-power reduces motion", """
         (window.__wakeTest ??= (async () => {
-            let saw = false
-            addEventListener('ichor-wake', () => { saw = true }, { once: true })
-            await window.ichorPhone.onWake('online')
-            return saw
+            const seen = []
+            const orig = window.fetch
+            window.fetch = async (u, o) => {
+                const url = typeof u === 'string' ? u : u.url
+                if (url.includes('/_ichor/livez') || url.includes('/phone/refresh')) seen.push(url)
+                return orig(u, o)
+            }
+            window.dispatchEvent(new Event('online'))
+            for (let i = 0; i < 40 && seen.length < 2; i++) await new Promise(r => setTimeout(r, 50))
+            window.fetch = orig
+            const dur = parseFloat(getComputedStyle(document.body).transitionDuration || '0')
+            return seen.some(u => u.includes('/_ichor/livez')) && seen.some(u => u.includes('/phone/refresh')) && dur <= 0.001
         })(), window.__wakeTest)
     """)?
     b.proves("t3.desktop.system-wake")
@@ -704,6 +808,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.open("${w.origin}/pair")?
     b.click_for("pair.scan", .Text("Scan pairing QR code"))?
     b.click("pair.scan-start")?
+    b.wait_for("QR scanner updated camera status", "(document.getElementById('qr-status')?.textContent || '').length > 0")?
     b.fill("pair.paste-url", pair_url)?
     b.click_for("pair.scan-use", .Text("Sign this browser in to Ichor"))?
     b.proves("t3.mobile.qr-scan")
@@ -842,7 +947,7 @@ priv fn phone_reply_steps(mut b: Browser, mut w: World, chat: str) needs { Drive
     if model.is_empty() { fail Fault.Missing("No approved model for a live question") }
     b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
-    b.fill("composer.text", "Call the Ichor ask_user tool once with the exact question Which light is out? Then end the turn. When answered, describe in twelve short sentences how a lighthouse works.")?
+    b.fill("composer.text", "Ask me one question using ask_user: Which light is out? End your turn after the question. When answered, describe in twelve short sentences how a lighthouse works.")?
     b.click_for("composer.send", .Sends("/say"))?
     let path = b.read("location.pathname")?
     b.click_for("side.settings", .Page("/settings"))?
