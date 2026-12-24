@@ -114,7 +114,7 @@ priv fn filter_messages(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Show more results")?
     b.open("${w.origin}/search?q=coffee&n=1")?
     hits_are(mut b, 1)?
-    b.click_for("search.more", .Page("n=40"))?
+    b.click_for("search.more", .Page("n=50"))?
     hits_are(mut b, 4)?
 }
 
@@ -199,10 +199,12 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.step("A turn shows its tokens and what they would have cost")?
     pause_worker(mut b, w, "Pause")?
     b.open(w.origin)?
-    b.choose("composer.model", "claude/$model")?
+    tools_model(mut b, "claude/$model")?
     b.fill("composer.text", "Run the command: echo zanzibar-lamp. Then reply only with the word Lantern.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
+    b.wait_for("Haiku answers or reports its quota", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('Lantern')) || document.body.innerText.includes('Claude has reached its limit')")?
+    if b.sees("Claude has reached its limit")? { fail Fault.Missing("Claude Haiku has reached its quota for live search and usage checks.") }
     b.see("Lantern", "#turns .it .md")?
     b.gone("Working", "#turns")?
     b.see("tokens · $$0.", ".turn-cost")?

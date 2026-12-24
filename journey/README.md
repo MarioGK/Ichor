@@ -26,6 +26,23 @@ clean up: the database stays until a later run deletes it.
 
 The report is printed and written to `out/journey/report.txt`. Pictures of every page in both sizes are next to it.
 
+### Agent tools
+
+`journey/run.sh tools delegate peers far noes` exercises agent calls across threads and workers. Use
+`NOE_TOOLS_PROVIDER=antigravity` to run the provider-independent steps with the approved Antigravity model.
+The Claude helper and cross-provider steps still need Haiku. The browser and MCP parts cover recording and bot tools.
+
+The tools part starts a disposable Forgejo on loopback for pull requests. On Linux, `run.sh` downloads the pinned
+binary and checks its checksum. Two other steps need explicitly designated test resources:
+
+- `NOE_TEST_GITHUB_REPO` (`owner/name`), `NOE_TEST_GITHUB_TOKEN`, `NOE_TEST_GITHUB_CI_PULL` (number) and
+  `NOE_TEST_GITHUB_CI_CHECK` (exact job name) select a failed GitHub Actions job. The step reads the end of its log
+  and **reruns the job**. Use a disposable repository and a token scoped to that repository alone.
+- `NOE_TEST_ANDROID_AVD` selects a dedicated, stopped Android emulator whose name starts with `noe_` and contains
+  only lowercase letters, digits and underscores. The step boots it, taps the screen, takes a screenshot and powers it off.
+
+When a resource is absent, the journey reports the corresponding step as missing.
+
 ## Add a feature
 
 The journey has parts, listed in `steps.blood`. Each part has its own browser, brain, agents and database, and all of

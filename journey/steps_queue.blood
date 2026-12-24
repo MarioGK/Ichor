@@ -599,12 +599,16 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("A cancelled child that had ended its turn leaves no unanswered question")?
     queue_send(mut b, "Use delegate_task with model $model and title Picker47. Its task is: Call ask_user with question Which apple 47? and end your turn immediately. End your own turn with PICKER47.")?
     queue_later(mut b, "Which apple 47?", "#asks")?
-    queue_says(mut b, "PICKER47")?
+    queue_later(mut b, "PICKER47", "#turns .it .md")?
+    open_panel(mut b, "subagents")?
+    queue_until(mut b, "the child ended its turn but its question remains", "[...document.querySelectorAll('#team .team-row')].some(e=>e.innerText.includes('Picker47') && e.innerText.includes('Needs input') && !e.querySelector('[data-c=\"team.stop\"]'))")?
     queue_send(mut b, "Use task_status for Picker47, then cancel_task on its id. Leave its question unanswered. Reply only CANCELLED47.")?
     queue_says(mut b, "CANCELLED47")?
     queue_tool(mut b, "task status", "Which apple 47?")?
+    queue_tool(mut b, "cancel task", "It stops now")?
     b.gone("Which apple 47?", "#asks")?
     b.gone("a subagent needs you", "#queue")?
+    close_panel(mut b)?
 }
 
 // --- Threads that reach each other ---
