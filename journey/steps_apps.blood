@@ -228,13 +228,20 @@ pub fn outside_claude_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.cookie(w.origin, "ichor_session", w.cookie)?
     let said = w.claude_with_ichor(model, token, "Use only the tools of the MCP server ichor. Start a thread with the title Relay, the model claude/$model and the message: Answer with the one word COMPASS and nothing else. Wait for it with wait_thread until its outcome is completed. Then answer with the id of the thread and its reply.")?
     if !said.contains("COMPASS") || !said.contains("th_") { fail Fault.Wrong("Claude Code answered: $said") }
-    b.open("${w.origin}/t")?
-    b.see("Relay")?
     let shown = app_tool(w, token, "list_threads", "{}")?
-    if !shown.contains("Relay") { fail Fault.Wrong("The thread is not in the list: $shown") }
+    let id = ""
+    let list = brain.jdeep(std.json.Value.parse(shown) ?? .Null, "result.structuredContent.items")
+    if list is .List { items } {
+        for i in 0..items.len() {
+            let candidate = brain.jtext(items[i], "id")
+            if candidate.starts_with("th_") && said.contains(candidate) && brain.jtext(items[i], "title") == "Relay" { id = candidate.clone() }
+        }
+    }
+    if id.is_empty() { fail Fault.Wrong("The app's Relay thread is not in the list") }
+    b.open("${w.origin}/t/$id")?
+    b.see("COMPASS")?
 
     b.step("The app goes on with the thread, and stops one")?
-    let id = json_at(shown, "result.structuredContent.items.0.id")?
     let sent = app_tool(w, token, "send_message", "{\"thread\":\"$id\",\"message\":\"Count from 1 to 400, each number in words on its own line.\"}")?
     must_be("The state", json_at(sent, "result.structuredContent.thread")?, id)?
     let stopped = app_tool(w, token, "stop_thread", "{\"thread\":\"$id\"}")?

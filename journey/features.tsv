@@ -259,7 +259,7 @@ old.limits.refresh	proven	Refresh limits now or every 5 minutes	Button and switc
 old.limits.schedule	proven	Calendar of resets	Two weeks, or three days for sessions, with a bar for each window, now, and the time it will run out; a list on phones.
 old.limits.use-next	proven	Which account to use next	For each provider the best account now, and advice to move work from one that runs out to one with room.
 old.mcp.registry	proven	MCP servers in Settings	List of servers with transport and state. Adding, import of mcpServers JSON and removal were HTTP or CLI only, and agents never got their tools.
-old.mcp.search-tool	open	Find tools instead of listing all	search_tool, explain_tool and execute_tool keep the list short: up to 15 results per page, with schema on request.
+old.mcp.search-tool	proven	Find tools instead of listing all	search_tool, explain_tool and execute_tool keep the list short: up to 15 results per page, with schema on request.
 old.mission.approve	proven	Approve a waiting step	Approve in the list starts it.
 old.mission.ask-plan	proven	Ask the bot for a plan	Button in an empty checklist sends that request.
 old.mission.checklist	proven	Mission with steps and progress	Numbered steps with state, live line of the worker with time, evidence and what a step waits for; a ring and a bar show progress.
@@ -1190,7 +1190,7 @@ t3.outside.mcp-events	proven	Events for other agents	Outside agents poll, stream
 t3.outside.mcp-guide	proven	Guide to connect another app	Palette action and Settings show the steps and commands for Claude Code, Codex and ChatGPT with the address to copy, or a warning when it cannot be reached.
 t3.outside.mcp-server	proven	T3 as an MCP server for other agents	https://<address>/mcp with OAuth (no client id needed): Claude Code, Codex, ChatGPT or any MCP client can list projects and threads, start, message, wait for and stop threads, and manage tasks, issues and pull requests. Tools that act as a running thread are not offered; project or thread must be named.
 t3.outside.revoke	proven	See and end access of apps	Settings, Sharing and access lists connected apps with name, level, last use; each can be revoked.
-t3.outside.setup-dialog	open	Guide to connect an app	'Use T3 Code in another app (MCP)' in the palette: choose Claude, Codex, ChatGPT, Poke or another, the level, then one click or commands to copy, with a one-time code and its end time.
+t3.outside.setup-dialog	proven	Guide to connect an app	'Use T3 Code in another app (MCP)' in the palette: choose Claude, Codex, ChatGPT, Poke or another, the level, then one click or commands to copy, with a one-time code and its end time.
 t3.panel.maximize	proven	Make the panel large	mod+alt+e fills the window; 'Open in main view'.
 t3.panel.reopen	proven	Open a closed tab again	mod+shift+t brings back the last closed tabs in order.
 t3.panel.resize	proven	Change the width of the panel	Drag the edge; one width for all threads or for each.
