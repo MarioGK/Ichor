@@ -58,7 +58,6 @@
 .row-tokens { display: flex; flex-wrap: wrap; gap: 6px; min-height: 44px; padding: 6px; border: 1px dashed var(--line-strong); border-radius: 8px; }
 .row-token { padding: 4px 10px; min-height: 30px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font: inherit; font-size: 12.5px; cursor: grab; touch-action: none; }
 .row-token.dragged { opacity: .5; }
-.row-sample.side { position: static; display: block; width: var(--side); max-width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; transform: none; }
 .archive-row .link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-row .link, [data-c="host.thread"] { min-height: 24px; line-height: 24px; }
 
@@ -70,4 +69,3 @@
 /* Gone, it leaves its room to the title. */
 .title-said.over { animation: said-over .3s 8s forwards; }
 @keyframes said-over { to { opacity: 0; visibility: hidden; max-width: 0; margin-left: -8px; } }
-.name.retitling { font-style: italic; color: var(--faint); }

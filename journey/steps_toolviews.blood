@@ -8,7 +8,7 @@ pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let model = "claude/${w.model(.Claude)?}"
 
     b.step("The output of a command arrives while it runs, and the row shows its newest part")?
-    let _ = render_ask(mut b, model, "Call the Bash tool once, in the foreground, with exactly this command: for i in $$(seq 1 700); do echo \"line $$i of an output that is much longer than a page\"; sleep 0.02; done   Then reply with only the word Done.")?
+    let _ = render_ask(mut b, w, model, "Call the Bash tool once, in the foreground, with exactly this command: for i in $$(seq 1 700); do echo \"line $$i of an output that is much longer than a page\"; sleep 0.02; done   Then reply with only the word Done.")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("the row of the command", "document.querySelector('[data-c=\"item.command\"]')")?
@@ -38,7 +38,7 @@ pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the output is on the clipboard", "(async () => { const t = await navigator.clipboard.readText(); return t.includes('line 1 of') && t.includes('line 700 of') })()")?
 
     b.step("The colors of a terminal are in the output")?
-    let _ = render_ask(mut b, model, "Call the Bash tool once with exactly this command: printf '\\033[31mcherry\\033[0m plain\\n'   Then reply with only the word Done.")?
+    let _ = render_ask(mut b, w, model, "Call the Bash tool once with exactly this command: printf '\\033[31mcherry\\033[0m plain\\n'   Then reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.click("item.command")?
@@ -107,7 +107,7 @@ priv fn toolviews_thoughts(mut b: Browser, w: World) needs { Drive } fails { Fau
     ]
     for task in tasks {
         if b.read("String(window.thinking.length)")? != "0" { break }
-        let _ = render_ask(mut b, model, task)?
+        let _ = render_ask(mut b, w, model, task)?
         render_wait_end(mut b)?
     }
     if b.read("String(window.thinking.length)")? == "0" { fail Fault.Missing("The model of Antigravity did not say what it thought in ${tasks.len()} turns.") }

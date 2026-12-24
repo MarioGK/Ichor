@@ -24,7 +24,8 @@ pub fn action_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     std.sys.write_text("${w.folder}/dock.py", DOCK_PROGRAM) catch { e => fail Fault.Wrong("Cannot write the program: $e") }
     let _ = run_here("mkdir -p $repo && cd $repo && git init -q -b main && echo '# Dock' > README.md && git add README.md && git -c user.name=Journey -c user.email=journey@example.com commit -q -m First")?
     b.open(w.origin)?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.fill("project.name", "Dock")?
     b.fill("project.url", repo)?
     b.fill("project.base", "main")?

@@ -80,7 +80,7 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Prepare settled threads with pushed work, edits, an unpushed commit and a locked worktree")?
     b.open("${w.origin}/settings/storage?host=ho_workers")?
     if !b.value("storage.trees")?.is_empty() { fail Fault.Wrong("Worktree cleanup should start off") }
-    b.pick("side.project", "Coast", .Page("/p/pr_"))?
+    b.open_project("Coast")?
     let project = b.read("location.pathname.split('/')[2]")?
     b.open("about:blank")?
     let source = "${w.folder}/Coast"

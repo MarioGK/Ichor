@@ -30,7 +30,7 @@ pub fn ops_history_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
         b.click_and_answer("history.start", true, .Text("Import complete."))?
         b.open(w.origin)?
         b.wait_for("one imported thread and no deleted records", "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].filter(el=>el.innerText.includes('Earlier questions')).length===1 && !document.getElementById('side').innerText.includes('Earlier deleted thread')")?
-        b.pick("side.thread", "Earlier questions", .Page("/t/th_"))?
+        b.open_thread("Earlier questions")?
         b.see("Can you review the pier drawing?", "#turns")?
         b.wait_for("one image and no running turn", "document.querySelectorAll('#turns img.attachment').length===1 && document.querySelector('#turns img.attachment').naturalWidth===96 && !document.querySelector('[data-c=\"thread.stop\"]')")?
     }

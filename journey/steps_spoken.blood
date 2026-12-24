@@ -15,7 +15,7 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.see("goes to the next area", ".key-help")?
     b.look("spoken-reading")?
     record(mut b)?
-    spoken_start(mut b, model, SAY_AND_RUN)?
+    spoken_start(mut b, w, model, SAY_AND_RUN)?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "Working")?
     said(mut b, "Done")?
@@ -25,21 +25,21 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.choose("reading.announce", "messages")?
     b.click("reading.title")?
     record(mut b)?
-    spoken_start(mut b, model, SAY_AND_RUN)?
+    spoken_start(mut b, w, model, SAY_AND_RUN)?
     b.wait_for("the title begins with it", "document.title.startsWith('Working · ')")?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "I look first")?
     said(mut b, "Done")?
     b.wait_for("no step was said", "!window.heard.some(t => t.includes('echo lantern'))")?
     record(mut b)?
-    spoken_start(mut b, model, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    spoken_start(mut b, w, model, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "Done")?
     b.wait_for("a long message is cut", "window.heard.some(t => t.endsWith('…') && t.length > 250 && t.length <= 301) && window.heard.every(t => t.length <= 301)")?
     open_settings(mut b, "reading", "/settings/reading")?
     b.choose("reading.announce", "all")?
     record(mut b)?
-    spoken_start(mut b, model, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
+    spoken_start(mut b, w, model, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
     said(mut b, "echo lantern")?
     said(mut b, "Needs your input")?
     b.wait_for("the title says it", "document.title.startsWith('Needs your input · ')")?
@@ -51,9 +51,9 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
     b.step("Other threads say when they finish, need somebody or fail")?
     record(mut b)?
-    spoken_start(mut b, model, "Run the shell command sleep 6. Then reply only with the word pier.")?
-    spoken_start(mut b, model, "Run the shell command sleep 6. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
-    b.click_for("side.asks", .Page("/asks"))?
+    spoken_start(mut b, w, model, "Run the shell command sleep 6. Then reply only with the word pier.")?
+    spoken_start(mut b, w, model, "Run the shell command sleep 6. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
+    b.go("/asks")?
     let focus = b.words_of("(document.activeElement.id || document.activeElement.localName)")?
     said(mut b, "Finished: ")?
     said(mut b, "Needs you: ")?
@@ -69,11 +69,8 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 /// Two messages with a command between them.
 priv const SAY_AND_RUN: str = "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon."
 
-priv fn spoken_start(mut b: Browser, model: str, text: str) needs { Drive } fails { Fault } {
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, "claude/$model")?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+priv fn spoken_start(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, "-", text, "claude/$model")?
 }
 
 /// Keeps everything that is said from now on, until the document is loaded again.
@@ -91,7 +88,7 @@ priv fn said(mut b: Browser, words: str) needs { Drive } fails { Fault } {
 priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Send the other way, send a waiting message now, and take it back into the field")?
     b.patience_ms = 60_000
-    spoken_start(mut b, model, "Run the shell command sleep 45. Then reply only with the word done.")?
+    spoken_start(mut b, w, model, "Run the shell command sleep 45. Then reply only with the word done.")?
     b.see("sleep 45", "#turns")?
     b.fill("composer.text", "Remember the word cedar.")?
     b.press("Control+Enter")?
@@ -133,7 +130,7 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.press("Control+Enter")?
     b.see("Reply only with the word two", "side.thread")?
     b.wait_for("still on the first page", "location.pathname === '/'")?
-    b.pick("side.thread", "the word one", .Page("/t/th_"))?
+    b.open_thread("the word one")?
     let one = b.words_of("location.pathname")?
     b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.fill("composer.text", "Reply only with the word three.")?

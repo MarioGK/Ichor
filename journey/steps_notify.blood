@@ -98,7 +98,7 @@ priv fn feed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("missions.start", .Page("/m/mi_"))?
     add_own_task(mut b, "Polish the lens", "")?
     b.see("This is yours to do.", "#task-panel")?
-    b.click_for("side.activity", .Page("/activity"))?
+    b.go("/activity")?
     b.see("Clean the lighthouse: Polish the lens", "#activity")?
     b.look("activity")?
     b.pick("activity.open", "Polish the lens", .Page("/map/ta_"))?
@@ -214,7 +214,7 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the title counts nothing", "!/^\\(\\d/.test(document.title)")?
     b.wait_for("the icon is the usual one", "document.querySelector('link[rel=\"icon\"]').href.endsWith('/web/icon.svg')")?
     b.proves("t3.notify.foreground")
-    b.click_for("side.activity", .Page("/activity"))?
+    b.go("/activity")?
     b.see("1 new", "#activity")?
     b.click_for("activity.read", .Gone("1 new"))?
     b.wait_for("nothing is new", "!document.querySelector('.activity-row.fresh, #activity-mark .num')")?

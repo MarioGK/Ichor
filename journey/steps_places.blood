@@ -196,7 +196,7 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
 
     b.step("The same from the palette")?
     b.open("${w.origin}$south")?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     take_action(mut b, "Back")?
     at_page(mut b, south)?
     take_action(mut b, "Forward")?

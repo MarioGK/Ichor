@@ -14,7 +14,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let usual = b.patience_ms
 
     b.step("A thread that Claude has forgotten offers to shorten its memory with the next message")?
-    let thread = render_ask(mut b, model, "Remember the word Marzipan. Reply with only the word Noted.")?
+    let thread = render_ask(mut b, w, model, "Remember the word Marzipan. Reply with only the word Noted.")?
     render_wait_end(mut b)?
     b.wait_for("nothing is offered while Claude remembers", "!document.querySelector('[data-c=\"composer.compact\"]')")?
     b.patience_ms = 60_000
@@ -43,7 +43,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/settings/threads")?
     b.choose("compact.idle", "before")?
     b.click_for("compact.save", .Text("Settings saved."))?
-    let _ = render_ask(mut b, model, "Remember the word Nougat. Reply with only the word Noted.")?
+    let _ = render_ask(mut b, w, model, "Remember the word Nougat. Reply with only the word Noted.")?
     render_wait_end(mut b)?
     b.patience_ms = 90_000
     b.wait_for("the memory was shortened by itself", "$COMPACT_LINE === 1")?
@@ -56,7 +56,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.context.idle-compact-before")
 
     b.step("A person shortens the memory, and the model still knows what matters")?
-    let _ = render_ask(mut b, model, "Remember the word Praline. Reply with only the word Noted.")?
+    let _ = render_ask(mut b, w, model, "Remember the word Praline. Reply with only the word Noted.")?
     render_wait_end(mut b)?
     b.fill("composer.text", "/compact")?
     b.see("Shorten the memory of the model", "composer.command")?
@@ -88,7 +88,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.fill("compact.limit", "150000")?
     b.look("compact-settings")?
     b.click_for("compact.save", .Text("Settings saved."))?
-    let _ = render_ask(mut b, model, "Call the Bash tool once with exactly this command: tr '\\0' ' ' < /proc/$$PPID/cmdline   Then reply with only the word Done.")?
+    let _ = render_ask(mut b, w, model, "Call the Bash tool once with exactly this command: tr '\\0' ' ' < /proc/$$PPID/cmdline   Then reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.click("item.command")?

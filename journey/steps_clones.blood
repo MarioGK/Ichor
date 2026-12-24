@@ -44,7 +44,8 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         git clone -q --bare code/quay code/harbor/quay.git
         git -C code/harbor/quay.git update-server-info
         """)?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.click_for("add.clone-to-a-folder", .Page("/p?add=clone"))?
     b.look("project-clone")?
     b.fill("clone.address", "https://someone:password@example.org/team/quay.git")?

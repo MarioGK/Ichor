@@ -5,7 +5,8 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Choose how worktrees are made, for all projects and for one")?
     b.enter(w)?
     git_origin(w)?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.fill("project.name", "Harbour")?
     b.fill("project.url", "${w.folder}/harbour")?
     b.fill("project.setup", "echo first line; echo tail of the setup; sleep 4; test -f lib/crane/crane.txt && test ! -f big/left-out.txt")?

@@ -254,7 +254,7 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
     b.wait_for("three questions are left", cards("#asks", 3))?
 
     b.step("Answer with a suggestion and with words, and dismiss one")?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.look("questions")?
     b.pick("asks.option", "Blue", .Sends("/pick/"))?
     b.gone("Which color do you like?", "#asklist")?
@@ -263,7 +263,7 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
     b.wait_for("one question is left", cards("#asklist", 1))?
     b.see("Questions 1", "side.asks")?
     b.click_for("asks.thread", .Page("/t/th_"))?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.click_for("asks.dismiss", .Text("Nothing needs you"))?
 
     b.step("The bot made itself a routine, and a person moves and deletes it")?

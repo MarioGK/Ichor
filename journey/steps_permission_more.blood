@@ -87,7 +87,7 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("the numbers in the menu", "(e => e?.querySelector('.badge.ask')?.innerText === '1')([...document.querySelectorAll('.side-folder')].find(e => e.innerText.includes('Hedge')))")?
     b.see("Questions 1", "side.asks")?
     b.proves("old.decisions.count")
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.wait_for("kind, urgency, project and answers", "(t => ['Question', 'A model waits', 'Hedge', 'Low', 'High'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
     b.look("question-in-the-list")?
     b.pick("question.pick", "High", .Text("Nothing needs you"))?

@@ -980,7 +980,8 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("status lists the new fork and its source point", "[...document.querySelectorAll('#turns .step-body')].some(e => /Agent copy.*after message [1-9]/.test(e.textContent))")?
     let end = ticks() + 20_000
     while w.documents("threads")?.len() != before + 1 { if ticks() > end { fail Fault.Wrong("The agent did not make exactly one thread") }; nap(300) }
-    b.pick("side.thread", "Agent copy", .Text("Forked from conversation"))?
+    b.open_thread("Agent copy")?
+    b.see("Forked from conversation")?
     b.wait_for("nothing runs there", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.see("otter", "#turns")?
     b.gone("Then use it with the action status", "#turns")?

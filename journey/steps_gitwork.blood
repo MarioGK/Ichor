@@ -6,7 +6,8 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("Open the changes of a thread that has worked")?
     b.enter(w)?
     git_origin(w)?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.fill("project.name", "Harbour")?
     b.fill("project.url", "${w.folder}/harbour")?
     b.click_for("project.save", .Page("/p/pr_"))?

@@ -42,7 +42,7 @@ pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let server = Program.start("The small pages", caddy, ["file-server", "--listen", "127.0.0.1:$port", "--root", pages.clone()], bare_env("${w.folder}/pages-home"), w.folder, "${w.folder}/pages.log")?
     let done = try {
         server.wait_for_port(port, 30_000)?
-        model_browses(mut b, model, port)?
+        model_browses(mut b, w, model, port)?
         tool_record_steps(mut b, w)?
         person_browses(mut b, w, port)?
         app_browses(mut b, w, caddy, pages)?
@@ -52,15 +52,12 @@ pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     if done is .Err(f) { fail f.clone() }
 }
 
-priv fn model_browses(mut b: Browser, model: str, port: u16) needs { Drive } fails { Fault } {
+priv fn model_browses(mut b: Browser, w: World, model: str, port: u16) needs { Drive } fails { Fault } {
     b.step("A model opens a page, writes into it and takes a picture")?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     defer browser_patience(mut b, usual)
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Use only the browser tools of noe. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Use only the browser tools of noe. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.", model)?
     b.wait_for("the picture in the thread", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
     b.see("walnut", "#turns .it .md")?
     b.gone("Stop", "#head")?

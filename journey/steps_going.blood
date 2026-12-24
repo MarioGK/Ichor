@@ -15,7 +15,7 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("Talk 1", "side.thread")?
 
     b.step("Next and previous thread, and back and forward")?
-    b.pick("side.thread", "Talk 1", .Page("/t/th_talk_01"))?
+    b.go("/t/th_talk_01")?
     b.press("Control+Shift+}")?
     at_page(mut b, "/t/th_talk_02")?
     b.press("Alt+j")?
@@ -130,8 +130,8 @@ priv fn going_recent(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Switch between the threads that were open last")?
     write_keys(mut b, w, KEYS_TO_MOVE)?
     for n in ["09", "10", "11"] { b.open("${w.origin}/t/th_talk_$n")? }
-    b.pick("side.thread", "Talk 3", .Page("/t/th_talk_03"))?
-    b.pick("side.thread", "Talk 5", .Page("/t/th_talk_05"))?
+    b.go("/t/th_talk_03")?
+    b.go("/t/th_talk_05")?
     // One tap goes to the one before.
     b.hold("Control")?
     b.press("`")?

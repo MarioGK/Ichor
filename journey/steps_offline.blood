@@ -164,7 +164,7 @@ priv fn offline_versions(mut b: Browser, mut w: World, thread: str) needs { Driv
     b.see("This page is the older side", "#version-note")?
     b.look("connection-version")?
     b.click_for("version.dismiss", .Gone("This page is the older side"))?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.wait_for("the page has the new files", "document.querySelector('link[rel=stylesheet]').href.includes(document.body.dataset.files) && noe.connection.files === document.body.dataset.files")?
     b.open(thread)?
     if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("the draft is gone after an update") }
@@ -189,7 +189,8 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("connection-missing")?
     b.click_for("missing.home", .Text("What should happen?"))?
     b.wait_for("a feature with a mistake", "(noe.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
-    b.click_for("side.asks", .Text("Something went wrong"))?
+    b.go("/asks")?
+    b.see("Something went wrong")?
     b.see("the rusty part broke", "#broken")?
     b.look("connection-broken")?
     b.click_for("broken.copy", .Any)?

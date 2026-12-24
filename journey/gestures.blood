@@ -107,3 +107,21 @@ pub fn Browser.drop_files(mut b: Browser, onto: (str, str), files: Vec<str>) nee
     b.settle()?
     b.check()?
 }
+
+/// Goes to an address of the brain that this page is from.
+pub fn Browser.go(mut b: Browser, path: str) needs { Drive } fails { Fault } {
+    let origin = b.read("location.origin")?
+    b.open("$origin$path")?
+}
+
+/// Opens a thread by its title. The menu has no threads, so this uses the page with all of them.
+pub fn Browser.open_thread(mut b: Browser, title: str) needs { Drive } fails { Fault } {
+    b.go("/t")?
+    b.pick("threads.open", title, .Page("/t/th_"))?
+}
+
+/// Opens a repository by its name, from the page with all of them.
+pub fn Browser.open_project(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.go("/p")?
+    b.pick("project.open", name, .Page("/p/pr_"))?
+}

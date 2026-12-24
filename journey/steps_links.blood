@@ -16,7 +16,7 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.enter(w)?
     render_models(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"
-    let other = render_ask(mut b, model, "Reply with only the word Harbour.")?
+    let other = render_ask(mut b, w, model, "Reply with only the word Harbour.")?
     render_wait_end(mut b)?
 
     b.open("${w.origin}/p")?

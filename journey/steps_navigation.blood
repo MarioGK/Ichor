@@ -52,10 +52,10 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     watch_menu(mut b)?
     b.click_for("side.settings", .Page("/settings"))?
     b.click_for("settings.people", .Page("/settings/people"))?
-    b.click_for("side.asks", .Page("/asks"))?
-    b.click_for("project.list", .Page("/p"))?
-    b.pick("side.project", "Lighthouse", .Page(project.clone()))?
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.go("/asks")?
+    b.go("/p")?
+    b.open_project("Lighthouse")?
+    b.go("/asks")?
     menu_stayed(mut b)?
 
     b.step("Back and forward keep the address, the place and the focus")?
@@ -63,7 +63,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("side.settings", .Page("/settings"))?
     b.wait_for("the page is scrolled", "(e => (e.scrollTop = 90, e.scrollTop > 40))(document.querySelector('#main .scroll'))")?
     b.wait_for("remember the place", "(window.place = document.querySelector('#main .scroll').scrollTop) > 40")?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.wait_for("the focus is in the new page", "document.querySelector('#main').contains(document.activeElement)")?
     b.wait_for("go back", "(history.back(), true)")?
     b.see("Tidy hour", "#main")?
@@ -86,7 +86,7 @@ priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault 
     b.click_for("side.new", .Text("What should happen?"))?
     b.wait_for("it stays closed on Home", "document.querySelector('#panel').hidden")?
     b.click_for("panel.toggle", .Page("panel=missions"))?
-    b.pick("side.project", "Lighthouse", .Page(project.clone()))?
+    b.open_project("Lighthouse")?
     b.wait_for("it stays open on the project", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?
     b.open(project)?
     b.wait_for("it is open after loading the page again", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?

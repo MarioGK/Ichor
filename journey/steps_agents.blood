@@ -91,7 +91,7 @@ priv fn agents_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = queue_start(mut b, w, "", "Count the walnuts")?
     b.see("Waiting for a server", "#head")?
     queue_child(mut b, "Crack the walnuts", false)?
-    b.click_for("side.agents", .Page("/agents"))?
+    b.go("/agents")?
     b.look("agents")?
     b.see("0 work, 3 wait for a server, 2 need you", "#agentlist")?
     b.wait_for("the groups have their threads", "(g => g('Needs you').includes('Read the contract') && g('Working now').includes('Count the walnuts') && g('Working now').includes('for Count the walnuts') && g('Working now').includes('Waits for a server') && g('Ready').includes('Lead the harvest') && g('Finished').includes('Finished work 1'))(name => document.querySelector(`#agentlist section[aria-label=\"$${name}\"]`)?.innerText ?? '')")?

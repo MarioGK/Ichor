@@ -73,7 +73,7 @@ html[data-inspecting] * { cursor: crosshair !important; }
 ::highlight(private) { color: transparent; background-color: var(--off); }
 html[data-private="on"] [data-covered] { -webkit-text-security: disc; }
 html[data-smooth="off"] body { -webkit-font-smoothing: auto; }
-html[data-states="off"] .side :is(.row, .row-line) > .dot { display: none; }
+html[data-states="off"] .side .row > .dot { display: none; }
 html[data-width="wide"] { --turns: 1120px; }
 html[data-width="full"] { --turns: 100%; }
 /* The marks of the messages stand at the right edge */
@@ -128,4 +128,3 @@ html .code[data-lines="wrap"] pre { white-space: pre-wrap; overflow-wrap: anywhe
 html:not([data-branch="on"]) .kept-branch { display: none; }
 .kept-branch .btn { height: 28px; }
 /* The way back from an own stylesheet is only there with one */
-html:not([data-own-styles]) [data-c="side.bundled"] { display: none; }

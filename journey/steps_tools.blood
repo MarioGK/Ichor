@@ -318,7 +318,8 @@ priv fn tool_transfers(mut b: Browser, w: World, model: str) needs { Drive } fai
     queue_send(mut b, "Call thread_transfer action fork with message 1 and title Fruit copy. Call thread_transfer action status. Reply only COPIED47.")?
     queue_says(mut b, "COPIED47")?
     tool_heard(mut b, "Fruit copy\" after message 1, not merged back")?
-    b.pick("side.thread", "Fruit copy", .Text("Forked from conversation"))?
+    b.open_thread("Fruit copy")?
+    b.see("Forked from conversation")?
     let copy = b.read("location.pathname.split('/').at(-1)")?
     b.see("LYCHEE47", "#turns .mine")?
     b.gone("SEED47", "#turns .it .md")?

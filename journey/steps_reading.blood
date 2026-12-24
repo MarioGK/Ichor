@@ -114,8 +114,8 @@ priv fn reading_kept(mut b: Browser, w: World, thread: str) needs { Drive } fail
     let top = reading_top()
     b.open(thread)?
     b.wait_for("somebody reads in the middle", "(async () => { document.querySelector('#i-it_reading_60').scrollIntoView(); await new Promise(r => setTimeout(r, 400)); return $top === 'i-it_reading_60' })()")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.go("/asks")?
+    b.go("/t")?
     b.pick("threads.open", "Log book", .Page("/t/th_reading"))?
     let place = b.read("JSON.stringify([JSON.parse(localStorage.getItem('noe-read'))['th_reading'], $top, $READING_BOX.scrollTop])")?
     if !place.contains("\"i-it_reading_60\",") { fail Fault.Wrong("the thread opened at another place: $place") }
@@ -237,7 +237,7 @@ priv fn reading_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("old.chat.suggestions")
 
     let model = "claude/${w.model(.Claude)?}"
-    let thread = render_ask(mut b, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Noe with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
+    let thread = render_ask(mut b, w, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Noe with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
     render_wait_end(mut b)?
     b.see("Finale", "#turns .it .md")?
     b.end_feature(.Ok(()))
@@ -318,7 +318,7 @@ priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.open(thread)?
     b.see("Finale", "#turns .it .md")?
     let id = thread.split("/t/")[1].clone()
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.go("/asks")?
     b.wait_for("a message from another window", "(async () => (await fetch('/t/$id/say', {method: 'POST', body: new URLSearchParams({text: 'Reply with only the word Afterword.'})})).ok)()")?
     b.patience_ms = 60_000
     b.wait_for("the answer is there", "(async () => (await (await fetch('/t/$id', {headers: {'Noe-Part': '1', 'Noe-Early': '1'}})).text()).includes('Afterword</p>'))()")?
@@ -328,7 +328,7 @@ priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.wait_for("the line is above the first new message", "$line.length === 1 && $line[0].innerText.includes('the word Afterword')")?
     b.look("new-since")?
     let row = "[...document.querySelectorAll('#side [data-menu*=\"$id\"], #side a[href=\"/t/$id\"]')][0]"
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.go("/asks")?
     b.wait_for("the menu of the thread", "($row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 150, clientY: 330})), true)")?
     b.click_for("thread.unread", .Sends("/threads/unread"))?
     b.wait_for("the menu offers the way back", "($row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 150, clientY: 330})), true)")?

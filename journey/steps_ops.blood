@@ -157,7 +157,7 @@ priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if name == "Coast" { b.choose("project.resume", "off")? }
         b.click_for("project.save", .Gone("Edit project"))?
     }
-    b.pick("side.project", "Coast", .Page("/p/pr_"))?
+    b.open_project("Coast")?
     b.click_for("project.edit", .Text("Use the server setting"))?
     if b.value("project.resume")? != "off" { fail Fault.Wrong("The project lost its restart choice") }
     b.press("Escape")?
@@ -218,7 +218,7 @@ priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_and_answer("scope.all", false, .Any)?
     b.click_for("scope.reset", .Text("No project overrides."))?
     for name in ["Coast", "Inland"] {
-        b.pick("side.project", name, .Page("/p/pr_"))?
+        b.open_project(name)?
         b.click_for("project.edit", .Text("Use the server setting"))?
         if !b.value("project.resume")?.is_empty() { fail Fault.Wrong("Project override survived reset") }
         b.choose("project.resume", "off")?

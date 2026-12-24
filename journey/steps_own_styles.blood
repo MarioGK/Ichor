@@ -29,8 +29,8 @@ pub fn own_styles_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
     b.attach("frontend.file", [path.clone()], .Some(true))?
     b.see("Using harbor.css")?
-    b.click_for("side.view", .Text("Use bundled frontend"))?
-    b.click_for("side.bundled", .Text("Using the bundled frontend."))?
+    b.go("/settings/look")?
+    b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
     b.wait_for("the menu removed the style layer", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
     b.step("Track a live stylesheet on a worker and reject another process on the same port")?
     let port = free_port()?

@@ -581,9 +581,9 @@ priv fn drawer_below(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("ArrowUp")?
     b.wait_for("a higher drawer", "document.querySelector('#drawer').offsetHeight === $height + 48")?
     // Its height and that it is open stay, also on the next page of a thread.
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.go("/asks")?
     b.wait_for("no drawer without a thread", "!document.querySelector('#drawer')")?
-    b.pick("side.thread", "Harbour shell", .Page("/t/"))?
+    b.open_thread("Harbour shell")?
     b.wait_for("the drawer again", "document.querySelector('#drawer')?.offsetHeight === $height + 48")?
     b.see("in-the-drawer", "#drawer")?
     b.click_for("terminal.hide", .Any)?

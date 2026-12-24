@@ -68,7 +68,8 @@ priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Make two projects for the Quest and its tasks")?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.fill("project.name", "Harbor")?
     // Nothing runs in this project, so nobody clones it.
     b.fill("project.url", "${w.folder}/harbor")?

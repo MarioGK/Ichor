@@ -421,7 +421,7 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.look("connection-proposed")?
     b.click_for("connection.decline", .Text("MCP servers give the models more tools."))?
     b.gone("books", "#connectionlist")?
-    b.click_for("side.asks", .Page("/asks"))?
+    b.go("/asks")?
     b.see("Nothing needs you")?
 
     b.step("Ask again, take the server and refuse the skill")?

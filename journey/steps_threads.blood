@@ -65,13 +65,13 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.wait_for("the worker is paused", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Work server') && e.innerText.includes('Resume'))")?
     b.click_for("side.settings", .Page("/settings"))?
-    b.click_for("project.list", .Page("/p"))?
+    b.go("/p")?
     b.fill("project.name", "Thread book")?
     b.fill("project.url", w.folder)?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.where()?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.pick("side.project", "Thread book", .Page(project.clone()))?
+    b.go("/asks")?
+    b.open_project("Thread book")?
     open_missions(mut b)?
     b.fill("missions.goal", "Catalogue pages")?
     b.click_for("missions.start", .Page("/m/mi_"))?
@@ -179,7 +179,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("threads.select")?
     b.click_for("threads.apply", .Sends("/threads/open"))?
     b.see("No threads here.")?
-    b.pick("side.thread", "(fork)", .Page(copy.clone()))?
+    b.open_thread("(fork)")?
     b.open("${w.origin}/t")?
     b.pick("threads.open", "(fork)", .Page(copy))?
     open_settings(mut b, "servers", "/settings/servers")?
@@ -193,9 +193,9 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     bot_turn(mut b, w, model)?
     restart_turn(mut b, mut w, model)?
     b.step("A short Codex answer")?
-    short_answer(mut b, "codex/${w.model(.Codex)?}", "Cobalt")?
+    short_answer(mut b, w, "codex/${w.model(.Codex)?}", "Cobalt")?
     b.step("A short Antigravity answer")?
-    short_answer(mut b, "antigravity/${w.model(.Antigravity)?}", "Amber")?
+    short_answer(mut b, w, "antigravity/${w.model(.Antigravity)?}", "Amber")?
 }
 
 /// Starts the sign-in of a provider on the first server and waits for its page.
@@ -292,10 +292,7 @@ priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { F
 
 priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Restart the brain during a command and see the answer on the same thread")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Noe show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Noe show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.", model)?
     b.see("sleep 10", "item.command")?
     b.see("Working", "#head")?
     let thread = b.where()?
@@ -347,11 +344,8 @@ priv fn inspect_thought(mut b: Browser) needs { Drive } fails { Fault } {
     }
 }
 
-priv fn short_answer(mut b: Browser, model: str, answer: str) needs { Drive } fails { Fault } {
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply with only the word $answer.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+priv fn short_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, "-", "Reply with only the word $answer.", model)?
     b.see(answer, "#turns .it .md")?
     b.gone("Stop", "#head")?
     inspect_thought(mut b)?

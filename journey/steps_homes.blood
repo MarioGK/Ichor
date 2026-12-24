@@ -172,7 +172,8 @@ priv fn homes_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("A model forks its conversation and brings back what the copy found")?
     let first = b.where()?
     move_say(mut b, "Find the tool thread_transfer with t3_tool_search of noe if you do not see it, and call it with action fork and the title Chestnut copy. Then end your turn with the word done.")?
-    b.pick("side.thread", "Chestnut copy", .Text("Forked from conversation"))?
+    b.open_thread("Chestnut copy")?
+    b.see("Forked from conversation")?
     move_say(mut b, "The secret tree is a chestnut. Do not run anything. Reply with the word maple in capital letters only.")?
     move_say(mut b, "Find the tool thread_transfer with t3_tool_search of noe if you do not see it, and call it with action merge_back. Then call it with action status. Then end your turn with the word done.")?
     b.open(first)?

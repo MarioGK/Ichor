@@ -34,7 +34,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = project_git(w, ["init", "-b", "main"])?
     let _ = project_git(w, ["add", "docs/guide.md"])?
     let _ = project_git(w, ["commit", "-m", "First guide"])?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.look("projects")?
     b.fill("project.name", "Rivers")?
     b.fill("project.url", repo)?
@@ -52,7 +53,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Edit project"))?
     b.fill("project.name", "Waterways")?
     b.click_for("project.save", .Text("Waterways"))?
-    b.click_for("project.list", .Text("Add project"))?
+    b.go("/p")?
+    b.see("Add project")?
     b.pick("project.open", "Waterways", .Page("/p/pr_"))?
     b.see("Waterways", ".bar")?
 
@@ -94,7 +96,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.step("Choose Claude and start a project thread")?
     let key = "claude/$model"
     workspace_model(mut b, w, key)?
-    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
+    b.open_project("Waterways")?
     let thread = b.start_thread(w, "Waterways", "Reply only with ready. Do not change files or use tools.", key)?
     let usual = b.patience_ms
     b.patience_ms = 60_000
@@ -205,5 +207,5 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("Waterways", ".wrap")?
     b.see(model, ".wrap")?
-    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
+    b.open_project("Waterways")?
 }

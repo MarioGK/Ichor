@@ -25,11 +25,8 @@ priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 /// Sends a first message to a cheap model in a new thread, and does not wait for the answer.
-priv fn render_ask(mut b: Browser, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+priv fn render_ask(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, "-", text, model)?
     b.where()?
 }
 
@@ -58,7 +55,7 @@ pub fn open_work(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A running turn says for how long it works and what it does now")?
     let model = "claude/${w.model(.Claude)?}"
-    let claude = render_ask(mut b, model, "Make exactly three calls of the Bash tool, one after the other and never two at once. First the command: echo alpha   with the description: Say alpha. Then the command: sleep 6; echo beta   with the description: Wait a little. Last the command: bash -lc 'echo first; sleep 2; echo second; exit 7'   with the description: Count to two. After them reply with only the word Done, whatever the commands returned.")?
+    let claude = render_ask(mut b, w, model, "Make exactly three calls of the Bash tool, one after the other and never two at once. First the command: echo alpha   with the description: Say alpha. Then the command: sleep 6; echo beta   with the description: Wait a little. Last the command: bash -lc 'echo first; sleep 2; echo second; exit 7'   with the description: Count to two. After them reply with only the word Done, whatever the commands returned.")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("the current step beside the clock", "document.querySelector('.working .now')?.innerText === 'Wait a little'")?
@@ -114,7 +111,7 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
 
     b.feature("Exit codes of the other programs")
     b.step("A failed command of Antigravity shows its own exit code")?
-    let _ = render_ask(mut b, "antigravity/${w.model(.Antigravity)?}", "Run exactly this shell command once: echo third; exit 4   After it reply with only the word Done.")?
+    let _ = render_ask(mut b, w, "antigravity/${w.model(.Antigravity)?}", "Run exactly this shell command once: echo third; exit 4   After it reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("exit 4", "#turns .step .badge")?
@@ -122,7 +119,7 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.gone("Command exited with code", ".step[open] .out")?
 
     b.step("A failed command of OpenCode shows its own exit code")?
-    let _ = render_ask(mut b, "opencode/${w.model(.OpenCode)?}", "Run exactly this shell command once: echo fourth; exit 5   After it reply with only the word Done.")?
+    let _ = render_ask(mut b, w, "opencode/${w.model(.OpenCode)?}", "Run exactly this shell command once: echo fourth; exit 5   After it reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("exit 5", "#turns .step .badge")?
@@ -157,7 +154,7 @@ priv fn render_levels(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.gone("Worked for", "#turns")?
     b.see("Done", "#turns .it .md")?
     render_choice(mut b, w, "chat.activity", "zen")?
-    let _ = render_ask(mut b, "claude/${w.model(.Claude)?}", "First write one sentence with the word Preface. Then call the Bash tool with the command: sleep 6; exit 3   Then reply with only the word Finale.")?
+    let _ = render_ask(mut b, w, "claude/${w.model(.Claude)?}", "First write one sentence with the word Preface. Then call the Bash tool with the command: sleep 6; exit 3   Then reply with only the word Finale.")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("a turn in Zen only says that it works", "document.querySelector('.runs .step-row') && document.querySelector('.working').checkVisibility() && $rows === 0")?
@@ -457,7 +454,7 @@ priv fn render_terminal(mut b: Browser, blocks: str) needs { Drive } fails { Fau
 
 priv fn render_own(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The line breaks of a person stay, and what they write is Markdown")?
-    let _ = render_ask(mut b, "claude/${w.model(.Claude)?}", "Reply with only the word Fine.\nsecond line\n\n**bold** and `code`")?
+    let _ = render_ask(mut b, w, "claude/${w.model(.Claude)?}", "Reply with only the word Fine.\nsecond line\n\n**bold** and `code`")?
     b.wait_for("the break is there", "document.querySelector('#turns .mine .md p br') && document.querySelector('#turns .mine strong')?.innerText === 'bold' && document.querySelector('#turns .mine code')?.innerText === 'code'")?
     render_wait_end(mut b)?
     b.proves("t3.markdown.line-breaks")
