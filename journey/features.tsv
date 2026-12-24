@@ -992,7 +992,7 @@ t3.mcp.oauth-client	proven	Own OAuth client for a server	Client registration Man
 t3.mcp.oauth-sign-in	proven	Sign in to an MCP server	Sign in opens the server's OAuth page (dynamic client, PKCE); on a remote machine paste the final address. State per server: signed in, signed out, no sign-in, unreachable, untrusted certificate. T3 holds and renews the tokens for all agents.
 t3.mcp.oauth-sign-out	proven	Sign out of an MCP server	Removes the grant after a question, but keeps one that another configuration still uses.
 t3.mcp.project-scope	proven	A server for one project only	Select a project in Settings, Tools to add a server only for it, replace one with the same name, or switch an inherited one off or on there.
-t3.mcp.propose	open	Agents add servers after a question	An agent can add a server; keys are asked for in a private card and never seen by it.
+t3.mcp.propose	proven	Agents add servers after a question	An agent can add a server; keys are asked for in a private card and never seen by it.
 t3.mcp.secrets	proven	Secrets of servers stay hidden	Values marked Secret move to the secret store, show as saved and are never returned; renaming the server moves them.
 t3.mcp.sign-in-in-chat	proven	Sign in from the thread	When a session finds a server that needs a sign-in, a card in the thread offers Sign in, with a dialog for the final address; it can be turned off for that server.
 t3.mcp.test-state	proven	Check a server and show what is wrong	Check again asks each server; rows say needs a sign-in, failed to start in <provider>, unreachable, with the message and a link to the thread that saw it.

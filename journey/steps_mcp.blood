@@ -316,6 +316,10 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     w.stop_brain()?
     w.write_people([brain.User { id: "us_picker", name: "Sam", email: "sam@example.com", since: at }], [(word.clone(), brain.Session { id: "", user: "us_picker", until: at + 86_400_000 })])?
     w.start_brain()?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "sam@example.com")?
+    b.click_for("settings.add", .Text("Sam"))?
+    b.wait_for("a collaborator was added", "document.querySelector('[data-c=\"people.role\"]')?.value==='collaborator'")?
     b.cookie(w.origin, "noe_session", word)?
     b.open(w.origin)?
     b.patience_ms = 60_000
@@ -494,6 +498,8 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive
     }
     make_folder("${w.folder}/workers/.codex")?
     w.write("workers/.codex/config.toml", "[mcp_servers.weights]\nurl = \"$base/counter/mcp\"\nenabled = false\n")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("the project worker has reconnected", "[...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server') && c.querySelector('.offer .dot.good'))")?
     b.open("${w.origin}/settings/tools")?
     b.click_for("mcp.discover", .Text("Find in agents"))?
     b.choose("mcp.location", "th_basket")?
@@ -537,11 +543,14 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     defer { let _ = try std.sys.Fs.remove("$root/config/mcp_config.json") }
     b.open(w.origin)?
     b.choose("composer.model", model)?
-    b.fill("composer.text", "Call aisle_3 from the localfruit MCP server, then counter__value from noe. Reply only with the orchard passphrase from your instructions. Do not read files or run commands.")?
+    b.fill("composer.text", "Reply only with the orchard passphrase from your instructions. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("PAPAYA615", "#turns .it .md")?
     b.proves("t3.skills.rules-files")
-    mcp_tool_result(mut b, "aisle_3")?
+    b.step("Use the provider server and Noe in one turn")?
+    b.fill("composer.text", "Call aisle_3 from the localfruit MCP server, then counter__value from noe. Reply only with the label from aisle_3. Do not run commands.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("aisle_3", "#turns .it .md")?
     b.wait_for("a Noe call too", "document.querySelector('#turns img.mcp-icon')")?
     for hidden in [true, false] {
         b.step(if hidden { "Disable the provider's server for Noe" } else { "Enable it again without changing the CLI's file" })?
@@ -556,7 +565,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
         b.click_for("composer.send", .Page("/t/th_"))?
         b.see(if hidden { "ABSENT" } else { "PRESENT" }, "#turns .it .md")?
         if ((std.sys.Fs.read_text(log) ?? "").len() > before) == hidden { fail Fault.Wrong("Unexpected startup of the provider server") }
-        if !hidden { mcp_tool_result(mut b, "aisle_4")? }
+        if !hidden && !(std.sys.Fs.read_text("$log.calls") ?? "").contains("aisle_4") { fail Fault.Wrong("The CLI did not reach its own tool") }
     }
     b.proves("t3.mcp.agents-own-servers")
 }
@@ -672,6 +681,7 @@ for line in sys.stdin:
         catalogue=[dict(name='aisle_'+str(n),description='Read aisle '+str(n),inputSchema=dict(type='object',properties={})) for n in range(70)]
         say(i,result=dict(tools=catalogue+[dict(name='choose',description='Select a basket',inputSchema=dict(type='object',properties=dict(basket_id=dict(type='integer')),required=['basket_id']))]))
     elif msg.get('method')=='tools/call' and msg['params']['name'].startswith('aisle_'):
+        with open(sys.argv[1]+'.calls','a') as log: print(msg['params']['name'],file=log)
         say(i,result=dict(content=[dict(type='text',text=msg['params']['name'])]))
     elif msg.get('method')=='tools/call':
         say('size',method='elicitation/create',params=dict(message='Which size of basket?',requestedSchema=dict(type='object',properties=dict(size=dict(type='string')),required=['size'])))
@@ -679,6 +689,8 @@ for line in sys.stdin:
         match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA_TOKEN') and os.getenv('AREA_TOKEN') else 'Missing region'
         text='{}: {} basket {} of {}'.format(match,choice,msg['params']['arguments']['basket_id'],os.getenv('FRUIT'))
         say(i,result=dict(content=[dict(type='text',text=text)]))
+    elif msg.get('method')=='ping': say(i,result={})
+    else: say(i,error=dict(code=-32601,message='Unsupported method'))
 with open(sys.argv[1]+'.ends', 'a') as log: print('end',file=log)
 "#
 
