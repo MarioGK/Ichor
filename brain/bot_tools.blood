@@ -301,7 +301,7 @@ priv fn World.search_threads(mut w: World, by: Caller, a: SearchThreads) -> Resu
     let project = w.project_or_error(by.thread.bot, a.project)?
     let at = now()
     .Ok(w.search_text(Search {
-        text: a.text.clone(), bot: by.thread.bot.clone(), project, author, state, branch: a.branch.clone(), work: a.tool_calls, best: a.best, limit: 20,
+        text: a.text.clone(), bot: by.thread.bot.clone(), workspace: .Some(by.thread.workspace.clone()), for_tool: true, project, author, state, branch: a.branch.clone(), work: a.tool_calls, best: a.best, limit: 20,
         since: if a.days == 0 { 0 } else { at - std.num.min(at, std.num.min(a.days, 36500) * 86_400_000) },
     }))
 }

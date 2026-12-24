@@ -278,6 +278,8 @@ pub fn World.fill_search(mut w: World) needs { std.sys.Random } {
 /// What to look for. Empty fields allow everything.
 pub struct Search {
     pub text: str = "",
+    /// A model may not read a room's hidden copy or a bot's memory maintenance through search.
+    pub for_tool: bool = false,
     /// Only this workspace. `.None` is every one.
     pub workspace: Option<str> = Option.None,
     /// The browser that asks, because it can hide servers.
@@ -323,6 +325,7 @@ pub fn World.search_for(w: World, s: Search) -> Found {
     let threads: Set<str> = Set.new()
     let hits: Vec<SearchHit> = []
     w.threads.rows.for_each({ id, t =>
+        if s.for_tool && (!t.room.is_empty() || is_tidy(t)) { return }
         let here = match s.workspace { .Some(x) => t.workspace == x, .None => true } && w.is_findable(s.session, t)
         if here && (s.bot.is_empty() || t.bot == s.bot) && (s.project.is_empty() || t.project == s.project) && fits_state(t, s.state)
             && (branch.is_empty() || plain_text(t.branch).contains(branch)) {
@@ -720,11 +723,12 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
     if query.is_empty() { return .Err("Provide a non-empty query.") }
     let q_plain = plain_text(query)
     let limit = std.num.clamp(if a.limit == 0 { 15 } else { a.limit }, 1, 50)
-    let scope_project = if !a.project.is_empty() { a.project.clone() } else if a.all_projects { "" } else { by.thread.project.clone() }
+    let scope_project = if !a.project.is_empty() { w.project_named(by.thread, a.project)? } else if a.all_projects { "" } else { by.thread.project.clone() }
+    let bot = if by.thread.agent.is_empty() { by.thread.bot.clone() } else { "" }
     let out: Vec<(u64, u64, str)> = []
     let seen: Set<str> = Set.new()
     w.threads.rows.for_each({ id, t =>
-        if t.workspace != by.thread.workspace || !w.is_findable("", t) { return }
+        if t.workspace != by.thread.workspace || !w.is_findable("", t) || !t.room.is_empty() || is_tidy(t) || (!bot.is_empty() && bot != t.bot) { return }
         if !scope_project.is_empty() && t.project != scope_project { return }
         let m = w.thread_meta_match(t, q_plain)
         if m.0 > 0 {
@@ -732,7 +736,7 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
             out.push((m.0, t.updated, "- ${t.id} \"${t.title}\" (${m.1}, ${state_as_text(t)})"))
         }
     })
-    let found = w.search_for(Search { text: query.clone(), workspace: .Some(by.thread.workspace.clone()), project: scope_project, best: true, limit })
+    let found = w.search_for(Search { text: query.clone(), workspace: .Some(by.thread.workspace.clone()), for_tool: true, bot, project: scope_project, best: true, limit })
     for x in found.hits {
         if seen.contains(x.thread) { continue }
         let .Some(t) = w.threads.find(x.thread) else { continue }

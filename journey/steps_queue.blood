@@ -521,7 +521,8 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.proves("t3.tools.delegate")
 
     b.step("A result as data fits its schema, and wrong data is refused with the reason")?
-    queue_send(mut b, "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word GIVEN and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
+    let task = "Call submit_result twice. Its only argument is named data and must be a JSON string. First send ${std.json.encode(brain.SubmitResult { data: "{\"count\":\"three\"}" })}. The count has the wrong type. Then send ${std.json.encode(brain.SubmitResult { data: "{\"count\":3}" })}. Reply with the word sent."
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this exact task: ${std.json.encode(task)}. Then reply only with the word GIVEN and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
     queue_says(mut b, "COUNT=3")?
     b.see("\"count\":3", "#turns .note")?
     tools_follow(mut b, "Count to three")?
@@ -824,6 +825,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list projects", "New orchard  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "New orchard", .Page("/p/pr_"))?
+    b.choose("composer.host", "ho_workers")?
     tools_model(mut b, model)?
     b.fill("composer.text", "Read README.md and reply only with its heading.")?
     b.click_for("composer.send", .Page("/t/th_"))?

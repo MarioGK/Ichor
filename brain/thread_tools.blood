@@ -27,10 +27,10 @@ pub fn World.tool_reply(mut w: World, by: Caller, a: Ask, r: wire.Request, answe
     match w.questions_act(q, a, r) { .Done => .Ok("Answered."), _ => .Err("The question could not be answered.") }
 }
 
-pub fn World.tool_answer_from_person(w: World, by: Caller, answer: str) -> bool {
+pub fn World.tool_answer_from_person(w: World, by: Caller, answer: str) -> bool needs { std.sys.Clock } {
     let .Some(turn) = w.turns.find(by.turn) else { return false }
     let .Some(i) = w.items.find(turn.prompt) else { return false }
-    i.author == .Person && i.text.contains(answer)
+    !answer.is_empty() && i.text.contains(answer) && w.personal_tool(turn, by.thread)
 }
 
 pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
@@ -120,18 +120,13 @@ priv fn World.search_workspace_threads(w: World, by: Caller, a: SearchThreads) -
     let project = if a.project.is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     let at = now()
     let since: u64 = if a.days == 0 { 0 } else { at - std.num.min(at, std.num.min(a.days, 36500) * 86_400_000) }
-    let s = Search { text: a.text.clone(), workspace: .Some(by.thread.workspace.clone()), project, state: a.state.clone(), author: a.author.clone(), branch: a.branch.clone(), since, work: a.tool_calls, best: a.best, limit: 20 }
+    let s = Search { text: a.text.clone(), workspace: .Some(by.thread.workspace.clone()), for_tool: true, project, state: a.state.clone(), author: a.author.clone(), branch: a.branch.clone(), since, work: a.tool_calls, best: a.best, limit: 20 }
     let out = ""
     if a.author.is_empty() {
-        let pulls: Map<str, str> = Map.new()
-        for p in w.pull_links.rows.values() {
-            if !p.gone && p.workspace == by.thread.workspace && plain_text("${p.at.path()} ${p.title} ${p.url}").contains(want) { pulls.insert(p.thread.clone(), p.at.path()) }
-        }
         for t in w.threads.rows.values() {
             if t.workspace != by.thread.workspace || !w.is_findable("", t) || !w.is_listed(t) || t.updated < since || (!s.project.is_empty() && s.project != t.project) || !fits_state(t, s.state) || !plain_text(t.branch).contains(plain_text(a.branch)) { continue }
-            let project_name = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
-            let pull = pulls.get_cloned(t.id) ?? ""
-            if !pull.is_empty() || plain_text("$project_name ${t.branch}").contains(want) { out.push("- ${link_to(t)} $project_name ${t.branch} $pull\n") }
+            let hit = w.thread_meta_match(t, want)
+            if hit.0 > 0 && hit.1 != "title" { out.push("- ${link_to(t)} ${hit.1}\n") }
             if out.len() > 6000 { break }
         }
     }
