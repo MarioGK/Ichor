@@ -408,7 +408,6 @@ Added	Ajouté
 Added *.	Ajouté *.
 Added a project	Projet ajouté
 Added a server	Serveur ajouté
-Added an agent of the ACP Registry	Agent ajouté depuis le registre ACP
 Added an own agent	Agent personnel ajouté
 Added by the bot	Ajouté par le bot
 Adding programs disabled by *.	Ajout de programmes désactivé par *.
@@ -577,7 +576,6 @@ Anthropic Console · API key	Console Anthropic · clé API
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity : non connecté
 Any	Tous
-Any agent that speaks ACP over its input and output.	Tout agent qui parle ACP sur son entrée et sa sortie.
 Any font of this device. Empty takes the usual one	Toute police de cet appareil. Vide utilise la police habituelle
 Any other webhook	Tout autre webhook
 Any server	N'importe quel serveur
@@ -647,7 +645,6 @@ As in Settings, Threads	Comme dans Réglages, Fils
 As in the settings of other programs. Tokens in it go into the vault.	Comme dans les réglages des autres programmes. Les jetons qu'il contient vont dans le coffre.
 As in the workspace	Comme dans l'espace de travail
 As text	Sous forme de texte
-As the agent has it	Tel que défini par l’agent
 As usual	Comme d'habitude
 As usual in the language	Comme d'habitude dans la langue
 As usual: *	Comme d'habitude : *
@@ -706,7 +703,6 @@ Asking for the changes…	Demande des modifications…
 Asking for the labels…	Demande des étiquettes…
 Asking one repository…	Demande à un dépôt…
 Asking one tracker…	Demande à un tracker…
-Asking the ACP Registry…	Demande au registre ACP…
 Asking the agent…	Demande à l'agent…
 Asking the server for this sign-in…	Demande au serveur pour cette connexion…
 Asking the server…	Demande au serveur…
@@ -2106,7 +2102,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	Exactement co
 Example	Exemple
 Exception for	Exception pour
 Existing CLI sign-in on each server	Connexion CLI existante sur chaque serveur
-Existing Pi sign-in on each server	Connexion Pi existante sur chaque serveur
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	Les clones existants restent en place. Les adresses locales utilisent localhost. Chaque dépôt conserve un identifiant d’adresse distinct.
 Existing links	Liens existants
 Existing worktree	Worktree existant
@@ -2584,7 +2579,6 @@ Granted	Accordé
 Grayscale	Niveaux de gris
 Green	Vert
 Green / red	Vert / rouge
-Grok Build	Grok Build
 Grok Build API key	Clé d'API Grok Build
 Groq	Groq
 Group	Groupe
@@ -2739,7 +2733,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	Dans une fenêtre au-dessus de la page
 In answers and in previews of Markdown	Dans les réponses et les aperçus Markdown
 In code, changes and files. Each block has its own button too	Dans le code, les modifications et les fichiers. Chaque bloc a aussi son propre bouton
-In every folder	Dans chaque dossier
 In progress	En cours
 In sections by state	Par état
 In the background	En arrière-plan
@@ -3571,7 +3564,6 @@ Moved.	Déplacé.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Fait avancer le dossier du projet lorsqu'il est sur sa branche principale et ne contient ni modifications ni commits propres.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Déplacement vers * à la fin de ce tour. En envoyant un message, il reste ici.
 Moving to *. It makes the folder.	Déplacement vers *. Cela crée le dossier.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE désigne le fichier /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, qui ne peut pas être lu.
 Name	Nom
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Nommez une branche Git pour la tâche ci-dessous. Un autre agent s'occupe de la tâche : ne la lancez pas et n'y répondez pas.
@@ -4550,7 +4542,6 @@ Phones show a PDF only by itself.	Sur téléphone, un PDF s'affiche seul.
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Les téléphones affichent les quatre premiers onglets activés, plus Réglages en bas. Enregistré sur cet appareil.
 Photos	Photos
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	Choisir dans la page
 Picture	Image
@@ -5190,7 +5181,6 @@ Saved. New conversations use these settings.	Enregistré. Les nouveaux fils util
 Saved. New terminals use it.	Enregistré. Les nouveaux terminaux l'utilisent.
 Saved. Restart the exporter to begin.	Enregistré. Redémarrez l'exportateur pour commencer.
 Saved. The accounts start again with it in a moment.	Enregistré. Les comptes reprendront avec cette modification dans un instant.
-Saved. The servers get it now.	Enregistré. Les serveurs le reçoivent maintenant.
 Saved. The servers use it now.	Enregistré. Les serveurs l'utilisent maintenant.
 Saves by itself.	S'enregistre automatiquement.
 Saving *.	Enregistrement de *.
@@ -5250,7 +5240,6 @@ Search pull requests	Rechercher des pull requests
 Search settings	Rechercher dans les réglages
 Search shortcuts	Rechercher des raccourcis
 Search skills.sh	Rechercher sur skills.sh
-Search the ACP Registry	Rechercher dans le registre ACP
 Search the log	Rechercher dans le journal
 Search the skills registry	Rechercher dans le registre des skills
 Search the web for the dusk at the harbor	Rechercher sur le web : le crépuscule au port
@@ -6052,7 +6041,6 @@ That server is gone. Choose another and save again.	Ce serveur n'existe plus. Ch
 That thread may do more than this link, so you cannot write to it.	Ce fil peut faire plus que ce lien, vous ne pouvez donc pas y écrire.
 That turn is no longer running.	Ce tour ne s'exécute plus.
 That worker is offline.	Ce worker est hors ligne.
-The ACP Registry has no such agent.	Le registre ACP ne contient pas cet agent.
 The GitHub code expired. Sign in again.	Le code GitHub a expiré. Connectez-vous à nouveau.
 The JSON list of stops	La liste JSON des arrêts
 The MCP server could not complete the request.	Le serveur MCP n'a pas pu traiter la demande.

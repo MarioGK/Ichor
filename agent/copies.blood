@@ -143,19 +143,11 @@ pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     defer drop_google(google)
     let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "NOE_TOKEN", token) } else { setup.env.clone() })?)
     env = endpoint_env(env, endpoints)
-    let launch: Vec<str> = []
-    let services: Vec<wire.Service> = []
-    if provider is .Other { .. } {
-        let l = launch_of(setup, crew.programs.with({ mut p => p.list.clone() }), provider)?
-        env = program_env(env, l.env)
-        launch = l.words.clone()
-        services = l.services.clone()
-    }
     let line = std.sync.Channel.new<Note>(1)
     defer std.sync.Channel.release(move line)
     let heard = std.sync.Mutex.new<str>("")
     defer drop_heard(move heard)
-    let end = run_aside(Job { turn, folder: folder.clone(), env, google: google.clone(), models: if gate { models_address(setup) } else { "" }, launch, services }, line, heard)
+    let end = run_aside(Job { turn, folder: folder.clone(), env, google: google.clone(), models: if gate { models_address(setup) } else { "" } }, line, heard)
     if end.result != .Finished { fail Refused { text: if end.error.is_empty() { "The model gave no answer." } else { end.error.clone() } } }
     heard.with({ mut h => h.clone() })
 }

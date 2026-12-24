@@ -336,7 +336,7 @@ priv fn read_hub(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
     for i in 0..std.num.min(files.len(), 100) {
         let f = files.at(i) ?? .Null
         let kind = limit_text(f, "provider")
-        let provider = provider_of(if kind == "grok" || kind == "xai" { "cursor" } else { kind }) ?? continue
+        let provider = provider_of(kind) ?? continue
         let name = limit_text(f, "name")
         let email = limit_text(f, "email")
         let limits = bounded_quotas(std.json.decode<Vec<wire.Quota>>((f.get("limits") ?? .Null).encode()) ?? [])
@@ -389,7 +389,7 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
         if hosts.is_empty() { break }
         let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }
         let url = source_url(a.kind, a.url)
-        let kind = match a.kind { "hub" | "cursor" | "cursor-key" | "claude" => a.kind.clone(), _ => "json" }
+        let kind = match a.kind { "hub" | "claude" => a.kind.clone(), _ => "json" }
         w.look(hosts[0].id, .Packs, .Compose { kind, url, key }, "limits-address:$workspace:${a.id}:${a.revision}")
     }
     w.touch("limits:$workspace")

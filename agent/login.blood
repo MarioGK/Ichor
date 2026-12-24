@@ -9,6 +9,9 @@ priv const LOGIN_MS: u64 = 15 * 60 * 1000
 /// Output that is searched for a link and a code.
 priv const HEARD: u64 = 200_000
 
+/// How to start a sign-in: the command first, then its arguments.
+struct Launch { words: Vec<str>, env: Vec<wire.Pair> = [] }
+
 pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str, config: str, shadow: str, binary: str)
     needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } fails { Refused } {
     crew.terminals.start(id, me)
@@ -20,12 +23,8 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         .Antigravity => { start.words = ["agy"] }
         .OpenCode => { start.words = ["opencode", "--standalone", "auth", "login"] }
         .Other { .. } => {
-            start = if forge { forge_login_launch(provider.name()[6..], way)? } else { login_launch(crew, provider, way)? }
-            if start.words.is_empty() {
-                acp_sign_in(crew, me, id, provider, way)?
-                look_at_programs(crew)
-                return
-            }
+            if !forge { fail Refused { text: provider.gone() } }
+            start = forge_login_launch(provider.name()[6..], way)?
         }
     }
     let base = crew.setup.env.clone()
@@ -121,86 +120,11 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         if std.sys.Fs.exists(antigravity_path()) ?? false { let _ = try std.sys.Fs.remove("${antigravity_path()}.before") }
         else { let _ = try std.sys.Fs.rename("${antigravity_path()}.before", antigravity_path()) }
     }
-    if provider is .Other { .. } { look_at_programs(crew); return }
     // The brain should know the result before it hears that the program ended.
     let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
     if Outbox.is_open() { Outbox.greet(greeting(crew)) }
-}
-
-/// The ways to sign in to the further programs. Each one leads to a link and often to a code, which the page shows, so nobody
-/// has to work in a terminal.
-fn known_ways(id: str) -> Vec<wire.SignInWay> {
-    match id {
-        "cursor" => [wire.SignInWay { id: "browser", name: "Sign in with Cursor", about: "Your Grok Build plan belongs to your Cursor account.", kind: "terminal", args: ["login"] }]
-        "kiro" => [
-            wire.SignInWay { id: "builder", name: "AWS Builder ID", about: "Free, with a link and a code.", kind: "terminal", args: ["login", "--license", "free", "--use-device-flow"] },
-            wire.SignInWay { id: "others", name: "Google, GitHub or your organization", about: "Kiro asks which one. Choose it with the arrow keys and Enter.", kind: "terminal", args: ["login", "--use-device-flow"] },
-        ]
-        "muse" => [wire.SignInWay { id: "device", name: "Sign in with Meta", about: "With a link and a code.", kind: "terminal", args: ["login"] }]
-        "fx" => [
-            wire.SignInWay { id: "vercel", name: "Vercel AI Gateway", about: "Models of many makers, with a link and a code.", kind: "terminal", args: ["login", "vercel"] },
-            wire.SignInWay { id: "google", name: "Google", about: "With Google AI Ultra.", kind: "terminal", args: ["login", "google"] },
-            wire.SignInWay { id: "codex", name: "ChatGPT", about: "With a plan that has Codex.", kind: "terminal", args: ["login", "codex"] },
-            wire.SignInWay { id: "grok", name: "Grok", about: "With a Grok plan.", kind: "terminal", args: ["login", "grok"] },
-        ]
-        _ => []
-    }
-}
-
-/// The command that signs in to one of the further programs. No words mean that the agent does it itself over ACP.
-priv fn login_launch(crew: Crew, provider: wire.Provider, way: str) -> Launch needs { std.sys.Fs } fails { Refused } {
-    let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), provider)?
-    match provider.name() {
-        "pi" => return Launch { words: [l.words[0].clone()], env: l.env.clone() }
-        "cursor" | "kiro" | "muse" | "fx" => {
-            let words: Vec<str> = [l.words[0].clone(), "login"]
-            for w in known_ways(provider.name()) { if w.id == way { words = [l.words[0].clone()]; words.append_cloned(w.args) } }
-            return Launch { words, env: l.env.clone() }
-        }
-        _ => {}
-    }
-    for o in crew.programs.with({ mut p => p.offers.clone() }) {
-        if o.provider != provider { continue }
-        for w in o.ways {
-            if w.id != way && !way.is_empty() { continue }
-            if w.kind != "terminal" { return Launch { words: [], env: l.env.clone() } }
-            l.words.append_cloned(w.args)
-            return l
-        }
-    }
-    fail Refused { text: "${provider.title()} does not say how somebody signs in." }
-}
-
-/// Lets an agent sign somebody in by itself. It answers when that is done, and tells the address before.
-priv fn acp_sign_in(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
-    let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), provider)?
-    l.env.push(wire.Pair { name: "BROWSER", value: "true" })
-    let folder = "${crew.setup.data}/tmp/probe"
-    make_folder(folder)?
-    let t = acp_start(crew.setup, l, folder)?
-    let said = try {
-        let _ = t.ask("initialize", ACP_HELLO, std.sys.Clock.now() + 30_000_000_000)?
-        t.send_ask("authenticate", "{\"methodId\":${quoted(way)}}")?
-        let shown = ""
-        let end = std.sys.Clock.now() + LOGIN_MS * 1_000_000
-        let keys = crew.terminals.line(me)
-        let over = false
-        while !over && std.sys.Clock.now() < end && !crew.is_stopping() {
-            while keys.try_recv() is .Ok(key) { if key is .Close { over = true } }
-            over = over || t.heard_answer()?
-            let text = t.words_so_far()
-            let url = login_link(provider, "$text\n")
-            if !url.is_empty() && url != shown {
-                shown = url.clone()
-                Report.show(.Login { terminal: id.clone(), url, code: device_code(text) })
-            }
-        }
-        ""
-    } catch { AcpNo { text, .. } => text }
-    AcpTalk.end(move t)
-    if !said.is_empty() { fail Refused { text: said } }
 }
 
 priv fn type_in(mut p: pty.Pty, text: str) needs { std.sys.Clock, pty.PtySys, std.os.Libc } {

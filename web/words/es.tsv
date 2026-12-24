@@ -360,7 +360,6 @@ Added a project	Proyecto añadido
 Added a repository to a thread	Se añadió un repositorio al hilo
 Added a server	Añadido un servidor
 Added a server over SSH	Se añadió un servidor por SSH
-Added an agent of the ACP Registry	Añadido un agente del ACP Registry
 Added an own agent	Añadido un agente propio
 Added by hand	Añadido a mano
 Added by the bot	Añadido por el bot
@@ -577,7 +576,6 @@ Anthropic Console · API key	Consola de Anthropic · Clave de API
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity: sin sesión iniciada
 Any	Cualquiera
-Any agent that speaks ACP over its input and output.	Cualquier agente que use ACP en su entrada y salida.
 Any font of this device. Empty takes the usual one	Cualquier tipografía de este dispositivo. Vacío usa la habitual
 Any other webhook	Cualquier otro webhook
 Any server	Cualquier servidor
@@ -647,7 +645,6 @@ As in Settings, Threads	Como en Ajustes, Hilos
 As in the settings of other programs. Tokens in it go into the vault.	Como en los ajustes de otros programas. Los tokens que contiene van a la bóveda.
 As in the workspace	Como en el espacio de trabajo
 As text	Como texto
-As the agent has it	Tal como lo tiene el agente
 As usual	Como de costumbre
 As usual in the language	Como es habitual en el idioma
 As usual: *	Como de costumbre: *
@@ -706,7 +703,6 @@ Asking for the changes…	Pidiendo los cambios…
 Asking for the labels…	Pidiendo las etiquetas…
 Asking one repository…	Consultando un repositorio…
 Asking one tracker…	Consultando un gestor…
-Asking the ACP Registry…	Consultando el registro de ACP…
 Asking the agent…	Preguntando al agente…
 Asking the server for this sign-in…	Pidiendo al servidor este inicio de sesión…
 Asking the server…	Preguntando al servidor…
@@ -2106,7 +2102,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	Exactamente c
 Example	Ejemplo
 Exception for	Excepción para
 Existing CLI sign-in on each server	Inicio de sesión de CLI existente en cada servidor
-Existing Pi sign-in on each server	Inicio de sesión de Pi existente en cada servidor
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	Los clones existentes se mantienen. Las direcciones locales usan localhost. Cada repositorio conserva un ID de dirección distinto.
 Existing links	Enlaces existentes
 Existing worktree	Worktree existente
@@ -2584,7 +2579,6 @@ Granted	Concedido
 Grayscale	Escala de grises
 Green	Verde
 Green / red	Verde / rojo
-Grok Build	Grok Build
 Grok Build API key	Clave de API de Grok Build
 Groq	Groq
 Group	Grupo
@@ -2739,7 +2733,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	En una ventana sobre la página
 In answers and in previews of Markdown	En las respuestas y en las vistas previas de Markdown
 In code, changes and files. Each block has its own button too	En código, cambios y archivos. Cada bloque también tiene su propio botón
-In every folder	En cada carpeta
 In progress	En curso
 In sections by state	En secciones por estado
 In the background	En segundo plano
@@ -3571,7 +3564,6 @@ Moved.	Movido.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Avanza la carpeta de un proyecto cuando está en su rama principal y no tiene cambios ni commits propios.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Se moverá a * cuando termine este turno. Si envías un mensaje, se quedará aquí.
 Moving to *. It makes the folder.	Moviendo a *. Creará la carpeta.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE indica el archivo /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, que no se puede leer.
 Name	Nombre
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Pon un nombre a una rama de Git para la tarea de abajo. Otro agente hace la tarea: no la empieces ni respondas.
@@ -4550,7 +4542,6 @@ Phones show a PDF only by itself.	En los teléfonos, un PDF solo se muestra por 
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Los teléfonos muestran las primeras cuatro pestañas activadas y Ajustes abajo. Se guarda en este dispositivo.
 Photos	Fotos
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	Elige en la página
 Picture	Imagen
@@ -5190,7 +5181,6 @@ Saved. New conversations use these settings.	Guardado. Los nuevos hilos usan est
 Saved. New terminals use it.	Guardado. Los terminales nuevos lo usarán.
 Saved. Restart the exporter to begin.	Guardado. Reinicia el exportador para empezar
 Saved. The accounts start again with it in a moment.	Guardado. Las cuentas se reiniciarán con él en un momento.
-Saved. The servers get it now.	Guardado. Los servidores ya lo reciben
 Saved. The servers use it now.	Guardado. Los servidores lo usan ya.
 Saves by itself.	Se guarda solo.
 Saving *.	Guardando *.
@@ -5250,7 +5240,6 @@ Search pull requests	Buscar pull requests
 Search settings	Buscar en ajustes
 Search shortcuts	Buscar atajos
 Search skills.sh	Buscar en skills.sh
-Search the ACP Registry	Buscar en el registro de ACP
 Search the log	Buscar en el registro
 Search the skills registry	Buscar en el registro de skills
 Search the web for the dusk at the harbor	Busca en la web el atardecer en el puerto
@@ -6052,7 +6041,6 @@ That server is gone. Choose another and save again.	Ese servidor ya no existe. E
 That thread may do more than this link, so you cannot write to it.	Ese hilo puede hacer más de lo que permite este enlace, así que no puedes escribir en él.
 That turn is no longer running.	Ese turno ya no se está ejecutando.
 That worker is offline.	Ese worker está sin conexión.
-The ACP Registry has no such agent.	El registro de ACP no tiene ese agente.
 The GitHub code expired. Sign in again.	El código de GitHub caducó. Inicia sesión de nuevo.
 The JSON list of stops	La lista JSON de paradas
 The MCP server could not complete the request.	El servidor MCP no pudo completar la solicitud.

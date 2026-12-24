@@ -84,6 +84,6 @@ fn plain_error(provider: wire.Provider, reason: str) -> str {
 priv fn plan_page(p: wire.Provider) -> str {
     match p {
         .Claude => "https://claude.ai/upgrade", .Codex => "https://chatgpt.com/pricing", .Antigravity => "https://antigravity.google/pricing", .OpenCode => "https://opencode.ai/zen"
-        .Other { id } => match id { "cursor" => "https://cursor.com/pricing", "kiro" => "https://kiro.dev/pricing/", "muse" => "https://dev.meta.ai/", _ => "the page of the provider" }
+        .Other { .. } => "the page of the provider"
     }
 }

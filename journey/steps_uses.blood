@@ -1,16 +1,15 @@
 /// Which model does what: defaults for bots, coding and summaries, another provider when one fails or a person chooses it,
-/// starting an agent anew, keys of services, and the sign-ins of the further programs up to their links.
+/// starting an agent anew, and keys of services.
 namespace journey
 
 pub fn uses_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     use_defaults(mut b, w)?
-    use_fallback(mut b, w)?
+    use_fallback(mut b, mut w)?
     use_switch(mut b, w)?
     use_restart(mut b, w)?
     use_free(mut b, w)?
     use_keys(mut b, w)?
-    use_sign_ins(mut b, w)?
     use_far(mut b, w)?
 }
 
@@ -18,20 +17,15 @@ priv fn use_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Bots, coding and summaries each have a default model")?
     let haiku = "claude/${w.model(.Claude)?}"
     open_settings(mut b, "models", "/settings/models")?
-    let there = "[...(document.querySelector('[data-c=\"models.use-coding\"]')?.options ?? [])].some(o => o.value === 'pi/anthropic/claude-haiku-5-5')"
-    let end = ticks() + 90_000
-    while b.read("String($there)")? != "true" {
-        if ticks() > end { fail Fault.Wrong("The menu for coding does not have the models of Pi") }
-        nap(1500)
-        b.open("${w.origin}/settings/models")?
-    }
-    b.choose("models.use-coding", "pi/anthropic/claude-haiku-5-5")?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    provider_wait(mut b, "the models of Antigravity", "[...(document.querySelector('[data-c=\"models.use-coding\"]')?.options ?? [])].some(o => o.value === ${std.json.encode(other)})", 60)?
+    b.choose("models.use-coding", other)?
     b.choose("models.use-bots", haiku)?
     b.choose("models.use-summaries", haiku)?
     b.see("Saved.")?
     b.look("model-uses")?
     b.open("${w.origin}/settings/models")?
-    if b.value("models.use-coding")? != "pi/anthropic/claude-haiku-5-5" || b.value("models.use-bots")? != haiku || b.value("models.use-summaries")? != haiku { fail Fault.Wrong("The choices were not kept") }
+    if b.value("models.use-coding")? != other || b.value("models.use-bots")? != haiku || b.value("models.use-summaries")? != haiku { fail Fault.Wrong("The choices were not kept") }
     // A thread in a project without a choice uses the one for coding, and one without a project does not.
     cli_run("mkdir -p '${w.folder}/ink' && cd '${w.folder}/ink' && git init -q -b main && echo ink > README.md && git add . && git -c user.name=J -c user.email=j@example.com commit -qm start", "the repository cannot be made")?
     b.open("${w.origin}/p")?
@@ -45,15 +39,38 @@ priv fn use_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     turn_says(mut b, "the answer of the model for coding", "Sepia", 120)?
     b.gone("Stop", "#head")?
     let text = w.documents("threads")?.find({ d => d.contains("Sepia") }) ?? ""
-    if !text.contains("\"provider\":\"pi\"") { fail Fault.Wrong("The thread in the project did not use the model for coding") }
+    if !text.contains("\"provider\":\"Antigravity\"") { fail Fault.Wrong("The thread in the project did not use the model for coding") }
     b.proves("old.providers.defaults")
 }
 
-priv fn use_fallback(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+/// A thread as the database can still have it, of a provider that Noe does not work with any more.
+priv fn use_before(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A thread whose provider is gone can be read, and goes on with the default model")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let id = "th_before"
+    let thread = brain.Thread { id: id.clone(), title: "Harbor names", named: true, provider: .Other { id: "pi" }, model: "anthropic/an-old-model", created: at, updated: at }
+    let said = brain.Item { id: "it_before", thread: id.clone(), turn: "tu_before", n: 1, author: .Person, text: "The harbor master is called Ines.", at }
+    w.write_more([thread], [said], [], [])?
+    w.start_brain()?
+    b.open("${w.origin}/t/$id")?
+    b.see("The harbor master is called Ines.", "#turns")?
+    b.see("Noe does not work with Pi any more. Choose another model below, and the conversation goes on with it.", "#head")?
+    b.look("provider-gone")?
+    b.fill("composer.text", "Use no tools. What is the harbor master called? Reply with only the name.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "who goes on", "document.querySelector('#turns').innerText.includes('Pi failed before it did anything, so Claude goes on with the same message.')", 60)?
+    turn_says(mut b, "the answer from the old conversation", "Ines", 90)?
+    b.gone("Noe does not work with Pi any more", "#head")?
+}
+
+priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The default model goes on when another provider fails at once")?
     let haiku = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/settings/models")?
     b.pick("models.default", "Latest Haiku", .Sends("/settings/models/default"))?
+    use_before(mut b, mut w)?
     b.open("${w.origin}/settings/providers/endpoints")?
     b.click_for("endpoints.add", .Text("How menus call it"))?
     b.fill("endpoint.name", "Silent house")?
@@ -88,11 +105,11 @@ priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     turn_begin(mut b, w, "claude/${w.model(.Claude)?}", "Remember the word viridian. Reply only: noted.")?
     turn_says(mut b, "the first provider has it", "noted")?
     b.gone("Stop", "#head")?
-    b.choose("composer.model", "pi/anthropic/claude-haiku-5-5")?
+    b.choose("composer.model", "antigravity/${w.model(.Antigravity)?}")?
     b.fill("composer.text", "Use no tools. Which word did I ask to remember? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the memory of the other provider", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('VIRIDIAN'))", 120)?
-    b.see("From here on pi answers.", "#turns")?
+    b.see("From here on antigravity answers.", "#turns")?
     b.gone("Stop", "#head")?
     b.proves("old.providers.switch")
 }
@@ -150,24 +167,6 @@ priv fn use_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     fail Fault.Missing("There is no key of OpenAI, Anthropic, Google, Mistral or xAI on this machine")
 }
 
-priv fn use_sign_ins(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Sign in to fx with a link and a code, and save a key instead")?
-    // The link and the code are real, and nobody uses them.
-    provider_open(mut b, w, "Bot server", "fx")?
-    b.see("Vercel AI Gateway", "#provider")?
-    b.look("provider-ways")?
-    b.pick("provider.login", "Sign in", .Page("/login/pty_"))?
-    provider_wait(mut b, "the link and the code", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://vercel.com/oauth/device') && /[A-Z0-9]{4}-[A-Z0-9]{4}/.test(document.querySelector('.signin').innerText)", 60)?
-    b.look("sign-in-fx")?
-    b.click_for("login.back", .Page("/fleet"))?
-    w.vault()?
-    provider_open(mut b, w, "Bot server", "fx")?
-    b.fill("program-key.value", "vck_journey_this_key_was_never_made")?
-    b.click_for("program-key.save", .Text("Saved. The servers use it now."))?
-    b.see("There is one.", "#provider")?
-    b.click_and_answer("program-key.drop", true, .Text("Removed."))?
-}
-
 /// Everything that is built and that only somebody with an account can see working.
 priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A server can keep Claude away from the browser of a person")?
@@ -188,7 +187,4 @@ priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.feature("Pictures of Codex")
     b.step("Codex makes a picture")?
     b.end_feature(.Err(Fault.Missing("Codex is not signed in on this machine")))
-    b.feature("Further programs")
-    b.step("Turns of fx, Kiro, Muse Code and Grok Build")?
-    fail Fault.Missing("Nobody is signed in to fx, Kiro, Muse Code or Grok Build on this machine")
 }

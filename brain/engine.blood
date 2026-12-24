@@ -147,6 +147,8 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         if !w.is_open(t.workspace) { continue }
         if !t.project.is_empty() && w.is_cloning(t.project) { continue }
+        // A thread or a routine from before can have a provider that is gone. The default model goes on when it may.
+        if t.provider is .Other { .. } { w.end_turn(id, wire.End { result: .Failed, error: t.provider.gone() }); continue }
         let refused = w.project_refuses(t)
         if !refused.is_empty() { w.end_turn(id, wire.End { result: .Failed, error: refused }); continue }
         let .Some(host) = w.pick_host(t) else { continue }
@@ -542,21 +544,8 @@ pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { 
     w.touch("head:$thread")
 }
 
-/// What a server offers. While it still looks at its programs, the ones that it does not know yet are as they were.
-priv fn known_offers(before: Vec<wire.Offer>, hello: wire.Hello) -> Vec<wire.Offer> {
-    let out = hello.providers.clone()
-    if !hello.looks { return out }
-    for b in before {
-        if !(b.provider is .Other { .. }) { continue }
-        let there = false
-        for o in mut out { if o.provider == b.provider {
-            there = true
-            if o.busy == "Checking" { o = wire.Offer { busy: "Checking", ..b.clone() } }
-        } }
-        if !there { out.push(b.clone()) }
-    }
-    out
-}
+/// What a server offers of the providers that Noe has. An older agent can name others.
+priv fn known_offers(hello: wire.Hello) -> Vec<wire.Offer> { hello.providers.filter { o => !(o.provider is .Other { .. }) } }
 
 /// The server says which turns it runs. A turn that it has forgotten, for example after a crash, ends here.
 pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change } {
@@ -570,7 +559,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.version = hello.version.clone()
         h.system = hello.system.clone()
         let before = h.offers.clone()
-        h.offers = known_offers(before, hello)
+        h.offers = known_offers(hello)
         // A program that was too slow this time still has its commands.
         for o in mut h.offers { if o.commands.is_empty() { for b in before { if b.provider == o.provider { o.commands = b.commands.clone() } } } }
         h.gate = hello.gate

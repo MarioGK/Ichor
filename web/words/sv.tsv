@@ -410,7 +410,6 @@ Added a project	Lade till ett projekt
 Added a repository to a thread	Lade till ett repo i en tråd
 Added a server	Lade till en server
 Added a server over SSH	Lade till en server via SSH
-Added an agent of the ACP Registry	Lade till en agent från ACP-registret
 Added an own agent	Lade till en egen agent
 Added by hand	Tillagd för hand
 Added by the bot	Tillagd av boten
@@ -627,7 +626,6 @@ Anthropic Console · API key	Anthropic Console · API-nyckel
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity: inte inloggad
 Any	Valfri
-Any agent that speaks ACP over its input and output.	Vilken agent som helst som talar ACP via sin in- och utdata.
 Any font of this device. Empty takes the usual one	Valfritt teckensnitt på den här enheten. Tomt används det vanliga
 Any other webhook	Alla andra webhooks
 Any server	Valfri server
@@ -697,7 +695,6 @@ As in Settings, Threads	Som under Inställningar, Trådar
 As in the settings of other programs. Tokens in it go into the vault.	Som i inställningarna i andra program. Tokens i den går till valvet.
 As in the workspace	Som i arbetsytan
 As text	Som text
-As the agent has it	Så som agenten har det
 As usual	Som vanligt
 As usual in the language	Som vanligt i språket
 As usual: *	Som vanligt: *
@@ -756,7 +753,6 @@ Asking for the changes…	Hämtar ändringarna…
 Asking for the labels…	Hämtar etiketterna…
 Asking one repository…	Frågar ett repositorium…
 Asking one tracker…	Frågar ett ärendesystem…
-Asking the ACP Registry…	Frågar ACP-registret…
 Asking the agent…	Frågar agenten…
 Asking the server for this sign-in…	Frågar servern om den här inloggningen…
 Asking the server…	Frågar servern…
@@ -2154,7 +2150,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	Exakt som lev
 Example	Exempel
 Exception for	Undantag för
 Existing CLI sign-in on each server	Befintlig CLI-inloggning på varje server
-Existing Pi sign-in on each server	Befintlig Pi-inloggning på varje server
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	Befintliga kloner ligger kvar på sin plats. Lokala adresser använder localhost. Varje förråd behåller ett eget adress-ID.
 Existing links	Befintliga länkar
 Existing worktree	Befintligt worktree
@@ -2631,7 +2626,6 @@ Granted	Beviljad
 Grayscale	Gråskala
 Green	Grön
 Green / red	Grön / röd
-Grok Build	Grok Build
 Grok Build API key	API-nyckel för Grok Build
 Groq	Groq
 Group	Grupp
@@ -2786,7 +2780,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	I ett fönster ovanför sidan
 In answers and in previews of Markdown	I svar och i förhandsvisningar av Markdown
 In code, changes and files. Each block has its own button too	I kod, ändringar och filer. Varje block har också en egen knapp
-In every folder	I varje mapp
 In progress	Pågår
 In sections by state	Uppdelat efter status
 In the background	I bakgrunden
@@ -3617,7 +3610,6 @@ Moved.	Flyttad.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Flyttar mappen för ett projekt framåt när den ligger på huvudgrenen och inte har några egna ändringar eller incheckningar.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Flyttas till * när den här turen avslutas. Om du skickar ett meddelande stannar tråden här i stället.
 Moving to *. It makes the folder.	Flyttas till *. Det skapar mappen.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE pekar på filen /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, som inte går att läsa.
 Name	Namn
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Namnge en Git-gren för uppgiften nedan. En annan agent utför uppgiften: starta den inte och svara inte på den.
@@ -4596,7 +4588,6 @@ Phones show a PDF only by itself.	Telefoner visar en PDF ensam.
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Telefoner visar de första fyra aktiverade flikarna plus Inställningar längst ned. Sparas på den här enheten.
 Photos	Foton
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	Välj från sidan
 Picture	Bild
@@ -5236,7 +5227,6 @@ Saved. New conversations use these settings.	Sparat. Nya trådar använder de h�
 Saved. New terminals use it.	Sparat. Nya terminaler använder den.
 Saved. Restart the exporter to begin.	Sparat. Starta om exportören för att börja.
 Saved. The accounts start again with it in a moment.	Sparat. Kontona startar om med det inom kort.
-Saved. The servers get it now.	Sparat. Servrarna får det nu.
 Saved. The servers use it now.	Sparat. Servrarna använder det nu.
 Saves by itself.	Sparas automatiskt.
 Saving *.	Sparar *.
@@ -5296,7 +5286,6 @@ Search pull requests	Sök pull requests
 Search settings	Sök i inställningar
 Search shortcuts	Sök genvägar
 Search skills.sh	Sök på skills.sh
-Search the ACP Registry	Sök i ACP-registret
 Search the log	Sök i loggen
 Search the skills registry	Sök i skill-registret
 Search the web for the dusk at the harbor	Sök på webben efter skymningen vid hamnen
@@ -6096,7 +6085,6 @@ That server is gone. Choose another and save again.	Servern finns inte längre. 
 That thread may do more than this link, so you cannot write to it.	Tråden kan göra mer än den här länken, så du kan inte skriva till den.
 That turn is no longer running.	Turen körs inte längre.
 That worker is offline.	Den arbetaren är offline.
-The ACP Registry has no such agent.	ACP Registry har ingen sådan agent.
 The GitHub code expired. Sign in again.	Koden från GitHub har gått ut. Logga in igen.
 The JSON list of stops	JSON-listan med stopp
 The MCP server could not complete the request.	MCP-servern kunde inte slutföra begäran.

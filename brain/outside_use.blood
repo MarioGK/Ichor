@@ -2,7 +2,7 @@
 /// person allowed it for that program. Only the numbers come here.
 namespace brain
 
-priv const PROGRAMS_READ: [(str, str); 5] = [("claude", "Claude"), ("codex", "Codex"), ("pi", "Pi"), ("cursor", "Grok Build"), ("muse", "Muse Code")]
+priv const PROGRAMS_READ: [(str, str); 2] = [("claude", "Claude"), ("codex", "Codex")]
 priv const CONSENT: str = "usage.outside"
 priv const FOUND: str = "usage.outside-found"
 

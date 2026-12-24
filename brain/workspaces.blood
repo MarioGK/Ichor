@@ -276,7 +276,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
         "orders" => return false
         "details" => if split_part(rest).1 != person_key(user) { return false }
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }
-        "fleet" | "host" | "providers" | "registry" | "updates" => return true
+        "fleet" | "host" | "providers" | "updates" => return true
         "providerone" => return w.in_all(user)
         "backups" => return w.owns_all(user)
         "elastic" => return w.in_all(user)

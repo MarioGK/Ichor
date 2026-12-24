@@ -194,13 +194,13 @@ priv fn endpoint_service_steps(mut b: Browser, w: World, port: u64) needs { Driv
 priv fn endpoint_time(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A slow program gets more time with a variable of the server")?
     w.stop_agents()?
-    w.agent_env = ["NOE_PI_PROBE_TIMEOUT_MS=500"]
+    w.agent_env = ["NOE_OPENCODE_PROBE_TIMEOUT_MS=50"]
     w.start_agents_again()?
     b.open("${w.origin}/settings/providers")?
-    provider_shows(mut b, "Work server", "Pi", "Error", 60)?
+    provider_shows(mut b, "Work server", "OpenCode", "Error", 60)?
     w.stop_agents()?
-    w.agent_env = ["NOE_PI_PROBE_TIMEOUT_MS=60000"]
+    w.agent_env = ["NOE_OPENCODE_PROBE_TIMEOUT_MS=60000"]
     w.start_agents_again()?
-    provider_shows(mut b, "Work server", "Pi", "Ready", 90)?
+    provider_wait(mut b, "OpenCode answered in time", "(r => r && /\\d+\\.\\d+/.test(r.querySelector('.provider-version')?.textContent ?? '') && r.querySelector('.badge').textContent !== 'Error')(${provider_row("Work server", "OpenCode")})", 90)?
     b.proves("t3.providers.probe-timeouts")
 }

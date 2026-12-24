@@ -109,11 +109,6 @@ pub fn sign_of(name: str) -> str {
         "Codex" => "hex/green"
         "Antigravity" => "lift/blue"
         "OpenCode" => "frame/slate"
-        "Grok Build" => "bolt/slate"
-        "Kiro" => "layers/violet"
-        "Pi" => "terminal/teal"
-        "Muse Code" => "spark/sky"
-        "fx" => "code/orange"
         _ => ""
     }
 }

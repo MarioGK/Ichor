@@ -98,8 +98,8 @@ fn claude_media(job: Job) -> str needs { std.sys.Fs } {
     out
 }
 
-/// The same for ACP: sound as itself, everything else as a resource with its type.
-fn acp_media(job: Job) -> str needs { std.sys.Fs } {
+/// The same for Antigravity: sound as itself, everything else as a resource with its type.
+fn agy_media(job: Job) -> str needs { std.sys.Fs } {
     let out = ""
     for m in job.media {
         let data = std.enc.base64_str(std.sys.Fs.read(m.path) catch { _ => continue }, .Standard)

@@ -115,7 +115,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Live guest links | Watch and send approved messages | T3 | none | Later |
 | Backup and diagnostics pages | Trust | T3 | fleet health only | R5 |
 | Dictation with clean-up, better voices | Voice | both | none | R5 |
-| More CLIs: Cursor, Kiro, Grok and others | Choice | both | Claude, Codex, Antigravity and OpenCode | Later |
+| More CLIs: Cursor, Kiro, Grok and others | Choice | both | Claude, Codex, Antigravity and OpenCode | No: the owner wants these four only |
 | Several installations linked | Threads of another Noe | T3 | none | Later |
 | Plugins | Panels and commands by others | Orca | none | Later |
 

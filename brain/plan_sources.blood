@@ -7,15 +7,13 @@ fn source_label(kind: str) -> str {
         "glm" => "GLM Coding Plan"
         "go" => "OpenCode Go"
         "console" => "OpenCode Console"
-        "cursor" => "Grok Build"
-        "cursor-key" => "Grok Build API key"
         "claude" => "Claude plan"
         _ => "Limits as JSON"
     }
 }
 
 fn source_kind(label: str) -> str {
-    for kind in ["hub", "glm", "go", "console", "cursor", "cursor-key", "claude"] { if source_label(kind) == label { return kind.clone() } }
+    for kind in ["hub", "glm", "go", "console", "claude"] { if source_label(kind) == label { return kind.clone() } }
     "http"
 }
 
@@ -24,7 +22,6 @@ fn source_url(kind: str, base: str) -> str {
         "glm" => "$base/api/monitor/usage/quota/limit"
         "go" => "https://opencode.ai/zen/go/v1/usage"
         "console" => "$base/api/experimental/usage/limits"
-        "cursor" | "cursor-key" => "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
         "claude" => "https://api.anthropic.com/api/oauth/usage"
         _ => base.clone()
     }
@@ -41,18 +38,6 @@ priv fn source_time(v: std.json.Value, name: str) -> u64 {
 }
 
 priv fn source_percent(n: f64) -> u64 { std.f64.round(std.num.clamp(n, 0.0, 100.0)).to_u64() }
-
-fn grok_windows(v: std.json.Value) -> Vec<wire.Quota> {
-    let out: Vec<wire.Quota> = []
-    let start = source_time(v, "billingCycleStart")
-    let until = source_time(v, "billingCycleEnd")
-    let period = if start > 0 && until > start { until - start } else { 0 }
-    let plan = v.get("planUsage") ?? .Null
-    for (id, name) in [("autoPercentUsed", "Monthly Auto"), ("apiPercentUsed", "Monthly API"), ("totalPercentUsed", "Monthly total")] {
-        if (plan.get(id) ?? .Null).as_f64() is .Some(n) { out.push(wire.Quota { provider: .Other { id: "cursor" }, name: name.clone(), used: source_percent(n), until, period }) }
-    }
-    out
-}
 
 priv fn budget_window(b: std.json.Value, label: str, spent: f64) -> wire.Quota {
     let limit = (b.get("limit") ?? .Null).as_f64() ?? 0.0
@@ -93,7 +78,7 @@ fn read_plan_source(a: LimitAddress, v: std.json.Value) -> Result<Vec<AddressAcc
         if p.quotas.is_empty() && p.credits.is_empty() { return .Err("Claude returned no plan.") }
         return .Ok([AddressAccount { id: "plan", provider: "claude", name: a.name.clone(), limits: bounded_quotas(p.quotas), credits: bounded_credits(p.credits) }])
     }
-    let windows = if a.kind == "cursor" || a.kind == "cursor-key" { grok_windows(v) } else { opencode_windows(v) }
+    let windows = opencode_windows(v)
     if windows.is_empty() { return .Err("${source_label(a.kind)} reported no limits. Check the account and its plan.") }
     .Ok([AddressAccount { id: "plan", provider: windows[0].provider.name(), name: a.name.clone(), limits: bounded_quotas(windows) }])
 }

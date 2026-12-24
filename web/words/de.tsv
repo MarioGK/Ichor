@@ -410,7 +410,6 @@ Added a project	Projekt hinzugefügt
 Added a repository to a thread	Hinzugefügt zu einem Thread: ein Repository
 Added a server	Server hinzugefügt
 Added a server over SSH	Server per SSH hinzugefügt
-Added an agent of the ACP Registry	Agent aus der ACP-Registry hinzugefügt
 Added an own agent	Eigenen Agenten hinzugefügt
 Added by hand	Von Hand hinzugefügt
 Added by the bot	Vom Bot hinzugefügt
@@ -627,7 +626,6 @@ Anthropic Console · API key	Anthropic Console · API-Schlüssel
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity: nicht angemeldet
 Any	Beliebig
-Any agent that speaks ACP over its input and output.	Jeder Agent, der ACP über seine Ein- und Ausgabe spricht.
 Any font of this device. Empty takes the usual one	Jede Schrift dieses Geräts. Leer verwendet die übliche
 Any other webhook	Jeder andere Webhook
 Any server	Jeder Server
@@ -697,7 +695,6 @@ As in Settings, Threads	Wie unter Einstellungen, Threads
 As in the settings of other programs. Tokens in it go into the vault.	Wie in den Einstellungen anderer Programme. Tokens darin werden im Tresor abgelegt.
 As in the workspace	Wie im Arbeitsbereich
 As text	Als Text
-As the agent has it	So, wie der Agent es hat
 As usual	Wie gewohnt
 As usual in the language	Wie in der Sprache üblich
 As usual: *	Wie gewohnt: *
@@ -756,7 +753,6 @@ Asking for the changes…	Änderungen werden angefordert…
 Asking for the labels…	Labels werden angefordert…
 Asking one repository…	Ein Repository wird abgefragt…
 Asking one tracker…	Fragt einen Tracker…
-Asking the ACP Registry…	ACP-Registry wird abgefragt…
 Asking the agent…	Agent wird gefragt…
 Asking the server for this sign-in…	Server wird für diese Anmeldung gefragt…
 Asking the server…	Der Server wird gefragt…
@@ -2156,7 +2152,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	Genau wie der
 Example	Beispiel
 Exception for	Ausnahme für
 Existing CLI sign-in on each server	Bestehende CLI-Anmeldung auf jedem Server
-Existing Pi sign-in on each server	Bestehende Pi-Anmeldung auf jedem Server
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	Bestehende Klone bleiben erhalten. Lokale Adressen verwenden localhost. Jedes Repository behält eine eigene Adress-ID.
 Existing links	Bestehende Links
 Existing worktree	Bestehender Worktree
@@ -2634,7 +2629,6 @@ Granted	Erteilt
 Grayscale	Graustufen
 Green	Grün
 Green / red	Grün / Rot
-Grok Build	Grok Build
 Grok Build API key	Grok-Build-API-Schlüssel
 Groq	Groq
 Group	Gruppe
@@ -2789,7 +2783,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	In einem Fenster über der Seite
 In answers and in previews of Markdown	In Antworten und in Vorschauen von Markdown
 In code, changes and files. Each block has its own button too	Im Code, bei Änderungen und in Dateien. Jeder Block hat außerdem seine eigene Schaltfläche
-In every folder	In jedem Ordner
 In progress	In Arbeit
 In sections by state	In Abschnitten nach Status
 In the background	Im Hintergrund
@@ -3621,7 +3614,6 @@ Moved.	Verschoben.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Rückt den Ordner eines Projekts auf seinem Hauptbranch vor, wenn es keine eigenen Änderungen oder Commits hat.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Wird nach * verschoben, wenn dieser Durchgang endet. Eine Nachricht senden hält es stattdessen hier.
 Moving to *. It makes the folder.	Wird nach * verschoben. Dabei wird der Ordner erstellt.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE nennt die Datei /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, die nicht gelesen werden kann.
 Name	Name
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Benenne einen Git-Branch für die Aufgabe unten. Ein anderer Agent erledigt die Aufgabe: Starte sie nicht und antworte nicht darauf.
@@ -4600,7 +4592,6 @@ Phones show a PDF only by itself.	Auf Telefonen wird ein PDF nur allein angezeig
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Telefone zeigen die ersten vier aktivierten Tabs sowie die Einstellungen unten. Auf diesem Gerät gespeichert.
 Photos	Fotos
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	Auf der Seite auswählen
 Picture	Bild
@@ -5240,7 +5231,6 @@ Saved. New conversations use these settings.	Gespeichert. Neue Threads verwenden
 Saved. New terminals use it.	Gespeichert. Neue Terminals verwenden es.
 Saved. Restart the exporter to begin.	Gespeichert. Starte den Exporter neu, um zu beginnen.
 Saved. The accounts start again with it in a moment.	Gespeichert. Die Konten starten gleich wieder damit.
-Saved. The servers get it now.	Gespeichert. Die Server erhalten es jetzt.
 Saved. The servers use it now.	Gespeichert. Die Server verwenden es jetzt.
 Saves by itself.	Wird automatisch gespeichert.
 Saving *.	* wird gespeichert.
@@ -5300,7 +5290,6 @@ Search pull requests	Pull Requests durchsuchen
 Search settings	Einstellungen durchsuchen
 Search shortcuts	Kurzbefehle durchsuchen
 Search skills.sh	In skills.sh suchen
-Search the ACP Registry	ACP-Registry durchsuchen
 Search the log	Protokoll durchsuchen
 Search the skills registry	Skill-Registry durchsuchen
 Search the web for the dusk at the harbor	Im Web nach der Dämmerung am Hafen suchen
@@ -6102,7 +6091,6 @@ That server is gone. Choose another and save again.	Dieser Server ist nicht mehr
 That thread may do more than this link, so you cannot write to it.	Dieser Thread kann mehr als dieser Link, deshalb kannst du hier nicht schreiben.
 That turn is no longer running.	Dieser Durchgang läuft nicht mehr.
 That worker is offline.	Dieser Worker ist offline.
-The ACP Registry has no such agent.	Die ACP-Registry hat keinen solchen Agenten.
 The GitHub code expired. Sign in again.	Der GitHub-Code ist abgelaufen. Melde dich erneut an.
 The JSON list of stops	Die JSON-Liste der Stopps
 The MCP server could not complete the request.	Der MCP-Server konnte die Anfrage nicht verarbeiten.

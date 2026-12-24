@@ -1,4 +1,4 @@
-/// Scans and imports CLI conversations of Claude Code, Codex and Pi on the worker.
+/// Scans and imports CLI conversations of Claude Code and Codex on the worker.
 /// Nothing runs inside the brain; every folder check and JSONL read stays here.
 namespace agent
 
@@ -26,7 +26,7 @@ priv struct ParsedSession {
     broken: bool,
 }
 
-/// Scans `~/.claude/projects`, `~/.codex/sessions` and `~/.pi` (or an explicit root folder).
+/// Scans `~/.claude/projects` and `~/.codex/sessions` (or an explicit root folder).
 pub fn scan_sessions(setup: Setup, root: str) -> wire.ScanReport needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let custom_root = !root.trim().is_empty()
     let base = session_base(root)
@@ -39,7 +39,6 @@ pub fn scan_sessions(setup: Setup, root: str) -> wire.ScanReport needs { std.sys
     let sources: Vec<(str, Vec<str>)> = [
         ("claude", ["$base/.claude/projects"]),
         ("codex", ["$base/.codex/sessions"]),
-        ("pi", ["$base/.pi/sessions", "$base/.pi/agent/sessions"]),
     ]
     for src in sources {
         let files: Vec<SessionFile> = []
@@ -107,7 +106,6 @@ pub fn import_sessions(setup: Setup, root: str, projects: Vec<str>, already: Vec
     let sources: Vec<(str, Vec<str>)> = [
         ("claude", ["$base/.claude/projects"]),
         ("codex", ["$base/.codex/sessions"]),
-        ("pi", ["$base/.pi/sessions", "$base/.pi/agent/sessions"]),
     ]
     for src in sources {
         let hit_cap = false
@@ -246,7 +244,7 @@ priv fn is_excluded_dir(path: str, base: str, home: str, custom_root: bool) -> b
     false
 }
 
-/// Parses one JSONL session file from Claude Code, Codex or Pi.
+/// Parses one JSONL session file from Claude Code or Codex.
 /// Keeps only visible text messages (first prompt + newest up to `IMPORT_MSG_LIMIT`), no tool calls or attachments.
 priv fn parse_session_file(f: SessionFile, keep_messages: bool) -> ParsedSession needs { std.sys.Fs } {
     let out = ParsedSession {
@@ -337,7 +335,7 @@ priv fn extract_visible_message(v: std.json.Value, rec_type: str) -> (str, str) 
     if rec_type == "tool_use" || rec_type == "tool_result" || rec_type == "function_call" || rec_type == "function_call_output" { return ("", "") }
     let payload_type = word(v, "payload.type")
     if payload_type == "function_call" || payload_type == "function_call_output" || payload_type == "tool_use" || payload_type == "tool_result" { return ("", "") }
-    // Determine role from Claude Code (`message.role` or `type`), Codex (`payload.role`), or Pi (`role`).
+    // Determine role from Claude Code (`message.role` or `type`), Codex (`payload.role`), or `role`.
     let raw_role = first_non_empty([word(v, "message.role"), word(v, "payload.role"), word(v, "role"), if rec_type == "user" || rec_type == "assistant" { rec_type.clone() } else { "" }])
     let role = match std.text.lower(raw_role) {
         "user" | "human" => "user"

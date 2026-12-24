@@ -1,17 +1,6 @@
 /// Account-wide reports from providers. The agent returns only the amounts and dates used in Limits.
 namespace agent
 
-fn muse_windows(v: std.json.Value) -> Vec<wire.Quota> {
-    let out: Vec<wire.Quota> = []
-    for key in ["window", "weekly"] {
-        let r = field(v, key)
-        if !field(r, "usedPercent").is_number() || count(r, "resetsAtMs") == 0 { continue }
-        let minutes = if key == "weekly" { 10080 } else { std.num.min(count(r, "windowDurationMins"), 525600) }
-        out.push(wire.Quota { provider: .Other { id: "muse" }, name: if key == "weekly" { "7 days" } else { "Session" }, period: minutes * 60, until: count(r, "resetsAtMs") / 1000, used: percent(field(r, "usedPercent")) })
-    }
-    out
-}
-
 fn claude_address(key: str) -> str needs { std.sys.Process } fails { Refused } {
     let v = service_call("claude-plan", "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", key, "", 25)?
     let p = wire.Plans { credits: claude_grants(v) }
@@ -85,7 +74,6 @@ priv fn hub_usage(base: str, key: str, f: std.json.Value) -> Vec<wire.Quota> nee
     let url = match kind {
         "codex" => "https://chatgpt.com/backend-api/wham/usage"
         "claude" => "https://api.anthropic.com/api/oauth/usage"
-        "xai" | "grok" | "cursor" => "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
         _ => return []
     }
     let headers = "\"Authorization\":\"Bearer $$TOKEN$$\""
@@ -94,7 +82,6 @@ priv fn hub_usage(base: str, key: str, f: std.json.Value) -> Vec<wire.Quota> nee
         headers.push(",\"OpenAI-Beta\":\"codex-1\",\"Originator\":\"Codex Desktop\"")
         if word(f, "id_token.chatgpt_account_id") != "" { headers.push(",\"ChatGPT-Account-Id\":${quoted(word(f, "id_token.chatgpt_account_id"))}") }
     }
-    if kind == "xai" || kind == "grok" || kind == "cursor" { headers.push(",\"x-xai-token-auth\":\"xai-grok-cli\",\"x-grok-client-version\":\"1.0.77\",\"User-Agent\":\"grok-cli/1.0.77\"") }
     let body = "{\"method\":\"GET\",\"url\":${quoted(url)},\"auth_index\":${quoted(index)},\"header\":{$headers}}"
     let r = service_call("hub", "$base/api-call", key, body, 6) catch { _ => return [] }
     if count(r, "status_code") != 200 { return [] }
@@ -110,12 +97,6 @@ priv fn hub_usage(base: str, key: str, f: std.json.Value) -> Vec<wire.Quota> nee
             let w = field(payload, "rate_limit.$k")
             let period = count(w, "limit_window_seconds")
             if field(w, "used_percent").is_number() { out.push(wire.Quota { provider: .Codex, name: window_name(period / 60), period, used: percent(field(w, "used_percent")), until: count(w, "reset_at"), plan: word(payload, "plan_type") }) }
-        }
-    } else {
-        let until = moment(field(payload, "config.currentPeriod.end"))
-        let start = moment(field(payload, "config.currentPeriod.start"))
-        if until > start || field(payload, "config.creditUsagePercent").is_number() {
-            out.push(wire.Quota { provider: .Other { id: "cursor" }, name: if word(payload, "config.currentPeriod.type").ends_with("WEEKLY") { "Weekly" } else { "Monthly" }, used: percent(field(payload, "config.creditUsagePercent")), until, period: until - std.num.min(start, until) })
         }
     }
     out

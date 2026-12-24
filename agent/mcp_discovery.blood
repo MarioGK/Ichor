@@ -107,7 +107,7 @@ def servers(provider,p,entries,project=''):
             safe = isinstance(v,str) and re.fullmatch(r'(?:(?:Bearer|Basic|Token) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}', v)
             values.append(k+('=' if command else ': ')+(v if safe else 'ENTER_VALUE'))
         add('server',provider,p,name,project=project,command=command,url=url,values='\n'.join(values)[:4000],disabled=d.get('disabled') is True or d.get('enabled') is False,unsupported=d.get('type')=='sse')
-for provider,p in [('Claude',home/'.claude.json'),('Claude',claude/'.claude.json'),('Codex',codex/'config.toml'),('Grok Build / Cursor',home/'.cursor/mcp.json'),('Kiro',home/'.kiro/settings/mcp.json'),('Antigravity',home/'.gemini/antigravity/mcp_config.json'),('Antigravity',home/'.gemini/config/mcp_config.json'),('fx',P(os.getenv('FX_HOME') or home/'.fx')/'mcp.json'),('OpenCode',home/'.config/opencode/opencode.json'),('Claude',work/'.mcp.json'),('Cursor',work/'.cursor/mcp.json'),('Codex',work/'.codex/config.toml')]:
+for provider,p in [('Claude',home/'.claude.json'),('Claude',claude/'.claude.json'),('Codex',codex/'config.toml'),('Antigravity',home/'.gemini/antigravity/mcp_config.json'),('Antigravity',home/'.gemini/config/mcp_config.json'),('OpenCode',home/'.config/opencode/opencode.json'),('Claude',work/'.mcp.json'),('Cursor',work/'.cursor/mcp.json'),('Codex',work/'.codex/config.toml')]:
     text = read(p)
     if not text: continue
     try: data=mapping(tomllib.loads(text) if p.suffix=='.toml' and tomllib else json.loads(text))

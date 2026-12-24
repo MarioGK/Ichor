@@ -410,7 +410,6 @@ Added a project	프로젝트를 추가했습니다
 Added a repository to a thread	스레드에 저장소를 추가함
 Added a server	서버를 추가함
 Added a server over SSH	SSH로 서버를 추가함
-Added an agent of the ACP Registry	ACP 레지스트리의 에이전트를 추가함
 Added an own agent	직접 만든 에이전트를 추가함
 Added by hand	직접 추가함
 Added by the bot	봇이 추가함
@@ -627,7 +626,6 @@ Anthropic Console · API key	Anthropic Console · API 키
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity: 로그인되지 않음
 Any	전체
-Any agent that speaks ACP over its input and output.	입출력으로 ACP를 사용하는 모든 에이전트.
 Any font of this device. Empty takes the usual one	이 기기의 아무 글꼴. 비워 두면 기본 글꼴 사용
 Any other webhook	다른 모든 웹훅
 Any server	모든 서버
@@ -697,7 +695,6 @@ As in Settings, Threads	설정, 스레드에서와 같이
 As in the settings of other programs. Tokens in it go into the vault.	다른 프로그램의 설정과 같습니다. 여기 있는 토큰은 볼트에 저장됩니다.
 As in the workspace	워크스페이스와 같이
 As text	텍스트로
-As the agent has it	에이전트에 있는 그대로
 As usual	평소와 같이
 As usual in the language	해당 언어의 기본 방식대로
 As usual: *	기본값: *
@@ -756,7 +753,6 @@ Asking for the changes…	변경 사항을 요청하는 중…
 Asking for the labels…	라벨을 요청하는 중…
 Asking one repository…	저장소 하나에 요청하는 중…
 Asking one tracker…	트래커 하나에 묻는 중…
-Asking the ACP Registry…	ACP 레지스트리에 요청하는 중…
 Asking the agent…	에이전트에 요청하는 중…
 Asking the server for this sign-in…	이 로그인을 위해 서버에 요청하는 중…
 Asking the server…	서버에 요청하는 중…
@@ -2156,7 +2152,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	제공업체�
 Example	예시
 Exception for	예외 대상
 Existing CLI sign-in on each server	각 서버의 기존 CLI 로그인
-Existing Pi sign-in on each server	각 서버의 기존 Pi 로그인
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	기존 클론은 그대로 유지됩니다. 로컬 주소는 localhost를 사용합니다. 각 저장소는 별도의 주소 ID를 유지합니다.
 Existing links	기존 링크
 Existing worktree	기존 워크트리
@@ -2634,7 +2629,6 @@ Granted	허용됨
 Grayscale	회색조
 Green	초록
 Green / red	녹색 / 빨간색
-Grok Build	Grok Build
 Grok Build API key	Grok Build API 키
 Groq	Groq
 Group	그룹
@@ -2789,7 +2783,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	페이지 위 창에서
 In answers and in previews of Markdown	답변과 Markdown 미리보기에서
 In code, changes and files. Each block has its own button too	코드, 변경 사항, 파일에서 사용할 수 있습니다. 각 블록에도 버튼이 있습니다
-In every folder	모든 폴더에서
 In progress	진행 중
 In sections by state	상태별 섹션
 In the background	백그라운드에서
@@ -3621,7 +3614,6 @@ Moved.	이동했습니다.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	프로젝트가 메인 브랜치에 있고 자체 변경이나 커밋이 없으면 폴더를 앞으로 옮깁니다.
 Moving to * when this turn ends. Sending a message keeps it here instead.	이번 턴이 끝나면 *(으)로 옮깁니다. 메시지를 보내면 여기에 그대로 둡니다.
 Moving to *. It makes the folder.	*(으)로 옮기는 중입니다. 폴더를 만듭니다.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE이 가리키는 파일 /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json을 읽을 수 없습니다.
 Name	이름
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	아래 작업의 Git 브랜치 이름을 정하세요. 작업은 다른 에이전트가 합니다. 시작하지도, 답하지도 마세요.
@@ -4600,7 +4592,6 @@ Phones show a PDF only by itself.	휴대폰에서는 PDF만 단독으로 표시
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	휴대폰에는 사용 중인 탭 중 처음 네 개와 하단의 설정이 표시됩니다. 이 기기에 저장됩니다.
 Photos	사진
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	페이지에서 선택
 Picture	사진
@@ -5240,7 +5231,6 @@ Saved. New conversations use these settings.	저장됨. 새 스레드에 이 설
 Saved. New terminals use it.	저장됨. 새 터미널부터 적용됩니다.
 Saved. Restart the exporter to begin.	저장했습니다. 익스포터를 다시 시작하면 시작됩니다.
 Saved. The accounts start again with it in a moment.	저장됨. 곧 계정이 이것으로 다시 시작됩니다.
-Saved. The servers get it now.	저장했습니다. 서버에 바로 반영됩니다.
 Saved. The servers use it now.	저장됨. 이제 서버에서 이를 사용합니다.
 Saves by itself.	자동으로 저장됨.
 Saving *.	*을(를) 저장하는 중.
@@ -5300,7 +5290,6 @@ Search pull requests	풀 리퀘스트 검색
 Search settings	설정 검색
 Search shortcuts	단축키 검색
 Search skills.sh	skills.sh 검색
-Search the ACP Registry	ACP 레지스트리 검색
 Search the log	로그 검색
 Search the skills registry	스킬 레지스트리 검색
 Search the web for the dusk at the harbor	항구의 황혼을 웹에서 검색
@@ -6102,7 +6091,6 @@ That server is gone. Choose another and save again.	해당 서버가 없습니�
 That thread may do more than this link, so you cannot write to it.	이 스레드는 이 링크로 할 수 있는 것보다 많은 작업을 할 수 있어 여기서는 쓸 수 없습니다.
 That turn is no longer running.	이 턴은 더 이상 실행되지 않습니다.
 That worker is offline.	이 워커는 오프라인입니다.
-The ACP Registry has no such agent.	ACP 레지스트리에 해당 에이전트가 없습니다.
 The GitHub code expired. Sign in again.	GitHub 코드가 만료되었습니다. 다시 로그인하세요.
 The JSON list of stops	중단 지점의 JSON 목록
 The MCP server could not complete the request.	MCP 서버가 요청을 완료하지 못했습니다.

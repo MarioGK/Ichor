@@ -410,7 +410,6 @@ Added a project	プロジェクトを追加しました
 Added a repository to a thread	リポジトリをスレッドに追加しました
 Added a server	サーバーを追加しました
 Added a server over SSH	SSH でサーバーを追加しました
-Added an agent of the ACP Registry	ACP レジストリのエージェントを追加しました
 Added an own agent	独自のエージェントを追加しました
 Added by hand	手動で追加しました
 Added by the bot	ボットによって追加
@@ -627,7 +626,6 @@ Anthropic Console · API key	Anthropic Console · API キー
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity：サインインしていません
 Any	任意
-Any agent that speaks ACP over its input and output.	入出力で ACP を話すすべてのエージェント
 Any font of this device. Empty takes the usual one	この端末の任意のフォント。空欄なら通常のフォントを使用
 Any other webhook	他のWebhook
 Any server	任意のサーバー
@@ -697,7 +695,6 @@ As in Settings, Threads	設定、スレッドと同じ
 As in the settings of other programs. Tokens in it go into the vault.	他のプログラムの設定と同じです。ここに入力したトークンは保管庫に入ります。
 As in the workspace	ワークスペースと同じ
 As text	テキストとして
-As the agent has it	エージェントが持つとおり
 As usual	いつも通り
 As usual in the language	言語の標準に従う
 As usual: *	いつも通り: *
@@ -756,7 +753,6 @@ Asking for the changes…	変更内容を取得中…
 Asking for the labels…	ラベルを取得中…
 Asking one repository…	1つのリポジトリに問い合わせ中…
 Asking one tracker…	トラッカーを確認中…
-Asking the ACP Registry…	ACP レジストリに問い合わせ中…
 Asking the agent…	エージェントに問い合わせ中…
 Asking the server for this sign-in…	このサインインについてサーバーに確認中…
 Asking the server…	サーバーに問い合わせ中…
@@ -2156,7 +2152,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	プロバイ�
 Example	例
 Exception for	例外
 Existing CLI sign-in on each server	各サーバーの既存の CLI サインイン
-Existing Pi sign-in on each server	各サーバーの既存の Pi サインイン
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	既存のクローンはそのまま残ります。ローカルアドレスには localhost を使います。各リポジトリーは個別のアドレス ID を保持します。
 Existing links	既存のリンク
 Existing worktree	既存のワークツリー
@@ -2634,7 +2629,6 @@ Granted	許可済み
 Grayscale	グレースケール
 Green	緑
 Green / red	緑 / 赤
-Grok Build	Grok Build
 Grok Build API key	Grok Build API キー
 Groq	Groq
 Group	グループ
@@ -2789,7 +2783,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	ページの上に表示されるウィンドウで
 In answers and in previews of Markdown	回答と Markdown のプレビューで
 In code, changes and files. Each block has its own button too	コード、変更、ファイルで。各ブロックにも専用のボタンがあります
-In every folder	すべてのフォルダーで
 In progress	進行中
 In sections by state	状態別のセクションで
 In the background	バックグラウンドで
@@ -3621,7 +3614,6 @@ Moved.	移動しました。
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	メインブランチにあり、独自の変更もコミットもないとき、プロジェクトのフォルダーを早送りします。
 Moving to * when this turn ends. Sending a message keeps it here instead.	このターンの終了時に * に移動します。メッセージを送信すると、ここに残ります。
 Moving to *. It makes the folder.	* に移動します。フォルダーを作成します。
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILEで指定されたファイル /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json を読み取れません。
 Name	名前
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	以下のタスクのGitブランチ名を付けてください。タスクは別のエージェントが行います。開始も回答もしないでください。
@@ -4600,7 +4592,6 @@ Phones show a PDF only by itself.	スマートフォンではPDFを単独で表�
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	スマホでは、有効なタブのうち最初の4つと、下部の設定を表示します。この端末に保存されます。
 Photos	写真
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	ページから選択
 Picture	画像
@@ -5240,7 +5231,6 @@ Saved. New conversations use these settings.	保存しました。新しいス�
 Saved. New terminals use it.	保存しました。新しいターミナルで使われます。
 Saved. Restart the exporter to begin.	保存しました。エクスポーターを再起動して開始してください。
 Saved. The accounts start again with it in a moment.	保存しました。まもなくアカウントが新しい設定で再開します。
-Saved. The servers get it now.	保存しました。サーバーに反映されました。
 Saved. The servers use it now.	保存しました。サーバーで使われています。
 Saves by itself.	自動で保存されます。
 Saving *.	*を保存しています。
@@ -5300,7 +5290,6 @@ Search pull requests	プルリクエストを検索
 Search settings	設定を検索
 Search shortcuts	ショートカットを検索
 Search skills.sh	skills.sh を検索
-Search the ACP Registry	ACP レジストリを検索
 Search the log	ログを検索
 Search the skills registry	スキルレジストリを検索
 Search the web for the dusk at the harbor	港の夕暮れをウェブで検索
@@ -6102,7 +6091,6 @@ That server is gone. Choose another and save again.	そのサーバーはなく�
 That thread may do more than this link, so you cannot write to it.	このスレッドはこのリンクより多くの操作ができるため、書き込めません。
 That turn is no longer running.	このターンはもう実行されていません。
 That worker is offline.	そのワーカーはオフラインです。
-The ACP Registry has no such agent.	ACP レジストリにそのエージェントはありません。
 The GitHub code expired. Sign in again.	GitHubのコードの有効期限が切れました。もう一度サインインしてください。
 The JSON list of stops	停止地点のJSONリスト
 The MCP server could not complete the request.	MCP サーバーがリクエストを完了できませんでした。

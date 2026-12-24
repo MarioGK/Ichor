@@ -156,7 +156,6 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
         loaded.vault_ready = !config.age_key.is_empty() && (std.sys.Fs.exists(config.age_key) ?? false)
-        loaded.open_services(config.age_key)
         loaded.open_endpoints(config.age_key)
         loaded.open_opencode(config.age_key)
         loaded.open_connections(config.age_key)

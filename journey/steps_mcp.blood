@@ -511,7 +511,7 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) 
     let plugin = "workers/.claude/plugins/cache/orchard/citrus/1/skills/zest"
     make_folder("${w.folder}/$plugin")?
     w.write("$plugin/SKILL.md", "---\nname: zest\ndescription: Grate the peel\n---\nGrate finely.")?
-    for (path, name) in [(".cursor/mcp.json", "grocery"), (".kiro/settings/mcp.json", "quantity"), (".fx/mcp.json", "yield"), (".gemini/antigravity/mcp_config.json", "season")] {
+    for (path, name) in [(".gemini/antigravity/mcp_config.json", "season")] {
         make_folder(std.path.parent("${w.folder}/workers/$path") ?? w.folder)?
         w.write("workers/$path", "{\"mcpServers\":{\"$name\":{\"url\":\"$base/counter/mcp\",\"disabled\":true}}}")?
     }
@@ -523,7 +523,7 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) 
     b.click_for("mcp.discover", .Text("Find in agents"))?
     b.choose("mcp.location", basket)?
     b.click_for("mcp.scan", .Text("treeview"))?
-    for name in ["grocery", "quantity", "yield", "season", "weights", "SSE import unsupported", "Basket tools"] { b.see(name, "#connectionlist")? }
+    for name in ["season", "weights", "SSE import unsupported", "Basket tools"] { b.see(name, "#connectionlist")? }
     b.wait_for("icon of the known server and no import for SSE", "[...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('treeview') && r.querySelector('img')?.naturalWidth===1) && [...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('oldstream') && !r.querySelector('[data-c=\"mcp.import\"]'))")?
     b.proves("t3.mcp.found-in-agents")
     b.open("${w.origin}/settings/skills")?

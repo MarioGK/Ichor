@@ -176,13 +176,12 @@ priv fn plan_meters(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn plan_windows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("OpenCode Go, Console budgets, Grok Build and Muse report their windows")?
+    b.step("OpenCode Go and Console budgets report their windows")?
     add_test_plan(mut b, w, "OpenCode Go", "GO_PLAN_KEY", "")?
     let console = std.sys.Env.var_non_empty("NOE_JOURNEY_CONSOLE_URL") ?? fail Fault.Missing("No test Console server.")
     add_test_plan(mut b, w, "OpenCode Console", "CONSOLE_PLAN_KEY", console)?
-    add_test_plan(mut b, w, "Grok Build API key", "GROK_PLAN_KEY", "")?
     b.open("${w.origin}/settings/usage?view=limits")?
-    for (provider, label) in [("opencode", "Go"), ("opencode", "budget"), ("cursor", "Monthly Auto"), ("cursor", "Monthly API"), ("muse", "Session"), ("muse", "7 days")] {
+    for (provider, label) in [("opencode", "Go"), ("opencode", "budget")] {
         if b.read("String(document.querySelector('#limits [data-provider=$provider]')?.innerText.includes('$label'))")? != "true" { fail Fault.Missing("The test workspace has no $provider plan with $label usage.") }
     }
     b.proves("t3.usage.opencode-grok-limits")
@@ -221,12 +220,12 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
     limits_wait(mut b, "accounts, asked")?
     let empty = b.sees("0 accounts, asked")?
     if empty { b.click_and_answer("address.remove", true, .Gone("Team hub"))? }
-    b.step("A hub with Codex, Claude and Grok accounts")?
+    b.step("A hub with Codex and Claude accounts")?
     if empty {
         let test_url = std.sys.Env.var_non_empty("NOE_JOURNEY_HUB_URL") ?? fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.")
         add_test_plan(mut b, w, "CLIProxyAPI", "HUB_KEY", test_url)?
     }
-    for name in ["codex", "claude", "cursor"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] [data-hub] .limit-window')")? }
+    for name in ["codex", "claude"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] [data-hub] .limit-window')")? }
     b.proves("t3.usage.cliproxy-hub")
 }
 

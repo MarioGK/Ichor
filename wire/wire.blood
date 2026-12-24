@@ -54,7 +54,7 @@ pub enum Do {
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
     /// `choices` are those of this server, such as ("chrome", "off").
-    Programs { list: Vec<Program>, mark: str, choices: Vec<Pair> = [] },
+    Programs { mark: str, choices: Vec<Pair> = [] },
 }
 
 /// The folder where a thread works.
@@ -67,7 +67,7 @@ pub enum Place {
     Bot { bot: str, branch: str },
     /// An empty folder.
     Scratch { thread: str },
-    /// No folder: the sign-in of a provider, only for `Do.Terminal`. `way` is the id of a `SignInWay`.
+    /// No folder: the sign-in of a provider, only for `Do.Terminal`. `way` is the kind of sign-in at a forge.
     Login { provider: Provider, account: str = "", way: str = "", home: str = "", shadow: str = "", binary: str = "" },
     /// What people attached to a thread, beside its folder and outside of Git.
     Beside { thread: str },
@@ -184,11 +184,10 @@ pub enum AgentTask {
     ForgeGit { program: str, web: str, user: str },
     PrivatePublish { ask: Publish, url: str },
     ForgeToken { program: str, web: str, user: str = "" },
-    Registry { fresh: bool = false },
     /// The models that an address like OpenAI names. The answer is `Vec<str>`.
     EndpointModels { endpoint: Endpoint },
     ScanSessions { root: str = "" },
-    /// Conversations from Claude Code, Codex and Pi outside Noe. See `chats.blood`.
+    /// Conversations from Claude Code and Codex outside Noe. See `chats.blood`.
     Chats { work: ChatWork },
     /// An owner-requested health check only. Speech and credentials stay out of this request.
     SpeechHealth { origin: str, seconds: u64 },
@@ -207,8 +206,6 @@ pub enum ProgramTask {
     History { programs: Vec<str>, days: u64 = 92 },
     /// Uses one saved reset of a plan. The same `key` never uses a second one. The answer is what the provider said.
     Reset { provider: Provider, credit: str, key: str },
-    /// Sessions and services of an agent that speaks ACP. See `provider.blood`.
-    Acp { provider: str, work: AcpWork },
     /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
     /// right now. The answer comes when it is done.
     SetUp { provider: str, what: str, binary: str = "" },
@@ -405,8 +402,6 @@ pub struct Hello {
     pub moves: bool = false,
     /// The mark of the last `Do.Programs` that it has, or "none". An agent that says nothing here does not know that order.
     pub programs: str = "",
-    /// It still looks at the further programs, so one that is not in `providers` can be there all the same.
-    pub looks: bool = false,
     /// The machine that it runs on. See `machine.blood`.
     pub about: Machine = Machine {},
     /// It knows `AgentTask.Git`.
@@ -427,7 +422,7 @@ pub struct Offer {
     pub modes: Vec<Mode> = [],
     /// What the program says about its models. Agents from before this field send only `models`.
     pub details: Vec<Model> = [],
-    /// The name for people, when the program or the registry says one.
+    /// The name for people, when the program says one.
     pub name: str = "",
     /// Why it is not ready, or what a person should know about it. `broken` means that it cannot run.
     pub note: str = "",
@@ -444,10 +439,6 @@ pub struct Offer {
     pub managed: bool = false,
     /// Where the program is on the server.
     pub path: str = "",
-    /// How somebody can sign in, when Noe does not know it by itself.
-    pub ways: Vec<SignInWay> = [],
-    /// What else it can do: "sessions", "delete", "load", "resume", "services", "fork" or "logout".
-    pub can: Vec<str> = [],
     /// What it knows after a slash. Empty when it does not say, or not yet.
     pub commands: Vec<Command> = [],
 }
@@ -694,7 +685,7 @@ pub struct BrowserApp { pub port: u64, pub name: str }
 /// In the error of a turn whose ChatGPT workspace has no credits left. Only an admin can change that.
 pub const WORKSPACE_LIMIT: str = "Your ChatGPT workspace has reached its limit."
 
-/// A project found while scanning Claude Code, Codex and Pi session folders on a worker.
+/// A project found while scanning Claude Code and Codex session folders on a worker.
 @derive(std.Json, std.Eq)
 pub struct ScannedProject {
     pub path: str,
@@ -727,7 +718,7 @@ pub struct ImportedMsg {
 
 @derive(std.Json)
 pub struct ImportedConv {
-    /// "claude", "codex" or "pi".
+    /// "claude" or "codex".
     pub source: str,
     pub session_id: str,
     pub project_path: str,

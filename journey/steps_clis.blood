@@ -1,4 +1,4 @@
-/// The programs of providers: a turn of Pi, installing the official releases, and updating them. The agents of these steps
+/// The programs of the providers: installing the official releases, and updating them. The agents of these steps
 /// find only copies in the folder of the journey, so no program of this machine is ever changed.
 namespace journey
 
@@ -11,15 +11,9 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         cli_old(mut b)?
         cli_update(mut b, w)?
         cli_alone(mut b, mut w)?
-        b.step("Pi and Claude answer after installation")?
+        b.step("Claude answers after installation")?
         fail Fault.Missing("Live provider calls disabled by NOE_SKIP_MODELS")
     }
-    b.step("Pi answers with its own protocol")?
-    if !(std.sys.Fs.exists("out/journey/tools/pi") ?? false) { fail Fault.Missing("Pi is not in out/journey/tools. journey/run.sh puts it there.") }
-    open_settings(mut b, "providers", "/settings/providers")?
-    provider_shows(mut b, "Work server", "Pi", "Ready", 60)?
-    provider_answer(mut b, w, "pi/anthropic/claude-haiku-5-5", "Indigo")?
-
     b.step("Servers start with old programs, or without any")?
     cli_ground(mut w)?
     b.open("${w.origin}/settings/providers")?
@@ -49,8 +43,8 @@ fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { 
     if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
 }
 
-/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Noe installed and an old Pi from
-/// npm. The server for bots has a Pi that is too old, in the folder of Bun, which is not there.
+/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Noe installed and an old
+/// Codex from npm. The server for bots has a Codex that is too old, in the folder of Bun, which is not there.
 priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.stop_agents()?
     let bin = "${w.folder}/plain-bin"
@@ -58,7 +52,7 @@ priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     cli_run("""
         mkdir -p '$bin'; tools='${here("out/journey/tools")?}'
         for n in node npm npx; do ln -s "$$(readlink -f "$$tools/$$n")" '$bin'/$$n; done
-        own='claude|codex|agy|opencode|pi|fx|bun|kiro-cli|muse|cursor-agent|agent'; IFS=:
+        own='claude|codex|agy|opencode|bun'; IFS=:
         for d in $$PATH; do
             case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
             find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x | grep -vE "/($$own)$$" | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done || true
@@ -67,13 +61,13 @@ priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     cli_run("""
         export PATH='$bin'; t='${w.folder}/workers/data/tools'; mkdir -p "$$t/opencode/2.6.5" "$$t/bin"
         curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.6.5/opencode-linux-x64.tar.gz | tar xz -C "$$t/opencode/2.6.5"; ln -s "$$t/opencode/2.6.5/opencode" "$$t/bin/opencode"
-        export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @earendil-works/pi-coding-agent@1.10.0 &
+        export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @openai/codex@0.178.0 &
         b='${w.folder}/bots/.bun/install/global'; mkdir -p "$$b" '${w.folder}/bots/.bun/bin'
-        HOME='${w.folder}/bots' npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$$b" @earendil-works/pi-coding-agent@0.80.9; wait
-        ln -s "$$b/node_modules/.bin/pi" '${w.folder}/bots/.bun/bin/pi'
+        HOME='${w.folder}/bots' npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$$b" @openai/codex@0.150.0; wait
+        ln -s "$$b/node_modules/.bin/codex" '${w.folder}/bots/.bun/bin/codex'
         """, "old programs cannot be fetched")?
     // `World.start_agent` puts the folder with the real programs in front of PATH, and this replaces it.
-    w.agent_env = ["PATH=$$ROLE/npm/bin:$$ROLE/.bun/bin:$bin", "NPM_CONFIG_PREFIX=$$ROLE/npm", "NOE_FX_PROBE_TIMEOUT_MS=20000"]
+    w.agent_env = ["PATH=$$ROLE/npm/bin:$$ROLE/.bun/bin:$bin", "NPM_CONFIG_PREFIX=$$ROLE/npm"]
     w.start_agents_again()?
 }
 
@@ -104,44 +98,39 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_wait(mut b, "Antigravity with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 240)?
     b.look("provider-installed")?
 
-    b.step("Install Claude Code and Codex, and let the new Claude answer")?
-    for name in ["Claude", "Codex"] {
-        provider_open(mut b, w, "Work server", name)?
-        b.click_for("provider.install", .Text("Installing"))?
-    }
-    for name in ["Claude", "Codex"] {
-        provider_open(mut b, w, "Work server", name)?
-        provider_wait(mut b, "$name with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
-    }
+    b.step("Install Claude Code, and let the new one answer")?
+    provider_open(mut b, w, "Work server", "Claude")?
+    b.click_for("provider.install", .Text("Installing"))?
+    provider_wait(mut b, "Claude with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
     provider_answer(mut b, w, "claude/${w.model(.Claude)?}", "Amethyst")?
 
     b.step("Remove a program that Noe installed")?
-    provider_open(mut b, w, "Work server", "Codex")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
     b.click_and_answer("provider.uninstall", true, .Text("The program is not on this server."))?
-    if std.sys.Fs.exists("${w.folder}/workers/data/tools/codex") ?? true { fail Fault.Wrong("The program is still in the folder of the server") }
+    if std.sys.Fs.exists("${w.folder}/workers/data/tools/antigravity") ?? true { fail Fault.Wrong("The program is still in the folder of the server") }
     b.proves("t3.providers.install-cli")
 }
 
 priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A version that is too old is named, with the command to copy")?
-    provider_open(mut b, w, "Bot server", "Pi")?
-    provider_wait(mut b, "the reason and the command", "(t => t.includes('0.80.9 is too old') && t.includes('Noe cannot run its updater here') && t.includes('bun add -g @earendil-works/pi-coding-agent@latest'))(document.querySelector('#provider').innerText)", 60)?
+    provider_open(mut b, w, "Bot server", "Codex")?
+    provider_wait(mut b, "the reason and the command", "(t => t.includes('Noe does not support version 0.150.0.') && t.includes('Noe cannot run its updater here') && t.includes('bun add -g @openai/codex@latest'))(document.querySelector('#provider').innerText)", 60)?
     b.look("provider-too-old")?
 
     b.step("Update a program with what installed it")?
-    provider_open(mut b, w, "Work server", "Pi")?
-    provider_wait(mut b, "the old and the new version", "/Version \\d+\\.\\d+\\.\\d+ is out\\. This server has 1\\.10\\.0\\./.test(document.querySelector('#provider').innerText)", 60)?
+    provider_open(mut b, w, "Work server", "Codex")?
+    provider_wait(mut b, "the old and the new version", "/Version \\d+\\.\\d+\\.\\d+ is out\\. This server has 0\\.178\\.0\\./.test(document.querySelector('#provider').innerText)", 60)?
     b.see("Turns that run now keep the version that they have.", "#provider")?
     b.step("The notice names the outdated programs and stays dismissed until the versions change")?
     let notice = "document.querySelector('#side [data-c=\"side.updates\"]')"
-    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Pi') && $notice?.title.includes('OpenCode')", 60)?
+    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Codex') && $notice?.title.includes('OpenCode')", 60)?
     b.click_for("side.updates", .Page("/settings/providers/updates"))?
     b.click_for("updates.dismiss", .Sends("/side/dismiss-updates/"))?
     b.wait_for("notice hidden", "!$notice")?
-    provider_open(mut b, w, "Work server", "Pi")?
+    provider_open(mut b, w, "Work server", "Codex")?
     b.wait_for("same list still dismissed after reloading", "!$notice")?
     b.click_for("provider.update", .Text("Updating"))?
-    provider_wait(mut b, "Pi in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.') && !document.querySelector('#provider').innerText.includes('1.10.0')", 120)?
+    provider_wait(mut b, "Codex in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.') && !document.querySelector('#provider').innerText.includes('0.178.0')", 120)?
     b.proves("t3.providers.update-cli")
 
     b.step("Update everything that is old with one button")?
@@ -164,8 +153,8 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 90)?
     let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
     if !real.starts_with("${w.folder}/workers/data/tools/opencode/") || real.contains("/2.6.5/") { fail Fault.Wrong("The update did not switch the worker's executable") }
-    b.see("0.80.9", "#updates")?
-    b.pick("updates.look", "Look", .Page("/pi"))?
+    b.see("0.150.0", "#updates")?
+    b.pick("updates.look", "Look", .Page("/codex"))?
     b.open("${w.origin}/settings/providers/updates")?
     b.click_for("updates.back", .Page("/settings/providers"))?
     b.proves("t3.providers.update-all")

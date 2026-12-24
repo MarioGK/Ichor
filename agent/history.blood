@@ -23,9 +23,6 @@ priv fn history_folders(program: str) -> Vec<str> needs { std.sys.Env } {
             let base = std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
             ["$base/sessions", "$base/archived_sessions"]
         }
-        "pi" => [std.sys.Env.var_non_empty("PI_CODING_AGENT_SESSION_DIR") ?? "${std.sys.Env.var_non_empty("PI_CODING_AGENT_DIR") ?? "$home/.pi/agent"}/sessions"]
-        "cursor" => ["${std.sys.Env.var_non_empty("GROK_HOME") ?? "$home/.grok"}/sessions"]
-        "muse" => ["${std.sys.Env.var_non_empty("MUSE_HOME") ?? "$home/.muse"}/sessions"]
         _ => []
     }
 }
@@ -102,39 +99,6 @@ priv fn PastSums.line(mut p: PastSums, program: str, line: str) {
                 p.total = now
                 p.add(program, p.session.clone(), p.model.clone(), past_ms(word(v, "timestamp")), more, "")
             }
-        }
-        "pi" => {
-            if !line.contains("\"usage\"") && !line.contains("\"session\"") { return }
-            let v = std.json.Value.parse(line) ?? .Null
-            if word(v, "type") == "session" { p.session = word(v, "id"); return }
-            let m = if word(v, "type") == "message" { field(v, "message") } else { v.clone() }
-            let u = field(m, "usage")
-            if u.is_null() || word(m, "provider") == "faux" { return }
-            let written = count(u, "cacheWrite")
-            p.add(program, p.session.clone(), word(m, "model"), past_ms(word(v, "timestamp")), wire.Used { input: count(u, "input") + written, written, cached: count(u, "cacheRead"), output: count(u, "output"), thinking: count(u, "reasoning"), micros: micros(field(u, "cost.total")) }, "")
-        }
-        "cursor" => {
-            if !line.contains("\"turn_completed\"") { return }
-            let v = std.json.Value.parse(line) ?? .Null
-            let all = field(v, "params.update.usage.modelUsage")
-            let at = count(v, "params._meta.agentTimestampMs")
-            if at == 0 { at = count(v, "timestamp"); if at > 0 && at < 1_000_000_000_000 { at *= 1000 } }
-            if all is .Object { keys, values } {
-                for i in 0..keys.len() {
-                    let cached = count(values[i], "cachedReadTokens")
-                    p.add(program, word(v, "params.sessionId"), keys[i], at, wire.Used { input: less(count(values[i], "inputTokens"), cached), written: count(values[i], "cacheCreationTokens"), cached, output: count(values[i], "outputTokens"), thinking: count(values[i], "reasoningTokens") }, "")
-                }
-            }
-        }
-        "muse" => {
-            if !line.contains("\"model_completed\"") { return }
-            let v = std.json.Value.parse(line) ?? .Null
-            let u = field(v, "payload.event.usage")
-            if u.is_null() || !p.seen.insert(word(v, "id")) { return }
-            let model = word(v, "payload.event.model")
-            if model == "" { model = word(v, "payload.event.model.model_id") }
-            let cached = count(u, "cached_tokens") + count(u, "cache_read_tokens")
-            p.add(program, word(v, "stream.id"), model, count(v, "recorded_at") / 1000, wire.Used { input: less(count(u, "input_tokens"), cached), written: count(u, "cache_write_tokens"), cached, output: count(u, "output_tokens"), thinking: count(u, "reasoning_tokens") }, "")
         }
         _ => ()
     }

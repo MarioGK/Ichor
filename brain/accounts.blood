@@ -375,6 +375,7 @@ pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) needs { st
         kit.end(mut h)
         return
     }
+    if t.provider is .Other { .. } && !w.is_room(t.id) { kit.say(mut h, "notice wraps", t.provider.gone()); return }
     if !t.bot.is_empty() && t.state != .Queued && t.state != .Failed { return }
     let id = w.pref(.Thread(t.id.clone()), "account.profile")
     if !id.is_empty() {
@@ -484,16 +485,8 @@ pub fn World.draw_accounts(w: World, workspace: str) -> http.SafeHtml needs { st
     else if !pool.up { kit.say(mut h, "badge ask wraps", "The accounts do not answer right now. Threads wait or go on as soon as they do.") }
     if pool.accounts.is_empty() && w.account_profiles(workspace).is_empty() { kit.say(mut h, "muted small", "Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.") }
     if pool.accounts.len() > 1 { w.draw_account_share(mut h, workspace) }
-    for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.OpenCode, wire.Provider.Other { id: "pi" }] {
+    for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.OpenCode] {
         if !w.policy.allows(p) { continue }
-        if p.name() == "pi" {
-            if w.account_profiles(workspace).any({ a => a.provider == p }) {
-                kit.card(mut h, p.title(), "")
-                w.profile_rows(mut h, workspace, p)
-                kit.end(mut h)
-            }
-            continue
-        }
         kit.card(mut h, title_of(p), "")
         let any = false
         if p != .OpenCode {

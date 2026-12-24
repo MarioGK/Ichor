@@ -1,4 +1,4 @@
-/// The programs that answer. Four are built in, and every other one is known by its id.
+/// The programs that answer: Claude Code, Codex, Antigravity and OpenCode.
 namespace wire
 
 /// In JSON it is one word: the name of a variant, or the id. So documents and agents from before `Other` stay readable,
@@ -6,15 +6,13 @@ namespace wire
 @derive(std.Eq, std.Show)
 pub enum Provider {
     Claude, Codex, Antigravity, OpenCode,
-    /// One of `PROGRAMS`, or an agent that speaks ACP: `acp.` and its id. It has no `/` in it.
+    /// A word that is none of them: a provider that Noe had before, in an old thread, or a sign-in to something else, such
+    /// as a forge. No turn runs with it.
     Other { id: str },
 }
 
-/// Ids and titles of the further programs that Noe knows by itself.
-pub const PROGRAMS: [(str, str); 5] = [("cursor", "Grok Build"), ("kiro", "Kiro"), ("pi", "Pi"), ("muse", "Muse Code"), ("fx", "fx")]
-
-/// What the id of an agent that speaks ACP begins with.
-pub const ACP: str = "acp."
+/// How people called the ones from before.
+priv const BEFORE: [(str, str); 5] = [("cursor", "Grok Build"), ("kiro", "Kiro"), ("pi", "Pi"), ("muse", "Muse Code"), ("fx", "fx")]
 
 priv fn Provider.word(p: Provider) -> str {
     match p { .Claude => "Claude", .Codex => "Codex", .Antigravity => "Antigravity", .OpenCode => "OpenCode", .Other { id } => id.clone() }
@@ -35,91 +33,24 @@ pub fn Provider.name(p: Provider) -> str {
     match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "opencode", .Other { id } => id.clone() }
 }
 
-/// The name for people. An agent that speaks ACP is called by its id, unless somebody knows better.
+/// The name for people.
 pub fn Provider.title(p: Provider) -> str {
     match p {
         .Claude => "Claude", .Codex => "Codex", .Antigravity => "Antigravity", .OpenCode => "OpenCode"
         .Other { id } => {
-            for x in PROGRAMS { if x.0 == id { return x.1.clone() } }
-            if id.starts_with(ACP) { id[ACP.len()..id.len()].clone() } else { id.clone() }
+            for x in BEFORE { if x.0 == id { return x.1.clone() } }
+            if id.starts_with("acp.") { id[4..id.len()].clone() } else { id.clone() }
         }
     }
 }
 
+/// What a person reads in a thread whose provider is gone.
+pub fn Provider.gone(p: Provider) -> str { "Noe does not work with ${p.title()} any more. Choose another model below, and the conversation goes on with it." }
+
+/// One of the four by its name.
 pub fn provider_named(name: str) -> Option<Provider> {
-    match name {
-        "claude" => .Some(.Claude), "codex" => .Some(.Codex), "antigravity" => .Some(.Antigravity), "opencode" => .Some(.OpenCode)
-        _ => {
-            if name.starts_with(ACP) && name.len() > ACP.len() && !name.contains("/") { return .Some(.Other { id: name.clone() }) }
-            for x in PROGRAMS { if x.0 == name { return .Some(.Other { id: name.clone() }) } }
-            .None
-        }
-    }
+    match name { "claude" => .Some(.Claude), "codex" => .Some(.Codex), "antigravity" => .Some(.Antigravity), "opencode" => .Some(.OpenCode), _ => .None }
 }
-
-pub fn Provider.is_acp(p: Provider) -> bool { if p is .Other { id } { id.starts_with(ACP) } else { false } }
-
-/// A program that somebody added in Settings, Providers. The brain tells every server about all of them, and each server
-/// installs what it needs by itself. The values in `env` come from the vault, so an agent keeps them only in memory.
-@derive(std.Json, std.Eq)
-pub struct Program {
-    /// The id in `Provider.Other`.
-    pub id: str,
-    pub name: str = "",
-    /// Its id in the ACP Registry. Empty for a command that is on the server already.
-    pub registry: str = "",
-    pub command: str = "",
-    pub args: Vec<str> = [],
-    pub env: Vec<Pair> = [],
-    pub services: Vec<Service> = [],
-}
-
-/// An agent of the ACP Registry, as one kind of server can run it.
-@derive(std.Json, std.Eq)
-pub struct RegistryAgent {
-    pub id: str,
-    pub name: str,
-    pub version: str = "",
-    pub about: str = "",
-    pub license: str = "",
-    /// Where it comes from: its repository or its page.
-    pub source: str = "",
-    pub icon: str = "",
-    /// "binary", "npx" or "uvx". Empty when this kind of server cannot run it.
-    pub kind: str = "",
-    /// Whether the registry names the SHA-256 of the archive.
-    pub sealed: bool = false,
-}
-
-/// How somebody signs in to a program. `kind` is "terminal", "browser" or "key"; `names` are variables for a key.
-@derive(std.Json, std.Eq)
-pub struct SignInWay { pub id: str, pub name: str = "", pub about: str = "", pub kind: str = "browser", pub args: Vec<str> = [], pub names: Vec<str> = [] }
-
-/// Where an agent that speaks ACP sends the requests to models, as a person chose it. An agent forgets it when it ends, so
-/// it hears it at each start.
-@derive(std.Json, std.Eq)
-pub struct Service { pub id: str, pub api: str = "", pub url: str = "", pub headers: Vec<Pair> = [], pub off: bool = false }
-
-/// What a person does with the sessions and services of an agent that speaks ACP, for `ProgramTask.Acp`.
-@derive(std.Json)
-pub enum AcpWork {
-    /// Its sessions, page by page. With `url` only those in a folder of that Git repository. The answer is `AcpSessions`.
-    Sessions { url: str = "", cursor: str = "" },
-    /// What was said in a session. The answer is `Vec<AcpSaid>`.
-    Load { session: str, folder: str },
-    Delete { session: str },
-    /// The services that can be configured. The answer is `Vec<AcpService>`.
-    Services,
-    SignOut,
-}
-@derive(std.Json, std.Eq)
-pub struct AcpSession { pub id: str, pub folder: str = "", pub title: str = "", pub at: str = "" }
-@derive(std.Json, std.Eq)
-pub struct AcpSessions { pub list: Vec<AcpSession> = [], pub next: str = "" }
-@derive(std.Json, std.Eq)
-pub struct AcpSaid { pub person: bool = false, pub item: Item }
-@derive(std.Json, std.Eq)
-pub struct AcpService { pub id: str, pub supported: Vec<str> = [], pub required: bool = false, pub api: str = "", pub url: str = "" }
 
 /// An address that speaks like OpenAI, which OpenCode uses as a provider of its own. The key goes into a variable and
 /// never into a file.

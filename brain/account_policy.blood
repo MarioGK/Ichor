@@ -75,7 +75,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             p.restricted = true
             for i in 0..list.len() {
                 let name = policy_driver((list.at(i) ?? .Null).as_str() ?? "")
-                if (name != "acpRegistry" && provider_of(name).is_none()) || p.drivers.contains(name) { return .Err("Unknown or duplicate provider ID.") }
+                if !is_driver(name) || p.drivers.contains(name) { return .Err("Unknown or duplicate provider ID.") }
                 p.drivers.push(name)
             }
         }
@@ -84,7 +84,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             let drivers: Set<str> = Set.new()
             if pins is .Object { keys, values } { for i in 0..keys.len() {
                 let driver = policy_driver(keys[i])
-                if !drivers.insert(driver.clone()) || (driver != "acpRegistry" && provider_of(driver).is_none()) || !policy_fields(values[i], ["binaryPath", "launchArgs", "environment", "locked"]) { return .Err("Unknown or duplicate provider or launch field.") }
+                if !drivers.insert(driver.clone()) || !is_driver(driver) || !policy_fields(values[i], ["binaryPath", "launchArgs", "environment", "locked"]) { return .Err("Unknown or duplicate provider or launch field.") }
                 if values[i].get_view("locked") is .Some(lock) && !lock.is_bool() { return .Err("locked must be true or false.") }
                 if values[i].get_view("binaryPath").is_some() && !jtext(values[i], "binaryPath").starts_with("/") { return .Err("Use an absolute path for a managed program.") }
                 if values[i].get_view("launchArgs") is .Some(args) && !args.is_str() { return .Err("Use text for launchArgs.") }
@@ -108,7 +108,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
 priv fn policy_driver(name: str) -> str { if name == "claudeAgent" { "claude" } else { name.clone() } }
 
 pub fn AccountPolicy.allows(p: AccountPolicy, provider: wire.Provider) -> bool {
-    !p.restricted || p.drivers.contains(provider.name()) || (provider.is_acp() && p.drivers.contains("acpRegistry"))
+    !p.restricted || p.drivers.contains(provider.name())
 }
 
 /// The HTTP listener is loopback only. Caddy appends the address of the connecting client.
@@ -123,7 +123,6 @@ pub fn AccountPolicy.locked(p: AccountPolicy, name: str) -> bool { jflag(jpart(p
 pub fn AccountPolicy.pins(p: AccountPolicy, provider: wire.Provider) -> std.json.Value {
     let pins = jpart(jpart(p.limits, "providers"), "instances")
     if provider == .Claude && pins.get_view("claudeAgent").is_some() { return jpart(pins, "claudeAgent") }
-    if provider.is_acp() && pins.get_view(provider.name()).is_none() { return jpart(pins, "acpRegistry") }
     jpart(pins, provider.name())
 }
 
@@ -258,3 +257,7 @@ pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
     } else { kit.elem(mut h, "pre", [("class", "wraps")], text) }
     kit.end(mut h)
 }
+
+/// A provider that a policy may name. The ones that Noe had before are still read, so that an old signed policy stays
+/// valid, and they allow nothing.
+priv fn is_driver(name: str) -> bool { provider_of(name).is_some() || among(["cursor", "kiro", "pi", "muse", "fx", "acpRegistry"], name) }

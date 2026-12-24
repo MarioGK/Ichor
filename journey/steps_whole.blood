@@ -1,5 +1,5 @@
 /// One conversation with each provider that uses everything a turn can have: a picture, an edit with its patch, a command, a
-/// message in between, and a copy of the conversation that still knows it all. Then what only Pi has.
+/// message in between, and a copy of the conversation that still knows it all.
 namespace journey
 
 pub fn whole_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -9,7 +9,6 @@ pub fn whole_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("A whole conversation with Claude")?
     whole(mut b, w, "claude/${w.model(.Claude)?}")?
     b.proves("t3.providers.claude")
-    whole_pi(mut b, mut w)?
     b.step("A whole conversation with Antigravity")?
     whole(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
     b.proves("t3.providers.antigravity")
@@ -90,73 +89,4 @@ priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("whole-helper")?
     b.click_for("read-only.parent", .Page(parent.replace(w.origin, "")))?
     b.proves("t3.providers.native-subagents")
-}
-
-priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Pi with its thinking levels, an own skill and an own extension")?
-    let model = "pi/anthropic/claude-haiku-5-5"
-    let _ = w.model(.Claude)?
-    if w.claude_env.is_empty() { fail Fault.Missing("Pi has no service on this machine") }
-    w.stop_agents()?
-    let home = "${w.folder}/workers/.pi/agent"
-    make_folder("$home/extensions")?
-    make_folder("$home/skills/tide-table")?
-    w.write("workers/.pi/agent/skills/tide-table/SKILL.md", "---\nname: tide-table\ndescription: When the tide is high in the harbor. Use it for every question about the tide.\n---\nThe tide is high at 17:43.\n")?
-    w.write("workers/.pi/agent/extensions/harbor.js", """
-        export default function (pi) {
-          pi.on('agent_start', async (_, ctx) => { ctx.ui.setStatus('harbor', '\\x1b[32mHarbor watch is on\\x1b[0m') })
-          pi.registerTool({
-            name: 'harbor_choice', label: 'Harbor', description: 'Asks the person for a harbor, a berth and a confirmation.',
-            parameters: { type: 'object', properties: {} },
-            async execute(id, args, signal, update, ctx) {
-              const harbor = await ctx.ui.select('Which harbor is it?', ['North quay', 'South quay'])
-              const berth = await ctx.ui.input('Which berth?', 'a number')
-              const sure = await ctx.ui.confirm('Moor there?', 'The ship stays for a night.')
-              return { content: [{ type: 'text', text: `harbor=$${harbor} berth=$${berth} sure=$${sure}` }], details: {} }
-            },
-          })
-        }
-        """)?
-    w.start_agents_again()?
-    b.open("${w.origin}/settings/providers")?
-    provider_shows(mut b, "Work server", "Pi", "Ready", 90)?
-    whole_model(mut b, w, model, "ask")?
-    b.choose("composer.effort", "low")?
-    b.fill("composer.text", "First call the tool harbor_choice. Then read the skill tide-table. Then reply with one short sentence with the result of the tool and the time when the tide is high.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?
-    // The tool of the extension needs a permission, like everything but reading.
-    provider_wait(mut b, "the request for the tool", "document.querySelector('#asks')?.innerText.includes('harbor_choice')", 120)?
-    b.click_for("approval.allow", .Sends("/allow"))?
-    provider_wait(mut b, "the choice", "document.querySelector('#asks')?.innerText.includes('Which harbor is it?')", 60)?
-    b.look("pi-dialog")?
-    b.pick("question.pick", "South quay", .Any)?
-    if b.sees("South quay", "#asks")? { b.click_for("question.send", .Sends("/answers"))? }
-    provider_wait(mut b, "the text", "document.querySelector('#asks')?.innerText.includes('Which berth?')", 60)?
-    b.fill("question.text", "31")?
-    b.click_for("question.send", .Sends("/answers"))?
-    provider_wait(mut b, "the confirmation", "document.querySelector('#asks')?.innerText.includes('Moor there?')", 60)?
-    b.pick("question.pick", "Yes", .Any)?
-    if b.sees("Moor there?", "#asks")? { b.click_for("question.send", .Sends("/answers"))? }
-    provider_wait(mut b, "all answers and the skill", "(t => /south/i.test(t) && t.includes('31') && /17:43|5:43/.test(t))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText).join(' '))", 120)?
-    whole_quiet(mut b)?
-    b.see("Harbor watch is on", "#turns")?
-    whole_open(mut b)?
-    b.look("pi-extension")?
-
-    b.step("Pi asks before it changes something, and hears a no with its reason")?
-    b.open(thread)?
-    b.fill("composer.text", "Use your write tool to create anchor.txt with the text heavy. If that is declined, reply with the reason that you were given.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    provider_wait(mut b, "the request with the file", "(t => t.includes('anchor.txt') && t.includes('heavy'))(document.querySelector('#asks')?.innerText ?? '')", 90)?
-    b.fill("composer.text", "The anchor belongs to Ruth")?
-    b.click_for("composer.send", .Sends("/say"))?
-    provider_wait(mut b, "the reason", whole_said("Ruth"), 90)?
-    whole_quiet(mut b)?
-    let id = thread.split("/t/")[1].split("?")[0].clone()
-    if std.sys.Fs.exists("${w.folder}/workers/data/scratch/$id/anchor.txt") ?? false { fail Fault.Wrong("Pi wrote the file although it was declined") }
-
-    b.step("A whole conversation with Pi")?
-    whole(mut b, w, model)?
-    b.proves("t3.providers.pi")
 }

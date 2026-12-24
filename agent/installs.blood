@@ -11,27 +11,40 @@ priv struct Release { version: str, url: str = "", sum: str = "", command: str =
 pub fn cli_of(id: str) -> str {
     match id {
         "claude" => "claude", "codex" => "codex", "antigravity" => "agy", "opencode" => "opencode"
-        _ => match known_launch(id) { .Some(l) => l.words[0].clone(), .None => "" }
+        _ => ""
     }
 }
 
 /// Its package at npm, for the package managers.
 priv fn npm_of(id: str) -> str {
-    match id { "claude" => "@anthropic-ai/claude-code", "codex" => "@openai/codex", "opencode" => "opencode-ai", "pi" => "@earendil-works/pi-coding-agent", _ => "" }
+    match id { "claude" => "@anthropic-ai/claude-code", "codex" => "@openai/codex", "opencode" => "opencode-ai", _ => "" }
 }
 
-/// Its agent in the ACP Registry, where the archives are of the same program.
+/// Its name in the list where its maker announces releases.
 priv fn registry_of(id: str) -> str {
-    match id { "antigravity" => "antigravity-acp", "opencode" => "opencode", "cursor" => "cursor", "kiro" => "kiro", "muse" => "muse-code", _ => "" }
+    match id { "antigravity" => "antigravity-acp", "opencode" => "opencode", _ => "" }
 }
 
 /// Versions that Noe cannot work with, or not well: the first good one, and why.
-priv const LEAST: [(str, str); 7] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0"), ("cursor", "2026.5.9"), ("kiro", "3.0.0"), ("pi", "0.84.3"), ("fx", "0.0.13")]
+priv const LEAST: [(str, str); 3] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0")]
 
 /// The first version of a provider that works with Noe.
 pub fn least_version(id: str) -> str {
     for x in LEAST { if x.0 == id { return x.1.clone() } }
     ""
+}
+
+/// "1.2.3" as a number that can be compared.
+fn version_rank(text: str) -> u64 {
+    let digits = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if is_digit(c) || c == '.' { digits.push_byte(c) } else if digits.len() > 0 { break }
+    }
+    let rank: u64 = 0
+    let parts = (digits.to_str() ?? "").split(".")
+    for i in 0..3 { rank = rank * 1_000_000 + std.num.min(999_999, std.num.parse_u64(parts.get_cloned(i) ?? "") ?? 0) }
+    rank
 }
 
 /// Says when a version is too old for Noe.
@@ -62,7 +75,7 @@ priv fn npm_machine() -> str {
     "${if std.os.target() is .MacOs { "darwin" } else { "linux" }}-${if registry_machine().ends_with("aarch64") { "arm64" } else { "x64" }}"
 }
 
-/// The newest release of a provider for this machine. Pi has no file, because it is a package for Node.
+/// The newest release of a provider for this machine.
 priv fn newest_release(setup: Setup, id: str) -> Release needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let gone = Refused { text: "Nobody says right now which version is the newest. Try again later." }
     if !registry_of(id).is_empty() {
@@ -71,16 +84,9 @@ priv fn newest_release(setup: Setup, id: str) -> Release needs { std.sys.Process
         if word(b, "archive") == "" { fail Refused { text: "There is no release for this kind of server." } }
         return Release { version: word(agent, "version"), url: word(b, "archive"), sum: std.text.lower(word(b, "sha256")), command: word(b, "cmd") }
     }
-    if id == "fx" {
-        let version = (run_tool(setup, ["curl", "-q", "-fsSL", "--proto", "=https", "--max-time", "15", "https://releases.fx.sh/latest.txt"], "") catch { Refused { .. } => "" }).trim()
-        if version_rank(version) == 0 || !is_registry_id(version) { fail gone }
-        let machine = registry_machine().replace("darwin", "macos").replace("linux-x86_64", "linux-x86_64")
-        return Release { version: bare_version(version), url: "https://releases.fx.sh/$version/fx-$machine.tar.gz", command: "fx" }
-    }
     let latest = fetch_json(setup, "https://registry.npmjs.org/${npm_of(id)}/latest")
     let version = word(latest, "version")
     if version == "" || !is_registry_id(version) { fail gone }
-    if id == "pi" { return Release { version } }
     let machine = npm_machine()
     let part = fetch_json(setup, if id == "claude" { "https://registry.npmjs.org/@anthropic-ai/claude-code-$machine/$version" } else { "https://registry.npmjs.org/@openai/codex/$version-$machine" })
     if word(part, "dist.tarball") == "" { fail Refused { text: "There is no release for this kind of server." } }
@@ -107,8 +113,8 @@ pub fn update_words(setup: Setup, id: str, path: str) -> Vec<str> needs { std.sy
     let real = std.sys.Fs.resolve(path) ?? path.clone()
     let package = npm_of(id)
     let own: Vec<str> = match id {
-        "claude" => [path.clone(), "update"], "antigravity" => [path.clone(), "update"], "opencode" => [path.clone(), "upgrade"], "cursor" => [path.clone(), "update"]
-        "kiro" => [path.clone(), "update", "--non-interactive"], "muse" => [path.clone(), "update"], "fx" => [path.clone(), "upgrade"], "pi" => [path.clone(), "update", "self"], _ => []
+        "claude" => [path.clone(), "update"], "antigravity" => [path.clone(), "update"], "opencode" => [path.clone(), "upgrade"]
+        _ => []
     }
     if real.starts_with("/nix/") || real.starts_with("/usr/bin/") { return [] }
     if after_part(real, "/mise/installs/") is .Some(tool) { return ["mise", "upgrade", mise_tool(tool)] }
@@ -132,7 +138,7 @@ priv fn after_part(path: str, mark: str) -> Option<str> {
 
 /// mise writes "npm:@openai/codex" as the folder "npm-openai-codex".
 priv fn mise_tool(folder: str) -> str {
-    match folder { "npm-openai-codex" => "npm:@openai/codex", "npm-anthropic-ai-claude-code" => "npm:@anthropic-ai/claude-code", "npm-opencode-ai" => "npm:opencode-ai", "npm-earendil-works-pi-coding-agent" => "npm:@earendil-works/pi-coding-agent", _ => folder.clone() }
+    match folder { "npm-openai-codex" => "npm:@openai/codex", "npm-anthropic-ai-claude-code" => "npm:@anthropic-ai/claude-code", "npm-opencode-ai" => "npm:opencode-ai", _ => folder.clone() }
 }
 
 pub fn is_managed(setup: Setup, path: str) -> bool { path.starts_with("${tools_folder(setup.data)}/") }
@@ -142,15 +148,6 @@ pub fn add_versions(crew: Crew, mut o: wire.Offer) needs { std.sys.Process, std.
     let id = o.provider.name()
     if cli_of(id).is_empty() || o.path.is_empty() { return }
     o.managed = is_managed(crew.setup, o.path)
-    // Some fx releases require a sign-in before their ACP handshake. The
-    // executable still reports its version without opening a session.
-    if id == "fx" && o.version.is_empty() {
-        let cmd = std.sys.command(o.path)
-        cmd.args = ["--version"]
-        cmd.env = .Some(crew.setup.env.clone())
-        cmd.timeout_ns = 4_000_000_000
-        if (try std.sys.Process.run_status(cmd)) is .Ok(out) && out.status is .Code(0) { o.version = bare_version(out.stdout.trim()) }
-    }
     o.newest = bare_version(newest_version(crew, id, false))
     let words = update_words(crew.setup, id, o.path)
     if !words.is_empty() {
@@ -199,7 +196,6 @@ pub fn set_up(crew: Crew, id: str, what: str, binary: str = "") -> str needs { O
 
 /// Asks the providers again after a change.
 priv fn look_again(crew: Crew, id: str) needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
-    if wire.provider_named(id) is .Some(.Other { .. }) { look_at_programs(crew); return }
     let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
@@ -214,13 +210,7 @@ priv fn install_release(crew: Crew, id: str, repair: bool = false) needs { std.s
     let version = if repair { "${r.version}-repair-${wall_ms()}" } else { r.version.clone() }
     let place = "$home/$version"
     let program = "$place/${r.command}"
-    if id == "pi" {
-        // Its package needs Node, and npm checks the files that it fetches.
-        if find_cli(setup.env, "npm").is_none() || find_cli(setup.env, "node").is_none() { fail Refused { text: "Pi needs Node.js 22.19 or newer with npm on this server." } }
-        make_folder(home)?
-        run_tool(setup, ["npm", "install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefix", place.clone(), "${npm_of(id)}@${r.version}"], "npm could not install it.")?
-        program = "$place/node_modules/.bin/pi"
-    } else { unpack_archive(crew, id, r.url, r.sum, place, r.command)? }
+    unpack_archive(crew, id, r.url, r.sum, place, r.command)?
     if !has(program) { fail Refused { text: "The program is not in the release." } }
     // First that it starts at all, then the link, so that a broken release never replaces a good one.
     let cmd = std.sys.command(std.sys.Fs.resolve(program) ?? program)

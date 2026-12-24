@@ -13,9 +13,8 @@ priv fn vendor_package(id: str) -> str {
     match id {
         "claude" => "@anthropic-ai/claude-code"
         "codex" => "@openai/codex"
-        "antigravity" => "ACP Registry binary: antigravity-acp"
+        "antigravity" => "Official release of Antigravity"
         "opencode" => "opencode-ai"
-        "pi" => "@earendil-works/pi-coding-agent"
         _ => "Install via Settings, Providers"
     }
 }
@@ -190,7 +189,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
 pub fn World.draw_import_card(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
     let ws = workspace_key(workspace)
     let saved_root = w.pref(.Workspace(workspace.clone()), IMPORT_ROOT_PREF)
-    kit.card(mut h, "2. Import projects and conversations", "Scan Claude Code, Codex and Pi sessions on your worker server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
+    kit.card(mut h, "2. Import projects and conversations", "Scan Claude Code and Codex sessions on your worker server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/welcome/import/scan', {contentType: 'form'})")])
     kit.open(mut h, "input", [
         ("type", "text"), ("name", "root"), ("data-c", "import.root"), ("class", "grow mono"),
@@ -219,7 +218,7 @@ pub fn World.draw_import_box(w: World, workspace: str) -> http.SafeHtml needs { 
     let scanning = w.looks_for(scan_key)
     let importing = w.looks_for(run_key)
     if scanning {
-        kit.say(mut h, "muted", "Scanning Claude Code, Codex and Pi folders on the worker…")
+        kit.say(mut h, "muted", "Scanning Claude Code and Codex folders on the worker…")
     } else if importing {
         kit.say(mut h, "muted", "Importing selected conversations from the worker…")
     } else if w.seen.get_view(scan_key) is .Some(ans) {

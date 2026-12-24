@@ -1,32 +1,24 @@
-/// The programs beside the four built-in ones: agents of the ACP Registry, commands of a person, and the further CLIs.
-/// Here is where they are, how they get onto this server, and what they offer. Nothing here calls a model.
+/// The programs of the providers: where they are, how they get onto this server, and what they offer. Nothing here calls a
+/// model.
 namespace agent
 
+/// The makers of Antigravity and OpenCode announce their releases here, with a SHA-256 for each kind of machine.
 priv const REGISTRY: str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
-/// How long the list of the registry counts, and how often this server looks at the programs by itself.
+/// How long this list counts, and how often this server looks at the programs by itself.
 const REGISTRY_MS: u64 = 6 * 3_600_000
 priv const PROGRAMS_MS: u64 = 30 * 60_000
-/// The time that a program has to say what it offers.
-const PROBE_MS: u64 = 25_000
-const FETCH_MS: u64 = 180_000
-priv const REGISTRY_MOST: u64 = 512
 
 /// Installations at the same time.
 priv const SETUP_WORKERS: u64 = 2
 
 /// What the brain said about programs, and what was found.
-pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub choices: Vec<wire.Pair> = [], pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
+pub struct Programs { pub mark: str = "none", pub choices: Vec<wire.Pair> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
     pub background: Background = Background {},
-    /// Whether the first look at the programs is still to come or goes on, and programs of which nothing is known yet.
-    pub looks: bool = true, pub unknown: Vec<str> = [],
     /// The OpenCode server is at another address now, or has another password, so it has to be asked again.
     pub moved: bool = false,
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
     pub cancelled: Set<str> = Set.new(), pub newest: Map<str, (str, u64)> = Map.new(),
 }
-
-/// How to start a program: the command first, then its arguments.
-pub struct Launch { pub words: Vec<str>, pub env: Vec<wire.Pair> = [], pub services: Vec<wire.Service> = [] }
 
 /// A managed install takes precedence, so repairing an unusable system install works without replacing it.
 pub fn tools_folder(data: str) -> str { "$data/tools" }
@@ -55,57 +47,6 @@ priv fn can_start(path: str) -> bool needs { std.sys.Fs } {
 /// The command of a program with its full path, or its name when nobody finds it.
 pub fn cli(env: Vec<str>, name: str) -> str needs { std.sys.Fs } { find_cli(env, name) ?? name.clone() }
 
-/// The programs that speak ACP and that Noe knows by itself: the command and what makes it speak.
-fn known_launch(id: str) -> Option<Launch> {
-    match id {
-        "cursor" => .Some(Launch { words: ["cursor-agent", "acp"] })
-        "kiro" => .Some(Launch { words: ["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"] })
-        "muse" => .Some(Launch { words: ["muse", "acp"], env: [wire.Pair { name: "MUSE_EXPERIMENTAL_ACP", value: "on" }] })
-        "fx" => .Some(Launch { words: ["fx", "acp"] })
-        "pi" => .Some(Launch { words: ["pi"] })
-        _ => .None
-    }
-}
-
-/// How this server starts a program, with its full path.
-pub fn launch_of(setup: Setup, list: Vec<wire.Program>, provider: wire.Provider, binary: str = "") -> Launch needs { std.sys.Fs } fails { Refused } {
-    let id = provider.name()
-    let added: Option<wire.Program> = .None
-    for p in list { if p.id == id { added = .Some(p.clone()) } }
-    let l = if known_launch(id) is .Some(k) { k } else {
-        let .Some(p) = added else { fail Refused { text: "This server does not know ${provider.title()} yet. Try again in a minute." } }
-        if p.registry.is_empty() { Launch { words: with_first(p.command, p.args) } } else { installed_launch(setup, p.registry)? }
-    }
-    if added is .Some(p) {
-        l.env.append_cloned(p.env)
-        l.services = p.services.clone()
-    }
-    if !binary.is_empty() { l.words[0] = provider_path(binary, setup.env) }
-    let .Some(path) = find_cli(setup.env, l.words[0]) else { fail Refused { text: "The program ${l.words[0]} is not installed on this server." } }
-    l.words[0] = path
-    if id == "pi" {
-        let file = "${setup.data}/pi-tools.ts"
-        if (std.sys.Fs.read_text(file) ?? "") != PI_TOOLS { write_file(file, PI_TOOLS)? }
-        l.words.push("--extension")
-        l.words.push(file)
-    }
-    l
-}
-
-/// Pi takes MCP servers from its settings or from an extension. This one hands it the tools of Noe for a turn.
-priv const PI_TOOLS: str = r#"export default function (pi) {
-  if (!process.env.NOE_PROGRAM || !process.env.NOE_TOKEN) return
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("NOE_")))
-  pi.registerMcpServer("noe", { command: process.env.NOE_PROGRAM, args: ["tools"], env, exposure: "direct", timeout: 600 })
-}
-"#
-
-priv fn with_first(first: str, rest: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = [first.clone()]
-    out.append_cloned(rest)
-    out
-}
-
 /// The environment of a program. Tokens of Noe stay out, except in a turn.
 pub fn program_env(env: Vec<str>, more: Vec<wire.Pair>) -> Vec<str> {
     let out = env.clone()
@@ -113,9 +54,7 @@ pub fn program_env(env: Vec<str>, more: Vec<wire.Pair>) -> Vec<str> {
     out
 }
 
-// The registry.
-
-priv struct RegistryPart { kind: str, url: str = "", sum: str = "", command: str = "", args: Vec<str> = [], env: Vec<wire.Pair> = [] }
+// Where releases are announced.
 
 /// The name of this kind of machine in the registry.
 fn registry_machine() -> str {
@@ -140,53 +79,8 @@ priv fn registry(setup: Setup, fresh: bool) -> std.json.Value needs { std.sys.Pr
         }
     }
     let agents = field(std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null, "agents")
-    if agents.len() == 0 { fail Refused { text: "The ACP Registry does not answer. Try again later." } }
+    if agents.len() == 0 { fail Refused { text: "Nobody says right now which version is the newest. Try again later." } }
     agents
-}
-
-priv fn pairs_of(v: std.json.Value) -> Vec<wire.Pair> {
-    let out: Vec<wire.Pair> = []
-    if v is .Object { keys, values } { for i in 0..keys.len() { out.push(wire.Pair { name: keys[i].clone(), value: values[i].as_str() ?? "" }) } }
-    out
-}
-
-/// Whether the name of a package has its exact version: `name@1.2.3` or `name==1.2.3`.
-priv fn is_exact(package: str, sign: str) -> bool {
-    let at = package.rfind(sign) ?? 0
-    if at == 0 || at + sign.len() >= package.len() || package.starts_with("-") { return false }
-    is_digit(package.byte(at + sign.len())) && !package.contains(" ")
-}
-
-/// How this machine gets an agent: its archive, else npx or uvx when they are here.
-priv fn registry_part(setup: Setup, agent: std.json.Value) -> Option<RegistryPart> needs { std.sys.Fs } {
-    let d = field(agent, "distribution")
-    let b = field(d, "binary.${registry_machine()}")
-    if word(b, "archive").starts_with("https://") && word(b, "cmd") != "" {
-        return .Some(RegistryPart { kind: "binary", url: word(b, "archive"), sum: std.text.lower(word(b, "sha256")), command: word(b, "cmd"), args: model_words(field(b, "args")), env: pairs_of(field(b, "env")) })
-    }
-    for (kind, sign) in [("npx", "@"), ("uvx", "==")] {
-        let p = field(d, kind)
-        if is_exact(word(p, "package"), sign) && find_cli(setup.env, kind).is_some() {
-            return .Some(RegistryPart { kind: kind.clone(), command: word(p, "package"), args: model_words(field(p, "args")), env: pairs_of(field(p, "env")) })
-        }
-    }
-    .None
-}
-
-pub fn registry_list(setup: Setup, fresh: bool) -> Vec<wire.RegistryAgent> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
-    let agents = registry(setup, fresh)?
-    let out: Vec<wire.RegistryAgent> = []
-    for i in 0..std.num.min(agents.len(), REGISTRY_MOST) {
-        let a = agents.at(i) ?? .Null
-        if !is_registry_id(word(a, "id")) { continue }
-        let part = registry_part(setup, a)
-        let source = if word(a, "repository") != "" { word(a, "repository") } else { word(a, "website") }
-        out.push(wire.RegistryAgent {
-            id: word(a, "id"), name: clip(word(a, "name"), 160), version: clip(word(a, "version"), 128), about: clip(word(a, "description"), 1000), license: clip(word(a, "license"), 128),
-            source, icon: word(a, "icon"), kind: match part { .Some(p) => p.kind.clone(), .None => "" }, sealed: match part { .Some(p) => !p.sum.is_empty(), .None => false },
-        })
-    }
-    out
 }
 
 /// Small letters, digits and `._-`. It becomes the name of a folder.
@@ -199,45 +93,7 @@ fn is_registry_id(id: str) -> bool {
 fn registry_agent(setup: Setup, id: str) -> std.json.Value needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let agents = registry(setup, false)?
     for i in 0..agents.len() { if word(agents.at(i) ?? .Null, "id") == id { return agents.at(i) ?? .Null } }
-    fail Refused { text: "The ACP Registry has no agent $id any more." }
-}
-
-/// The line that says which version of an agent is ready to start.
-@derive(std.Json)
-priv struct Ready { version: str, words: Vec<str>, env: Vec<wire.Pair> = [] }
-
-priv fn ready_file(setup: Setup, id: str) -> str { "${tools_folder(setup.data)}/$id/ready.json" }
-
-priv fn installed_launch(setup: Setup, id: str) -> Launch needs { std.sys.Fs } fails { Refused } {
-    let r = try { std.json.decode<Ready>(std.sys.Fs.read_text(ready_file(setup, id))?)? } catch { _ => fail Refused { text: "This server is still installing $id." } }
-    Launch { words: r.words.clone(), env: r.env.clone() }
-}
-
-pub fn installed_version(setup: Setup, id: str) -> str needs { std.sys.Fs } {
-    try { std.json.decode<Ready>(std.sys.Fs.read_text(ready_file(setup, id))?)?.version.clone() } catch { _ => "" }
-}
-
-/// Installs the version that the registry has now, if it is not here. A running turn keeps the old one, because each
-/// version has a folder of its own.
-pub fn install_registry(crew: Crew, name: str, id: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
-    let setup: view Setup = crew.setup
-    if !is_registry_id(id) { fail Refused { text: "$id is not the id of an agent." } }
-    let agent = registry_agent(setup, id)?
-    let version = word(agent, "version")
-    if version == installed_version(setup, id) && !version.is_empty() { return }
-    if !is_registry_id(std.text.lower(version)) { fail Refused { text: "The registry has no version of $id." } }
-    let .Some(part) = registry_part(setup, agent) else { fail Refused { text: "${word(agent, "name")} does not run on this kind of server, or npx or uvx is missing." } }
-    let home = "${tools_folder(setup.data)}/$id"
-    make_folder(home)?
-    let words: Vec<str> = []
-    if part.kind == "binary" {
-        let place = "$home/$version"
-        unpack_archive(crew, name, part.url, part.sum, place, part.command)?
-        words.push(inside(place, part.command)?)
-    } else if part.kind == "npx" { words = [cli(setup.env, "npx"), "--yes", part.command.clone()] } else { words = [cli(setup.env, "uvx"), part.command.clone()] }
-    words.append_cloned(part.args)
-    let ready = Ready { version, words, env: part.env.clone() }
-    std.sys.Fs.write_atomic(ready_file(setup, id), std.json.encode(ready)) catch { e => fail refused(e) }
+    fail Refused { text: "Nobody announces releases of $id any more." }
 }
 
 /// Fetches an archive, compares its SHA-256 when there is one, and unpacks it. The folder appears only when it is whole.
@@ -336,15 +192,14 @@ pub fn probe_ms(env: Vec<str>, provider: wire.Provider, usual: u64) -> u64 {
     for e in env {
         if !e.starts_with(head) { continue }
         let n = std.num.parse_u64(e[head.len()..e.len()].trim()) ?? 0
-        if n > 0 { return std.num.clamp(n, 500, 600_000) }
+        if n > 0 { return std.num.clamp(n, 50, 600_000) }
     }
     usual
 }
 
-/// Keeps the list of the brain. The programs are looked at soon.
-pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str, choices: Vec<wire.Pair>) {
+/// Keeps the choices that the brain sent. The programs are looked at soon.
+pub fn Crew.keep_programs(c: Crew, mark: str, choices: Vec<wire.Pair>) {
     c.programs.with { mut p =>
-        p.list = list.clone()
         p.mark = mark.clone()
         if opencode_place(p.choices) != opencode_place(choices) { p.moved = true }
         p.choices = choices.clone()
@@ -389,53 +244,9 @@ pub fn tend_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, st
         crew.offers.with { mut now =>
             for o in mut now { for x in own { if x.provider == o.provider && x.at == o.at { o = x.clone() } } }
         }
-        look_at_programs(crew)
+        crew.programs.with { mut p => p.news = true }
         last = wall_ms()
         continue
-    }
-}
-
-/// Installs what is missing or old, and asks every program what it offers, all at the same time.
-pub fn look_at_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
-    let list = crew.programs.with({ mut p => p.list.clone() })
-    let ids: Vec<wire.Provider> = []
-    for p in list {
-        // A key alone does not mean that the program is here.
-        if known_launch(p.id) is .Some(k) { if find_cli(crew.setup.env, k.words[0]).is_none() { continue } }
-        ids.push(.Other { id: p.id.clone() })
-    }
-    for (id, _) in wire.PROGRAMS {
-        let p: wire.Provider = .Other { id: id.clone() }
-        if ids.contains(p) { continue }
-        let command = match known_launch(id) { .Some(l) => l.words[0].clone(), .None => "" }
-        if find_cli(crew.setup.env, command).is_some() { ids.push(p) }
-    }
-    crew.programs.with { mut p =>
-        p.offers = p.offers.filter { o => ids.contains(o.provider) }
-        p.unknown = []
-        for id in ids { if !p.offers.any({ o => o.provider == id }) { p.unknown.push(id.name()) } }
-        p.looks = true
-        p.news = true
-    }
-    // Each one is told as soon as it is known, so that a slow one does not hide the others.
-    scope {
-        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for i in 0..ids.len() { tasks.push_linear(fork { crew.keep_offer(program_offer(crew, list, ids[i])) }) }
-        for t in move tasks { std.tasks.Task.join_ok(move t) }
-    }
-    crew.programs.with { mut p =>
-        p.looks = p.due
-        p.news = true
-    }
-}
-
-priv fn Crew.keep_offer(c: Crew, o: wire.Offer) {
-    c.programs.with { mut p =>
-        p.offers = p.offers.filter { x => x.provider != o.provider }
-        p.offers.push(o.clone())
-        p.unknown = p.unknown.filter { x => x != o.provider.name() }
-        let _ = p.busy.remove(o.provider.name())
-        p.news = true
     }
 }
 
@@ -456,35 +267,10 @@ pub fn tell_programs(crew: Crew) needs { Outbox, std.sys.Clock, std.sys.Env } {
     }
 }
 
-/// One program. A failure is a part of the answer, so that a person sees why it does not work.
-priv fn program_offer(crew: Crew, list: Vec<wire.Program>, id: wire.Provider) -> wire.Offer needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    let setup: view Setup = crew.setup
-    let o = wire.Offer { provider: id.clone(), forks: true, at: wall_ms() }
-    for p in list { if p.id == id.name() { o.name = p.name.clone() } }
-    try {
-        for p in list { if p.id == id.name() && !p.registry.is_empty() { install_registry(crew, id.name(), p.registry)? } }
-        let launch = launch_of(setup, list, id)?
-        o.path = launch.words[0].clone()
-        if id.name() == "pi" { pi_offer(setup, launch, mut o)? } else { acp_offer(setup, launch, mut o)? }
-    } catch {
-        Refused { text } => {
-            o.note = text
-            o.broken = true
-        }
-    }
-    for p in list { if p.id == id.name() && !p.registry.is_empty() { let v = installed_version(setup, p.registry); if !v.is_empty() { o.version = v } } }
-    o.models = ids_of(o.details)
-    add_versions(crew, mut o)
-    o.at = wall_ms()
-    o
-}
-
-/// All offers of this server: those of the four built-in programs and the others.
+/// All offers of this server, with what goes on right now.
 pub fn Crew.all_offers(c: Crew) -> Vec<wire.Offer> {
     let out = c.offers.with({ mut o => o.clone() })
-    out.append_cloned(c.programs.with({ mut p => p.offers.clone() }))
     let busy = c.programs.with({ mut p => p.busy.clone() })
-    for id in c.programs.with({ mut p => p.unknown.clone() }) { if !busy.contains(id) { busy.insert(id.clone(), "Checking") } }
     for i in 0..out.len() { if busy.remove(out[i].provider.name()) is .Some(text) { out[i].busy = text } }
     for id in busy.keys() { if wire.provider_named(id) is .Some(p) { out.push(wire.Offer { provider: p, busy: busy.get_cloned(id) ?? "" }) } }
     out
@@ -497,6 +283,6 @@ pub fn probe_again(crew: Crew) -> str needs { Outbox, std.sys.Fs, std.sys.Proces
     let found = offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() })))
     for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
-    look_at_programs(crew)
+    crew.programs.with { mut p => p.news = true }
     ""
 }

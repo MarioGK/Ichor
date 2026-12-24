@@ -293,7 +293,7 @@ priv fn permille(part: u64, all: u64) -> str {
 pub struct AddressForm {
     @kit.Form(kind: "hidden") pub id: str = "",
     @kit.Form(required: true) pub name: str = "",
-    @kit.Form(label: "What is there", choices: "Limits as JSON|CLIProxyAPI|GLM Coding Plan|OpenCode Go|OpenCode Console|Grok Build|Grok Build API key|Claude plan") pub kind: str = "Limits as JSON",
+    @kit.Form(label: "What is there", choices: "Limits as JSON|CLIProxyAPI|GLM Coding Plan|OpenCode Go|OpenCode Console|Claude plan") pub kind: str = "Limits as JSON",
     @kit.Form(label: "Address", hint: "Server URL for JSON, CLIProxyAPI and OpenCode Console. For GLM use https://api.z.ai or https://open.bigmodel.cn. Leave empty for other plans.") pub url: str = "",
     @kit.Form(label: "Organization ID", hint: "Only for Claude, to redeem saved resets.") pub org: str = "",
     @kit.Form(label: "Key", kind: "secret", hint: "Use the management key of a hub, a Go key or the bearer token for this plan. Empty keeps the key for the same address.") pub value: str = "",
@@ -329,7 +329,7 @@ priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
     let url = f.url.trim().clone()
     while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
     let kind = source_kind(f.kind)
-    if kind == "go" || kind == "cursor" || kind == "cursor-key" || kind == "claude" { url = source_url(kind, "") }
+    if kind == "go" || kind == "claude" { url = source_url(kind, "") }
     if !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: "address", message: "The address has to start with https:// or http://." } }
     if url.contains(" ") || url.len() > 1000 { return .Wrong { form: "address", message: "This is no address." } }
     let value = q.field("value")

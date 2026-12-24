@@ -27,7 +27,7 @@ pub fn AccountProfile.label(a: AccountProfile) -> str { if a.name.is_empty() { a
 pub fn World.account_profiles(w: World, workspace: str) -> Vec<AccountProfile> {
     let out: Vec<AccountProfile> = []
     for entry in w.prefs_from(.Workspace(workspace.clone()), "account.profile.") {
-        if (try std.json.decode<AccountProfile>(entry.value)) is .Ok(a) { out.push(a.clone()) }
+        if (try std.json.decode<AccountProfile>(entry.value)) is .Ok(a) { if !(a.provider is .Other { .. }) { out.push(a.clone()) } }
     }
     out
 }
@@ -126,7 +126,7 @@ pub fn World.profile_launch(w: World, t: Thread) -> wire.ProviderLaunch {
     let .Some(a) = w.selected_profile(t) else { return wire.ProviderLaunch {} }
     let vars = a.vars.clone()
     if !a.home.is_empty() {
-        let name = match a.provider { .Claude => "CLAUDE_CONFIG_DIR", .Codex => "CODEX_HOME", .Other { .. } => "PI_CODING_AGENT_DIR", _ => "GEMINI_HOME" }
+        let name = match a.provider { .Claude => "CLAUDE_CONFIG_DIR", .Codex => "CODEX_HOME", _ => "GEMINI_HOME" }
         vars.push(wire.Pair { name, value: a.home.clone() })
     }
     if a.provider == .Claude && !a.endpoint.is_empty() { vars.push(wire.Pair { name: "ANTHROPIC_BASE_URL", value: a.endpoint.clone() }) }
@@ -180,7 +180,7 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
         "profile" => {
             if creating {
                 let .Some(p) = provider_of(q.field("provider")) else { return .Missing }
-                if pool_provider(p).is_empty() && p.name() != "pi" { return .Missing }
+                if pool_provider(p).is_empty() { return .Missing }
                 a.provider = p.clone()
             }
             if !w.policy.allows(a.provider) { return .Say("${w.policy.organization} has turned off ${a.provider.title()}.") }
@@ -319,7 +319,6 @@ priv fn World.profile_program(mut w: World, q: Req, a: AccountProfile) -> Reply 
 priv fn profile_args_allowed(p: wire.Provider, args: Vec<str>) -> bool {
     for arg in args {
         let flag = std.text.ascii_lower_str(arg.split("=")[0])
-        if p.name() == "pi" && among(["--mode", "--session", "--session-dir", "--no-session", "--resume", "--continue", "--fork", "--model", "--provider", "--thinking", "--extension", "--no-extensions", "--tools", "--no-tools", "--api-key", "--print", "-e", "-r"], flag) { return false }
         if among(["--", "-c", "--config", "--profile", "-p", "--sandbox", "-s", "--ask-for-approval", "-a", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--allowedtools", "--allowed-tools", "--disallowedtools", "--disallowed-tools", "--mcp-config", "--gemini-dir", "--login", "--yolo", "--approval-mode", "--full-auto"], flag) { return false }
     }
     true

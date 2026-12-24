@@ -974,19 +974,17 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.pick("profile.edit", "Codex Workspace", .Text("Remove account"))?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.gone("Codex Workspace")?
-    b.step("Reject Pi launch flags that would replace the session or the protocol")?
+    b.step("Reject launch flags that would replace what Noe sets")?
     b.click_for("profile.add", .Text("Choose a program"))?
-    b.pick("profile.driver", "Pi", .Text("Add Pi"))?
-    b.fill("profile.id", "pi-work")?
+    b.pick("profile.driver", "Codex", .Text("Add Codex"))?
+    b.fill("profile.id", "codex-args")?
     b.click_for("profile.advanced", .Text("Binary path"))?
-    b.fill("profile.args", "--mode=json")?
-    b.click_for("profile.save", .Text("Remove those launch arguments"))?
-    b.fill("profile.args", "--session other")?
+    b.fill("profile.args", "--sandbox=read-only")?
     b.click_for("profile.save", .Text("Remove those launch arguments"))?
     b.fill("profile.args", "--verbose")?
     b.click_for("profile.save", .Text("Remove account"))?
     b.click_for("profile.advanced", .Text("Binary path"))?
-    if b.value("profile.args")? != "--verbose" { fail Fault.Wrong("The extra arguments of Pi were lost") }
+    if b.value("profile.args")? != "--verbose" { fail Fault.Wrong("The extra arguments were lost") }
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
 }
 

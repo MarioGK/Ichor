@@ -90,7 +90,6 @@ pub struct World {
     pub settled_known: bool = false,
     pub settle_line: Vec<(str, str)> = [],
     pub children: store.Table<Child>,
-    pub programs: store.Table<ProgramDoc>,
     pub bot_rules: store.Table<BotRule>,
     pub shares: store.Table<Share>,
     pub guest_proposals: store.Table<GuestProposal>,
@@ -200,9 +199,6 @@ pub struct World {
     /// How long a release rests before a server installs it by itself, and when that was looked at last.
     pub release_rest: u64 = RELEASE_REST_MS,
     pub updates_at: u64 = 0,
-    /// Sessions of agents that speak ACP, by server and provider, and the ones that become threads.
-    pub acp_shelves: Map<str, AcpShelf> = Map.new(),
-    pub acp_imports: Map<str, AcpImport> = Map.new(),
     pub pool_base: u64 = 0,
     /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
     pub watching: Map<str, Watching> = Map.new(),
@@ -349,7 +345,6 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         pairings: store.Table.load()?,
         children: store.Table.load()?,
-        programs: store.Table.load()?,
         bot_rules: store.Table.load()?,
         shares: store.Table.load()?,
         guest_proposals: store.Table.load()?,

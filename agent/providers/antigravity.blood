@@ -142,7 +142,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
             let mime = if i < t.images.len() { t.images[i].mime.clone() } else { "image/png" }
             images.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
         }
-        images.push(acp_media(job))
+        images.push(agy_media(job))
         let _ = l.agy_prompt(t.prompt, images)
         l.ready = true
     }

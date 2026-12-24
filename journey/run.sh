@@ -44,23 +44,7 @@ if [[ -n $proxy && ! -x $cache/cli-proxy-api ]]; then
     rm -f "$part"
 fi
 if [[ -x $cache/cli-proxy-api ]]; then ln -sfn "$cache/cli-proxy-api" "$tools/cli-proxy-api"; else rm -f "$tools/cli-proxy-api"; fi
-# Pi and fx, for the steps with further providers. Without them those steps are reported as missing.
 kept="${XDG_CACHE_HOME:-$HOME/.cache}/noe"
-pi=$kept/pi-1.11.0
-if [[ ! -x $pi/node_modules/.bin/pi && -x $tools/node ]] && command -v npm >/dev/null; then
-    mkdir -p "$pi"
-    npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$pi" "@earendil-works/pi-coding-agent@1.11.0" || true
-fi
-if [[ -x $pi/node_modules/.bin/pi ]]; then ln -sfn "$pi/node_modules/.bin/pi" "$tools/pi"; else rm -f "$tools/pi"; fi
-fx=$kept/fx-0.0.21
-if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
-    mkdir -p "$fx"
-    part=$(mktemp "$fx/part.XXXXXX")
-    if curl -fsSL --retry 3 --max-time 120 -o "$part" https://releases.fx.sh/v0.0.21/fx-linux-x86_64.tar.gz &&
-        echo "60aed37d851e524c262187e4b7a3403ed6a85581f0dbf735a1f71b01467a22b1  $part" | sha256sum -c - >/dev/null; then tar xzf "$part" -C "$fx" fx; fi
-    rm -f "$part"
-fi
-if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
 # Real forges for the steps with pull requests. They run on this machine only and are thrown away with the test.
 # forge NAME VERSION ADDRESS SHA256
 forge() {

@@ -19,9 +19,6 @@ pub struct Job {
     pub google: str = "",
     /// Folder of the agent, for files that come with an answer.
     pub data: str = "",
-    /// For the programs beside the four built-in ones: the command with its full path, and its arguments.
-    pub launch: Vec<str> = [],
-    pub services: Vec<wire.Service> = [],
     /// Where long output of the thread is kept, and where Claude Code writes the output of a command that runs.
     pub logs: str = "",
     /// Files of the message that the provider takes as themselves. See `providers/media.blood`.

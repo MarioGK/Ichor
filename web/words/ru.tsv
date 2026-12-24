@@ -410,7 +410,6 @@ Added a project	Проект добавлен
 Added a repository to a thread	В тред добавлен репозиторий
 Added a server	Сервер добавлен
 Added a server over SSH	Сервер добавлен по SSH
-Added an agent of the ACP Registry	Добавлен агент из реестра ACP
 Added an own agent	Добавлен свой агент
 Added by hand	Добавлено вручную
 Added by the bot	Добавлено ботом
@@ -627,7 +626,6 @@ Anthropic Console · API key	Anthropic Console · API-ключ
 Antigravity	Antigravity
 Antigravity: not signed in	Antigravity: вход не выполнен
 Any	Любой
-Any agent that speaks ACP over its input and output.	Любой агент, который работает по ACP через свой ввод и вывод.
 Any font of this device. Empty takes the usual one	Любой шрифт этого устройства. Если пусто, берётся обычный.
 Any other webhook	Любой другой вебхук
 Any server	Любой сервер
@@ -697,7 +695,6 @@ As in Settings, Threads	Как в настройках, в разделе «Тр
 As in the settings of other programs. Tokens in it go into the vault.	Как в настройках других программ. Токены из него попадут в хранилище.
 As in the workspace	Как в рабочем пространстве
 As text	Как текст
-As the agent has it	Как у агента
 As usual	Как обычно
 As usual in the language	Как обычно для этого языка
 As usual: *	Как обычно: *
@@ -756,7 +753,6 @@ Asking for the changes…	Запрашиваем изменения…
 Asking for the labels…	Запрашиваем метки…
 Asking one repository…	Запрашиваем один репозиторий…
 Asking one tracker…	Запрашиваем один трекер…
-Asking the ACP Registry…	Запрашиваем реестр ACP…
 Asking the agent…	Спрашиваем агента…
 Asking the server for this sign-in…	Запрашиваем у сервера вход…
 Asking the server…	Запрос к серверу…
@@ -2156,7 +2152,6 @@ Exactly as the provider names it, at most $MODEL_ID_MAX characters	Точно к
 Example	Пример
 Exception for	Исключение для
 Existing CLI sign-in on each server	Существующий вход в CLI на каждом сервере
-Existing Pi sign-in on each server	Существующий вход в Pi на каждом сервере
 Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.	Существующие клоны остаются на месте. Локальные адреса используют localhost. Каждый репозиторий сохраняет отдельный ID адреса.
 Existing links	Существующие ссылки
 Existing worktree	Существующее рабочее дерево
@@ -2634,7 +2629,6 @@ Granted	Разрешено
 Grayscale	Оттенки серого
 Green	Зелёный
 Green / red	Зелёный / красный
-Grok Build	Grok Build
 Grok Build API key	Ключ API Grok Build
 Groq	Groq
 Group	Группа
@@ -2789,7 +2783,6 @@ In a room you talk with several bots at once. Write @ and a name to ask one of t
 In a window above the page	В окне поверх страницы
 In answers and in previews of Markdown	В ответах и в превью Markdown
 In code, changes and files. Each block has its own button too	В коде, изменениях и файлах. У каждого блока тоже есть своя кнопка
-In every folder	Во всех папках
 In progress	В работе
 In sections by state	В разделах по состоянию
 In the background	В фоне
@@ -3621,7 +3614,6 @@ Moved.	Перемещено.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Продвигает папку проекта вперёд, если он находится на основной ветке и без собственных изменений и коммитов.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Переместится в * по завершении этого хода. Если отправить сообщение, тред останется здесь.
 Moving to *. It makes the folder.	Перемещение в *. Папка будет создана.
-Muse Code	Muse Code
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE указывает на файл /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, который не удаётся прочитать.
 Name	Имя
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Назовите ветку Git для задачи ниже. Задачу выполняет другой агент: не запускайте её и не отвечайте на неё.
@@ -4600,7 +4592,6 @@ Phones show a PDF only by itself.	На телефонах PDF показывае
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	На телефонах показываются первые четыре включённые вкладки и настройки внизу. Сохраняется на этом устройстве.
 Photos	Фото
 PhpStorm	PhpStorm
-Pi	Pi
 Pi #	Pi #
 Pick from the page	Выбрать на странице
 Picture	Изображение
@@ -5240,7 +5231,6 @@ Saved. New conversations use these settings.	Сохранено. Новые тр
 Saved. New terminals use it.	Сохранено. Новые терминалы используют его.
 Saved. Restart the exporter to begin.	Сохранено. Перезапустите экспортер, чтобы начать.
 Saved. The accounts start again with it in a moment.	Сохранено. Учётные записи запустятся заново через минуту.
-Saved. The servers get it now.	Сохранено. Серверы получат его прямо сейчас.
 Saved. The servers use it now.	Сохранено. Серверы уже используют это.
 Saves by itself.	Сохраняется автоматически.
 Saving *.	Сохранение *.
@@ -5300,7 +5290,6 @@ Search pull requests	Поиск пул-реквестов
 Search settings	Поиск в настройках
 Search shortcuts	Поиск сочетаний клавиш
 Search skills.sh	Поиск на skills.sh
-Search the ACP Registry	Поиск в реестре ACP
 Search the log	Поиск по журналу
 Search the skills registry	Поиск в реестре навыков
 Search the web for the dusk at the harbor	Поиск в интернете: сумерки в гавани
@@ -6100,7 +6089,6 @@ That server is gone. Choose another and save again.	Этого сервера б
 That thread may do more than this link, so you cannot write to it.	Этот тред может делать больше, чем эта ссылка, поэтому писать в него нельзя.
 That turn is no longer running.	Этот ход уже не выполняется.
 That worker is offline.	Этот воркер не в сети.
-The ACP Registry has no such agent.	В реестре ACP нет такого агента.
 The GitHub code expired. Sign in again.	Код GitHub истёк. Войдите снова.
 The JSON list of stops	JSON-список остановок
 The MCP server could not complete the request.	MCP-серверу не удалось выполнить запрос.

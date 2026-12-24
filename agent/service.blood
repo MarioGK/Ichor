@@ -16,7 +16,6 @@ priv fn curl_value(text: str) -> str fails { Refused } {
 priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> std.json.Value needs { std.sys.Process } fails { Refused } {
     if !url.starts_with("https://") && !url.starts_with("http://") { fail Refused { text: "The address has to start with https:// or http://." } }
     let lines = "globoff\nurl = ${curl_value(url)?}\n"
-    if kind == "cursor" { lines.push("header = \"Connect-Protocol-Version: 1\"\nheader = \"x-cursor-client-type: cli\"\n") }
     if kind == "claude-plan" { lines.push("header = \"anthropic-beta: oauth-2025-04-20\"\n") }
     if kind == "anthropic" {
         lines.push("header = \"anthropic-version: 2023-06-01\"\n")
@@ -47,7 +46,7 @@ priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> 
         429 => "The service has no room for more requests right now"
         _ => "The service answered with the status $status"
     }
-    let more = if kind == "hub" || kind == "claude-plan" || kind == "cursor" || kind == "json" { "" } else { word(said, "error.message").trim() }
+    let more = if kind == "hub" || kind == "claude-plan" || kind == "json" { "" } else { word(said, "error.message").trim() }
     fail Refused { text: if more == "" { "$why." } else { "$why: ${clip(more, 300)}" } }
 }
 
@@ -57,11 +56,6 @@ pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> st
     if kind == "prices" { return std.json.encode(public_prices(url)?) }
     if kind == "claude-claim" { return claude_claim(url, key, model, prompt)? }
     if kind == "claude" { return claude_address(key)? }
-    if kind == "cursor" || kind == "cursor-key" {
-        let token = if kind == "cursor-key" { word(service_call("json", "https://api2.cursor.sh/auth/exchange_user_api_key", key, "{}", 10)?, "accessToken") } else { key.clone() }
-        if token.is_empty() { fail Refused { text: "Grok Build did not accept this key." } }
-        return service_call("cursor", "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage", token, "{}", 15)?.encode()
-    }
     if kind == "openrouter" {
         // The code of a sign-in and what proves who began it.
         let made = word(service_call("json", url, "", "{\"code\":${quoted(key)},\"code_verifier\":${quoted(model)},\"code_challenge_method\":\"S256\"}", 25)?, "key")

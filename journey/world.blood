@@ -914,11 +914,6 @@ priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs {
     if gateway is .Some(url) { if token is .Some(t) {
         w.claude_env = ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_AUTH_TOKEN=$t", "DISABLE_AUTOUPDATER=1"]
         w.models.push((.Claude, "haiku"))
-        // Pi reaches the same model through the same gateway. The key itself stays in the environment.
-        for role in ["bots", "workers"] {
-            make_folder("${w.folder}/$role/.pi/agent")?
-            w.write("$role/.pi/agent/models.json", "{\"providers\":{\"anthropic\":{\"baseUrl\":${std.json.encode(url)},\"apiKey\":\"$$ANTHROPIC_AUTH_TOKEN\"}}}")?
-        }
     } }
     if std.sys.Env.var_non_empty("NOE_JOURNEY_GATEWAY_ONLY").is_some() { return }
     for (provider, name, model, from, to) in known {

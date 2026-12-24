@@ -5,7 +5,7 @@ namespace brain
 pub fn World.mcp_interrupted(mut w: World, turn: Turn) needs { Change } {
     let owner = Whose.Thread(turn.thread.clone())
     let names = std.json.decode<Vec<str>>(w.pref(owner, "mcp.unfinished")) ?? []
-    // ACP may report a cancellation as a finished, failed call. Its worker process can still be running.
+    // Antigravity may report a cancellation as a finished, failed call. Its worker process can still be running.
     for key in w.tool_waits.keys() {
         if !key.starts_with("command_") { continue }
         if w.tool_waits.get_view(key) is .Some(wait) && wait.turn == turn.id && !names.contains("run_command") { names.push("run_command") }

@@ -231,7 +231,7 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
 
 /// Versions that do not work with Noe: the provider, and the first good one. Newer ones that turn out to be broken are named
 /// with `=`.
-priv const KNOWN_BAD: [(str, str); 7] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0"), ("cursor", "2026.5.9"), ("kiro", "3.0.0"), ("pi", "0.84.3"), ("fx", "0.0.13")]
+priv const KNOWN_BAD: [(str, str); 3] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0")]
 
 pub fn works_with(provider: str, version: str) -> bool {
     for x in KNOWN_BAD {

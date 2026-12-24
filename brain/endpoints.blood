@@ -164,7 +164,7 @@ pub fn World.endpoints_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 priv fn World.ask_endpoint(mut w: World, id: str) needs { Change } {
     let .Some(e) = w.endpoints.rows.get_cloned(id) else { return }
-    let host = w.registry_host()
+    let host = w.asking_host()
     if host.is_empty() {
         let _ = w.endpoints.edit(id, { mut x => x.problem = "No server is connected that could ask the address." })
         return

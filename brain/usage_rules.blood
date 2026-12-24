@@ -37,7 +37,7 @@ pub fn World.count_rule(w: World, provider: wire.Provider, model: str) -> Option
 @derive(kit.Form)
 pub struct RuleForm {
     @kit.Form(label: "What to do", choices: "Leave out|Count only|Count as") pub what: str = "Leave out",
-    @kit.Form(label: "Provider", choices: "|claude|codex|antigravity|opencode|cursor|pi|kiro|muse|fx", hint: "Not set means all of them") pub provider: str = "",
+    @kit.Form(label: "Provider", choices: "|claude|codex|antigravity|opencode", hint: "Not set means all of them") pub provider: str = "",
     @kit.Form(label: "Model", hint: "As in the list by model. A * at the end stands for the rest. Empty means all models of the provider.") pub model: str = "",
     @kit.Form(label: "Count as", hint: "Only for the last choice: the model that gets the tokens") pub to: str = "",
 }
