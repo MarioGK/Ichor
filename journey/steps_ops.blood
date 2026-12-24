@@ -68,6 +68,12 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Workspace defaults")
     let defaults = try ops_defaults(mut b, w)
     b.end_feature(move defaults)
+    b.feature("User service")
+    let service = try ops_service_steps(mut b, w)
+    b.end_feature(move service)
+    b.feature("Labs")
+    let labs = try ops_lab_steps(mut b, w)
+    b.end_feature(move labs)
     b.feature("Device settings and updates")
     b.open(w.origin)?
     b.step("Change the plan display on this browser and restore its default")?
@@ -541,7 +547,7 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("side.new", .Text("What should happen?"))?
     b.fill("composer.text", "An unfinished message for later")?
     b.expect_offline(true)
-    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full"]
+    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=resource_totals"]
     w.restart_brain()?
     let normal = b.patience_ms
     b.patience_ms = 60_000
@@ -558,6 +564,12 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.wait_for("locked level has no raise control", "!document.querySelector('[data-c=\"usage.full\"]') && document.body.dataset.localUsage === 'off'")?
     b.proves("t3.telemetry.locks")
     b.proves("t3.telemetry.levels")
+    b.step("A server flag enables the preview even after turning it off on the device")?
+    b.click_for("settings.labs", .Text("Enabled by the server · resource_totals"))?
+    b.wait_for("no device override for server flag", "!document.querySelector('[data-c=\"labs.resource_totals\"]')")?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("Combined:", "#ops-combined")?
+    b.proves("t3.settings.feature-flags")
     open_settings(mut b, "backups", "/settings/backups")?
     b.see("documents ·")?
 }

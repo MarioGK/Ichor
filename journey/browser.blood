@@ -576,7 +576,7 @@ pub fn Browser.sweep(mut b: Browser, control: str, text: str, onto: str) needs {
 }
 
 /// Click the visible button and supply real files to the input that opened the chooser.
-pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Drive } fails { Fault } {
+pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Option<bool> = Option.None) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
     b.begin(control, "")?
     b.chooser = 0
@@ -588,8 +588,11 @@ pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Dri
         let _ = b.listen(30)?
     }
     let _ = b.call("Page.setInterceptFileChooserDialog", r#"{"enabled":false}"#)?
+    b.reply = confirm
+    defer { b.reply = .None }
     let _ = b.call("DOM.setFileInputFiles", "{\"files\":${std.json.encode(files)},\"backendNodeId\":${b.chooser}}")?
     b.wait_effect(control, .Any)?
+    if b.reply.is_some() { fail Fault.Wrong("The file chooser did not confirm the change") }
     let _ = b.used.insert(control.clone())
     b.check()?
 }

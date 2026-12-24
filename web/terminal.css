@@ -2,13 +2,14 @@
 .terms-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 6px; }
 .terms { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; gap: 6px; }
 .terms-bar { display: flex; align-items: center; gap: 2px; }
+.terms-bar > .btn, .terms-slot > .terms-close { flex-shrink: 0; }
 .terms-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .terms-tab { display: inline-flex; align-items: center; gap: 7px; height: 30px; flex: 0 1 auto; min-width: 44px; max-width: 170px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .terms-tab span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terms-tab:hover { color: var(--text); }
 .terms-tab[aria-selected="true"] { background: var(--active); color: var(--text); }
 .terms-tab:focus-visible { outline-offset: -2px; }
-.terms-slot { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; border-radius: 7px; }
+.terms-slot { display: inline-flex; align-items: center; flex: none; border-radius: 7px; }
 .terms-slot.on { background: var(--active); }
 .terms-slot .terms-tab[aria-selected="true"] { background: none; }
 .terms-close { display: none; width: 26px; height: 26px; }

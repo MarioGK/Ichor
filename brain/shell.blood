@@ -22,6 +22,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     for name in ["permission.js", "reading.js", "pasted.js", "signins.js", "guest.js", "views.js", "copy_links.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_frontend.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("diagnostics.js", files))], "")
     h.raw("</head>")
 }
@@ -95,6 +96,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     w.live_tag(mut h, "live", on)
     kit.open(mut h, "main", [
         ("data-local-usage", w.usage_level(q.session)),
+        ("data-frontend", if w.preview(q.session, "custom_frontend") { "yes" } else { "no" }),
         ("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q)), ("data-area", if in_settings(q) { "/settings" } else { "" }),
         ("data-on:click", "$$side = false"), ("data-project", match about { .Some(a) => if a.kind == "project" { a.id.clone() } else if a.thread is .Some(t) { t.project.clone() } else { "" }, .None => "" }),
     ])

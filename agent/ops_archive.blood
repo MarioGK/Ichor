@@ -17,7 +17,7 @@ priv const ARCHIVE_STREAM: str = """
     """
 
 pub fn archive_files(setup: Setup, id: str, recipient: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
-    if id.len() != 24 || !recipient.starts_with("age1") || recipient.len() != 62 { fail Refused { text: "Invalid archive request." } }
+    if id.len() != 24 || !wire.archive_recipient_valid(recipient) { fail Refused { text: "Invalid archive request." } }
     for i in 0..id.len() { if std.enc.hex_nibble(id.byte(i)).is_none() { fail Refused { text: "Invalid archive ID." } } }
     make_folder("${setup.data}/packs")?
     forget_old("${setup.data}/packs", HOUR_MS)

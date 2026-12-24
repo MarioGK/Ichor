@@ -144,7 +144,7 @@ if (document.body.dataset.noeVersion) {
 
 noe.onMain((root, ending) => {
   if (!root.querySelector('.settings-nav')) return
-  if (root.querySelector('[data-storage-busy], [data-archive-busy]')) {
+  if (root.querySelector('[data-storage-busy], [data-archive-busy], [data-service-busy]')) {
     const timer = setTimeout(() => noe.visit(location.pathname + location.search), 900)
     ending.push(() => clearTimeout(timer))
   }

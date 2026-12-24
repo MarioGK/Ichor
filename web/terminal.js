@@ -562,10 +562,12 @@
     if (!tabs.some(b => b.dataset.tab === want)) want = tabs.at(-1)?.dataset.tab
     for (const b of tabs) {
       const on = b.dataset.tab === want
-      if (b.getAttribute('aria-selected') !== String(on)) b.setAttribute('aria-selected', on)
+      const changed = b.getAttribute('aria-selected') !== String(on)
+      if (changed) b.setAttribute('aria-selected', on)
       if (b.tabIndex !== (on ? 0 : -1)) b.tabIndex = on ? 0 : -1
       b.parentElement.classList.toggle('on', on)
       b.parentElement.classList.toggle('foreign', inTab(box, b.dataset.tab).some(t => !mine(t) && !consoleOf(t).dataset.action))
+      if (changed && on) b.parentElement.scrollIntoView({block: 'nearest', inline: 'nearest'})
     }
     for (const page of box.querySelectorAll('.terms-page')) {
       const away = page.dataset.tab !== want

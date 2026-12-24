@@ -1,0 +1,61 @@
+namespace journey
+
+/// Install the real executable and supervisor into a private offline home.
+/// Do not connect to the machine's user service manager, even on Linux.
+pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A standalone worker reports its version and activity without taking over a user service")?
+    b.open("${w.origin}/settings/updates")?
+    b.pick("updates.service", "Work server", .Page("/settings/service/ho_workers"))?
+    b.click_for("service.status", .Text("Standalone or externally supervised"))?
+    b.see("0 turns")?
+    b.wait_for("standalone worker offers no system changes", "!document.querySelector('[data-c=\"service.restart\"]')")?
+    b.step("Provision a temporary Linux home and start the actual supervisor with its own new token")?
+    b.open("${w.origin}/settings/servers")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "Service test")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    let home = "${w.folder}/service-test"
+    let root = "$home/.local/share/noe-agent"
+    let unit = "$home/.config/systemd/user/noe-agent.service"
+    let envfile = "$home/.config/noe/service.env"
+    make_folder("$home/tmp")?
+    make_folder("$home/.config/noe")?
+    let token = b.read("document.querySelector('#new-token pre').textContent")?
+    std.sys.write_text("$home/token", token) catch { _ => fail Fault.Wrong("Cannot write a service token") }
+    b.click_for("add-host.close", .Gone("Create token"))?
+    let line = "NOE_PORT=8765\nLANG=C.UTF-8\n"
+    std.sys.write_text(envfile, line) catch { _ => fail Fault.Wrong("Cannot prepare the user environment") }
+    let cmd = std.sys.command("git")
+    cmd.args = ["rev-parse", "HEAD"]
+    let revision = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read local commit") }
+    let version = revision.stdout.trim()
+    let install = std.sys.command("bash")
+    install.env = .Some(bare_env(home))
+    install.args = [here("install/agent.sh")?, "--offline", "--brain", w.origin.clone(), "--binary", here("out/journey/bin/noe-agent")?, "--version", version.clone(), "--token-file", "$home/token"]
+    let installed = std.sys.Process.run_status(install) catch { _ => fail Fault.Wrong("Cannot start the agent installer") }
+    if !(installed.status is .Code(0)) { fail Fault.Wrong("The offline installation failed") }
+    let text = std.sys.Fs.read_text(unit) ?? ""
+    if !text.contains("Restart=always") || !text.contains("EnvironmentFile=-%h/.config/noe/service.env") || !(std.sys.Fs.exists("$home/.config/systemd/user/default.target.wants/noe-agent.service") ?? false) { fail Fault.Wrong("The service is missing its restart, environment or startup configuration") }
+    let supervisor = Program.start("Installed agent", "bash", ["$root/service", "--offline", "--run"], bare_env(home), home, "$home/service.log")?
+    defer Program.stop(move supervisor)
+    b.wait_for("installed agent connected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$version') && e.querySelector('[title=Connected]'))")?
+    b.open("${w.origin}/settings/updates")?
+    b.pick("updates.service", "Service test", .Page("/settings/service/"))?
+    b.click_for("service.status", .Text("Installed: yes"))?
+    b.see("Running $version")?
+    b.see("Log: user journal / noe-agent.service")?
+    b.look("user-service")?
+    b.click_and_answer("service.restart", false, .Any)?
+    b.step("Remove only the service, repair it and keep environment settings and agent data through uninstall")?
+    b.click_and_answer("service.remove", true, .Text("Service operation accepted: remove"))?
+    if (std.sys.Fs.exists(unit) ?? true) || !(std.sys.Fs.exists("$root/service") ?? false) { fail Fault.Wrong("Service removal did not keep the launcher") }
+    b.click_for("service.status", .Text("Installed: no"))?
+    b.click_and_answer("service.repair", true, .Text("Service operation accepted: repair"))?
+    if (std.sys.Fs.read_text(unit) ?? "") != text || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Repair did not restore the unit or changed service.env") }
+    b.proves("t3.service.env")
+    b.click_for("service.status", .Text("Installed: yes"))?
+    b.click_and_answer("service.uninstall", true, .Text("Service operation accepted: uninstall"))?
+    for path in [unit.clone(), "$root/service", "$root/$version", "$root/token"] { if std.sys.Fs.exists(path) ?? true { fail Fault.Wrong("Uninstall left a program or token behind") } }
+    if !(std.sys.Fs.exists("$root/data/lock") ?? false) || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Uninstall removed user data") }
+    b.proves("t3.service.uninstall")
+}

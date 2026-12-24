@@ -107,10 +107,15 @@
     pressed = null
   }
   for (const type of ['pointermove', 'pointerup', 'pointercancel']) addEventListener(type, letGo, { capture: true, passive: true })
+  // Suppress the synthetic tap after a long press, including when the phone's
+  // menu now covers the spot where the finger landed.
+  addEventListener('touchend', e => {
+    if (swallow && e.cancelable) e.preventDefault()
+  }, { capture: true, passive: false })
   addEventListener('click', e => {
     if (swallow) {
       swallow = false
-      if (!box.contains(e.target)) { e.preventDefault(); e.stopPropagation(); return }
+      if (e.detail || !box.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     }
     const next = e.target.closest?.('[data-menu-open]')
     if (next) {

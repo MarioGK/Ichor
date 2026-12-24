@@ -1,0 +1,36 @@
+namespace journey
+
+pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Read the warning once and enable the experimental resource summary")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.labs", .Text("These features may change or disappear"))?
+    b.wait_for("no controls until acceptance", "!document.querySelector('[data-c=\"labs.resource_totals\"]')")?
+    b.click_for("labs.accept", .Text("Turn on Resource totals"))?
+    b.click_for("labs.resource_totals", .Text("Turn off Resource totals"))?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("Combined:", "#ops-combined")?
+    b.open("${w.origin}/settings/labs")?
+    b.gone("These features may change or disappear")?
+    b.click_for("labs.resource_totals", .Text("Turn on Resource totals"))?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("Collecting")?
+    b.wait_for("summary is off", "!document.querySelector('#ops-combined')")?
+    b.proves("t3.settings.labs")
+    b.step("Keep a trusted stylesheet across reloads and recover the bundled frontend")?
+    b.open("${w.origin}/settings/labs")?
+    b.click_for("labs.custom_frontend", .Text("Choose stylesheet"))?
+    b.look("labs")?
+    let path = "${w.folder}/harbor.css"
+    std.sys.write_text(path, ":root { --accent: #4ca0aa; } .card { border-radius: 14px; }") catch { _ => fail Fault.Wrong("Could not prepare the stylesheet") }
+    b.attach("frontend.file", [path], .Some(true))?
+    b.see("Using harbor.css")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("device style and connection survive reload", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()==='#4ca0aa' && getComputedStyle(document.querySelector('#fleet .card')).borderRadius==='14px' && document.querySelectorAll('#fleet [title=Connected]').length>=2")?
+    b.press("Control+k")?
+    b.fill("palette.search", "Use bundled frontend")?
+    b.pick("palette.setting", "Use bundled frontend", .Page("?setting=frontend.restore"))?
+    b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
+    b.open("${w.origin}/settings/labs")?
+    b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    b.click_for("labs.custom_frontend", .Gone("Choose stylesheet"))?
+}

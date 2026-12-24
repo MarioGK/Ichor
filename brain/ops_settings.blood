@@ -36,6 +36,7 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("About", "Terms of use", "/about", "about.terms", "legal termos de uso"),
         ("About", "Install on this device", "/about", "about.install", "mobile phone qr code celular"),
         ("Maintenance", "Check for updates", "/updates", "updates.check", "release version atualização"),
+        ("Labs", "Use bundled frontend", "/labs", "frontend.restore", "custom frontend restore reset aparência"),
         ("Maintenance", "Local usage", "/telemetry", "usage.copy-installation", "telemetry privacy installation id telemetria"),
         ("Maintenance", "Installation checks", "/checks", "checks.refresh", "doctor recoverability saúde"),
         ("Maintenance", "Logs and traces", "/logs", "logs.refresh", "diagnostics errors failures falhas"),

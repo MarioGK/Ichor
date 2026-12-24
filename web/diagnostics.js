@@ -95,6 +95,7 @@ noe.onMain((root, ending) => {
       row.children[2].textContent = `CPU ${p.cpu_ms} ms · Read ${bytes(p.read_bytes)} · Wrote ${bytes(p.written_bytes)} · Logical reads ${p.reads} (${bytes(p.logical_read)}) · writes ${p.writes} (${bytes(p.logical_write)})`
     }
     for (const row of rows.values()) row.remove()
+    if ($('#ops-combined')) $('#ops-combined').textContent = `Combined: ${d.processes.length} processes · ${sum(d.processes, 'cpu').toFixed(1)}% CPU · ${bytes(sum(d.processes, 'memory'))}`
     $('#ops-totals').replaceChildren(...Array.from(groups, ([group, ps]) => node('p', `${group} (${ps.length}) · ${sum(ps, 'cpu').toFixed(1)}% CPU · ${bytes(sum(ps, 'memory'))} · Read ${bytes(sum(ps, 'read_bytes'))} · Wrote ${bytes(sum(ps, 'written_bytes'))}`)))
     last = d.at
     history.push(d)

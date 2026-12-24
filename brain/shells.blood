@@ -187,7 +187,7 @@ priv fn World.draw_shell(w: World, mut h: http.HtmlBuf, s: Shell) {
     kit.elem(mut h, "span", [("class", "grow console-name")], w.shell_label(s))
     if s.ended { kit.badge(mut h, if s.code == 0 { .Good } else { .Bad }, if s.code == 0 { "Done" } else { "Exit ${s.code}" }) }
     kit.elem(mut h, "span", [("class", "badge console-who")], "${w.name_from(s.user)} writes")
-    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "terminal.close"), ("title", "Close terminal"), ("aria-label", "Close terminal")])
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "terminal.close"), ("value", s.id.clone()), ("title", "Close terminal"), ("aria-label", "Close terminal ${w.shell_label(s)}")])
     kit.icon(mut h, "x")
     kit.close(mut h, "button")
     kit.end(mut h)

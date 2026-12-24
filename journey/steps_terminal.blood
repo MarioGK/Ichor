@@ -334,7 +334,9 @@ priv fn several_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("four", "$FRONT_PAGE.querySelectorAll('.console').length === 4")?
     b.look("terminal-split")?
     shell_menu_do(mut b, "down", .Text("A tab takes up to 4 terminals."))?
-    b.click_for("terminal.close", .Sends("/close"))?
+    // Keep the first split, which is the one in the quay folder.
+    let last = b.read("[...$FRONT_PAGE.querySelectorAll('.console')].at(-1).dataset.shell")?
+    b.pick("terminal.close", last, .Sends("/close"))?
     b.wait_for("three", "$FRONT_PAGE.querySelectorAll('.console').length === 3")?
     b.proves("t3.terminal.split")
     b.proves("old.terminal.split")
@@ -355,6 +357,7 @@ priv fn several_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.press("ArrowRight")?
     b.wait_for("the second tab", "document.activeElement === document.querySelectorAll('.terms-tab')[1]")?
     for i in 0..6 {
+        let _ = b.read("([...document.querySelectorAll('.terms-tab')].at(-1).scrollIntoView({block:'nearest',inline:'nearest'}),'')")?
         b.mouse_at("[...document.querySelectorAll('.terms-tab')].at(-1)", "middle")?
         b.wait_for("one tab less", "document.querySelectorAll('.terms-tab').length === ${7 - i}")?
     }
@@ -397,7 +400,7 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A shell goes on without a page, the brain and the agent")?
     b.mouse_at("$FRONT_PAGE.querySelector('.screen')", "click")?
-    shell_run(mut b, "clear; anchor=dropped; (sleep 6; echo while-away) &")?
+    shell_run(mut b, "clear; anchor=dropped; (sleep 6; printf '\\nwhile-away\\n') &")?
     b.open("about:blank")?
     w.stop_brain()?
     w.stop_workers()?

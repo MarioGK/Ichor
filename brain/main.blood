@@ -101,6 +101,9 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.backups = backup_list(config)
         loaded.traces = ops_read_traces(config.data)
         loaded.local_usage = usage_open(config.data)?
+        for flag in setting("NOE_FEATURE_FLAGS", setting("T3CODE_FEATURE_FLAGS", "")).split(",") {
+            if flag.trim() == "custom_frontend" || flag.trim() == "resource_totals" { loaded.preview_flags.push(flag.trim()) }
+        }
         for entry in std.sys.Fs.list(config.web)? { if entry.name.ends_with(".js") { loaded.local_scripts.push(entry.name.clone()) } }
         loaded.notices = std.sys.Fs.read_text("${config.web}/THIRD_PARTY_NOTICES.md") ?? (std.sys.Fs.read_text("${config.web}/../THIRD_PARTY_NOTICES.md") ?? "")
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824

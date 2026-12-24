@@ -7,7 +7,7 @@ pub fn archive_recipient(key: str) -> str needs { std.sys.Process } {
     cmd.timeout_ns = 5_000_000_000
     let result = std.sys.Process.run_status(cmd) catch { _ => return "" }
     let public = result.stdout.trim()
-    if result.status is .Code(0) && public.starts_with("age1") && public.len() == 62 { public.clone() } else { "" }
+    if result.status is .Code(0) && wire.archive_recipient_valid(public) { public.clone() } else { "" }
 }
 
 pub fn World.archive_action(mut w: World, host: str) -> Reply needs { Change } {

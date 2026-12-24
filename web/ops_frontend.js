@@ -1,0 +1,139 @@
+// A local style layer over the bundled Noe client. Only explicitly supported
+// rules reach the page; no imports, scripts, URLs or generated content.
+(() => {
+  const key = 'noe.frontend'
+  const tokens = new Set(['--bg', '--side-bg', '--card', '--raised', '--active', '--line', '--line-strong', '--line-hover', '--line-bright', '--text', '--soft', '--muted', '--faint', '--accent', '--accent-ink', '--accent-hover'])
+  const sizes = new Set(['gap', 'padding', 'border-radius', 'font-size', 'line-height'])
+  const layer = document.createElement('style')
+  const status = message => {
+    const label = document.querySelector('#ops-frontend [role=status]')
+    if (label) label.textContent = message
+  }
+  function checked(text) {
+    if (!text || text.length > 65536 || /[@\\]|url\s*\(/i.test(text)) throw Error()
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(text)
+    const output = []
+    for (const rule of sheet.cssRules) {
+      if (![':root', '.card', '.line', '.stack', '.btn', '.side-line', '.message', '.form'].includes(rule.selectorText)) throw Error()
+      const fields = []
+      for (const name of rule.style) {
+        const value = rule.style.getPropertyValue(name).trim()
+        if (rule.selectorText === ':root') {
+          if (!tokens.has(name) || !/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(value)) throw Error()
+        } else {
+          if (!sizes.has(name) || !/^\d{1,2}px$/.test(value) || parseInt(value) > 32 || (['font-size', 'line-height'].includes(name) && parseInt(value) < 12)) throw Error()
+        }
+        fields.push(`${name}:${value}`)
+      }
+      if (fields.length) output.push(`${rule.selectorText}{${fields.join(';')}}`)
+    }
+    if (!output.length) throw Error()
+    return output.join('\n')
+  }
+  const enabled = () => document.querySelector('#main')?.dataset.frontend === 'yes'
+  let source, timer, generation = 0
+  function apply(css, name) {
+    layer.textContent = checked(css)
+    if (!layer.isConnected) document.head.append(layer)
+    status(`Using ${name}`)
+  }
+  async function database() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(key, 1)
+      req.onupgradeneeded = () => req.result.createObjectStore('local')
+      req.onerror = () => reject(req.error)
+      req.onsuccess = () => resolve(req.result)
+    })
+  }
+  async function store(value) {
+    const db = await database()
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('local', value === undefined ? 'readonly' : 'readwrite')
+        const files = tx.objectStore('local')
+        const req = value === undefined ? files.get('source') : value ? files.put(value, 'source') : files.delete('source')
+        tx.oncomplete = () => resolve(req.result)
+        tx.onabort = () => reject(tx.error)
+      })
+    } finally { db.close() }
+  }
+  function clear() {
+    generation++
+    clearTimeout(timer)
+    source = null
+    layer.remove()
+    status('Using the bundled frontend.')
+  }
+  noe.restoreFrontend = async () => {
+    clear()
+    try { await store(null); noe.say('Using the bundled frontend.') }
+    catch { noe.say('Restored for this tab. Could not clear the saved choice.') }
+  }
+  async function refresh(id) {
+    if (id !== generation || !source || !enabled()) return
+    try {
+      const current = source
+      const file = current.directory && await (await current.directory.getFileHandle('noe-theme.css')).getFile()
+      if (file?.size > 65536) throw Error()
+      const css = file ? await file.text() : current.css
+      if (id !== generation) return
+      apply(css, current.name)
+      if (file) timer = setTimeout(() => refresh(id), 2000)
+    } catch {
+      if (id === generation) {
+        clear()
+        status('Style source unavailable. Using the bundled frontend.')
+      }
+    }
+  }
+  async function trust(file, directory) {
+    if (file.size > 65536) throw Error()
+    const css = checked(await file.text())
+    const name = directory ? `${directory.name}/noe-theme.css` : file.name
+    if (!enabled() || !confirm(`Trust and use ${name}? This changes how Noe looks on this device.${directory ? ' Edits in this folder will apply automatically.' : ''}`)) return
+    const next = directory ? {directory, name} : {css, name}
+    await store(next)
+    clear()
+    source = next
+    await refresh(generation)
+  }
+  const problem = error => {
+    if (error.name !== 'AbortError') status('Cannot use this source. Choose a Noe stylesheet up to 64 KiB with supported colors and sizes.')
+  }
+  noe.chooseFrontend = async folder => {
+    if (folder && window.showDirectoryPicker) {
+      try {
+        const dir = await showDirectoryPicker({mode: 'read'})
+        await trust(await (await dir.getFileHandle('noe-theme.css')).getFile(), dir)
+      } catch (error) { problem(error) }
+      return
+    }
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.css'
+    input.webkitdirectory = folder
+    input.onchange = () => {
+      const file = folder ? [...input.files].find(f => f.webkitRelativePath.split('/').length === 2 && f.name === 'noe-theme.css') : input.files[0]
+      if (file) trust(file).catch(problem)
+      else problem(Error())
+    }
+    input.click()
+  }
+  // This URL bypasses all overrides, including a broken saved choice.
+  if (new URLSearchParams(location.search).get('frontend') === 'bundled') noe.restoreFrontend()
+  noe.onMain(async () => {
+    clear()
+    if (!enabled()) return
+    const id = generation
+    try {
+      const saved = await store()
+      if (id !== generation || !saved) return
+      source = saved
+      await refresh(id)
+    } catch { if (id === generation) clear() }
+  })
+  addEventListener('keydown', event => {
+    if (event.altKey && event.shiftKey && event.code === 'KeyB' && enabled()) noe.restoreFrontend()
+  })
+})()

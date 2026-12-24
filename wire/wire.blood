@@ -140,6 +140,7 @@ pub enum AgentTask {
     Otlp { signal: str, endpoint: str, probe: bool = false },
     CleanStorage { captures: u64, logs: u64, manual: bool },
     ArchiveFiles { id: str, recipient: str },
+    Service { action: str },
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },
     Forges,

@@ -83,7 +83,7 @@ pub fn World.storage_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         let (label, hint) = if key == "captures" { ("Browser captures", "Pictures and recordings. Cookies and chat attachments stay.") }
             else if host == "brain" { ("Rotated logs", "The open file stays. The 14-day and 20 MB limits still apply.") }
             else { ("Old logs", "Leftover service discovery logs on this agent.") }
-        kit.input(mut h, "storage", kit.field(w.pref(.Host(host.clone()), "storage.$key"), key, "$label after days", "$hint 1 to 3650 days.", "number", "Off", false))
+        kit.input(mut h, "storage", kit.field(w.pref(.Host(host.clone()), "storage.$key"), key, "$label after days", "$hint 1 to 3650 days. Empty means off.", "number", "", false))
     }
     kit.form_end(mut h, "storage", "Save rules")
     if q.asked("saved") == "1" { kit.say(mut h, "hint", "Cleanup rules saved.") }

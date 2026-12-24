@@ -3,6 +3,9 @@
 set -euo pipefail
 umask 077
 root="$HOME/.local/share/noe-agent"
+unit="$HOME/.config/systemd/user/noe-agent.service"
+envfile="$HOME/.config/noe/service.env"
+offline=false
 # On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
 export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
 repo=https://github.com/MarioGK/Noe/releases
@@ -63,6 +66,8 @@ run_agent() {
     cd "$root"
     NOE_BRAIN=$(cat brain)
     export NOE_UPDATE_FILE="$root/update"
+    export NOE_SERVICE_MODE=systemd
+    if $offline; then export NOE_SERVICE_MODE=offline; fi
     if [[ $NOE_BRAIN == https://* ]]; then
         "$root/caddy" run --config "$root/Caddyfile" &
         proxy=$!
@@ -70,6 +75,7 @@ run_agent() {
         NOE_BRAIN=http://127.0.0.1:8791
     fi
     current=$(cat current)
+    [[ $current =~ ^[a-f0-9]{64}$ ]] || { echo 'The installed version is invalid.' >&2; exit 1; }
     next=$current
     if [[ -f update ]]; then
         mapfile -t request < update
@@ -117,6 +123,94 @@ run_agent() {
     wait "$child"
 }
 
+own_service() {
+    [[ ! -L $unit && ! -L $root && ! -L $envfile ]] || { echo 'Refusing to change linked service files.' >&2; exit 1; }
+    if [[ -e $unit ]] && ! grep -Fxq 'ExecStart=%h/.local/share/noe-agent/service --run' "$unit"; then
+        echo 'A different service owns this unit. It was left unchanged.' >&2
+        exit 1
+    fi
+}
+
+install_unit() {
+    own_service
+    mkdir -p "${unit%/*}" "${envfile%/*}"
+    touch "$envfile"
+    chmod 600 "$envfile"
+    local tmp
+    tmp=$(mktemp "$unit.XXXXXX")
+    cat > "$tmp" <<'UNIT'
+[Unit]
+Description=Noe agent
+[Service]
+EnvironmentFile=-%h/.config/noe/service.env
+ExecStart=%h/.local/share/noe-agent/service --run
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target
+UNIT
+    mv "$tmp" "$unit"
+    if $offline; then
+        mkdir -p "${unit%/*}/default.target.wants"
+        ln -sfn ../noe-agent.service "${unit%/*}/default.target.wants/noe-agent.service"
+        return
+    fi
+    systemctl --user daemon-reload
+    systemctl --user enable noe-agent.service
+    systemctl --user --no-block restart noe-agent.service
+}
+
+service_status() {
+    local installed=no running=no version=unknown
+    [[ ! -f $unit ]] || installed=yes
+    [[ ! -f $root/current ]] || version=$(cat "$root/current")
+    if $offline; then
+        running=unknown
+    elif ! systemctl --user show-environment >/dev/null 2>&1; then
+        echo 'user-manager-unavailable: start the user session, then repair the service.'
+    else
+        if systemctl --user is-active --quiet noe-agent.service; then running=yes
+        elif [[ $installed == yes ]]; then echo 'service-stopped: restart the service.'; fi
+        if [[ $(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null) == no ]]; then
+            echo 'linger-disabled: enable lingering to keep the agent running after logout.'
+        fi
+    fi
+    [[ ! -s $root/update ]] || echo 'restart-pending: restart when no work is running.'
+    printf 'Installed: %s · Running: %s · Version: %s\nLog: user journal / noe-agent.service\n' "$installed" "$running" "$version"
+}
+
+remove_service() {
+    own_service
+    if [[ -f $unit ]]; then
+        if ! $offline; then systemctl --user disable noe-agent.service; fi
+        rm -f -- "${unit%/*}/default.target.wants/noe-agent.service" "$unit"
+    fi
+    if [[ $1 == uninstall ]]; then
+        local artifact
+        for artifact in "$root"/*; do
+            if [[ ${artifact##*/} =~ ^[a-f0-9]{64}$ && -f $artifact ]]; then rm -- "$artifact"; fi
+        done
+        rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/Caddyfile" "$root/token" "$root/brain"
+    fi
+    if ! $offline; then
+        systemctl --user --no-block stop noe-agent.service
+        systemctl --user daemon-reload
+    fi
+    echo 'Removed. Data and service.env are kept.'
+}
+
+# For provisioning a home in an offline image, never contact the host's user manager.
+if [[ ${1:-} == --offline ]]; then offline=true; shift; fi
+if [[ ${1:-} == --service ]]; then
+    case ${2:-} in
+        status) service_status ;;
+        repair) [[ -x $root/service && -s $root/current ]] || exit 1; install_unit ;;
+        restart) own_service; if $offline; then exit 1; fi; systemctl --user --no-block restart noe-agent.service ;;
+        remove|uninstall) remove_service "$2" ;;
+        *) echo 'Choose status, repair, restart, remove or uninstall.' >&2; exit 1 ;;
+    esac
+    exit 0
+fi
 if [[ ${1:-} == --run ]]; then
     run_agent
     exit 0
@@ -124,12 +218,14 @@ fi
 
 brain=''
 token=''
-version=''
+version=${NOE_AGENT_VERSION:-}
+binary=''
 while (( $# )); do
     case $1 in
         --brain) brain=$2 ;;
         --token-file) token=$2 ;;
         --version) version=$2 ;;
+        --binary) binary=$2 ;;
         *) echo 'Use --brain URL [--token-file PATH] [--version SHA].' >&2; exit 1 ;;
     esac
     shift 2
@@ -137,13 +233,23 @@ done
 [[ $brain =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] ||
     { echo 'Supply the address of the brain.' >&2; exit 1; }
 mkdir -p "$root/data"
+own_service
+if $offline && [[ -z $binary || $brain == https://* && ! -x $root/caddy ]]; then
+    echo 'An offline image needs --binary and a local Caddy for HTTPS.' >&2; exit 1
+fi
 if [[ $brain == https://* && ! -x $root/caddy ]]; then download_caddy; fi
-if [[ -z $version ]]; then
+if [[ -n $binary ]]; then
+    [[ $version =~ ^[a-f0-9]{64}$ && -x $binary ]] || { echo 'Choose an executable and a version.' >&2; exit 1; }
+    install -m 700 "$binary" "$root/$version.new"
+    mv -- "$root/$version.new" "$root/$version"
+elif [[ -z $version ]]; then
     tag=$(fetch "$repo/latest" -o /dev/null -w '%{url_effective}')
     version=${tag##*/agent-}
 fi
-download "$version"
-install -m 700 "$0" "$root/service"
+if [[ -z $binary ]]; then download "$version"; fi
+install -m 700 "$0" "$root/service.new"
+[[ -s $root/service.new ]] || { echo 'The installer needs a local script file.' >&2; exit 1; }
+mv "$root/service.new" "$root/service"
 # Over SSH the standard input is a socket, which cannot be opened by name.
 if [[ -n $token ]]; then cat "$token"; else cat; fi > "$root/token.new"
 [[ -s $root/token.new ]] || { echo 'Missing token.' >&2; exit 1; }
@@ -168,22 +274,4 @@ http://127.0.0.1:8791 {
 CONFIG
 activate "$version"
 # Without systemd somebody else runs `service --run`, such as web/worker/boot.sh.
-[[ -d /run/systemd/system ]] || exit 0
-mkdir -p "$HOME/.config/systemd/user"
-mkdir -p "$HOME/.config/noe"
-touch "$HOME/.config/noe/service.env"
-chmod 600 "$HOME/.config/noe/service.env"
-cat > "$HOME/.config/systemd/user/noe-agent.service" <<'UNIT'
-[Unit]
-Description=Noe agent
-[Service]
-EnvironmentFile=-%h/.config/noe/service.env
-ExecStart=%h/.local/share/noe-agent/service --run
-Restart=always
-RestartSec=5
-[Install]
-WantedBy=default.target
-UNIT
-systemctl --user daemon-reload
-systemctl --user enable noe-agent.service
-systemctl --user restart noe-agent.service
+if $offline || [[ -d /run/systemd/system ]]; then install_unit; fi
