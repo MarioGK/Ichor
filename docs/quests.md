@@ -43,7 +43,7 @@ The owner likes the rooms and wants them for working together with other people 
 3. The bot cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
    not have to wait runs **at the same time**, each task in an own agent, thread and worktree, spread over the servers, up to what the servers and the
    limits of the accounts allow. Several quests run at the same time too. The bot goes on talking while they run.
-4. The bot picks the model for each task among those that are switched on, and another provider when a limit is reached. The bot itself uses Opus.
+4. The bot picks the model for each task, see "Models", and another provider when a limit is reached.
 5. Each task gets a check by another agent that did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
    reason. The bot tries another way before it asks the owner.
 6. When the tasks are together, the whole is tested again on the newest main branch, against what the owner asked for and not only task by task.
@@ -53,7 +53,26 @@ The owner likes the rooms and wants them for working together with other people 
    ready for production. Until then it is running, waits for the owner, or failed with a reason. Nobody can set it to done by hand, a bot neither.
 9. The owner can write to the bot about a running quest at any time, change it, pause it or stop it.
 
-Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone, `workspace` asks first. New repositories ask first.
+Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone. New repositories ask first.
+
+## Models
+
+The owner chooses only one model: that of the bot. For everything else there is one text in the settings of the workspace, "Which model for what", in own
+words, for example: "Neon for benchmarks. Astra for code. Opus for orchestration." The bot follows it when it gives work to agents, and says in the card
+which model works. The owner can also just tell the bot, and the bot changes the text itself and says what it changed. An empty text means the bot
+decides. No other page, card, agent or task has a choice of a model.
+
+## The bot takes care of itself
+
+Skills, MCP servers and instructions live in Noe and nowhere else: for all workspaces or for one, with a history, and every agent on every server gets them.
+No repository is needed for them. Two routines come with every bot, each with its time, a switch and "run now":
+
+- **Tidy up**, like the one of Orca: every night the bot goes through its memory, joins what is double, drops what is old, corrects what is wrong, and
+  keeps the index short.
+- **Improve**: the bot looks at what happened since the last time: what the owner corrected, what a check sent back, what took several tries, what it did
+  again and again. From that it makes or changes skills, instructions, its team and the text about models. It tries a new skill on a real past case
+  before it keeps it. It never waits for a yes, but each change is a small entry in the chat of what and why, with a click to take it back.
+- Neither runs when nothing happened, and neither sends a notification.
 
 ## More decisions
 
