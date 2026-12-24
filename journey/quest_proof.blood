@@ -12,7 +12,7 @@ priv fn quest_home(mut b: Browser, w: World, name: str, purpose: str, model: str
     b.open("${w.origin}/settings/workspaces")?
     if b.value("workspace-model.model")? != model || b.value("workspace-model.purpose")? != purpose || (!rules.is_empty() && b.value("workspace-model.rules")? != rules) { fail Fault.Wrong("$name did not keep its model, purpose or routing instructions.") }
     b.open(chat)?
-    b.wait_for("the approved model for $name", "document.querySelector('[data-model=\"$model\"]')")?
+    b.wait_for("the approved model for $name", "document.querySelector('.god-controls .picker-model')?.value === '$model'")?
 }
 
 /// A fifth call must be refused before it becomes a message or a turn at the other God.

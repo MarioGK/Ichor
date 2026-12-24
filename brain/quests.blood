@@ -44,6 +44,14 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
     }
     if after.is_empty() { w.set_problem(m.id, "No checked work remains. Add a task or stop this quest."); return }
     if m.whole.is_empty() {
+        // The combined worker and Judge cannot see the Leader's tool calls. Keep the
+        // order of Quest-wide checks and planning decisions with the task evidence.
+        let decisions = ""
+        for e in w.quest_events(m.id) {
+            if !e.task.is_empty() || (e.kind != "check" && e.kind != "plan") { continue }
+            decisions.push("\n#${e.sequence} ${e.kind}: ${short(one_line(e.text), 240)}")
+        }
+        if !decisions.is_empty() { proof.push("\n\nQuest timeline (records only):${short(decisions, 2400)}") }
         let words = if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }
         let id = w.put_task(m.id, PlanRow {
             id: "", title: "Test the whole result", after,

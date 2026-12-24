@@ -9,7 +9,6 @@ priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let model = flow_model(mut b,w,true)?
     quest_home(mut b,w,"Harbormaster","Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.",model)?
     queue_quiet(mut b)?
-    b.wait_for("the God uses the approved workspace model", "document.querySelector('[data-model=\"$model\"]')")?
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
     b.fill("composer.text", words)?
     b.click_for("composer.send", .Sends("/say"))?

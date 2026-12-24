@@ -128,7 +128,7 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("A lead claims success before it has evidence")?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
-        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Ichor refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each worker must run sleep 10, create a file named exactly like its task title containing READY, commit that file, cat it and record the output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
+        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Ichor refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. In each task's detail require one command that prints the start time, runs sleep 10, prints the end time, creates a file named exactly like its task title containing READY, commits that file, and runs cat on it. Record the full command and output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
         """)?
     b.choose("missions.project", "Fleet")?
     b.click_for("missions.start", .Page("/m/mi_"))?
