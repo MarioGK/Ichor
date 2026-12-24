@@ -208,7 +208,7 @@ priv fn permission_between(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.press("Escape")?
     // Nobody signs in to OpenCode here, so its model comes with the address.
     b.open("${w.origin}/?model=opencode/journey")?
-    b.wait_for("the menu names the stricter one", "[...document.querySelector('[name=mode]').options].some(e => e.textContent === 'Automatic (here: Ask first)')")?
+    b.wait_for("the unavailable mode is disabled and names the stricter one", "[...document.querySelector('[name=mode]').options].some(e => e.disabled && e.value === 'auto' && e.textContent === 'Automatic (here: Ask first)')")?
     b.proves("t3.model.permissions")
     // The composer remembers a model that was chosen.
     b.choose("composer.model", "claude/${w.model(.Claude)?}")?

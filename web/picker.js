@@ -46,7 +46,10 @@
     const row = chosen(), model = part('.picker-model'), effort = part('.picker-effort')
     if (!row) return
     const known = knobs(), list = efforts()
-    for (const id of Object.keys(options)) if (!known.some(k => k.id === id)) delete options[id]
+    for (const [id, value] of Object.entries(options)) {
+      const knob = known.find(k => k.id === id)
+      if (!knob || !(knob.choices.length ? knob.choices.some(c => c.id === value) : ['on', 'off'].includes(value))) delete options[id]
+    }
     if (field('effort').value && !list.includes(field('effort').value)) field('effort').value = ''
     model.value = field('model').value
     model.style.borderInlineStart = row.dataset.accent ? `4px solid var(--${row.dataset.accent})` : ''
@@ -160,7 +163,8 @@
       row.parentElement.hidden = !good
       if (good) found.push([row, terms.length ? Number(good) : 0])
     })
-    found.sort((a, b) => b[1] - a[1] || a[0].dataset.at - b[0].dataset.at)
+    found.sort(([a, scoreA], [b, scoreB]) => scoreB - scoreA || Number(!b.value) - Number(!a.value) ||
+      Number(!!b.dataset.star) - Number(!!a.dataset.star) || a.dataset.at - b.dataset.at)
     for (const [row] of found) list.append(row.parentElement)
     list.append(part('.picker-none'))
     part('.picker-none').hidden = found.length > 0
@@ -194,11 +198,18 @@
   }
   async function star(button) {
     const on = button.getAttribute('aria-pressed') !== 'true', row = rowOf(button.dataset.of)
-    const answer = await fetch('/settings/models/star?of=' + encodeURIComponent(button.dataset.of), { method: 'POST' })
-    if (!answer.ok) return
+    button.disabled = true
+    const answer = await fetch('/settings/models/star?of=' + encodeURIComponent(button.dataset.of), { method: 'POST' }).catch(() => null)
+    button.disabled = false
+    if (!button.isConnected) return
+    if (!answer?.ok) return noe.say('Could not update favorites. Try again.')
     button.setAttribute('aria-pressed', String(on))
+    button.title = on ? 'Remove from favorites' : 'Add to favorites'
+    button.setAttribute('aria-label', `${button.title}: ${row.dataset.name}`)
     row.dataset.star = on ? '1' : ''
-    if (side === 'favorites') filter()
+    filter()
+    if (button.checkVisibility()) button.focus()
+    else part('.picker-find').focus()
   }
 
   // Models that only this project has. The server looks into its folder, which takes a moment.

@@ -389,7 +389,7 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
         if hosts.is_empty() { break }
         let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }
         let url = source_url(a.kind, a.url)
-        let kind = match a.kind { "hub" | "cursor" | "claude" => a.kind.clone(), _ => "json" }
+        let kind = match a.kind { "hub" | "cursor" | "cursor-key" | "claude" => a.kind.clone(), _ => "json" }
         w.look(hosts[0].id, .Packs, .Compose { kind, url, key }, "limits-address:$workspace:${a.id}:${a.revision}")
     }
     w.touch("limits:$workspace")

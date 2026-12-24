@@ -180,7 +180,7 @@ priv fn plan_windows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     add_test_plan(mut b, w, "OpenCode Go", "GO_PLAN_KEY", "")?
     let console = std.sys.Env.var_non_empty("NOE_JOURNEY_CONSOLE_URL") ?? fail Fault.Missing("No test Console server.")
     add_test_plan(mut b, w, "OpenCode Console", "CONSOLE_PLAN_KEY", console)?
-    add_test_plan(mut b, w, "Grok Build", "GROK_PLAN_KEY", "")?
+    add_test_plan(mut b, w, "Grok Build API key", "GROK_PLAN_KEY", "")?
     b.open("${w.origin}/settings/usage?view=limits")?
     for (provider, label) in [("opencode", "Go"), ("opencode", "budget"), ("cursor", "Monthly Auto"), ("cursor", "Monthly API"), ("muse", "Session"), ("muse", "7 days")] {
         if b.read("String(document.querySelector('#limits [data-provider=$provider]')?.innerText.includes('$label'))")? != "true" { fail Fault.Missing("The test workspace has no $provider plan with $label usage.") }

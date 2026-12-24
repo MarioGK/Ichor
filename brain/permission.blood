@@ -108,12 +108,12 @@ pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: s
         plan = w.plans(t)
     }
     let known: Vec<str> = []
-    for p in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+    for p in w.providers() {
         let keys: Vec<str> = []
         for m in w.modes_for(workspace, p) { keys.push(mode_key(m)) }
         if !keys.is_empty() { known.push("${name_of(p)}:${std.text.join(keys, ",")}") }
     }
-    let attrs: Vec<(str, str)> = [("name", "mode"), ("data-c", "composer.mode"), ("aria-label", "Permission"), ("title", "Permission (Ctrl+Shift+A)"), ("class", "quiet"), ("data-modes", std.text.join(known, " "))]
+    let attrs: Vec<(str, str)> = [("name", "mode"), ("data-c", "composer.mode"), ("aria-label", "Permission"), ("title", "Permission (Ctrl+Shift+A)"), ("class", "quiet"), ("data-modes", std.text.join(known, " ")), ("data-default-provider", name_of(w.default_model(workspace).0))]
     // A choice in an open thread holds at once, for the next turn.
     if !thread.is_empty() { attrs.push(("data-on:change", mode_code(thread))) }
     kit.open(mut h, "span", [("class", "mode-choice")])

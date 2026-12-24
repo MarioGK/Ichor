@@ -61,15 +61,22 @@
     if (!menu) return
     // Bots always have full permission, so there is nothing to choose for them.
     menu.closest('.mode-choice').hidden = !!form.elements.bot?.value
-    const provider = form.elements.model?.value.split('/')[0].split('@')[0]
+    if (form.elements.bot?.value) { menu.setCustomValidity(''); return }
+    const provider = form.elements.model?.value.split('/')[0].split('@')[0] || menu.dataset.defaultProvider
     const known = menu.dataset.modes.split(' ').find(e => e.startsWith(provider + ':'))?.split(':')[1].split(',')
     for (const option of menu.options) {
       const real = !known || known.includes(option.value) ? option.value : known.includes('ask') ? 'ask' : ''
-      option.disabled = !real || option.hasAttribute('data-limited')
+      option.disabled = real !== option.value || option.hasAttribute('data-limited')
       const name = option.dataset.name
       const other = real && real !== option.value ? [...menu.options].find(e => e.value === real).dataset.name : ''
       option.textContent = !real ? `${name} (not possible here)` : other ? `${name} (here: ${other})` : name
     }
+    // Disabled choices are omitted from form submissions. Never let that silently raise permission.
+    if (menu.selectedOptions[0]?.disabled) {
+      const ask = [...menu.options].find(o => o.value === 'ask' && !o.disabled)
+      if (ask) menu.value = ask.value
+    }
+    menu.setCustomValidity(menu.selectedOptions[0]?.disabled ? 'Choose a permission supported by this provider.' : '')
   }
   document.addEventListener('change', e => { if (e.target.form?.id === 'composer') modes(e.target.form) })
 
