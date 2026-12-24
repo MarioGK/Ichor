@@ -60,7 +60,8 @@ pub fn vault_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
 priv fn rotate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Change the key of the vault")?
-    let before = secret_named(w, "LANTERN")?
+    // The database hears of a change a little after the page. An older version would come back with `write_secret`.
+    let before = secret_named(w, "LANTERN", "", 2)?
     b.click_for("vault.more", .Text("Ichor encrypts every value with one key"))?
     b.click_and_answer("vault.rotate", true, .Text("Is it you?"))?
     b.look("proof")?
@@ -88,12 +89,12 @@ priv fn rotate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("old.access.step-up")
 }
 
-priv fn secret_named(w: World, name: str, before: str = "") -> brain.Secret needs { Drive } fails { Fault } {
+priv fn secret_named(w: World, name: str, before: str = "", version: u64 = 1) -> brain.Secret needs { Drive } fails { Fault } {
     let end = ticks() + 30_000
     while ticks() < end {
         for d in w.documents("secrets")? {
             let s = std.json.decode<brain.Secret>(d) catch { std.json.Bad { .. } => fail Fault.Wrong("The saved secret could not be read.") }
-            if s.name == name && s.value != before { return s }
+            if s.name == name && s.value != before && s.version >= version { return s }
         }
         nap(250)
     }
