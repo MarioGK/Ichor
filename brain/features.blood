@@ -248,7 +248,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "clone" => .Some(Drawn { topic: part.clone(), html: w.draw_clone(id) })
         "images" => .Some(Drawn { topic: "project:$id", html: w.draw_images(id) })
         "repos" => .Some(Drawn { topic: "browse:$id", html: w.draw_found_repos(id) })
-        "ignored" => .Some(Drawn { topic: "project:$id", html: w.draw_ignored(id) })
+        "ignored" => .Some(Drawn { topic: part.clone(), html: w.draw_ignored(id) })
         "making" => .Some(Drawn { topic: "browse:$id", html: w.draw_making(id) })
         "browse" => .Some(Drawn { topic: part.clone(), html: w.draw_browse(id) })
         "prep" => .Some(Drawn { topic: "thread:$id", html: w.draw_prep(id) })

@@ -19,6 +19,7 @@ pub struct CloneState {
     pub source_remote: str = "",
     pub files: Vec<str> = [],
     pub copying: bool = false,
+    pub partial: bool = false,
 }
 
 /// After so many seconds without a word it says `stalled`.
@@ -113,7 +114,7 @@ pub fn World.clone_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.C
     select(mut h, "clone.way", "way", "Connection", [("", "Automatic"), ("ssh", "SSH"), ("https", "HTTPS")], "")
     kit.elem(mut h, "small", [], "Automatic tries the other one when the sign-in is refused.")
     kit.close(mut h, "label")
-    if from is .Some(p) { if !p.folder.is_empty() {
+    if from is .Some(p) { if !p.folder.is_empty() && q.can("files.read") && q.can("files.write") {
         kit.open(mut h, "div", [("data-init", "@post('/projects/ignored/${p.id}')")])
         h.safe(w.draw_ignored(p.id))
         kit.end(mut h)
@@ -186,8 +187,9 @@ pub fn World.find_repo(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.want_ignored(mut w: World, q: Req) -> Reply needs { Change } {
+    if !q.can("files.read") { return .Refused("Reading ignored files requires permission to read files.") }
     let .Some(p) = w.projects.rows.get_cloned(q.at(2)) else { return .Missing }
-    if p.workspace != q.workspace || p.folder.is_empty() { return .Missing }
+    if p.workspace != q.workspace || p.folder.is_empty() || p.archived { return .Missing }
     w.look(p.host, .Packs, .Agent(.Projects(.Ignored { folder: p.folder.clone() })), "ignored:${p.id}")
     .Done
 }
@@ -270,12 +272,15 @@ pub fn World.tick_clones(mut w: World) needs { Change } {
     }
 }
 
+/// Bound the base64 data in each worker message even when all 200 files were chosen.
+priv fn copy_batch(s: CloneState) -> Vec<str> { s.files.slice(0, std.num.min(s.files.len(), 3)) }
+
 /// Keep the first message queued until the worker has installed the selected files.
 /// A restart repeats the read; the receiving worker never replaces a file.
 priv fn World.copy_after_clone(mut w: World, p: Project, s: CloneState) needs { Change } {
     let part = "ignored-read:${p.id}:${s.id}"
     if w.projects.rows.get_cloned(s.from) is .Some(from) && from.workspace == p.workspace && !from.archived && !from.folder.is_empty() && from.folder == s.source_folder && w.facts_of(from.id).remote == s.source_remote {
-        w.look(from.host, .Packs, .Agent(.Projects(.ReadIgnored { folder: from.folder.clone(), paths: s.files.clone() })), part)
+        w.look(from.host, .Packs, .Agent(.Projects(.ReadIgnored { folder: from.folder.clone(), paths: copy_batch(s) })), part)
         if !w.seen.contains(part) { return }
         let _ = w.seen.remove(part)
     }
@@ -298,17 +303,25 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
     let .Some(s) = w.clone_of(id) else { return }
     if s.id != attempt || !s.wrong.is_empty() { return }
     if s.copying {
+        let batch = copy_batch(s)
         if kind == "ignored-read" && answer.error.is_empty() {
             let files = std.json.decode<Vec<wire.CopiedFile>>(answer.text) ?? []
-            if files.len() == s.files.len() && files.all({ f => s.files.contains(f.path) }) {
+            if files.map({ f => f.path.clone() }) == batch {
                 let next = "ignored-kept:$id:$attempt"
                 w.look(p.host, .Packs, .Agent(.Projects(.WriteIgnored { folder: p.folder.clone(), files })), next)
                 if !w.seen.contains(next) { return }
                 let _ = w.seen.remove(next)
             }
         }
-        let complete = kind == "ignored-kept" && answer.error.is_empty() && answer.text == "${s.files.len()}"
-        w.clone_finished(p, s, if complete { "" } else { "Some selected files could not be copied. Existing files were kept." })
+        let complete = kind == "ignored-kept" && answer.error.is_empty() && answer.text == "${batch.len()}"
+        if !complete { s.partial = true }
+        s.files = s.files.slice(batch.len(), s.files.len())
+        if !s.files.is_empty() {
+            w.keep_clone(p.id, .Some(s.clone()))
+            w.copy_after_clone(p, s)
+            return
+        }
+        w.clone_finished(p, s, if s.partial { "Some selected files could not be copied. Existing files were kept." } else { "" })
         return
     }
     if !answer.error.is_empty() { s.wrong = answer.error.clone(); w.keep_clone(id, .Some(s)); return }

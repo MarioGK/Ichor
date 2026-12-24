@@ -60,7 +60,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         h.raw("</div></div>")
         let topics: Vec<str> = ["import:${workspace_key(q.workspace)}"]
         if !way.is_empty() { topics.push(browse_topic(q.user)) }
-        if way == "clone" && w.workspace_of_project(q.asked("from")) == .Some(q.workspace.clone()) { topics.push("project:${q.asked("from")}") }
+        if way == "clone" && q.can("files.read") && q.can("files.write") && w.workspace_of_project(q.asked("from")) == .Some(q.workspace.clone()) { topics.push("ignored:${q.asked("from")}") }
         return .Some(Page { title: "Projects", on: topics, main: h.finish() })
     }
     let p = w.projects.rows.get_cloned(id)?

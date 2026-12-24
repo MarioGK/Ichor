@@ -789,6 +789,7 @@ priv fn topic_right(kind: str) -> str {
         "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "look" | "keys" | "keylist" => OWN
         "browse" => "settings.write"
+        "ignored" => "files.read"
         "project" | "clone" | "new-suite" => "threads.read"
         "sessions" | "apps" => "access.read"
         "chat-import" | "reports" => "servers.manage"

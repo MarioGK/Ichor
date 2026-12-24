@@ -158,7 +158,7 @@ pub fn ignored_files(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Proc
     let out: Vec<str> = []
     for p in zero_list(git(setup, root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?) {
         if p.ends_with("/") || out.len() >= IGNORED_MOST { continue }
-        if (try std.sys.Fs.stat("$root/$p")) is .Ok(s) { if s.kind == .File && s.len <= COPIED_BYTES { out.push(p.clone()) } }
+        if (try std.sys.Fs.lstat("$root/$p")) is .Ok(s) { if s.kind == .File && s.len <= COPIED_BYTES { out.push(p.clone()) } }
     }
     out
 }
@@ -167,7 +167,12 @@ pub fn read_ignored(setup: Setup, folder: str, paths: Vec<str>) -> Vec<wire.Copi
     let root = project_path(setup, folder)?
     let may = ignored_files(setup, folder)?
     let out: Vec<wire.CopiedFile> = []
-    for p in paths { if may.contains(p) { if (try std.sys.Fs.read(inside(root, p)?)) is .Ok(b) { out.push(wire.CopiedFile { path: p.clone(), data: std.enc.base64_str(b, .Standard) }) } } }
+    for p in paths {
+        if !may.contains(p) { continue }
+        let full = inside(root, p)?
+        if full != "$root/$p" { continue }
+        if (try std.sys.Fs.read(full)) is .Ok(b) && b.len() <= COPIED_BYTES { out.push(wire.CopiedFile { path: p.clone(), data: std.enc.base64_str(b, .Standard) }) }
+    }
     out
 }
 
@@ -179,8 +184,12 @@ pub fn write_ignored(setup: Setup, folder: str, files: Vec<wire.CopiedFile>) -> 
         let to = inside(root, f.path)?
         if to == root || to != "$root/${f.path}" { fail Refused { text: "The destination of the ignored file has changed." } }
         make_folder(std.path.parent(to) ?? root)?
-        if has(to) { continue }
-        std.sys.Fs.write(to, std.enc.base64_decode_vec(f.data, .Standard) ?? []) catch { e => fail refused(e) }
+        let bytes = std.enc.base64_decode_vec(f.data, .Standard) ?? fail Refused { text: "Invalid file data." }
+        if bytes.len() > COPIED_BYTES { fail Refused { text: "The ignored file is too large." } }
+        let fd = std.sys.Fs.open(to, .CreateNew) catch { e => { if has(to) { continue }; fail refused(e) } }
+        defer std.sys.Fs.close_quiet(move fd)
+        errdefer { let _ = try std.sys.Fs.remove(to) }
+        std.sys.Fs.write_all(fd, bytes) catch { e => fail refused(e) }
         n += 1
     }
     n

@@ -178,6 +178,7 @@ pub fn px_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         git add -A; git commit -qm Island
         git clone -q --bare . ../island.git; git remote add origin "file://$$(cd .. && pwd)/island.git"
         mkdir cache; echo stays > cache/stays; echo chosen > .env; echo private > .env.other
+        for n in a b c; do echo "$$n" > .env.$$n; done
         for i in $$(seq 1 205); do touch .env.test$$i; done
         """)?
     px_browse(mut b, w, "${w.folder}/code/island")?
@@ -195,11 +196,13 @@ pub fn px_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.wait_for("only a matching file", "[...document.querySelectorAll('#ignored label.check')].filter(e=>!e.hidden).length===1")?
     b.fill("clone.find-ignored", "")?
     b.click("clone.ignored")?
+    for name in [".env.a", ".env.b", ".env.c"] { b.pick("clone.ignored", name, .Any)? }
+    b.wait_for("four files across two transfers", "document.querySelectorAll('#ignored input:checked').length===4")?
     b.fill("clone.to", "${w.folder}/spare/island")?
     b.click_for("clone.save", .Page("/p/pr_"))?
     b.see("Cloned into", ".clone-done")?
     b.gone("could not be copied", ".clone-done")?
-    let _ = px_sh(w, "grep -qx island spare/island/hello; grep -qx chosen spare/island/.env; test ! -e spare/island/.env.other; test ! -e spare/island/cache; test $$(find spare/island -name '.env*' | wc -l) -eq 1")?
+    let _ = px_sh(w, "grep -qx island spare/island/hello; grep -qx chosen spare/island/.env; for n in a b c; do grep -qx \"$$n\" spare/island/.env.$$n; done; test ! -e spare/island/.env.other; test ! -e spare/island/cache; test $$(find spare/island -name '.env*' | wc -l) -eq 4")?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Spare server: ${w.folder}/spare/island", "#project-location")?
     b.proves("t3.projects.copy-ignored-files")
