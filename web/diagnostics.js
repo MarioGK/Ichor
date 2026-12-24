@@ -261,7 +261,7 @@ noe.otlp = async (signal, action) => {
   if (action === 'save' && endpoint && !confirm(`Send ${signal} from this agent to ${endpoint} every minute?`)) return
   const status = form.querySelector('[role=status]')
   const sequence = form.dataset.attempt = String(performance.now())
-  status.textContent = action === 'save' ? 'Saving…' : 'Testing…'
+  status.textContent = action === 'save' ? 'Saving…' : action === 'restart' ? 'Restarting…' : 'Testing…'
   try {
     for (let attempt = 0; attempt < 25 && form.isConnected; attempt++) {
       const response = await fetch(`/settings/exports/${form.dataset.host}/${action}`, {

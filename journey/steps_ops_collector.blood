@@ -50,7 +50,12 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         b.pick("otlp.test", "Test $name", .Sends("/test"))?
         b.see("Accepted · HTTP 200 · $protocol · Locked by", "[data-otlp=$name]")?
         b.click_and_answer("otlp.save", true, .Sends("/save"), "Save $name")?
-        b.see("Saved. The next report", "[data-otlp=$name]")?
+        b.see("Saved. Restart the exporter", "[data-otlp=$name]")?
+    }
+    if (std.sys.Fs.read_text(log) ?? "").contains("noe-agent") { fail Fault.Wrong("A saved destination sent measurements before restart") }
+    for name in ["traces", "metrics", "logs"] {
+        b.pick("otlp.restart", "Restart $name exporter", .Sends("/restart"))?
+        b.see("Exporter restarted.", "[data-otlp=$name]")?
     }
     let end = ticks() + 15_000
     loop {
@@ -66,4 +71,5 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         b.see("Export off.", "[data-otlp=$name]")?
     }
     b.proves("t3.telemetry.otlp")
+    b.proves("t3.diagnostics.otlp")
 }

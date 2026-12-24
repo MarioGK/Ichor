@@ -18,6 +18,8 @@ priv struct ShellLine {
     over: bool = false,
     /// From before the last start of the agent.
     old: bool = false,
+    /// An open can arrive during the grace period for reconnecting a holder.
+    reopen: Option<ShellOrder> = Option.None,
     state: wire.ShellState = wire.ShellState {},
 }
 
@@ -124,6 +126,10 @@ priv fn shell_order(crew: Crew, mut lines: Vec<ShellLine>, order: ShellOrder) ne
         at = .Some(lines.len() - 1)
     }
     let i = at ?? 0
+    if lines[i].old && lines[i].fd.is_none() {
+        if order.what is .Open { .. } { lines[i].reopen = .Some(order.clone()) }
+        if order.what is .Close { lines[i].reopen = .None }
+    }
     lines[i].out.push_str(std.json.encode(order.what))
     lines[i].out.push_byte('\n')
 }
@@ -162,12 +168,13 @@ priv fn start_shell(crew: Crew, id: str, place: wire.Place, start: wire.ShellSta
 }
 
 /// One round with one holder. Returns whether something moved.
-priv fn tend_line(crew: Crew, mut l: ShellLine) -> bool needs { Report, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+priv fn tend_line(crew: Crew, mut l: ShellLine) -> bool needs { Report, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env } {
     let folder = "${shells_folder(crew.setup)}/${l.id}"
     if l.fd.is_none() {
         let got = try std.sys.Unix.connect(shell_socket(folder))
         match move got {
             .Ok(fd) => {
+                l.reopen = .None
                 std.sys.Net.set_nonblocking(fd, true) ?? ()
                 close_maybe(std.mem.replace(mut l.fd, .Some(move fd)))
             }
@@ -177,7 +184,18 @@ priv fn tend_line(crew: Crew, mut l: ShellLine) -> bool needs { Report, std.sys.
                 if l.old {
                     // The machine restarted. A shell starts again when its person looks, and a command does not.
                     let start = std.json.decode<wire.ShellStart>(std.sys.Fs.read_text("$folder/start.json") ?? "") ?? wire.ShellStart {}
-                    if start.command.is_empty() { Report.show(.Shell { view: wire.ShellView { id: l.id.clone(), quiet: true } }) } else {
+                    if start.command.is_empty() {
+                        if l.reopen is .Some(order) && order.what is .Open { start: requested } && requested.command.is_empty() {
+                            // Keep the pending look and resize messages. A command must never be replayed.
+                            start_shell(crew, l.id, order.place, requested) catch { Refused { text } => { shell_gone(l.id, text, 127); return false } }
+                            l.reopen = .None
+                            l.since = hold_ms()
+                            l.old = false
+                            l.over = false
+                            return true
+                        }
+                        Report.show(.Shell { view: wire.ShellView { id: l.id.clone(), quiet: true } })
+                    } else {
                         let _ = try std.sys.Fs.remove_tree(folder)
                         shell_gone(l.id, "The server restarted while this ran.", 129)
                     }

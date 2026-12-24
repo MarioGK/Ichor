@@ -1,0 +1,93 @@
+namespace brain
+
+pub fn World.activity_plan(w: World, host: str) -> wire.ActivityPlan {
+    std.json.decode<wire.ActivityPlan>(w.pref(.Host(host.clone()), "activity.plan")) ?? wire.ActivityPlan {}
+}
+
+/// Only open projects can trigger a fetch. The worker independently checks
+/// the origin of its existing clone; this order must never create one.
+priv fn World.background_send(mut w: World, host: str) needs { Change } {
+    let at = now()
+    let active = false
+    let repos: Vec<str> = []
+    for seen in w.watching.values() {
+        if seen.until <= at { continue }
+        active = true
+        if !seen.page.starts_with("/t/") { continue }
+        let .Some(t) = w.threads.find(seen.page[3..]) else { continue }
+        if t.host != host || t.is_archived() || t.settled { continue }
+        if w.projects.find(t.project) is .Some(p) && !p.archived && !repos.contains(p.url) && repos.len() < 8 { repos.push(p.url.clone()) }
+    }
+    let watching = w.pull_links.rows.values().any({ link => link.watch.works() && (match w.threads.find(link.thread) { .Some(t) => t.host == host && !t.settled && !t.is_archived(), .None => false }) })
+    let plan = w.activity_plan(host)
+    if !w.policy.updates { plan.checks = false }
+    let part = "background:$host"
+    let busy = false
+    w.looks.for_each({ _, x => if x.part == part { busy = true } })
+    if !busy { w.look(host, .Packs, .Agent(.Background { plan, active, watching, repos }), part) }
+    w.activity_due.insert(host.clone(), at + 15_000)
+}
+
+pub fn World.tick_background(mut w: World) needs { Change } {
+    let at = now()
+    let due: Vec<str> = []
+    w.activity_due.for_each({ host, next => if next <= at && w.reachable(host) { due.push(host.clone()) } })
+    for host in due { w.background_send(host) }
+}
+
+pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let id = q.at(2)
+    let .Some(host) = w.hosts.find(id) else { return .None }
+    let plan = w.activity_plan(id)
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Updates")
+    kit.card(mut h, "Background activity · ${host.name}", "Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.")
+    let url = "/settings/background/$id"
+    kit.div(mut h, "ops-actions")
+    for (name, label) in [("balanced", "Balanced"), ("performance", "Performance"), ("battery", "Battery saver")] {
+        kit.button(mut h, "background.preset", label, "", if plan.profile == name { .Main } else { .Plain }, .Post("$url/$name"))
+    }
+    kit.end(mut h)
+    kit.form_open(mut h, "background", "$url/save")
+    kit.input(mut h, "background", kit.field("${plan.git}", "git", "Fetch interval in seconds", "0 turns it off. Otherwise 15 to 3600.", "number", "", true))
+    kit.input(mut h, "background", kit.field("${plan.providers}", "providers", "Provider checks in minutes", "1 to 60.", "number", "", true))
+    for (key, label, value) in [("locked", "Pause when locked", plan.locked), ("low", "Pause on low power", plan.low), ("battery", "Pause on battery", plan.battery), ("awake", "Keep awake during turns and pull request checks", plan.awake), ("checks", "Look for provider updates", plan.checks)] {
+        kit.input(mut h, "background", kit.field(value, key, label, "", "", "", false))
+    }
+    kit.form_end(mut h, "background", "Save custom settings")
+    if !w.policy.updates { kit.say(mut h, "hint", "Provider updates disabled by ${w.policy.organization}.") }
+    if !w.reachable(id) { kit.say(mut h, "notice", "Offline. Saved settings apply on reconnection.") }
+    else if w.seen.get_view("background:$id") is .Some(a) { kit.say(mut h, "hint", if a.error.is_empty() { a.text } else { "Waiting for a new agent report." }) }
+    kit.button(mut h, "background.refresh", "Refresh status", "", .Plain, .Go(url.clone()))
+    h.raw("</div></div></div>")
+    .Some(Page { title: "Background activity", main: h.finish() })
+}
+
+pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(2)
+    if !w.hosts.has(id) { return .Missing }
+    let name = q.at(3)
+    let old = w.activity_plan(id)
+    let plan = wire.activity_preset(name)
+    plan.awake = old.awake
+    plan.checks = old.checks
+    if name == "save" {
+        plan.profile = "custom"
+        plan.git = std.num.parse_u64(q.field("git")) ?? 3601
+        plan.providers = std.num.parse_u64(q.field("providers")) ?? 61
+        if (plan.git != 0 && plan.git < 15) || plan.git > 3600 || plan.providers == 0 || plan.providers > 60 { return .Say("Use 0 or 15–3600 seconds for Git and 1–60 minutes for providers.") }
+        plan.locked = q.field("locked") == "on"
+        plan.low = q.field("low") == "on"
+        plan.battery = q.field("battery") == "on"
+        plan.awake = q.field("awake") == "on"
+        plan.checks = q.field("checks") == "on"
+    } else if plan.profile != name { return .Missing }
+    w.set_pref(.Host(id.clone()), "activity.plan", std.json.encode(plan))
+    if w.activity_due.contains(id) && w.reachable(id) { w.background_send(id) }
+    w.touch("updates")
+    w.touch("side")
+    .Go("/settings/background/$id")
+}

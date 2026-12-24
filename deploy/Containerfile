@@ -27,7 +27,7 @@ CMD ["/app/builder.sh"]
 
 FROM base AS brain
 RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
-COPY Caddyfile agent37.caddy ports.caddy brain.sh /app/
+COPY Caddyfile agent37.caddy ports.caddy ingress.caddy brain.sh /app/
 CMD ["/app/brain.sh"]
 
 # The sign-ins of Claude, Codex and Antigravity. No model and no code of Noe runs here.

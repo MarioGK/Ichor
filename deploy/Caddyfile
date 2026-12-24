@@ -14,6 +14,12 @@
 }
 
 import ports.caddy
+import ingress.caddy
+
+:8084 {
+	bind {$NOE_INGRESS_BIND:127.0.0.1}
+	import noe-ingress 127.0.0.1:8081
+}
 
 :8080 {
 	# Every port of a thread has a host name of its own. Nothing of Noe itself answers there.

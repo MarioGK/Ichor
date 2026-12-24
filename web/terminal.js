@@ -76,6 +76,7 @@
     }
   }
   function size(t) {
+    if (shown(t) && !t.looked) return look(t, { first: 1 })
     if (!shown(t) || !mine(t)) return
     const m = measure(t), key = `${m.cols}x${m.rows}`
     if (key === t.sized) return
@@ -602,7 +603,16 @@
   }
   function scan() { for (const box of boxes()) mount(box) }
   addEventListener('noe-page', () => { drawer(); scan() })
-  setInterval(() => { if (!document.hidden) for (const t of all()) if (shown(t) && Date.now() - (t.looked || 0) > LOOK_MS) look(t) }, 5000)
+  setInterval(() => {
+    if (document.hidden) return
+    for (const t of all()) {
+      if (!shown(t) || consoleOf(t)?.querySelector('.term-lost')) continue
+      // A phone can subscribe after the first frame was sent. Ask for a
+      // complete screen until one arrives, then use the regular keepalive.
+      if (t.end < 0) look(t, { first: 1 })
+      else if (Date.now() - (t.looked || 0) > LOOK_MS) look(t)
+    }
+  }, 5000)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const t of all()) if (shown(t)) look(t) })
 
   // A new terminal, in a tab of its own or beside another one.

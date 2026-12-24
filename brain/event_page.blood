@@ -105,8 +105,8 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.badge(mut h, .Idle, kind_word(k.kind))
         if k.paused { kit.badge(mut h, .Wait, "Paused") }
         kit.end(mut h)
-        kit.elem(mut h, "code", [("class", "wraps address")], "/hook/${k.endpoint()}")
-        kit.button(mut h, "events.address", "Copy address", "", .Ghost, .Here("navigator.clipboard.writeText(location.origin + '/hook/${k.endpoint()}')"))
+        kit.elem(mut h, "code", [("class", "wraps address")], "${w.ingress}/hook/${k.endpoint()}")
+        kit.button(mut h, "events.address", "Copy address", "", .Ghost, .Here("navigator.clipboard.writeText((${std.json.encode(w.ingress)} || location.origin) + '/hook/${k.endpoint()}')"))
         if k.kind != .GitHub {
             kit.button(mut h, "events.rotate", "Change address", "", .Ghost, .Sure { url: "/settings/events/hook/${k.id}/rotate", question: "Stop accepting requests at this address and make a new one?" })
         }
@@ -242,13 +242,13 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
 }
 
 /// The address and the secret, shown once.
-priv fn hook_answer(id: str, kind: HookKind, secret: str, place: str) -> Reply {
+priv fn World.hook_answer(w: World, id: str, kind: HookKind, secret: str, place: str) -> Reply {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", place.clone()), ("class", "card")])
     kit.elem(mut h, "p", [], "Copy both now. Noe does not show the secret again.")
     kit.elem(mut h, "span", [("class", "label")], "Address")
     // The page knows its own origin.
-    kit.elem(mut h, "pre", [("class", "token wraps address"), ("data-init", "el.textContent = location.origin + el.textContent")], "/hook/$id")
+    kit.elem(mut h, "pre", [("class", "token wraps address"), ("data-init", "el.textContent = (${std.json.encode(w.ingress)} || location.origin) + el.textContent")], "/hook/$id")
     kit.elem(mut h, "span", [("class", "label")], "Secret")
     kit.elem(mut h, "pre", [("class", "token wraps secret")], secret)
     kit.say(mut h, "muted small", match kind {
@@ -405,7 +405,7 @@ priv fn World.add_hook(mut w: World, q: Req) -> Reply needs { Change } {
     w.hooks.put(move hook)
     w.hold(id, "WEBHOOK_SECRET", q.field("value"))
     w.touch("events-hooks:${q.workspace}")
-    hook_answer(id, kind, q.field("value"), "new-hook")
+    w.hook_answer(id, kind, q.field("value"), "new-hook")
 }
 
 priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
@@ -438,7 +438,7 @@ priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !problem.is_empty() { return .Say(problem) }
             let _ = w.hooks.edit(id, { mut x => x.sealed = q.field("sealed") })
             w.hold(id, "WEBHOOK_SECRET", q.field("value"))
-            hook_answer(k.endpoint(), k.kind, q.field("value"), "hook-secret")
+            w.hook_answer(k.endpoint(), k.kind, q.field("value"), "hook-secret")
         }
         "delete" => {
             let gone: Vec<str> = []

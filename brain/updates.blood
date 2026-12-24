@@ -17,6 +17,7 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
         if w.version.len() == 64 && h.version.len() == 64 && h.version != w.version {
             out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy: if w.asked_update.contains(h.id) { "Updates when nothing runs there" } else { "" } })
         }
+        if !w.activity_plan(h.id).checks { continue }
         for o in h.offers {
             if !w.policy.allows(o.provider) { continue }
             let failed = match w.seen.get_view(setup_part(h.id, o.provider)) { .Some(a) => a.error.clone(), .None => "" }
@@ -162,7 +163,8 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
     w.updates_at = at
     for h in w.hosts.rows.values() {
         if !w.updates_itself(h.id) || !w.online(h.id) || h.programs.is_empty() { continue }
-        let idle = w.running_on(h.id) == 0
+        if !w.activity_plan(h.id).checks { continue }
+        let idle = !w.threads.rows.values().any({ t => t.host == h.id && (!t.turn.is_empty() || t.state == .Asking || !t.queue.is_empty()) })
         for o in h.offers {
             if !w.policy.allows(o.provider) { continue }
             if o.newest.is_empty() || o.path.is_empty() || !o.updates || !o.busy.is_empty() || !is_newer(o.newest, o.version) { continue }

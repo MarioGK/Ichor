@@ -1,0 +1,50 @@
+namespace journey
+
+pub fn ops_activity_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Compare background presets, change the worker's intervals and leave the bot server alone")?
+    b.open("${w.origin}/settings/updates")?
+    b.pick("updates.background", "Work server", .Page("/settings/background/ho_workers"))?
+    let options = "['locked','low','battery','awake','checks'].map(k=>document.querySelector('[data-c=\"background.'+k+'\"]').checked).join()"
+    b.wait_for("balanced power options and keep awake on by default", "$options === 'true,true,false,true,true'")?
+    if b.value("background.git")? != "30" || b.value("background.providers")? != "5" { fail Fault.Wrong("Wrong default intervals") }
+    b.pick("background.preset", "Performance", .Sends("/performance"))?
+    b.wait_for("only pause on lock", "$options === 'true,false,false,true,true'")?
+    if b.value("background.git")? != "15" || b.value("background.providers")? != "1" { fail Fault.Wrong("Wrong performance intervals") }
+    b.pick("background.preset", "Battery saver", .Sends("/battery"))?
+    b.wait_for("pause on battery", "$options === 'true,true,true,true,true'")?
+    if b.value("background.git")? != "0" || b.value("background.providers")? != "15" { fail Fault.Wrong("Wrong battery saver intervals") }
+    b.fill("background.git", "14")?
+    b.click_for("background.save", .Text("Use 0 or 15–3600 seconds"))?
+    b.fill("background.git", "15")?
+    b.fill("background.providers", "11")?
+    for key in ["locked", "low", "battery", "awake", "checks"] { b.click("background.$key")? }
+    b.click_for("background.save", .Sends("/save"))?
+    b.open("${w.origin}/settings/background/ho_workers")?
+    b.wait_for("worker-specific choices", "$options === 'false,false,false,false,false'")?
+    b.look("background-activity")?
+    b.open("${w.origin}/settings/background/ho_bots")?
+    b.wait_for("other server retains its profile", "$options === 'true,true,false,true,true'")?
+    b.step("Observe a new remote commit without changing the open checkout")?
+    let source = "${w.folder}/Coast"
+    let home = "${w.folder}/workers/data/projects/${brain.sha256(source)[0..20]}"
+    let tip = move_shell(w, source, "echo next >> tide; git commit -qam next; git rev-parse HEAD")?
+    let before = move_shell(w, home, "git --git-dir=repo.git rev-parse refs/remotes/origin/main")?
+    if before == tip { fail Fault.Wrong("No pending change to fetch") }
+    b.open("${w.origin}/t/th_ops_beside")?
+    b.see("Beside", "#head")?
+    let end = ticks() + 40_000
+    while move_shell(w, home, "git --git-dir=repo.git rev-parse refs/remotes/origin/main")? != tip {
+        if ticks() > end { fail Fault.Wrong("The agent did not fetch the visible project") }
+        nap(500)
+    }
+    if move_shell(w, home, "git -C trees/th_ops_shared rev-parse HEAD")? != before { fail Fault.Wrong("An automatic fetch changed the checkout") }
+    b.open("${w.origin}/settings/background/ho_workers")?
+    b.click_for("background.refresh", .Sends("/settings/background/ho_workers"))?
+    b.see("Active · Git 15 s · Providers 11 min · Fetched 1 · 0 failed. Keep awake: Off.")?
+    b.click("background.awake")?
+    b.click("background.checks")?
+    b.click_for("background.save", .Sends("/save"))?
+    b.pick("background.preset", "Balanced", .Sends("/balanced"))?
+    b.wait_for("back to the original profile", "$options === 'true,true,false,true,true'")?
+    b.proves("t3.service.background-profile")
+}

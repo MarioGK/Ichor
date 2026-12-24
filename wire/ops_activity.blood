@@ -1,0 +1,16 @@
+namespace wire
+
+@derive(std.Json)
+pub struct ActivityPlan {
+    pub profile: str = "balanced", pub git: u64 = 30, pub providers: u64 = 5,
+    pub locked: bool = true, pub low: bool = true, pub battery: bool = false,
+    pub awake: bool = true, pub checks: bool = true,
+}
+
+pub fn activity_preset(profile: str) -> ActivityPlan {
+    match profile {
+        "performance" => ActivityPlan { profile: "performance", git: 15, providers: 1, low: false }
+        "battery" => ActivityPlan { profile: "battery", git: 0, providers: 15, battery: true }
+        _ => ActivityPlan {}
+    }
+}

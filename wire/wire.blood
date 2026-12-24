@@ -142,6 +142,7 @@ pub enum AgentTask {
     ArchiveFiles { id: str, recipient: str },
     Service { action: str },
     Theme { thread: str, port: u64, fingerprint: str },
+    Background { plan: ActivityPlan, active: bool, watching: bool, repos: Vec<str> },
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },
     Forges,
@@ -312,6 +313,7 @@ pub enum Said {
 
 @derive(std.Json)
 pub struct Hello {
+    pub background: bool = false,
     pub usage_lock: UsageLock = UsageLock {},
     pub version: str,
     pub system: str,

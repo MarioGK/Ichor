@@ -112,6 +112,13 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.web_files = config.files.clone()
         loaded.born = now()
         loaded.origin = config.origin.clone()
+        let ingress = setting("NOE_PUBLIC_ORIGIN", "")
+        if !ingress.is_empty() {
+            if !wire.otlp_address(ingress) || ingress.split("://")[1].contains("/") || (!ingress.starts_with("https://") && !ingress.starts_with("http://127.0.0.1:")) {
+                fail store.DbError { status: 0, message: "NOE_PUBLIC_ORIGIN must be an HTTPS origin or a local test address without a path." }
+            }
+            loaded.ingress = ingress
+        }
         loaded.ports_at = config.ports.clone()
         if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
         loaded.check_owner(config.owner)

@@ -12,6 +12,8 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
         brain.Thread { id: "th_ops_checks", title: "Notes on the forecast", named: true, host: "ho_workers", created: at, updated: at },
     ])?
     w.brain_env.push("NOE_RELEASES=${w.folder}/releases")
+    let ingress = free_port()?
+    w.brain_env.push("NOE_PUBLIC_ORIGIN=http://127.0.0.1:$ingress")
     w.start_brain()?
     b.enter(w)?
     b.step("Refuse a second owner of the brain journal and of a worker folder")?
@@ -37,6 +39,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Agent files")
     let archive = try ops_archive_steps(mut b, w)
     b.end_feature(move archive)
+    b.feature("Public listener")
+    let public = try ops_ingress_steps(mut b, w, ingress)
+    b.end_feature(move public)
     b.feature("Worker diagnostics")
     let resources = try ops_monitor(mut b, w)
     b.end_feature(move resources)
@@ -76,6 +81,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Worktree retention")
     let trees = try ops_tree_steps(mut b, mut w)
     b.end_feature(move trees)
+    b.feature("Background activity")
+    let activity = try ops_activity_steps(mut b, w)
+    b.end_feature(move activity)
     b.feature("User service")
     let service = try ops_service_steps(mut b, w)
     b.end_feature(move service)
@@ -316,6 +324,14 @@ priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("diagnostics.otlp", .Page("/settings/exports/ho_workers"))?
     b.look("agent-export")?
     b.wait_for("empty destinations", "[...document.querySelectorAll('[data-otlp] input')].filter(e => e.value === '').length === 3")?
+    let port = free_port()?
+    b.fill("otlp.traces", "http://127.0.0.1:$port/v1/traces")?
+    b.click_for("otlp.test", .Text("Unreachable"))?
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { _ => fail Fault.Wrong("Cannot open an idle socket") }
+    defer std.sys.Net.close_quiet(move listener)
+    let idle = std.sys.Net.local_port(listener) catch { _ => fail Fault.Wrong("Cannot find the idle port") }
+    b.fill("otlp.traces", "http://127.0.0.1:$idle/v1/traces")?
+    b.click_for("otlp.test", .Text("Timed out"))?
     for name in ["traces", "metrics", "logs"] {
         b.fill("otlp.$name", "${w.origin}/v1/$name")?
         let _ = b.read("(document.querySelector('[data-otlp=$name]').scrollIntoView(), 'ok')")?
@@ -323,7 +339,7 @@ priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     // Noe refuses anonymous POSTs. Its real response tests status reporting
     // without contacting any outside collector or changing a setting on a host.
     b.click_for("otlp.test", .Text("Rejected · HTTP 401"))?
-    b.click_and_answer("otlp.save", true, .Text("Saved. The next report"))?
+    b.click_and_answer("otlp.save", true, .Text("Saved. Restart the exporter"))?
     b.open("${w.origin}/settings/exports/ho_bots")?
     if !b.value("otlp.traces")?.is_empty() { fail Fault.Wrong("Export leaked to the other server") }
     b.open("${w.origin}/settings/exports/ho_workers")?

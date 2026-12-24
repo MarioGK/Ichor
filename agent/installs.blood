@@ -91,6 +91,7 @@ priv fn newest_release(setup: Setup, id: str) -> Release needs { std.sys.Process
 
 /// The newest version of each provider, kept for six hours, because the programs are looked at more often.
 pub fn newest_version(crew: Crew, id: str, fresh: bool) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !crew.programs.with({ mut p => p.background.plan.checks }) { return "" }
     let known = crew.programs.with({ mut p => p.newest.get_cloned(id) })
     if known is .Some(k) && !fresh { if k.1 + REGISTRY_MS > wall_ms() { return k.0.clone() } }
     let found = try { newest_release(crew.setup, id)?.version } catch { Refused { .. } => match known { .Some(k) => k.0.clone(), .None => "" } }

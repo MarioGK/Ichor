@@ -122,6 +122,7 @@ pub struct World {
     pub next_otlp: u64 = 0,
     pub cleanup: StorageCleanup = StorageCleanup {},
     pub preview_flags: Vec<str> = [],
+    pub activity_due: Map<str, u64> = Map.new(),
     pub local_usage: LocalUsage = LocalUsage {},
     pub local_scripts: Vec<str> = [],
     pub traces: OpsTraces = OpsTraces {},
@@ -133,6 +134,7 @@ pub struct World {
     pub sent_to: Map<str, u64> = Map.new(),
     /// Where people reach this Noe. No browser of a thread may open it.
     pub origin: str = "",
+    pub ingress: str = "",
     /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
     pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.

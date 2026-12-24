@@ -59,6 +59,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
         kit.elem(mut h, "b", [], server.name)
         kit.say(mut h, "hint", "${server.version} · ${w.ops_version_state(server)}")
         kit.button(mut h, "updates.service", "Service", "", .Ghost, .Go("/settings/service/${server.id}"))
+        if w.activity_due.contains(server.id) { kit.button(mut h, "updates.background", "Background activity", "", .Ghost, .Go("/settings/background/${server.id}")) }
         for o in server.offers { kit.say(mut h, "small", "${title_of(o.provider)} ${o.version}") }
         if w.policy.updates && w.online(server.id) && ops_commit(w.version) && ops_commit(server.version) && server.version != w.version && !w.runs_on(server.id) {
             kit.button(mut h, "updates.agent", if w.asked_update.contains(server.id) { "Retry update" } else { "Update now" }, "", .Plain, .Post("/settings/updates/${server.id}"))

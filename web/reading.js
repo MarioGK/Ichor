@@ -133,6 +133,7 @@
       if (field.type === 'checkbox') field.checked = !!now[field.name]
       else if (field.name) field.value = now[field.name] ?? ''
     }
+    form.dispatchEvent(new Event('noe-reading-filled', {bubbles: true}))
   }
   let asked
   function changed() {

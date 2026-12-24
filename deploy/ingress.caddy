@@ -1,0 +1,30 @@
+# Publish only this listener to webhook senders and readers of frozen copies.
+# The upstream still verifies signatures, expiry and revocation.
+(noe-ingress) {
+	@hook {
+		method POST
+		path_regexp hook ^/hook/hk_[a-zA-Z0-9_-]+$
+	}
+	@copy {
+		method GET HEAD
+		path_regexp copy ^/s/s_[a-f0-9]+$
+	}
+	handle @hook {
+		reverse_proxy {args[0]} {
+			header_up -Cookie
+			header_up -X-Noe-*
+			header_down -Set-Cookie
+		}
+	}
+	handle @copy {
+		reverse_proxy {args[0]} {
+			header_up -Cookie
+			header_up -Authorization
+			header_up -X-Noe-*
+			header_down -Set-Cookie
+		}
+	}
+	handle {
+		respond 404
+	}
+}

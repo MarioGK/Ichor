@@ -247,7 +247,7 @@ old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs not
 old.ops.backup	proven	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
 old.ops.doctor	open	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	open	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
-old.ops.logs	open	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
+old.ops.logs	proven	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
 old.ops.logs-api	proven	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
 old.ops.mesh	dead	Several nodes share the state	Nodes copy data to each other, threads move between them and one node decides.
 old.ops.onboarding	proven	List of what is left to set up	Six checks with state and a link to each place, and progress.
@@ -1469,7 +1469,7 @@ t3.service.env	proven	Settings of the service in a file	service.env with KEY=VAL
 t3.service.install	open	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
 t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	open	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
-t3.service.restart	open	Restart the service	t3 service restart, says what runs before it.
+t3.service.restart	proven	Restart the service	t3 service restart, says what runs before it.
 t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
 t3.service.status	open	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
 t3.service.uninstall	proven	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
@@ -1482,7 +1482,7 @@ t3.settings.confirm-terminal	proven	Ask before closing a terminal	Switch, defaul
 t3.settings.confirm-unpin	proven	Ask before unpinning	Switch, default off.
 t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
 t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
-t3.settings.inheritance	open	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
+t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	proven	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	open	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
@@ -1872,7 +1872,7 @@ t3.update.notes	proven	Release notes of an update	What's changed for the waiting
 t3.update.prepare	open	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
 t3.update.provider-auto	open	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
 t3.update.provider-checks	open	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.
-t3.update.recovery	open	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
+t3.update.recovery	proven	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
 t3.update.server	open	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
 t3.update.track	open	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
 t3.usage.access-consent	open	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.

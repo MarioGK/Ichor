@@ -135,7 +135,7 @@ pub fn World.share_thread_act(mut w: World, q: Req, t: Thread) -> Reply needs { 
     let days = std.num.parse_u64(q.field("days").trim()) ?? SHARE_DEFAULT_DAYS
     if days < 1 || days > SHARE_MAX_DAYS { return .Say("Enter a number of days from 1 to $SHARE_MAX_DAYS.") }
     let s = w.create_share(q, t, days)
-    let link = "${w.usual_address()}/s/${s.token}"
+    let link = "${if w.ingress.is_empty() { w.usual_address() } else { w.ingress.clone() }}/s/${s.token}"
     if q.asked("format") == "json" {
         return .Data("{\"id\":${std.json.encode(s.id)},\"token\":${std.json.encode(s.token)},\"url\":${std.json.encode(link)},\"expires\":${s.expires}}")
     }
@@ -257,7 +257,7 @@ pub fn World.shares_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     if list.is_empty() {
         kit.empty(mut h, "No shared links yet", "Open the menu of a thread and choose Share frozen copy.")
     } else {
-        let base = w.usual_address()
+        let base = if w.ingress.is_empty() { w.usual_address() } else { w.ingress.clone() }
         kit.div(mut h, "list")
         for s in list {
             let active = s.is_active(gen, at)

@@ -16,6 +16,7 @@ priv const SETUP_WORKERS: u64 = 2
 
 /// What the brain said about programs, and what was found.
 pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
+    pub background: Background = Background {},
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
     pub cancelled: Set<str> = Set.new(), pub newest: Map<str, (str, u64)> = Map.new(),
 }
@@ -351,6 +352,7 @@ pub fn mind_programs(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         tasks.push_linear(fork { report_load(crew) })
+        tasks.push_linear(fork { hold_awake(crew) })
         tasks.push_linear(fork { tell_programs(crew) })
         for i in 0..SETUP_WORKERS { tasks.push_linear(fork { work_on(crew, i, crew.setups) }) }
         tend_programs(crew)
@@ -364,7 +366,7 @@ pub fn tend_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, st
     loop {
         if crew.is_stopping() { break }
         let due = crew.programs.with({ mut p => std.mem.replace(mut p.due, false) })
-        if !due && last + PROGRAMS_MS > wall_ms() {
+        if !due && (last + PROGRAMS_MS > wall_ms() || crew.programs.with({ mut p => p.background.received })) {
             std.sys.Clock.sleep(ms(200))
             continue
         }

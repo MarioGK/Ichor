@@ -25,6 +25,7 @@ priv fn World.storage_start(mut w: World, host: str, manual: bool) needs { Chang
     }
     if !w.reachable(host) { return }
     let part = "storage:$host"
+    if !manual && w.seen.get_view(part) is .Some(previous) && previous.at + 3_600_000 > now() { return }
     let busy = false
     w.looks.for_each({ _, x => if x.part == part { busy = true } })
     if busy { return }

@@ -227,6 +227,7 @@ noe.onMain((root, ending) => {
   // Revealing a reset button on blur would move Save between pointerdown and click.
   root.addEventListener('input', refresh)
   root.addEventListener('change', refresh)
-  ending.push(() => { root.removeEventListener('input', refresh); root.removeEventListener('change', refresh) })
+  root.addEventListener('noe-reading-filled', refresh)
+  ending.push(() => { root.removeEventListener('input', refresh); root.removeEventListener('change', refresh); root.removeEventListener('noe-reading-filled', refresh) })
   refresh()
 })

@@ -40,6 +40,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     if q.at(1) == "storage" { return .Some(w.storage_page(q)) }
     if q.at(1) == "labs" { return .Some(w.labs_page(q)) }
     if q.at(1) == "service" { return w.ops_service_page(q.at(2)) }
+    if q.at(1) == "background" { return w.background_page(q) }
     if q.at(1) == "backups" { return .Some(w.backup_page()) }
     if q.at(1) == "about" { return .Some(w.about_settings(q)) }
     if q.at(1) == "diagnostics" { return .Some(w.diagnostics_page(q)) }
@@ -97,6 +98,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "storage" { return w.storage_act(q) }
     if q.at(1) == "labs" { return w.labs_act(q) }
     if q.at(1) == "service" { return w.ops_service_act(q) }
+    if q.at(1) == "background" { return w.background_act(q) }
     if q.at(1) == "backups" { return w.backup_act(q) }
     if q.at(1) == "diagnostics" { return w.diagnostics_act(q) }
     if q.at(1) == "updates" { return w.ops_update_request(q.at(2)) }

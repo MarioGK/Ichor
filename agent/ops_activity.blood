@@ -1,0 +1,77 @@
+namespace agent
+
+pub struct Background {
+    pub plan: wire.ActivityPlan = wire.ActivityPlan {}, pub received: bool = false,
+    pub fetched: u64 = 0, pub checked: u64 = 0, pub watching_until: u64 = 0,
+    pub sleep: str = "Idle", pub last_fetch: str = "No fetch yet",
+}
+
+pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watching: bool, repos: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let at = wall_ms()
+    let state = crew.programs.with({ mut p =>
+        p.background.plan = plan.clone()
+        p.background.received = true
+        p.background.watching_until = if watching { at + 45_000 } else { 0 }
+        p.background.clone()
+    })
+    let power = wire.Diagnosis {}
+    if active && (plan.locked || plan.low || plan.battery) { ops_power(mut power) }
+    let reason = if !active { "no active browser" } else if plan.locked && power.locked == "yes" { "locked" }
+        else if plan.low && power.low_power == "yes" { "low power" } else if plan.battery && power.power == "Battery" { "on battery" } else { "" }
+    let sleep = if plan.awake { state.sleep.clone() } else { "Off" }
+    if !reason.is_empty() { return "Paused: $reason. Keep awake: $sleep." }
+    if state.checked + std.num.clamp(plan.providers, 1, 60) * 60_000 <= at {
+        crew.orders.with { mut o => o.refresh_offers = true }
+        crew.programs.with { mut p => p.due = true; p.background.checked = at }
+    }
+    let result = state.last_fetch.clone()
+    if plan.git == 0 { result = "Git fetch off" }
+    else if !repos.is_empty() && state.fetched + std.num.clamp(plan.git, 15, 3600) * 1000 <= at {
+        let count: u64 = 0
+        let failed: u64 = 0
+        for url in repos {
+            let key = url_key(url)
+            let repo = "${crew.setup.data}/projects/$key/repo.git"
+            if (std.sys.Fs.resolve(repo) ?? "") != repo || (try check_url(url)).is_err() { continue }
+            let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => continue }
+            defer std.sys.Fs.close_quiet(move held)
+            if (git(crew.setup, repo, ["remote", "get-url", "origin"]) ?? "").trim() != url { continue }
+            if (try fetch(crew.setup, repo)).is_ok() { count += 1 } else { failed += 1 }
+        }
+        result = "Fetched $count · $failed failed"
+        crew.programs.with { mut p => p.background.fetched = at; p.background.last_fetch = result.clone() }
+    }
+    "Active · Git ${plan.git} s · Providers ${plan.providers} min · $result. Keep awake: $sleep."
+}
+
+priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
+    let busy = !crew.turns.names().is_empty()
+    let at = wall_ms()
+    !crew.is_stopping() && crew.programs.with({ mut p => p.background.plan.awake && (busy || p.background.watching_until > at) })
+}
+
+/// logind's sleep lock does not change the lid switch or the display. When
+/// the agent exits its pipe closes, so an orphan cannot hold the lock.
+pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock } {
+    let retry: u64 = 0
+    while !crew.is_stopping() {
+        std.sys.Clock.sleep(ms(1000))
+        if !wants_awake(crew) || wall_ms() < retry { continue }
+        let cmd = std.sys.command("systemd-inhibit")
+        cmd.args = ["--what=sleep", "--mode=block", "--who=Noe", "--why=Turn or pull request checks in progress", "cat"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => {
+            crew.programs.with { mut p => p.background.sleep = "Unavailable" }
+            retry = wall_ms() + 60_000
+            continue
+        } }
+        let failed = false
+        while wants_awake(crew) {
+            if (child.wait_within(1_000_000_000) ?? .None).is_some() { failed = true; break }
+            crew.programs.with { mut p => p.background.sleep = "Holding sleep lock" }
+        }
+        child.close_stdin()
+        child.abort()
+        crew.programs.with { mut p => p.background.sleep = if failed { "Unavailable" } else { "Idle" } }
+        if failed { retry = wall_ms() + 60_000 }
+    }
+}

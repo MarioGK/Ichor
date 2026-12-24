@@ -40,7 +40,8 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     std.sys.write_text(file, ":root { --accent: #ee8844; }") catch { _ => fail Fault.Wrong("Could not write a theme") }
     b.open(thread_address(w, "terminal"))?
     open_terminal(mut b)?
-    let serve = "python3 -m http.server $port --bind 127.0.0.1 --directory theme"
+    let python = here("out/journey/tools/python3")?
+    let serve = "'$python' -m http.server $port --bind 127.0.0.1 --directory theme"
     shell_run(mut b, serve)?
     b.see("Serving HTTP", ".terms .screen")?
     b.open("${w.origin}/settings/labs")?

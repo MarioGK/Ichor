@@ -150,7 +150,7 @@ priv fn watch_menu(mut b: Browser) needs { Drive } fails { Fault } {
           const side = document.querySelector('#side')
           window.menu = { side, box: JSON.stringify(side.getBoundingClientRect()), drawn: [], moved: 0, began: performance.timeOrigin }
           new MutationObserver(list => {
-            for (const m of list) if (m.attributeName !== 'aria-current') menu.drawn.push(m.type + ' ' + (m.attributeName || ''))
+            for (const m of list) if (m.attributeName !== 'aria-current') menu.drawn.push([m.type,m.attributeName,m.target.id,m.target.dataset?.c,m.target.parentElement?.dataset?.c].join(' '))
           }).observe(side, { subtree: true, childList: true, characterData: true, attributes: true })
           // Every picture of the screen has the menu in it, at the same place.
           const look = () => {
@@ -166,7 +166,8 @@ priv fn watch_menu(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn menu_stayed(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("the document is still the first one, with the same menu", "window.menu && menu.began === performance.timeOrigin && menu.side === document.querySelector('#side') && menu.moved === 0")?
-    b.wait_for("nothing was drawn in the menu", "menu.drawn.length === 0")?
+    let changes = b.read("menu.drawn.slice(0, 8).join(', ')")?
+    if !changes.is_empty() { fail Fault.Wrong("Menu changed during page navigation: $changes") }
 }
 
 // --- For all parts ---

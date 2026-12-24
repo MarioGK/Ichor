@@ -27,6 +27,9 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
     let kind = match signal { "traces" => "TRACES", "metrics" => "METRICS", "logs" => "LOGS", _ => fail Refused { text: "Unknown export type." } }
     if !wire.otlp_address(endpoint) { fail Refused { text: "Use an HTTP or HTTPS address without credentials or query parameters." } }
     let key = "OTEL_EXPORTER_OTLP_$kind"
+    let legacy = "T3CODE_OTLP_${kind}_URL"
+    let prior = std.sys.Env.var(legacy) ?? ""
+    if !prior.is_empty() && prior != endpoint { return "Locked by $legacy. Enter the same address on this page to enable export." }
     let variable = "${key}_ENDPOINT"
     let pinned = std.sys.Env.var(variable) ?? ""
     if pinned.is_empty() {
@@ -35,7 +38,8 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
         if !base.is_empty() { pinned = if base.ends_with("/") { "${base}v1/$signal" } else { "$base/v1/$signal" } }
     }
     if !pinned.is_empty() && pinned != endpoint { return "Locked by $variable. Enter the same address on this page to enable export." }
-    let protocol = std.sys.Env.var("${key}_PROTOCOL") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_PROTOCOL") ?? "http/json")
+    if !prior.is_empty() { pinned = prior; variable = legacy }
+    let protocol = std.sys.Env.var("${key}_PROTOCOL") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_PROTOCOL") ?? (std.sys.Env.var("T3CODE_OTLP_PROTOCOL") ?? "http/json"))
     let binary = protocol == "http/protobuf"
     if !binary && protocol != "http/json" { return "Choose http/json or http/protobuf for the OTLP protocol." }
     let body = if probe { if binary { "" } else { "{}" } } else { otlp_payload(signal, binary) }
@@ -43,7 +47,7 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
     if binary { lines.push("header = \"Content-Type: application/x-protobuf\"\n") }
     else { lines.push("header = \"Content-Type: application/json\"\ndata-raw = ${otlp_quote(body)?}\n") }
     if !pinned.is_empty() {
-        let headers = std.sys.Env.var("${key}_HEADERS") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_HEADERS") ?? "")
+        let headers = if variable == legacy { std.sys.Env.var("T3CODE_OTLP_HEADERS") ?? "" } else { std.sys.Env.var("${key}_HEADERS") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_HEADERS") ?? "") }
         for item in headers.split(",") {
             if item.is_empty() { continue }
             let at = item.find("=") catch { _ => fail Refused { text: "Invalid OTLP headers." } }
