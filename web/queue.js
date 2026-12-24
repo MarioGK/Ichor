@@ -86,7 +86,7 @@
       files.push(new File([bytes], name, { type: bytes.type }))
     }
     for (const chip of form.querySelectorAll('.kept-file')) chip.remove()
-    if (files.length) form.attach(files)
+    if (files.length) form.attachFiles(files)
     await putAside()
     // It is still in the field when it could not be put aside.
     if (area().value.trim() || form.querySelector('#images > *')) return noe.leaveWaiting()
@@ -177,7 +177,7 @@
   }
   noe.features.main.push(watch)
   // The first page has started before this script was there.
-  watch(document.getElementById('main'), [])
+  if (document.getElementById('main')) watch(document.getElementById('main'), [])
   noe.fillText = (control, text) => {
     const area = document.querySelector(`[data-c="${control}"]`)
     area.value = text
