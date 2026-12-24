@@ -2069,3 +2069,4 @@ noe.look.quest	open	Page of a quest	The owner's words, the party with role, mode
 noe.look.team	open	Team with portraits	Leaders have a painted portrait, no two the same, with name, level, skills and delivered quests. The owner can choose another free portrait and it stays.
 noe.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write a note or answer. A note starts no turn.
 noe.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.
+noe.look.quiet	open	Quiet chat with the god	The chat shows the owner's messages, the answers of the god, quest cards and questions, and while it works one line in plain words that goes away. Steps, messages of the system, ids and costs are in Details. The chat has the name of its god.

@@ -22,7 +22,7 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
     if !profile.is_empty() { w.set_pref(.Workspace(workspace.clone()), "account.for.$id", profile) }
     // Before the first turn, because Noe never writes while a turn works there.
     w.keep_bot(bot)
-    let thread = w.create_thread(NewThread { title: "Getting started", bot: id.clone() })
+    let thread = w.create_thread(NewThread { title: form.name.clone(), bot: id.clone() })
     let _ = w.bots.edit(id, { mut b => b.main = thread.clone() })
     w.say(thread, .Noe, "", FIRST_WORDS, [])
     w.touch("bots")

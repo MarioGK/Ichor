@@ -194,7 +194,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let on: Vec<str> = ["thread:$id"]
     if w.is_room(id) { on.push("here:$id") }
     if w.at_board(t) { w.board_beside(mut h, q, t.bot); on.push("board:${t.bot}"); on.push("tavern:${workspace_key(t.workspace)}") }
-    .Some(Page { title: t.title.clone(), on, main: h.finish() })
+    .Some(Page { title: w.chat_name(t), on, main: h.finish() })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
@@ -252,7 +252,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
         h.raw("</span>")
         w.draw_god(mut h, t.bot, "small")
-        kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], t.title)
+        kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], w.chat_name(t))
     } else { bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" }) }
     w.title_said(mut h, t.id)
     w.draw_mission_link(mut h, t)
@@ -382,6 +382,11 @@ pub fn World.draw_turn_with(w: World, mut h: http.HtmlBuf, turn: str, items: Vec
     let of = w.turns.rows.get_cloned(turn)
     let runs = match of { .Some(t) => t.state == .Sent || t.state == .Running, .None => false }
     kit.open(mut h, "section", [("class", if runs { "turn runs" } else { "turn" }), ("id", "turn-$turn")])
+    if !items.is_empty() && w.is_god_chat(items[0].thread) {
+        w.draw_god_turn(mut h, turn, of, items, runs)
+        kit.close(mut h, "section")
+        return
+    }
     w.draw_items(mut h, turn, items)
     if runs {
         for key in w.partial.keys() {

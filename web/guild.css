@@ -267,3 +267,11 @@ html[data-board-tab="tavern"] .g-pane[data-pane="tavern"] { display: block; }
 .g-pane .g-write { position: sticky; bottom: -28px; margin: 20px -20px -28px; padding: 12px 20px 20px; background: var(--bg); border-top: 1px solid var(--line); }
 .g-foot-write { width: 100%; max-width: 792px; margin: 0 auto; padding: 10px 16px max(16px, env(safe-area-inset-bottom)); }
 .g-whom { grid-column: 1 / -1; display: flex; gap: 8px; min-width: 0; } .g-whom select { min-width: 0; flex: 0 1 auto; font-size: 13px; color: var(--muted); }
+
+/* --- The chat with a god --- */
+.g-now { margin: 0; }
+.g-details > summary { width: fit-content; min-height: 24px; line-height: 24px; padding: 0 8px; margin-left: -8px; border-radius: 6px; color: var(--faint); font-size: 12.5px; cursor: pointer; list-style: none; opacity: .55; }
+.g-details > summary::-webkit-details-marker { display: none; } .g-details:is(:hover, :focus-within, [open]) > summary { opacity: 1; } .g-details > summary:hover { background: var(--raised); color: var(--text); }
+.g-details-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; padding-left: 14px; border-left: 2px solid var(--line); }
+/* A turn that only the system asked for leaves nothing behind. It is there for the keyboard and under the pointer. */
+.turn:has(> .g-details[data-alone="1"]:not([open])) { margin: -25px 0; } .g-details[data-alone="1"]:not([open]):not(:hover, :focus-within) > summary { opacity: 0; }

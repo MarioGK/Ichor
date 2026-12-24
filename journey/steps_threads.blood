@@ -243,13 +243,13 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.click_for("bot-new.save", .Page("/t/th_"))?
     b.gone("Stop", "#head")?
     inspect_thought(mut b)?
-    b.see("Getting started", "side.thread")?
+    b.see("Page keeper", "side.thread")?
     b.pick("side.bot", "Page keeper", .Page("/b/bo_"))?
     let bot = b.where()?
     b.click_for("threads.list", .Text("Settle selected"))?
     b.choose("threads.bot", "Page keeper")?
     b.click_for("threads.filter", .Page("bot=bo_"))?
-    b.see("Getting started", "threads.open")?
+    b.see("Page keeper", "threads.open")?
     b.gone("Blue notebook", "threads.open")?
     find_result(mut b, "Page keeper")?
     b.pick("palette.bot", "Page keeper", .Page(bot))?

@@ -16,12 +16,24 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the leader and a member at work, with a line of news and the way half full", "(c => c?.dataset.busy !== '0' && c.querySelector('.g-person.leader img')?.naturalWidth > 0 && c.querySelector('.g-news')?.innerText.trim() && +c.querySelector('.g-way').style.getPropertyValue('--fill') > 0 && +c.querySelector('.g-way').style.getPropertyValue('--fill') < 100)($card)")?
     b.wait_for("a sign of what the member does", "$card.querySelectorAll('.g-person:not(.leader) > i svg').length > 0")?
     b.look("guild-card-running")?
+    b.wait_for("the god says in plain words that it checks the delivery", "[...document.querySelectorAll('#turns .g-now')].some(e => /^Checks what .+ delivered$/.test(e.innerText.trim()))")?
     b.wait_for("the delivery on the same card, with its proof", "$card?.dataset.look === 'delivered' && $card.querySelector('.quest-proof')?.innerText.trim() && $card.querySelector('.g-way').style.getPropertyValue('--fill') === '100'")?
     b.look("guild-card-delivered")?
     b.proves("noe.look.card")
     queue_quiet(mut b)?
     b.wait_for("the god listens again", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
     b.proves("noe.look.god")
+
+    b.step("The chat shows no machinery until somebody opens the details")?
+    b.wait_for("no line of work any more", "!document.querySelector('#turns .g-now')")?
+    let visible = "[...document.querySelectorAll('#turns article, #turns .turn-cost, #turns .turn-work')].filter(e => e.checkVisibility()).map(e => e.innerText).join('\\n')"
+    b.wait_for("no ids, tools or messages of the system", "(t => t.includes('lantern.txt') && !/\\b(mi|ta|th|it|ev)_[0-9a-f]{6}|review_quest|post_quest|Review delivery|Still open:|tokens/.test(t))($visible)")?
+    b.wait_for("the chat has the name of its god", "document.querySelector('#head .title').innerText === 'Harbormaster'")?
+    b.wait_for("the details of the last turn come into view", "(e => e && (e.scrollIntoView({block: 'center'}), true))([...document.querySelectorAll('.g-details:not([data-alone=\"1\"]) > summary')].at(-1))")?
+    b.pick("turn.details", "Details", .Any)?
+    b.wait_for("the work is there", "[...document.querySelectorAll('.g-details[open]')].some(e => e.querySelector('.turn-work, .turn-cost, article'))")?
+    b.look("guild-details")?
+    b.proves("noe.look.quiet")
 
     b.step("The board stands beside the chat, closes and stays closed")?
     b.see("Delivered", "#guild-beside [data-lane=delivered]")?

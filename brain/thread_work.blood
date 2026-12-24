@@ -69,7 +69,7 @@ pub fn World.draw_items(w: World, mut h: http.HtmlBuf, turn: str, items: Vec<Ite
 }
 
 /// While a turn runs the newest step stays by itself, and so does every step that is not over.
-priv fn World.draw_running(w: World, mut h: http.HtmlBuf, items: Vec<Item>) needs { std.sys.Clock } {
+pub fn World.draw_running(w: World, mut h: http.HtmlBuf, items: Vec<Item>) needs { std.sys.Clock } {
     let last = ""
     for i in items { last = i.id.clone() }
     let run: Vec<Item> = []
@@ -148,7 +148,7 @@ pub fn steps_in_words(run: Vec<Item>) -> str {
 priv fn counted(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
 
 /// The line of a turn that is over. What is in it comes from `/t/<thread>/work/<turn>/<piece>`.
-priv fn World.draw_fold(w: World, mut h: http.HtmlBuf, turn: str, of: Option<Turn>, k: u64, piece: Vec<Item>, hidden: Vec<Item>) {
+pub fn World.draw_fold(w: World, mut h: http.HtmlBuf, turn: str, of: Option<Turn>, k: u64, piece: Vec<Item>, hidden: Vec<Item>) {
     if hidden.is_empty() { return }
     let failed = hidden.count { i => i.failed && is_step(i) }
     let thread = hidden[0].thread.clone()

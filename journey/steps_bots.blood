@@ -72,7 +72,7 @@ priv fn edit_files(mut b: Browser, home: str) needs { Drive } fails { Fault } {
     if b.value("files.text")?.trim() != "# Who I am" { fail Fault.Wrong("the bot changed SOUL.md before the editor was open, so this step proves nothing") }
     b.fill("files.text", SOUL)?
     b.look("bots-editor")?
-    wait_for_turn(mut b, "Getting started")?
+    wait_for_turn(mut b, BOT)?
     b.click_for("files.save", .Text("SOUL.md was not saved."))?
     has_value(mut b, "files.text", SOUL)?
     go(mut b, "files.cancel")?
@@ -215,7 +215,7 @@ priv fn give_work(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("The bot hears the result in its conversation")?
     go(mut b, "side.bot", BOT)?
     // While the bot reads the result, the conversation is in the list of running work.
-    go_later(mut b, "bot.conversation", "Getting started")?
+    go_later(mut b, "bot.conversation", BOT)?
     b.see("Chooser finished: Pick a number")?
     b.proves("old.bot.one-per-project")
 }
