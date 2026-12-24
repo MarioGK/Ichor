@@ -123,6 +123,8 @@ pub fn World.look_row(w: World, mut h: http.HtmlBuf, q: Req, c: LookChoice, valu
             for o in c.options {
                 let a: Vec<(str, str)> = [("value", o.0.clone())]
                 if o.0 == value { a.push(("selected", "")) }
+                // A language has its own name everywhere.
+                if c.name == "look.language" && o.0 != "system" { a.push(("translate", "no")) }
                 kit.elem(mut h, "option", a, o.1)
             }
             kit.close(mut h, "select")

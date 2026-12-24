@@ -259,6 +259,7 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     style_is(mut b, "a rule works", ".side", "letterSpacing", "1px")?
     style_is(mut b, "the rest of a rule stays", ".bar", "opacity", "0.9")?
     b.wait_for("nothing from outside is in it", "!document.querySelector('#theme-style').textContent.includes('example.com')")?
+    b.wait_for("not more than 100,000 characters", "document.querySelector('[data-c=\"theme-editor.css\"]').maxLength === 100000 && fetch('/settings/look/import', { method: 'POST', body: new URLSearchParams({ theme: JSON.stringify({ name: 'Long', dark: { page: '#101010', accent: '', colors: [] }, css: '/'.repeat(100001) }) }) }).then(r => r.json()).then(d => d.error.includes('100,000'))")?
     b.press("Tab")?
     b.wait_for("Tab writes spaces", "document.querySelector('[data-c=\"theme-editor.css\"]').value.endsWith('}  ')")?
     b.press("Shift+Tab")?
@@ -285,6 +286,11 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.attach("theme-editor.picture", ["${w.folder}/harbour.png"])?
     b.wait_for("the picture is there for the rules", "getComputedStyle(document.documentElement).getPropertyValue('--theme-picture').includes('/settings/look/picture/')")?
     b.wait_for("and it loads", "fetch(getComputedStyle(document.documentElement).getPropertyValue('--theme-picture').match(/url\\(\"?([^\")]+)/)[1]).then(r => r.blob()).then(b => b.type === 'image/webp' && b.size > 1000)")?
+    let heavy: Vec<u8> = Vec.with_capacity(17_000_000)
+    for _ in 0..16_800_000 { heavy.push(7) }
+    std.sys.Fs.write("${w.folder}/heavy.png", heavy) catch { e => fail Fault.Wrong("the large picture cannot be written: $e") }
+    b.attach("theme-editor.picture", ["${w.folder}/heavy.png"])?
+    b.see("The picture is larger than 16 MB.", "#theme-wrong")?
     b.click("theme-editor.no-picture")?
     b.wait_for("the picture is gone", "!getComputedStyle(document.documentElement).getPropertyValue('--theme-picture')")?
     b.proves("t3.appearance.theme-background")
@@ -396,6 +402,16 @@ priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.see("Dracula", ".theme-grid")?
     b.pick("theme.menu", "Dracula", .Text("Update from Open VSX"))?
     b.click_for("theme.update", .Text("This is the newest version."))?
+    // An older version with a color that somebody changed.
+    b.wait_for("as if it came long ago", "fetch(document.querySelector('[href*=\"/settings/look/export/\"][download^=\"dracula\"]').href).then(r => r.json()).then(t => fetch('/settings/look/import', { method: 'POST', body: new URLSearchParams({ how: 'update', theme: JSON.stringify({ ...t, version: '1.0.0', dark: { ...t.dark, page: '#123456' } }) }) })).then(r => r.json()).then(d => !!d.id)")?
+    b.open("${w.origin}/settings/look")?
+    b.pick("theme.use", "Dracula", .Any)?
+    token_is(mut b, "bg", "#123456")?
+    b.pick("theme.menu", "Dracula", .Text("Open the source"))?
+    b.wait_for("the source has an address", "document.querySelector(':popover-open [data-c=\"theme.source\"]').href.startsWith('https://')")?
+    b.click_and_answer("theme.update", true, .Any)?
+    b.wait_for("the colors of the newest version are back", "getComputedStyle(document.documentElement).getPropertyValue('--bg').includes('#28')")?
+    b.pick("theme.use", "Noe", .Any)?
     b.proves("t3.appearance.theme-search")
 }
 

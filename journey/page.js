@@ -332,12 +332,14 @@
   // Every text of Noe itself on the page: whole texts and the labels of controls, but nothing that people or models wrote.
   // `Words.html` in the brain leaves out the same things.
   function texts() {
-    const OWN = 'script, style, pre, code, textarea, svg, kbd, noe-editor, .md, [translate=no], [data-ignore], iframe, [data-c="project.open"], [data-c="files.open"], [data-c="workspace.open"], [data-c="palette.thread"], [data-c="palette.room"], [data-c="palette.project"], [data-c="palette.bot"], [data-c="palette.mission"], [data-c="browser.app"]'
+    // What a German page says is already a translation.
+    if (document.documentElement.lang !== 'en') return []
+    const OWN = 'time, script, style, pre, code, textarea, svg, kbd, noe-editor, .md, [translate=no], [data-ignore], iframe, [data-c="project.open"], [data-c="files.open"], [data-c="workspace.open"], [data-c="palette.thread"], [data-c="palette.room"], [data-c="palette.project"], [data-c="palette.bot"], [data-c="palette.mission"], [data-c="browser.app"]'
     const out = new Set(), add = t => { const text = t?.trim(); if (text && /[a-z]{2}/i.test(text) && !/^#[\da-f]{3,8}$/i.test(text)) out.add(text) }
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     while (walk.nextNode()) if (!walk.currentNode.parentElement?.closest(OWN)) add(walk.currentNode.data)
     for (const el of document.querySelectorAll('[title], [aria-label], [placeholder]')) {
-      if (el.closest('[translate=no], .md')) continue
+      if (el.closest('time, [translate=no], .md')) continue
       for (const name of ['title', 'aria-label', 'placeholder']) add(el.getAttribute(name))
     }
     for (const el of document.querySelectorAll('[data-on\\:click^="confirm("]')) add(JSON.parse(el.getAttribute('data-on:click').match(/^confirm\(("(?:[^"\\]|\\.)*")/)?.[1] ?? '""'))
