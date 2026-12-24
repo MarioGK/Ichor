@@ -119,6 +119,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "api" && q.at(1) == "backups" { return w.backup_act(q) }
     if q.at(0) == "api" && q.at(1) == "work-items" && q.at(3) == "heartbeat" { return w.work_heartbeat(q) }
     if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }

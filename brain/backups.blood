@@ -13,6 +13,7 @@ pub struct Backup {
 priv struct BackupPart { collection: str, rows: Vec<str> }
 
 pub struct Backups {
+    pub request: str = "",
     pub copies: Vec<Backup> = [], pub status: str = "", pub job: str = "", pub id: str = "",
     pub since: u64 = 0, pub ready: bool = false,
 }
@@ -23,7 +24,7 @@ pub fn Backups.pause_sender(mut b: Backups) -> bool needs { store.Db } {
     b.ready
 }
 
-priv fn backup_id(id: str) -> bool {
+pub fn backup_id(id: str) -> bool {
     if id.len() != 24 { return false }
     for i in 0..24 { if std.enc.hex_nibble(id.byte(i)).is_none() { return false } }
     true
@@ -50,6 +51,13 @@ pub fn World.backup_page(w: World) -> Page {
     settings_tabs(mut h, "Backups")
     kit.card(mut h, "Database backups", "Includes all workspaces and their vaults. Keep the age key separately. Repositories and attachments on agents need their own copies.")
     h.safe(w.draw_backups())
+    kit.end(mut h)
+    kit.card(mut h, "Command line", "For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.")
+    kit.elem(mut h, "p", [("class", "hint ops-wrap")], "Set NOE_ORIGIN and NOE_TOKEN_FILE for noe-brain. Run backup list, backup create, backup verify ID, drill ID, restore ID or doctor --strict --json.")
+    kit.div(mut h, "form")
+    h.raw("<div id=\"form-maintenance\">")
+    kit.button(mut h, "backup.token", "Issue maintenance token", "", .Plain, .Sure { question: "Allow a program to check this installation and manage all database backups for an hour?", url: "/settings/backups/token" })
+    h.raw("</div></div>")
     h.raw("</div></div></div>")
     Page { title: "Backups", main: h.finish(), on: ["backups"] }
 }
@@ -80,16 +88,31 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
 }
 
 pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "token" && q.at(0) == "settings" && q.can(EVERYTHING) {
+        let word = w.open_session(NewSession { user: q.user.clone(), kind: "maintenance", label: "Maintenance commands", limited: true, rights: ["maintenance"], ends: now() + 3_600_000 })
+        let h = http.HtmlBuf.new()
+        shown_once(mut h, "maintenance", "Maintenance token", "Copy it now. This token expires in one hour.", word)
+        return .Draw(h.finish().into_str())
+    }
     if !w.backups.job.is_empty() { return .Say("A backup operation is already running.") }
     let job = q.at(2)
     let id = if job == "create" { random_hex(12) } else { q.at(3) }
     if job != "create" && (!w.backups.copies.any({ c => c.id == id }) || (job != "verify" && job != "restore" && job != "drill")) { return .Missing }
     w.backups.id = id
+    w.backups.request = random_hex(12)
     w.backups.job = job.clone()
     w.backups.since = now()
     w.backups.status = if job == "create" { "Waiting for the journal to reach TerraScale…" } else { "Checking the backup…" }
     w.touch("backups")
+    if q.at(0) == "api" { return .Data(std.json.encode(w.backups.request)) }
     .Done
+}
+
+@derive(std.Json)
+pub struct BackupStatus { pub request: str, pub busy: bool, pub status: str, pub copies: Vec<Backup> = [] }
+
+pub fn World.backup_status(w: World) -> BackupStatus {
+    BackupStatus { request: w.backups.request.clone(), busy: !w.backups.job.is_empty(), status: w.backups.status.clone(), copies: w.backups.copies.clone() }
 }
 
 pub fn backup_export(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req) -> http.Response needs { std.sys.Fs } {

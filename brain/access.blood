@@ -229,6 +229,7 @@ pub fn World.rights_in(w: World, session: str, workspace: str) -> Vec<str> needs
     let out = rank.rights()
     if w.owns_all(user) {
         for r in RIGHTS_FOR_ALL { out.push(r.clone()) }
+        if s.kind == "maintenance" || !s.limited { out.push("maintenance") }
         if !s.limited { out.push(EVERYTHING.clone()) }
     }
     if s.limited { out.retain({ r => s.rights.contains(r) }) }
@@ -305,7 +306,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/exports/*/save", EVERYTHING, "Changed an OpenTelemetry destination")
         rule("POST /settings/exports/*/test", EVERYTHING, "Tested an OpenTelemetry destination")
         rule("POST /settings/exports/*/result", EVERYTHING)
-        rule("GET /api/doctor", EVERYTHING)
+        rule("GET /api/doctor", "maintenance")
+        rule("GET /api/backups", "maintenance")
+        rule("POST /api/backups/**", "maintenance", "Managed a database backup")
         rule("GET /api/diagnostics/doctor", EVERYTHING)
         rule("GET /api/diagnostics/recoverability", EVERYTHING)
         rule("POST /settings/checks/repair", EVERYTHING, "Repaired workspace settings")
@@ -507,6 +510,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     if linked != (q.at(0) == "link") { return .Some("This is only for another Noe that is linked.") }
     let rule = w.rule_at(post, q.path)
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
+    if s.kind == "maintenance" && rule.right != "maintenance" { return .Some("This token can only run maintenance commands.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }

@@ -368,12 +368,48 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("backup.verify", .Text("Verification failed."))?
     std.sys.write_text(file, original) catch { _ => fail Fault.Wrong("Cannot put the page back") }
     b.click_for("backup.verify", .Text("SHA-256 hashes."))?
-    b.proves("old.ops.backup")
     b.step("Rehearse, then restore to a fresh TerraScale database and decrypt its vault entry")?
     b.click_for("backup.drill", .Text("Rehearsal passed."))?
     b.click_and_answer("backup.restore", true, .Text("documents in quarantine: restore_"))?
     let name = b.read("document.querySelector('#backups [role=status]').textContent.split(' ').pop()")?
     w.check_recovery(name, marker, value)?
     if !w.documents("secrets")?.any({ row => row.contains(marker) }) { fail Fault.Wrong("The source changed during restore") }
+    b.step("Run the same backup and recovery operations from the CLI with an expiring maintenance token")?
+    b.click_and_answer("backup.token", true, .Text("This token expires in one hour."))?
+    let token = b.value("maintenance.shown")?
+    if !token.starts_with("noe_") { fail Fault.Wrong("The maintenance token is missing") }
+    let file = "${w.folder}/maintenance.token"
+    std.sys.write_text(file, token) catch { _ => fail Fault.Wrong("Cannot write the temporary token file") }
+    defer { let _ = try std.sys.Fs.remove(file) }
+    let denied = w.direct(by_token(token), .Get, "/settings/secrets")?
+    if denied.status != 403 { fail Fault.Wrong("Maintenance access should not open the vault") }
+    let created = ops_command(w, ["backup", "create"])?
+    if !created.contains("Backup complete.") { fail Fault.Wrong("The command did not create a backup") }
+    let copies = ops_command(w, ["backup", "list"])?
+    if !copies.contains(id) || copies.trim().lines().len() != 2 { fail Fault.Wrong("The command did not list both generations") }
+    let latest = copies.split("\t")[0].clone()
+    if latest == id || !ops_command(w, ["backup", "verify", latest.clone()])?.contains("SHA-256 hashes.") { fail Fault.Wrong("The new generation did not verify") }
+    b.proves("old.ops.backup")
+    if !ops_command(w, ["drill", latest.clone()])?.contains("Rehearsal passed.") { fail Fault.Wrong("The command could not rehearse a restore") }
+    let restored = ops_command(w, ["restore", latest])?
+    let words = restored.trim().split(" ")
+    let target = words.pop() ?? ""
+    w.check_recovery(target, marker, value)?
     b.proves("old.ops.restore")
+    b.step("Print strict installation checks in JSON and name the problems in plain text")?
+    let report = ops_command(w, ["doctor", "--strict", "--json"], 1)?
+    let parsed = std.json.decode<brain.OpsReport>(report) catch { _ => fail Fault.Wrong("Unreadable doctor report") }
+    if !parsed.strict || parsed.ok || !parsed.checks.any({ c => c.name == "GitHub" && !c.ready && !c.hint.is_empty() }) { fail Fault.Wrong("The report hid an unavailable service") }
+    let text = ops_command(w, ["doctor", "--strict"], 1)?
+    if !text.contains("Ready\tVault") || !text.contains("Ready\tDatabase") || !text.contains("Optional\tHTTPS") { fail Fault.Wrong("The plain text doctor report is incomplete") }
+}
+
+priv fn ops_command(w: World, args: Vec<str>, expected: u8 = 0) -> str needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("out/journey/bin/noe-brain")
+    cmd.args = args.clone()
+    cmd.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_TOKEN_FILE=${w.folder}/maintenance.token"])
+    cmd.timeout_ns = 120_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot start the maintenance command") }
+    if !(out.status is .Code(code) && code == expected) { fail Fault.Wrong("${args[0]} did not return $expected: ${out.stderr}") }
+    out.stdout
 }
