@@ -42,7 +42,7 @@ pub fn settlepull_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { D
     let reed = settlepull_link(mut b, w, fj, "pond_both", "reed")?
     let moss = settlepull_link(mut b, w, fj, "pond_both", "moss")?
     settlepull_merge(mut b, fj, reed)?
-    b.wait_for("one is merged, and the thread is still open", "document.querySelector('${merge_row(fj, reed)}').innerText.includes('Merged') && document.querySelector('#head').dataset.part === 'active'")?
+    b.wait_for("one is merged, and the thread is still open", "document.querySelector('${merge_row(fj, reed)} [title=Merged]') && document.querySelector('#head').dataset.part === 'active'")?
     settlepull_merge(mut b, fj, moss)?
     b.wait_for("now it is settled", "document.querySelector('#head').dataset.part === 'settled'")?
 
@@ -53,7 +53,7 @@ pub fn settlepull_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { D
     b.wait_for("it is settled", "document.querySelector('#head').dataset.part === 'settled'")?
     let clay = settlepull_link(mut b, w, fj, "pond_late", "clay")?
     settlepull_merge(mut b, fj, clay)?
-    b.see("Merged", merge_row(fj, clay))?
+    b.wait_for("it is merged", "document.querySelector('${merge_row(fj, clay)} [title=Merged]')")?
     b.wait_for("it goes on", "document.querySelector('#head').dataset.part === 'active'")?
 
     b.step("Without the setting a merge settles nothing, and closing still does")?
@@ -62,7 +62,7 @@ pub fn settlepull_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { D
     b.click_for("pull-settings.save", .Text("Settings saved."))?
     let sand = settlepull_link(mut b, w, fj, "pond_off", "sand")?
     settlepull_merge(mut b, fj, sand)?
-    b.see("Merged", merge_row(fj, sand))?
+    b.wait_for("it is merged", "document.querySelector('${merge_row(fj, sand)} [title=Merged]')")?
     b.wait_for("it is open", "document.querySelector('#head').dataset.part === 'active'")?
     let dune = settlepull_link(mut b, w, fj, "pond_off", "dune")?
     let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/pulls/$dune", "{\"state\":\"closed\"}")?
