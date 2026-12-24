@@ -82,6 +82,9 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
     mergetools_has(got, "Sow the lawn")?
     got = mergetools_ask(mut b, w, g, "pull_request_list", "state: closed.")?
     mergetools_has(got, "Dig the shed")?
+    got = mergetools_ask(mut b, w, g, "pull_request_list", "state: all. involvement: mine.")?
+    mergetools_has(got, "Dig the pond")?
+    if got.contains("Sow the lawn") { fail Fault.Wrong("a pull request of Ann is in the list of Bob") }
 
     b.step("It answers a conversation and resolves it, and writes a comment")?
     let id = mergetools_conversation(gt)?

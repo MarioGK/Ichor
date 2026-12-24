@@ -22,17 +22,3 @@
     noe.chip(JSON.parse(e.dataTransfer.getData(type)))
   }, true)
 }
-
-// The palette links a pull request also while the tab is closed: it opens the tab, and then the dialog.
-if (window.noe?.commands) {
-  const thread = () => location.pathname.startsWith('/t/th_')
-  noe.commands.linkPull = async () => {
-    await noe.visit(location.pathname + '?panel=prs')
-    for (let i = 0; i < 60; i++) {
-      const box = document.getElementById('pull-link')
-      if (box) return box.showPopover()
-      await new Promise(done => setTimeout(done, 50))
-    }
-  }
-  noe.commands.linkPull.can = thread
-}
