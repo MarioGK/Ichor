@@ -21,7 +21,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     other.start_brain()?
     other.start_agents()?
     b.enter(w)?
-    let _ = move_project(mut b, w)?
+    let project = move_project(mut b, w)?
     let line = ichors_code(mut b, other, "read")?
     over_link(mut b, w, line, "· Read only ·")?
     b.open("${w.origin}/settings/servers?view=map")?
