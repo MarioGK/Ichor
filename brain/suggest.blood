@@ -108,7 +108,7 @@ pub fn World.paths_near(mut w: World, t: Thread) -> (Vec<str>, str) needs { Chan
     let old = match known { .Some(a) => a.at + PATHS_OLD_MS < now(), .None => true }
     let asked = false
     w.looks.for_each({ _, l => if l.part == part { asked = true } })
-    if old && !asked { w.look(s.host, s.place.clone(), .Paths, part) }
+    if old && !asked { w.look(s.host, s.place.clone(), .Agent(.Paths), part) }
     let .Some(a) = known else { return ([], "Loading files…") }
     if !a.error.is_empty() { return ([], a.error.clone()) }
     (std.json.decode<Vec<str>>(a.text) ?? [], "")
