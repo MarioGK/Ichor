@@ -22,6 +22,10 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let device = try hub_device_steps(mut b, w)
     b.end_feature(move device)
 
+    b.feature("Cloning from GitHub")
+    let clone = try hub_clone_steps(mut b, w)
+    b.end_feature(move clone)
+
     b.feature("Signing in to GitHub")
     let signed = try hub_signed_steps(mut b, w)
     let fine = signed.is_ok()
@@ -35,6 +39,22 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.feature("Writing at GitHub")
     let write = try hub_write_steps(mut b, w)
     b.end_feature(move write)
+}
+
+priv fn hub_clone_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find a public repository and clone it with HTTPS by default")?
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", "octocat/Hello-World")?
+    hub_answers(mut b, "the public repository", "document.querySelector('[data-c=\"clone.repository\"]')")?
+    b.pick("clone.repository", "https://github.com/octocat/Hello-World.git", .Any)?
+    let to = "${w.folder}/hello-world"
+    b.fill("clone.to", to)?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    let c = std.sys.command("git")
+    c.args = ["-C", to, "remote", "get-url", "origin"]
+    let origin = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("Could not read the clone's remote") }
+    if origin.stdout.trim() != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The default GitHub clone did not use HTTPS") }
 }
 
 priv fn hub_artifact_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -146,6 +166,9 @@ priv fn hub_signed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.fill("project.name", "Hub")?
     b.fill("project.url", "https://github.com/$repo")?
     b.click_for("project.save", .Page("/p/pr_"))?
+    let id = pull_project(mut b, w, "Hub")?
+    b.open("${w.origin}/pulls?project=$id")?
+    b.wait_for("the test repository is readable", "document.querySelector('.pl-all') && !document.querySelector('.pl-trouble') && !document.querySelector('.pl-all').innerText.includes('Asking')")?
 }
 
 /// Asks GitHub itself, with the token for tests.

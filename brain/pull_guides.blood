@@ -72,7 +72,7 @@ pub fn World.write_guide(mut w: World, workspace: str, at: PullRef, user: str) -
     let .Some(p) = w.project_of_pull(workspace, at) else { return .Err("${at.repo} is no project here. Add it first, so that a server can read it.") }
     let g = w.guide_of(workspace, at) ?? PullGuide { id: guide_id(workspace, at), workspace: workspace.clone(), at: at.clone() }
     if g.state == .Writing && !g.thread.is_empty() && w.threads.has(g.thread) { return .Err("This guide is being written already.") }
-    let n = NewThread { title: "Guide for ${at.repo} #${at.number}", workspace: workspace.clone(), project: p.id.clone(), task: "guide:${g.id}", mode: "full" }
+    let n = NewThread { title: "Guide for ${at.repo} #${at.number}", workspace: workspace.clone(), project: p.id.clone(), task: "guide:${g.id}", mode: "ask", plan: "on" }
     if split_model(w.guide_choice(workspace, p.id, "model")) is .Some(m) {
         n.provider = .Some(m.0)
         n.model = m.1.clone()

@@ -269,6 +269,20 @@ and in `forge_heard`, a new change of a pull request one in `PullAct` or `PullCh
 asks again only after 15 minutes or when somebody presses the button. A token is sent to the address of its own forge and nowhere else, also
 when an answer points to another place.
 
+**GitHub Apps.** In Settings, Source control, enter the public client ID and the name from the app's address. Device Flow
+must be enabled for that app on GitHub. `brain/forge_device.blood` gives only the initiating browser the code to copy.
+Each poll is a separate forge job. Cancelling removes the pending request, so an answer already on its way cannot sign
+the person in. The device code stays in memory. The access and refresh tokens are encrypted with the key of the vault.
+
+**Reading on another Noe.** Both ends of a link start with pull requests switched off in Settings, Other Noes. The
+sign-in stays on the Noe that has it. If either end allows only reading, the other Noe cannot request changes. Images
+and videos take the same route as comments: the Noe with the sign-in fetches the file and sends its contents back.
+
+**Offline reading.** Settings, Source control has a switch for this browser. When enabled, `web/pulls.js` saves the
+lists and pull requests that the person opens, including their timeline, code and guide, in the browser cache. The
+service worker uses a saved page only when the network fails and shows its date. Switching this off or signing out
+clears the cache.
+
 **Names of a repository.** Each repository has one name in Noe, however its address is written. `repo_address` knows the other hosts for SSH,
 the `@` of TanStack Source, and the four ways in which Azure DevOps writes `organization/project/repository`. A project of GitLab can lie in
 several groups, so a path may have more than two parts.
