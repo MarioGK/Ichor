@@ -942,7 +942,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open(source)?
     b.see("sleep 12", "item.command")?
     b.fill("composer.text", "/fork")?
-    b.read("(() => { window.calls = []; const f = window.fetch; window.fetch = (to, o) => { if (`${to}`.includes('fork')) window.calls.push(to + ' ' + new Error().stack.replace(/\\s+/g, ' ')); return f(to, o) }; return '' })()")?
+    b.read("(() => { window.calls = []; const f = window.fetch; window.fetch = (to, o) => { if (String(to).includes('fork')) window.calls.push(to + ' ' + new Error().stack.split(String.fromCharCode(10)).join(' ')); return f(to, o) }; return '' })()")?
     b.wait_for("the command is offered", "document.querySelector('#suggest [data-run=fork]')")?
     b.read("(document.querySelector('#suggest [data-run=fork]').click(), '')")?
     nap(3000)
