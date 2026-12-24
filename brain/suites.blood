@@ -119,6 +119,11 @@ pub fn World.layout_waits(w: World, project: str) -> bool {
     f.create != w.approved_layout(project, "create") || f.remove != w.approved_layout(project, "remove")
 }
 
+priv fn layout_mark(p: Project, f: wire.ProjectFile) -> str {
+    let approved: Vec<str> = [p.host.clone(), p.folder.clone(), f.create.clone(), f.remove.clone()]
+    sha256(std.json.encode(approved))
+}
+
 /// The commands with their exact text, and the button for a person.
 pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project, only_asking: bool) {
     let f = w.project_file(p.id)
@@ -140,7 +145,7 @@ pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project, only_asking:
     if waits {
         kit.form_open(mut h, "layout", "/p/${p.id}/layout/approve")
         // The text that the person sees is the one that is approved, not what the file has by then.
-        hidden(mut h, "layout", sha256(std.json.encode([f.create.clone(), f.remove.clone()])))
+        hidden(mut h, "layout", layout_mark(p, f))
         kit.form_end(mut h, "layout", "Approve")
     } else { kit.button(mut h, "layout.revoke", "Take the approval back", "x", .Plain, .Post("/p/${p.id}/layout/revoke")) }
     kit.end(mut h)
@@ -154,7 +159,7 @@ pub fn World.layout_act(mut w: World, q: Req, p: Project) -> Reply needs { Chang
     if q.at(3) == "approve" {
         if !w.policy.layout_enabled() { return .Refused("${w.policy.organization} has disabled automatic worktree commands.") }
         let f = w.project_file(p.id)
-        if f.create.is_empty() || q.field("layout") != sha256(std.json.encode([f.create.clone(), f.remove.clone()])) { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
+        if f.create.is_empty() || q.field("layout") != layout_mark(p, f) { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
         w.set_pref(own, "layout.create", f.create)
         w.set_pref(own, "layout.remove", f.remove)
     } else {

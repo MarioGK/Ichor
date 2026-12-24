@@ -102,7 +102,7 @@ priv fn read_clone_line(line: str, mut c: wire.Cloning) {
         let from = at
         while from > 0 && is_digit(l.byte(from - 1)) { from -= 1 }
         c.percent = std.num.min(std.num.parse_u64(l[from..at]) ?? 101, 101)
-        c.detail = clip(l[at + 2..l.len()].replace(", done.", "").trim(), 150)
+        c.detail = clip(l[at + 2..l.len()].clone().replace(", done.", "").trim(), 150)
         return
     }
 }

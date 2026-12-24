@@ -41,7 +41,7 @@ pub fn World.fetch_answered(mut w: World, part: str, answer: Answer) needs { Cha
     let f = std.json.decode<wire.Fetched>(answer.text) ?? wire.Fetched { wrong: answer.error.clone() }
     // A request that started before a settings change must not put the old timer back.
     if !w.seen.contains("fetch-clock:$id") { return }
-    let .Ok(every) = try std.num.parse_u64(w.setting_of(id, "project.fetch")) else { return }
+    let every = std.num.parse_u64(w.setting_of(id, "project.fetch")) catch { _ => return }
     let was = match w.seen.get_view("fetch-clock:$id") { .Some(a) => std.num.parse_u64(a.text) ?? every, .None => every }
     let next = if f.news || !w.seen.contains("fetch-says:$id") { every } else { std.num.max(every, std.num.min(was * 2, FETCH_SLOWEST)) }
     w.seen.insert("fetch-clock:$id", Answer { text: "$next", at: now() / 1000 + next })
