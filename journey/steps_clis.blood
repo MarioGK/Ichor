@@ -91,6 +91,28 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the programs that are not there", "document.querySelector('.provider-missing summary')?.innerText.startsWith('Not installed')")?
     b.click("providers.missing")?
     b.see("Not installed", ".provider-missing[open]")?
+    b.step("A damaged download is refused, and nothing of it is installed or started")?
+    // The real curl gets the real release, and then one byte more is in the file.
+    let curl = "${w.folder}/plain-bin/curl"
+    let whole = std.sys.Fs.resolve(curl) catch { _ => fail Fault.Missing("curl is not installed") }
+    w.write("damage/curl", """
+        #!/usr/bin/env bash
+        to=''; last=''
+        for word in "$$@"; do if [[ $$last == -o ]]; then to=$$word; fi; last=$$word; done
+        '$whole' "$$@" || exit
+        if [[ $$to == */archive ]]; then printf x >> "$$to"; fi
+        """)?
+    cli_run("chmod 700 '${w.folder}/damage/curl'; ln -sfn '${w.folder}/damage/curl' '$curl'", "the download cannot be damaged")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
+    b.click_for("provider.install", .Text("Installing"))?
+    let refused = try provider_wait(mut b, "the refusal with the checksum", "/The download is not the file that was announced, so it was not installed\\. Its checksum is [0-9a-f]{64}/.test(document.querySelector('#provider').innerText)", 240)
+    cli_run("ln -sfn '$whole' '$curl'", "curl cannot come back")?
+    refused?
+    b.look("provider-damaged")?
+    cli_run("cd '${w.folder}/workers/data/tools'; [ ! -L bin/agy ]; [ -z \"$$(find . -path '*antigravity*' -type f)\" ]; [ -z \"$$(pgrep -f '^${w.folder}/workers/data/tools/antigravity/')\" ]", "something of the damaged program is there")?
+    b.open("${w.origin}/settings/providers")?
+    b.click("providers.missing")?
+
     // The largest one, so that there is time to stop it.
     b.step("Install Antigravity from the page, stop it, and install it again")?
     provider_open(mut b, w, "Work server", "Antigravity")?

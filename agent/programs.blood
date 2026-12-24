@@ -96,10 +96,12 @@ fn registry_agent(setup: Setup, id: str) -> std.json.Value needs { std.sys.Proce
     fail Refused { text: "Nobody announces releases of $id any more." }
 }
 
-/// Fetches an archive, compares its SHA-256 when there is one, and unpacks it. The folder appears only when it is whole.
+/// Fetches an archive, compares its checksum, and unpacks it. Without a checksum nothing is fetched, because the program gets
+/// every right on the server. The folder appears only when it is whole.
 fn unpack_archive(crew: Crew, name: str, url: str, sum: str, place: str, command: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let setup: view Setup = crew.setup
     if has(place) { return }
+    if sum.len() < 64 { fail Refused { text: "Its maker names no checksum for this release, so Ichor does not install it." } }
     let part = "$place.part"
     let _ = try std.sys.Fs.remove_tree(part)
     make_folder("$part/files")?
@@ -107,13 +109,11 @@ fn unpack_archive(crew: Crew, name: str, url: str, sum: str, place: str, command
     let file = "$part/archive"
     download(crew, name, url, file)?
     crew.note_busy(name, "Installing, checking the download")
-    if !sum.is_empty() {
-        // npm names the SHA-512 in base64, the registry the SHA-256 in hexadecimal.
-        let long = sum.starts_with("sha512-")
-        let found = file_sum(setup, file, long)?
-        let wanted = if long { hex_of(std.enc.base64_decode_vec(clip_head(sum, 7), .Standard) catch { _ => [] }) } else { sum.clone() }
-        if found != wanted { fail Refused { text: "The download is not the file that was announced, so it was not installed. Its checksum is $found." } }
-    }
+    // npm names the SHA-512 in base64, the registry the SHA-256 in hexadecimal.
+    let long = sum.starts_with("sha512-")
+    let wanted = if long { hex_of(std.enc.base64_decode_vec(clip_head(sum, 7), .Standard) catch { _ => [] }) } else { sum.clone() }
+    let found = file_sum(setup, file, long)?
+    if found != wanted { fail Refused { text: "The download is not the file that was announced, so it was not installed. Its checksum is $found." } }
     let kind = url.split("?")[0].clone()
     if kind.ends_with(".zip") { run_tool(setup, ["unzip", "-q", file.clone(), "-d", "$part/files"], "The archive cannot be unpacked.")? }
     else if kind.ends_with(".tar.gz") || kind.ends_with(".tgz") || kind.ends_with(".tar.bz2") || kind.ends_with(".tbz2") || kind.ends_with(".tar.xz") {
