@@ -509,7 +509,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
 
     b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
     b.open(w.origin)?
-    b.wait_for("the workspace chat has a composer", "location.pathname.startsWith('/t/th_') && !!document.querySelector('#composer')")?
+    b.wait_for("the workspace chat has a composer", "!!document.querySelector('#composer[data-thread^=\"th_\"]')")?
     let chat_path = decoded<str>(b.ask("location.pathname")?)?
     b.fill("composer.text", "Draft sync alpha notes")?
     b.open("${w.origin}$chat_path")?
@@ -775,11 +775,9 @@ pub fn run_ichor_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, st
 priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     // Ensure workers are resumed before scanning/importing and CLI tests.
     let model = views_model(w)
-    if model.is_empty() {
-        open_settings(mut b, "servers", "/settings/servers")?
-        if decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume'))")?)? {
-            b.pick("fleet.pause", "Resume", .Text("Pause"))?
-        }
+    open_settings(mut b, "servers", "/settings/servers")?
+    while decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume'))")?)? {
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
     }
 
     b.step("Chat banner offers Set up when a thread's agent is not installed or signed in")?
