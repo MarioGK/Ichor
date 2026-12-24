@@ -75,7 +75,10 @@ priv fn quest_result(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, t
     out
 }
 
-priv fn deliver_quest(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, url: str, base: str, commit: str, version: str, pushed: bool) -> wire.QuestResult needs { std.sys.Process, std.sys.Clock } fails { Refused } {
+pub struct QuestDelivery { pub url: str, pub base: str, pub commit: str, pub version: str, pub pushed: bool }
+
+priv fn deliver_quest(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, move delivery: QuestDelivery) -> wire.QuestResult needs { std.sys.Process, std.sys.Clock } fails { Refused } {
+    let QuestDelivery { url, base, commit, version, pushed } = move delivery
     check_commit(commit)?
     check_commit(base)?
     let main = quest_main(setup, path, url)?
