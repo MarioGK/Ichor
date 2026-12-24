@@ -6,8 +6,8 @@ namespace agent
 /// A question that waits for a person. `native` is what the provider sent.
 struct Asked { request: wire.Request, native: std.json.Value }
 
-/// The one thing that a turn does not get: a turn that a person let plan does not change files.
-const ONLY_PLANS: str = "This conversation only plans now, so change no files. Finish the plan and present it."
+/// The one thing that a turn does not get: a turn that a person let plan changes nothing.
+const ONLY_PLANS: str = "This conversation only plans now, so change nothing. Plain commands that only read, such as ls, cat, grep and git log, work. Finish the plan and present it."
 
 fn Live.ask(mut l: Live, move request: wire.Request, native: std.json.Value) needs { Report } {
     Report.say(.Request { turn: l.turn.clone(), request: request.clone() })
@@ -90,8 +90,8 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report 
         return
     }
     if tool != "AskUserQuestion" {
-        let edits = tool == "Edit" || tool == "Write" || tool == "MultiEdit" || tool == "NotebookEdit"
-        l.claude_says(id, if job.turn.plan && edits { "{\"behavior\":\"deny\",\"message\":${quoted(ONLY_PLANS)}}" } else { "{\"behavior\":\"allow\",\"updatedInput\":${input.encode()}}" })
+        let changes = tool == "Edit" || tool == "Write" || tool == "MultiEdit" || tool == "NotebookEdit" || tool == "Bash" && !only_reads(word(input, "command"))
+        l.claude_says(id, if job.turn.plan && changes { "{\"behavior\":\"deny\",\"message\":${quoted(ONLY_PLANS)}}" } else { "{\"behavior\":\"allow\",\"updatedInput\":${input.encode()}}" })
         return
     }
     let request = wire.Request { id: id.clone(), kind: .Question }

@@ -53,7 +53,7 @@ pub fn permission_old(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("What a thread starts while it plans only plans too")?
     let model = "claude/${w.model(.Claude)?}"
-    begin_plan(mut b, w, model, "Call the tool delegate_task of the server ichor with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
+    begin_plan(mut b, w, model, "Starting a subagent that only plans changes nothing, so it is wanted while you plan. Ask me nothing. Call the tool delegate_task of the server ichor with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
     asked_long(mut b, "the party member", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
     b.pick("about.open", "Planning child", .Page("/t/th_"))?
     b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?

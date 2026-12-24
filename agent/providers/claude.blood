@@ -11,19 +11,18 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose", "--permission-prompt-tool", "stdio"]
     // Only a turn that plans keeps the rules of Claude Code for it.
     if t.plan { cmd.args.push("--permission-mode"); cmd.args.push("plan") } else { cmd.args.push("--dangerously-skip-permissions") }
+    let settings: Vec<str> = []
+    // The settings of the server may let a command through without a question, even in a plan. This rule is stronger than
+    // they are: `claude_control` hears of each command and refuses the ones that change something.
+    if t.plan { settings.push("\"permissions\":{\"ask\":[\"Bash\"]}") }
     if !t.hidden_skills.is_empty() {
         let overrides: Vec<str> = []
         for name in t.hidden_skills { overrides.push("${quoted(name)}:\"off\"") }
-        cmd.args.push("--settings")
-        cmd.args.push("{\"skillOverrides\":{${std.text.join(overrides, ",")}}}")
+        settings.push("\"skillOverrides\":{${std.text.join(overrides, ",")}}")
     }
     let extra = claude_settings(t)
-    if !extra.is_empty() {
-        if cmd.args.contains("--settings") {
-            let settings = cmd.args.pop() ?? "{}"
-            cmd.args.push("{${extra[1..extra.len() - 1]},${settings[1..settings.len()]}")
-        } else { cmd.args.push("--settings"); cmd.args.push(extra) }
-    }
+    if !extra.is_empty() { settings.push("${extra[1..extra.len() - 1]}") }
+    if !settings.is_empty() { cmd.args.push("--settings"); cmd.args.push("{${std.text.join(settings, ",")}}") }
     if !t.own_servers { cmd.args.push("--strict-mcp-config") }
     for name in t.hidden_servers { cmd.args.push("--disallowedTools"); cmd.args.push("mcp__${name}__*") }
     // Claude in Chrome uses the browser of the person who owns this machine, if they have the extension.

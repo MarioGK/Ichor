@@ -159,7 +159,7 @@ provider ◄─ its own answer ──────── agent: wire.Reply  ◄�
 - Only questions go this way. The turn waits meanwhile, also while the brain restarts. When the turn ends first, the question closes by itself.
 - `agent/providers/requests.blood` has the forms of Claude Code, Codex and Antigravity. Each program starts with its option for full access. When a rule on the server still wants a yes, the agent gives it at once.
 - `opencode run` closes every question by itself, so a thread that plans talks to its private server (`opencode_asks.blood`).
-- Planning is a way of working that a person chooses for a thread. Such a turn changes no files, and what it starts only plans too (`World.plans`, `World.works_beyond`).
+- Planning is a way of working that a person chooses for a thread. Such a turn changes no files, runs only commands that look at something (`agent/providers/reads.blood`, for Claude Code; the other programs keep their own rule for plans), and what it starts only plans too (`World.plans`, `World.works_beyond`).
 - The plan of a turn is an item of the kind `Plan`. A provider without a tool for plans just answers, and that answer becomes the plan (`World.find_plan`).
 - A value for one use goes from the page through the memory of the brain into a named pipe on the server of the thread (`agent/once.blood`). It is never on a disk, and the model only learns the path.
 - Older threads, routines and policies can still name a permission. It means nothing. What waited for a yes when the brain starts goes on (`World.end_old_requests`).
