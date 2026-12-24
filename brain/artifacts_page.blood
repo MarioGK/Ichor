@@ -87,7 +87,7 @@ priv fn World.artifact_repos(w: World, mut h: http.HtmlBuf, q: Req, s: Secret, s
     artifact_more(mut h, space, page.cursor)
     kit.end(mut h)
     if choices.is_empty() { return }
-    let hosts = w.worker_choices()
+    let hosts = w.worker_choices(q.workspace)
     if !hosts.is_empty() {
         kit.card(mut h, "Clone as a project", "The server downloads a copy and registers the folder as a project.")
         artifact_choice(mut h, "clone", choices, space)
