@@ -98,9 +98,9 @@ priv fn panel_steps(mut b: Browser, project: str, chat: str) needs { Drive } fai
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "@Lighthouse")?
     b.pick("palette.project", "Lighthouse", .Page(project.clone()))?
-    b.wait_for("it stays open on the project", "document.querySelector('#panel [data-c=\"panel.quests\"][aria-current=page]')")?
+    b.wait_for("it stays open on the project", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?
     b.open(chat)?
-    b.wait_for("it is open after loading the page again", "document.querySelector('#panel [data-c=\"panel.quests\"][aria-current=page]')")?
+    b.wait_for("it is open after loading the page again", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?
 
     b.step("Only the panel changes with its tabs, so a draft stays")?
     b.fill("composer.text", "Half a sentence")?
@@ -109,7 +109,7 @@ priv fn panel_steps(mut b: Browser, project: str, chat: str) needs { Drive } fai
         open_panel(mut b, tab)?
         b.see("Not on a server yet", "#panel")?
     }
-    b.click_for("panel.quests", .Text("No Quests yet."))?
+    b.click_for("panel.missions", .Text("No Quests yet."))?
     b.wait_for("the main part is the same", "document.querySelector('#main').mine === true")?
     if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("The draft is gone after a tab of the panel") }
 
@@ -138,7 +138,7 @@ priv fn panel_steps(mut b: Browser, project: str, chat: str) needs { Drive } fai
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "@Lighthouse")?
     b.pick("palette.project", "Lighthouse", .Page(project.clone()))?
-    b.click_for("panel.quests", .Text("Paint the lighthouse"))?
+    b.click_for("panel.missions", .Text("Paint the lighthouse"))?
     b.click_for("panel-missions.all", .Page("/m"))?
     b.see("Paint the lighthouse", "missions.open")?
 
@@ -213,7 +213,7 @@ pub fn open_missions(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Shows a tab of the right panel, also when the panel is closed.
 pub fn open_panel(mut b: Browser, tab: str) needs { Drive } fails { Fault } {
-    let control = match tab { "missions" => "panel.quests", "subagents" => "panel.party", _ => "panel.$tab" }
+    let control = "panel.$tab"
     if !b.controls()?.contains(control) { b.click_for("panel.toggle", .Page("panel="))? }
     b.click_for(control, .Page("panel=$tab"))?
     b.wait_for("the tab $tab", "document.querySelector('#panel [data-c=\"$control\"][aria-current=page]')")?
