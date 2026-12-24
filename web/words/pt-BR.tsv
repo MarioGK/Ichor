@@ -22,6 +22,7 @@
 # of #	# de #
 # of # characters	# de # {caractere|caracteres}
 # of # on	# em #
+# of # on, # favorites, # hidden	# de # exibidos, # favoritos, # ocultos
 # opens and closes them at once	# {abre e fecha o|abrem e fecham os} de uma vez
 # operations · # warnings and errors	# {operação|operações} · # {alerta e erro|alertas e erros}
 # removed · # kept · # failed · # bytes recovered	# {removido|removidos} · # {mantido|mantidos} · # falhas · # bytes recuperados
@@ -74,6 +75,7 @@
 * at	* em
 * attached files are only here.	* os arquivos anexados ficam só aqui.
 * behind	* atrás
+* branches. Type a part of the name to find others.	* branches. Digite parte do nome para encontrar outras.
 * can be delivered.	* pode ser entregue.
 * cannot be used here.	* não pode ser usado aqui.
 * cannot look for mentions.	* não pode procurar menções.
@@ -223,6 +225,7 @@
 * min	* min
 * min left	* min restantes
 * more	* mais
+* more are not listed.	* outras não aparecem na lista.
 * more files are only in the diff.	* outros arquivos estão só no diff.
 * more lines are not shown.	* mais linhas não são mostradas.
 * more. Write the path to get there.	* a mais. Escreva o caminho para chegar lá.
@@ -281,14 +284,17 @@
 * was asked too often.	* recebeu pedidos demais.
 * was closed before it was done.	* foi fechado antes de terminar.
 * was linked already.	* já está vinculado.
+* with a conflict	* com conflito
 * workflows run now.	* fluxos de trabalho rodam agora.
 * works on this	* está trabalhando nisto
 * works on this. Wait until it is given back, or ten minutes.	* está trabalhando nisto. Aguarde até ser liberado, ou dez minutos.
 * writes	* escreve
 A bot can be louder or quieter than the rest.	Um bot pode ser mais barulhento ou mais silencioso que os demais.
 A bot takes care of something for you. It remembers, and gives work to its own agents.	Um bot cuida de algo para você. Ele lembra das coisas e distribui trabalho para os próprios agentes.
+A guest link works once, in one browser, for # hours. The guest watches live and can propose messages that wait for your approval.	Um link de convidado funciona uma vez, em um navegador, por # {hora|horas}. O convidado acompanha ao vivo e pode propor mensagens que aguardam sua aprovação.
 A mission plans itself, does the work in several threads and checks every result with a second agent.	Uma missão se planeja sozinha, faz o trabalho em várias conversas e verifica cada resultado com um segundo agente.
 A server runs either bots or workers, never both.	Um servidor executa bots ou workers, nunca os dois.
+A thread starts with the model that you used last. Saving here starts everybody with this one again.	Uma conversa começa com o modelo que você usou por último. Salvar aqui faz todos começarem com este modelo de novo.
 A word	Uma palavra
 Aa	Aa
 About	Sobre
@@ -443,6 +449,8 @@ After a tidy-up, the changes to a bot's memory wait here for your decision.	Depo
 After an answer the empty composer shows in gray what you may want to write. Tab takes it. A small model writes it.	Depois de uma resposta, o campo de mensagem vazio mostra em cinza o que você talvez queira escrever. Tab aceita a sugestão. Um modelo pequeno a escreve.
 After an answer, a small model says what you probably write next. It stands in the empty message, and Tab takes it.	Depois de uma resposta, um modelo pequeno diz o que você provavelmente vai escrever em seguida. A sugestão aparece na mensagem vazia, e Tab a aceita.
 After an owner's successful turn, commit the worktree and push to main. A project and its worker must both allow this. Shared folders and plan turns never publish.	Depois de um turno bem-sucedido do dono, faça commit do worktree e envie para a main. Tanto o projeto quanto o worker precisam permitir isso. Pastas compartilhadas e turnos de plano nunca publicam.
+After days since the thread was settled	Após {dia|dias} desde que a conversa foi concluída
+After days without activity	Após {dia|dias} sem atividade
 After delegated work	Depois do trabalho delegado
 After each bot reply	Depois de cada resposta do bot
 After each reply	Depois de cada resposta
@@ -551,6 +559,7 @@ Allowed	Permitido
 Allowed or stopped the addresses of a server	Permitiu ou bloqueou os endereços de um servidor
 Alone	Sozinho
 Already imported on this browser. Existing drafts and settings are unchanged.	Já importado neste navegador. Rascunhos e configurações existentes não foram alterados.
+Also after a squash or a rebase.	Também após um squash ou um rebase.
 Also for *. The one that was changed last wins.	Também para *. Vale o que foi alterado por último.
 Also in	Também em
 Also link back, with	Também criar link de volta, com
@@ -564,9 +573,11 @@ Always allow * in this project	Sempre permitir * neste projeto
 Always allow * in this thread	Sempre permitir * nesta conversa
 Always allowed	Sempre permitido
 Always awake cannot be more than the most machines.	Sempre ativas não pode ser mais que o total de máquinas.
+Always keep folders with	Sempre manter as pastas com
 Always less	Sempre menos
 Always … / When … / Never …	Sempre … / Quando … / Nunca …
 An SSH address looks like me@server.	Um endereço SSH tem a forma eu@servidor.
+An absolute folder for each server, for example on a larger disk. What exists stays where it is, and tidying up looks at both places.	Uma pasta absoluta para cada servidor, por exemplo em um disco maior. O que já existe permanece onde está, e a limpeza verifica os dois lugares.
 An account in the answer has no id.	Uma conta na resposta não tem ID.
 An account manager can sign out in Settings, Accounts.	Um gerente de conta pode sair em Configurações, Contas.
 An address	Um endereço
@@ -581,6 +592,7 @@ An attached file is gone. Attach it again.	Um arquivo anexado foi removido. Anex
 An empty field removes the key.	Um campo vazio remove a chave.
 An empty file.	Um arquivo vazio.
 An image that you uploaded	Uma imagem que você enviou
+An installation owner can set this for the speech service only.	Só o dono da instalação pode definir isso para o serviço de voz.
 An issue has all of them. Between commas	Uma issue tem todos eles. Separe com vírgulas
 An issue needs a title.	Uma issue precisa de um título.
 An issue of * has one person at most.	Uma issue de * tem no máximo uma pessoa.
@@ -603,6 +615,9 @@ Another program made this check, so its own page has the log.	Outro programa fez
 Another program made this check, so only that one can start it again.	Outro programa fez esta verificação, então só ele pode iniciá-la de novo.
 Another question is open.	Há outra pergunta aberta.
 Another thread gave you this work, and only that one can watch. Say in your answer which pull request it is.	Outra conversa passou este trabalho para você, e só ela pode acompanhar. Diga na sua resposta qual é o pull request.
+Another thread works in the folder of this one, so it stays.	Outra conversa trabalha na pasta desta, então ela fica.
+Another thread works in this folder.	Outra conversa trabalha nesta pasta.
+Another thread works in this folder: *. Wait until it is done.	Outra conversa trabalha nesta pasta: *. Aguarde até ela terminar.
 Another time…	Outra hora…
 Another way for a project	Outra forma para um projeto
 Answer	Responder
@@ -624,8 +639,10 @@ Answers to choose from	Respostas para escolher
 Anthropic	Anthropic
 Anthropic Console · API key	Console Anthropic · Chave de API
 Antigravity	Antigravity
+Antigravity: No server	Antigravity: nenhum servidor
 Antigravity: not signed in	Antigravity: não conectado
 Any	Qualquer
+Any file that Git does not have	Qualquer arquivo que o Git não conhece
 Any font of this device. Empty takes the usual one	Qualquer fonte deste dispositivo. Vazio usa a padrão
 Any other webhook	Qualquer outro webhook
 Any server	Qualquer servidor
@@ -641,6 +658,7 @@ App closed.	App fechado.
 App name in the address	Nome do app no endereço
 Appearance	Aparência
 Applied settings.json to this workspace.	settings.json aplicado a este espaço de trabalho.
+Applies to	Aplica-se a
 Applies to all workspaces. Never include secrets.	Vale para todos os espaços de trabalho. Nunca inclua segredos.
 Apply	Aplicar
 Apply policy	Aplicar política
@@ -917,6 +935,7 @@ Bot connection	Conexão do bot
 Bot that leads	Bot que lidera
 Bot trigger	Gatilho do bot
 Bot: *	Bot: *
+Both sides have new commits. Bring in the branch of the server first.	Os dois lados têm commits novos. Traga antes a branch do servidor.
 Both threads must belong to the same project.	As duas conversas precisam pertencer ao mesmo projeto.
 Bots	Bots
 Bots in this room	Bots nesta sala
@@ -932,6 +951,7 @@ Branch and pull request	Branch e pull request
 Branch to compare with	Branch para comparar
 Branch, pull requests and issues	Branch, pull requests e issues
 Branch: *	Branch: *
+Branches	Branches
 Brazil	Brasil
 Break long words	Quebrar palavras longas
 Bright black	Preto brilhante
@@ -945,6 +965,7 @@ Bright yellow	Amarelo brilhante
 Bring back *	Restaurar *
 Bring back here	Trazer de volta aqui
 Bring in *	Trazer *
+Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Importe conversas do Claude Code e do Codex de um servidor. Você pode continuá-las como conversas. O Noe deixa os arquivos originais intactos e ignora conversas que já estão aqui.
 Bring in conversations from Claude Code, Codex and Pi on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Traga conversas do Claude Code, Codex e Pi de um servidor. Você pode continuá-las como conversas. O Noe não altera os arquivos originais e ignora as conversas que já estão aqui.
 Bring it back	Restaurar
 Bring over drafts, sidebar width and appearance from an older Noe or T# browser storage export. Existing choices stay. The file and recovered text stay on this device.	Traga rascunhos, largura da barra lateral e aparência de uma exportação antiga de armazenamento do navegador do Noe ou do T#. As escolhas existentes são mantidas. O arquivo e o texto recuperado ficam neste dispositivo.
@@ -1002,6 +1023,7 @@ Cancel setup	Cancelar configuração
 Canceling	Cancelando
 Cancellation reason	Motivo do cancelamento
 Cancelled	Cancelado
+Cancelled a preparation	Preparação cancelada
 Cancelled agent setup	Configuração de agente cancelada
 Cannot be read with the current key. Replace it.	Não é possível ler com a chave atual. Substitua-a.
 Cannot create the diagnostics folder	Não é possível criar a pasta de diagnóstico
@@ -1019,6 +1041,7 @@ Cannot replace the cached policy.	Não é possível substituir a política em ca
 Cannot run here. *	Não é possível executar aqui. *
 Cannot save the backup index.	Não é possível salvar o índice de backups.
 Cannot save the verified policy.	Não é possível salvar a política verificada.
+Cannot start the demo: *	Não é possível iniciar a demonstração: *
 Cannot switch: the other release does not declare the same database format.	Não é possível trocar: a outra versão não declara o mesmo formato de banco de dados.
 Cannot use this source. Choose a Noe stylesheet up to # KiB with supported colors and sizes.	Não é possível usar esta origem. Escolha uma folha de estilos do Noe de até # KiB, com cores e tamanhos compatíveis.
 Cannot write a backup in the data folder.	Não é possível gravar um backup na pasta de dados.
@@ -1050,6 +1073,7 @@ Change the agent	Alterar o agente
 Change the budget	Alterar o orçamento
 Change the keys of *	Alterar as chaves de *
 Change the labels	Alterar os rótulos
+Change the last commit	Alterar o último commit
 Change the login on *? Turns sharing this login stop. Their history stays.	Alterar o login em *? Os turnos que compartilham este login param. O histórico deles é mantido.
 Change the order	Alterar a ordem
 Change the plan only if something is wrong. Otherwise say in one sentence that you have it, and end your turn.	Altere o plano somente se algo estiver errado. Caso contrário, diga em uma frase que você o recebeu e encerre o turno.
@@ -1123,6 +1147,7 @@ Changed the models	Modelos alterados
 Changed the outcome.	Resultado alterado.
 Changed the pull requests of a thread	Alterados os pull requests de uma conversa
 Changed the review guides	Alterou os guias de revisão
+Changed the rules for worktrees	Regras de worktrees alteradas
 Changed the settings	Configurações alteradas
 Changed the settings of files	Configurações dos arquivos alteradas
 Changed the settings of threads	Configurações das conversas alteradas
@@ -1138,6 +1163,7 @@ Changed what counts in the usage	Alterado o que conta no uso
 Changed what the lists show	Exibição das listas alterada
 Changed what threads do after a limit	Alterado o que as conversas fazem depois de um limite
 Changed when agents file reports	Alterado quando os agentes enviam relatórios
+Changed where a server keeps worktrees	Alterado o local onde um servidor guarda os worktrees
 Changed whether new devices need approval	Alterado se novos dispositivos precisam de aprovação
 Changed who writes titles and small texts	Quem escreve títulos e textos curtos foi alterado
 Changed workflows	Alterou os fluxos de trabalho
@@ -1148,6 +1174,7 @@ Changed. People see it now, and BOT.md follows after your turn. Your instruction
 Changed. The next turn uses it.	Alterado. O próximo turno usa isso.
 Changes	Alterações
 Changes a waiting message. It keeps its place.	Altera uma mensagem de espera. Continua no mesmo lugar.
+Changes and new files	Alterações e arquivos novos
 Changes apply to this thread from the next turn. Reset uses the settings again.	As alterações valem para esta conversa a partir do próximo turno. Redefinir usa as configurações novamente.
 Changes nothing and leaves a plan that you can let begin. A bot itself always acts.	Não muda nada e deixa um plano pronto para você iniciar. O próprio bot sempre age.
 Changes of	Alterações de
@@ -1190,6 +1217,7 @@ Check tools and versions	Verificar ferramentas e versões
 Check version	Verificar versão
 Checked	Verificado
 Checked by	Verificado por
+Checked the speech proxy	Proxy de voz verificado
 Checker	Verificador
 Checking	Verificando
 Checking *…	Verificando *…
@@ -1201,6 +1229,7 @@ Checking restored * · step # of #…	Verificando * restaurado · etapa # de #�
 Checking the backup…	Verificando o backup…
 Checking the imported backup…	Verificando o backup importado…
 Checking the release folder…	Verificando a pasta de release…
+Checking the speech proxy. Choose Check again to see the result.	Verificando o proxy de voz. Escolha Verificar novamente para ver o resultado.
 Checking…	Verificando…
 Checkout	Checkout
 Checkout for new threads	Checkout para novas conversas
@@ -1259,10 +1288,12 @@ Choose a name different from the built-in themes.	Escolha um nome diferente dos 
 Choose a permission mode for new threads.	Escolha um modo de permissão para novas conversas.
 Choose a permission mode.	Escolha um modo de permissão.
 Choose a permission supported by this provider.	Escolha uma permissão suportada por este provedor.
+Choose a port from # to #.	Escolha uma porta entre # e #.
 Choose a program. You can use the workspace sign-in, a separate API key or a custom endpoint.	Escolha um programa. Você pode usar o login do espaço de trabalho, uma chave de API separada ou um endpoint personalizado.
 Choose a project	Escolha um projeto
 Choose a project connected to a forge.	Escolha um projeto conectado a uma forge.
 Choose a project first.	Escolha um projeto primeiro.
+Choose a project folder on this worker.	Escolha uma pasta de projeto neste worker.
 Choose a project for a shared checkout.	Escolha um projeto para um checkout compartilhado.
 Choose a provider or write a model.	Escolha um provedor ou escreva um modelo.
 Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.	Escolha um provedor para começar. A configuração leva cerca de um minuto. Instale o programa onde for necessário e depois entre aqui.
@@ -1287,6 +1318,7 @@ Choose a theme or clear the default.	Escolha um tema ou limpe o padrão.
 Choose a thread	Escolha uma conversa
 Choose a thread and enter its local HTTP address and port.	Escolha uma conversa e informe o endereço HTTP local e a porta dela.
 Choose a thread.	Escolha uma conversa.
+Choose a timeout between # and # seconds.	Escolha um tempo limite entre # e # segundos.
 Choose a title or let a model write one, not both.	Escolha um título ou deixe um modelo escrever um, não os dois.
 Choose a valid base branch.	Escolha uma branch base válida.
 Choose a whole number of minutes, at least one.	Escolha um número inteiro de minutos, no mínimo um.
@@ -1382,9 +1414,11 @@ Claude shortens its memory by itself after so many tokens	O Claude encurta a mem
 Claude shortens its memory by itself at * tokens.	O Claude encurta a memória sozinho em * tokens.
 Claude subscription · workspace sign-in	Assinatura do Claude · login do espaço de trabalho
 Claude, Codex and Antigravity are already ready.	Claude, Codex e Antigravity já estão prontos.
+Claude: No server	Claude: nenhum servidor
 Claude: not signed in	Claude: não conectado
 Clean	Limpar
 Clean up	Limpar
+Cleaning up	Limpando
 Cleaning up dictation	Limpando o ditado
 Cleaning up dictation…	Limpando o ditado…
 Cleanup attempts: *	Tentativas de limpeza: *
@@ -1450,6 +1484,7 @@ CodeMirror # and Lezer (MIT) ·	CodeMirror # e Lezer (MIT) ·
 Codex	Codex
 Codex Review Summary	Resumo da revisão do Codex
 Codex codex-cli #	Codex codex-cli #
+Codex: Not signed in	Codex: não conectado
 Codex: not signed in	Codex: não conectado
 Coding	Programando
 Collaborator	Colaborador
@@ -1484,8 +1519,11 @@ Commented	Comentado
 Commented on an issue	Comentou em uma issue
 Commented on changes	Comentou nas alterações
 Commit	Commit
+Commit and push	Fazer commit e push
 Commit message	Mensagem de commit
 Commit message for *	Mensagem de commit para *
+Commit message. Empty lets a model write it.	Mensagem do commit. Deixe vazio para que um modelo escreva.
+Commit on a new branch	Fazer commit em uma nova branch
 Commit what is not committed yet	Fazer commit do que ainda não tem commit
 Commit, push and compare	Fazer commit, push e comparar
 Commit, push and revert	Commit, push e reverter
@@ -1493,8 +1531,11 @@ Commits	Commits
 Commits and pull requests	Commits e pull requests
 Commits of * that are missing here	Commits de * que faltam aqui
 Commits that * does not have	Commits que * não tem
+Commits that were not pushed stay on their branch. New files are saved before their folder goes, and so is .env.	Commits que não foram enviados permanecem na branch. Arquivos novos são salvos antes de a pasta ser removida, e o mesmo vale para o .env.
 Commits, pull requests and branches	Commits, pull requests e branches
 Committed	Commitado
+Committed *	Commit feito: *
+Committed and pushed *	Commit feito e enviado: *
 Committing and pushing…	Fazendo commit e enviando…
 Compact	Compactar
 Compact (# px)	Compacto (# px)
@@ -1518,6 +1559,7 @@ Configured Git for a forge on a server	Git configurado para um forge em um servi
 Configuring Git…	Configurando o Git…
 Confirm that the changes are ready for main	Confirme que as alterações estão prontas para a main
 Confirm the email address of your TerraScale account first, then sign in again.	Primeiro, confirme o endereço de e-mail da sua conta TerraScale e depois entre de novo.
+Conflict	Conflito
 Conflicts	Conflitos
 Conflicts with *	Conflitos com *
 Confusing	Confuso
@@ -1602,6 +1644,8 @@ Copy branch	Copiar branch
 Copy conversations and supported images into this workspace? Everyone with access to these threads can read the imported messages.	Copiar conversas e imagens compatíveis para este espaço de trabalho? Todas as pessoas com acesso a essas conversas poderão ler as mensagens importadas.
 Copy details	Copiar detalhes
 Copy file	Copiar arquivo
+Copy files on write	Copiar arquivos ao gravar
+Copy files only to another server with the same repository. Select up to # files.	Copie arquivos apenas para outro servidor com o mesmo repositório. Selecione até # {arquivo|arquivos}.
 Copy for chat apps	Copiar para apps de chat
 Copy full path	Copiar caminho completo
 Copy install command	Copiar comando de instalação
@@ -1634,6 +1678,7 @@ Copy the name of the branch	Copiar o nome da branch
 Copy the number	Copie o número
 Copy the number of the pull request	Copiar o número do pull request
 Copy the path	Copiar o caminho
+Copy the path of the folder	Copiar arquivos ignorados exige permissão para ler e gravar arquivos.
 Copy the selected command.	Copie o comando selecionado.
 Copy the text	Copiar o texto
 Copy the whole text	Copiar o texto inteiro
@@ -1644,6 +1689,8 @@ Copy to this name	Copiar para este nome
 Copy whole path	Copiar caminho completo
 Copy with repository and model	Copiar com repositório e modelo
 Copying * · # documents	Copiando * · # {documento|documentos}
+Copying ignored files requires permission to read and write files.	Copiando os arquivos selecionados…
+Copying the selected files…	Copiar o caminho da pasta
 Cost	Custo
 Cost in *	Custo em *
 Cost in the last # days	Custo nos últimos # {dia|dias}
@@ -1973,6 +2020,7 @@ Each setting needs a value. If present, locked must be true or false.	Cada confi
 Each text has at most $REPORT_TEXT characters.	Cada texto tem no máximo $REPORT_TEXT caracteres.
 Each thread has a folder of its own. Choose one.	Cada conversa tem uma pasta própria. Escolha uma.
 Each thread has a folder of its own. Threads that have worked on a server are listed here.	Cada conversa tem uma pasta própria. As conversas que trabalharam em um servidor aparecem aqui.
+Each thread of a project works on a branch and in a folder of its own.	Cada conversa de um projeto trabalha em uma branch e em uma pasta própria.
 Earlier	Anteriores
 Earlier device settings	Configurações anteriores do dispositivo
 Earlier output is not shown.	A saída anterior não é mostrada.
@@ -2005,15 +2053,18 @@ Edit this plan and add its organization ID first.	Edite este plano e adicione an
 Edit your comment	Editar seu comentário
 Edit, upload, move and delete files	Editar, enviar, mover e excluir arquivos
 Edited files	Arquivos editados
+Edited files only	Apenas arquivos editados
 Effort	Esforço
 Effort and options	Esforço e opções
 Effort and options (Ctrl+Shift+E)	Esforço e opções (Ctrl+Shift+E)
+Effort and options: usual	Esforço e opções: padrão
 Effort for *	Esforço para *
 Effort of the model	Esforço do modelo
 Element	Elemento
 Element frames	Frames de elemento
 Element frames: On	Frames de elemento: ativado
 Element of a page	Elemento de uma página
+Else Noe asks.	Senão, o Noe pergunta.
 Email	E-mail
 Email address	Endereço de e-mail
 Email of the account	E-mail da conta
@@ -2028,6 +2079,7 @@ Empty is *. A single - is none.	Vazio é *. Um único - significa nenhum.
 Empty is the public one: github.com, codeberg.org or gitea.com. For an own server write https://git.example.com	Vazio usa o público: github.com, codeberg.org ou gitea.com. Para um servidor próprio, escreva https://git.example.com
 Empty is ~/projects.	Vazio é ~/projects.
 Empty looks for skills everywhere in it	Vazio busca skills em todos os lugares dentro dele
+Empty never does.	Vazio nunca faz isso.
 Empty shows the id	Vazio mostra o ID
 Empty takes the main one	Vazio usa o principal
 Empty takes the name of the machine	Vazio usa o nome da máquina
@@ -2046,6 +2098,8 @@ Encrypted backup downloaded.	Backup criptografado baixado.
 End	Fim
 End all programs of “*” at once? What it has not saved is lost.	Encerrar todos os programas de “*” de uma vez? O que não foi salvo será perdido.
 End of skill.	Fim da skill.
+End the *	Encerrar o *
+End the *? The folder goes back to how it was before.	Encerrar o *? A pasta volta a ficar como estava antes.
 End the access of *? It stops at once.	Encerrar o acesso de *? Ele para imediatamente.
 End the link of *?	Encerrar o link de *?
 End the link to *?	Encerrar o link para *?
@@ -2079,8 +2133,10 @@ Enter a valid http:// or https:// gateway URL.	Informe uma URL de gateway válid
 Enter a whole path such as ~/projects.	Digite um nome de usuário
 Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.	Enter adiciona uma nova linha. Shift + Ctrl ou Command + Enter usa a outra ação de envio.
 Enter an HTTP or HTTPS address without credentials or query parameters.	Informe um endereço HTTP ou HTTPS, sem credenciais nem parâmetros de consulta.
+Enter an absolute folder such as /srv/worktrees.	Digite uma pasta absoluta, como /srv/worktrees.
 Enter an hour from # to # and a time zone.	Digite uma hora de # a # e um fuso horário.
 Enter an issue key first.	Informe primeiro a chave da issue.
+Enter days from * to #, or nothing.	Digite dias de * a #, ou deixe em branco.
 Enter how long, up to a year.	Digite por quanto tempo, até um ano.
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	Informe novamente os valores literais e os argumentos do comando. Os logins nos provedores continuam com o provedor.
 Enter saves, Ctrl+Enter sends	Digite um caminho completo, como ~/projects.
@@ -2148,6 +2204,7 @@ Everywhere on *	Em todos os lugares de *
 Evidence	Evidências
 Exact address if the issuer sends tokens through another site.	Endereço exato, caso o emissor envie tokens por outro site.
 Exact, unique text to replace	Texto exato e único a ser substituído
+Exactly as the provider names it, at most # characters	Exatamente como o provedor o chama, no máximo # caracteres
 Exactly as the provider names it, at most $MODEL_ID_MAX characters	Exatamente como o provedor o nomeia, com no máximo $MODEL_ID_MAX caracteres
 Example	Exemplo
 Exception for	Exceção para
@@ -2194,6 +2251,7 @@ Favorites	Favoritos
 Feb	fev.
 February	Fevereiro
 Fetch interval in seconds	Intervalo de busca em segundos
+Fetches first and starts from the branch of the remote. Else a thread starts from what the server has.	Primeiro busca e parte do branch remoto. Senão, a conversa parte do que o servidor tem.
 Fetching	Buscando
 File	Arquivo
 File a report only when a person asks for one, with `asked`.	Envie um relatório somente quando uma pessoa pedir um, com `asked`.
@@ -2205,6 +2263,7 @@ File name	Nome do arquivo
 File not found.	Arquivo não encontrado.
 File the issue	Abrir o problema
 File this report about Noe?	Enviar este relatório sobre Noe?
+File with sparse patterns	Arquivo com padrões sparse
 Filed *.	Enviado *.
 Filed a report	Relatório enviado
 Filed a report about Noe	Relatório sobre Noe enviado
@@ -2240,6 +2299,7 @@ Filters	Filtros
 Filters · *	Filtros · *
 Final address	Endereço final
 Find	Buscar
+Find a branch, or name a new one	Encontre um branch ou dê nome a um novo
 Find a bug	Encontrar um bug
 Find a color	Encontrar uma cor
 Find a command	Encontrar um comando
@@ -2275,6 +2335,7 @@ Finding the sign-in page…	Encontrando a página de login…
 Finish	Concluir
 Finish native background work first.	Termine antes o trabalho nativo em segundo plano.
 Finish sign-in	Concluir login
+Finish the *	Concluir o *
 Finish the task	Concluir a tarefa
 Finished	Concluído
 Finished missions	Missões concluídas
@@ -2322,6 +2383,7 @@ Folder for new clones	Pasta para novos clones
 Folder for new projects and clones	Pasta para novos projetos e clones
 Folder for this thread	Pasta desta conversa
 Folder in the repository	Pasta no repositório
+Folder on *	Pasta em *
 Folder on a server	Pasta em um servidor
 Folders	Pastas
 Folders of *	Pastas de *
@@ -2339,6 +2401,7 @@ For a Linux computer or Apple silicon Mac without Noe. The installer checks the 
 For a helper, use `*` as the exact model argument to `delegate_task`, including any @account before the slash. Your own model stays as it is.	Para um auxiliar, use `*` como argumento de modelo exato em `delegate_task`, incluindo qualquer @conta antes da barra. Seu próprio modelo permanece como está.
 For a shadow home choose Codex and Existing CLI sign-in on each server.	Para um home sombra, escolha Codex e login de CLI existente em cada servidor.
 For a while	Por um tempo
+For all servers. Empty keeps them.	Para todos os servidores. Vazio os mantém.
 For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.	Para automação, gere um token de uma hora apenas para verificações de backup, restauração, ensaio e instalação. Revogue-o em Dispositivos.
 For code, changes and files	Para código, alterações e arquivos
 For dates and numbers	Para datas e números
@@ -2440,6 +2503,7 @@ Gate exited with *, so no model started	O gate saiu com *, então nenhum modelo 
 Gateway URL	URL do gateway
 Gave a pull request to a model	Pull request passado a um modelo
 Gave a secret to a model	Entregou um segredo a um modelo
+Gave conflicts to the model	Entregou os conflitos ao modelo
 Geist	Geist
 Gemini Carbon (High)	Gemini Carbon (Alto)
 Gemini Carbon (Low)	Gemini Carbon (Baixo)
@@ -2472,7 +2536,11 @@ Git	Git
 Git actions	Ações do Git
 Git address	Endereço do Git
 Git address or folder on this server	Endereço do Git ou pasta neste servidor
+Git at the thread	Git na conversa
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	O Git busca atualizações de referências remotas das conversas abertas. As verificações agendadas pausam enquanto ninguém estiver usando o Noe. Turnos em execução continuam.
+Git is busy	Git está ocupado
+Git is still busy with the step before.	O Git ainda está ocupado com a etapa anterior.
+Git of this thread cannot be reached right now.	Não é possível acessar o Git desta conversa agora.
 Git repo	Repositório Git
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	O GitCafe atualiza apenas pilhas, e este pull request não está em nenhuma.
@@ -2555,6 +2623,7 @@ Given up	Desistida
 Given up.	Desistida.
 Given. The model got a path and not the value.	Informado. O modelo recebeu um caminho, e não o valor
 Go	Ir
+Go back	Voltar
 Go back to *	Voltar para *
 Go back to this	Voltar a isto
 Go home	Ir para o início
@@ -2726,6 +2795,7 @@ How to get one	Como obter um
 How work runs	Como o trabalho é executado
 Hub off	Hub desativado
 Hub ready	Hub pronto
+I understand	Entendi
 IN	IN
 Icon	Ícone
 Icon of *	Ícone de *
@@ -2787,6 +2857,7 @@ In progress	Em andamento
 In sections by state	Em seções por estado
 In the background	Em segundo plano
 In the browser of the thread	No navegador da conversa
+In the data folder of the server	Na pasta de dados do servidor
 In the folder of the project, for *	Na pasta do projeto, para *
 In the group *	No grupo *
 In the lists	Nas listas
@@ -2971,6 +3042,7 @@ It is the last task already.	Já é a última tarefa.
 It is the main conversation of *.	É a conversa principal de *.
 It keeps its place and goes out when its turn comes.	Ela mantém seu lugar e é enviada quando chegar a sua vez.
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	Ele assume a missão em uma nova conversa. As tarefas em execução continuam, e o que já foi concluído permanece concluído.
+It leads to the tab Changes, where Git always is.	Leva à aba Alterações, onde o Git sempre está.
 It may be offline, or it still has an older version of Noe.	Pode estar offline ou ainda ter uma versão antiga do Noe.
 It opens in its own window, without the bars of the browser. Everything else stays the same.	Ele abre em sua própria janela, sem as barras do navegador. Todo o resto continua igual.
 It runs already.	Já está em execução.
@@ -3025,6 +3097,7 @@ Its conversation is archived and takes no messages.	A conversa está arquivada e
 Its disk is almost full, so it takes no new work.	Seu disco está quase cheio, então ele não aceita novos trabalhos.
 Its disk is almost full.	Seu disco está quase cheio.
 Its folder is `*`, seen from the folder of the project	A pasta dele é `*`, vista a partir da pasta do projeto
+Its mission is not finished.	Sua missão não foi concluída.
 Its models could then work here with the rights that you choose. You go back there with a code.	Os modelos dele poderiam então trabalhar aqui com as permissões que você escolher. Você volta para lá com um código.
 Its number, or the address of one in any repository	O número dele, ou o endereço de um em qualquer repositório
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	Os processadores estão ocupados em *%, e o trabalho espera a vez. Tudo ali fica mais lento.
@@ -3073,6 +3146,7 @@ Keep my draft	Manter meu rascunho
 Keep on top	Manter no topo
 Keep open	Manter aberto
 Keep or discard the current new thread draft first.	Mantenha ou descarte primeiro o rascunho atual da nova conversa.
+Keep ours	Manter a nossa
 Keep pull requests on this device	Manter pull requests neste dispositivo
 Keep quiet threads open while a pull request is open	Manter conversas silenciosas abertas enquanto um pull request estiver aberto
 Keep signed in	Manter conectado
@@ -3176,6 +3250,7 @@ Leave out *	Deixar * de fora
 Leave the name and password out of the address. Sign in to Git on the server instead.	Não coloque o nome e a senha no endereço. Em vez disso, faça login no Git do servidor.
 Leave the name and password out of the address. Use Settings, Source control to sign in.	Não inclua o nome e a senha no endereço. Use Configurações, Controle de código-fonte para entrar.
 Leave them alone	Deixe-os em paz
+Leave them out	Deixar de fora
 Leaves a key there, so that you can repair, restart and remove it from here without a password. It also lets a machine join that cannot reach Noe itself.	Deixa uma chave ali, para você consertar, reiniciar e remover daqui sem senha. Também permite que uma máquina entre mesmo sem conseguir acessar o próprio Noe.
 Left out	Deixado de fora
 Leftarrow	Leftarrow
@@ -3197,6 +3272,7 @@ Let another Noe in	Deixe outro Noe entrar
 Let maintainers push to this branch? Workflows that they change there can read secrets of the fork.	Permitir que mantenedores façam push nesta branch? Fluxos de trabalho que eles alterarem ali podem ler segredos do fork.
 Let the machine ask instead	Deixar a máquina perguntar
 Let the model go on at once	Deixar o modelo continuar de imediato
+Let the model resolve them	Deixar o modelo resolvê-los
 Let the workflow run	Deixar o fluxo de trabalho rodar
 Let the workflows of this fork run? They can read what the repository gives to workflows.	Permitir que os fluxos de trabalho deste fork rodem? Eles podem ler o que o repositório entrega aos fluxos de trabalho.
 Let them go on	Deixar continuar
@@ -3215,6 +3291,8 @@ Like messages	Curtir mensagens
 Like new threads	Como conversas novas
 Like the latest commits of the repository	Como os commits mais recentes do repositório
 Like the rest of *	Como o resto de *
+Like the workspace	Como no espaço de trabalho
+Like the workspace: *	Como no espaço de trabalho: *
 Like this device	Como este dispositivo
 Like titles and small texts	Como títulos e textos pequenos
 Limit reached	Limite atingido
@@ -3318,6 +3396,7 @@ Load the pull request before you merge it.	Carregue o pull request antes de faze
 Load the pull request first.	Carregue o pull request primeiro.
 Load this issue first.	Carregue primeiro esta issue.
 Loading	Carregando
+Loading branches…	Carregando branches…
 Loading files…	Carregando arquivos…
 Loading folders…	Carregando pastas…
 Loading more files…	Carregando mais arquivos…
@@ -3360,6 +3439,7 @@ Look first whether there is work	Primeiro verifique se há trabalho
 Look for a real bug in this project. Show me where it is and how to prove it, before you change anything.	Procure um bug real neste projeto. Mostre onde ele está e como comprová-lo, antes de alterar qualquer coisa.
 Look for conversations again first.	Primeiro, procure conversas de novo.
 Look for new commits	Procure novos commits
+Look for news on the server	Buscar novidades no servidor
 Look for provider updates	Procurar atualizações do provedor
 Look for the tool	Procure a ferramenta
 Look in	Procurar em
@@ -3371,6 +3451,7 @@ Look whether the name leads to the machine of Noe, and whether its port is open.
 Looked for new commits *.	Procurou novos commits *.
 Looked for the tool	Procurou a ferramenta
 Looking	Verificando
+Looking at the folder…	Verificando a pasta…
 Looking for a title	Procurando um título
 Looking for a title…	Procurando um título…
 Looking…	Procurando…
@@ -3403,6 +3484,7 @@ Maintainers may push to it	Mantenedores podem enviar alterações para ele
 Maintenance	Manutenção
 Maintenance commands	Comandos de manutenção
 Maintenance token	Token de manutenção
+Make a branch before you push.	Crie um branch antes de enviar.
 Make a code	Gerar um código
 Make a key in the dashboard of Agent #, under API keys.	Crie uma chave no painel do Agente #, em chaves de API.
 Make a new link	Criar um novo link
@@ -3458,6 +3540,7 @@ Map of the servers	Mapa dos servidores
 Mar	mar.
 March	Março
 Mark a picture	Marcar uma imagem
+Mark all	Marcar todos
 Mark all as not viewed	Marcar tudo como não visto
 Mark all as seen	Marcar tudo como visto
 Mark all as viewed	Marcar tudo como visto
@@ -3465,6 +3548,7 @@ Mark as done	Marcar como concluído
 Mark as new	Marcar como novo
 Mark as new #	Marcar como novo #
 Mark as read	Marcar como lido
+Mark none	Desmarcar todos
 Mark of a test version	Marca de versão de teste
 Mark read or unread	Marcar como lido ou não lido
 Mark reviewed	Marcar como revisado
@@ -3554,6 +3638,7 @@ Mocks	Mocks
 Mode	Modo
 Model	Modelo
 Model (Ctrl+Shift+M)	Modelo (Ctrl+Shift+M)
+Model * of the open list	Modelo * da lista aberta
 Model IDs, separated by commas	IDs de modelo, separados por vírgulas
 Model command	Comando do modelo
 Model for new threads	Modelo para novas conversas
@@ -3576,6 +3661,7 @@ Monthly API	API mensal
 Monthly Auto	Auto mensal
 Monthly total	Total mensal
 More	Mais
+More about Git	Saiba mais sobre o Git
 More about this theme	Mais sobre este tema
 More answers	Mais respostas
 More choices	Mais opções
@@ -3614,9 +3700,11 @@ Moved.	Movido.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	Avança a pasta do projeto quando ele está na branch principal e não tem alterações nem commits próprios.
 Moving to * when this turn ends. Sending a message keeps it here instead.	Movendo para * quando este turno terminar. Enviar uma mensagem mantém aqui.
 Moving to *. It makes the folder.	Movendo para *. Isso cria a pasta.
+Much faster for projects with large files, on btrfs, xfs and APFS. Many small files gain nothing, and other disks take the usual way.	Muito mais rápido para projetos com arquivos grandes, em btrfs, xfs e APFS. Muitos arquivos pequenos não ganham nada, e outros discos seguem o caminho usual.
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE aponta para o arquivo /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, que não pode ser lido.
 Name	Nome
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	Dê um nome a uma branch do Git para a tarefa abaixo. Outro agente faz a tarefa: não a inicie nem responda a ela.
+Name a file inside of the project.	Informe um arquivo dentro do projeto.
 Name a thread of the project.	Dê um nome a uma conversa do projeto.
 Name is needed.	O nome é obrigatório.
 Name of a file	Nome de um arquivo
@@ -3628,6 +3716,7 @@ Name of the tab	Nome da aba
 Name of the tool	Nome da ferramenta
 Name one to $GUIDES_AT_ONCE pull requests.	Nomeie de um a $GUIDES_AT_ONCE pull requests.
 Name or id of the bot	Nome ou ID do bot
+Name the branch	Nomeie o branch
 Name the group.	Nomeie o grupo.
 Name this thread	Dê um nome a esta conversa
 Name, such as notes.md	Nome, como notes.md
@@ -3661,11 +3750,13 @@ Neutral	Neutro
 Never	Nunca
 Never connected	Nunca conectado
 Never settle by itself	Nunca é concluído sozinho
+Never tidy up	Nunca limpar
 Never used	Nunca usado
 New	Novo
 New agent	Novo agente
 New answer	Nova resposta
 New bot	Novo bot
+New branch	Novo branch
 New contents	Novo conteúdo
 New conversation	Nova conversa
 New device signed in: *	Novo dispositivo conectado: *
@@ -3714,6 +3805,7 @@ New value	Novo valor
 New value of *	Novo valor de *
 New workspace	Novo espaço de trabalho
 New worktree	Nova worktree
+New worktrees	Novas worktrees
 New worktrees start from origin	Novas worktrees partem de origin
 Newest	Mais recentes
 Newest first	Mais recentes primeiro
@@ -3728,6 +3820,7 @@ Next message	Próxima mensagem
 Next page	Próxima página
 Next place	Próximo lugar
 Next project	Próximo projeto
+Next provider in the list of models	Próximo provedor na lista de modelos
 Next run: *.	Próxima execução: *.
 Next runs: *	Próximas execuções: *
 Next server	Próximo servidor
@@ -3744,6 +3837,7 @@ No account of * has quota right now.	Nenhuma conta de * tem cota no momento.
 No accounts.	Nenhuma conta.
 No actions yet	Nenhuma ação ainda
 No active projects match.	Nenhum projeto ativo corresponde.
+No activity for # days.	Sem atividade há # {dia|dias}.
 No addresses for ports	Nenhum endereço para portas
 No agent has this in its title, project or activity.	Nenhum agente tem isso no título, no projeto ou na atividade.
 No agents yet	Nenhum agente ainda
@@ -3758,7 +3852,9 @@ No bot or project	Nenhum bot ou projeto
 No bots	Nenhum bot
 No bots yet	Nenhum bot ainda
 No bots.	Nenhum bot.
+No branch has this name yet.	Nenhum branch tem este nome ainda.
 No branch yet	Nenhum branch ainda
+No branch, at *	Nenhum branch em *
 No browser errors recorded.	Nenhum erro do navegador registrado.
 No change is left.	Não resta nenhuma alteração.
 No changes	Nenhuma alteração
@@ -3772,6 +3868,8 @@ No confirmation. Check Settings, Backups before trying again.	Sem confirmação.
 No connected worker machines.	Nenhuma máquina de trabalho conectada.
 No connection	Sem conexão
 No context was moved to or from this thread.	Nenhum contexto foi movido de ou para esta conversa.
+No conversation of this project works on such a branch.	Nenhuma conversa deste projeto trabalha nesse branch.
+No conversations from Claude Code or Codex were found outside Noe.	Nenhuma conversa do Claude Code ou do Codex foi encontrada fora do Noe.
 No conversations from Claude Code, Codex or Pi were found outside Noe.	Nenhuma conversa do Claude Code, Codex ou Pi foi encontrada fora do Noe.
 No current message.	Nenhuma mensagem atual.
 No current turn.	Nenhum turno atual.
@@ -3786,6 +3884,7 @@ No extra trigger	Nenhum gatilho extra
 No failures recorded.	Nenhuma falha registrada.
 No file has these letters in its name.	Nenhum arquivo tem essas letras no nome.
 No files were changed. Another Git command works in this folder right now, so the files cannot go back. Try again in a moment. If nothing runs there, a command was cut off: delete /tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock.	Nenhum arquivo foi alterado. Outro comando do Git está em execução nesta pasta agora, então os arquivos não podem ser desfeitos. Tente novamente em instantes. Se nada estiver sendo executado ali, um comando foi interrompido: apague /tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock.
+No folder fits the rules.	Nenhuma pasta atende às regras.
 No free threads	Nenhuma conversa livre
 No group of machines is set up.	Nenhum grupo de máquinas está configurado.
 No guide is wanted here.	Nenhum guia é necessário aqui.
@@ -3818,6 +3917,7 @@ No messages were written in this conversation yet.	Nenhuma mensagem foi escrita 
 No mission here so far. It plans itself, does the work in several threads and checks every result.	Nenhuma missão por enquanto aqui. Ela planeja sozinha, faz o trabalho em várias conversas e verifica cada resultado.
 No missions yet	Nenhuma missão ainda
 No missions.	Nenhuma missão.
+No model could write the message. * Write it yourself.	Nenhum modelo conseguiu escrever a mensagem. * Escreva você mesmo.
 No model matches.	Nenhum modelo corresponde.
 No models yet. No server is connected.	Nenhum modelo ainda. Nenhum servidor está conectado.
 No new title was found. *	Nenhum novo título foi encontrado. *
@@ -3887,6 +3987,7 @@ No secrets.	Nenhum segredo.
 No server	Nenhum servidor
 No server can accept files right now.	Nenhum servidor pode aceitar arquivos agora.
 No server can take files right now. Look at Servers.	Nenhum servidor pode receber arquivos agora. Veja os Servidores.
+No server can take this now. Look at Servers.	Nenhum servidor pode assumir isto agora. Veja em Servidores.
 No server can take this right now. Look at Servers.	Nenhum servidor pode assumir isto agora. Veja em Servidores.
 No server for bots can use * in this workspace. Sign in under Settings, Accounts, or look at Servers.	Nenhum servidor para bots pode usar * neste espaço de trabalho. Entre em Configurações, em Contas, ou veja os Servidores.
 No server for work yet	Nenhum servidor para trabalho ainda
@@ -3929,6 +4030,7 @@ No tasks	Nenhuma tarefa
 No tasks yet	Nenhuma tarefa ainda
 No terminal yet	Nenhum terminal ainda.
 No text, so there is nothing to compare.	Sem texto, então não há nada para comparar.
+No thread	Nenhuma conversa
 No thread has its folder here.	Nenhuma conversa tem a pasta dela aqui.
 No thread open beside	Nenhuma conversa aberta ao lado
 No thread runs	Nenhuma conversa em execução
@@ -4131,6 +4233,7 @@ Nothing is running.	Nada está em execução.
 Nothing needs you	Nada precisa de você
 Nothing new, so nobody got a message	Nada novo, então ninguém recebeu mensagem
 Nothing runs in this thread.	Nada está sendo executado nesta conversa.
+Nothing to commit or push.	Nada para commitar ou enviar.
 Nothing to copy.	Nada para copiar.
 Nothing to do, so no model started	Nada a fazer, então nenhum modelo foi iniciado
 Nothing to do. When it lasts, look at the status page of TerraScale.	Nada a fazer. Se persistir, veja a página de status do TerraScale.
@@ -4141,6 +4244,7 @@ Nothing to show.	Nada para mostrar.
 Nothing waits for a person.	Nada espera por uma pessoa.
 Nothing waits here any more.	Nada mais espera aqui.
 Nothing waits.	Nada espera.
+Nothing was cleaned up since Noe started.	Nada foi limpo desde que o Noe iniciou.
 Nothing was finished in this fork since it parted.	Nada foi concluído neste fork desde a separação.
 Nothing was found.	Nada foi encontrado.
 Nothing yet. A request of a model in a project has this answer in its menu.	Nada por enquanto. Uma solicitação a um modelo em um projeto mostra esta opção no menu.
@@ -4156,6 +4260,7 @@ Noto Sans	Noto Sans
 Nov	nov.
 November	novembro
 Now	Agora
+Now on *.	Agora em *.
 Now: *	Agora: *
 Number	Número
 Number of a line	Número de uma linha
@@ -4177,6 +4282,7 @@ Offer at least the current turn.	Oferecer pelo menos o turno atual.
 Offer guides for pull requests	Oferecer guias para pull requests
 Offer to shorten them with the next message	Oferecer para encurtá-los com a próxima mensagem
 Offered for projects	Oferecido para projetos
+Official release of Antigravity	Versão oficial do Antigravity
 Offline	Offline
 Offline spare	Reserva offline
 Offline spare · default (on)	Reserva offline · padrão (ativada)
@@ -4184,6 +4290,7 @@ Offline spare · offline, unchanged	Reserva offline · offline, sem alterações
 Offline. Nothing will be removed.	Offline. Nada será removido.
 Offline. Saved settings apply on reconnection.	Offline. As configurações salvas serão aplicadas ao reconectar.
 Old logs	Logs antigos
+Old logs after days	Logs antigos após dias
 Older	Mais antigos
 Oldest	Mais antigos
 Oldest first	Mais antigas primeiro
@@ -4233,6 +4340,7 @@ Only a thread with full permission can schedule commands.	Somente uma conversa c
 Only an app with full access can run routines.	Só um aplicativo com acesso total pode executar rotinas.
 Only an app with full access can send events.	Só um aplicativo com acesso total pode enviar eventos.
 Only an idle thread with its own scratch folder can initialize Git here.	Só uma conversa ociosa com sua própria pasta temporária pode iniciar o Git aqui.
+Only an installation owner can change the speech service.	Só o dono da instalação pode alterar o serviço de fala.
 Only an owner can do that.	Só um proprietário pode fazer isso.
 Only an owner can do that. You are a collaborator in this workspace.	Só um proprietário pode fazer isso. Você é colaborador neste espaço de trabalho.
 Only an owner may request the audit log.	Somente um proprietário pode solicitar o log de auditoria.
@@ -4420,6 +4528,8 @@ OpenCode has no sign-in. It uses keys of other services.	O OpenCode não tem log
 OpenCode opencode v#	OpenCode opencode v#
 OpenCode server	Servidor do OpenCode
 OpenCode · from the opencode.json of this project	OpenCode · do opencode.json deste projeto
+OpenCode · from the opencode.json of this project*	OpenCode · do opencode.json deste projeto*
+OpenCode: Not signed in	OpenCode: não conectado
 OpenCode: not signed in	OpenCode: não conectado
 OpenDyslexic	OpenDyslexic
 OpenRouter	OpenRouter
@@ -4445,10 +4555,12 @@ Opera	Opera
 Optional	Opcional
 Optional PKCS## key file	Arquivo de chave PKCS## opcional
 Optional SSH alias such as delta or user@host for vscode://vscode-remote/ssh-remote+host/path links.	Alias SSH opcional, como delta ou user@host, para links vscode://vscode-remote/ssh-remote+host/path
+Optional part of a branch or title	Parte opcional de uma branch ou título
 Optional part of the name	Parte opcional do nome
 Optional path to SSH key on worker	Caminho opcional para a chave SSH no worker
 Optional rules run hourly. Empty fields turn them off. Delete now runs the saved rules on this machine only.	Regras opcionais são executadas a cada hora. Campos vazios as desativam. Excluir agora executa as regras salvas apenas nesta máquina.
 Optional, # to #	Opcional, de # a #
+Optional. In Settings, Secrets, save NOE_STT_PROXY_URL as the server address and NOE_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.	Opcional. Em Configurações, Segredos, salve NOE_STT_PROXY_URL como o endereço do servidor e NOE_STT_PROXY_TOKEN como a chave. Um worker verifica /health sem enviar a chave nem o áudio.
 Optional; leave blank to read from the thread's project	Opcional; deixe em branco para ler do projeto da conversa
 Optional; uses EXPO_TOKEN or eas login if left blank	Opcional; usa EXPO_TOKEN ou o login do eas se ficar em branco
 Options	Opções
@@ -4480,6 +4592,7 @@ Other programs	Outros programas
 Other repositories	Outros repositórios
 Other repositories…	Outros repositórios…
 Other servers	Outros servidores
+Other ways to commit	Outras formas de fazer commit
 Other ways to sign in	Outras formas de entrar
 Others	Outros
 Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.	Se não, uma nota avisa quando uma conversa que você não está vendo for concluída ou precisar de você. Um leitor de tela também lê essa nota.
@@ -4521,6 +4634,7 @@ Panel hidden	Painel oculto
 Panel is wide	Painel largo
 Panel over the whole window	Painel sobre a janela inteira
 Panel shown	Painel exibido
+Panel tabs. Move a tab with Alt+Shift+Left or Right.	Abas do painel. Mova uma aba com Alt+Shift+Esquerda ou Direita.
 Passed	Aprovado
 Passed. *	Aprovado. *
 Passing	Aprovando
@@ -4592,12 +4706,14 @@ Phones show a PDF only by itself.	Em celulares, o PDF é exibido sozinho.
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Celulares mostram as quatro primeiras abas ativadas, além de Configurações na parte de baixo. Salvo neste dispositivo.
 Photos	Fotos
 PhpStorm	PhpStorm
+Pi	Pi
 Pi #	Pi #
 Pick from the page	Escolher na página
 Picture	Imagem
 Picture of the project	Imagem do projeto
 Pictures and recordings. Cookies and chat attachments stay.	Imagens e gravações. Cookies e anexos de conversa são mantidos.
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	Imagens e gravações. Cookies e anexos de conversa permanecem. # a # dias. Vazio significa desativado.
+Pictures of browsers after days	Capturas de tela do navegador após dias
 Pig	Pig
 Pin	Fixar
 Pin #	Fixar #
@@ -4641,14 +4757,17 @@ Prefer	Preferir
 Preferred microphone	Microfone preferido
 Prefix before the signature	Prefixo antes da assinatura
 Premium	Premium
+Prepare browser	Preparar navegador
 Prepare download	Preparar download
 Prepared *	Preparado *
 Prepared a release on an agent	Preparou uma versão em um agente
+Prepared the worker browser	Navegador do worker preparado
 Prepares its folder	Prepara sua pasta
 Prepares the folder	Prepara a pasta
 Preparing	Preparando
 Preparing the private repository…	Preparando o repositório privado…
 Preparing the repositories…	Preparando os repositórios…
+Preparing the worktree	Preparando a worktree
 Presentation template	Modelo de apresentação
 Press a half to use it only for the light or the dark mode.	Pressione uma metade para usá-la só no modo claro ou no escuro.
 Press the keys	Pressione as teclas
@@ -4724,6 +4843,7 @@ Provide a non-empty query.	Informe uma consulta não vazia.
 Provide a question and # to # choices.	Informe uma pergunta e de # a # opções.
 Provide the issue or pull request number.	Informe o número da issue ou do pull request.
 Provider	Provedor
+Provider before in the list of models	Provedor antes na lista de modelos
 Provider checks in minutes	Verificações do provedor em minutos
 Provider default	Padrão do provedor
 Provider limit reached	Limite do provedor atingido
@@ -4736,7 +4856,10 @@ Publish	Publicar
 Publish *	Publicar *
 Publish completed turns	Publicar turnos concluídos
 Publish repository	Publicar repositório
+Publish the branch	Publicar a branch
 Published. The branch * is pushed.	Publicado. O branch * foi enviado.
+Pull	Pull
+Pull *	Pull *
 Pull request	Pull request
 Pull request *	Pull request *
 Pull request URL or number	URL ou número da pull request
@@ -4755,9 +4878,11 @@ Pull requests:	Pull requests:
 Pull to refresh	Puxe para atualizar
 Purpose	Finalidade
 Push	Push
+Push *	Push *
 Push message (iOS)	Mensagem push (iOS)
 Push with	Enviar com
 Pushed	Enviado
+Pushed *	Enviado *
 Pushing the branch…	Enviando a branch…
 Pushing the private branch…	Enviando o branch privado…
 Pushing to *…	Enviando para *…
@@ -4838,6 +4963,7 @@ Read-only copies of a conversation at the moment they were made. No sign-in requ
 Reading	Lendo
 Reading aloud	Lendo em voz alta
 Reading counters…	Lendo contadores…
+Reading ignored files requires permission to read files.	Ler arquivos ignorados exige permissão para ler arquivos.
 Reading speed	Velocidade de leitura
 Reading the log…	Lendo o log…
 Reading the older database on the worker…	Lendo o banco de dados mais antigo no worker…
@@ -4961,6 +5087,7 @@ Remove this recovered draft from the list? Your original export stays unchanged.
 Remove this shortcut	Remover este atalho
 Remove this theme? Who uses it goes back to Noe.	Remover este tema? Quem o usa volta para o Noe.
 Remove variable	Remover variável
+Remove worktrees that nobody needs	Remover worktrees que ninguém precisa
 Removed	Removido
 Removed # documents.	Removeu # {documento|documentos}.
 Removed a person	Removeu uma pessoa
@@ -4973,6 +5100,7 @@ Removed old backup	Backup antigo removido
 Removed old backup *. Verified the newest generation.	Backup antigo * removido. Geração mais recente verificada.
 Removed project	Projeto removido
 Removed.	Removido.
+Removes folders that nobody needs. Branches, commits and conversations stay, and a folder comes back with the next message.	Remove pastas que ninguém precisa. Branches, commits e conversas permanecem, e a pasta volta com a próxima mensagem.
 Removes these # documents.	Remove estes # {documento|documentos}.
 Rename	Renomear
 Rename or move	Renomear ou mover
@@ -4998,6 +5126,7 @@ Replace	Substituir
 Replace draft	Substituir rascunho
 Replace key	Substituir chave
 Replace one unique string, or apply up to # ordered edits. If any edit fails, nothing changes.	Substitua um texto único ou aplique até # {edição|edições} em ordem. Se alguma edição falhar, nada muda.
+Replace the branch on the server	Substituir a branch no servidor
 Replace the invalid time zone with UTC or an invalid tidy hour with #? Other settings stay unchanged.	Substituir o fuso horário inválido por UTC ou uma hora de limpeza inválida por #? As outras configurações permanecem inalteradas
 Replace value	Substituir valor
 Replace with	Substituir por
@@ -5146,6 +5275,7 @@ RubyMine	RubyMine
 Rule approved and enabled.	Regra aprovada e ativada.
 Rule prompt: *	Prompt da regra: *
 Rules	Regras
+Rules for this project	Regras deste projeto
 Rules for titles	Regras para títulos
 Run	Executar
 Run *	Executar *
@@ -5254,12 +5384,14 @@ Say which model or effort it should have.	Diga qual modelo ou nível de esforço
 Say who can start it.	Diga quem pode iniciá-lo.
 Scala	Scala
 Scan	Escanear
+Scan Claude Code and Codex sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	Analisar sessões do Claude Code e do Codex no servidor do seu worker (últimos # {dia|dias}). Repositórios com pelo menos # {conversa recente|conversas recentes} vêm pré-selecionados.
 Scan Claude Code, Codex and Pi sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	Escaneie as sessões do Claude Code, do Codex e do Pi no seu servidor worker (últimos # {dia|dias}). Repositórios com pelo menos # {conversa recente|conversas recentes} vêm pré-selecionados.
 Scan QR code	Escanear código QR
 Scan pairing QR code	Escanear código QR de pareamento
 Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.	Escaneie este código QR no seu celular para abrir o Noe e depois escolha Adicionar à tela inicial. Ou crie um código de pareamento de uso único para conectar seu celular diretamente.
 Scan to open this installation and sign in. To install it, choose Add to Home Screen in your browser.	Escaneie para abrir esta instalação e entrar. Para instalá-la, escolha Adicionar à tela inicial no seu navegador.
 Scanned or imported CLI conversations	Conversas de CLI escaneadas ou importadas
+Scanning Claude Code and Codex folders on the worker…	Verificando as pastas do Claude Code e do Codex no worker…
 Scanning Claude Code, Codex and Pi folders on the worker…	Verificando as pastas do Claude Code, Codex e Pi no worker…
 Scanning for a QR code…	Procurando um QR code…
 Schedule	Agendamento
@@ -5454,9 +5586,11 @@ Settle after days	Concluir após {dia|dias}
 Settle or open again	Concluir ou reabrir
 Settle quiet threads after days	Concluir conversas paradas após alguns dias
 Settle selected	Concluir selecionadas
+Settle the conflict first	Conclua primeiro o conflito
 Settled	Concluído
 Settled *	Concluído *
 Settled a thread	Conversa concluída
+Settled for # days.	Concluído há # {dia|dias}.
 Settled or archived worktrees	Worktrees concluídos ou arquivados
 Settled or reopened a thread	Concluiu ou reabriu uma conversa
 Settled threads	Conversas concluídas
@@ -5546,6 +5680,7 @@ Show limits	Mostrar limites
 Show models	Mostrar modelos
 Show more	Mostrar mais
 Show more (#)	Mostrar mais (#)
+Show new subagents first. Otherwise show changes if at least # files or # lines changed. Your choice to open or close a tab takes priority.	Mostrar novos subagentes primeiro. Caso contrário, mostrar alterações se pelo menos # {arquivo|arquivos} ou # {linha|linhas} forem alteradas. Sua escolha de abrir ou fechar uma aba tem prioridade.
 Show older comments	Mostrar comentários mais antigos
 Show only this project	Mostrar só este projeto
 Show or hide the menu	Mostrar ou ocultar o menu
@@ -5557,6 +5692,7 @@ Show remaining	Mostrar restante
 Show replies as they arrive	Mostrar respostas conforme chegarem
 Show services	Mostrar serviços
 Show skills in the / menu	Mostrar skills no menu /
+Show the branch above the conversation	Mostrar a branch acima da conversa
 Show the combined memory and CPU of monitored processes above the history chart.	Mostrar a memória e a CPU combinadas dos processos monitorados acima do gráfico de histórico.
 Show the effort as bars	Mostrar o esforço em barras
 Show the files	Mostrar os arquivos
@@ -5637,6 +5773,8 @@ Sign out *? It stops at once.	Sair de *? Isso para na hora.
 Sign out all other devices	Sair de todos os outros dispositivos
 Sign out and close any pending sign-in before removing this account.	Saia e feche qualquer login pendente antes de remover esta conta.
 Sign out every device and token except this one? They stop at once.	Sair de todos os dispositivos e tokens, exceto este? Eles param na hora.
+Sign out everywhere	Encerrar sessão em todos os lugares
+Sign out here and on every device, revoke your tokens and cancel unused device and app codes? Make sure you can sign in again with TerraScale. Your TerraScale password stays the same.	Encerrar sessão aqui e em todos os dispositivos, revogar seus tokens e cancelar os códigos de dispositivo e de app não usados? Confira se você consegue entrar de novo com o TerraScale. Sua senha do TerraScale continua a mesma.
 Sign out of * for everyone using this server?	Sair de * para todos que usam este servidor?
 Sign out of *?	Sair de *?
 Sign out of Antigravity on *? Active turns sharing this login stop. Threads keep their history.	Sair do Antigravity em *? Os turnos ativos que usam este login vão parar. As conversas mantêm o histórico.
@@ -5668,6 +5806,7 @@ Signed out # *.	Desconectado de # *.
 Signed out *.	Desconectado *.
 Signed out a device	Um dispositivo foi desconectado
 Signed out all other devices	Todos os outros dispositivos foram desconectados
+Signed out everywhere and revoked unused access codes	Sessão encerrada em todos os lugares e códigos de acesso não usados revogados
 Signed out of a forge	Desconectado de uma plataforma de código
 Signed out there, so nothing is sent	Desconectado lá, então nada é enviado
 Signing in is not set up yet. Add the OAuth client of TerraScale.	O login ainda não está configurado. Adicione o cliente OAuth do TerraScale.
@@ -5722,6 +5861,7 @@ Solarized, Nord, Dracula	Solarized, Nord, Dracula
 Solid menus and dialogs	Menus e diálogos sólidos
 Some files were skipped	Alguns arquivos foram ignorados
 Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.	Alguns modelos custam mais para prompts longos: o Claude Code e o OpenCode calculam isso sozinhos, e o Noe usa a soma deles. Para os outros, conta o preço de prompts curtos.
+Some selected files could not be copied. Existing files were kept.	Alguns arquivos selecionados não puderam ser copiados. Os arquivos existentes foram mantidos.
 Somebody	Alguém
 Somebody asked for changes	Alguém pediu alterações
 Somebody changed this pull request. Load it again.	Alguém alterou este pull request. Carregue-o novamente.
@@ -5760,6 +5900,9 @@ Spacing	Espaçamento
 Spain	Espanha
 Sparse checkout patterns	Padrões de checkout esparso
 Sparse patterns	Padrões esparsos
+Speech proxy	Proxy de fala
+Speech proxy: *	Proxy de fala: *
+Speech service only	Somente serviço de fala
 Speed of the panels	Velocidade dos painéis
 Speeds	Velocidades
 Spent today	Gasto hoje
@@ -5790,6 +5933,7 @@ Start anyway, and the work waits	Iniciar mesmo assim, e o trabalho fica em esper
 Start camera	Iniciar câmera
 Start condition # with body., headers. or query.	Condição de início # com body., headers. ou query.
 Start from branch	Iniciar a partir da branch
+Start from the newest state	Começar pelo estado mais recente
 Start in the background	Iniciar em segundo plano
 Start it again on the page of servers.	Inicie-o de novo na página de servidores.
 Start it again on the page of the server.	Inicie isso de novo na página do servidor.
@@ -5801,6 +5945,8 @@ Start side chat	Iniciar conversa paralela
 Start the ID with a letter. Use up to # letters, digits, dashes or underscores.	Comece o ID com uma letra. Use até # {letra|letras}, dígitos, traços ou sublinhados.
 Start the agent again	Iniciar o agente de novo
 Start the agent of * again? What runs there stops, and can go on afterwards.	Iniciar o agente de * de novo? O que está em execução ali para e pode continuar depois.
+Start the model	Iniciar o modelo
+Start the new branch from	Iniciar a nova branch a partir de
 Start the sign-in again.	Inicie o login novamente.
 Start this	Iniciar isto
 Start this task again in a new thread? Its evidence is taken back. The old thread stays.	Iniciar esta tarefa de novo em uma nova conversa? As evidências dela serão removidas. A conversa antiga permanece.
@@ -5856,6 +6002,7 @@ Status and messages	Status e mensagens
 Status in the title of the window	Status no título da janela
 Status in window title	Status no título da janela
 Status is the start of a turn, when it needs you, and its end. Everything also names the current step.	O status mostra o início de um turno, quando ele precisa de você, e o fim dele. Tudo também indica a etapa atual.
+Stay on it	Continuar aqui
 Steps of the model	Etapas do modelo
 Still waiting. Check Settings, Backups before trying again.	Ainda aguardando. Verifique Configurações e Backups antes de tentar novamente.
 Stop	Parar
@@ -5978,13 +6125,17 @@ Tags…	Tags…
 Taiwan	Taiwan
 Take * away	Remover *
 Take * away from this thread	Remover * desta conversa
+Take * into the commit	Incluir * no commit
 Take * out of the project	Tirar * do projeto
 Take * out of this thread	Tirar * desta conversa
 Take back	Desfazer
 Take back every choice on this page? Your themes stay.	Desfazer todas as escolhas desta página? Seus temas continuam.
+Take back the changes in *	Desfazer as alterações em *
+Take back the changes in *? You can undo this right after.	Desfazer as alterações em *? Você pode desfazer isso logo em seguida.
 Take back this change and every later change of the plan? Finished work stays.	Desfazer esta mudança e todas as seguintes do plano? O trabalho concluído é mantido.
 Take back this setting in # *?	Desfazer esta configuração em # *?
 Take credits of agents out of the messages of merges	Tirar os créditos dos agentes das mensagens de mesclagem
+Take into the commit	Incluir no commit
 Take it away from this thread	Tirar isto desta conversa
 Take it from #Password	Pegar de #Password
 Take off the top	Tirar do topo
@@ -5998,6 +6149,7 @@ Take the approval back	Desfazer a aprovação
 Take the link away	Remover o link
 Take the password out of the address and write it as a header.	Tire a senha do endereço e escreva-a como cabeçalho.
 Take the password out of the address. The workers use their own access to Git.	Tire a senha do endereço. Os workers usam o próprio acesso ao Git.
+Take theirs	Usar a versão deles
 Take these changes back?	Desfazer estas mudanças?
 Take this away from *	Tirar isto de *
 Take this charge of * back?	Estornar esta cobrança de *?
@@ -6054,6 +6206,7 @@ Test *	Testar *
 Test connection	Testar conexão
 Test finished sound	Testar som de conclusão
 Test needs-you sound	Testar som de precisa de você
+Test speech proxy	Testar proxy de fala
 Tested an OpenTelemetry destination	Destino do OpenTelemetry testado
 Testing	Testando
 Testing connection…	Testando conexão…
@@ -6091,6 +6244,7 @@ That server is gone. Choose another and save again.	Esse servidor não existe ma
 That thread may do more than this link, so you cannot write to it.	Esta conversa pode fazer mais do que este link permite, então você não pode escrever nela.
 That turn is no longer running.	Este turno não está mais em execução.
 That worker is offline.	Este worker está offline.
+The * can be finished	O * pode ser concluído
 The GitHub code expired. Sign in again.	O código do GitHub expirou. Entre de novo.
 The JSON list of stops	A lista JSON de paradas
 The MCP server could not complete the request.	O servidor MCP não conseguiu concluir a solicitação.
@@ -6141,6 +6295,7 @@ The approval has expired. Start again.	A aprovação expirou. Comece de novo.
 The arguments are larger than # MB.	Os argumentos são maiores que # MB.
 The arguments are no JSON object.	Os argumentos não são um objeto JSON.
 The arguments do not fit	Os argumentos não cabem
+The attached files are on another server than the folder of the project. Send them after the first message.	Os arquivos anexados estão em outro servidor, diferente da pasta do projeto. Envie-os depois da primeira mensagem.
 The balance at Agent # is used up. Add money there.	O saldo do Agente # acabou. Adicione saldo ali.
 The base cannot be brought in, because both changed the same lines.	A base não pode ser trazida, porque as duas alteraram as mesmas linhas.
 The base cannot be brought in. Both changed the same lines, or there are new commits.	A base não pode ser incorporada. As duas mudaram as mesmas linhas, ou há novos commits.
@@ -6157,6 +6312,7 @@ The brain never runs work itself. Add a server for bots and one for workers.	O c
 The branch and its changes	O branch e as suas alterações
 The branch conflicts with *.	O branch está em conflito com *.
 The branch is up to date.	O branch está atualizado.
+The branch of this thread, and everything about Git	A branch desta conversa e tudo sobre Git
 The browser blocked opening a new window.	O navegador bloqueou a abertura de uma nova janela.
 The browser cannot read this. Folders cannot be sent, pack them first.	O navegador não consegue ler isto. Pastas não podem ser enviadas; compacte-as primeiro.
 The browser did not allow copying.	O navegador não permitiu copiar.
@@ -6210,8 +6366,10 @@ The data is larger than # kB.	Os dados são maiores que # kB.
 The data is not JSON.	Os dados não são JSON.
 The database of Noe	Os detalhes podem ter nomes de arquivos. Confira antes de enviá-los a alguém.
 The deadline has passed, and Noe has not heard of *. Look yourself, and decide whether to wait again.	O prazo passou e o Noe não recebeu notícias de *. Verifique você mesmo e decida se vale esperar de novo.
+The demo routes conflict.	As rotas de demonstração entram em conflito.
 The details can have names of files in them. Look before you send them to somebody.	O banco de dados do Noe
 The disk is almost full. This server takes no new work until # GB are free. What runs goes on.	O disco está quase cheio. Este servidor não aceita novos trabalhos até que # GB estejam livres. O que está em execução continua.
+The disk is almost full. This server takes no new work until # GB are free. What runs goes on. Programs fail once it is full.	O disco está quase cheio. Este servidor não aceita novos trabalhos até que # GB estejam livres. O que já está em execução continua. Os programas falham quando ele estiver cheio.
 The disk of * is almost full.	O disco de * está quase cheio.
 The disk of its server is almost full.	O disco do servidor dele está quase cheio.
 The document count differs from the manifest.	A contagem de documentos é diferente do manifesto.
@@ -6224,6 +6382,7 @@ The end of the file.	O fim do arquivo.
 The event is added below, marked as information.	O evento é adicionado abaixo, marcado como informação.
 The event is gone.	O evento não existe mais.
 The event was not kept.	O evento não foi guardado.
+The fields below only count with own rules.	Os campos abaixo só valem com regras próprias.
 The file cannot be read.	O arquivo não pode ser lido.
 The file changed after you opened it.	O arquivo mudou depois que você o abriu.
 The file changed meanwhile. Read the new commands first.	O arquivo mudou nesse meio-tempo. Leia primeiro os novos comandos.
@@ -6266,8 +6425,10 @@ The folder is on another branch	A pasta está em outro branch
 The folder is there again.	A pasta voltou a existir.
 The folder itself	A própria pasta
 The folder of * is gone	A pasta de * não existe mais
+The folder of a project needs a server of your own.	A pasta de um projeto precisa de um servidor próprio.
 The folder of the project	A pasta do projeto
 The folder of the project is gone	A pasta do projeto não existe mais
+The folder of the project is on *. Switch it in the tab Changes, or take a new worktree.	A pasta do projeto está em *. Troque na aba Alterações ou crie uma nova worktree.
 The folder of this thread has no repository of Git, so there are no changes to show.	A pasta desta conversa não tem um repositório Git, então não há alterações para mostrar.
 The folder of this thread is gone. Choose below what should happen.	A pasta desta conversa não existe mais. Escolha abaixo o que deve acontecer.
 The form could not be read.	Não foi possível ler o formulário.
@@ -6336,6 +6497,7 @@ The memory could not be shortened	A memória não pôde ser encurtada
 The mention is copied.	A menção foi copiada.
 The message	A mensagem
 The message is empty.	A mensagem está vazia.
+The message is longer than # characters.	A mensagem tem mais de # caracteres.
 The message waits for its own turn.*	A mensagem aguarda seu próprio turno.*
 The message was not sent to every model.	A mensagem não foi enviada para todos os modelos.
 The messages stay in the middle	As mensagens ficam no meio
@@ -6379,6 +6541,7 @@ The name * is reserved.	O nome * é reservado.
 The name * may only have letters, digits and _.	O nome * só pode ter letras, dígitos e _.
 The name at the tracker	O nome no tracker
 The name has more than # characters.	O nome tem mais de # caracteres.
+The name is copied.	O nome foi copiado.
 The name needs # to # characters.	O nome precisa ter de # a # caracteres.
 The name needs # to # small letters, digits or dashes, such as github.	O nome precisa ter de # a # letras minúsculas, números ou hifens, como github.
 The name noe is taken by the tools of Noe.	O nome noe já está em uso pelas ferramentas da Noe.
@@ -6421,13 +6584,16 @@ The person declined. Do not ask for it in another way. Say what is blocked and g
 The person did not allow the hooks of this repository to run, so nothing was pushed.* Do not push in another way.	A pessoa não permitiu que os hooks deste repositório rodassem, então nada foi enviado.* Não envie de outra forma.
 The person did not ask for this in the message that called you. Give your answer to the person instead. If they did ask, copy their exact words into `asked`.	A pessoa não pediu isso na mensagem que chamou você. Dê sua resposta à pessoa. Se ela tiver pedido, copie as palavras exatas dela em `asked`.
 The person did not mention a thread with this id in this conversation.	A pessoa não mencionou uma conversa com este id nesta conversa.
+The person has a problem with Noe itself. Your folder has `noe-triage/PLAYBOOK.md` and `noe-triage/FACTS.md`. Read both first and follow the playbook. Repair nothing and write nothing to the outside before the person said yes.	A pessoa tem um problema com o próprio Noe. Sua pasta tem `noe-triage/PLAYBOOK.md` e `noe-triage/FACTS.md`. Leia os dois primeiro e siga o roteiro. Não conserte nada e não escreva nada para fora antes que a pessoa diga sim.
 The person is asked for *. End your turn now. You get a message when it is set.	A pessoa está sendo consultada sobre *. Encerre seu turno agora. Você receberá uma mensagem quando isso for definido.
 The person is asked. End your turn. The answer arrives as your next message, and the tools are there in the turn after it.	A pessoa está sendo consultada. Encerre seu turno. A resposta chega como sua próxima mensagem, e as ferramentas estarão disponíveis no turno seguinte a ela.
 The person names the model `*`, so that a part of this goes to it. Give that part to a subagent with `delegate_task` and this model. Your own model stays as it is.	A pessoa indica o modelo `*`, então uma parte disto vai para ele. Entregue essa parte a um subagente com `delegate_task` e este modelo. Seu próprio modelo continua como está.
 The person needs no account: they open the link and write their name.	A pessoa não precisa de conta: ela abre o link e escreve o próprio nome.
+The person replies to your message #. Read all of it with `read_conversation`, `from` # and `count` #, when you do not have it any more.	A pessoa respondeu à sua mensagem #. Leia tudo com `read_conversation`, `from` # e `count` #, quando você não tiver mais o conteúdo.
 The person sees a card and decides. End your turn now. If they move it, you go on there with your message to yourself.	A pessoa vê um cartão e decide. Encerre seu turno agora. Se ela o mover, você continua ali com sua mensagem para si mesmo.
 The person sees a card and decides. End your turn now. You hear what they did with their answer.	A pessoa vê um cartão e decide. Encerre seu turno agora. Você saberá o que ela fez com a resposta.
 The person sees the question. End your turn now. The answer arrives as your next message.	A pessoa vê a pergunta. Encerre seu turno agora. A resposta chega como sua próxima mensagem.
+The person sees the report in a card and decides there whether it is filed, and whether the conversation goes along. You will not learn what they chose. Do not wait for it. Call again only when they ask to change it.	A pessoa vê o relatório em um cartão e decide ali se ele é arquivado e se a conversa segue junto. Você não saberá o que ela escolheu. Não espere por isso. Chame de novo apenas quando ela pedir para mudar.
 The person sees the suggestion. Go on with your work. You hear about it here if they create the bot. If they do not, leave it at that.	A pessoa vê a sugestão. Siga com seu trabalho. Você fica sabendo aqui se ela criar o bot. Se não criar, deixe por isso mesmo.
 The person wants you to use the skill `*` for this message. Read its SKILL.md first.	A pessoa quer que você use a skill `*` para esta mensagem. Leia primeiro o SKILL.md dela.
 The person was already asked for *.	A pessoa já foi consultada sobre *.
@@ -6435,6 +6601,8 @@ The person was already asked for *. End your turn and wait.	A pessoa já foi con
 The person went back to this point of the conversation, and the files of the folder went back with it: they are as they were at this point. Commits that were made since then are still in the branch. Forget what may have happened after it, and read the files again before you rely on what you remember of them.	A pessoa voltou a este ponto da conversa, e os arquivos da pasta voltaram junto: eles estão como estavam neste ponto. Commits feitos desde então ainda estão no branch. Esqueça o que possa ter acontecido depois, e leia os arquivos novamente antes de confiar no que você lembra deles.
 The person went back to this point of the conversation. Forget what may have happened after it. The files did not go back: they are as they are now, so read them again before you rely on what you remember of them.	A pessoa voltou a este ponto da conversa. Esqueça o que possa ter acontecido depois dele. Os arquivos não voltaram: estão como estão agora, então leia-os novamente antes de confiar no que você lembra deles.
 The person who made this link is no longer here.	A pessoa que criou este link não está mais aqui.
+The picture could not be saved.	Não foi possível salvar a imagem.
+The picture is copied.	A imagem foi copiada.
 The picture is larger than # MB.	A imagem é maior que # MB.
 The picture is saved.	A imagem foi salva.
 The pinned version is missing.	A versão fixada não existe.
@@ -6446,6 +6614,7 @@ The policy is managed by *.	A política é gerenciada por *.
 The policy must be valid JSON.	A política deve ser um JSON válido.
 The ports of threads have no address: *	As portas das conversas não têm endereço: *
 The preview could not be drawn.	Não foi possível gerar a prévia.
+The previous guide is finishing. Try again in a moment.	O guia anterior está terminando. Tente novamente em instantes.
 The previous turn failed. Try again. *	O turno anterior falhou. Tente novamente. *
 The program	O programa
 The program age could not use the key in NOE_AGE_KEY_FILE.	O programa age não conseguiu usar a chave em NOE_AGE_KEY_FILE.
@@ -6455,6 +6624,7 @@ The program did not answer	O programa não respondeu
 The program does not speak HTTP	O programa não fala HTTP
 The program ended before the sign-in was complete.	O programa foi encerrado antes de o login ser concluído.
 The program ended.	O programa foi encerrado.
+The program finished. In Source control, choose Look again to check the account, then Use in Noe.	O programa terminou. Em Controle de versão, escolha Verificar de novo para conferir a conta e depois Usar no Noe.
 The program gave no page	O programa não devolveu nenhuma página
 The program is not on this server.	O programa não está neste servidor.
 The program of the provider ended with status #.	O programa do provedor terminou com status #.
@@ -6462,35 +6632,63 @@ The program openssl did not answer.	O programa openssl não respondeu.
 The program openssl is not installed or did not work.	O programa openssl não está instalado ou não funcionou.
 The program openssl made a key that Noe cannot read.	O programa openssl gerou uma chave que o Noe não consegue ler.
 The program openssl made a signature that Noe cannot read.	O programa openssl gerou uma assinatura que o Noe não consegue ler.
+The programs on your servers keep their conversations in files. Noe can read how many tokens they took. The text stays on the server.	Os programas nos seus servidores guardam as conversas em arquivos. O Noe pode ler quantos tokens eles usaram. O texto fica no servidor.
+The project	Projeto
 The project *	O projeto *
+The project * is archived.	O projeto * está arquivado.
+The project has no type of work item to file.	O projeto não tem tipo de item de trabalho para criar.
+The project is there, but its first commit was not made. *	O projeto está lá, mas o primeiro commit não foi feito. *
+The project token is invalid or expired.	O token do projeto é inválido ou expirou.
+The project was not made.	O projeto não foi criado.
+The project was not saved.	O projeto não foi salvo.
+The provider chooses	O provedor escolhe
 The provider does not accept it.	O provedor não aceita.
 The provider gave no link.	O provedor não enviou nenhum link.
 The provider leads this subagent.	O provedor conduz este subagente.
 The provider leads this subagent. It takes no messages.	O provedor conduz este subagente. Ele não recebe mensagens.
+The provider says it with the next answer.	O provedor informa isso na próxima resposta.
+The public list was not read yet.	A lista pública ainda não foi lida.
 The public vault key is unavailable. Check the installation before backing up files.	A chave pública do cofre não está disponível. Verifique a instalação antes de fazer backup dos arquivos.
 The pull request could not be checked out. *	Não foi possível fazer o checkout do pull request. *
 The pull request has changed. Load it again.	O pull request mudou. Carregue-o novamente.
+The pull request is not read yet. Try again in a moment.	O pull request ainda não foi lido. Tente novamente em instantes.
 The pull request is still open, so its branch stays.	O pull request ainda está aberto, então a branch permanece.
 The pull request was closed without a merge.	O pull request foi fechado sem merge.
 The pull request was merged.	O pull request foi mesclado.
 The push service cannot be reached.	Não é possível alcançar o serviço de push.
 The push service has a problem (*).	O serviço de push tem um problema (*).
 The push service refused the last notification (*).	O serviço de push recusou a última notificação (*).
+The question is answered, and the thread goes on.	A pergunta foi respondida, e a conversa continua.
 The question is empty.	A pergunta está vazia.
 The question is too long. Say it in a few sentences.	A pergunta é longa demais. Resuma-a em algumas frases.
+The quick brown fox jumps over the lazy dog	Um pequeno jabuti xereta viu dez cegonhas felizes
+The quick brown fox jumps over the lazy dog. #	Um pequeno jabuti xereta viu dez cegonhas felizes. #
 The quota may be back.	A cota pode ter voltado.
+The rank is from # to #, and the weight from # to #.	A classificação vai de # a #, e o peso de # a #.
 The release changed. Review the new version before switching.	A versão mudou. Revise a nova versão antes de trocar.
+The remote changed. Review the new address first.	O remoto mudou. Revise primeiro o novo endereço.
+The remote did not answer: *	O remoto não respondeu: *
+The repository and remote are ready, but the push failed. * Check the sign-in in Settings, Source control, then retry Push in Changes.	O repositório e o remoto estão prontos, mas o push falhou. * Verifique o login em Configurações, Controle de versão, e depois tente o Push novamente em Alterações.
+The repository is there. The worker is copying the selected files.	O repositório está lá. O worker está copiando os arquivos selecionados.
+The repository of *	O repositório de *
 The request does not say how long it is.	A requisição não informa seu tamanho.
 The request has no signature. Set the secret where it is sent from.	A requisição não tem assinatura. Defina o segredo no lugar de onde ela é enviada.
+The request has no token.	A requisição não tem token.
 The request is larger than # MB.	A requisição é maior que # MB.
 The request is too large or the server is busy.	A solicitação é grande demais ou o servidor está ocupado.
+The request is too large.	A requisição é muito grande.
+The request is too long.	A requisição é muito longa.
 The result of these interrupted actions is unknown: *. They may have taken effect. Do not repeat them. Check the current state first and ask the person if uncertain.	O resultado destas ações interrompidas é desconhecido: *. Elas podem já ter sido aplicadas. Não as repita. Verifique primeiro o estado atual e pergunte à pessoa se tiver dúvida.
+The routine	A rotina
 The routine [	A rotina [
+The routine first makes its check.	A rotina faz primeiro a sua verificação.
 The rule * does not wake anybody. Make one that starts with wake.	A regra * não acorda ninguém. Crie uma que comece com wake.
 The rule was paused before it started	A regra foi pausada antes de começar
 The running model reads your message before its next step.*	O modelo em execução lê sua mensagem antes do próximo passo.*
 The running turn gets it before its next step.	O turno em execução a recebe antes do próximo passo.
 The running turn stops, and the thread starts with your message.*	O turno em execução para, e a conversa começa com sua mensagem.*
+The same as *	Igual a *
+The same as /side	Igual a /side
 The same as the owner	Igual ao proprietário
 The same name takes its place	O mesmo nome ocupa o lugar
 The same task for both	A mesma tarefa para os dois
@@ -6507,6 +6705,7 @@ The secret needs at least # characters.	O segredo precisa ter pelo menos # {cara
 The selected account	A conta selecionada
 The selected account was removed. Choose another account to continue.	A conta selecionada foi removida. Escolha outra conta para continuar.
 The server	O servidor
+The server *	O servidor *
 The server changed while the request ran.	O servidor mudou enquanto a solicitação era executada.
 The server could not complete cleanup. Check the connection and retry.	O servidor não conseguiu concluir a limpeza. Verifique a conexão e tente novamente.
 The server did not accept Noe as a client. It answered with the status *.	O servidor não aceitou o Noe como cliente. Ele respondeu com o status *.
@@ -6527,6 +6726,8 @@ The server is not connected.	O servidor não está conectado.
 The server is not connected. Try again when it is back.	O servidor não está conectado. Tente de novo quando ele voltar.
 The server is offline.	O servidor está offline.
 The server is offline. Nothing was removed.	O servidor está offline. Nada foi removido.
+The server is saving this choice.	O servidor está salvando esta escolha.
+The server is still preparing the repositories.	O servidor ainda está preparando os repositórios.
 The server names a place to sign in that cannot be used: *.	O servidor indica um lugar para entrar que não pode ser usado: *.
 The server names another place, *, as the one to sign in for.	O servidor indica outro lugar, *, para entrar.
 The server needs configuration.	O servidor precisa de configuração.
@@ -6543,6 +6744,8 @@ The server sent an answer that cannot be read.	O servidor enviou uma resposta qu
 The server sent an unreadable answer. Reload to try again.	O servidor enviou uma resposta ilegível. Recarregue para tentar de novo.
 The server still works on this review.	O servidor ainda trabalha nesta revisão.
 The server stopped $GO_ON_TIMES times while this ran, so Noe does not go on by itself. Press Go on when it should try once more.	O servidor parou $GO_ON_TIMES {vez|vezes} enquanto isto rodava, então o Noe não continua sozinho. Clique em Continuar quando ele devesse tentar mais uma vez.
+The server that should connect is away. Choose another one.	O servidor que deveria se conectar está indisponível. Escolha outro.
+The server uses its own sign-in of Git.	O servidor usa o próprio login do Git.
 The server wants its messages at another place, *.	O servidor quer as suas mensagens em outro lugar, *.
 The server was removed while this ran. Write a message to go on on another one.	O servidor foi removido enquanto isto rodava. Escreva uma mensagem para continuar em outro.
 The server with its files is not connected. Messages wait until it is back.	O servidor com os seus arquivos não está conectado. As mensagens esperam até ele voltar.
@@ -6551,24 +6754,36 @@ The server with these files is not connected.	O servidor com estes arquivos não
 The server with these files is not connected. Try again when it is back, or go back without the files.	O servidor com estes arquivos não está conectado. Tente de novo quando ele voltar, ou volte sem os arquivos.
 The server with these files is not connected. Try again when it is back.	O servidor com estes arquivos não está conectado. Tente de novo quando ele voltar.
 The server's sign-in changed. Try again.	O login no servidor mudou. Tente novamente.
+The servers look every # seconds.	Os servidores verificam a cada # {segundo|segundos}.
+The servers look only when you ask.	Os servidores verificam só quando você pedir.
+The servers looked *.	Os servidores verificaram *.
+The servers looked just now.	Os servidores verificaram há pouco.
 The service lists no models.	O serviço não lista modelos.
 The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Noe user service.	O serviço inicia o agente automaticamente. Reinício, reparo e remoção só estão disponíveis para agentes ociosos instalados com o serviço de usuário do Noe.
+The session has ended or somebody ended it. Sign in again.	A sessão terminou ou foi encerrada. Entre novamente.
+The settings and their files can be read.	As configurações e os respectivos arquivos podem ser lidos.
 The sign-in brought no code. Start again.	O login não trouxe nenhum código. Comece de novo.
 The sign-in changed.	O login mudou.
 The sign-in did not work.	O login não funcionou.
 The sign-in is being renewed. Try again in a moment.	O login está sendo renovado. Tente de novo em instantes.
 The sign-in is over.	O login terminou.
+The sign-in may read this issue and not its comments.	O login pode ler esta issue, mas não os comentários dela.
 The sign-in to this server is over. A person can sign in again in Settings, Tools.	O login neste servidor terminou. Uma pessoa pode entrar de novo em Configurações, Ferramentas.
 The sign-in took too long. Start again.	O login demorou demais. Comece de novo.
+The sign-in was declined at GitHub.	O login foi recusado no GitHub.
+The sign-in was declined.	O login foi recusado.
 The sign-in was not confirmed: *.	O login não foi confirmado: *.
 The sign-in was refused: *	O login foi recusado: *
 The signature is wrong. The secret is not the same on both sides.	A assinatura está errada. O segredo não é o mesmo dos dois lados.
 The size goes from # to #.	O tamanho vai de # para #.
+The skill * cannot be read. Your message did not change.	Não é possível ler a skill *. Sua mensagem não foi alterada.
+The skill * has no instructions. Your message did not change.	A skill * não tem instruções. Sua mensagem não foi alterada.
 The skill * is cut off. Your message did not change.	A skill * foi cortada. Sua mensagem não foi alterada.
 The skill * is not a readable text. Your message did not change.	A skill * não é um texto legível. Sua mensagem não foi alterada.
 The skill could not be read. Your message did not change.	Não foi possível ler a skill. Sua mensagem não foi alterada.
 The skill was not proposed. *	A skill não foi proposta. *
 The skills registry could not be reached.	Não foi possível acessar o registro de skills.
+The source is unavailable. The selected files were not copied.	A origem não está disponível. Os arquivos selecionados não foram copiados.
 The stack does not merge by itself any more. *	A pilha não é mais mesclada automaticamente. *
 The store is limited to # kB.	O armazenamento está limitado a # kB.
 The summary is ready before the memory is full, so a turn does not stop. It uses tokens even when nobody needs it	O resumo fica pronto antes de a memória encher, então um turno não para. Ele usa tokens mesmo quando ninguém precisa dele
@@ -6597,9 +6812,11 @@ The thread for the guide could not be made.	Não foi possível criar a conversa 
 The thread goes on there with its conversation and its files, also what is not committed or pushed. *	A conversa segue ali com suas mensagens e arquivos, inclusive o que não foi commitado nem enviado. *
 The thread goes on with your message.	A conversa continua com a sua mensagem.
 The thread has your message.*	A conversa tem sua mensagem.*
+The thread is being prepared.	A conversa está sendo preparada.
 The thread is gone.	A conversa não existe mais.
 The thread is no longer waiting for a folder.	A conversa não está mais aguardando uma pasta.
 The thread is on another Noe that is not linked any more.	A conversa está em outro Noe que não está mais vinculado.
+The thread is settled.	A conversa foi concluída.
 The thread starts with it now.	A conversa começa com ele agora.
 The thread still works. Call wait_thread again.	A conversa continua funcionando. Chame wait_thread novamente.
 The thread that this one came from is gone.	A conversa de onde esta veio não existe mais.
@@ -6610,6 +6827,7 @@ The thread was stopped. *	A conversa foi interrompida. *
 The thread with the work is gone, so nothing can be checked.	A conversa com o trabalho não existe mais, então nada pode ser verificado.
 The thread works right now. The message comes after this turn.	A conversa está em andamento agora. A mensagem chega depois deste turno.
 The thread works right now. Your message waits for the end of that.*	A conversa está em andamento agora. Sua mensagem aguarda o fim dela.*
+The thread works.	A conversa está em andamento.
 The time to wait is over.	O tempo de espera acabou.
 The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.	O título começa com Trabalhando, Precisa de aprovação ou Precisa de você, depois a conversa e o projeto. Outras pessoas podem vê-lo em uma tela compartilhada.
 The title cannot be empty.	O título não pode ficar vazio.
@@ -6667,7 +6885,11 @@ The worker returned invalid workflow data.	O worker devolveu dados de fluxo de t
 The worker stopped twice without a result, evidence or a question.	O agente parou duas vezes sem resultado, evidência ou pergunta.
 The workflow runs now.	O fluxo de trabalho está sendo executado agora.
 The workspace of this invitation is gone. Ask for a new one.	O espaço de trabalho deste convite não existe mais. Peça um novo.
+The worktree	A worktree
+The worktree is not ready	A worktree ainda não está pronta.
+The worktree is ready already.	A worktree já está pronta.
 The worktree of # is still there	O worktree de # ainda existe
+The worktree was tidied away. Its branch * is kept, and the folder comes back with the next message.	A worktree foi removida. Sua branch * foi mantida, e a pasta volta com a próxima mensagem.
 Their own worktree, or the folder that the whole project shares. Without a choice a folder of a server is used as it is, and an address gets worktrees.	Uma worktree própria ou a pasta compartilhada por todo o projeto. Sem escolha, a pasta de um servidor é usada como está, e um endereço recebe worktrees.
 Their work belongs to somebody who hears of it anyway.	O trabalho deles pertence a alguém que ficará sabendo de qualquer forma.
 Theme	Tema
@@ -6714,11 +6936,13 @@ There is no Noe at this address that can be linked. It answered with status *.	N
 There is no active goal to pause.	Não há nenhum objetivo ativo para pausar.
 There is no bot *.	Não há nenhum bot *.
 There is no bot like that.	Não há nenhum bot assim.
+There is no conflict any more.	Não há mais conflito.
 There is no default model yet. New threads start here, with the model that * chooses.	Ainda não há um modelo padrão. Novas conversas começam aqui, com o modelo que * escolher.
 There is no device or token *.	Não há dispositivo nem token *.
 There is no enabled skill with that name.	Não há nenhuma skill ativada com esse nome.
 There is no entry with this id.	Não há nenhum registro com este id.
 There is no event *.	Não há nenhum evento *.
+There is no folder yet. The next message makes it.	Ainda não há pasta. A próxima mensagem a cria.
 There is no goal to resume.	Não há nenhum objetivo para retomar.
 There is no guide for this pull request. write_pull_request_guides starts one.	Não há guia para esta pull request. write_pull_request_guides inicia um.
 There is no image yet. It is built when machines are in use.	Ainda não há imagem. Ela é criada quando as máquinas estiverem em uso.
@@ -6773,6 +6997,7 @@ There is no webhook like that.	Não há nenhum webhook assim.
 There is no worker with that name.	Não há nenhum worker com esse nome.
 There is no workspace *.	Não existe espaço de trabalho *.
 There is no workspace like that.	Não há nenhum espaço de trabalho assim.
+There is none to wait for.	Não há nada para esperar.
 There is nothing at this address	Não há nada neste endereço
 There is nothing at this address, or it is in a workspace that you may not enter.	Não há nada neste endereço, ou ele está em um espaço de trabalho ao qual você não tem permissão para acessar.
 There is nothing at this address.	Não há nada neste endereço.
@@ -6900,6 +7125,7 @@ This context is no longer available.	Este contexto não está mais disponível.
 This conversation cannot have a side chat.	Esta conversa não pode ter uma conversa paralela.
 This conversation cannot move: *	Esta conversa não pode ser movida: *
 This conversation does not wait for background work any more.	Esta conversa não espera mais por trabalho em segundo plano.
+This conversation has no project, so it has no worktree.	Esta conversa não tem projeto, por isso não tem worktree.
 This conversation is a copy of an earlier one, so that it can go another way. It has a folder of its own, the current one, with a copy of the files as they were when it was made. Where the conversation names the old folder, use the current one, and never change the old one.	Esta conversa é uma cópia de uma anterior, para que possa seguir por outro caminho. Ela tem uma pasta própria, a atual, com uma cópia dos arquivos como estavam quando foi criada. Onde a conversa mencionar a pasta antiga, use a atual e nunca altere a antiga.
 This conversation is a copy of an earlier one, so that it can go another way. It works on the same files as the old one.	Esta conversa é uma cópia de uma anterior, para que possa seguir por outro caminho. Ela trabalha nos mesmos arquivos da anterior.
 This conversation is gone.	Esta conversa não existe mais.
@@ -6976,6 +7202,7 @@ This is a question. Look, but change nothing. Your last message goes back as the
 This is a room. Only people write there.	Esta é uma sala. Só pessoas escrevem nela.
 This is a test version	Esta é uma versão de teste
 This is how Noe tells you that something needs you.	É assim que o Noe avisa que algo precisa de você.
+This is its folder already.	Esta já é a pasta dela.
 This is no JSON.	Isto não é JSON.
 This is no address.	Isto não é um endereço.
 This is no email address.	Este não é um endereço de e-mail.
@@ -6993,6 +7220,7 @@ This is not a room.	Isto não é uma sala.
 This is not a theme.	Isto não é um tema.
 This is not a theme: *	Isto não é um tema: *
 This is not a theme: the text is not valid JSON.	Isto não é um tema: o texto não é um JSON válido.
+This is not a usable name for a branch.	Este não é um nome válido para uma branch.
 This is not a valid address for this forge.	Este não é um endereço válido para este forge.
 This is not the address of a pull request. *	Este não é o endereço de um pull request. *
 This is not the address of an issue at a tracker that this workspace knows.	Este não é o endereço de uma issue em um rastreador que este espaço de trabalho conhece.
@@ -7024,6 +7252,8 @@ This link shows one conversation only.	Este link mostra apenas uma conversa.
 This link was taken back. Ask for a new one.	Este link foi revogado. Peça um novo.
 This link was used already, and each one works once. Ask for a new one.	Este link já foi usado, e cada um funciona uma única vez. Peça um novo.
 This log is unavailable. Refresh the list.	Este registro não está disponível. Atualize a lista.
+This machine cannot sleep in its current state.	Esta máquina não pode entrar em suspensão no estado atual.
+This machine is not asleep.	Esta máquina não está em suspensão.
 This machine is not ready.	Esta máquina não está pronta.
 This message cannot be sent.	Esta mensagem não pode ser enviada.
 This message cannot go into the running turn.	Esta mensagem não pode entrar no turno em execução.
@@ -7101,6 +7331,7 @@ This server is not available.	Este servidor não está disponível.
 This server is not connected right now.	Este servidor não está conectado agora.
 This server is not connected.	Este servidor não está conectado.
 This server is offline.	Este servidor está offline.
+This server still has to install the new version of Noe. Try again in a few minutes.	Este servidor ainda precisa instalar a nova versão do Noe. Tente novamente em alguns minutos.
 This server was removed	Este servidor foi removido
 This server was removed.	Este servidor foi removido.
 This service needs a key.	Este serviço precisa de uma chave.
@@ -7181,6 +7412,7 @@ This turn failed.	Este turno falhou.
 This turn has shown $REPORTS_IN_TURN reports already.	Este turno já mostrou $REPORTS_IN_TURN {relatório|relatórios}.
 This turn is not in the conversation any more.	Este turno não está mais na conversa.
 This turn was interrupted.	Este turno foi interrompido.
+This value belongs to a service.	Este valor pertence a um serviço.
 This value does not fit.	Este valor não cabe.
 This version of Noe cannot restore one of the collections.	Esta versão do Noe não pode restaurar uma das coleções.
 This version of the plan cannot be read.	Esta versão do plano não pode ser lida.
@@ -7196,6 +7428,8 @@ This workspace	Este espaço de trabalho
 This workspace cannot use server sign-ins.	Este espaço de trabalho não pode usar logins de servidor.
 This workspace may also use what the servers are signed in to themselves.	Este espaço de trabalho também pode usar as contas em que os próprios servidores estão conectados.
 This workspace uses only the accounts above. What the servers are signed in to themselves belongs to *.	Este espaço de trabalho usa apenas as contas acima. As contas em que os próprios servidores estão conectados pertencem a *.
+This worktree belongs to another project.	Esta worktree pertence a outro projeto.
+This worktree is on another server.	Esta worktree está em outro servidor.
 This would block the browser managing Noe. Allow this client before applying the policy.	Isso bloquearia o navegador que gerencia o Noe. Permita este cliente antes de aplicar a política.
 Thought	Pensamento
 Thought * times	Pensou * vezes
@@ -7240,6 +7474,9 @@ Thursday	Quinta-feira
 Tides	Marés
 Tidy hour	Hora da limpeza
 Tidy now	Limpar agora
+Tidy up	Organizar
+Tidy up now	Organizar agora
+Tidying up is running already.	A organização já está em andamento.
 Time	Horário
 Time and state	Horário e estado
 Time of each message	Horário de cada mensagem
@@ -7292,6 +7529,7 @@ Took a link back	Revogou um link
 Took back a link for a device	Revogou um link para um dispositivo
 Took back an invitation	Revogou um convite
 Took back the approval of layout commands	Revogou a aprovação dos comandos de layout
+Took back the changes in *	Desfez as alterações em *
 Took over the browser of a thread	Assumiu o navegador de uma conversa
 Took the budget away.	Retirou o orçamento.
 Tool	Ferramenta
@@ -7415,6 +7653,7 @@ Unlinked *.	Desvinculado *.
 Unlinked issue *.	Issue desvinculada *.
 Unpin	Desafixar
 Unpin #	Desafixar #
+Unpin *	Desafixar *
 Unpin this thread?	Desafixar esta conversa?
 Unpinned	Desafixada
 Unreachable	Inacessível
@@ -7428,6 +7667,7 @@ Unused guest link · expires in ~#h	Link de convidado não usado · expira em ~#
 Unwatch	Deixar de acompanhar
 Up next	A seguir
 Up to # events on this installation.	Até # eventos nesta instalação.
+Up to # kB	Até # kB
 Up to #, with a comma between them. Own words always work too.	Até #, separados por vírgula. Palavras próprias também sempre funcionam.
 Up to date	Atualizado
 Up to date.	Atualizado.
@@ -7440,6 +7680,7 @@ Update from Open VSX	Atualizar pelo Open VSX
 Update helpers	Atualizar auxiliares
 Update idle agents	Atualizar agentes ociosos
 Update now	Atualizar agora
+Update or repair	Atualizar ou reparar
 Update programs by itself	Atualizar programas automaticamente
 Update programs by itself on *	Atualizar programas automaticamente em *
 Update store	Atualizar loja
@@ -7447,12 +7688,15 @@ Updated work progress	Progresso de trabalho atualizado
 Updates	Atualizações
 Updates disabled by *	Atualizações desativadas por *
 Updates disabled by *.	Atualizações desativadas por *.
+Updates disabled by organization policy.	Atualizações desativadas pela política da organização.
 Updates: *	Atualizações: *
 Updating…	Atualizando…
 Upgrade	Atualizar
 Upload	Enviar
+Upload an image	Enviar uma imagem
 Upload failed.	Falha no envio.
 Uploaded a file	Enviou um arquivo
+Upsilon	Upsilon
 Urgency	Urgência
 Usage	Uso
 Usage of a day	Uso de um dia
@@ -7465,18 +7709,28 @@ Usage: noe-brain doctor [--json] [--strict] [--dry-run] [--remove-backup ID [--f
 Usage: noe-brain trace summary [--since #m|#h|#d] [--limit #]	Uso: noe-brain trace summary [--since #m|#h|#d] [--limit #]
 Use # or #–# seconds for Git and #–# minutes for providers.	Use # ou #–# {segundo|segundos} para o Git e #–# {minuto|minutos} para provedores.
 Use *	Usar *
+Use + to link another Noe. To change a link, drag + to that Noe or select it with Space and activate +. You can review access before linking.	Use + para vincular outro Noe. Para alterar um vínculo, arraste + até esse Noe ou selecione-o com Espaço e ative +. Você pode revisar o acesso antes de vincular.
 Use =, !=, starts, in or exists in condition #.	Use =, !=, starts, in ou exists na condição #.
 Use NOE_ORIGIN (HTTPS or local) and NOE_TOKEN_FILE with a token from Settings, Backups.	Use NOE_ORIGIN (HTTPS ou local) e NOE_TOKEN_FILE com um token de Configurações, Backups.
+Use Noe in another app	Use o Noe em outro app
+Use Repair on its page. Its data stays.	Use Reparar na página correspondente. Os dados permanecem.
+Use Repair to reconnect this machine over SSH.	Use Reparar para reconectar esta máquina por SSH.
+Use Sign in above to connect this workspace with a token.	Use Entrar acima para conectar este espaço de trabalho com um token.
 Use Sign in again to replace this account.	Use Entrar novamente para substituir esta conta.
 Use a .ts file name without a folder.	Use um nome de arquivo .ts sem pasta.
+Use a Git address without a sign-in, or an absolute path on the server.	Use um endereço Git sem login, ou um caminho absoluto no servidor.
+Use a GitHub App with Device Flow enabled. Only repositories where the app is installed will be available.	Use um app do GitHub com Device Flow ativado. Só os repositórios em que o app está instalado ficarão disponíveis.
 Use a PEM Ed# public key.	Use uma chave pública PEM Ed#.
 Use a client id and a fixed OAuth address.	Use um ID de cliente e um endereço OAuth fixo.
+Use a code or a device code.	Use um código ou um código de dispositivo.
 Use a list of client types.	Use uma lista de tipos de cliente.
 Use a list of name and value pairs for environment.	Use uma lista de pares de nome e valor para o ambiente.
+Use a local or HTTPS Noe address and a token with permission to change settings.	Use um endereço local ou HTTPS do Noe e um token com permissão para alterar as configurações.
 Use a plain variable name and string value. Keep secrets in Accounts.	Use um nome de variável simples e um valor de texto. Mantenha os segredos em Contas.
 Use a provider ID for each fixed launch configuration.	Use um ID de provedor para cada configuração de inicialização fixa.
 Use a receiver you control. OTEL environment addresses take precedence and must match your entry. Headers stay on the agent.	Use um receptor que você controla. Os endereços de ambiente OTEL têm precedência e devem corresponder à sua entrada. Os cabeçalhos ficam no agente.
 Use a request id of at most # bytes.	Use um ID de requisição de no máximo # {byte|bytes}.
+Use a short alias with lowercase letters, numbers and dashes. The name drive is reserved.	Use um apelido curto, com letras minúsculas, números e traços. O nome drive é reservado.
 Use a single policy source and schemaVersion #.	Use uma única fonte de política e schemaVersion #.
 Use a single vault reference for the secret *. Keep literal values and defaults out of it.	Use uma única referência de cofre para o segredo *. Não inclua valores literais nem padrões nela.
 Use a tidyHour from # to #.	Use um tidyHour de # a #.
@@ -7497,44 +7751,66 @@ Use at most $GUIDE_STOPS stops.	Use no máximo $GUIDE_STOPS {parada|paradas}.
 Use at most * conditions.	Use no máximo * condições.
 Use bundled frontend	Usar frontend incluído
 Use default	Usar padrão
+Use emoji	Use emoji
 Use exit code instead of output	Usar código de saída em vez da saída
 Use file delivery for multiple fields.	Use envio de arquivo para vários campos.
+Use for Git	Use para Git
 Use for the dark mode	Usar no modo escuro
 Use for the light mode	Usar no modo claro
 Use https:// for this address, so that nobody can read what goes there.	Use https:// neste endereço, para que ninguém consiga ler o que é enviado para ele.
 Use in Noe	Usar no Noe
+Use letters	Use letras
+Use letters, digits, dots, dashes and underscores for the name.	Use letras, dígitos, pontos, traços e sublinhados no nome.
 Use list, read, comment, create or change.	Use listar, ler, comentar, criar ou alterar.
 Use local branch	Usar branch local
+Use my text	Usar meu texto
+Use next: #, #	Use a seguir: #, #
 Use normal priority for new jobs? Existing jobs keep their current priority.	Usar prioridade normal para novos trabalhos? Trabalhos existentes mantêm a prioridade atual.
 Use one emoji, or one or two letters.	Use um emoji ou uma ou duas letras.
+Use one saved reset of *? The limits start again now, and the reset is gone.	Usar um reinício salvo de *? Os limites recomeçam agora, e o reinício salvo é consumido.
+Use only letters, digits and dashes.	Use somente letras, dígitos e traços.
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	Use apenas os espaços de trabalho e as máquinas aos quais você tem permissão de acesso. O proprietário controla o acesso e pode revisar a atividade. Cada provedor conectado aplica os próprios termos. O Noe é distribuído sob a licença MIT, sem garantia.
 Use pasted link	Usar link colado
 Use read, comment, close, merge or wait.	Ler, comentar, fechar, mesclar ou aguardar.
+Use reset	Usar reinício
 Use run_command IDs from this thread. Check command_status.	Use IDs de run_command desta conversa. Verifique command_status.
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	Use schemaVersion # e uma organização. Remova campos desconhecidos ou duplicados.
 Use system accent color	Usar a cor de destaque do sistema
 Use terminals	Usar terminais
 Use text for launchArgs.	Use texto para launchArgs.
 Use the browser of a thread	Usar o navegador de uma conversa
+Use the default	Usar o padrão
+Use the dictation model to punctuate this draft	Usar o modelo de ditado para pontuar este rascunho
 Use the file tools of your provider so that it can ask for permission.	Use as ferramentas de arquivo do seu provedor para que ele possa pedir permissão.
 Use the list price	Usar o preço de tabela
 Use the program’s models	Usar os modelos do programa
+Use the public ID. Keep the client secret private.	Use o ID público. Mantenha o segredo do cliente em sigilo.
 Use the server setting	Usar a configuração do servidor
 Use the server setting on all # projects with overrides?	Usar a configuração do servidor em todos os # projetos com substituições?
 Use the worktree of the last thread	Usar o worktree da última conversa
 Use this account	Usar esta conta
+Use this folder	Usar esta pasta
 Use those for all projects	Use esses para todos os projetos
 Use turn, all or force.	Usar turno, todos ou forçar.
 Use unique, non-system variables.	Use variáveis únicas e não do sistema.
+Use up --demo for a local sample.	Use up --demo para um exemplo local.
+Use up one account, then the next	Usar uma conta e depois a próxima
 Use without project	Usar sem projeto
 Use workspace default	Usar padrão do espaço de trabalho
 Use workspace grouping	Usar agrupamento do espaço de trabalho
 Use your Ed# signing key to publish updates at the same address. Without a file, the browser creates a one-time key. Your private key stays in this browser.	Use sua chave de assinatura Ed# para publicar atualizações no mesmo endereço. Sem um arquivo, o navegador cria uma chave de uso único. Sua chave privada permanece neste navegador.
 Use your own Noe stylesheet without replacing the sign-in page or running scripts.	Use sua própria folha de estilos do Noe sem substituir a página de login nem executar scripts.
+Used *	Usado *
+Used a saved reset of a plan	Usou um reinício salvo de um plano
+Used a workflow	Usou um fluxo de trabalho
 Used by Noe	Usado pelo Noe
 Used for everything below that has no model of its own.	Usado para tudo abaixo que não tem modelo próprio.
+Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time.	Usado para projeto/repositório ao clonar ou publicar. Deixe em branco para informar organização/projeto/repositório toda vez.
 Used in	Usado em
+Used in the address and as the folder name.	Usado no endereço e como nome da pasta.
+Used up	Esgotado
 User	Usuário
+User Story	User Story
 User services on always-on, unmetered machines can prepare a release first. Choose Update now to install it. Other agents follow the brain when idle.	Serviços de usuário em máquinas sempre ligadas e sem limite de uso podem preparar uma versão primeiro. Escolha Atualizar agora para instalá-la. Outros agentes seguem o cérebro quando estiverem ociosos.
 User-Agent	User-Agent
 Uses the key of this server	Usa a chave deste servidor
@@ -7543,8 +7819,10 @@ Using the bundled frontend.	Usando o frontend incluído.
 Usual	Habitual
 Usual effort	Esforço habitual
 Usual keys	Chaves habituais
+Usual level	Nível habitual
 Usual shell	Shell usual
 Usual size	Tamanho habitual
+Usual way to merge	Forma habitual de fazer merge
 Value	Valor
 Value of *	Valor de *
 Variable name	Nome da variável
@@ -7566,6 +7844,7 @@ Version *	Versão *
 Version check failed	Falha na verificação da versão
 Version differs	A versão é diferente
 Version unchanged · retry available	Versão sem alterações · nova tentativa disponível
+Vert	Vert
 View	Ver
 View instructions	Ver instruções
 View release commit	Ver commit da versão
@@ -7577,15 +7856,24 @@ Viewed: *	Visualizado: *
 Viewer	Visualizador
 Views	Visualizações
 Violet	Violet
+Vmatrix	Vmatrix
 VoiceOver	VoiceOver
 Wait at most # seconds.	Aguardar no máximo # segundos.
+Wait for a connection to send files.	Aguarde uma conexão para enviar arquivos.
 Wait for a yes	Aguardar um sim
+Wait for me	Espere por mim
 Wait for running turns to finish.	Aguardar os turnos em andamento terminarem.
+Wait for the clone to finish.	Aguarde a clonagem terminar.
 Wait for the current turn to finish before changing accounts.	Aguardar o turno atual terminar antes de trocar de conta.
 Wait for the database journal and backups before switching.	Aguardar o journal e os backups do banco de dados antes de trocar.
+Wait for the folder change to finish.	Aguarde a troca de pasta terminar.
+Wait for the repository change to finish.	Aguarde a troca de repositório terminar.
 Wait for this account to connect.	Aguardar esta conta se conectar.
 Wait in the queue	Aguardar na fila
 Wait interrupted. Check task_status.	Espera interrompida. Verifique task_status.
+Wait until it connects	Aguarde até conectar
+Wait until it is back	Aguarde até voltar
+Wait until it starts again	Aguarde até reiniciar
 Wait until this agent is connected and idle.	Aguardar até este agente estar conectado e ocioso.
 Waited for the run before it	Esperou pela execução anterior
 Waiting	Aguardando
@@ -7608,6 +7896,7 @@ Waiting for the owner	Aguardando o dono
 Waiting for the server.	Aguardando o servidor.
 Waiting for the server…	Aguardando o servidor…
 Waiting for you	Aguardando você
+Waits	Aguardando
 Waits for # things in the background	Aguarda # itens em segundo plano
 Waits for *	Espera por *
 Waits for a mission	Espera por uma missão
@@ -7616,6 +7905,7 @@ Waits for a server	Aguarda um servidor
 Waits for a time	Espera por um horário
 Waits for a webhook	Espera por um webhook
 Waits for a yes, because it has the word * in it.	Aguarda um sim, porque contém a palavra *.
+Waits for approval	Aguardando aprovação
 Waits for checks	Espera por verificações
 Waits for its server	Espera pelo servidor dele
 Waits for quota	Espera por cota
@@ -7682,6 +7972,7 @@ What it remembers	O que ele lembra
 What it said	O que ele disse
 What it should do	O que ele deve fazer
 What it takes care of. A few sentences are enough.	O que ele faz. Algumas frases bastam.
+What people ask for again and again can become a rule or a skill.	O que as pessoas pedem repetidamente pode virar uma regra ou uma skill.
 What sends a message	O que envia uma mensagem
 What should a mission get done?	O que a missão deve realizar?
 What should change here?	O que deve mudar aqui?
@@ -7722,6 +8013,7 @@ When a limit starts again	Quando um limite for reiniciado
 When a model cannot go on without you, its question is listed here.	Quando um modelo não consegue seguir sem você, a pergunta dele aparece aqui.
 When a model gives a part of its work to another one, you see it here: what it does, and what came out of it.	Quando um modelo passa parte do trabalho para outro, você vê aqui: o que ele faz e o que saiu disso.
 When a server is lost	Quando um servidor é perdido
+When a settled thread has no commits of its own	Quando uma conversa concluída não tem commits próprios
 When an event arrives	Quando um evento chega
 When its plan is used up	Quando o plano se esgotar
 When no server is there	Quando não houver servidor
@@ -7729,6 +8021,7 @@ When or not	Quando ou não
 When settled	Quando concluído
 When something in Noe does not work, an agent can file a report about it. Reports stay here. Nothing goes to anybody outside.	Quando algo no Noe não funciona, um agente pode registrar um relatório sobre isso. Os relatórios ficam aqui. Nada é enviado a ninguém de fora.
 When the plans start again	Quando os planos forem reiniciados
+When the work is merged	Quando o trabalho for mesclado
 When this happens	Quando isso acontecer
 When to use it	Quando usar
 Where	Onde
@@ -7742,6 +8035,7 @@ Where these choices count	Onde estas escolhas valem
 Where this choice counts	Onde esta escolha vale
 Where this comes from	De onde isso vem
 Where this setting comes from	De onde vem esta configuração
+Where worktrees are	Onde ficam os worktrees
 Which account each one uses is on the page Accounts.	A conta que cada um usa está na página Contas.
 Which lamp is out?	Qual lâmpada está apagada?
 Which server connects	Qual servidor se conecta
@@ -7785,6 +8079,7 @@ With commas between them	Separados por vírgulas
 With commas between them. Threads with some tags can be hidden, see Settings, Side list.	Separados por vírgulas. Conversas com algumas tags podem ser ocultadas; veja Configurações, Lista lateral.
 With its files	Com os seus arquivos
 With the keyboard	Com o teclado
+With the last deleted thread	Com a última conversa excluída
 With their sign-in, agents reach everything that it may do at GitHub, as GH_TOKEN on the server. Without it they use the tools of Noe.	Com o login deles, os agentes acessam tudo o que podem fazer no GitHub, como GH_TOKEN no servidor. Sem ele, usam as ferramentas do Noe.
 Without * tokens that have no price	Sem tokens de * sem preço
 Without a choice of its own the project takes what counts for everything.	Sem escolha própria, o projeto aceita o que vale para tudo.
@@ -7810,6 +8105,7 @@ Work on a schedule	Trabalhar com agenda
 Work on this issue. Read it and its comments first.	Trabalhe nesta issue. Leia primeiro a issue e os comentários.
 Work outside of Noe	Trabalhar fora do Noe
 Work server	Servidor de trabalho
+Work server is overloaded	O servidor de trabalho está sobrecarregado
 Work server · off	Servidor de trabalho · desligado
 Work server: full	Servidor de trabalho: cheio
 Work toward this goal until every criterion is met: *	Trabalhe nesta meta até que todos os critérios sejam atendidos: *
@@ -7849,6 +8145,7 @@ Workspaces	Espaços de trabalho
 Workspaces that may use them	Espaços de trabalho que podem usá-los
 Workspaces that may use them. None means all	Espaços de trabalho que podem usá-los. Nenhum significa todos
 Worktree	Worktree
+Worktrees	Worktrees
 Wrap	Quebrar
 Wrap lines	Quebrar linhas
 Wrap long lines	Quebrar linhas longas
@@ -7917,6 +8214,7 @@ Write the email of your Atlassian account.	Escreva o e-mail da sua conta Atlassi
 Write the input as a number, for example #.	Escreva a entrada como número, por exemplo #.
 Write the input from the cache as a number, for example #.	Escreva a entrada do cache como número, por exemplo #.
 Write the input that the cache keeps as a number, for example #.	Escreva a entrada que o cache guarda como número, por exemplo #.
+Write the message	Escreva a mensagem
 Write the message for a Git commit of the changes below. The first line says in the imperative what changes for people or developers: at most # characters and no period at its end. When there is more to know, add an empty line and a few short points. Answer with the message alone, without a code block.	Escreva a mensagem de commit do Git para as alterações abaixo. A primeira linha diz, no imperativo, o que muda para as pessoas ou para quem desenvolve: no máximo # caracteres e sem ponto final. Quando houver mais a dizer, adicione uma linha em branco e alguns pontos curtos. Responda só com a mensagem, sem bloco de código.
 Write the message from the changes	Escreva a mensagem a partir das alterações
 Write the model, and another one that it counts as.	Escreva o modelo, e outro como o qual ele é contado.
@@ -8079,6 +8377,7 @@ pdf.js # (Apache #, Mozilla and contributors) ·	pdf.js # (Apache #, Mozilla e c
 plan.md	plan.md
 projects	projetos
 required must be true or false.	required deve ser true ou false.
+seconds between looks	segundos entre verificações
 settings	configurações
 settings.json exceeds # KiB. Nothing changed.	settings.json excede # KiB. Nada foi alterado.
 sh (#)	sh (#)

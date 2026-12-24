@@ -102,6 +102,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     for word in ["Input", "cache", "Output"] { b.see(word, "#thread-usage")? }
     b.look("usage-limit")?
     b.proves("t3.tokens.compact-limit")
+    b.proves("t3.labs.background-compaction")
     b.proves("t3.tokens.meter")
     b.open(thread)?
 }

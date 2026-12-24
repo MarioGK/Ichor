@@ -2014,6 +2014,7 @@ Element	要素
 Element frames	要素のフレーム
 Element frames: On	要素のフレーム: オン
 Element of a page	ページの要素
+Else Noe asks.	それ以外は Noe が質問します。
 Email	メール
 Email address	メールアドレス
 Email of the account	アカウントのメールアドレス
@@ -2028,6 +2029,7 @@ Empty is *. A single - is none.	空欄は*です。- だけの場合はなし。
 Empty is the public one: github.com, codeberg.org or gitea.com. For an own server write https://git.example.com	空欄の場合は公開のものになります: github.com、codeberg.org、gitea.com。自分のサーバーの場合は https://git.example.com のように入力してください
 Empty is ~/projects.	空の場合は ~/projects。
 Empty looks for skills everywhere in it	空欄にすると、すべての場所でスキルを探します
+Empty never does.	空欄のときは行いません。
 Empty shows the id	空の場合は ID を表示
 Empty takes the main one	空欄の場合はメインのものを使います
 Empty takes the name of the machine	空の場合はマシン名を使用
@@ -2046,6 +2048,8 @@ Encrypted backup downloaded.	暗号化されたバックアップをダウンロ
 End	終了
 End all programs of “*” at once? What it has not saved is lost.	「*」のプログラムをすべて一度に終了しますか? 保存していない内容は失われます。
 End of skill.	スキルの終了。
+End the *	*を終了
+End the *? The folder goes back to how it was before.	*を終了しますか？フォルダーは以前の状態に戻ります。
 End the access of *? It stops at once.	* へのアクセスを終了しますか? すぐに停止します。
 End the link of *?	*のリンクを終了しますか?
 End the link to *?	*へのリンクを終了しますか?
@@ -2079,8 +2083,10 @@ Enter a valid http:// or https:// gateway URL.	有効な http:// または https
 Enter a whole path such as ~/projects.	~/projects のような完全なパスを入力してください。
 Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.	Enter で改行します。Shift + Ctrl または Command + Enter で別の送信方法を使います。
 Enter an HTTP or HTTPS address without credentials or query parameters.	認証情報やクエリパラメーターを含まない HTTP または HTTPS アドレスを入力してください。
+Enter an absolute folder such as /srv/worktrees.	/srv/worktrees のような絶対パスでフォルダーを入力してください。
 Enter an hour from # to # and a time zone.	#から#までの時刻とタイムゾーンを入力してください。
 Enter an issue key first.	先に課題キーを入力してください。
+Enter days from * to #, or nothing.	*から#までの日数を入力、または空欄のまま。
 Enter how long, up to a year.	期間を入力してください（最大1年）。
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	固定値とコマンド引数をもう一度入力してください。プロバイダーのサインインはプロバイダー側に残ります。
 Enter saves, Ctrl+Enter sends	Enter で保存、Ctrl+Enter で送信
@@ -2148,6 +2154,7 @@ Everywhere on *	*のすべての場所で
 Evidence	証拠
 Exact address if the issuer sends tokens through another site.	発行元がトークンを別のサイト経由で送る場合の正確なアドレス。
 Exact, unique text to replace	置き換える正確で一意なテキスト
+Exactly as the provider names it, at most # characters	プロバイダーが付けた名前どおり、最大#文字
 Exactly as the provider names it, at most $MODEL_ID_MAX characters	プロバイダーの名称どおりに、$MODEL_ID_MAX 文字以内で入力
 Example	例
 Exception for	例外
@@ -2194,6 +2201,7 @@ Favorites	お気に入り
 Feb	2月
 February	2月
 Fetch interval in seconds	取得間隔（秒）
+Fetches first and starts from the branch of the remote. Else a thread starts from what the server has.	先にフェッチし、リモートのブランチから開始します。そうでなければ、スレッドはサーバーにあるものから開始します。
 Fetching	取得中
 File	ファイル
 File a report only when a person asks for one, with `asked`.	人が依頼したときだけ報告を作成し、`asked` を付けます。
@@ -2205,6 +2213,7 @@ File name	ファイル名
 File not found.	ファイルが見つかりません。
 File the issue	Issue を作成
 File this report about Noe?	Noe についてこの報告を作成しますか?
+File with sparse patterns	スパースパターンを含むファイル
 Filed *.	* を作成しました。
 Filed a report	報告を作成しました
 Filed a report about Noe	Noe について報告を作成しました
@@ -2240,6 +2249,7 @@ Filters	フィルター
 Filters · *	フィルター · *
 Final address	最終的なアドレス
 Find	検索
+Find a branch, or name a new one	ブランチを探すか、新しい名前を入力
 Find a bug	バグを見つける
 Find a color	色を探す
 Find a command	コマンドを検索
@@ -2275,6 +2285,7 @@ Finding the sign-in page…	サインインページを探しています…
 Finish	終了
 Finish native background work first.	先にネイティブのバックグラウンド処理を終えてください。
 Finish sign-in	サインインを完了
+Finish the *	*を完了
 Finish the task	タスクを終了
 Finished	完了
 Finished missions	完了したミッション
@@ -2322,6 +2333,7 @@ Folder for new clones	新しいクローン用フォルダー
 Folder for new projects and clones	新しいプロジェクトとクローン用のフォルダ
 Folder for this thread	このスレッド用のフォルダ
 Folder in the repository	リポジトリ内のフォルダ
+Folder on *	*上のフォルダー
 Folder on a server	サーバー上のフォルダ
 Folders	フォルダ
 Folders of *	*のフォルダ
@@ -2339,6 +2351,7 @@ For a Linux computer or Apple silicon Mac without Noe. The installer checks the 
 For a helper, use `*` as the exact model argument to `delegate_task`, including any @account before the slash. Your own model stays as it is.	ヘルパーには、`delegate_task`のモデル引数として正確に`*`を使ってください。スラッシュの前の@accountがある場合はそれも含めます。ご自身のモデルは変更されません。
 For a shadow home choose Codex and Existing CLI sign-in on each server.	シャドウホームでは、各サーバーでCodexと既存のCLIサインインを選んでください。
 For a while	しばらくの間
+For all servers. Empty keeps them.	すべてのサーバーに適用。空欄なら、そのまま残します。
 For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.	自動化のため、バックアップ、復元、リハーサル、インストール確認の用途に限り、1時間有効なトークンを発行します。デバイスで取り消せます。
 For code, changes and files	コード、変更、ファイル用
 For dates and numbers	日付と数値
@@ -2440,6 +2453,7 @@ Gate exited with *, so no model started	ゲートが * で終了したため、�
 Gateway URL	ゲートウェイ URL
 Gave a pull request to a model	モデルにプルリクエストを渡しました
 Gave a secret to a model	モデルにシークレットを渡しました
+Gave conflicts to the model	競合をモデルに任せました
 Geist	Geist
 Gemini Carbon (High)	Gemini Carbon (High)
 Gemini Carbon (Low)	Gemini Carbon (Low)
@@ -2472,7 +2486,11 @@ Git	Git
 Git actions	Gitアクション
 Git address	Gitアドレス
 Git address or folder on this server	このサーバー上の Git アドレスまたはフォルダー
+Git at the thread	スレッドの Git
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	Git は、開いているスレッドのリモート参照を取得して更新します。Noe を誰も使っていない間、定期チェックは一時停止します。実行中のターンは継続します。
+Git is busy	Git が処理中です
+Git is still busy with the step before.	Git は前の処理をまだ実行中です。
+Git of this thread cannot be reached right now.	このスレッドの Git に現在接続できません。
 Git repo	Git リポジトリ
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	GitCafe が更新するのはスタックのみで、このプルリクエストはどれにも含まれていません
@@ -2555,6 +2573,7 @@ Given up	中止
 Given up.	中止しました。
 Given. The model got a path and not the value.	指定済み。モデルには値ではなくパスが渡されました。
 Go	移動
+Go back	戻る
 Go back to *	* に戻る
 Go back to this	これに戻る
 Go home	ホームへ移動
@@ -2726,6 +2745,7 @@ How to get one	取得方法
 How work runs	作業の実行方法
 Hub off	ハブはオフ
 Hub ready	ハブの準備完了
+I understand	理解しました
 IN	IN
 Icon	アイコン
 Icon of *	* のアイコン
@@ -2787,6 +2807,7 @@ In progress	進行中
 In sections by state	状態別のセクションで
 In the background	バックグラウンドで
 In the browser of the thread	スレッドのブラウザーで
+In the data folder of the server	サーバーのデータフォルダー内
 In the folder of the project, for *	*用の、プロジェクトのフォルダー内
 In the group *	グループ * 内
 In the lists	リスト内
@@ -2971,6 +2992,7 @@ It is the last task already.	すでに最後のタスクです。
 It is the main conversation of *.	* のメインの会話です。
 It keeps its place and goes out when its turn comes.	順番は保持され、自分の番が来たら送信されます。
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	新しいスレッドでミッションを進めます。実行中のタスクはそのまま続き、完了済みのものは完了のままです。
+It leads to the tab Changes, where Git always is.	「変更」タブへ移動します。Git はそこにあります。
 It may be offline, or it still has an older version of Noe.	オフラインか、古いバージョンのNoeを使用している可能性があります。
 It opens in its own window, without the bars of the browser. Everything else stays the same.	ブラウザのバーのない独立したウィンドウで開きます。それ以外は変わりません。
 It runs already.	すでに実行中です。
@@ -3025,6 +3047,7 @@ Its conversation is archived and takes no messages.	このスレッドはアー�
 Its disk is almost full, so it takes no new work.	ディスクがほぼ満杯のため、新しい作業は受け付けません。
 Its disk is almost full.	そのディスクはほぼ満杯です。
 Its folder is `*`, seen from the folder of the project	そのフォルダーは、プロジェクトのフォルダーから見て`*`です
+Its mission is not finished.	このミッションはまだ完了していません。
 Its models could then work here with the rights that you choose. You go back there with a code.	その後、選んだ権限でモデルがここで動作できるようになります。コードを使ってそちらに戻ります。
 Its number, or the address of one in any repository	その番号、またはいずれかのリポジトリ内でのそのアドレス
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	プロセッサーが*%使用中のため、作業は順番を待ちます。すべてが遅くなります。
@@ -3073,6 +3096,7 @@ Keep my draft	下書きを保持
 Keep on top	上部に固定
 Keep open	開いたままにする
 Keep or discard the current new thread draft first.	先に現在の新しいスレッドの下書きを保持するか破棄してください。
+Keep ours	自分の変更を残す
 Keep pull requests on this device	このデバイスにプルリクエストを保持
 Keep quiet threads open while a pull request is open	プルリクエストが開いている間は、動きのないスレッドを開いたままにする
 Keep signed in	サインインの状態を維持
@@ -3176,6 +3200,7 @@ Leave out *	*を除外
 Leave the name and password out of the address. Sign in to Git on the server instead.	アドレスからユーザー名とパスワードを除き、代わりにサーバーで Git にサインインしてください。
 Leave the name and password out of the address. Use Settings, Source control to sign in.	アドレスからユーザー名とパスワードを除いてください。サインインするには、設定の「ソース管理」を使用してください。
 Leave them alone	そのままにする
+Leave them out	除外する
 Leaves a key there, so that you can repair, restart and remove it from here without a password. It also lets a machine join that cannot reach Noe itself.	そこに鍵を残すので、パスワードなしでここから修復、再起動、削除できます。Noe に直接接続できないマシンの参加も可能になります。
 Left out	除外済み
 Leftarrow	左矢印
@@ -3197,6 +3222,7 @@ Let another Noe in	別のNoeを招待
 Let maintainers push to this branch? Workflows that they change there can read secrets of the fork.	メンテナーにこのブランチへの push を許可しますか？そこで変更されるワークフローは、フォークのシークレットを読み取れてしまいます。
 Let the machine ask instead	代わりにマシンに確認させる
 Let the model go on at once	モデルをすぐに続行させる
+Let the model resolve them	モデルに解決させる
 Let the workflow run	ワークフローの実行を許可
 Let the workflows of this fork run? They can read what the repository gives to workflows.	このフォークのワークフローを実行させますか？リポジトリがワークフローに渡す情報を読み取れます。
 Let them go on	続行させる
@@ -3215,6 +3241,8 @@ Like messages	メッセージ風
 Like new threads	新しいスレッドと同様
 Like the latest commits of the repository	リポジトリの最新のコミットと同じ
 Like the rest of *	* の他の部分と同様
+Like the workspace	ワークスペースと同じ
+Like the workspace: *	ワークスペースと同じ: *
 Like this device	この端末と同じ
 Like titles and small texts	見出しや小さな文字と同じ
 Limit reached	上限に達しました
@@ -3318,6 +3346,7 @@ Load the pull request before you merge it.	マージする前にプルリクエ�
 Load the pull request first.	先にプルリクエストを読み込んでください。
 Load this issue first.	先にこのイシューを読み込んでください。
 Loading	読み込み中
+Loading branches…	ブランチを読み込み中…
 Loading files…	ファイルを読み込み中…
 Loading folders…	フォルダーを読み込み中…
 Loading more files…	さらにファイルを読み込んでいます…
@@ -3360,6 +3389,7 @@ Look first whether there is work	作業があるかどうか、まず確認す�
 Look for a real bug in this project. Show me where it is and how to prove it, before you change anything.	このプロジェクトで実際のバグを探してください。変更を加える前に、その場所と再現方法を示してください。
 Look for conversations again first.	まず会話を再度探してください。
 Look for new commits	新しいコミットを探す
+Look for news on the server	サーバーで更新を確認
 Look for provider updates	プロバイダーの更新を確認
 Look for the tool	ツールを探す
 Look in	探す場所
@@ -3371,6 +3401,7 @@ Look whether the name leads to the machine of Noe, and whether its port is open.
 Looked for new commits *.	*の新しいコミットを探しました。
 Looked for the tool	ツールを探しました
 Looking	確認中
+Looking at the folder…	フォルダーを確認しています…
 Looking for a title	タイトルを探しています
 Looking for a title…	タイトルを探しています…
 Looking…	確認中…
@@ -3403,6 +3434,7 @@ Maintainers may push to it	メンテナーがこれにプッシュできます
 Maintenance	メンテナンス
 Maintenance commands	メンテナンスコマンド
 Maintenance token	メンテナンストークン
+Make a branch before you push.	プッシュする前にブランチを作成してください。
 Make a code	コードを作成
 Make a key in the dashboard of Agent #, under API keys.	エージェント #のダッシュボードで、APIキーの下にキーを作成してください。
 Make a new link	新しいリンクを作成
@@ -3458,6 +3490,7 @@ Map of the servers	サーバーのマップ
 Mar	3月
 March	3月
 Mark a picture	画像をマーク
+Mark all	すべて選択
 Mark all as not viewed	すべて未表示にする
 Mark all as seen	すべて確認済みにする
 Mark all as viewed	すべて表示済みにする
@@ -3465,6 +3498,7 @@ Mark as done	完了にする
 Mark as new	未読にする
 Mark as new #	#を未読にする
 Mark as read	既読にする
+Mark none	すべて解除
 Mark of a test version	テスト版のマーク
 Mark read or unread	既読・未読を切り替える
 Mark reviewed	レビュー済みにする
@@ -3554,6 +3588,7 @@ Mocks	モック
 Mode	モード
 Model	モデル
 Model (Ctrl+Shift+M)	モデル (Ctrl+Shift+M)
+Model * of the open list	一覧のモデル *
 Model IDs, separated by commas	モデルID（カンマ区切り）
 Model command	モデルコマンド
 Model for new threads	新しいスレッドのモデル
@@ -3576,6 +3611,7 @@ Monthly API	月間API
 Monthly Auto	月次自動
 Monthly total	月間合計
 More	その他
+More about Git	Git について詳しく
 More about this theme	このテーマについて詳しく
 More answers	その他の回答
 More choices	その他の選択肢
@@ -3614,9 +3650,11 @@ Moved.	移動しました。
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	メインブランチにあり、独自の変更もコミットもないとき、プロジェクトのフォルダーを早送りします。
 Moving to * when this turn ends. Sending a message keeps it here instead.	このターンの終了時に * に移動します。メッセージを送信すると、ここに残ります。
 Moving to *. It makes the folder.	* に移動します。フォルダーを作成します。
+Much faster for projects with large files, on btrfs, xfs and APFS. Many small files gain nothing, and other disks take the usual way.	大きなファイルがあるプロジェクトでは大幅に高速です。btrfs、xfs、APFS で有効です。小さいファイルが多い場合は効果がなく、そのほかのディスクでは通常の方法を使います。
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILEで指定されたファイル /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json を読み取れません。
 Name	名前
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	以下のタスクのGitブランチ名を付けてください。タスクは別のエージェントが行います。開始も回答もしないでください。
+Name a file inside of the project.	プロジェクト内のファイル名を入力してください。
 Name a thread of the project.	プロジェクトのスレッドに名前を付けます。
 Name is needed.	名前が必要です。
 Name of a file	ファイル名
@@ -3628,6 +3666,7 @@ Name of the tab	タブの名前
 Name of the tool	ツールの名前
 Name one to $GUIDES_AT_ONCE pull requests.	1件から$GUIDES_AT_ONCE件までのプルリクエストに名前を付けてください。
 Name or id of the bot	ボットの名前またはID
+Name the branch	ブランチに名前を付ける
 Name the group.	グループに名前を付けてください。
 Name this thread	このスレッドに名前を付ける
 Name, such as notes.md	名前（例: notes.md）
@@ -3661,11 +3700,13 @@ Neutral	中立
 Never	なし
 Never connected	未接続
 Never settle by itself	自動では完了にしない
+Never tidy up	後片付けをしない
 Never used	未使用
 New	新規
 New agent	新しいエージェント
 New answer	新しい回答
 New bot	新しいボット
+New branch	新しいブランチ
 New contents	新しいコンテンツ
 New conversation	新しい会話
 New device signed in: *	新しいデバイスでサインインしました: *
@@ -3714,6 +3755,7 @@ New value	新しい値
 New value of *	* の新しい値
 New workspace	新しいワークスペース
 New worktree	新しいワークツリー
+New worktrees	新しいワークツリー
 New worktrees start from origin	新しいワークツリーは origin から開始されます
 Newest	最新
 Newest first	新しい順
@@ -3728,6 +3770,7 @@ Next message	次のメッセージ
 Next page	次のページ
 Next place	次の場所
 Next project	次のプロジェクト
+Next provider in the list of models	モデル一覧の次のプロバイダー
 Next run: *.	次回の実行: *。
 Next runs: *	次回の実行: *
 Next server	次のサーバー
@@ -3744,6 +3787,7 @@ No account of * has quota right now.	*のアカウントには現在利用枠が
 No accounts.	アカウントはありません。
 No actions yet	まだアクションはありません
 No active projects match.	一致するアクティブなプロジェクトはありません。
+No activity for # days.	#日間アクティビティがありません。
 No addresses for ports	ポートのアドレスはありません
 No agent has this in its title, project or activity.	このタイトル、プロジェクト、アクティビティを持つエージェントはありません。
 No agents yet	エージェントはまだありません
@@ -3758,7 +3802,9 @@ No bot or project	ボットもプロジェクトもありません
 No bots	ボットなし
 No bots yet	ボットはまだありません
 No bots.	ボットはありません。
+No branch has this name yet.	この名前のブランチはまだありません。
 No branch yet	まだブランチがありません
+No branch, at *	*にブランチがありません
 No browser errors recorded.	ブラウザーエラーは記録されていません。
 No change is left.	残っている変更はありません
 No changes	変更なし
@@ -3772,6 +3818,8 @@ No confirmation. Check Settings, Backups before trying again.	確認が取れま
 No connected worker machines.	接続されているワーカーマシンはありません。
 No connection	接続がありません
 No context was moved to or from this thread.	このスレッドとの間でコンテキストは移動されていません。
+No conversation of this project works on such a branch.	このプロジェクトのスレッドで、このブランチを使っているものはありません。
+No conversations from Claude Code or Codex were found outside Noe.	Noe の外で Claude Code や Codex のスレッドは見つかりませんでした。
 No conversations from Claude Code, Codex or Pi were found outside Noe.	Noe以外で、Claude Code、Codex、Piの会話は見つかりませんでした。
 No current message.	現在のメッセージはありません。
 No current turn.	現在のターンはありません。
@@ -3786,6 +3834,7 @@ No extra trigger	追加のトリガーはありません
 No failures recorded.	失敗は記録されていません。
 No file has these letters in its name.	この文字を名前に含むファイルはありません。
 No files were changed. Another Git command works in this folder right now, so the files cannot go back. Try again in a moment. If nothing runs there, a command was cut off: delete /tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock.	ファイルは変更されていません。このフォルダーでは別のGitコマンドが現在動作しているため、ファイルを元に戻せません。しばらくしてから再試行してください。何も実行されていない場合は、コマンドが途中で中断されています。/tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock を削除してください。
+No folder fits the rules.	ルールに合うフォルダーはありません。
 No free threads	空いているスレッドはありません
 No group of machines is set up.	マシングループは設定されていません。
 No guide is wanted here.	ここではガイドは必要ありません。
@@ -3818,6 +3867,7 @@ No messages were written in this conversation yet.	この会話にはまだメ�
 No mission here so far. It plans itself, does the work in several threads and checks every result.	ここにはまだミッションがありません。ミッションは自ら計画を立て、複数のスレッドで作業を行い、すべての結果を確認します。
 No missions yet	ミッションはまだありません
 No missions.	ミッションがありません。
+No model could write the message. * Write it yourself.	モデルがメッセージを作成できませんでした。* ご自身で書いてください。
 No model matches.	一致するモデルがありません。
 No models yet. No server is connected.	まだモデルがありません。サーバーに接続されていません。
 No new title was found. *	新しいタイトルは見つかりませんでした。 *
@@ -3887,6 +3937,7 @@ No secrets.	シークレットがありません。
 No server	サーバーがありません
 No server can accept files right now.	現在、ファイルを受け付けられるサーバーはありません。
 No server can take files right now. Look at Servers.	今はファイルを受け付けられるサーバーがありません。サーバーを確認してください。
+No server can take this now. Look at Servers.	今はこの作業を処理できるサーバーがありません。サーバーを確認してください。
 No server can take this right now. Look at Servers.	現在これを実行できるサーバーはありません。サーバーを確認してください
 No server for bots can use * in this workspace. Sign in under Settings, Accounts, or look at Servers.	このワークスペースでは、ボットに*を使えるサーバーがありません。設定のアカウントでサインインするか、サーバーを確認してください。
 No server for work yet	作業用のサーバーはまだありません
@@ -3929,6 +3980,7 @@ No tasks	タスクはありません
 No tasks yet	タスクはまだありません
 No terminal yet	まだターミナルはありません
 No text, so there is nothing to compare.	テキストがないため、比較するものがありません
+No thread	スレッドがありません
 No thread has its folder here.	ここにフォルダーを持つスレッドはありません
 No thread open beside	横に開いているスレッドはありません
 No thread runs	スレッドの実行はありません
@@ -4131,6 +4183,7 @@ Nothing is running.	実行中のものはありません。
 Nothing needs you	対応が必要なものはありません
 Nothing new, so nobody got a message	新しいものがないため、誰にもメッセージは送られていません
 Nothing runs in this thread.	このスレッドでは何も実行されていません。
+Nothing to commit or push.	コミットまたはプッシュするものはありません
 Nothing to copy.	コピーするものはありません。
 Nothing to do, so no model started	実行する作業がないため、モデルは起動していません
 Nothing to do. When it lasts, look at the status page of TerraScale.	やることはありません。長引く場合は TerraScale のステータスページを確認してください。
@@ -4141,6 +4194,7 @@ Nothing to show.	表示するものはありません。
 Nothing waits for a person.	人の操作を待っているものはありません。
 Nothing waits here any more.	ここで待っているものはもうありません。
 Nothing waits.	待機中のものはありません。
+Nothing was cleaned up since Noe started.	Noe の起動以降、整理されたものはありません
 Nothing was finished in this fork since it parted.	分岐以降、このフォークで完了したものはありません。
 Nothing was found.	何も見つかりませんでした。
 Nothing yet. A request of a model in a project has this answer in its menu.	まだありません。プロジェクト内でモデルにリクエストすると、その回答がこのメニューに表示されます。
@@ -4156,6 +4210,7 @@ Noto Sans	Noto Sans
 Nov	11月
 November	11月
 Now	今
+Now on *.	現在 *。
 Now: *	現在: *
 Number	番号
 Number of a line	行番号
@@ -4177,6 +4232,7 @@ Offer at least the current turn.	少なくとも現在のターンを提示し�
 Offer guides for pull requests	プルリクエストのガイドを提供
 Offer to shorten them with the next message	次のメッセージで短縮を提案
 Offered for projects	プロジェクト向けに提供
+Official release of Antigravity	Antigravity の正式版
 Offline	オフライン
 Offline spare	オフライン予備
 Offline spare · default (on)	オフライン予備 · 既定（オン）
@@ -4184,6 +4240,7 @@ Offline spare · offline, unchanged	オフライン予備 · オフライン、�
 Offline. Nothing will be removed.	オフラインです。何も削除されません。
 Offline. Saved settings apply on reconnection.	オフラインです。保存済みの設定は再接続時に適用されます。
 Old logs	古いログ
+Old logs after days	日数が過ぎた古いログ
 Older	以前
 Oldest	最も古い
 Oldest first	古い順
@@ -4233,6 +4290,7 @@ Only a thread with full permission can schedule commands.	フルアクセス権�
 Only an app with full access can run routines.	フルアクセスを持つアプリだけがルーチンを実行できます。
 Only an app with full access can send events.	フルアクセスを持つアプリだけがイベントを送信できます。
 Only an idle thread with its own scratch folder can initialize Git here.	作業用フォルダーを持つ待機中のスレッドだけ、ここで Git を初期化できます。
+Only an installation owner can change the speech service.	音声サービスを変更できるのはインストールの所有者だけです。
 Only an owner can do that.	それを行えるのはオーナーだけです。
 Only an owner can do that. You are a collaborator in this workspace.	それを行えるのはオーナーだけです。あなたはこのワークスペースの共同編集者です。
 Only an owner may request the audit log.	監査ログを要求できるのはオーナーだけです。
@@ -4420,6 +4478,8 @@ OpenCode has no sign-in. It uses keys of other services.	OpenCode にサイン�
 OpenCode opencode v#	OpenCode opencode v#
 OpenCode server	OpenCode サーバー
 OpenCode · from the opencode.json of this project	OpenCode · このプロジェクトの opencode.json から
+OpenCode · from the opencode.json of this project*	OpenCode · このプロジェクトの opencode.json から*
+OpenCode: Not signed in	OpenCode: サインインしていません
 OpenCode: not signed in	OpenCode: サインインしていません
 OpenDyslexic	OpenDyslexic
 OpenRouter	OpenRouter
@@ -4445,10 +4505,12 @@ Opera	Opera
 Optional	任意
 Optional PKCS## key file	任意の PKCS## キーファイル
 Optional SSH alias such as delta or user@host for vscode://vscode-remote/ssh-remote+host/path links.	vscode://vscode-remote/ssh-remote+host/path リンク用の任意の SSH エイリアス(delta や user@host など)。
+Optional part of a branch or title	ブランチ名またはタイトルの任意の部分
 Optional part of the name	名前の任意の部分
 Optional path to SSH key on worker	ワーカー上の SSH キーへの任意のパス
 Optional rules run hourly. Empty fields turn them off. Delete now runs the saved rules on this machine only.	任意のルールは毎時実行されます。空欄の項目はオフになります。「今すぐ削除」は、保存済みのルールをこのマシン上でのみ実行します。
 Optional, # to #	任意、# から #
+Optional. In Settings, Secrets, save NOE_STT_PROXY_URL as the server address and NOE_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.	任意です。設定 > シークレットで、NOE_STT_PROXY_URL にサーバーアドレスを、NOE_STT_PROXY_TOKEN にキーを保存します。ワーカーは、キーや音声を送らずに /health を確認します。
 Optional; leave blank to read from the thread's project	任意。空欄の場合はスレッドのプロジェクトから読み取ります
 Optional; uses EXPO_TOKEN or eas login if left blank	任意。空欄の場合は EXPO_TOKEN または eas login を使用します
 Options	オプション
@@ -4480,6 +4542,7 @@ Other programs	その他のプログラム
 Other repositories	その他のリポジトリ
 Other repositories…	その他のリポジトリ…
 Other servers	その他のサーバー
+Other ways to commit	その他のコミット方法
 Other ways to sign in	他のサインイン方法
 Others	その他
 Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.	また、見ていないスレッドが完了したとき、または対応が必要なときは、メモでお知らせします。スクリーンリーダーでも読み上げられます。
@@ -4521,6 +4584,7 @@ Panel hidden	パネルを非表示
 Panel is wide	パネルを広く
 Panel over the whole window	ウィンドウ全体に重ねるパネル
 Panel shown	パネルを表示
+Panel tabs. Move a tab with Alt+Shift+Left or Right.	パネルのタブ。Alt+Shift+左または右でタブを移動します。
 Passed	合格
 Passed. *	成功。 *
 Passing	合格中
@@ -4592,12 +4656,14 @@ Phones show a PDF only by itself.	スマートフォンではPDFを単独で表�
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	スマホでは、有効なタブのうち最初の4つと、下部の設定を表示します。この端末に保存されます。
 Photos	写真
 PhpStorm	PhpStorm
+Pi	Pi
 Pi #	Pi #
 Pick from the page	ページから選択
 Picture	画像
 Picture of the project	プロジェクトの画像
 Pictures and recordings. Cookies and chat attachments stay.	写真と録音。Cookie とチャットの添付ファイルは残ります。
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	写真と録音。Cookieとチャットの添付ファイルは残ります。#〜#日。空欄でオフ。
+Pictures of browsers after days	日数が過ぎたブラウザーの画像
 Pig	Pig
 Pin	ピン留め
 Pin #	ピン #
@@ -4641,14 +4707,17 @@ Prefer	優先
 Preferred microphone	優先するマイク
 Prefix before the signature	署名の前に付ける接頭辞
 Premium	プレミアム
+Prepare browser	ブラウザーを準備
 Prepare download	ダウンロードを準備
 Prepared *	*を準備しました
 Prepared a release on an agent	エージェントでリリースを準備しました
+Prepared the worker browser	ワーカーのブラウザーを準備しました
 Prepares its folder	そのフォルダーを準備します
 Prepares the folder	フォルダーを準備します
 Preparing	準備中
 Preparing the private repository…	プライベートリポジトリを準備中…
 Preparing the repositories…	リポジトリを準備中…
+Preparing the worktree	ワークツリーを準備しています
 Presentation template	プレゼンテーションテンプレート
 Press a half to use it only for the light or the dark mode.	片側を押すと、ライトモードまたはダークモードのみで使用します。
 Press the keys	キーを押す
@@ -4724,6 +4793,7 @@ Provide a non-empty query.	空でないクエリを入力してください。
 Provide a question and # to # choices.	質問と#〜#個の選択肢を入力してください。
 Provide the issue or pull request number.	課題またはプルリクエストの番号を入力してください。
 Provider	プロバイダー
+Provider before in the list of models	モデル一覧ではプロバイダーを前に表示
 Provider checks in minutes	プロバイダーのチェック間隔（分）
 Provider default	プロバイダーの既定
 Provider limit reached	プロバイダーの上限に達しました
@@ -4736,7 +4806,10 @@ Publish	公開
 Publish *	* を公開
 Publish completed turns	完了したターンを公開
 Publish repository	リポジトリを公開
+Publish the branch	ブランチを公開
 Published. The branch * is pushed.	公開しました。ブランチ * をプッシュしました。
+Pull	プル
+Pull *	* をプル
 Pull request	プルリクエスト
 Pull request *	プルリクエスト *
 Pull request URL or number	プルリクエストの URL または番号
@@ -4755,9 +4828,11 @@ Pull requests:	プルリクエスト:
 Pull to refresh	引っ張って更新
 Purpose	目的
 Push	プッシュ
+Push *	* をプッシュ
 Push message (iOS)	プッシュ通知 (iOS)
 Push with	次でプッシュ
 Pushed	プッシュされた
+Pushed *	* をプッシュしました
 Pushing the branch…	ブランチをプッシュしています…
 Pushing the private branch…	プライベートブランチをプッシュしています…
 Pushing to *…	* にプッシュしています…
@@ -4838,6 +4913,7 @@ Read-only copies of a conversation at the moment they were made. No sign-in requ
 Reading	読み込み中
 Reading aloud	読み上げ中
 Reading counters…	カウンターを読み込み中…
+Reading ignored files requires permission to read files.	無視されたファイルを読むには、ファイルの読み取り権限が必要です。
 Reading speed	読む速度
 Reading the log…	ログを読み込んでいます…
 Reading the older database on the worker…	ワーカーで古いデータベースを読み込んでいます…
@@ -4961,6 +5037,7 @@ Remove this recovered draft from the list? Your original export stays unchanged.
 Remove this shortcut	このショートカットを削除
 Remove this theme? Who uses it goes back to Noe.	このテーマを削除しますか？使用中のユーザーはNoeのテーマに戻ります。
 Remove variable	変数を削除
+Remove worktrees that nobody needs	不要なワークツリーを削除
 Removed	削除しました
 Removed # documents.	# 件のドキュメントを削除しました。
 Removed a person	人を削除しました
@@ -4973,6 +5050,7 @@ Removed old backup	古いバックアップを削除しました
 Removed old backup *. Verified the newest generation.	古いバックアップ * を削除しました。最新の世代を確認しました。
 Removed project	プロジェクトを削除しました
 Removed.	削除しました。
+Removes folders that nobody needs. Branches, commits and conversations stay, and a folder comes back with the next message.	誰も必要としていないフォルダーを削除します。ブランチ、コミット、会話は残ります。フォルダーは次のメッセージで戻ります。
 Removes these # documents.	これらの # 件のドキュメントを削除します。
 Rename	名前を変更
 Rename or move	名前を変更または移動
@@ -4998,6 +5076,7 @@ Replace	置き換え
 Replace draft	下書きを置き換え
 Replace key	キーを置き換え
 Replace one unique string, or apply up to # ordered edits. If any edit fails, nothing changes.	一意の文字列を1つ置き換えるか、順序指定の編集を最大#件適用します。いずれかの編集が失敗した場合、何も変更されません。
+Replace the branch on the server	サーバー上のブランチを置き換える
 Replace the invalid time zone with UTC or an invalid tidy hour with #? Other settings stay unchanged.	無効なタイムゾーンをUTCに、または無効な整理時刻を#時に置き換えますか? 他の設定は変更されません
 Replace value	値を置き換え
 Replace with	置換
@@ -5146,6 +5225,7 @@ RubyMine	RubyMine
 Rule approved and enabled.	ルールを承認して有効にしました。
 Rule prompt: *	ルールのプロンプト: *
 Rules	ルール
+Rules for this project	このプロジェクトのルール
 Rules for titles	タイトルのルール
 Run	実行
 Run *	*を実行
@@ -5254,12 +5334,14 @@ Say which model or effort it should have.	どのモデルまたは推論の強�
 Say who can start it.	誰が開始できるかを書いてください。
 Scala	Scala
 Scan	スキャン
+Scan Claude Code and Codex sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	ワーカーサーバー上の Claude Code と Codex のセッションをスキャンします（直近#日）。最近の会話が#件以上あるリポジトリは、あらかじめ選択されます。
 Scan Claude Code, Codex and Pi sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	ワーカーサーバー上の Claude Code、Codex、Pi のセッションをスキャンします（直近 # 日）。直近の会話が # 件以上あるリポジトリは事前に選択されます。
 Scan QR code	QR コードを読み取る
 Scan pairing QR code	ペアリング用の QR コードを読み取る
 Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.	スマートフォンでこの QR コードを読み取って Noe を開き、「ホーム画面に追加」を選択してください。または、ワンタイムのペアリングコードを作成して、スマートフォンに直接サインインすることもできます。
 Scan to open this installation and sign in. To install it, choose Add to Home Screen in your browser.	読み取るとこのインストールを開いてサインインできます。インストールするには、ブラウザで「ホーム画面に追加」を選択してください。
 Scanned or imported CLI conversations	スキャンまたはインポートした CLI の会話
+Scanning Claude Code and Codex folders on the worker…	ワーカー上の Claude Code と Codex のフォルダーをスキャンしています…
 Scanning Claude Code, Codex and Pi folders on the worker…	ワーカー上の Claude Code、Codex、Pi のフォルダをスキャンしています…
 Scanning for a QR code…	QR コードをスキャンしています…
 Schedule	スケジュール
@@ -5454,9 +5536,11 @@ Settle after days	日後に完了にする
 Settle or open again	完了にするか、再度開く
 Settle quiet threads after days	無操作のスレッドを何日後に完了にする
 Settle selected	選択したものを完了にする
+Settle the conflict first	先に競合を解決してください
 Settled	完了
 Settled *	* 完了
 Settled a thread	スレッドを完了にしました
+Settled for # days.	完了にしてから#日
 Settled or archived worktrees	完了またはアーカイブ済みのワークツリー
 Settled or reopened a thread	スレッドを完了または再開しました
 Settled threads	完了したスレッド
@@ -5546,6 +5630,7 @@ Show limits	上限を表示
 Show models	モデルを表示
 Show more	さらに表示
 Show more (#)	さらに表示 (#)
+Show new subagents first. Otherwise show changes if at least # files or # lines changed. Your choice to open or close a tab takes priority.	新しいサブエージェントを先に表示します。それ以外は、#ファイル以上または#行以上変更されたときに変更内容を表示します。タブを開閉する操作が優先されます。
 Show older comments	古いコメントを表示
 Show only this project	このプロジェクトだけを表示
 Show or hide the menu	メニューを表示または非表示
@@ -5557,6 +5642,7 @@ Show remaining	残りを表示
 Show replies as they arrive	返信は届いた順に表示
 Show services	サービスを表示
 Show skills in the / menu	/ メニューにスキルを表示
+Show the branch above the conversation	会話の上にブランチを表示
 Show the combined memory and CPU of monitored processes above the history chart.	監視中のプロセスのメモリと CPU の合計を履歴グラフの上に表示します。
 Show the effort as bars	作業量をバーで表示
 Show the files	ファイルを表示
@@ -5637,6 +5723,8 @@ Sign out *? It stops at once.	*からサインアウトしますか？すぐに�
 Sign out all other devices	他のすべてのデバイスからサインアウト
 Sign out and close any pending sign-in before removing this account.	このアカウントを削除する前に、サインアウトし、保留中のサインインを閉じてください。
 Sign out every device and token except this one? They stop at once.	このデバイスとトークン以外のすべてからサインアウトしますか？すぐに停止します。
+Sign out everywhere	すべての場所からサインアウト
+Sign out here and on every device, revoke your tokens and cancel unused device and app codes? Make sure you can sign in again with TerraScale. Your TerraScale password stays the same.	この端末とすべての端末からサインアウトし、トークンを取り消して、未使用のデバイスコードとアプリコードをキャンセルしますか？TerraScale で再びサインインできることを確認してください。TerraScale のパスワードは変わりません。
 Sign out of * for everyone using this server?	このサーバーを使用しているすべてのユーザーについて * からサインアウトしますか?
 Sign out of *?	* からサインアウトしますか?
 Sign out of Antigravity on *? Active turns sharing this login stop. Threads keep their history.	*でAntigravityからサインアウトしますか？このログインを共有しているアクティブなターンは停止します。スレッドの履歴は残ります。
@@ -5668,6 +5756,7 @@ Signed out # *.	*を#件サインアウトしました。
 Signed out *.	*からサインアウトしました。
 Signed out a device	デバイスをサインアウトしました。
 Signed out all other devices	他のすべてのデバイスをサインアウトしました。
+Signed out everywhere and revoked unused access codes	すべての場所からサインアウトし、未使用のアクセスコードを取り消しました
 Signed out of a forge	フォージからサインアウトしました
 Signed out there, so nothing is sent	そこでサインアウトしたため、何も送信されません
 Signing in is not set up yet. Add the OAuth client of TerraScale.	サインインはまだ設定されていません。TerraScaleのOAuthクライアントを追加してください。
@@ -5722,6 +5811,7 @@ Solarized, Nord, Dracula	Solarized、Nord、Dracula
 Solid menus and dialogs	メニューとダイアログを不透明に
 Some files were skipped	一部のファイルをスキップしました
 Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.	一部のモデルは長いプロンプトで料金が高くなります。Claude CodeとOpenCodeはこれを自ら計算し、Noeはその合計を使います。それ以外では短いプロンプトの料金で計算します。
+Some selected files could not be copied. Existing files were kept.	選択したファイルの一部はコピーできませんでした。既存のファイルは残しました。
 Somebody	誰か
 Somebody asked for changes	誰かが変更を依頼しました
 Somebody changed this pull request. Load it again.	このプルリクエストは別のユーザーによって変更されました。再読み込みしてください。
@@ -5760,6 +5850,9 @@ Spacing	間隔
 Spain	スペイン
 Sparse checkout patterns	スパースチェックアウトのパターン
 Sparse patterns	スパースパターン
+Speech proxy	音声プロキシ
+Speech proxy: *	音声プロキシ: *
+Speech service only	音声サービスのみ
 Speed of the panels	パネルの速度
 Speeds	速度
 Spent today	今日の利用量
@@ -5790,6 +5883,7 @@ Start anyway, and the work waits	そのまま開始すると作業は待機し�
 Start camera	カメラを開始
 Start condition # with body., headers. or query.	body.、headers.、query. のいずれかで開始条件 # を指定
 Start from branch	ブランチから開始
+Start from the newest state	最新の状態から開始
 Start in the background	バックグラウンドで開始
 Start it again on the page of servers.	サーバーのページでもう一度開始してください。
 Start it again on the page of the server.	サーバーのページで再度開始してください。
@@ -5801,6 +5895,8 @@ Start side chat	サイドチャットを開始
 Start the ID with a letter. Use up to # letters, digits, dashes or underscores.	IDは文字で始めてください。使用できるのは、#文字以内の英数字、ハイフン、アンダースコアです。
 Start the agent again	エージェントを再起動
 Start the agent of * again? What runs there stops, and can go on afterwards.	* のエージェントを再起動しますか? 実行中の処理は停止しますが、後から再開できます。
+Start the model	モデルを開始
+Start the new branch from	新しいブランチの開始元
 Start the sign-in again.	もう一度サインインを開始してください。
 Start this	これを開始
 Start this task again in a new thread? Its evidence is taken back. The old thread stays.	このタスクを新しいスレッドでもう一度開始しますか？ 証拠は取り消されます。古いスレッドは残ります。
@@ -5856,6 +5952,7 @@ Status and messages	ステータスとメッセージ
 Status in the title of the window	ウィンドウのタイトルにステータスを表示
 Status in window title	ウィンドウタイトルのステータス
 Status is the start of a turn, when it needs you, and its end. Everything also names the current step.	ステータスは、ターンの開始、対応が必要なとき、ターンの終了を示します。すべての状態で現在の手順の名前も表示されます。
+Stay on it	このままにする
 Steps of the model	モデルのステップ
 Still waiting. Check Settings, Backups before trying again.	まだ待機中です。再試行する前に、設定とバックアップを確認してください。
 Stop	停止
@@ -5978,13 +6075,17 @@ Tags…	タグ…
 Taiwan	台湾
 Take * away	*を外す
 Take * away from this thread	このスレッドから*を外す
+Take * into the commit	* をコミットに含める
 Take * out of the project	プロジェクトから*を外す
 Take * out of this thread	このスレッドから*を外す
 Take back	取り消す
 Take back every choice on this page? Your themes stay.	このページのすべての選択を取り消しますか？テーマはそのまま残ります
+Take back the changes in *	* の変更を取り消す
+Take back the changes in *? You can undo this right after.	* の変更を取り消しますか？この操作は直後に元に戻せます。
 Take back this change and every later change of the plan? Finished work stays.	この変更と、以降の計画の変更をすべて取り消しますか？完了した作業は残ります。
 Take back this setting in # *?	#*のこの設定を元に戻しますか？
 Take credits of agents out of the messages of merges	マージのメッセージからエージェントのクレジットを外す
+Take into the commit	コミットに取り込む
 Take it away from this thread	このスレッドから外す
 Take it from #Password	#Password から取得
 Take off the top	先に差し引く
@@ -5998,6 +6099,7 @@ Take the approval back	承認を取り消す
 Take the link away	リンクを外す
 Take the password out of the address and write it as a header.	パスワードをアドレスから取り除き、ヘッダーとして書いてください。
 Take the password out of the address. The workers use their own access to Git.	アドレスからパスワードを取り除いてください。ワーカーは各自の Git アクセスを使います。
+Take theirs	相手の変更を採用
 Take these changes back?	これらの変更を取り消しますか？
 Take this away from *	*からこれを外す
 Take this charge of * back?	この担当を*から取り戻しますか？
@@ -6054,6 +6156,7 @@ Test *	* をテスト
 Test connection	接続をテスト
 Test finished sound	完了時のサウンドをテスト
 Test needs-you sound	要対応時のサウンドをテスト
+Test speech proxy	音声プロキシをテスト
 Tested an OpenTelemetry destination	OpenTelemetry の送信先をテストしました
 Testing	テスト中
 Testing connection…	接続をテストしています…
@@ -6091,6 +6194,7 @@ That server is gone. Choose another and save again.	そのサーバーはなく�
 That thread may do more than this link, so you cannot write to it.	このスレッドはこのリンクより多くの操作ができるため、書き込めません。
 That turn is no longer running.	このターンはもう実行されていません。
 That worker is offline.	そのワーカーはオフラインです。
+The * can be finished	* は完了できます
 The GitHub code expired. Sign in again.	GitHubのコードの有効期限が切れました。もう一度サインインしてください。
 The JSON list of stops	停止地点のJSONリスト
 The MCP server could not complete the request.	MCP サーバーがリクエストを完了できませんでした。
@@ -6141,6 +6245,7 @@ The approval has expired. Start again.	承認の有効期限が切れました�
 The arguments are larger than # MB.	引数が # MB を超えています。
 The arguments are no JSON object.	引数はJSONオブジェクトではありません。
 The arguments do not fit	引数が合いません
+The attached files are on another server than the folder of the project. Send them after the first message.	添付ファイルはプロジェクトのフォルダとは別のサーバーにあります。最初のメッセージの後に送信してください。
 The balance at Agent # is used up. Add money there.	エージェント # の残高がありません。そこでチャージしてください。
 The base cannot be brought in, because both changed the same lines.	両方が同じ行を変更しているため、ベースを取り込めません。
 The base cannot be brought in. Both changed the same lines, or there are new commits.	ベースを取り込めません。両方が同じ行を変更したか、新しいコミットがあります。
@@ -6157,6 +6262,7 @@ The brain never runs work itself. Add a server for bots and one for workers.	ブ
 The branch and its changes	ブランチとその変更
 The branch conflicts with *.	ブランチが * と競合しています。
 The branch is up to date.	ブランチは最新です。
+The branch of this thread, and everything about Git	このスレッドのブランチと Git のすべて
 The browser blocked opening a new window.	ブラウザが新しいウィンドウを開くのをブロックしました。
 The browser cannot read this. Folders cannot be sent, pack them first.	ブラウザーではこれを読み取れません。フォルダーは送信できないので、先に圧縮してください。
 The browser did not allow copying.	ブラウザでコピーが許可されませんでした。
@@ -6210,8 +6316,10 @@ The data is larger than # kB.	データが # kB を超えています。
 The data is not JSON.	データが JSON ではありません。
 The database of Noe	詳細にはファイル名が含まれている場合があります。誰かに送る前に確認してください。
 The deadline has passed, and Noe has not heard of *. Look yourself, and decide whether to wait again.	期限を過ぎましたが、Noe から * の連絡がありません。ご自身で確認し、引き続き待つかどうかを判断してください。
+The demo routes conflict.	デモのルートが競合しています。
 The details can have names of files in them. Look before you send them to somebody.	Noeのデータベース
 The disk is almost full. This server takes no new work until # GB are free. What runs goes on.	ディスクの空きがほぼありません。# GB の空きができるまで、このサーバーは新しい作業を受け付けません。実行中の処理はそのまま続行されます。
+The disk is almost full. This server takes no new work until # GB are free. What runs goes on. Programs fail once it is full.	ディスクの空きがほとんどありません。# GB 空くまで、このサーバーは新しい作業を受け付けません。実行中の処理は続きます。ディスクがいっぱいになると、プログラムは失敗します。
 The disk of * is almost full.	*のディスクがほぼいっぱいです。
 The disk of its server is almost full.	そのサーバーのディスクがほぼいっぱいです。
 The document count differs from the manifest.	ドキュメント数がマニフェストと一致しません。
@@ -6224,6 +6332,7 @@ The end of the file.	ファイルの末尾です。
 The event is added below, marked as information.	イベントは下に情報として追加されます。
 The event is gone.	イベントは削除されました。
 The event was not kept.	イベントは保持されませんでした。
+The fields below only count with own rules.	下の項目は、独自のルールがある場合にのみ有効です。
 The file cannot be read.	ファイルを読み取れません。
 The file changed after you opened it.	ファイルは開いた後に変更されました。
 The file changed meanwhile. Read the new commands first.	その間にファイルが変更されました。先に新しいコマンドを確認してください。
@@ -6266,8 +6375,10 @@ The folder is on another branch	フォルダーは別のブランチにありま
 The folder is there again.	フォルダーが再び見つかりました。
 The folder itself	フォルダー自体
 The folder of * is gone	* のフォルダーがなくなりました
+The folder of a project needs a server of your own.	プロジェクトのフォルダには、専用のサーバーが必要です。
 The folder of the project	プロジェクトのフォルダー
 The folder of the project is gone	プロジェクトのフォルダーがなくなりました
+The folder of the project is on *. Switch it in the tab Changes, or take a new worktree.	プロジェクトのフォルダは * にあります。「変更」タブで切り替えるか、新しいワークツリーを作成してください。
 The folder of this thread has no repository of Git, so there are no changes to show.	このスレッドのフォルダーには Git リポジトリがないため、表示する変更はありません。
 The folder of this thread is gone. Choose below what should happen.	このスレッドのフォルダーがなくなりました。以下から対応を選んでください。
 The form could not be read.	フォームを読み取れませんでした。
@@ -6336,6 +6447,7 @@ The memory could not be shortened	メモリを短くできませんでした
 The mention is copied.	メンションをコピーしました。
 The message	メッセージ
 The message is empty.	メッセージが空です。
+The message is longer than # characters.	メッセージは # 文字を超えています。
 The message waits for its own turn.*	メッセージは自分のターンを待っています。*
 The message was not sent to every model.	メッセージはすべてのモデルに送信されませんでした。
 The messages stay in the middle	メッセージは中央に残ります
@@ -6379,6 +6491,7 @@ The name * is reserved.	名前 * は予約されています。
 The name * may only have letters, digits and _.	名前 * には英字、数字、_ のみ使用できます。
 The name at the tracker	トラッカーの名前
 The name has more than # characters.	名前は#文字を超えています。
+The name is copied.	名前をコピーしました。
 The name needs # to # characters.	名前は # から # 文字である必要があります。
 The name needs # to # small letters, digits or dashes, such as github.	名前は # から # 文字の小文字、数字、ハイフンである必要があります（例：github）。
 The name noe is taken by the tools of Noe.	名前 noe は Noe のツールによって使用されています。
@@ -6507,6 +6620,7 @@ The release changed. Review the new version before switching.	リリースが変
 The remote changed. Review the new address first.	リモートが変更されました。まず新しいアドレスを確認してください。
 The remote did not answer: *	リモートが応答しませんでした: *
 The repository and remote are ready, but the push failed. * Check the sign-in in Settings, Source control, then retry Push in Changes.	リポジトリとリモートの準備はできましたが、プッシュに失敗しました。 * 設定 > ソース管理でサインインを確認してから、変更の「プッシュ」を再試行してください。
+The repository is there. The worker is copying the selected files.	リポジトリはあります。ワーカーが選択したファイルをコピーしています。
 The repository of *	* のリポジトリ
 The request does not say how long it is.	リクエストには長さが示されていません
 The request has no signature. Set the secret where it is sent from.	リクエストに署名がありません。送信元でシークレットを設定してください
@@ -6594,6 +6708,7 @@ The server's sign-in changed. Try again.	サーバーのサインイン情報が
 The servers look every # seconds.	サーバーは # 秒ごとに確認します。
 The servers look only when you ask.	サーバーは依頼があった場合にのみ確認します。
 The servers looked *.	サーバーは * を確認しました。
+The servers looked just now.	サーバーを先ほど確認しました。
 The service lists no models.	サービスにモデルが一覧表示されていません。
 The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Noe user service.	サービスはエージェントを自動的に起動します。再起動、修復、削除は、Noe のユーザーサービスでインストールされた待機中のエージェントに対してのみ行えます。
 The session has ended or somebody ended it. Sign in again.	セッションが終了したか、誰かが終了させました。再度サインインしてください。
@@ -6619,6 +6734,7 @@ The skill * is not a readable text. Your message did not change.	スキル * は
 The skill could not be read. Your message did not change.	スキルを読み込めませんでした。メッセージは変わっていません。
 The skill was not proposed. *	スキルは提案されませんでした。 *
 The skills registry could not be reached.	スキルのレジストリに接続できませんでした。
+The source is unavailable. The selected files were not copied.	コピー元が利用できません。選択したファイルはコピーされませんでした。
 The stack does not merge by itself any more. *	スタックはもう自動ではマージされません。 *
 The store is limited to # kB.	ストアの上限は # kB です。
 The summary is ready before the memory is full, so a turn does not stop. It uses tokens even when nobody needs it	メモリがいっぱいになる前に要約が準備されるため、ターンは止まりません。誰も必要としていなくてもトークンを使います
@@ -6647,9 +6763,11 @@ The thread for the guide could not be made.	ガイド用のスレッドを作成
 The thread goes on there with its conversation and its files, also what is not committed or pushed. *	スレッドは、会話とファイル、コミットやプッシュされていない変更を含めて、そのまま続きます。 *
 The thread goes on with your message.	スレッドはあなたのメッセージで続きます。
 The thread has your message.*	スレッドにあなたのメッセージがあります。*
+The thread is being prepared.	スレッドを準備しています。
 The thread is gone.	スレッドはもうありません。
 The thread is no longer waiting for a folder.	スレッドはもうフォルダーを待っていません。
 The thread is on another Noe that is not linked any more.	このスレッドは、もう連携されていない別の Noe にあります。
+The thread is settled.	スレッドは完了済みです。
 The thread starts with it now.	スレッドは今からこれで始まります。
 The thread still works. Call wait_thread again.	スレッドはまだ動いています。wait_thread をもう一度呼び出してください。
 The thread that this one came from is gone.	このスレッドの元になったスレッドはもうありません。
@@ -6660,6 +6778,7 @@ The thread was stopped. *	スレッドは停止されました。 *
 The thread with the work is gone, so nothing can be checked.	作業のあったスレッドがなくなったため、確認できる内容がありません。
 The thread works right now. The message comes after this turn.	スレッドは今動いています。メッセージはこのターンのあとに送られます。
 The thread works right now. Your message waits for the end of that.*	スレッドは今作業中です。あなたのメッセージは、その作業の終了を待ちます。*
+The thread works.	スレッドは作業中です。
 The time to wait is over.	待機時間が過ぎました。
 The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.	タイトルは Working、Needs approval、Needs your input のいずれかで始まり、その後にスレッドとプロジェクトが続きます。共有画面では他の人にも見えます。
 The title cannot be empty.	タイトルは空にできません。
@@ -6717,7 +6836,11 @@ The worker returned invalid workflow data.	ワーカーが無効なワークフ�
 The worker stopped twice without a result, evidence or a question.	ワーカーが結果、根拠、質問のないまま2回停止しました。
 The workflow runs now.	ワークフローを実行しています。
 The workspace of this invitation is gone. Ask for a new one.	この招待のワークスペースはもうありません。新しい招待を依頼してください。
+The worktree	ワークツリー
+The worktree is not ready	ワークツリーの準備ができていません
+The worktree is ready already.	ワークツリーは準備済みです。
 The worktree of # is still there	# のワークツリーはまだ残っています
+The worktree was tidied away. Its branch * is kept, and the folder comes back with the next message.	ワークツリーは整理されました。ブランチ * は残り、フォルダは次のメッセージで戻ります。
 Their own worktree, or the folder that the whole project shares. Without a choice a folder of a server is used as it is, and an address gets worktrees.	専用のワークツリー、またはプロジェクト全体で共有するフォルダーです。選択しない場合、サーバーのフォルダーはそのまま使われ、アドレスにはワークツリーが割り当てられます。
 Their work belongs to somebody who hears of it anyway.	その作業は、どのみち知らされる人のものです。
 Theme	テーマ
@@ -6764,11 +6887,13 @@ There is no Noe at this address that can be linked. It answered with status *.	�
 There is no active goal to pause.	一時停止できるアクティブなゴールはありません
 There is no bot *.	ボット * がありません。
 There is no bot like that.	そのようなボットはありません。
+There is no conflict any more.	もう競合はありません。
 There is no default model yet. New threads start here, with the model that * chooses.	まだ既定のモデルはありません。新しいスレッドは、*が選んだモデルで始まります。
 There is no device or token *.	デバイスまたはトークン * がありません。
 There is no enabled skill with that name.	その名前で有効になっているスキルはありません
 There is no entry with this id.	この ID のエントリはありません。
 There is no event *.	イベント * がありません。
+There is no folder yet. The next message makes it.	まだフォルダがありません。次のメッセージで作成されます。
 There is no goal to resume.	再開するゴールがありません
 There is no guide for this pull request. write_pull_request_guides starts one.	このプルリクエストのガイドはありません。write_pull_request_guides で作成を開始できます
 There is no image yet. It is built when machines are in use.	まだ画像はありません。マシンを使用すると作成されます。
@@ -6823,6 +6948,7 @@ There is no webhook like that.	そのようなWebhookはありません。
 There is no worker with that name.	その名前のワーカーはありません
 There is no workspace *.	ワークスペース * はありません。
 There is no workspace like that.	そのようなワークスペースはありません。
+There is none to wait for.	待つ必要はありません。
 There is nothing at this address	このアドレスには何もありません
 There is nothing at this address, or it is in a workspace that you may not enter.	このアドレスには何もありません。または、入ることができないワークスペースにあります。
 There is nothing at this address.	このアドレスには何もありません。
@@ -6950,6 +7076,7 @@ This context is no longer available.	このコンテキストは利用できな�
 This conversation cannot have a side chat.	この会話ではサイドチャットを開始できません
 This conversation cannot move: *	このスレッドは移動できません: *
 This conversation does not wait for background work any more.	この会話はもうバックグラウンドの作業を待ちません。
+This conversation has no project, so it has no worktree.	この会話にはプロジェクトがないため、ワークツリーもありません。
 This conversation is a copy of an earlier one, so that it can go another way. It has a folder of its own, the current one, with a copy of the files as they were when it was made. Where the conversation names the old folder, use the current one, and never change the old one.	このスレッドは、別の進め方ができるように、以前のスレッドをコピーしたものです。独自のフォルダーを持っており、それは現在のフォルダーで、作成時点のファイルのコピーが入っています。スレッド内で古いフォルダーの名前が出てきたら、現在のフォルダーを使い、古いフォルダーは決して変更しないでください。
 This conversation is a copy of an earlier one, so that it can go another way. It works on the same files as the old one.	このスレッドは、別の進め方ができるように、以前のスレッドをコピーしたものです。古いスレッドと同じファイルを扱います。
 This conversation is gone.	このスレッドはもうありません。
@@ -7026,6 +7153,7 @@ This is a question. Look, but change nothing. Your last message goes back as the
 This is a room. Only people write there.	これはルームです。書き込めるのは人だけです。
 This is a test version	これはテスト版です
 This is how Noe tells you that something needs you.	これは、何かあなたの対応が必要なとき Noe がお知らせする方法です。
+This is its folder already.	すでにこのフォルダです。
 This is no JSON.	JSONではありません。
 This is no address.	アドレスではありません。
 This is no email address.	これはメールアドレスではありません。
@@ -7043,6 +7171,7 @@ This is not a room.	これはルームではありません。
 This is not a theme.	これはテーマではありません。
 This is not a theme: *	これはテーマではありません：*
 This is not a theme: the text is not valid JSON.	これはテーマではありません：テキストが有効なJSONではありません。
+This is not a usable name for a branch.	ブランチ名として使用できない名前です。
 This is not a valid address for this forge.	このフォージでは有効なアドレスではありません。
 This is not the address of a pull request. *	これはプルリクエストのアドレスではありません。*
 This is not the address of an issue at a tracker that this workspace knows.	このワークスペースが認識しているトラッカーの課題のアドレスではありません。
@@ -7074,6 +7203,8 @@ This link shows one conversation only.	このリンクで表示できるのは�
 This link was taken back. Ask for a new one.	このリンクは取り消されました。新しいリンクを依頼してください。
 This link was used already, and each one works once. Ask for a new one.	このリンクはすでに使用されています。リンクはそれぞれ一度だけ使えます。新しいリンクを依頼してください。
 This log is unavailable. Refresh the list.	このログは利用できません。リストを更新してください。
+This machine cannot sleep in its current state.	このマシンは現在の状態ではスリープできません。
+This machine is not asleep.	このマシンはスリープしていません。
 This machine is not ready.	このマシンは準備ができていません。
 This message cannot be sent.	このメッセージは送信できません。
 This message cannot go into the running turn.	このメッセージは実行中のターンに入れることができません。
@@ -7151,6 +7282,7 @@ This server is not available.	このサーバーは利用できません。
 This server is not connected right now.	このサーバーは現在接続されていません。
 This server is not connected.	このサーバーは接続されていません。
 This server is offline.	このサーバーはオフラインです。
+This server still has to install the new version of Noe. Try again in a few minutes.	このサーバーでは Noe の新バージョンのインストールがまだ必要です。数分後にもう一度お試しください。
 This server was removed	このサーバーは削除されました
 This server was removed.	このサーバーは削除されました。
 This service needs a key.	このサービスにはキーが必要です。
@@ -7231,6 +7363,7 @@ This turn failed.	このターンは失敗しました。
 This turn has shown $REPORTS_IN_TURN reports already.	このターンでは$REPORTS_IN_TURN件のレポートが表示済みです。
 This turn is not in the conversation any more.	このターンはもう会話にありません。
 This turn was interrupted.	このターンは中断されました。
+This value belongs to a service.	この値はサービスに属しています。
 This value does not fit.	この値は形式に合いません。
 This version of Noe cannot restore one of the collections.	このバージョンの Noe では、コレクションのひとつを復元できません。
 This version of the plan cannot be read.	このバージョンのプランは読み込めません。
@@ -7246,6 +7379,8 @@ This workspace	このワークスペース
 This workspace cannot use server sign-ins.	このワークスペースではサーバーへのサインインを使用できません。
 This workspace may also use what the servers are signed in to themselves.	このワークスペースでは、サーバーが自身でサインインしているアカウントも使われる場合があります。
 This workspace uses only the accounts above. What the servers are signed in to themselves belongs to *.	このワークスペースは上のアカウントのみを使います。サーバー自身のサインインは * に属します。
+This worktree belongs to another project.	このワークツリーは別のプロジェクトに属しています。
+This worktree is on another server.	このワークツリーは別のサーバーにあります。
 This would block the browser managing Noe. Allow this client before applying the policy.	これを行うと、Noe を管理しているブラウザーをブロックします。ポリシーを適用する前に、このクライアントを許可してください。
 Thought	思考
 Thought * times	思考 *回
@@ -7290,6 +7425,9 @@ Thursday	木曜日
 Tides	潮汐
 Tidy hour	整理の時刻
 Tidy now	今すぐ整理
+Tidy up	整理
+Tidy up now	今すぐ整理
+Tidying up is running already.	整理はすでに実行中です。
 Time	時刻
 Time and state	時刻と状態
 Time of each message	各メッセージの時刻
@@ -7342,6 +7480,7 @@ Took a link back	リンクを取り消しました
 Took back a link for a device	デバイス用のリンクを取り消しました
 Took back an invitation	招待を取り消しました
 Took back the approval of layout commands	レイアウトコマンドの承認を取り消しました
+Took back the changes in *	* の変更を元に戻しました。
 Took over the browser of a thread	スレッドのブラウザーを引き継ぎました
 Took the budget away.	予算を取り除きました。
 Tool	ツール
@@ -7605,6 +7744,7 @@ Use this folder	このフォルダーを使用
 Use those for all projects	それらをすべてのプロジェクトで使う
 Use turn, all or force.	ターン、すべて、強制を使用
 Use unique, non-system variables.	一意で非システムの変数を使用
+Use up --demo for a local sample.	ローカルのサンプルには --demo を使用してください。
 Use up one account, then the next	アカウントを 1 つ使い切ったら、次のアカウントを使用
 Use without project	プロジェクトなしで使用
 Use workspace default	ワークスペースのデフォルトを使用
@@ -7674,6 +7814,7 @@ Wait for a connection to send files.	ファイルを送信するには接続を�
 Wait for a yes	はいの回答を待つ
 Wait for me	待機する
 Wait for running turns to finish.	実行中のターンが終わるまで待つ。
+Wait for the clone to finish.	クローンが完了するまでお待ちください。
 Wait for the current turn to finish before changing accounts.	アカウントを切り替える前に、現在のターンが終わるまで待つ。
 Wait for the database journal and backups before switching.	切り替える前に、データベースのジャーナルとバックアップの完了を待つ。
 Wait for the folder change to finish.	フォルダーの変更が完了するまでお待ちください。
@@ -7782,6 +7923,7 @@ What it remembers	覚えていること
 What it said	言ったこと
 What it should do	すべきこと
 What it takes care of. A few sentences are enough.	担当する内容。数文で十分です。
+What people ask for again and again can become a rule or a skill.	繰り返し求められることは、ルールまたはスキルにできます。
 What sends a message	メッセージを送信するもの
 What should a mission get done?	ミッションで何を達成しますか？
 What should change here?	ここで何を変更すべきですか?
@@ -7822,6 +7964,7 @@ When a limit starts again	上限がリセットされたとき
 When a model cannot go on without you, its question is listed here.	モデルがあなたの対応なしには進めないとき、その質問がここに表示されます。
 When a model gives a part of its work to another one, you see it here: what it does, and what came out of it.	モデルが作業の一部を別のモデルに渡すと、ここに表示されます。その処理内容と結果を確認できます。
 When a server is lost	サーバーが失われたとき
+When a settled thread has no commits of its own	完了済みのスレッドに独自のコミットがない場合
 When an event arrives	イベントが届いたとき
 When its plan is used up	プランを使い切ったとき
 When no server is there	サーバーがないとき
@@ -7829,6 +7972,7 @@ When or not	実行するかどうか
 When settled	完了にしたとき
 When something in Noe does not work, an agent can file a report about it. Reports stay here. Nothing goes to anybody outside.	Noe で何かうまく動かないとき、エージェントがそれについてレポートを提出できます。レポートはここに残ります。外部に送られることはありません。
 When the plans start again	プランが再開されたとき
+When the work is merged	作業がマージされたとき
 When this happens	これが起きたとき
 When to use it	使うタイミング
 Where	場所
@@ -7842,6 +7986,7 @@ Where these choices count	これらの選択が効く場所
 Where this choice counts	この選択が適用される場所
 Where this comes from	これの出どころ
 Where this setting comes from	この設定の出どころ
+Where worktrees are	ワークツリーの場所
 Which account each one uses is on the page Accounts.	それぞれが使うアカウントは、アカウントのページにあります。
 Which lamp is out?	どのランプが消えていますか?
 Which server connects	接続するサーバー
@@ -7885,6 +8030,7 @@ With commas between them	カンマで区切って
 With commas between them. Threads with some tags can be hidden, see Settings, Side list.	カンマで区切ります。一部のタグを付けたスレッドは非表示にできます。設定のサイドリストを参照してください。
 With its files	ファイルと一緒に
 With the keyboard	キーボードで
+With the last deleted thread	最後に削除したスレッドと一緒に
 With their sign-in, agents reach everything that it may do at GitHub, as GH_TOKEN on the server. Without it they use the tools of Noe.	サインインすると、エージェントはサーバー上で GH_TOKEN として、GitHub でできることすべてを利用できます。サインインしない場合は、Noe のツールを使います。
 Without * tokens that have no price	料金のない * トークンなし
 Without a choice of its own the project takes what counts for everything.	独自の選択がない場合、プロジェクトはすべてに対して有効なものを使います。
@@ -7910,6 +8056,7 @@ Work on a schedule	スケジュールで実行
 Work on this issue. Read it and its comments first.	この課題に取り組んでください。まず内容とコメントを読んでください。
 Work outside of Noe	Noe の外で作業
 Work server	作業サーバー
+Work server is overloaded	作業サーバーが過負荷です
 Work server · off	作業サーバー · オフ
 Work server: full	作業サーバー: 上限に到達
 Work toward this goal until every criterion is met: *	すべての基準を満たすまで、この目標に向けて作業する: *
@@ -7949,6 +8096,7 @@ Workspaces	ワークスペース
 Workspaces that may use them	使用を許可するワークスペース
 Workspaces that may use them. None means all	使用を許可するワークスペース。なしはすべてを意味します
 Worktree	ワークツリー
+Worktrees	ワークツリー
 Wrap	折り返し
 Wrap lines	行を折り返す
 Wrap long lines	長い行を折り返す
@@ -8017,6 +8165,7 @@ Write the email of your Atlassian account.	お使いの Atlassian アカウン�
 Write the input as a number, for example #.	入力を数字で書いてください。例: #
 Write the input from the cache as a number, for example #.	キャッシュからの入力を数字で書いてください。例: #
 Write the input that the cache keeps as a number, for example #.	キャッシュに保持する入力を数字で入力してください。例: #
+Write the message	メッセージを書く
 Write the message for a Git commit of the changes below. The first line says in the imperative what changes for people or developers: at most # characters and no period at its end. When there is more to know, add an empty line and a few short points. Answer with the message alone, without a code block.	以下の変更について Git コミットのメッセージを書いてください。1行目は命令形で、利用者や開発者にとって何が変わるかを書きます。最大 # 文字で、末尾にピリオドは付けないでください。補足が必要な場合は、空行を入れて短い箇条書きを数点加えてください。メッセージだけを、コードブロックなしで答えてください。
 Write the message from the changes	変更内容からメッセージを書く
 Write the model, and another one that it counts as.	モデルと、それとして数えるもう1つのモデルを書いてください。
@@ -8179,6 +8328,7 @@ pdf.js # (Apache #, Mozilla and contributors) ·	pdf.js # (Apache #、Mozilla �
 plan.md	plan.md
 projects	プロジェクト
 required must be true or false.	required は true か false である必要があります。
+seconds between looks	確認の間隔（秒）
 settings	設定
 settings.json exceeds # KiB. Nothing changed.	settings.json が # KiB を超えています。変更は行われませんでした。
 sh (#)	ショートカット (#)

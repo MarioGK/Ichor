@@ -22,6 +22,7 @@
 # of #	# / #
 # of # characters	# / #자
 # of # on	#개 중 #개 켜짐
+# of # on, # favorites, # hidden	# 중 # 켜짐, 즐겨찾기 #, 숨김 #
 # opens and closes them at once	#개를 한 번에 열고 닫음
 # operations · # warnings and errors	작업 # · 경고 및 오류 #
 # removed · # kept · # failed · # bytes recovered	#개 삭제 · #개 유지 · #개 실패 · #바이트 복구됨
@@ -74,6 +75,7 @@
 * at	*에서
 * attached files are only here.	* 첨부 파일은 여기에만 있습니다.
 * behind	* 뒤처짐
+* branches. Type a part of the name to find others.	* 브랜치. 이름 일부를 입력해 다른 브랜치를 찾으세요.
 * can be delivered.	* 전달할 수 있습니다.
 * cannot be used here.	* 여기서 사용할 수 없습니다.
 * cannot look for mentions.	* 멘션을 찾을 수 없습니다.
@@ -223,6 +225,7 @@
 * min	* 분
 * min left	* 분 남음
 * more	* 더보기
+* more are not listed.	그 밖의 *는 목록에 표시되지 않습니다.
 * more files are only in the diff.	*개 이상의 파일은 diff에만 있습니다.
 * more lines are not shown.	* 줄이 더 표시되지 않습니다.
 * more. Write the path to get there.	* 더. 거기까지 갈 경로를 입력하세요.
@@ -281,14 +284,17 @@
 * was asked too often.	* 요청이 너무 자주 들어왔습니다.
 * was closed before it was done.	*은(는) 끝나기 전에 닫혔습니다.
 * was linked already.	* 이미 연결되었습니다.
+* with a conflict	충돌이 있는 *
 * workflows run now.	* 워크플로가 지금 실행됩니다.
 * works on this	* 이 작업을 진행 중
 * works on this. Wait until it is given back, or ten minutes.	* 이 작업을 진행 중입니다. 돌려받을 때까지, 또는 10분 동안 기다리세요.
 * writes	* 쓰기
 A bot can be louder or quieter than the rest.	봇은 다른 것보다 더 많이 또는 더 적게 알릴 수 있습니다.
 A bot takes care of something for you. It remembers, and gives work to its own agents.	봇은 대신 일을 맡아 처리합니다. 기억하고, 자신의 에이전트에게 작업을 나눠 줍니다.
+A guest link works once, in one browser, for # hours. The guest watches live and can propose messages that wait for your approval.	게스트 링크는 한 브라우저에서 한 번, # 시간 동안 사용할 수 있습니다. 게스트는 실시간으로 보면서 승인을 기다리는 메시지를 제안할 수 있습니다.
 A mission plans itself, does the work in several threads and checks every result with a second agent.	미션은 스스로 계획을 세우고, 여러 스레드에서 작업을 수행하며, 두 번째 에이전트로 모든 결과를 확인합니다.
 A server runs either bots or workers, never both.	서버는 봇 또는 워커 중 하나만 실행하며, 둘을 동시에 실행하지 않습니다.
+A thread starts with the model that you used last. Saving here starts everybody with this one again.	스레드는 마지막으로 사용한 모델로 시작합니다. 여기서 저장하면 모든 사용자가 이 모델로 다시 시작합니다.
 A word	단어
 Aa	Aa
 About	정보
@@ -443,6 +449,8 @@ After a tidy-up, the changes to a bot's memory wait here for your decision.	정�
 After an answer the empty composer shows in gray what you may want to write. Tab takes it. A small model writes it.	답변 후 비어 있는 입력창에 쓰고 싶을 법한 내용이 회색으로 보입니다. Tab 키로 받아들일 수 있습니다. 작은 모델이 이 내용을 작성합니다.
 After an answer, a small model says what you probably write next. It stands in the empty message, and Tab takes it.	답변 후 작은 모델이 다음에 쓸 내용을 예측합니다. 빈 메시지에 나타나며, Tab 키로 받아들일 수 있습니다.
 After an owner's successful turn, commit the worktree and push to main. A project and its worker must both allow this. Shared folders and plan turns never publish.	소유자의 턴이 성공하면 워크트리를 커밋하고 main에 푸시합니다. 프로젝트와 워커 모두 이를 허용해야 합니다. 공유 폴더와 계획 턴은 절대 게시되지 않습니다.
+After days since the thread was settled	스레드를 완료 처리한 뒤 경과 기간
+After days without activity	활동 없이 경과 기간이 지나면
 After delegated work	위임한 작업 후
 After each bot reply	봇이 답할 때마다
 After each reply	답변할 때마다
@@ -551,6 +559,7 @@ Allowed	허용됨
 Allowed or stopped the addresses of a server	서버 주소를 허용하거나 막음
 Alone	단독
 Already imported on this browser. Existing drafts and settings are unchanged.	이 브라우저에 이미 가져왔습니다. 기존 초안과 설정은 그대로입니다.
+Also after a squash or a rebase.	스쿼시나 리베이스 후에도.
 Also for *. The one that was changed last wins.	*에도 적용. 마지막에 바뀐 값이 적용됩니다.
 Also in	다음에도 포함
 Also link back, with	다음과 함께 역방향 링크도 걸기
@@ -564,9 +573,11 @@ Always allow * in this project	이 프로젝트에서 *을(를) 항상 허용
 Always allow * in this thread	이 스레드에서 항상 * 허용
 Always allowed	항상 허용됨
 Always awake cannot be more than the most machines.	항상 켜 둘 수는 머신 수를 넘을 수 없습니다.
+Always keep folders with	다음이 있는 폴더는 항상 유지
 Always less	항상 더 적게
 Always … / When … / Never …	항상 … / … 할 때 … / 절대 … 않음
 An SSH address looks like me@server.	SSH 주소는 me@server 같은 형식입니다.
+An absolute folder for each server, for example on a larger disk. What exists stays where it is, and tidying up looks at both places.	서버마다 절대 경로 폴더. 예를 들어 더 큰 디스크에 둘 수 있습니다. 이미 있는 것은 그대로 두며, 정리할 때 두 위치를 모두 확인합니다.
 An account in the answer has no id.	답변의 계정에 ID가 없습니다.
 An account manager can sign out in Settings, Accounts.	계정 관리자는 설정, 계정에서 로그아웃할 수 있습니다.
 An address	주소
@@ -581,6 +592,7 @@ An attached file is gone. Attach it again.	첨부한 파일이 없습니다. 다
 An empty field removes the key.	빈 필드는 키를 삭제합니다.
 An empty file.	빈 파일입니다.
 An image that you uploaded	직접 업로드한 이미지
+An installation owner can set this for the speech service only.	설치 소유자만 음성 서비스에 대해 이 설정을 변경할 수 있습니다.
 An issue has all of them. Between commas	이슈에는 이 모든 항목이 있습니다. 쉼표로 구분
 An issue needs a title.	이슈에는 제목이 필요합니다.
 An issue of * has one person at most.	*의 이슈에는 담당자가 최대 한 명입니다.
@@ -603,6 +615,9 @@ Another program made this check, so its own page has the log.	이 검사는 다�
 Another program made this check, so only that one can start it again.	다른 프로그램이 이 확인을 만들었으므로, 그것만 다시 시작할 수 있습니다.
 Another question is open.	다른 질문이 열려 있습니다.
 Another thread gave you this work, and only that one can watch. Say in your answer which pull request it is.	다른 스레드가 이 작업을 넘겨주었고 그 스레드만 지켜볼 수 있습니다. 답변에 어떤 풀 리퀘스트인지 적으세요.
+Another thread works in the folder of this one, so it stays.	다른 스레드가 이 스레드의 폴더에서 작업 중이므로 유지됩니다.
+Another thread works in this folder.	다른 스레드가 이 폴더에서 작업 중입니다.
+Another thread works in this folder: *. Wait until it is done.	다른 스레드가 이 폴더에서 작업 중입니다: *. 끝날 때까지 기다리세요.
 Another time…	다음에…
 Another way for a project	프로젝트를 위한 다른 방법
 Answer	답변
@@ -624,8 +639,10 @@ Answers to choose from	선택할 수 있는 답변
 Anthropic	Anthropic
 Anthropic Console · API key	Anthropic Console · API 키
 Antigravity	Antigravity
+Antigravity: No server	Antigravity: 서버 없음
 Antigravity: not signed in	Antigravity: 로그인되지 않음
 Any	전체
+Any file that Git does not have	Git에 없는 모든 파일
 Any font of this device. Empty takes the usual one	이 기기의 아무 글꼴. 비워 두면 기본 글꼴 사용
 Any other webhook	다른 모든 웹훅
 Any server	모든 서버
@@ -641,6 +658,7 @@ App closed.	앱이 닫혔습니다.
 App name in the address	주소에 있는 앱 이름
 Appearance	모양
 Applied settings.json to this workspace.	이 워크스페이스에 settings.json을 적용했습니다.
+Applies to	적용 대상
 Applies to all workspaces. Never include secrets.	모든 워크스페이스에 적용됩니다. 시크릿은 절대 포함하지 마세요.
 Apply	적용
 Apply policy	정책 적용
@@ -917,6 +935,7 @@ Bot connection	봇 연결
 Bot that leads	이끄는 봇
 Bot trigger	봇 트리거
 Bot: *	봇: *
+Both sides have new commits. Bring in the branch of the server first.	양쪽 모두 새 커밋이 있습니다. 먼저 서버의 브랜치를 가져오세요.
 Both threads must belong to the same project.	두 스레드는 같은 프로젝트에 속해야 합니다.
 Bots	봇
 Bots in this room	이 룸의 봇
@@ -932,6 +951,7 @@ Branch and pull request	브랜치와 풀 리퀘스트
 Branch to compare with	비교할 브랜치
 Branch, pull requests and issues	브랜치, 풀 리퀘스트 및 이슈
 Branch: *	브랜치: *
+Branches	브랜치
 Brazil	브라질
 Break long words	긴 단어 줄바꿈
 Bright black	밝은 검정
@@ -945,6 +965,7 @@ Bright yellow	밝은 노란색
 Bring back *	* 복원
 Bring back here	여기로 가져오기
 Bring in *	* 가져오기
+Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	서버의 Claude Code와 Codex 대화를 가져옵니다. 스레드로 이어서 진행할 수 있습니다. Noe는 원본 파일을 건드리지 않으며, 이미 여기 있는 대화는 건너뜁니다.
 Bring in conversations from Claude Code, Codex and Pi on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	서버에서 Claude Code, Codex, Pi의 대화를 가져옵니다. 이를 스레드로 이어갈 수 있습니다. Noe는 원본 파일을 건드리지 않으며, 이미 있는 대화는 건너뜁니다.
 Bring it back	되돌리기
 Bring over drafts, sidebar width and appearance from an older Noe or T# browser storage export. Existing choices stay. The file and recovered text stay on this device.	이전 Noe 또는 T# 브라우저 저장소 내보내기에서 초안, 사이드바 너비, 화면 설정을 가져옵니다. 기존 선택은 유지됩니다. 파일과 복구된 텍스트는 이 기기에만 남습니다.
@@ -1002,6 +1023,7 @@ Cancel setup	설정 취소
 Canceling	취소하는 중
 Cancellation reason	취소 사유
 Cancelled	취소됨
+Cancelled a preparation	준비를 취소함
 Cancelled agent setup	취소된 에이전트 설정
 Cannot be read with the current key. Replace it.	현재 키로는 읽을 수 없습니다. 교체하세요.
 Cannot create the diagnostics folder	진단 폴더를 만들 수 없음
@@ -1019,6 +1041,7 @@ Cannot replace the cached policy.	캐시된 정책을 교체할 수 없습니다
 Cannot run here. *	여기서는 실행할 수 없습니다. *
 Cannot save the backup index.	백업 인덱스를 저장할 수 없습니다.
 Cannot save the verified policy.	검증된 정책을 저장할 수 없습니다.
+Cannot start the demo: *	데모를 시작할 수 없음: *
 Cannot switch: the other release does not declare the same database format.	전환할 수 없습니다: 다른 릴리스는 같은 데이터베이스 형식을 지원한다고 선언하지 않았습니다.
 Cannot use this source. Choose a Noe stylesheet up to # KiB with supported colors and sizes.	이 소스를 사용할 수 없습니다. 지원되는 색상과 크기를 가진 Noe 스타일시트를 # KiB 이하로 선택하세요.
 Cannot write a backup in the data folder.	데이터 폴더에 백업을 쓸 수 없습니다.
@@ -1050,6 +1073,7 @@ Change the agent	에이전트 변경
 Change the budget	예산 변경
 Change the keys of *	* 키 변경
 Change the labels	레이블 변경
+Change the last commit	마지막 커밋 변경
 Change the login on *? Turns sharing this login stop. Their history stays.	*의 로그인을 변경할까요? 이 로그인을 공유하는 스레드는 중단됩니다. 기록은 남습니다
 Change the order	순서 변경
 Change the plan only if something is wrong. Otherwise say in one sentence that you have it, and end your turn.	문제가 있을 때만 계획을 바꾸세요. 그렇지 않으면 한 문장으로 이해했다고 말하고 턴을 마치세요.
@@ -1123,6 +1147,7 @@ Changed the models	모델 변경됨
 Changed the outcome.	결과 변경됨.
 Changed the pull requests of a thread	스레드의 풀 리퀘스트 변경됨
 Changed the review guides	리뷰 가이드 변경됨
+Changed the rules for worktrees	워크트리 규칙을 변경함
 Changed the settings	설정 변경됨
 Changed the settings of files	파일 설정 변경됨
 Changed the settings of threads	스레드 설정 변경됨
@@ -1138,6 +1163,7 @@ Changed what counts in the usage	사용량에 포함되는 항목 변경됨
 Changed what the lists show	목록 표시 항목 변경됨
 Changed what threads do after a limit	한도 도달 후 스레드 동작 변경됨
 Changed when agents file reports	에이전트가 보고서를 제출하는 시점 변경됨
+Changed where a server keeps worktrees	서버가 워크트리를 보관하는 위치를 변경함
 Changed whether new devices need approval	새 기기 승인 필요 여부 변경됨
 Changed who writes titles and small texts	제목과 짧은 글을 쓰는 주체 변경됨
 Changed workflows	워크플로 변경됨
@@ -1148,6 +1174,7 @@ Changed. People see it now, and BOT.md follows after your turn. Your instruction
 Changed. The next turn uses it.	변경됨. 다음 턴에 사용됩니다.
 Changes	변경 사항
 Changes a waiting message. It keeps its place.	대기 중인 메시지를 변경합니다. 위치는 그대로 유지됩니다.
+Changes and new files	변경 사항과 새 파일
 Changes apply to this thread from the next turn. Reset uses the settings again.	변경 사항은 다음 턴부터 이 스레드에 적용됩니다. 초기화하면 설정을 다시 사용합니다.
 Changes nothing and leaves a plan that you can let begin. A bot itself always acts.	아무것도 바꾸지 않고, 시작할 수 있는 계획만 남깁니다. 봇은 항상 직접 작업합니다.
 Changes of	변경 항목
@@ -1190,6 +1217,7 @@ Check tools and versions	도구 및 버전 확인
 Check version	버전 확인
 Checked	확인됨
 Checked by	확인자
+Checked the speech proxy	음성 프록시를 확인함
 Checker	검사자
 Checking	확인 중
 Checking *…	* 확인 중…
@@ -1201,6 +1229,7 @@ Checking restored * · step # of #…	복원된 * 확인 중 · #/#단계…
 Checking the backup…	백업 확인 중…
 Checking the imported backup…	가져온 백업 확인 중…
 Checking the release folder…	릴리스 폴더 확인 중…
+Checking the speech proxy. Choose Check again to see the result.	음성 프록시를 확인하는 중. 결과를 보려면 다시 확인을 선택하세요.
 Checking…	확인 중…
 Checkout	체크아웃
 Checkout for new threads	새 스레드용 체크아웃
@@ -1259,10 +1288,12 @@ Choose a name different from the built-in themes.	기본 제공 테마와 다른
 Choose a permission mode for new threads.	새 스레드의 권한 모드를 선택하세요.
 Choose a permission mode.	권한 모드를 선택하세요.
 Choose a permission supported by this provider.	이 제공자가 지원하는 권한을 선택하세요.
+Choose a port from # to #.	#부터 #까지 포트를 선택하세요.
 Choose a program. You can use the workspace sign-in, a separate API key or a custom endpoint.	프로그램을 선택하세요. 워크스페이스 로그인, 별도 API 키 또는 사용자 지정 엔드포인트를 사용할 수 있습니다.
 Choose a project	프로젝트 선택
 Choose a project connected to a forge.	코드 호스팅 서비스에 연결된 프로젝트를 선택하세요.
 Choose a project first.	먼저 프로젝트를 선택하세요.
+Choose a project folder on this worker.	이 워커에서 프로젝트 폴더를 선택하세요.
 Choose a project for a shared checkout.	공유 체크아웃할 프로젝트를 선택하세요.
 Choose a provider or write a model.	제공자를 선택하거나 모델을 입력하세요.
 Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.	시작하려면 제공자를 선택하세요. 설정에는 약 1분이 걸립니다. 필요한 경우 프로그램을 설치한 뒤 여기에서 로그인하세요.
@@ -1287,6 +1318,7 @@ Choose a theme or clear the default.	테마를 선택하거나 기본값을 지�
 Choose a thread	스레드를 선택하세요
 Choose a thread and enter its local HTTP address and port.	스레드를 선택하고 로컬 HTTP 주소와 포트를 입력하세요.
 Choose a thread.	스레드를 선택하세요.
+Choose a timeout between # and # seconds.	#초에서 #초 사이로 제한 시간을 선택하세요.
 Choose a title or let a model write one, not both.	제목을 직접 고르거나 모델이 쓰게 하세요. 둘 다 할 수는 없습니다.
 Choose a valid base branch.	기본 브랜치를 선택하세요.
 Choose a whole number of minutes, at least one.	1분 이상의 정수 분을 입력하세요.
@@ -1382,9 +1414,11 @@ Claude shortens its memory by itself after so many tokens	토큰이 일정량을
 Claude shortens its memory by itself at * tokens.	Claude가 * 토큰에서 스스로 메모리를 줄입니다.
 Claude subscription · workspace sign-in	Claude 구독 · 워크스페이스 로그인
 Claude, Codex and Antigravity are already ready.	Claude, Codex, Antigravity가 이미 준비되었습니다.
+Claude: No server	Claude: 서버 없음
 Claude: not signed in	Claude: 로그인되지 않음
 Clean	정리
 Clean up	정리
+Cleaning up	정리 중
 Cleaning up dictation	받아쓰기 정리 중
 Cleaning up dictation…	받아쓰기 정리 중…
 Cleanup attempts: *	정리 시도: *
@@ -1450,6 +1484,7 @@ CodeMirror # and Lezer (MIT) ·	CodeMirror # 및 Lezer (MIT) ·
 Codex	Codex
 Codex Review Summary	Codex 리뷰 요약
 Codex codex-cli #	Codex codex-cli #
+Codex: Not signed in	Codex: 로그인되지 않음
 Codex: not signed in	Codex: 로그인되지 않음
 Coding	코딩
 Collaborator	공동 작업자
@@ -1484,8 +1519,11 @@ Commented	댓글 달림
 Commented on an issue	이슈에 댓글을 남김
 Commented on changes	변경 사항에 댓글 달림
 Commit	커밋
+Commit and push	커밋하고 푸시
 Commit message	커밋 메시지
 Commit message for *	* 커밋 메시지
+Commit message. Empty lets a model write it.	커밋 메시지. 비워 두면 모델이 작성합니다.
+Commit on a new branch	새 브랜치에 커밋
 Commit what is not committed yet	아직 커밋하지 않은 변경 사항 커밋
 Commit, push and compare	커밋, 푸시, 비교
 Commit, push and revert	커밋, 푸시 후 되돌리기
@@ -1493,8 +1531,11 @@ Commits	커밋
 Commits and pull requests	커밋 및 풀 리퀘스트
 Commits of * that are missing here	여기에 없는 *의 커밋
 Commits that * does not have	*에 없는 커밋
+Commits that were not pushed stay on their branch. New files are saved before their folder goes, and so is .env.	푸시되지 않은 커밋은 해당 브랜치에 남습니다. 폴더가 삭제되기 전에 새 파일을 저장하며, .env도 마찬가지입니다.
 Commits, pull requests and branches	커밋, 풀 리퀘스트, 브랜치
 Committed	커밋됨
+Committed *	* 커밋함
+Committed and pushed *	* 커밋 후 푸시함
 Committing and pushing…	커밋하고 푸시하는 중…
 Compact	압축
 Compact (# px)	압축 (# px)
@@ -1518,6 +1559,7 @@ Configured Git for a forge on a server	서버에서 포지용 Git 설정됨
 Configuring Git…	Git 설정 중…
 Confirm that the changes are ready for main	변경 사항이 main에 반영할 준비가 됐는지 확인
 Confirm the email address of your TerraScale account first, then sign in again.	먼저 TerraScale 계정의 이메일 주소를 확인한 다음 다시 로그인하세요.
+Conflict	충돌
 Conflicts	충돌
 Conflicts with *	*와 충돌
 Confusing	헷갈림
@@ -1602,6 +1644,8 @@ Copy branch	브랜치 복사
 Copy conversations and supported images into this workspace? Everyone with access to these threads can read the imported messages.	지원되는 이미지와 대화를 이 워크스페이스로 복사할까요? 이 스레드에 접근할 수 있는 모든 사람이 가져온 메시지를 읽을 수 있습니다.
 Copy details	세부 정보 복사
 Copy file	파일 복사
+Copy files on write	쓰기 시 파일 복사
+Copy files only to another server with the same repository. Select up to # files.	같은 저장소를 가진 다른 서버로만 파일을 복사합니다. 최대 #개 파일을 선택하세요.
 Copy for chat apps	채팅 앱용으로 복사
 Copy full path	전체 경로 복사
 Copy install command	설치 명령 복사
@@ -1634,6 +1678,7 @@ Copy the name of the branch	브랜치 이름 복사
 Copy the number	번호 복사
 Copy the number of the pull request	풀 리퀘스트 번호 복사
 Copy the path	경로 복사
+Copy the path of the folder	폴더 경로 복사
 Copy the selected command.	선택한 명령 복사.
 Copy the text	텍스트 복사
 Copy the whole text	전체 텍스트 복사
@@ -1644,6 +1689,8 @@ Copy to this name	이 이름으로 복사
 Copy whole path	전체 경로 복사
 Copy with repository and model	저장소와 모델과 함께 복사
 Copying * · # documents	* · # 문서 복사 중
+Copying ignored files requires permission to read and write files.	무시된 파일을 복사하려면 파일 읽기 및 쓰기 권한이 필요합니다.
+Copying the selected files…	선택한 파일을 복사하는 중…
 Cost	비용
 Cost in *	* 비용
 Cost in the last # days	최근 #일 동안의 비용
@@ -1973,6 +2020,7 @@ Each setting needs a value. If present, locked must be true or false.	각 설정
 Each text has at most $REPORT_TEXT characters.	각 텍스트는 최대 $REPORT_TEXT자까지 입력할 수 있습니다.
 Each thread has a folder of its own. Choose one.	각 스레드에는 자체 폴더가 있습니다. 하나를 선택하세요.
 Each thread has a folder of its own. Threads that have worked on a server are listed here.	각 스레드에는 자체 폴더가 있습니다. 서버에서 작업한 스레드가 여기에 표시됩니다.
+Each thread of a project works on a branch and in a folder of its own.	프로젝트의 각 스레드는 자체 브랜치와 자체 폴더에서 작업합니다.
 Earlier	이전
 Earlier device settings	이전 기기 설정
 Earlier output is not shown.	이전 출력은 표시되지 않습니다.
@@ -2005,15 +2053,18 @@ Edit this plan and add its organization ID first.	먼저 이 계획을 수정하
 Edit your comment	댓글 편집
 Edit, upload, move and delete files	파일 편집, 업로드, 이동 및 삭제
 Edited files	편집된 파일
+Edited files only	수정된 파일만
 Effort	노력 수준
 Effort and options	노력 강도 및 옵션
 Effort and options (Ctrl+Shift+E)	노력 강도 및 옵션 (Ctrl+Shift+E)
+Effort and options: usual	노력 수준 및 옵션: 기본
 Effort for *	* 노력 수준
 Effort of the model	모델의 노력 수준
 Element	요소
 Element frames	요소 프레임
 Element frames: On	요소 프레임: 켜짐
 Element of a page	페이지 요소
+Else Noe asks.	아니면 Noe가 묻습니다.
 Email	이메일
 Email address	이메일 주소
 Email of the account	계정의 이메일
@@ -2028,6 +2079,7 @@ Empty is *. A single - is none.	비워 두면 *. - 하나만 쓰면 없음.
 Empty is the public one: github.com, codeberg.org or gitea.com. For an own server write https://git.example.com	비워 두면 공개 서버인 github.com, codeberg.org 또는 gitea.com을 사용합니다. 직접 운영하는 서버라면 https://git.example.com처럼 입력하세요
 Empty is ~/projects.	비워 두면 ~/projects
 Empty looks for skills everywhere in it	비워 두면 모든 곳에서 스킬을 찾음
+Empty never does.	비워 두면 절대 하지 않습니다.
 Empty shows the id	비어 있으면 ID 표시
 Empty takes the main one	비워 두면 기본 항목을 사용
 Empty takes the name of the machine	비워 두면 머신 이름 사용
@@ -2046,6 +2098,8 @@ Encrypted backup downloaded.	암호화된 백업을 다운로드했습니다.
 End	끝
 End all programs of “*” at once? What it has not saved is lost.	“*”의 모든 프로그램을 한 번에 종료할까요? 저장하지 않은 내용은 사라집니다
 End of skill.	스킬 끝.
+End the *	* 종료
+End the *? The folder goes back to how it was before.	* 종료할까요? 폴더가 이전 상태로 돌아갑니다.
 End the access of *? It stops at once.	*의 접근을 끝낼까요? 즉시 중단됩니다
 End the link of *?	*의 링크를 종료할까요?
 End the link to *?	*에 연결된 링크를 끊을까요?
@@ -2079,8 +2133,10 @@ Enter a valid http:// or https:// gateway URL.	올바른 http:// 또는 https://
 Enter a whole path such as ~/projects.	사용자 이름을 입력
 Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.	Enter는 줄을 추가합니다. Shift + Ctrl 또는 Command + Enter는 다른 전송 동작을 사용합니다
 Enter an HTTP or HTTPS address without credentials or query parameters.	인증 정보나 쿼리 매개변수 없이 HTTP 또는 HTTPS 주소를 입력하세요.
+Enter an absolute folder such as /srv/worktrees.	/srv/worktrees 같은 절대 경로의 폴더를 입력하세요.
 Enter an hour from # to # and a time zone.	#시부터 #시 사이의 시간과 시간대를 입력하세요.
 Enter an issue key first.	먼저 이슈 키를 입력하세요.
+Enter days from * to #, or nothing.	* 부터 #일까지 입력하거나 비워 두세요.
 Enter how long, up to a year.	기간을 입력하세요. 최대 일 년까지.
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	리터럴 값과 명령 인수를 다시 입력하세요. 제공업체 로그인은 제공업체에 그대로 남습니다.
 Enter saves, Ctrl+Enter sends	~/projects처럼 전체 경로를 입력
@@ -2148,6 +2204,7 @@ Everywhere on *	*의 모든 곳에서
 Evidence	증거
 Exact address if the issuer sends tokens through another site.	발급자가 다른 사이트로 토큰을 보내는 경우의 정확한 주소
 Exact, unique text to replace	바꿀 정확하고 고유한 텍스트
+Exactly as the provider names it, at most # characters	제공자가 붙인 그대로, 최대 #자
 Exactly as the provider names it, at most $MODEL_ID_MAX characters	제공업체가 부르는 이름 그대로, 최대 $MODEL_ID_MAX자
 Example	예시
 Exception for	예외 대상
@@ -2194,6 +2251,7 @@ Favorites	즐겨찾기
 Feb	2월
 February	2월
 Fetch interval in seconds	가져오기 간격(초)
+Fetches first and starts from the branch of the remote. Else a thread starts from what the server has.	먼저 가져온 뒤 원격의 브랜치에서 시작합니다. 그렇지 않으면 스레드는 서버가 가진 상태에서 시작합니다.
 Fetching	가져오는 중
 File	파일
 File a report only when a person asks for one, with `asked`.	사람이 요청할 때만 `asked`와 함께 보고서를 작성합니다.
@@ -2205,6 +2263,7 @@ File name	파일 이름
 File not found.	파일을 찾을 수 없습니다.
 File the issue	이슈 등록
 File this report about Noe?	Noe에 대한 이 보고서를 작성할까요?
+File with sparse patterns	스파스 패턴이 있는 파일
 Filed *.	* 등록됨.
 Filed a report	보고서 작성됨
 Filed a report about Noe	Noe에 대한 보고서 작성됨
@@ -2240,6 +2299,7 @@ Filters	필터
 Filters · *	필터 · *
 Final address	최종 주소
 Find	찾기
+Find a branch, or name a new one	브랜치를 찾거나 새 이름을 정하세요
 Find a bug	버그 찾기
 Find a color	색 찾기
 Find a command	명령 찾기
@@ -2275,6 +2335,7 @@ Finding the sign-in page…	로그인 페이지를 찾는 중…
 Finish	완료
 Finish native background work first.	네이티브 백그라운드 작업을 먼저 마치세요.
 Finish sign-in	로그인 완료
+Finish the *	* 마치기
 Finish the task	작업 마치기
 Finished	완료됨
 Finished missions	완료된 미션
@@ -2322,6 +2383,7 @@ Folder for new clones	새 클론용 폴더
 Folder for new projects and clones	새 프로젝트 및 클론용 폴더
 Folder for this thread	이 스레드용 폴더
 Folder in the repository	저장소 안의 폴더
+Folder on *	*의 폴더
 Folder on a server	서버의 폴더
 Folders	폴더
 Folders of *	*의 폴더
@@ -2339,6 +2401,7 @@ For a Linux computer or Apple silicon Mac without Noe. The installer checks the 
 For a helper, use `*` as the exact model argument to `delegate_task`, including any @account before the slash. Your own model stays as it is.	도우미의 경우 `delegate_task`의 모델 인수로 `*`를 정확히 사용하세요. 슬래시 앞의 @계정도 포함합니다. 사용자 본인의 모델은 그대로 유지됩니다.
 For a shadow home choose Codex and Existing CLI sign-in on each server.	섀도 홈의 경우 각 서버에서 Codex와 기존 CLI 로그인을 선택하세요.
 For a while	잠시 동안
+For all servers. Empty keeps them.	모든 서버에 적용합니다. 비워 두면 그대로 유지합니다.
 For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.	자동화용으로, 백업, 복원, 리허설, 설치 확인에만 쓰는 1시간짜리 토큰을 발급하세요. 기기 메뉴에서 폐기할 수 있습니다.
 For code, changes and files	코드, 변경 사항, 파일용
 For dates and numbers	날짜와 숫자용
@@ -2440,6 +2503,7 @@ Gate exited with *, so no model started	게이트가 *(으)로 종료되어 모�
 Gateway URL	게이트웨이 URL
 Gave a pull request to a model	풀 리퀘스트를 모델에 넘김
 Gave a secret to a model	모델에 시크릿을 전달했습니다
+Gave conflicts to the model	충돌을 모델에 넘김
 Geist	Geist
 Gemini Carbon (High)	Gemini Carbon (높음)
 Gemini Carbon (Low)	Gemini Carbon (낮음)
@@ -2472,7 +2536,11 @@ Git	Git
 Git actions	Git 작업
 Git address	Git 주소
 Git address or folder on this server	이 서버의 Git 주소 또는 폴더
+Git at the thread	스레드의 Git
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	Git은 열린 스레드의 원격 참조를 가져와 갱신합니다. 아무도 Noe를 사용하지 않는 동안에는 예약된 확인이 일시 중지됩니다. 실행 중인 턴은 계속됩니다.
+Git is busy	Git이 사용 중
+Git is still busy with the step before.	Git이 이전 단계를 아직 처리하고 있습니다.
+Git of this thread cannot be reached right now.	이 스레드의 Git에 지금 연결할 수 없습니다.
 Git repo	Git 저장소
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	GitCafe는 스택만 최신 상태로 맞추며, 이 풀 리퀘스트는 어떤 스택에도 속하지 않습니다.
@@ -2555,6 +2623,7 @@ Given up	포기함
 Given up.	포기함.
 Given. The model got a path and not the value.	전달됨. 모델은 값이 아닌 경로를 받았습니다.
 Go	이동
+Go back	뒤로
 Go back to *	*(으)로 돌아가기
 Go back to this	이것으로 돌아가기
 Go home	홈으로 이동
@@ -2726,6 +2795,7 @@ How to get one	얻는 방법
 How work runs	작업 실행 방식
 Hub off	허브 꺼짐
 Hub ready	허브 준비됨
+I understand	이해했습니다
 IN	IN
 Icon	아이콘
 Icon of *	* 아이콘
@@ -2787,6 +2857,7 @@ In progress	진행 중
 In sections by state	상태별 섹션
 In the background	백그라운드에서
 In the browser of the thread	스레드의 브라우저에서
+In the data folder of the server	서버의 데이터 폴더에
 In the folder of the project, for *	프로젝트 폴더에서, * 용
 In the group *	그룹 *에서
 In the lists	목록에서
@@ -2971,6 +3042,7 @@ It is the last task already.	이미 마지막 작업입니다.
 It is the main conversation of *.	*의 기본 대화입니다.
 It keeps its place and goes out when its turn comes.	자리를 지키고 있다가 턴이 오면 전송됩니다.
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	미션을 새 대화에서 이어 갑니다. 실행 중인 작업은 계속되고, 완료된 내용은 그대로 남습니다.
+It leads to the tab Changes, where Git always is.	변경 사항 탭으로 이동합니다. Git은 늘 거기 있습니다.
 It may be offline, or it still has an older version of Noe.	오프라인이거나 아직 이전 버전의 Noe를 사용 중일 수 있습니다.
 It opens in its own window, without the bars of the browser. Everything else stays the same.	브라우저 바 없이 별도 창에서 열립니다. 나머지는 그대로입니다.
 It runs already.	이미 실행 중이에요.
@@ -3025,6 +3097,7 @@ Its conversation is archived and takes no messages.	이 대화는 보관되어 �
 Its disk is almost full, so it takes no new work.	디스크 용량이 거의 찼으므로 새 작업을 받지 않습니다
 Its disk is almost full.	디스크 용량이 거의 찼습니다
 Its folder is `*`, seen from the folder of the project	프로젝트 폴더에서 보았을 때 이 폴더는 `*`입니다.
+Its mission is not finished.	미션이 아직 끝나지 않았습니다.
 Its models could then work here with the rights that you choose. You go back there with a code.	그러면 선택한 권한으로 이곳에서 모델이 작동할 수 있습니다. 코드로 그곳으로 돌아갑니다.
 Its number, or the address of one in any repository	번호 또는 저장소 내 주소
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	프로세서가 *%까지 사용 중이라 작업이 차례를 기다립니다. 모든 작업이 느려집니다.
@@ -3073,6 +3146,7 @@ Keep my draft	내 초안 유지
 Keep on top	맨 위에 고정
 Keep open	열어 두기
 Keep or discard the current new thread draft first.	먼저 현재 새 스레드 초안을 유지하거나 삭제하세요.
+Keep ours	우리 쪽 유지
 Keep pull requests on this device	이 기기에 풀 리퀘스트 유지
 Keep quiet threads open while a pull request is open	풀 리퀘스트가 열려 있는 동안 조용한 스레드 열어 두기
 Keep signed in	로그인 상태 유지
@@ -3176,6 +3250,7 @@ Leave out *	* 제외
 Leave the name and password out of the address. Sign in to Git on the server instead.	주소에서 이름과 비밀번호는 빼세요. 대신 서버에서 Git에 로그인하세요.
 Leave the name and password out of the address. Use Settings, Source control to sign in.	주소에서 이름과 비밀번호를 빼세요. 로그인하려면 설정, 소스 제어를 사용하세요.
 Leave them alone	그대로 두기
+Leave them out	제외하기
 Leaves a key there, so that you can repair, restart and remove it from here without a password. It also lets a machine join that cannot reach Noe itself.	연결 정보는 여기에 남겨 둡니다. 그러면 비밀번호 없이 여기서 복구, 재시작, 삭제할 수 있습니다. Noe에 직접 연결할 수 없는 머신도 참여할 수 있게 됩니다.
 Left out	제외됨
 Leftarrow	Leftarrow
@@ -3197,6 +3272,7 @@ Let another Noe in	다른 Noe 허용
 Let maintainers push to this branch? Workflows that they change there can read secrets of the fork.	관리자가 이 브랜치에 푸시하도록 허용할까요? 여기서 변경한 워크플로는 포크의 시크릿을 읽을 수 있습니다.
 Let the machine ask instead	대신 머신이 질문하도록 하기
 Let the model go on at once	모델이 바로 계속하게 하기
+Let the model resolve them	모델이 해결하도록 맡기기
 Let the workflow run	워크플로 실행 허용
 Let the workflows of this fork run? They can read what the repository gives to workflows.	이 포크의 워크플로 실행을 허용할까요? 워크플로는 저장소가 제공하는 값을 읽을 수 있습니다.
 Let them go on	계속 진행하게 하기
@@ -3215,6 +3291,8 @@ Like messages	메시지처럼
 Like new threads	새 스레드처럼
 Like the latest commits of the repository	저장소의 최신 커밋처럼
 Like the rest of *	나머지 *처럼
+Like the workspace	워크스페이스와 같이
+Like the workspace: *	워크스페이스와 같음: *
 Like this device	이 기기 설정 따르기
 Like titles and small texts	제목과 작은 텍스트처럼
 Limit reached	한도에 도달함
@@ -3318,6 +3396,7 @@ Load the pull request before you merge it.	병합하기 전에 풀 리퀘스트�
 Load the pull request first.	먼저 풀 리퀘스트를 불러오세요.
 Load this issue first.	먼저 이 이슈를 불러오세요.
 Loading	불러오는 중
+Loading branches…	브랜치 불러오는 중…
 Loading files…	파일을 불러오는 중…
 Loading folders…	폴더 불러오는 중…
 Loading more files…	파일을 더 불러오는 중…
@@ -3360,6 +3439,7 @@ Look first whether there is work	먼저 작업이 있는지 확인
 Look for a real bug in this project. Show me where it is and how to prove it, before you change anything.	이 프로젝트에서 실제 버그를 찾으세요. 무엇도 바꾸기 전에 위치와 재현 방법을 보여 주세요.
 Look for conversations again first.	먼저 대화를 다시 찾아보세요.
 Look for new commits	새 커밋 찾아보기
+Look for news on the server	서버에서 새로운 내용 확인
 Look for provider updates	제공자 업데이트 확인
 Look for the tool	도구 찾아보기
 Look in	찾는 위치
@@ -3371,6 +3451,7 @@ Look whether the name leads to the machine of Noe, and whether its port is open.
 Looked for new commits *.	*에서 새 커밋을 찾아봄.
 Looked for the tool	도구를 찾아봄
 Looking	확인 중
+Looking at the folder…	폴더 확인하는 중…
 Looking for a title	제목 찾는 중
 Looking for a title…	제목 찾는 중…
 Looking…	찾는 중…
@@ -3403,6 +3484,7 @@ Maintainers may push to it	관리자는 여기에 푸시할 수 있음
 Maintenance	유지보수
 Maintenance commands	유지보수 명령
 Maintenance token	유지보수 토큰
+Make a branch before you push.	푸시하기 전에 브랜치를 만드세요
 Make a code	코드 만들기
 Make a key in the dashboard of Agent #, under API keys.	Agent #의 대시보드에서 API 키 아래에 키를 만드세요.
 Make a new link	새 링크 만들기
@@ -3458,6 +3540,7 @@ Map of the servers	서버 맵
 Mar	3월
 March	3월
 Mark a picture	사진에 표시하기
+Mark all	모두 선택
 Mark all as not viewed	모두 읽지 않음으로 표시
 Mark all as seen	모두 확인 표시
 Mark all as viewed	모두 읽음으로 표시
@@ -3465,6 +3548,7 @@ Mark as done	완료 처리
 Mark as new	새 항목으로 표시
 Mark as new #	# 새 항목으로 표시
 Mark as read	읽음으로 표시
+Mark none	모두 해제
 Mark of a test version	테스트 버전 표시
 Mark read or unread	읽음 또는 안 읽음 표시
 Mark reviewed	검토 완료로 표시
@@ -3554,6 +3638,7 @@ Mocks	모크
 Mode	모드
 Model	모델
 Model (Ctrl+Shift+M)	모델 (Ctrl+Shift+M)
+Model * of the open list	열린 목록의 * 모델
 Model IDs, separated by commas	모델 ID, 쉼표로 구분
 Model command	모델 명령
 Model for new threads	새 스레드용 모델
@@ -3576,6 +3661,7 @@ Monthly API	월간 API
 Monthly Auto	월간 자동
 Monthly total	월간 합계
 More	더보기
+More about Git	Git 자세히 보기
 More about this theme	이 테마에 대해 더 보기
 More answers	더 많은 답변
 More choices	더 많은 선택지
@@ -3614,9 +3700,11 @@ Moved.	이동했습니다.
 Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.	프로젝트가 메인 브랜치에 있고 자체 변경이나 커밋이 없으면 폴더를 앞으로 옮깁니다.
 Moving to * when this turn ends. Sending a message keeps it here instead.	이번 턴이 끝나면 *(으)로 옮깁니다. 메시지를 보내면 여기에 그대로 둡니다.
 Moving to *. It makes the folder.	*(으)로 옮기는 중입니다. 폴더를 만듭니다.
+Much faster for projects with large files, on btrfs, xfs and APFS. Many small files gain nothing, and other disks take the usual way.	큰 파일이 많은 프로젝트에서 훨씬 빠릅니다. btrfs, xfs, APFS에서 적용됩니다. 작은 파일이 많으면 효과가 없고, 다른 디스크는 일반 방식을 씁니다.
 NOE_OAUTH_FILE names the file /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json, which cannot be read.	NOE_OAUTH_FILE이 가리키는 파일 /tmp/.noe-ops.blood-tmp-#-#/no-oauth.json을 읽을 수 없습니다.
 Name	이름
 Name a Git branch for the task below. Another agent does the task: do not start it and do not answer it.	아래 작업의 Git 브랜치 이름을 정하세요. 작업은 다른 에이전트가 합니다. 시작하지도, 답하지도 마세요.
+Name a file inside of the project.	프로젝트 안의 파일 이름을 입력하세요.
 Name a thread of the project.	프로젝트 스레드의 이름을 지정하세요.
 Name is needed.	이름이 필요합니다.
 Name of a file	파일 이름
@@ -3628,6 +3716,7 @@ Name of the tab	탭 이름
 Name of the tool	도구 이름
 Name one to $GUIDES_AT_ONCE pull requests.	풀 리퀘스트 이름을 한 개씩, $GUIDES_AT_ONCE개까지 적으세요.
 Name or id of the bot	봇의 이름 또는 ID
+Name the branch	브랜치 이름 정하기
 Name the group.	그룹 이름을 정하세요.
 Name this thread	이 스레드 이름 짓기
 Name, such as notes.md	예: notes.md 같은 이름
@@ -3661,11 +3750,13 @@ Neutral	중립
 Never	안 함
 Never connected	연결한 적 없음
 Never settle by itself	자동으로 완료 처리되지 않음
+Never tidy up	정리하지 않음
 Never used	사용한 적 없음
 New	새로
 New agent	새 에이전트
 New answer	새 답변
 New bot	새 봇
+New branch	새 브랜치
 New contents	새 콘텐츠
 New conversation	새 대화
 New device signed in: *	새 기기 로그인: *
@@ -3714,6 +3805,7 @@ New value	새 값
 New value of *	*의 새 값
 New workspace	새 워크스페이스
 New worktree	새 워크트리
+New worktrees	새 워크트리
 New worktrees start from origin	새 워크트리는 origin에서 시작합니다
 Newest	최신순
 Newest first	최신 항목 먼저
@@ -3728,6 +3820,7 @@ Next message	다음 메시지
 Next page	다음 페이지
 Next place	다음 위치
 Next project	다음 프로젝트
+Next provider in the list of models	모델 목록의 다음 제공자
 Next run: *.	다음 실행: *.
 Next runs: *	다음 실행: *
 Next server	다음 서버
@@ -3744,6 +3837,7 @@ No account of * has quota right now.	지금 *의 계정 중 할당량이 있는 
 No accounts.	계정이 없습니다.
 No actions yet	아직 작업이 없습니다
 No active projects match.	조건에 맞는 활성 프로젝트가 없습니다.
+No activity for # days.	#일 동안 활동이 없습니다.
 No addresses for ports	포트 주소가 없습니다
 No agent has this in its title, project or activity.	제목, 프로젝트, 활동 어디에도 이 내용을 가진 에이전트가 없습니다.
 No agents yet	아직 에이전트가 없음
@@ -3758,7 +3852,9 @@ No bot or project	봇이나 프로젝트 없음
 No bots	봇 없음
 No bots yet	아직 봇이 없음
 No bots.	봇이 없습니다.
+No branch has this name yet.	이 이름의 브랜치가 아직 없습니다.
 No branch yet	아직 브랜치가 없습니다
+No branch, at *	*에 브랜치가 없습니다
 No browser errors recorded.	기록된 브라우저 오류가 없습니다.
 No change is left.	남은 변경 사항이 없습니다.
 No changes	변경 사항 없음
@@ -3772,6 +3868,8 @@ No confirmation. Check Settings, Backups before trying again.	확인되지 않�
 No connected worker machines.	연결된 워커 머신이 없습니다.
 No connection	연결 없음
 No context was moved to or from this thread.	이 스레드로 또는 이 스레드에서 옮긴 컨텍스트가 없습니다.
+No conversation of this project works on such a branch.	이 프로젝트의 대화 중 이 브랜치에서 작업한 것은 없습니다.
+No conversations from Claude Code or Codex were found outside Noe.	Claude Code 또는 Codex의 대화를 Noe 밖에서 찾지 못했습니다.
 No conversations from Claude Code, Codex or Pi were found outside Noe.	Noe 밖에서 Claude Code, Codex 또는 Pi의 대화를 찾을 수 없습니다.
 No current message.	현재 메시지가 없습니다.
 No current turn.	현재 턴이 없습니다.
@@ -3786,6 +3884,7 @@ No extra trigger	추가 트리거 없음
 No failures recorded.	기록된 실패가 없습니다.
 No file has these letters in its name.	이 글자가 이름에 들어간 파일이 없습니다.
 No files were changed. Another Git command works in this folder right now, so the files cannot go back. Try again in a moment. If nothing runs there, a command was cut off: delete /tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock.	변경된 파일이 없습니다. 이 폴더에서 다른 Git 명령이 지금 실행 중이라 파일을 되돌릴 수 없습니다. 잠시 후 다시 시도하세요. 아무것도 실행 중이 아니라면 명령이 중간에 끊긴 것이므로 /tmp/.noe-undo.blood-tmp-#-#/workers/data/projects/#fc#cc#d#/repo.git/worktrees/th_#a#a#b#c#c#be#d#/index.lock 파일을 삭제하세요.
+No folder fits the rules.	규칙에 맞는 폴더가 없습니다.
 No free threads	비어 있는 스레드 없음
 No group of machines is set up.	머신 그룹이 설정되어 있지 않습니다.
 No guide is wanted here.	여기서는 가이드가 필요하지 않습니다.
@@ -3818,6 +3917,7 @@ No messages were written in this conversation yet.	이 대화에는 아직 작�
 No mission here so far. It plans itself, does the work in several threads and checks every result.	아직 여기에 미션이 없습니다. 미션은 스스로 계획을 세우고, 여러 스레드에서 작업을 진행하며, 모든 결과를 확인합니다.
 No missions yet	아직 미션이 없음
 No missions.	미션이 없습니다.
+No model could write the message. * Write it yourself.	모델이 메시지를 작성하지 못했습니다. * 직접 작성하세요
 No model matches.	맞는 모델이 없습니다.
 No models yet. No server is connected.	아직 모델이 없습니다. 연결된 서버가 없습니다.
 No new title was found. *	새 제목을 찾지 못했습니다. *
@@ -3887,6 +3987,7 @@ No secrets.	시크릿이 없습니다.
 No server	서버 없음
 No server can accept files right now.	지금은 파일을 받을 수 있는 서버가 없습니다.
 No server can take files right now. Look at Servers.	지금은 파일을 받을 수 있는 서버가 없습니다. 서버를 확인하세요.
+No server can take this now. Look at Servers.	지금은 이 작업을 처리할 수 있는 서버가 없습니다. 서버를 확인하세요.
 No server can take this right now. Look at Servers.	지금은 이 작업을 맡을 수 있는 서버가 없습니다. 서버를 확인하세요.
 No server for bots can use * in this workspace. Sign in under Settings, Accounts, or look at Servers.	이 워크스페이스에서 봇이 *를 사용할 수 있는 서버가 없습니다. 설정의 계정에서 로그인하거나, 서버를 확인하세요.
 No server for work yet	작업용 서버가 아직 없습니다
@@ -3929,6 +4030,7 @@ No tasks	작업 없음
 No tasks yet	아직 작업 없음
 No terminal yet	아직 터미널이 없습니다
 No text, so there is nothing to compare.	텍스트가 없어 비교할 내용이 없습니다.
+No thread	스레드 없음
 No thread has its folder here.	여기에는 폴더가 있는 스레드가 없습니다.
 No thread open beside	옆에 열린 스레드 없음
 No thread runs	스레드 실행 없음
@@ -4131,6 +4233,7 @@ Nothing is running.	실행 중인 것이 없습니다.
 Nothing needs you	확인이 필요한 항목 없음
 Nothing new, so nobody got a message	새로운 것이 없어 아무에게도 메시지를 보내지 않음
 Nothing runs in this thread.	이 스레드에서는 아무것도 실행되지 않습니다.
+Nothing to commit or push.	커밋하거나 푸시할 것이 없습니다.
 Nothing to copy.	복사할 항목이 없습니다.
 Nothing to do, so no model started	할 일이 없어 모델을 시작하지 않음
 Nothing to do. When it lasts, look at the status page of TerraScale.	할 일이 없습니다. 계속되면 TerraScale 상태 페이지를 확인하세요.
@@ -4141,6 +4244,7 @@ Nothing to show.	보여 줄 것이 없습니다.
 Nothing waits for a person.	사람의 확인을 기다리는 항목이 없습니다.
 Nothing waits here any more.	여기서 더 이상 기다리는 것은 없습니다.
 Nothing waits.	기다리는 항목이 없습니다.
+Nothing was cleaned up since Noe started.	Noe가 시작된 뒤로 정리된 항목이 없습니다.
 Nothing was finished in this fork since it parted.	포크가 분리된 이후 이 포크에서 완료된 것은 없습니다.
 Nothing was found.	찾은 항목이 없습니다.
 Nothing yet. A request of a model in a project has this answer in its menu.	아직 없음. 프로젝트에서 모델에 보낸 요청은 메뉴에 이 응답이 있습니다.
@@ -4156,6 +4260,7 @@ Noto Sans	Noto Sans
 Nov	11월
 November	11월
 Now	지금
+Now on *.	현재 *에 있습니다.
 Now: *	지금: *
 Number	숫자
 Number of a line	줄 번호
@@ -4177,6 +4282,7 @@ Offer at least the current turn.	최소한 현재 턴은 포함합니다.
 Offer guides for pull requests	풀 리퀘스트 가이드 제공
 Offer to shorten them with the next message	다음 메시지와 함께 짧게 줄일지 제안합니다.
 Offered for projects	프로젝트용으로 제공됨
+Official release of Antigravity	Antigravity 정식 출시
 Offline	오프라인
 Offline spare	오프라인 대기
 Offline spare · default (on)	오프라인 대기 · 기본값(켜짐)
@@ -4184,6 +4290,7 @@ Offline spare · offline, unchanged	오프라인 대기 · 오프라인, 변경 
 Offline. Nothing will be removed.	오프라인. 아무것도 제거되지 않습니다.
 Offline. Saved settings apply on reconnection.	오프라인. 저장된 설정은 다시 연결되면 적용됩니다.
 Old logs	오래된 로그
+Old logs after days	일정 기간이 지난 오래된 로그
 Older	이전
 Oldest	가장 오래된 순
 Oldest first	오래된 순
@@ -4233,6 +4340,7 @@ Only a thread with full permission can schedule commands.	전체 권한이 있�
 Only an app with full access can run routines.	전체 권한이 있는 앱만 루틴을 실행할 수 있습니다.
 Only an app with full access can send events.	전체 권한이 있는 앱만 이벤트를 보낼 수 있습니다.
 Only an idle thread with its own scratch folder can initialize Git here.	여기서 Git을 초기화하려면 자체 임시 폴더가 있는 유휴 스레드여야 합니다.
+Only an installation owner can change the speech service.	설치 소유자만 음성 서비스를 변경할 수 있습니다.
 Only an owner can do that.	소유자만 이 작업을 할 수 있어요.
 Only an owner can do that. You are a collaborator in this workspace.	소유자만 이 작업을 할 수 있어요. 당신은 이 워크스페이스의 협업자예요.
 Only an owner may request the audit log.	소유자만 감사 로그를 요청할 수 있습니다.
@@ -4420,6 +4528,8 @@ OpenCode has no sign-in. It uses keys of other services.	OpenCode는 로그인�
 OpenCode opencode v#	OpenCode opencode v#
 OpenCode server	OpenCode 서버
 OpenCode · from the opencode.json of this project	OpenCode · 이 프로젝트의 opencode.json에서
+OpenCode · from the opencode.json of this project*	OpenCode · 이 프로젝트의 opencode.json에서*
+OpenCode: Not signed in	OpenCode: 로그인되지 않음
 OpenCode: not signed in	OpenCode: 로그인되지 않음
 OpenDyslexic	OpenDyslexic
 OpenRouter	OpenRouter
@@ -4445,10 +4555,12 @@ Opera	Opera
 Optional	선택 사항
 Optional PKCS## key file	선택 사항: PKCS## 키 파일
 Optional SSH alias such as delta or user@host for vscode://vscode-remote/ssh-remote+host/path links.	선택 사항: vscode://vscode-remote/ssh-remote+host/path 링크용 SSH 별칭(예: delta 또는 user@host)
+Optional part of a branch or title	브랜치 또는 제목에 쓰는 선택 항목
 Optional part of the name	이름의 선택 부분
 Optional path to SSH key on worker	선택 사항: 워커의 SSH 키 경로
 Optional rules run hourly. Empty fields turn them off. Delete now runs the saved rules on this machine only.	선택 사항인 규칙은 매시간 실행됩니다. 빈 필드는 규칙을 끕니다. '지금 삭제'는 저장된 규칙을 이 컴퓨터에서만 실행합니다.
 Optional, # to #	선택 사항, # ~ #
+Optional. In Settings, Secrets, save NOE_STT_PROXY_URL as the server address and NOE_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.	선택 사항입니다. 설정의 시크릿에서 NOE_STT_PROXY_URL에 서버 주소를, NOE_STT_PROXY_TOKEN에 키를 저장하세요. 워커는 키나 오디오를 보내지 않고 /health를 확인합니다.
 Optional; leave blank to read from the thread's project	선택 사항: 비워 두면 스레드의 프로젝트에서 읽습니다.
 Optional; uses EXPO_TOKEN or eas login if left blank	선택 사항: 비워 두면 EXPO_TOKEN 또는 eas login을 사용합니다.
 Options	옵션
@@ -4480,6 +4592,7 @@ Other programs	다른 프로그램
 Other repositories	다른 저장소
 Other repositories…	다른 저장소…
 Other servers	다른 서버
+Other ways to commit	다른 커밋 방법
 Other ways to sign in	다른 로그인 방법
 Others	기타
 Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.	그렇지 않으면 보지 않은 스레드가 완료되었거나 확인이 필요할 때 알림으로 알려 줍니다. 스크린 리더도 이 알림을 읽습니다.
@@ -4521,6 +4634,7 @@ Panel hidden	패널 숨김
 Panel is wide	패널이 넓음
 Panel over the whole window	창 전체를 덮는 패널
 Panel shown	패널 표시됨
+Panel tabs. Move a tab with Alt+Shift+Left or Right.	패널 탭. Alt+Shift+왼쪽 또는 오른쪽 화살표로 탭을 옮기세요.
 Passed	통과함
 Passed. *	통과. *
 Passing	통과 중
@@ -4592,12 +4706,14 @@ Phones show a PDF only by itself.	휴대폰에서는 PDF만 단독으로 표시
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	휴대폰에는 사용 중인 탭 중 처음 네 개와 하단의 설정이 표시됩니다. 이 기기에 저장됩니다.
 Photos	사진
 PhpStorm	PhpStorm
+Pi	Pi
 Pi #	Pi #
 Pick from the page	페이지에서 선택
 Picture	사진
 Picture of the project	프로젝트 사진
 Pictures and recordings. Cookies and chat attachments stay.	사진과 녹음. 쿠키와 채팅 첨부 파일은 유지됩니다.
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	사진과 녹화본. 쿠키와 채팅 첨부 파일은 유지됩니다. #~#일. 비워 두면 끕니다.
+Pictures of browsers after days	일정 기간이 지난 브라우저 이미지
 Pig	Pig
 Pin	고정
 Pin #	고정 #
@@ -4641,14 +4757,17 @@ Prefer	선호
 Preferred microphone	기본 마이크
 Prefix before the signature	서명 앞 접두사
 Premium	프리미엄
+Prepare browser	브라우저 준비
 Prepare download	다운로드 준비
 Prepared *	준비됨: *
 Prepared a release on an agent	에이전트에서 릴리스를 준비함
+Prepared the worker browser	워커 브라우저를 준비했습니다.
 Prepares its folder	폴더 준비 중
 Prepares the folder	폴더 준비 중
 Preparing	준비 중
 Preparing the private repository…	비공개 저장소를 준비하는 중…
 Preparing the repositories…	저장소를 준비하는 중…
+Preparing the worktree	워크트리를 준비하는 중
 Presentation template	프레젠테이션 템플릿
 Press a half to use it only for the light or the dark mode.	반쪽을 누르면 밝은 모드 또는 어두운 모드에만 적용
 Press the keys	키 누르기
@@ -4724,6 +4843,7 @@ Provide a non-empty query.	비어 있지 않은 검색어를 입력하세요.
 Provide a question and # to # choices.	질문과 #~#개의 선택지를 입력하세요.
 Provide the issue or pull request number.	이슈 또는 풀 리퀘스트 번호를 입력하세요.
 Provider	제공자
+Provider before in the list of models	모델 목록에서 공급자를 모델 앞에 표시
 Provider checks in minutes	공급자 확인 주기(분)
 Provider default	공급자 기본값
 Provider limit reached	공급자 한도에 도달함
@@ -4736,7 +4856,10 @@ Publish	게시
 Publish *	* 게시
 Publish completed turns	완료된 턴 게시
 Publish repository	저장소 게시
+Publish the branch	브랜치 게시
 Published. The branch * is pushed.	게시했습니다. 브랜치 *가 푸시됐습니다.
+Pull	가져오기
+Pull *	* 가져오기
 Pull request	풀 리퀘스트
 Pull request *	풀 리퀘스트 *
 Pull request URL or number	풀 리퀘스트 URL 또는 번호
@@ -4755,9 +4878,11 @@ Pull requests:	풀 리퀘스트:
 Pull to refresh	당겨서 새로고침
 Purpose	목적
 Push	푸시
+Push *	* 푸시
 Push message (iOS)	푸시 메시지 (iOS)
 Push with	다음으로 푸시
 Pushed	푸시됨
+Pushed *	* 푸시됨
 Pushing the branch…	브랜치를 푸시하는 중…
 Pushing the private branch…	비공개 브랜치를 푸시하는 중…
 Pushing to *…	*에 푸시하는 중…
@@ -4838,6 +4963,7 @@ Read-only copies of a conversation at the moment they were made. No sign-in requ
 Reading	읽는 중
 Reading aloud	소리 내어 읽는 중
 Reading counters…	카운터 읽는 중…
+Reading ignored files requires permission to read files.	무시된 파일을 읽으려면 파일 읽기 권한이 필요합니다.
 Reading speed	읽기 속도
 Reading the log…	로그를 읽는 중…
 Reading the older database on the worker…	워커에서 이전 데이터베이스를 읽는 중…
@@ -4961,6 +5087,7 @@ Remove this recovered draft from the list? Your original export stays unchanged.
 Remove this shortcut	이 바로가기 삭제
 Remove this theme? Who uses it goes back to Noe.	이 테마를 삭제할까요? 사용 중인 사람은 Noe 기본 테마로 돌아갑니다.
 Remove variable	변수 삭제
+Remove worktrees that nobody needs	아무도 쓰지 않는 워크트리 삭제
 Removed	삭제됨
 Removed # documents.	문서 #개를 삭제했습니다.
 Removed a person	사람을 삭제함
@@ -4973,6 +5100,7 @@ Removed old backup	오래된 백업 삭제됨
 Removed old backup *. Verified the newest generation.	오래된 백업 * 삭제됨. 최신 세대를 확인했습니다.
 Removed project	프로젝트 삭제됨
 Removed.	삭제됨.
+Removes folders that nobody needs. Branches, commits and conversations stay, and a folder comes back with the next message.	아무도 필요로 하지 않는 폴더를 삭제합니다. 브랜치, 커밋, 대화는 남고, 다음 메시지를 보내면 폴더가 다시 만들어집니다.
 Removes these # documents.	이 문서 #개를 삭제합니다.
 Rename	이름 바꾸기
 Rename or move	이름 바꾸기 또는 이동
@@ -4998,6 +5126,7 @@ Replace	바꾸기
 Replace draft	초안 바꾸기
 Replace key	키 교체
 Replace one unique string, or apply up to # ordered edits. If any edit fails, nothing changes.	고유한 문자열 하나를 바꾸거나, 순서대로 최대 #개의 편집을 적용합니다. 편집 중 하나라도 실패하면 아무것도 바뀌지 않습니다.
+Replace the branch on the server	서버의 브랜치 덮어쓰기
 Replace the invalid time zone with UTC or an invalid tidy hour with #? Other settings stay unchanged.	잘못된 시간대를 UTC로, 잘못된 정리 시각을 #시로 바꿀까요? 다른 설정은 바뀌지 않습니다.
 Replace value	값 바꾸기
 Replace with	다음으로 바꾸기
@@ -5146,6 +5275,7 @@ RubyMine	RubyMine
 Rule approved and enabled.	규칙을 승인하고 켰습니다.
 Rule prompt: *	규칙 프롬프트: *
 Rules	규칙
+Rules for this project	이 프로젝트의 규칙
 Rules for titles	제목 규칙
 Run	실행
 Run *	* 실행
@@ -5254,12 +5384,14 @@ Say which model or effort it should have.	어떤 모델이나 추론 강도를 �
 Say who can start it.	누가 시작할 수 있는지 적어 주세요.
 Scala	Scala
 Scan	스캔
+Scan Claude Code and Codex sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	워커 서버에서 Claude Code와 Codex 세션을 검색합니다(최근 #일). 최근 대화가 #개 이상인 저장소는 미리 선택됩니다.
 Scan Claude Code, Codex and Pi sessions on your worker server (last # days). Repositories with at least # recent conversations are preselected.	워커 서버에서 Claude Code, Codex, Pi 세션을 스캔합니다(최근 #일). 최근 대화가 #개 이상인 저장소는 미리 선택됩니다.
 Scan QR code	QR 코드 스캔
 Scan pairing QR code	페어링 QR 코드 스캔
 Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.	휴대폰으로 이 QR 코드를 스캔해 Noe를 연 다음 홈 화면에 추가를 선택하세요. 휴대폰을 바로 로그인시키려면 일회용 페어링 코드를 만드세요.
 Scan to open this installation and sign in. To install it, choose Add to Home Screen in your browser.	스캔하면 이 설치본을 열고 로그인합니다. 설치하려면 브라우저에서 홈 화면에 추가를 선택하세요.
 Scanned or imported CLI conversations	스캔하거나 가져온 CLI 대화
+Scanning Claude Code and Codex folders on the worker…	워커에서 Claude Code와 Codex 폴더를 검색하는 중…
 Scanning Claude Code, Codex and Pi folders on the worker…	워커에서 Claude Code, Codex, Pi 폴더 검색 중…
 Scanning for a QR code…	QR 코드 검색 중…
 Schedule	일정
@@ -5454,9 +5586,11 @@ Settle after days	일 후 완료 처리
 Settle or open again	완료 처리 또는 다시 열기
 Settle quiet threads after days	{하루|며칠} 뒤 조용한 스레드 완료 처리
 Settle selected	선택 항목 완료 처리
+Settle the conflict first	먼저 충돌을 완료 처리하세요.
 Settled	완료됨
 Settled *	* 완료됨
 Settled a thread	스레드를 완료 처리함
+Settled for # days.	#일 동안 완료 처리됨.
 Settled or archived worktrees	완료 처리되었거나 보관된 워크트리
 Settled or reopened a thread	스레드를 완료 처리하거나 다시 열었습니다
 Settled threads	완료된 스레드
@@ -5546,6 +5680,7 @@ Show limits	한도 보기
 Show models	모델 보기
 Show more	더 보기
 Show more (#)	더 보기 (#)
+Show new subagents first. Otherwise show changes if at least # files or # lines changed. Your choice to open or close a tab takes priority.	새 서브에이전트를 먼저 표시합니다. 그 밖에는 파일 #개 이상 또는 줄 #개 이상 바뀌면 변경 사항을 표시합니다. 탭을 열거나 닫는 내 선택이 우선합니다.
 Show older comments	이전 댓글 보기
 Show only this project	이 프로젝트만 보기
 Show or hide the menu	메뉴 표시 또는 숨기기
@@ -5557,6 +5692,7 @@ Show remaining	남은 항목 보기
 Show replies as they arrive	답장이 도착하는 대로 표시
 Show services	서비스 보기
 Show skills in the / menu	/ 메뉴에 스킬 표시
+Show the branch above the conversation	대화 위에 브랜치 표시
 Show the combined memory and CPU of monitored processes above the history chart.	기록 차트 위에 모니터링 중인 프로세스의 메모리와 CPU 합계를 표시합니다.
 Show the effort as bars	작업량을 막대로 표시
 Show the files	파일 보기
@@ -5637,6 +5773,8 @@ Sign out *? It stops at once.	*에서 로그아웃할까요? 바로 중지됩니
 Sign out all other devices	다른 모든 기기에서 로그아웃
 Sign out and close any pending sign-in before removing this account.	이 계정을 제거하기 전에 로그아웃하고 진행 중인 로그인을 닫으세요.
 Sign out every device and token except this one? They stop at once.	이 기기를 제외한 모든 기기와 토큰에서 로그아웃할까요? 바로 중지됩니다.
+Sign out everywhere	모든 곳에서 로그아웃
+Sign out here and on every device, revoke your tokens and cancel unused device and app codes? Make sure you can sign in again with TerraScale. Your TerraScale password stays the same.	여기서와 모든 기기에서 로그아웃하고, 토큰을 취소하고, 사용하지 않은 기기 및 앱 코드를 취소할까요? TerraScale로 다시 로그인할 수 있는지 확인하세요. TerraScale 비밀번호는 그대로 유지됩니다.
 Sign out of * for everyone using this server?	이 서버를 사용하는 모든 사용자에 대해 *에서 로그아웃할까요?
 Sign out of *?	*에서 로그아웃할까요?
 Sign out of Antigravity on *? Active turns sharing this login stop. Threads keep their history.	*에서 Antigravity 로그아웃할까요? 이 로그인을 공유하는 진행 중인 턴이 중지됩니다. 스레드 기록은 유지됩니다.
@@ -5668,6 +5806,7 @@ Signed out # *.	*에서 #개 로그아웃했습니다.
 Signed out *.	*에서 로그아웃했습니다.
 Signed out a device	기기 한 대에서 로그아웃함
 Signed out all other devices	다른 모든 기기에서 로그아웃함
+Signed out everywhere and revoked unused access codes	모든 곳에서 로그아웃했고 사용하지 않은 접근 코드를 취소했습니다
 Signed out of a forge	코드 호스팅 서비스에서 로그아웃됨
 Signed out there, so nothing is sent	거기서 로그아웃되어 아무것도 전송되지 않음
 Signing in is not set up yet. Add the OAuth client of TerraScale.	로그인이 아직 설정되지 않았습니다. TerraScale의 OAuth 클라이언트를 추가하세요.
@@ -5722,6 +5861,7 @@ Solarized, Nord, Dracula	Solarized, Nord, Dracula
 Solid menus and dialogs	불투명 메뉴와 대화상자
 Some files were skipped	일부 파일을 건너뛰었습니다
 Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.	일부 모델은 긴 프롬프트에 비용이 더 듭니다. Claude Code와 OpenCode는 이를 직접 계산하고, Noe는 그 합계를 사용합니다. 그 밖의 모델은 짧은 프롬프트 가격으로 계산합니다.
+Some selected files could not be copied. Existing files were kept.	선택한 파일 일부를 복사하지 못했습니다. 기존 파일은 그대로 두었습니다.
 Somebody	누군가
 Somebody asked for changes	누군가 변경을 요청했습니다
 Somebody changed this pull request. Load it again.	다른 사람이 이 풀 리퀘스트를 변경했습니다. 다시 불러오세요.
@@ -5760,6 +5900,9 @@ Spacing	간격
 Spain	스페인
 Sparse checkout patterns	스파스 체크아웃 패턴
 Sparse patterns	스파스 패턴
+Speech proxy	음성 프록시
+Speech proxy: *	음성 프록시: *
+Speech service only	음성 서비스 전용
 Speed of the panels	패널 속도
 Speeds	속도
 Spent today	오늘 사용량
@@ -5790,6 +5933,7 @@ Start anyway, and the work waits	그래도 시작하면 작업은 대기합니�
 Start camera	카메라 시작
 Start condition # with body., headers. or query.	body., headers. 또는 query.를 사용하는 시작 조건 #
 Start from branch	브랜치에서 시작
+Start from the newest state	가장 최근 상태에서 시작
 Start in the background	백그라운드에서 시작
 Start it again on the page of servers.	서버 페이지에서 다시 시작하세요.
 Start it again on the page of the server.	서버 페이지에서 다시 시작하세요.
@@ -5801,6 +5945,8 @@ Start side chat	사이드 채팅 시작
 Start the ID with a letter. Use up to # letters, digits, dashes or underscores.	ID는 문자로 시작하세요. 문자, 숫자, 대시(-) 또는 밑줄(_)을 최대 #자까지 사용할 수 있습니다.
 Start the agent again	에이전트 다시 시작
 Start the agent of * again? What runs there stops, and can go on afterwards.	*의 에이전트를 다시 시작할까요? 실행 중인 작업은 중지되며, 나중에 다시 이어갈 수 있습니다
+Start the model	모델 시작
+Start the new branch from	다음 기준으로 새 브랜치 시작
 Start the sign-in again.	로그인을 다시 시작하세요.
 Start this	이것 시작
 Start this task again in a new thread? Its evidence is taken back. The old thread stays.	이 작업을 새 스레드에서 다시 시작할까요? 증거는 회수됩니다. 이전 스레드는 그대로 남습니다.
@@ -5856,6 +6002,7 @@ Status and messages	상태와 메시지
 Status in the title of the window	창 제목에 표시되는 상태
 Status in window title	창 제목의 상태
 Status is the start of a turn, when it needs you, and its end. Everything also names the current step.	상태는 턴의 시작, 사용자의 확인이 필요할 때, 턴의 끝을 나타냅니다. 모든 상태에는 현재 단계도 함께 표시됩니다.
+Stay on it	여기에 머물기
 Steps of the model	모델 단계
 Still waiting. Check Settings, Backups before trying again.	아직 대기 중입니다. 다시 시도하기 전에 설정과 백업을 확인하세요.
 Stop	중지
@@ -5978,13 +6125,17 @@ Tags…	태그…
 Taiwan	대만
 Take * away	* 제거
 Take * away from this thread	이 스레드에서 * 제거
+Take * into the commit	커밋에 * 포함
 Take * out of the project	프로젝트에서 * 제거
 Take * out of this thread	이 스레드에서 * 제거
 Take back	되돌리기
 Take back every choice on this page? Your themes stay.	이 페이지의 모든 선택을 되돌릴까요? 테마는 그대로 유지됩니다.
+Take back the changes in *	*의 변경 사항 되돌리기
+Take back the changes in *? You can undo this right after.	*의 변경 사항을 되돌릴까요? 바로 실행 취소할 수 있습니다.
 Take back this change and every later change of the plan? Finished work stays.	이 변경과 이후 계획의 모든 변경을 되돌릴까요? 완료된 작업은 그대로 남습니다.
 Take back this setting in # *?	# *에서 이 설정을 되돌릴까요?
 Take credits of agents out of the messages of merges	병합 메시지에서 에이전트 크레딧 빼기
+Take into the commit	커밋에 포함하기
 Take it away from this thread	이 스레드에서 제거
 Take it from #Password	#Password에서 가져오기
 Take off the top	먼저 제외
@@ -5998,6 +6149,7 @@ Take the approval back	승인을 취소하세요
 Take the link away	링크를 제거하세요
 Take the password out of the address and write it as a header.	주소에서 비밀번호를 빼고 헤더에 적으세요.
 Take the password out of the address. The workers use their own access to Git.	주소에서 비밀번호를 빼세요. 작업자는 각자의 Git 접근 권한을 씁니다.
+Take theirs	상대방 변경 사항 사용
 Take these changes back?	이 변경들을 되돌릴까요?
 Take this away from *	*에서 이것을 제거
 Take this charge of * back?	*에게서 이 담당을 되찾을까요?
@@ -6054,6 +6206,7 @@ Test *	* 테스트
 Test connection	연결 테스트
 Test finished sound	완료 사운드 테스트
 Test needs-you sound	확인 필요 사운드 테스트
+Test speech proxy	음성 프록시 테스트
 Tested an OpenTelemetry destination	OpenTelemetry 대상을 테스트함
 Testing	테스트 중
 Testing connection…	연결 테스트 중…
@@ -6091,6 +6244,7 @@ That server is gone. Choose another and save again.	해당 서버가 없습니�
 That thread may do more than this link, so you cannot write to it.	이 스레드는 이 링크로 할 수 있는 것보다 많은 작업을 할 수 있어 여기서는 쓸 수 없습니다.
 That turn is no longer running.	이 턴은 더 이상 실행되지 않습니다.
 That worker is offline.	이 워커는 오프라인입니다.
+The * can be finished	*은(는) 완료할 수 있습니다
 The GitHub code expired. Sign in again.	GitHub 코드가 만료되었습니다. 다시 로그인하세요.
 The JSON list of stops	중단 지점의 JSON 목록
 The MCP server could not complete the request.	MCP 서버가 요청을 완료하지 못했습니다.
@@ -6141,6 +6295,7 @@ The approval has expired. Start again.	승인이 만료되었습니다. 다시 �
 The arguments are larger than # MB.	인수가 # MB보다 큽니다.
 The arguments are no JSON object.	인수가 JSON 객체가 아닙니다.
 The arguments do not fit	인수가 맞지 않습니다.
+The attached files are on another server than the folder of the project. Send them after the first message.	첨부 파일은 프로젝트 폴더와 다른 서버에 있습니다. 첫 메시지 다음에 보내세요.
 The balance at Agent # is used up. Add money there.	에이전트 #의 잔액이 모두 소진되었습니다. 그곳에서 금액을 충전하세요.
 The base cannot be brought in, because both changed the same lines.	두 쪽이 같은 줄을 바꿔서 기준 브랜치를 가져올 수 없습니다.
 The base cannot be brought in. Both changed the same lines, or there are new commits.	베이스를 가져올 수 없습니다. 두 곳이 같은 줄을 변경했거나 새 커밋이 있습니다.
@@ -6157,6 +6312,7 @@ The brain never runs work itself. Add a server for bots and one for workers.	브
 The branch and its changes	브랜치와 변경 사항
 The branch conflicts with *.	브랜치가 *와 충돌합니다.
 The branch is up to date.	브랜치가 최신 상태입니다.
+The branch of this thread, and everything about Git	이 스레드의 브랜치와 Git 관련 모든 것
 The browser blocked opening a new window.	브라우저가 새 창 열기를 차단했습니다.
 The browser cannot read this. Folders cannot be sent, pack them first.	브라우저가 이것을 읽을 수 없습니다. 폴더는 보낼 수 없으니 먼저 압축하세요.
 The browser did not allow copying.	브라우저에서 복사를 허용하지 않았습니다.
@@ -6210,8 +6366,10 @@ The data is larger than # kB.	데이터가 #KB보다 큽니다.
 The data is not JSON.	데이터가 JSON이 아닙니다.
 The database of Noe	세부 정보에 파일 이름이 포함될 수 있습니다. 다른 사람에게 보내기 전에 확인하세요.
 The deadline has passed, and Noe has not heard of *. Look yourself, and decide whether to wait again.	기한이 지났지만 Noe는 *에 대한 소식을 받지 못했습니다. 직접 확인하고 계속 기다릴지 결정하세요.
+The demo routes conflict.	데모 라우트가 충돌합니다.
 The details can have names of files in them. Look before you send them to somebody.	Noe의 데이터베이스
 The disk is almost full. This server takes no new work until # GB are free. What runs goes on.	디스크 공간이 거의 없습니다. # GB 이상 비워질 때까지 이 서버는 새 작업을 받지 않습니다. 실행 중인 작업은 계속됩니다.
+The disk is almost full. This server takes no new work until # GB are free. What runs goes on. Programs fail once it is full.	디스크가 거의 가득 찼습니다. # GB 이상 비워질 때까지 이 서버는 새 작업을 받지 않습니다. 실행 중인 작업은 계속됩니다. 디스크가 가득 차면 프로그램이 실패합니다.
 The disk of * is almost full.	*의 디스크가 거의 가득 찼습니다.
 The disk of its server is almost full.	서버의 디스크가 거의 가득 찼습니다.
 The document count differs from the manifest.	문서 수가 매니페스트와 다릅니다.
@@ -6224,6 +6382,7 @@ The end of the file.	파일의 끝입니다.
 The event is added below, marked as information.	이벤트가 아래에 정보로 표시되어 추가되었습니다.
 The event is gone.	이벤트가 없어졌습니다.
 The event was not kept.	이벤트가 저장되지 않았습니다.
+The fields below only count with own rules.	아래 필드는 자체 규칙이 있을 때만 적용됩니다.
 The file cannot be read.	파일을 읽을 수 없습니다.
 The file changed after you opened it.	파일을 연 뒤에 변경되었습니다.
 The file changed meanwhile. Read the new commands first.	그 사이 파일이 변경되었습니다. 먼저 새 명령을 확인하세요.
@@ -6266,8 +6425,10 @@ The folder is on another branch	폴더가 다른 브랜치에 있습니다
 The folder is there again.	폴더가 다시 나타났습니다.
 The folder itself	폴더 자체
 The folder of * is gone	*의 폴더가 없습니다
+The folder of a project needs a server of your own.	프로젝트 폴더에는 전용 서버가 필요합니다.
 The folder of the project	프로젝트의 폴더
 The folder of the project is gone	프로젝트의 폴더가 없습니다
+The folder of the project is on *. Switch it in the tab Changes, or take a new worktree.	프로젝트 폴더는 *에 있습니다. 변경 사항 탭에서 전환하거나 새 워크트리를 만드세요.
 The folder of this thread has no repository of Git, so there are no changes to show.	이 스레드의 폴더에는 Git 저장소가 없어서 표시할 변경 사항이 없습니다.
 The folder of this thread is gone. Choose below what should happen.	이 스레드의 폴더가 없습니다. 아래에서 어떻게 할지 선택하세요.
 The form could not be read.	양식을 읽을 수 없습니다.
@@ -6336,6 +6497,7 @@ The memory could not be shortened	메모리를 줄일 수 없었습니다
 The mention is copied.	멘션이 복사되었습니다.
 The message	메시지
 The message is empty.	메시지가 비어 있습니다.
+The message is longer than # characters.	메시지가 #자를 넘습니다.
 The message waits for its own turn.*	메시지가 자신의 턴을 기다리고 있습니다.*
 The message was not sent to every model.	모든 모델에 메시지가 전송되지 않았습니다.
 The messages stay in the middle	메시지는 가운데에 남습니다
@@ -6379,6 +6541,7 @@ The name * is reserved.	이름 *은(는) 예약되어 있습니다.
 The name * may only have letters, digits and _.	이름 *에는 문자, 숫자, _만 사용할 수 있습니다.
 The name at the tracker	트래커의 이름
 The name has more than # characters.	이름은 #자를 넘을 수 없습니다.
+The name is copied.	이름이 복사되었습니다.
 The name needs # to # characters.	이름은 #~#자여야 합니다.
 The name needs # to # small letters, digits or dashes, such as github.	이름은 소문자, 숫자 또는 대시로 #~#자여야 합니다. 예: github.
 The name noe is taken by the tools of Noe.	noe라는 이름은 Noe의 도구들이 사용하고 있습니다.
@@ -6507,6 +6670,7 @@ The release changed. Review the new version before switching.	릴리스가 바�
 The remote changed. Review the new address first.	원격 저장소가 바뀌었습니다. 새 주소를 먼저 검토하세요.
 The remote did not answer: *	원격 저장소가 응답하지 않습니다: *
 The repository and remote are ready, but the push failed. * Check the sign-in in Settings, Source control, then retry Push in Changes.	저장소와 원격 저장소는 준비되었지만 푸시에 실패했습니다. * 설정, 소스 제어에서 로그인을 확인한 뒤 변경 사항에서 푸시를 다시 시도하세요.
+The repository is there. The worker is copying the selected files.	저장소는 준비되었습니다. 작업자가 선택한 파일을 복사하는 중입니다.
 The repository of *	*의 저장소
 The request does not say how long it is.	요청에 길이가 명시되어 있지 않습니다.
 The request has no signature. Set the secret where it is sent from.	요청에 서명이 없습니다. 요청을 보내는 곳에서 시크릿을 설정하세요.
@@ -6594,6 +6758,7 @@ The server's sign-in changed. Try again.	서버의 로그인 정보가 바뀌었
 The servers look every # seconds.	서버는 # 초마다 확인합니다.
 The servers look only when you ask.	서버는 요청할 때만 확인합니다.
 The servers looked *.	서버를 *에 확인했습니다.
+The servers looked just now.	원본을 사용할 수 없습니다. 선택한 파일은 복사되지 않았습니다.
 The service lists no models.	서비스에 사용할 수 있는 모델이 없습니다.
 The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Noe user service.	서비스가 에이전트를 자동으로 시작합니다. 재시작, 복구, 제거는 Noe 사용자 서비스로 설치되고 유휴 상태인 에이전트에서만 가능합니다.
 The session has ended or somebody ended it. Sign in again.	세션이 끝났거나 다른 사람이 종료했습니다. 다시 로그인하세요.
@@ -6619,6 +6784,7 @@ The skill * is not a readable text. Your message did not change.	스킬 *은(는
 The skill could not be read. Your message did not change.	스킬을 읽을 수 없습니다. 메시지는 변경되지 않았습니다.
 The skill was not proposed. *	스킬이 제안되지 않았습니다. *
 The skills registry could not be reached.	스킬 레지스트리에 연결할 수 없습니다.
+The source is unavailable. The selected files were not copied.	방금 서버를 확인했습니다.
 The stack does not merge by itself any more. *	스택은 더 이상 자동으로 병합되지 않습니다. *
 The store is limited to # kB.	스토어 용량은 # kB로 제한됩니다.
 The summary is ready before the memory is full, so a turn does not stop. It uses tokens even when nobody needs it	메모리가 가득 차기 전에 요약을 준비해 턴이 멈추지 않게 합니다. 아무도 필요로 하지 않을 때도 토큰을 사용합니다
@@ -6647,9 +6813,11 @@ The thread for the guide could not be made.	가이드용 스레드를 만들 수
 The thread goes on there with its conversation and its files, also what is not committed or pushed. *	스레드는 대화와 파일, 커밋되지 않았거나 푸시되지 않은 내용까지 그대로 이어집니다. *
 The thread goes on with your message.	스레드는 메시지와 함께 계속됩니다.
 The thread has your message.*	스레드에 메시지가 있습니다.*
+The thread is being prepared.	스레드를 준비하는 중입니다.
 The thread is gone.	스레드가 없어졌습니다.
 The thread is no longer waiting for a folder.	스레드는 더 이상 폴더를 기다리지 않습니다.
 The thread is on another Noe that is not linked any more.	스레드가 더 이상 연결되지 않은 다른 Noe에 있습니다.
+The thread is settled.	이 스레드는 완료 처리되었습니다.
 The thread starts with it now.	지금 이 내용으로 스레드를 시작합니다.
 The thread still works. Call wait_thread again.	스레드는 아직 작동 중입니다. wait_thread를 다시 호출하세요.
 The thread that this one came from is gone.	이 스레드의 원본 스레드가 없어졌습니다.
@@ -6660,6 +6828,7 @@ The thread was stopped. *	스레드가 중지되었습니다. *
 The thread with the work is gone, so nothing can be checked.	작업이 있던 스레드가 없어져서 아무것도 확인할 수 없습니다.
 The thread works right now. The message comes after this turn.	스레드가 지금 작업 중입니다. 메시지는 이번 턴이 끝난 뒤에 전달됩니다.
 The thread works right now. Your message waits for the end of that.*	스레드가 지금 작업 중입니다. 메시지는 그 작업이 끝날 때까지 기다립니다.*
+The thread works.	스레드가 작업 중입니다.
 The time to wait is over.	대기 시간이 끝났습니다.
 The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.	제목은 '작업 중', '승인 필요' 또는 '입력 필요'로 시작하고, 이어서 스레드와 프로젝트가 나옵니다. 다른 사람도 공유 화면에서 볼 수 있습니다.
 The title cannot be empty.	제목은 비워 둘 수 없습니다.
@@ -6717,7 +6886,11 @@ The worker returned invalid workflow data.	워커가 잘못된 워크플로 데�
 The worker stopped twice without a result, evidence or a question.	워커가 결과, 근거, 질문 없이 두 번 멈췄습니다.
 The workflow runs now.	워크플로가 지금 실행됩니다.
 The workspace of this invitation is gone. Ask for a new one.	이 초대의 워크스페이스가 없어졌습니다. 새 초대를 요청하세요.
+The worktree	워크트리
+The worktree is not ready	워크트리가 아직 준비되지 않았습니다.
+The worktree is ready already.	워크트리가 이미 준비되었습니다.
 The worktree of # is still there	# 워크트리가 아직 남아 있습니다
+The worktree was tidied away. Its branch * is kept, and the folder comes back with the next message.	워크트리를 정리했습니다. 브랜치 *은(는) 유지되며, 다음 메시지를 보내면 폴더가 다시 만들어집니다.
 Their own worktree, or the folder that the whole project shares. Without a choice a folder of a server is used as it is, and an address gets worktrees.	자체 워크트리 또는 프로젝트 전체가 공유하는 폴더. 선택하지 않으면 서버의 폴더가 그대로 사용되고, 주소에는 워크트리가 할당됩니다.
 Their work belongs to somebody who hears of it anyway.	그 작업은 어차피 그 소식을 듣게 될 사람의 것입니다.
 Theme	테마
@@ -6764,11 +6937,13 @@ There is no Noe at this address that can be linked. It answered with status *.	�
 There is no active goal to pause.	일시 중지할 활성 목표가 없습니다.
 There is no bot *.	봇 *이(가) 없습니다.
 There is no bot like that.	그런 봇이 없습니다.
+There is no conflict any more.	더 이상 충돌이 없습니다.
 There is no default model yet. New threads start here, with the model that * chooses.	아직 기본 모델이 없습니다. 새 스레드는 *이(가) 고르는 모델로 시작합니다.
 There is no device or token *.	기기 또는 토큰 *이(가) 없습니다.
 There is no enabled skill with that name.	이름이 같은 사용 중인 스킬이 없습니다.
 There is no entry with this id.	이 ID의 항목이 없습니다.
 There is no event *.	이벤트 *이(가) 없습니다.
+There is no folder yet. The next message makes it.	아직 폴더가 없습니다. 다음 메시지를 보내면 만들어집니다.
 There is no goal to resume.	다시 시작할 목표가 없습니다.
 There is no guide for this pull request. write_pull_request_guides starts one.	이 풀 리퀘스트에는 가이드가 없습니다. write_pull_request_guides로 만들 수 있습니다.
 There is no image yet. It is built when machines are in use.	아직 이미지가 없습니다. 기기가 사용될 때 만들어집니다.
@@ -6823,6 +6998,7 @@ There is no webhook like that.	그런 웹훅이 없습니다.
 There is no worker with that name.	그 이름의 워커가 없습니다.
 There is no workspace *.	*라는 워크스페이스는 없습니다.
 There is no workspace like that.	그런 워크스페이스가 없습니다.
+There is none to wait for.	기다릴 필요가 없습니다.
 There is nothing at this address	이 주소에는 아무것도 없습니다.
 There is nothing at this address, or it is in a workspace that you may not enter.	이 주소에는 아무것도 없거나, 들어갈 수 없는 워크스페이스에 있습니다.
 There is nothing at this address.	이 주소에는 아무것도 없습니다.
@@ -6950,6 +7126,7 @@ This context is no longer available.	이 컨텍스트는 더 이상 사용할 �
 This conversation cannot have a side chat.	이 대화에서는 사이드 채팅을 할 수 없습니다.
 This conversation cannot move: *	이 대화는 옮길 수 없어요: *
 This conversation does not wait for background work any more.	이 대화는 더 이상 백그라운드 작업을 기다리지 않습니다.
+This conversation has no project, so it has no worktree.	이 대화에는 프로젝트가 없으므로 워크트리도 없습니다.
 This conversation is a copy of an earlier one, so that it can go another way. It has a folder of its own, the current one, with a copy of the files as they were when it was made. Where the conversation names the old folder, use the current one, and never change the old one.	이 대화는 다른 방향으로 진행할 수 있도록 이전 대화를 복사한 것이에요. 이 대화만의 폴더, 곧 현재 폴더가 있고, 만들어질 당시의 파일 사본이 들어 있어요. 대화에서 이전 폴더를 가리키면 현재 폴더를 사용하고, 이전 폴더는 절대 바꾸지 마세요.
 This conversation is a copy of an earlier one, so that it can go another way. It works on the same files as the old one.	이 대화는 다른 방향으로 진행할 수 있도록 이전 대화를 복사한 것이에요. 이전 대화와 같은 파일에서 작업해요.
 This conversation is gone.	이 대화는 없어졌어요.
@@ -7026,6 +7203,7 @@ This is a question. Look, but change nothing. Your last message goes back as the
 This is a room. Only people write there.	이것은 룸입니다. 사람만 글을 쓸 수 있습니다.
 This is a test version	테스트 버전이에요
 This is how Noe tells you that something needs you.	Noe가 당신의 도움이 필요할 때 알려 주는 방식이에요.
+This is its folder already.	이미 이 폴더입니다.
 This is no JSON.	JSON이 아닙니다.
 This is no address.	주소가 아닙니다.
 This is no email address.	이메일 주소가 아닙니다.
@@ -7043,6 +7221,7 @@ This is not a room.	룸이 아닙니다.
 This is not a theme.	테마가 아닙니다.
 This is not a theme: *	테마가 아닙니다: *
 This is not a theme: the text is not valid JSON.	테마가 아닙니다: 텍스트가 올바른 JSON이 아닙니다.
+This is not a usable name for a branch.	브랜치 이름으로 사용할 수 없는 이름입니다.
 This is not a valid address for this forge.	이 포지에 맞지 않는 주소입니다.
 This is not the address of a pull request. *	풀 리퀘스트 주소가 아닙니다. *
 This is not the address of an issue at a tracker that this workspace knows.	이 워크스페이스가 아는 트래커의 이슈 주소가 아닙니다.
@@ -7074,6 +7253,8 @@ This link shows one conversation only.	이 링크는 대화 하나만 표시합�
 This link was taken back. Ask for a new one.	이 링크는 회수되었습니다. 새 링크를 요청하세요.
 This link was used already, and each one works once. Ask for a new one.	이 링크는 이미 사용되었습니다. 링크는 한 번만 작동합니다. 새 링크를 요청하세요.
 This log is unavailable. Refresh the list.	이 로그를 사용할 수 없습니다. 목록을 새로 고치세요.
+This machine cannot sleep in its current state.	이 머신은 현재 상태에서 절전 모드로 들어갈 수 없습니다.
+This machine is not asleep.	이 머신은 절전 상태가 아닙니다.
 This machine is not ready.	이 머신은 준비되지 않았습니다.
 This message cannot be sent.	이 메시지는 보낼 수 없습니다.
 This message cannot go into the running turn.	이 메시지는 실행 중인 턴에 넣을 수 없습니다.
@@ -7151,6 +7332,7 @@ This server is not available.	이 서버는 사용할 수 없습니다.
 This server is not connected right now.	이 서버는 지금 연결되어 있지 않습니다.
 This server is not connected.	이 서버는 연결되어 있지 않습니다.
 This server is offline.	이 서버는 오프라인입니다.
+This server still has to install the new version of Noe. Try again in a few minutes.	이 서버는 아직 새 버전의 Noe를 설치해야 합니다. 몇 분 후에 다시 시도하세요.
 This server was removed	이 서버는 삭제되었습니다
 This server was removed.	이 서버는 삭제되었습니다.
 This service needs a key.	이 서비스에는 키가 필요합니다.
@@ -7231,6 +7413,7 @@ This turn failed.	이 턴이 실패했습니다.
 This turn has shown $REPORTS_IN_TURN reports already.	이 턴에서 $REPORTS_IN_TURN개의 보고를 이미 표시했습니다.
 This turn is not in the conversation any more.	이 턴은 더 이상 대화에 없습니다.
 This turn was interrupted.	이 턴이 중단되었습니다.
+This value belongs to a service.	이 값은 서비스에 속해 있습니다.
 This value does not fit.	이 값은 맞지 않습니다.
 This version of Noe cannot restore one of the collections.	이 버전의 Noe에서는 컬렉션 중 하나를 복원할 수 없습니다.
 This version of the plan cannot be read.	이 버전의 계획은 읽을 수 없습니다.
@@ -7246,6 +7429,8 @@ This workspace	이 워크스페이스
 This workspace cannot use server sign-ins.	이 워크스페이스에서는 서버 로그인을 사용할 수 없습니다.
 This workspace may also use what the servers are signed in to themselves.	이 워크스페이스는 서버가 직접 로그인된 계정도 사용할 수 있습니다.
 This workspace uses only the accounts above. What the servers are signed in to themselves belongs to *.	이 워크스페이스는 위의 계정만 사용합니다. 서버가 직접 로그인된 계정은 *에 속합니다.
+This worktree belongs to another project.	이 워크트리는 다른 프로젝트에 속해 있습니다.
+This worktree is on another server.	이 워크트리는 다른 서버에 있습니다.
 This would block the browser managing Noe. Allow this client before applying the policy.	이렇게 하면 Noe를 관리하는 브라우저가 차단됩니다. 정책을 적용하기 전에 이 클라이언트를 허용하세요.
 Thought	생각
 Thought * times	*번 생각함
@@ -7290,6 +7475,9 @@ Thursday	목요일
 Tides	조수
 Tidy hour	정리 시간
 Tidy now	지금 정리
+Tidy up	정리
+Tidy up now	지금 정리
+Tidying up is running already.	정리가 이미 진행 중입니다.
 Time	시간
 Time and state	시간과 상태
 Time of each message	각 메시지의 시간
@@ -7342,6 +7530,7 @@ Took a link back	링크를 회수했습니다
 Took back a link for a device	기기용 링크를 회수했습니다
 Took back an invitation	초대를 회수했습니다
 Took back the approval of layout commands	레이아웃 명령의 승인을 철회했습니다.
+Took back the changes in *	*의 변경 사항을 되돌렸습니다.
 Took over the browser of a thread	스레드의 브라우저를 넘겨받음
 Took the budget away.	예산을 모두 소진했습니다.
 Tool	도구
@@ -7605,6 +7794,7 @@ Use this folder	이 폴더 사용
 Use those for all projects	이것을 모든 프로젝트에 사용
 Use turn, all or force.	턴, 전체 또는 강제를 사용하세요.
 Use unique, non-system variables.	고유하고 시스템이 아닌 변수를 사용하세요.
+Use up --demo for a local sample.	로컬 샘플을 보려면 up --demo를 사용하세요.
 Use up one account, then the next	계정 하나를 다 쓰면 다음 계정 사용
 Use without project	프로젝트 없이 사용
 Use workspace default	워크스페이스 기본값 사용
@@ -7674,6 +7864,7 @@ Wait for a connection to send files.	파일을 보내려면 연결될 때까지 
 Wait for a yes	예라는 답을 기다림
 Wait for me	나를 기다려 주세요
 Wait for running turns to finish.	실행 중인 턴이 끝날 때까지 기다립니다.
+Wait for the clone to finish.	클론이 끝날 때까지 기다리세요.
 Wait for the current turn to finish before changing accounts.	계정을 바꾸기 전에 현재 턴이 끝날 때까지 기다립니다.
 Wait for the database journal and backups before switching.	전환하기 전에 데이터베이스 저널과 백업을 기다립니다.
 Wait for the folder change to finish.	폴더 변경이 끝날 때까지 기다리세요.
@@ -7782,6 +7973,7 @@ What it remembers	기억하는 내용
 What it said	말한 내용
 What it should do	해야 할 일
 What it takes care of. A few sentences are enough.	담당하는 일. 몇 문장이면 충분합니다.
+What people ask for again and again can become a rule or a skill.	사람들이 반복해서 요청하는 것은 규칙이나 스킬이 될 수 있습니다.
 What sends a message	메시지를 보내는 주체
 What should a mission get done?	미션에서 무엇을 끝내야 하나요?
 What should change here?	여기서 무엇을 바꿔야 하나요?
@@ -7822,6 +8014,7 @@ When a limit starts again	한도가 다시 시작되는 시점
 When a model cannot go on without you, its question is listed here.	모델이 당신 없이는 진행할 수 없을 때, 그 질문이 여기에 표시됩니다.
 When a model gives a part of its work to another one, you see it here: what it does, and what came out of it.	모델이 자신의 일부를 다른 모델에게 맡기면, 여기에서 그 내용을 볼 수 있습니다: 무엇을 하는지, 그리고 어떤 결과가 나왔는지.
 When a server is lost	서버가 끊겼을 때
+When a settled thread has no commits of its own	완료 처리된 스레드에 자체 커밋이 없을 때
 When an event arrives	이벤트가 도착했을 때
 When its plan is used up	요금제 사용량을 모두 쓴 경우
 When no server is there	서버가 없을 때
@@ -7829,6 +8022,7 @@ When or not	언제 또는 안 함
 When settled	완료 처리되면
 When something in Noe does not work, an agent can file a report about it. Reports stay here. Nothing goes to anybody outside.	Noe에서 무언가 작동하지 않으면 에이전트가 이에 대한 보고서를 제출할 수 있습니다. 보고서는 여기에만 남고, 외부로 전송되지 않습니다.
 When the plans start again	요금제가 다시 시작되는 시점
+When the work is merged	작업이 병합되었을 때
 When this happens	이런 일이 생기면
 When to use it	언제 쓰나요
 Where	어디
@@ -7842,6 +8036,7 @@ Where these choices count	이 선택이 적용되는 곳
 Where this choice counts	이 선택이 적용되는 위치
 Where this comes from	이것의 출처
 Where this setting comes from	이 설정의 출처
+Where worktrees are	워크트리 위치
 Which account each one uses is on the page Accounts.	각 항목이 사용하는 계정은 계정 페이지에 있습니다.
 Which lamp is out?	어느 램프가 꺼졌나요?
 Which server connects	연결되는 서버
@@ -7885,6 +8080,7 @@ With commas between them	쉼표로 구분
 With commas between them. Threads with some tags can be hidden, see Settings, Side list.	쉼표로 구분. 일부 태그가 달린 스레드는 숨길 수 있습니다. 설정, 사이드 목록을 참고하세요.
 With its files	파일과 함께
 With the keyboard	키보드로
+With the last deleted thread	마지막으로 삭제된 스레드와 함께
 With their sign-in, agents reach everything that it may do at GitHub, as GH_TOKEN on the server. Without it they use the tools of Noe.	로그인하면 에이전트는 서버의 GH_TOKEN으로 GitHub에서 할 수 있는 모든 작업에 접근합니다. 로그인하지 않으면 Noe의 도구를 사용합니다.
 Without * tokens that have no price	*가 없는, 가격이 없는 토큰
 Without a choice of its own the project takes what counts for everything.	자체 선택이 없으면 프로젝트는 전체에 적용되는 설정을 따릅니다.
@@ -7910,6 +8106,7 @@ Work on a schedule	일정에 따라 작업
 Work on this issue. Read it and its comments first.	이 이슈를 작업하세요. 먼저 이슈와 댓글을 읽으세요.
 Work outside of Noe	Noe 밖에서 작업
 Work server	작업 서버
+Work server is overloaded	작업 서버에 과부하가 걸렸습니다
 Work server · off	작업 서버 · 꺼짐
 Work server: full	작업 서버: 꽉 참
 Work toward this goal until every criterion is met: *	모든 기준을 충족할 때까지 이 목표를 향해 작업: *
@@ -7949,6 +8146,7 @@ Workspaces	워크스페이스
 Workspaces that may use them	사용할 수 있는 워크스페이스
 Workspaces that may use them. None means all	사용할 수 있는 워크스페이스. 비워 두면 모두 해당
 Worktree	워크트리
+Worktrees	워크트리
 Wrap	줄 바꿈
 Wrap lines	줄 바꿈
 Wrap long lines	긴 줄 바꿈
@@ -8017,6 +8215,7 @@ Write the email of your Atlassian account.	Atlassian 계정 이메일을 입력�
 Write the input as a number, for example #.	입력값을 숫자로 입력하세요. 예: #.
 Write the input from the cache as a number, for example #.	캐시에서 가져온 입력값을 숫자로 입력하세요. 예: #.
 Write the input that the cache keeps as a number, for example #.	캐시가 저장하는 입력을 숫자로 입력하세요. 예: #.
+Write the message	메시지 작성
 Write the message for a Git commit of the changes below. The first line says in the imperative what changes for people or developers: at most # characters and no period at its end. When there is more to know, add an empty line and a few short points. Answer with the message alone, without a code block.	아래 변경 사항에 대한 Git 커밋 메시지를 작성하세요. 첫 줄은 명령형으로, 사람이나 개발자에게 무엇이 바뀌는지 적으세요. 최대 #자이며 끝에 마침표를 쓰지 마세요. 더 설명할 것이 있으면 빈 줄을 넣고 짧은 항목 몇 개를 덧붙이세요. 코드 블록 없이 메시지만 답하세요.
 Write the message from the changes	변경 사항으로 메시지 작성
 Write the model, and another one that it counts as.	모델과, 이 모델로 집계할 다른 모델을 입력하세요.
@@ -8179,6 +8378,7 @@ pdf.js # (Apache #, Mozilla and contributors) ·	pdf.js # (Apache #, Mozilla 및
 plan.md	plan.md
 projects	프로젝트
 required must be true or false.	required는 true 또는 false여야 합니다.
+seconds between looks	확인 간격(초)
 settings	설정
 settings.json exceeds # KiB. Nothing changed.	settings.json이 # KiB를 초과합니다. 변경된 내용이 없습니다.
 sh (#)	sh (#)

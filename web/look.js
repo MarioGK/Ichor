@@ -556,6 +556,8 @@ async function find() {
         look.disabled = false
       })
       const shown = result(box, one.name, `${one.owner} · ${one.downloads.toLocaleString(root.lang)} · ${one.about}`, look, add, link)
+      // The words about it are its author's.
+      shown.text.translate = false
     }
   } catch (error) { box.textContent = error.message }
 }
