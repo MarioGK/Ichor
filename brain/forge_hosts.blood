@@ -1,0 +1,267 @@
+/// Which forges a workspace offers for its projects, what each server has for them, and sign-ins that are taken over from a
+/// program on a server, such as `glab`. The page is Settings, Source control, see `forge_page.blood`.
+namespace brain
+
+/// A choice under this name says whether a forge is offered when somebody adds or publishes a project.
+priv const FORGE_OFFER: str = "forge.offer."
+/// A sign-in that ended is asked for again at its server, at most this often.
+priv const FORGE_AGAIN_MS: u64 = 300_000
+
+/// What a server said about its programs.
+pub struct ForgeServer { pub programs: Vec<wire.ForgeProgram> = [], pub at: u64 = 0, pub error: str = "", pub asking: bool = false }
+
+// --- What is offered ---
+
+/// At first only GitHub.
+pub fn World.forge_offered(w: World, workspace: str, kind: ForgeKind) -> bool {
+    match w.pref(.Workspace(workspace.clone()), "$FORGE_OFFER${forge_traits(kind).key}") { "on" => true, "off" => false, _ => kind == .GitHub }
+}
+
+/// The forges for adding and publishing a project, with the places that are signed in or public.
+pub fn World.forge_places_offered(w: World, workspace: str) -> Vec<(ForgeKind, str)> {
+    let out: Vec<(ForgeKind, str)> = []
+    for k in FORGE_KINDS {
+        if !w.forge_offered(workspace, k) { continue }
+        let home = forge_traits(k).home
+        if !home.is_empty() && !w.forge_off(workspace, home) { out.push((k, home)) }
+        for l in w.forge_logins_in(workspace) { if l.kind == k && !w.forge_off(workspace, l.host) && !out.any({ o => o.1 == l.host }) { out.push((k, l.host.clone())) } }
+    }
+    out
+}
+
+// --- What the servers have ---
+
+/// Asks every server of the workspace again.
+pub fn World.scan_forges(mut w: World, only_new: bool) needs { Change } {
+    for h in w.hosts.rows.values() {
+        if h.paused || !w.online(h.id) { continue }
+        let s = w.forging.servers.remove(h.id) ?? ForgeServer {}
+        let ask = !s.asking && (!only_new || s.at == 0)
+        if ask { s.asking = true }
+        w.forging.servers.insert(h.id.clone(), move s)
+        if ask { w.look(h.id, .Packs, .Forges, "forge-programs:${h.id}") }
+    }
+    w.touch_all_forges()
+}
+
+priv fn World.touch_all_forges(mut w: World) { for id in w.workspace_ids() { w.touch("forges:$id") } }
+
+pub fn World.forge_answer(mut w: World, part: str, a: Answer) needs { Change } {
+    if part.starts_with("forge-programs:") {
+        let _ = w.seen.remove(part)
+        let list = if a.error.is_empty() { std.json.decode<Vec<wire.ForgeProgram>>(a.text) ?? [] } else { [] }
+        w.forging.servers.insert(part[15..part.len()].clone(), ForgeServer { programs: list, at: now(), error: a.error.clone() })
+        w.touch_all_forges()
+        return
+    }
+    if !part.starts_with("forge-token:") { return }
+    // The readable token must not stay where pages read answers.
+    let _ = w.seen.remove(part)
+    let .Some(t) = w.forging.taking.remove(part) else { return }
+    if !a.error.is_empty() || a.text.trim().is_empty() {
+        let why = if a.error.is_empty() { "The server gave no token." } else { a.error.clone() }
+        if t.user.is_empty() { let _ = w.forge_logins.edit(t.login.id, { mut l => l.problem = why.clone() }); w.touch("forges:${t.login.workspace}") } else { w.forge_say(t.user, "forge-take", false, why) }
+        return
+    }
+    let login = t.login.clone()
+    let ws = login.workspace.clone()
+    let _ = w.forge_want(ForgeJob { workspace: ws, user: t.user.clone(), form: "forge-take", work: .SignIn { login, token: a.text.trim(), seal: true } })
+}
+
+/// A token that is on its way from a server. `user` is empty when Noe itself renews a sign-in.
+pub struct ForgeTaking { pub login: ForgeLogin, pub user: str = "" }
+
+/// The forge that a program belongs to.
+pub fn kind_of_program(name: str) -> Option<ForgeKind> {
+    for k in FORGE_KINDS { if forge_traits(k).program == name { return .Some(k) } }
+    .None
+}
+
+/// Takes over the sign-in of a program on a server. The token goes from there to the brain and to no other server.
+priv fn World.take_forge(mut w: World, workspace: str, user: str, host: str, program: str, web: str, name: str) -> str needs { Change } {
+    let .Some(kind) = kind_of_program(program) else { return "Noe does not know this program." }
+    if !w.online(host) { return "This server is not connected." }
+    let login = ForgeLogin { id: "", workspace: workspace.clone(), kind, host: forge_host(web), api: forge_api(kind, web), web: web.clone(), name: name.clone(), from: "$program:$host" }
+    w.ask_forge_token(login, user)
+    ""
+}
+
+priv fn World.ask_forge_token(mut w: World, login: ForgeLogin, user: str) needs { Change } {
+    let host = login.from[(login.from.find(":") ?? 0) + 1..login.from.len()].clone()
+    let program = login.from[0..login.from.find(":") ?? 0].clone()
+    let part = "forge-token:${new_id("tk")}"
+    w.forging.taking.insert(part.clone(), ForgeTaking { login: login.clone(), user: user.clone() })
+    // `fj` and `glab` keep no name for some sign-ins, and then the one for the host is meant.
+    w.look(host, .Packs, .ForgeToken { program, web: login.web.clone(), user: login.name.clone() }, part)
+}
+
+/// A sign-in of a program ends after some hours, and the program has a new one. True when it was asked for.
+pub fn World.renew_forge(mut w: World, id: str) -> bool needs { Change } {
+    let .Some(l) = w.forge_logins.rows.get_cloned(id) else { return false }
+    if kind_of_program(l.from[0..l.from.find(":") ?? 0]).is_none() { return false }
+    let at = now()
+    if (w.forging.renewed.get_cloned(id) ?? 0) + FORGE_AGAIN_MS > at { return false }
+    w.forging.renewed.insert(id.clone(), at)
+    w.ask_forge_token(l, "")
+    true
+}
+
+// --- One limit for all questions ---
+
+/// The first wait when a forge names no time, and the longest one.
+priv const REST_MS: u64 = 30_000
+priv const REST_MOST_MS: u64 = 900_000
+
+/// How long to wait after something went wrong `times` times in a row.
+pub fn rest_after(times: u64) -> u64 {
+    let ms = REST_MS
+    for _ in 1..std.num.max(times, 1) { ms = std.num.min(ms * 2, REST_MOST_MS) }
+    ms
+}
+
+/// Nobody asks this forge before a time. `until` is 0 when it did not say one.
+pub fn World.rest_forge(mut w: World, workspace: str, host: str, until: u64, why: str) needs { std.sys.Clock } {
+    let key = "$workspace $host"
+    let times = (w.forging.strikes.get_cloned(key) ?? 0) + 1
+    w.forging.strikes.insert(key.clone(), times)
+    let named = until > now()
+    w.forging.paused.insert(key, (if named { until } else { now() + rest_after(times) }, why.clone()))
+    w.touch("forges:$workspace")
+}
+
+/// It answers again.
+pub fn World.forge_well(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
+    let key = "$workspace $host"
+    if w.forging.strikes.remove(key).is_none() { return }
+    if w.forging.paused.remove(key).is_some() { w.touch("forges:$workspace") }
+}
+
+/// Until when nobody may ask, and why.
+pub fn World.forge_rests(w: World, workspace: str, host: str) -> Option<(u64, str)> needs { std.sys.Clock } {
+    let p = w.forging.paused.get_cloned("$workspace $host")?
+    if p.0 > now() { .Some(p) } else { .None }
+}
+
+// --- The page ---
+
+/// The part of Settings, Source control below the sign-ins: what is offered, and what the servers have.
+pub fn World.draw_forge_hosts(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "forge-hosts"), ("class", "stack")])
+    kit.card(mut h, "Offered for projects", "These are in the list when somebody adds or publishes a project. Pull requests of projects that are here already do not depend on it.")
+    kit.div(mut h, "forge-offers")
+    for k in FORGE_KINDS {
+        let t = forge_traits(k)
+        let on = w.forge_offered(workspace, k)
+        kit.open(mut h, "label", [("class", "line forge-offer")])
+        kit.elem(mut h, "span", [("class", "grow")], t.name)
+        kit.open(mut h, "button", [("type", "button"), ("class", "model-switch"), ("role", "switch"), ("aria-checked", if on { "true" } else { "false" }), ("aria-label", "Offer ${t.name}"), ("data-c", "forges.offer"), ("data-kind", t.key.clone()), ("data-on:click", "@post('/settings/source/offer/${t.key}')")])
+        kit.close(mut h, "button")
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    for host in w.hosts.rows.values() { if !host.paused { w.draw_forge_server(mut h, workspace, host) } }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, host: Host) needs { std.sys.Clock } {
+    let s = w.forging.servers.get_cloned(host.id) ?? ForgeServer {}
+    kit.card(mut h, "Programs on ${host.name}", "")
+    if !w.online(host.id) {
+        kit.say(mut h, "muted small", "This server is not connected.")
+        kit.end(mut h)
+        return
+    }
+    if s.at == 0 {
+        kit.say(mut h, "muted small", if s.error.is_empty() { "Looking…" } else { s.error })
+        kit.end(mut h)
+        return
+    }
+    let gone: Vec<(str, str, str)> = []
+    for p in s.programs {
+        let kind = kind_of_program(p.name)
+        let title = match kind { .Some(k) => forge_traits(k).name.clone(), .None => "Git" }
+        if p.version.is_empty() {
+            gone.push((p.name.clone(), title, p.problem.clone()))
+            continue
+        }
+        kit.div(mut h, "forge-program")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "strong", [], title)
+        kit.elem(mut h, "code", [("class", "grow muted small")], "${p.name} ${p.version}")
+        if kind.is_some() { if p.accounts.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], if p.problem.is_empty() { "Not signed in" } else { p.problem }) } }
+        kit.end(mut h)
+        for a in p.accounts {
+            let mine = w.forge_logins_in(workspace).any({ l => l.from == "${p.name}:${host.id}" && l.host == forge_host(a.web) && (a.user.is_empty() || l.name == a.user || l.name.contains(a.user)) })
+            kit.div(mut h, "line forge-account")
+            kit.dot(mut h, if a.problem.is_empty() { .Good } else { .Bad }, if a.problem.is_empty() { "Signed in" } else { "Does not work" })
+            kit.elem(mut h, "span", [("class", "grow small")], "${if a.user.is_empty() { "Signed in" } else { a.user }} at ${forge_host(a.web)}${if a.problem.is_empty() { "" } else { ". ${a.problem}" }}")
+            if mine { kit.elem(mut h, "span", [("class", "muted small")], "Used by Noe") }
+            else { kit.button(mut h, "forges.take", "Use in Noe", "", .Plain, .Post("/settings/source/take/${host.id}/${p.name}/${topic_word(a.web)}/${topic_word(a.user)}")) }
+            kit.end(mut h)
+        }
+        if kind is .Some(k) { if p.accounts.is_empty() && p.problem.is_empty() { kit.elem(mut h, "p", [("class", "muted small")], "Sign in on this server with `${forge_traits(k).program_login}`, then look again. Or use a token above.") } }
+        kit.end(mut h)
+    }
+    if !gone.is_empty() {
+        kit.open(mut h, "details", [("class", "forge-missing")])
+        kit.elem(mut h, "summary", [("data-c", "forges.missing")], "${gone.len()} not installed")
+        for g in gone {
+            kit.div(mut h, "forge-program")
+            kit.elem(mut h, "strong", [], "${g.1} (${g.0})")
+            kit.elem(mut h, "p", [("class", "muted small")], "${if g.2.is_empty() { "" } else { "${g.2} " }}${install_hint(g.0)}")
+            kit.end(mut h)
+        }
+        kit.close(mut h, "details")
+    }
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow muted small")], if s.asking { "Looking…" } else { "" })
+    kit.button(mut h, "forges.scan", "Look again", "refresh", .Plain, .Post("/settings/source/scan"))
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// How a program gets onto a server.
+pub fn install_hint(name: str) -> str {
+    match name {
+        "git" => "Install Git from https://git-scm.com. Without it no project works here."
+        "gh" => "Install it from https://cli.github.com, version 2.81 or newer, then run `gh auth login`."
+        "glab" => "Install it from https://gitlab.com/gitlab-org/cli, then run `glab auth login`."
+        "fj" => "Install it from https://codeberg.org/forgejo-contrib/forgejo-cli, version 0.6 or newer, then run `fj --host https://git.example.com auth add-token`."
+        "gt" => "Install it from https://gitea.com/gitea/cli, version 2.0 or newer, then run `gt auth login --host https://git.example.com`. It also works for a server below a path."
+        "az" => "Install the Azure CLI from https://learn.microsoft.com/cli/azure, then run `az extension add --name azure-devops` and `az login`."
+        "cafe" => "Run `bun install -g @gitcafe/cli`, then `cafe auth login --host https://git.cafe/api`."
+        "src" => "Install it from https://source.tanstack.com, then run `src auth login --web`."
+        "origin" => "Install it from https://cursor.com/docs/origin/cli, then run `origin auth login`, and `origin auth setup-git` when a push asks for a password."
+        _ => ""
+    }
+}
+
+/// `offer`, `scan` and `take` below `/settings/source`. Nothing when it is something else.
+pub fn World.forge_hosts_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    let ws = q.workspace.clone()
+    match q.at(2) {
+        "offer" => {
+            let .Some(kind) = forge_kind(q.at(3)) else { return .Some(.Missing) }
+            w.set_pref(.Workspace(ws.clone()), "$FORGE_OFFER${q.at(3)}", if w.forge_offered(ws, kind) { "off" } else { "on" })
+            w.touch("forges:$ws")
+            .Some(.Done)
+        }
+        "scan" => {
+            w.scan_forges(false)
+            .Some(.Done)
+        }
+        // The page asks this when it opens.
+        "look" => {
+            w.scan_forges(true)
+            .Some(.Done)
+        }
+        "take" => {
+            let why = w.take_forge(ws, q.user, q.at(3), q.at(4), from_topic(q.at(5)), from_topic(q.at(6)))
+            if why.is_empty() { .Some(.Say("Asking the server for this sign-in…")) } else { .Some(.Say(why)) }
+        }
+        _ => .None
+    }
+}

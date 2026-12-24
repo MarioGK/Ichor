@@ -26,7 +26,7 @@ priv fn hub_ask(p: ForgePlace, query: str, variables: str) -> Result<std.json.Va
         let first = match wrong.at_view(0) { .Some(e) => e.to_owned(), .None => std.json.Value.Null }
         let why = "GitHub: ${short(one_line(jtext(first, "message")), 400)}"
         return .Err(match jtext(first, "type") {
-            "RATE_LIMITED" => .Limited { until: now() + 60_000, why: "GitHub was asked too often." }
+            "RATE_LIMITED" => .Limited { until: 0, why: "GitHub was asked too often." }
             "NOT_FOUND" => .Missing(why)
             "FORBIDDEN" | "INSUFFICIENT_SCOPES" => .Refused(why)
             _ => .Broken(why)

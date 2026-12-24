@@ -139,16 +139,18 @@ pub enum ForgeFault {
     /// The sign-in may not do this.
     Refused(str),
     Missing(str),
-    /// Too many requests. Until then nothing may be asked, in milliseconds since 1970.
+    /// Too many requests. Until then nothing may be asked, in milliseconds since 1970. 0 when the forge names no time.
     Limited { until: u64, why: str },
     /// The branch got new commits since the person looked.
     Moved(str),
+    /// It does not answer, or has trouble of its own.
+    Away(str),
     Broken(str),
 }
 
 pub fn ForgeFault.text(f: ForgeFault) -> str {
     match f {
-        .Locked(why) | .Refused(why) | .Missing(why) | .Moved(why) | .Broken(why) => why.clone()
+        .Locked(why) | .Refused(why) | .Missing(why) | .Moved(why) | .Away(why) | .Broken(why) => why.clone()
         .Limited { why, .. } => why.clone()
     }
 }
@@ -790,8 +792,6 @@ pub fn cannot(p: ForgePlace, what: str) -> ForgeFault { .Refused("${forge_traits
 pub struct ForgeAsk { pub method: str = "GET", pub path: str, pub body: str = "", pub accept: str = "application/json" }
 
 priv const FORGE_MS: u64 = 25_000
-/// Who asks too often waits at least this long when the forge names no time.
-priv const FORGE_PAUSE_MS: u64 = 60_000
 
 /// How a forge wants to see a token.
 priv fn forge_shows(p: ForgePlace) -> str {
@@ -818,7 +818,7 @@ pub fn forge_send(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault
     for _ in 0..3 {
         let got = match curl(CurlAsk { url: url.clone(), method: ask.method.clone(), post: false, headers: headers.clone(), body: ask.body.clone(), limit_ms: FORGE_MS }) {
             .Ok(x) => x.clone()
-            .Err(why) => return .Err(.Broken("${p.host}: $why"))
+            .Err(why) => return .Err(.Away("${p.host}: $why"))
         }
         // A repository with a new name.
         let to = header_in(got.headers, "location")
@@ -886,9 +886,10 @@ priv fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
     let wait = std.num.parse_u64(header_in(got.headers, "retry-after")) ?? 0
     let left = header_in(got.headers, "x-ratelimit-remaining")
     if got.status == 429 || (got.status == 403 && (left == "0" || wait > 0 || std.text.lower(said).contains("rate limit"))) {
-        let until = at + FORGE_PAUSE_MS
+        let until: u64 = 0
         if wait > 0 { until = at + wait * 1000 }
         else if left == "0" { until = std.num.max((std.num.parse_u64(header_in(got.headers, "x-ratelimit-reset")) ?? 0) * 1000, until) }
+        else { until = (std.num.parse_u64(header_in(got.headers, "ratelimit-reset")) ?? 0) * 1000 }
         return .Limited { until, why: "${p.host} was asked too often.${if p.token.is_empty() { " A sign-in gives a higher limit." } else { "" }}" }
     }
     match got.status {
@@ -896,6 +897,7 @@ priv fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
         403 => .Refused("${p.host} refuses this.${if said.is_empty() { "" } else { " $said" }}")
         404 => .Missing(if p.token.is_empty() { "${p.host} does not know this, or it is private and needs a sign-in." } else { "${p.host} does not know this, or the sign-in may not see it." })
         409 => .Moved("${p.host} refuses this.${if said.is_empty() { "" } else { " $said" }}")
+        500 | 502 | 503 | 504 => .Away("${p.host} has trouble right now, status ${got.status}.")
         _ => .Broken("${p.host} answered with the status ${got.status}.${if said.is_empty() { "" } else { " $said" }}")
     }
 }

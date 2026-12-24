@@ -1,0 +1,25 @@
+/// What a server knows about forges: the programs for the command line that are there, and who is signed in with them.
+/// `Question.Forges` and `Question.ForgeToken`.
+namespace wire
+
+/// A program such as `git`, `gh` or `glab`. `version` is empty when it is not there.
+@derive(std.Json, std.Eq)
+pub struct ForgeProgram {
+    pub name: str,
+    pub version: str = "",
+    pub accounts: Vec<ForgeAccount> = [],
+    /// Why nobody knows who is signed in.
+    pub problem: str = "",
+}
+
+/// A sign-in that a program keeps. No token is in here.
+@derive(std.Json, std.Eq)
+pub struct ForgeAccount {
+    /// The address of the forge, as `https://git.example.com`.
+    pub web: str,
+    /// Empty when the program does not say it.
+    pub user: str = "",
+    /// The one that the program uses when nobody chooses.
+    pub active: bool = false,
+    pub problem: str = "",
+}

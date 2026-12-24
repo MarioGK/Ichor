@@ -257,6 +257,16 @@ several groups, so a path may have more than two parts.
 **Faults.** `Locked` wants a sign-in, `Refused` may not, `Moved` means new commits, and `Limited` says until when nobody may ask. A
 limited host is left alone until then.
 
+**One limit.** A forge that wants fewer questions, or does not answer, is left alone by everybody: the pages, the watches and the waits
+of events (`World.rest_forge`). It names the time, or Noe waits 30 seconds, then twice as long each time, up to 15 minutes. What a
+person does right now goes through.
+
+**Programs on the servers.** `agent/forge_programs.blood` finds `git`, `gh`, `glab`, `fj`, `gt`, `az`, `cafe`, `src` and `origin`, their
+versions and who is signed in with them. A person can take such a sign-in over: the token goes from that server to the brain, is
+encrypted there like any other, and reaches no other server. When it ends, Noe asks its server for the new one.
+
+**What is offered.** `World.forge_places_offered` says which forges somebody can choose for a new project. At first that is GitHub.
+
 **New commits.** `PullSeen.shown` is the commit that a reader sees. When the branch moves on, the page only says so. Reviews
 and merges name the commit that was read and are refused when it is not the newest one.
 

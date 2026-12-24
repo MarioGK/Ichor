@@ -378,7 +378,7 @@ priv struct AskStatuses { statuses: Vec<AskStatus> = [] }
 priv struct AskReview { user: Option<GhUser> = Option.None, body: Option<str> = Option.None, state: str = "", submitted_at: Option<str> = Option.None, author_association: Option<str> = Option.None, html_url: Option<str> = Option.None }
 
 /// What GitHub answered about a watch.
-priv struct GithubNews { sha: str = "", runs: Vec<CheckRun> = [], over: str = "", info: str = "", problem: str = "" }
+priv struct GithubNews { sha: str = "", runs: Vec<CheckRun> = [], over: str = "", info: str = "", problem: str = "", limited: bool = false, until: u64 = 0 }
 
 /// Asks GitHub about one watch after the other, without the lock while it waits for the answer. `base` is the local Caddy.
 pub fn ask_github(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>, base: str) needs { http.Client, Change } {
@@ -388,8 +388,11 @@ pub fn ask_github(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.
         let next: Option<(Watch, str)> = .None
         world.with_mutex { mut w => next = w.next_question() }
         let .Some(q) = next else { continue }
-        let news = github_news(base, q.1, q.0) catch { GithubNo { why } => GithubNews { problem: why } }
-        world.with_mutex { mut w => w.github_said(q.0.id, news) }
+        let news = github_news(base, q.1, q.0) catch { GithubNo { why, limited, until } => GithubNews { problem: why, limited, until } }
+        world.with_mutex { mut w =>
+            if news.limited { w.rest_forge(q.0.workspace, "github.com", news.until, news.problem) }
+            w.github_said(q.0.id, news)
+        }
     }
 }
 
@@ -400,7 +403,8 @@ priv fn World.next_question(mut w: World) -> Option<(Watch, str)> needs { Change
         let heard = w.hooks.rows.values().any({ k => k.workspace == x.workspace && !k.paused && k.repos.any({ r => std.text.lower(r) == std.text.lower(x.repo) }) })
         if x.asked + (if heard { ASK_SELDOM_MS } else { ASK_MS }) > at { continue }
         let token = w.github_token(x.workspace, x.bot)
-        if token.is_empty() { continue }
+        // One limit for everybody who asks GitHub.
+        if token.is_empty() || w.forge_rests(x.workspace, "github.com").is_some() { continue }
         let _ = w.watches.edit(x.id, { mut y => y.asked = at })
         return .Some((x.clone(), token))
     }
@@ -425,27 +429,36 @@ priv fn World.github_said(mut w: World, id: str, news: GithubNews) needs { Chang
     w.touch("events-waits:${x.workspace}")
 }
 
-priv struct GithubNo { why: str }
+priv struct GithubNo { why: str, limited: bool = false, until: u64 = 0 }
 
-priv fn github_get<T: std.Json>(base: str, token: str, path: str) -> T needs { http.Client } fails { GithubNo } {
+priv fn github_get<T: std.Json>(base: str, token: str, path: str) -> T needs { http.Client, std.sys.Clock } fails { GithubNo } {
     let status: u16 = 0
+    let limited = false
+    let until: u64 = 0
     try {
         let ask = http.ClientRequest.get("$base/repos/$path").with_bearer(token)?.with_header("Accept", "application/vnd.github+json")?
             .with_header("User-Agent", "webhook-client")?.with_timeout(http.ClientTimeout { total_ms: 4_000 }).with_max_response_bytes(8_000_000)
         let answer = http.Client.execute(ask)?
         status = answer.status
+        if answer.header("x-ratelimit-remaining") is .Some(n) { limited = n == "0" }
+        if limited { until = (std.num.parse_u64(answer.header("x-ratelimit-reset") ?? "") ?? 0) * 1000 }
+        if answer.retry_after_secs() is .Some(s) {
+            limited = true
+            until = now() + s * 1000
+        }
         if status == 200 { return answer.json<T>()? }
     } catch { _ => fail GithubNo { why: "GitHub did not answer." } }
     let why = match status {
         401 => "GitHub does not accept the token in GITHUB_TOKEN."
-        403 | 429 => "The token may not read this repository, or has asked too often."
+        429 => fail GithubNo { why: "GitHub was asked too often.", limited: true, until }
+        403 => if limited { fail GithubNo { why: "GitHub was asked too often.", limited, until } } else { "The token may not read this repository." }
         404 => "GitHub does not know this, or the token may not see it."
         _ => "GitHub answered with the status $status."
     }
     fail GithubNo { why }
 }
 
-priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.Client } fails { GithubNo } {
+priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.Client, std.sys.Clock } fails { GithubNo } {
     let news = GithubNews {}
     let commit = ""
     if x.number > 0 {

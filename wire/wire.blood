@@ -184,6 +184,10 @@ pub enum Question {
     Compare { ask: Compare },
     /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
     Publish { ask: Publish },
+    /// The programs for forges on this server. The answer is `Vec<ForgeProgram>`. See `forges.blood`.
+    Forges,
+    /// The token of one sign-in in there, for the brain alone. The answer is the token as text.
+    ForgeToken { program: str, web: str, user: str = "" },
 }
 
 pub const AT_WORK: str = "The bot works in this folder."

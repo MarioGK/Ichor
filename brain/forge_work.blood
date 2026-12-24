@@ -24,6 +24,12 @@ pub struct ForgeState {
     pub pulls: Map<str, PullSeen> = Map.new(),
     /// Hosts that want no question before a time, with a workspace in front.
     pub paused: Map<str, (u64, str)> = Map.new(),
+    /// How often in a row something went wrong there. See `rest_forge`.
+    pub strikes: Map<str, u64> = Map.new(),
+    /// What each server has for forges, and tokens that are on their way from one.
+    pub servers: Map<str, ForgeServer> = Map.new(),
+    pub taking: Map<str, ForgeTaking> = Map.new(),
+    pub renewed: Map<str, u64> = Map.new(),
     /// Who a token of the vault belongs to, by its SHA-256.
     pub viewers: Map<str, str> = Map.new(),
     /// The topics that pages listen to, with the time of their last sign of life and what they show.
@@ -365,7 +371,8 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .Tool(t) => (t.host.clone(), t.repo.clone())
         other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
     }
-    if w.forging.paused.get_cloned("${j.workspace} $host") is .Some(p) { if p.0 > now() { return .Err(.Limited { until: p.0, why: p.1.clone() }) } }
+    // What a person does right now goes through. The forge itself says when that is too much.
+    if !(j.work is .Act { .. }) { if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) } }
     w.forge_place(j.workspace, host, repo)
 }
 
@@ -498,6 +505,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
     }
     let .Ok(got) = news else { return }
     let ws = j.workspace.clone()
+    w.forge_well(ws, host_of_job(j))
     let time = now()
     match j.work {
         .SignIn { login, token, .. } => if got is .Signed { who, sealed } {
@@ -505,7 +513,6 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             l.sealed = sealed.clone()
             let host = l.host.clone()
             let _ = w.keep_forge_login(move l, who, token)
-            let _ = w.forging.paused.remove("$ws $host")
             w.forge_say(j.user, j.form, true, "Signed in to $host as ${who.login}.")
             w.forget_host(ws, host)
         }
@@ -653,15 +660,27 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
     w.touch_pull_lists(workspace)
 }
 
+priv fn host_of_job(j: ForgeJob) -> str {
+    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
+}
+
 priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Change } {
     let ws = j.workspace.clone()
     let why = f.text()
     let locked = f is .Locked(_)
-    let host = match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
-    if f is .Limited { until, .. } { w.forging.paused.insert("$ws $host", (until, why.clone())) }
+    let host = host_of_job(j)
+    // Everything else that asks this forge waits too, and longer each time.
+    if w.forge_rests(ws, host).is_none() {
+        match f {
+            .Limited { until, .. } => w.rest_forge(ws, host, until, why)
+            .Away(_) => if !(j.work is .SignIn { .. }) { w.rest_forge(ws, host, 0, why) }
+            _ => {}
+        }
+    }
     // A sign-in that stopped working says so on its page.
     if locked && !(j.work is .SignIn { .. }) { if w.forge_place(ws, host, match at_of_work(j.work) { .Some(at) => at.repo.clone(), .None => "" }) is .Ok(p) { if !p.login.is_empty() {
-        let _ = w.forge_logins.edit(p.login, { mut l => l.problem = why.clone() })
+        // A sign-in of a program may only be old. Then its server has a new one.
+        if !w.renew_forge(p.login) { let _ = w.forge_logins.edit(p.login, { mut l => l.problem = why.clone() }) }
         w.touch("forges:$ws")
     } } }
     let time = now()

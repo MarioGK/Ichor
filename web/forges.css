@@ -1,0 +1,10 @@
+/* Settings, Source control: what is offered, and the programs on the servers. */
+.forge-offers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 28px; }
+.forge-offer { min-height: 34px; }
+.forge-program { padding: 8px 0; border-top: 1px solid var(--line); }
+.forge-program:first-of-type { border-top: 0; }
+.forge-program code { font-size: 12px; }
+.forge-program p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.forge-account { min-height: 34px; }
+.forge-missing summary { cursor: pointer; min-height: 28px; padding: 4px 0; color: var(--muted); }
+#form-forge [hidden] { display: none; }
