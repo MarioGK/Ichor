@@ -1,0 +1,43 @@
+namespace ichor
+
+@derive(cli.Command)
+pub enum RepoCommand {
+    @cli.Command(help: "Show the primary and attached repositories")
+    List { @cli.Command(positional: true) project: str, json: bool },
+    @cli.Command(help: "Attach a repository as a related project")
+    Attach { @cli.Command(positional: true) project: str, @cli.Command(positional: true) alias: str, @cli.Command(positional: true) address: str, @cli.Command(default: "main") base: str, json: bool },
+    @cli.Command(help: "Detach the related project, keeping its threads")
+    Remove { @cli.Command(positional: true) project: str, @cli.Command(positional: true) repo: str, json: bool },
+}
+
+pub fn repo(c: RepoCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let args = Args {}
+    let (name, raw) = match c { .List { project, json } | .Attach { project, json, .. } | .Remove { project, json, .. } => (project.clone(), json) }
+    args.text("project", name)
+    let before = run(l, "list_repositories", args.json())?
+    let list = std.json.Value.parse(before) ?? .Null
+    let .Some(first) = list.at_view(0) else { fail trouble("This project has no main repository.") }
+    let id = text_of(first.to_owned(), "id")
+    match c {
+        .List { .. } => return show(before, raw, ["id", "alias", "url", "base"])?
+        .Attach { alias, address, base, .. } => {
+            let form = Args {}
+            form.text("alias", alias)
+            form.text("url", address)
+            form.text("base", base)
+            let _ = act(l, "/p/$id/repos", form)?
+        }
+        .Remove { repo, .. } => {
+            let target = ""
+            if list is .List { items } {
+                for i in 0..items.len() {
+                    if text_of(items[i], "id") == repo || text_of(items[i], "alias") == repo { target = text_of(items[i], "id") }
+                }
+            }
+            if target.is_empty() || target == id { fail trouble("Give an attached repository id or alias.") }
+            let _ = act(l, "/p/$id/repos/$target", Args {})?
+        }
+    }
+    show(run(l, "list_repositories", args.json())?, raw, ["id", "alias", "url", "base"])?
+}

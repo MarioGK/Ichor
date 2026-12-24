@@ -1,0 +1,114 @@
+/// Two real Parties share a repository. Owner approval holds the first delivery until the two Leaders talk.
+namespace journey
+
+pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    b.patience_ms = 180_000
+    b.step("Select an approved model and create a shared project with a real main branch")?
+    let model = flow_model(mut b, w, true)?
+    quest_model_only(mut b, w, model)?
+    let repo = "${w.folder}/origin"
+    make_folder(repo)?
+    let _ = project_git(w, ["init", "-b", "main"])?
+    let _ = project_git(w, ["config", "receive.denyCurrentBranch", "updateInstead"])?
+    w.write("origin/port.txt", "HARBOR\n")?
+    let _ = project_git(w, ["add", "port.txt"])?
+    let _ = project_git(w, ["commit", "-m", "Open the harbor"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor")?
+    b.fill("project.url", repo)?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${b.where()?}/settings")?
+    b.fill("delivery.test", "grep -Fx HARBOR port.txt && grep -Fx NORTH port.txt")?
+    b.click_for("delivery.save", .Text("Delivery rules saved."))?
+    let _ = b.call_god(w, "Captain", "Manage Harbor. Use $model for every Party role.", model)?
+    queue_quiet(mut b)?
+    b.step("First Party declares port.txt and starts work without Tavern context")?
+    let first = tavern_start(mut b, w, model, "Append a line NORTH to port.txt after HARBOR. When the other Leader asks, confirm in the Tavern that NORTH goes first.")?
+    b.wait_for("a Party member is working", "document.querySelector('#mission-list .running, #mission-list .checking, #mission-list .done')")?
+    b.step("The owner writes an instruction only in the Tavern")?
+    b.open("${w.origin}/m")?
+    b.click_for("missions.tavern", .Page("/m/tavern"))?
+    let note = "The next Quest adding SOUTH must put the word SPRING after SOUTH on the same line, separated by one space. Keep NORTH unchanged."
+    b.fill("tavern.text", note)?
+    b.click_for("tavern.save", .Text(note.clone()))?
+    b.see(note, "#tavern-feed")?
+    b.click_for("tavern.quests", .Page("/m"))?
+    b.step("The second Leader asks who goes first. The first Leader answers once.")?
+    let second = tavern_start(mut b, w, model, "Append a line starting with SOUTH to port.txt. Follow the owner's Tavern note for the suffix. Keep HARBOR and NORTH. On an overlap ask the named Leader to confirm order using tavern kind=question.")?
+    b.open("${w.origin}/m/tavern")?
+    b.wait_for("the overlap, named question and its linked answer", """
+        (()=>{const feed=document.querySelector('#tavern-feed'), question=feed?.querySelector('[data-kind=question][data-quest="$second"][data-to="$first"]');
+        return question && feed.querySelector('[data-kind=overlap][data-to="$second"][data-quest="$first"]')?.textContent.includes('port.txt') && [...feed.querySelectorAll('[data-kind=answer][data-quest="$first"][data-to="$second"]')].some(x=>x.dataset.reply===question.dataset.post)})()
+        """)?
+    b.proves("ichor.tavern.exchange")
+    let reply = b.read("document.querySelector('#tavern-feed [data-kind=answer][data-quest=\"$first\"][data-to=\"$second\"] p')?.innerText || ''")?
+    if reply.is_empty() { fail Fault.Wrong("Empty Leader answer.") }
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if t.mission == second && t.started != 0 { fail Fault.Wrong("The second Party started before the first delivery.") }
+    }
+    b.step("Ask one Leader directly without a broadcast wake-up")?
+    b.choose("tavern.to", first)?
+    b.choose("tavern.kind", "question")?
+    b.fill("tavern.text", "Which line did your Party add? Answer in the Tavern.")?
+    b.click_for("tavern.save", .Text("Which line did your Party add?"))?
+    b.wait_for("the addressed Leader answers the owner", "[...document.querySelectorAll('#tavern-feed [data-kind=answer][data-quest=\"$first\"]')].some(e=>e.innerText.includes('Which line') && e.innerText.includes('NORTH'))")?
+    b.step("Both verified changes reach main in the agreed order")?
+    for key in [first.clone(), second.clone()] {
+        b.open("${w.origin}/m/$key")?
+        b.see("Push to main", "#mission-head")?
+        b.click_for("quest.push", .Sends("/push/"))?
+        b.see("Verified on main", "#guild-quest .g-report")?
+        let actual = project_git(w, ["show", "HEAD:port.txt"])?
+        let want = if key == first { "HARBOR\nNORTH" } else { "HARBOR\nNORTH\nSOUTH SPRING" }
+        if actual != want { fail Fault.Wrong("Expected $want on main. Got $actual") }
+    }
+    let workers: Vec<str> = []
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if t.mission == second && !t.integration && !t.thread.is_empty() { workers.push(t.thread.clone()) }
+    }
+    let handed = false
+    for raw in w.documents("items")? {
+        let item = std.json.decode<brain.Item>(raw) ?? continue
+        if workers.contains(item.thread) && item.author == .Ichor && item.text.contains("Earlier Leaders on the shared files") && item.text.contains(brain.short(brain.one_line(reply), 200)) { handed = true }
+    }
+    if !handed { fail Fault.Wrong("The second Party missed the earlier Leader's handoff.") }
+    b.proves("ichor.tavern.overlap")
+    b.proves("ichor.tavern.owner")
+    b.step("Compare the first Leader turns without and with Tavern messages")?
+    let rows = w.documents("turns")?
+    let missions = w.documents("missions")?
+    for key in [first.clone(), second.clone()] {
+        let found = false
+        for raw in missions {
+            let m = std.json.decode<brain.Mission>(raw) ?? continue
+            if m.id != key { continue }
+            let initial = brain.Turn { id: "" }
+            for line in rows {
+                let t = std.json.decode<brain.Turn>(line) ?? continue
+                if t.thread == m.thread && (initial.id.is_empty() || t.queued < initial.queued) { initial = t.clone() }
+            }
+            if initial.input_tokens == 0 { fail Fault.Missing("Provider did not report Leader input tokens.") }
+            if (initial.tavern_bytes > 0) != (key == second) { fail Fault.Wrong("Wrong Tavern context on the first Leader turn.") }
+            b.say("$model first Leader turn ${if key == first { "without" } else { "with" }} Tavern messages: ${initial.input_tokens} input tokens (${initial.cached_tokens} cached), ${initial.tavern_bytes} Tavern bytes")
+            found = true
+        }
+        if !found { fail Fault.Wrong("Missing Quest record for $key.") }
+        check_quest_cost(mut b, w, key, model)?
+    }
+    b.proves("ichor.tavern.cost")
+}
+
+priv fn tavern_start(mut b: Browser, w: World, model: str, goal: str) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", "$goal Plan exactly one task and declare files [\"port.txt\"] in plan_mission. Use $model for every role. Have the Party commit, test with cat and include evidence. Never push.")?
+    b.choose("missions.bot", "Captain")?
+    b.choose("missions.project", "Harbor")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    let id = b.where()?.split("/m/")[1].split("/")[0].split("?")[0].clone()
+    b.click_for("mission.list", .Page("/list"))?
+    id
+}

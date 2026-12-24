@@ -1,0 +1,151 @@
+namespace brain
+
+/// Only the form has an account in the model key. The CLI always gets the real model id.
+pub fn profile_choice(key: str) -> (str, str) {
+    let head = key[0..key.find("/") ?? key.len()].clone()
+    let .Ok(i) = try head.find("@") else { return ("", key.clone()) }
+    (head[i + 1..].clone(), "${head[0..i]}${key[head.len()..]}")
+}
+
+pub fn World.profile_available(w: World, host: Host, t: Thread, requested: str = "") -> bool {
+    if !w.policy.allows(t.provider) || w.provider_off(host.id, t.provider) || !w.serves(host.id, t.workspace) { return false }
+    let id = if requested.is_empty() { w.pref(.Thread(t.id.clone()), "account.profile") } else { requested.clone() }
+    if id.is_empty() { return w.offers_provider(host, t.workspace, t.provider) }
+    let .Some(a) = w.account_profile(t.workspace, id) else { return false }
+    if w.policy.fixed(a.provider) && (!a.endpoint.is_empty() || !a.home.is_empty()) { return false }
+    if w.model_choices_of(t.workspace).providers_off.contains(a.provider.name()) { return false }
+    if !host.gate || a.provider != t.provider || !w.profile_enabled(a, t.project) || !w.profile_ready(t.workspace, a) { return false }
+    if a.method == "server" { return w.local_profile_ready(host, a, t.workspace) }
+    !a.binary.is_empty() || host.offers.any({ o => o.provider == t.provider })
+}
+
+pub fn World.profile_gate(w: World, t: Thread, host: str) -> bool {
+    if w.selected_profile(t) is .Some(a) { return a.method == "own" || a.method == "shared" }
+    w.goes_through(host, t.workspace, t.provider)
+}
+
+/// A provider can resume a conversation only in the same config folder. A removed
+/// profile has no known folder; never assume it was the default.
+pub fn World.same_profile_home(w: World, workspace: str, before: str, after: str) -> bool {
+    if before == after { return true }
+    let homes: Vec<str> = []
+    for id in [before.clone(), after.clone()] {
+        if id.is_empty() { homes.push(""); continue }
+        let .Some(a) = w.account_profile(workspace, id) else { return false }
+        homes.push(a.home.clone())
+    }
+    homes[0] == homes[1]
+}
+
+pub fn World.profile_lock(w: World, thread: str, target: str, provider: wire.Provider) -> str {
+    let .Some(t) = w.threads.find(thread) else { return "" }
+    let before = w.pref(.Thread(thread.clone()), "account.profile")
+    if before == target || t.provider != provider { return "" }
+    if !t.turn.is_empty() { return "Wait for the current turn to finish before changing accounts." }
+    if !t.session.is_empty() && !w.same_profile_home(t.workspace, before, target) { return "This account uses a different config folder. Choose it in workspace settings to start a new session." }
+    ""
+}
+
+pub fn World.profile_problem(w: World, workspace: str, thread: str, project: str, key: str) -> str {
+    let (id, base) = profile_choice(key)
+    if id.is_empty() {
+        if split_model(base) is .Some(m) {
+            if !w.policy.allows(m.0) { return "${w.policy.organization} has disabled ${m.0.title()}." }
+            if w.model_choices_of(workspace).providers_off.contains(m.0.name()) { return "${m.0.title()} is switched off for this workspace." }
+            return w.profile_lock(thread, "", m.0)
+        }
+        return ""
+    }
+    let .Some(a) = w.account_profile(workspace, id) else { return "This account is no longer available." }
+    let .Some(m) = split_model(base) else { return "Choose a model." }
+    if !w.policy.allows(a.provider) { return "${w.policy.organization} has disabled ${a.provider.title()}." }
+    if w.model_choices_of(workspace).providers_off.contains(a.provider.name()) { return "${a.provider.title()} is switched off for this workspace." }
+    if a.provider != m.0 || (!a.models.is_empty() && !a.models.contains(m.1)) { return "Choose a model of ${a.label()}." }
+    if !w.profile_enabled(a, project) { return "${a.label()} is switched off here." }
+    if !w.profile_ready(workspace, a) { return "Sign in to ${a.label()} in Settings, Accounts." }
+    w.profile_lock(thread, id, a.provider)
+}
+
+pub fn World.account_choice(w: World, workspace: str, owner: str, provider: wire.Provider, model: str) -> str {
+    let id = w.pref(.Workspace(workspace.clone()), "account.for.$owner")
+    if id.is_empty() || model.is_empty() { return model_key(provider, model) }
+    "${provider.name()}@$id/$model"
+}
+
+pub fn World.inherit_account(w: World, parent: str, model: str) -> str {
+    if model.trim().is_empty() { w.pref(.Thread(parent.clone()), "account.profile") } else { profile_choice(model.trim()).0 }
+}
+
+pub fn World.profile_models(w: World, a: AccountProfile, rows: Vec<ModelRow>) -> Vec<str> {
+    let models = a.models.clone()
+    if models.is_empty() && a.method == "own" && w.pools.get_view(a.pool_key) is .Some(pool) {
+        if a.provider == .Antigravity { return pool.google_models.clone() }
+        for x in pool.accounts { if x.provider == a.provider && !x.off && x.broken.is_empty() { models.append_cloned(x.models) } }
+    }
+    if models.is_empty() { for row in rows { if row.provider == a.provider && row.on { models.push(row.id.clone()) } } }
+    if models.is_empty() && a.provider == .Claude { models = ["haiku", "sonnet", "opus"] }
+    models
+}
+
+pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
+    let all = w.account_profiles(m.workspace)
+    if all.is_empty() { return }
+    let rows = w.all_models(m.workspace)
+    let choices = w.model_choices_of(m.workspace)
+    for a in all {
+        if !w.policy.allows(a.provider) || !w.profile_ready(m.workspace, a) || choices.providers_off.contains(a.provider.name()) { continue }
+        let exceptions: Vec<str> = []
+        if m.thread.is_empty() && m.project.is_empty() && m.control == "workspace-model.model" {
+            for p in w.projects.rows.values() {
+                if !p.archived && p.workspace == m.workspace && w.profile_enabled(a, p.id) != a.enabled { exceptions.push(p.id.clone()) }
+            }
+        }
+        if exceptions.is_empty() && !w.profile_enabled(a, m.project) { continue }
+        let models = w.profile_models(a, rows)
+        if models.is_empty() { continue }
+        let reason = w.profile_lock(m.thread, a.id, a.provider)
+        if m.control == "workspace-model.model" {
+            picker_profile(mut h, m, a, models, rows, reason, exceptions)
+            continue
+        }
+        let attrs: Vec<(str, str)> = [("label", "${a.label()} · ${a.provider.title()}")]
+        if !exceptions.is_empty() {
+            attrs.push(("data-exceptions", std.text.join(exceptions, " ")))
+            attrs.push(("data-enabled", if a.enabled { "1" } else { "0" }))
+            if !a.enabled { attrs.push(("hidden", "")) }
+        }
+        if !reason.is_empty() { attrs.push(("disabled", "")); attrs.push(("title", reason.clone())) }
+        if !a.color.is_empty() { attrs.push(("style", "color:${accent_css(a.color)}")) }
+        kit.open(mut h, "optgroup", attrs)
+        for model in models {
+            let value = "${a.provider.name()}@${a.id}/$model"
+            let efforts: Vec<str> = []
+            for row in rows { if row.provider == a.provider && row.id == model { efforts = row.efforts.clone() } }
+            let option: Vec<(str, str)> = [("value", value.clone()), ("data-efforts", std.text.join(efforts, " ")), ("data-accent", a.color.clone())]
+            if m.chosen == value { option.push(("selected", "")) }
+            kit.elem(mut h, "option", option, "${a.label()} · $model")
+        }
+        kit.close(mut h, "optgroup")
+    }
+}
+
+pub fn World.profile_usage(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let list = w.account_profiles(workspace)
+    let pool = w.pools.get_view(workspace)
+    if list.is_empty() && (match pool { .Some(p) => p.accounts.is_empty(), .None => true }) { return }
+    kit.card(mut h, "Accounts", "")
+    for a in list {
+        kit.div(mut h, "line")
+        profile_label(mut h, a)
+        kit.say(mut h, "muted small", a.provider.title())
+        kit.end(mut h)
+    }
+    if pool is .Some(p) { for a in p.accounts {
+        kit.div(mut h, "line")
+        kit.say(mut h, "grow", a.provider.title())
+        signin_email(mut h, a.email)
+        for limit in a.limits { kit.say(mut h, "muted small", "${limit.name}: ${100 - limit.used}% left") }
+        kit.end(mut h)
+    } }
+    kit.end(mut h)
+}

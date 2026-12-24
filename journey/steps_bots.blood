@@ -9,39 +9,21 @@ priv const BOT: str = "Counter"
 /// It keeps the turns short, and questions out of the way of the steps about questions.
 priv const PURPOSE: str = "Counts things for a test. Each of its files has at most three short lines. People make its agents. The bot asks people in plain text. Its agents always ask with the tool ask_user."
 priv const SOUL: str = "# Who I am\n\nI count what people give me.\n"
-priv const TASK: str = "Call the tool start_thread once, with the agent \"Chooser\", the title \"Pick a number\" and this task: \"Call the tool ask_user with the question 'Which number?' and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then end your turn. When the result arrives, only repeat it. Change no files."
 
 pub fn bots_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
-    no_bots(mut b)?
     // A bot starts to work as soon as it exists, so everything else needs a model.
     let model = w.model(.Claude)?
     let home = make_bot(mut b, w, model)?
     edit_files(mut b, home)?
     undo_commit(mut b, home)?
     edit_memory(mut b)?
-    make_agent(mut b, model)?
-    give_work(mut b)?
-    pause_bot(mut b)?
+    make_agent(mut b)?
     fork_bot(mut b)?
-    change_settings(mut b, w, model)?
+    write_to_copy(mut b)?
+    change_settings(mut b, w)?
     archive_bot(mut b)?
-}
-
-priv fn no_bots(mut b: Browser) needs { Drive } fails { Fault } {
-    b.step("Without bots, the page says what a bot is")?
-    b.click_for("side.bots", .Text("No bots yet"))?
-    b.look("bots-empty")?
-    b.click_for("bots.new", .Text("Create bot"))?
-    b.look("bots-new")?
-    b.click_for("new-bot.close", .Gone("Create bot"))?
-
-    b.step("A bot needs a name")?
-    b.click_for("bots.new", .Text("Create bot"))?
-    b.fill("bot-new.name", " ")?
-    b.fill("bot-new.purpose", PURPOSE)?
-    b.click_for("bot-new.save", .Text("Name is needed."))?
 }
 
 /// Returns the address of the new bot.
@@ -54,25 +36,20 @@ priv fn make_bot(mut b: Browser, w: World, model: str) -> str needs { Drive } fa
     ready?
 
     b.step("Create a bot")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", BOT)?
-    b.fill("bot-new.purpose", PURPOSE)?
-    b.choose("bot-new.model", "claude/$model")?
-    b.choose("bot-new.effort", "low")?
-    b.click_for("bot-new.save", .Page("/t/"))?
-    b.pick("side.bot", BOT, .Page("/b/bo_"))?
+    let _ = b.call_god(w, BOT, PURPOSE, "claude/$model", "low")?
+    b.open(w.god_page(BOT)?)?
     b.where()?
 }
 
 priv fn edit_files(mut b: Browser, home: str) needs { Drive } fails { Fault } {
-    b.step("Saving does not overwrite what the bot changed meanwhile")?
-    // The first turn of a bot writes SOUL.md. That takes some seconds, and the editor is open before.
+    b.step("Saving does not overwrite what somebody changed meanwhile")?
     b.open("$home/edit/SOUL.md")?
     b.wait_for("the editor shows the file", "document.querySelector('[data-c=\"files.text\"]')")?
-    if b.value("files.text")?.trim() != "# Who I am" { fail Fault.Wrong("the bot changed SOUL.md before the editor was open, so this step proves nothing") }
     b.fill("files.text", SOUL)?
     b.look("bots-editor")?
-    wait_for_turn(mut b, "Getting started")?
+    let id = home.split("/b/")[1].clone()
+    b.wait_for("another window has saved the file", "(async () => { const sent = new URLSearchParams(new FormData(document.querySelector('[data-c=\"files.text\"]').form)); sent.set('text', '# Who I am\\n\\nAnother window wrote this.\\n'); return (await fetch('/b/$id/save/other/SOUL.md', { method: 'POST', body: sent })).ok })()")?
+    b.wait_for("and it is in the history", "fetch('/b/$id/look/history', { method: 'POST' }).then(() => fetch('/b/$id/history')).then(r => r.text()).then(t => t.includes('SOUL.md'))")?
     b.click_for("files.save", .Text("SOUL.md was not saved."))?
     has_value(mut b, "files.text", SOUL)?
     go(mut b, "files.cancel")?
@@ -91,27 +68,25 @@ priv fn edit_files(mut b: Browser, home: str) needs { Drive } fails { Fault } {
 }
 
 priv fn undo_commit(mut b: Browser, home: str) needs { Drive } fails { Fault } {
-    b.step("The history leads to commits and to the conversation behind them")?
-    go(mut b, "bot.tab.history")?
-    b.see("Edit SOUL.md in Noe")?
+    b.step("The history leads to commits")?
+    go(mut b, "workspace-tab.history")?
+    b.see("Edit SOUL.md in Ichor")?
     b.look("bots-history")?
-    b.click_for("history.thread", .Page("/t/"))?
-    b.open("$home/history")?
-    go(mut b, "history.commit", "Edit SOUL.md in Noe")?
+    go(mut b, "history.commit", "Edit SOUL.md in Ichor")?
     b.see("I count what people give me.", ".patch")?
     b.look("bots-commit")?
     b.click("history.patch.split")?
-    b.wait_for("the patch is side by side", "document.querySelector('.patch.split')")?
+    b.wait_for("the patch is side by side", "document.body.dataset.diff.split(' ').includes('split')")?
     b.click("history.patch.file")?
     b.wait_for("the file in the patch is closed", "!document.querySelector('.patch .file').open")?
     go(mut b, "history.back")?
 
     b.step("Undo a commit")?
-    go(mut b, "history.commit", "Edit SOUL.md in Noe")?
+    go(mut b, "history.commit", "Edit SOUL.md in Ichor")?
     go_and_answer(mut b, "history.undo")?
     b.see("Undone with a new commit.")?
-    b.see("Revert \"Edit SOUL.md in Noe\"")?
-    go(mut b, "bot.tab.files")?
+    b.see("Revert \"Edit SOUL.md in Ichor\"")?
+    go(mut b, "workspace-tab.files")?
     go(mut b, "files.file", "SOUL.md")?
     b.wait_for("the file is shown", "document.querySelector('.file-view')")?
     b.gone("I count what people give me.")?
@@ -119,7 +94,7 @@ priv fn undo_commit(mut b: Browser, home: str) needs { Drive } fails { Fault } {
 
 priv fn edit_memory(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Edit the memory, and go back through the folders")?
-    go(mut b, "bot.tab.home")?
+    to_bot(mut b, BOT)?
     go(mut b, "bot.memory")?
     go(mut b, "files.file", "INDEX.md")?
     go(mut b, "files.edit")?
@@ -136,28 +111,26 @@ priv fn edit_memory(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("INDEX.md", "files.file")?
 }
 
-priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+priv fn make_agent(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Create an agent")?
-    go(mut b, "bot.tab.agents")?
-    b.see("No agents yet")?
-    b.click_for("bot.new-agent", .Text("Create agent"))?
+    go(mut b, "workspace-tab.leaders")?
+    b.see("No leaders yet")?
+    b.click_for("bot.new-agent", .Text("Create Leader"))?
     b.look("bots-new-agent")?
-    b.click_for("new-agent.close", .Gone("Create agent"))?
-    b.click_for("bot.new-agent", .Text("Create agent"))?
+    b.click_for("new-agent.close", .Gone("Create Leader"))?
+    b.click_for("bot.new-agent", .Text("Create Leader"))?
     b.fill("agent-new.name", "Helper")?
     b.fill("agent-new.instructions", "Helps with everything.")?
-    b.choose("agent-new.model", "claude/$model")?
-    b.choose("agent-new.effort", "low")?
     go(mut b, "agent-new.save")?
     b.see("Helps with everything.", "#bot-agents")?
-    b.see("claude/$model", "#bot-agents")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
 
     b.step("Two agents cannot have the same name")?
-    b.click_for("bot.new-agent", .Text("Create agent"))?
+    b.click_for("bot.new-agent", .Text("Create Leader"))?
     b.fill("agent-new.name", "helper")?
     b.fill("agent-new.instructions", "Another one.")?
-    b.click_for("agent-new.save", .Text("There is already an agent with this name."))?
-    b.click_for("new-agent.close", .Gone("Create agent"))?
+    b.click_for("agent-new.save", .Text("There is already a Leader with this name."))?
+    b.click_for("new-agent.close", .Gone("Create Leader"))?
 
     b.step("Change, archive and restore an agent")?
     go(mut b, "agent.edit")?
@@ -166,92 +139,29 @@ priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     go(mut b, "agent.edit")?
     b.fill("agent-edit.name", "Chooser")?
     b.fill("agent-edit.instructions", "Does exactly what the task says and nothing else.")?
-    b.choose("agent-edit.model", "")?
-    b.choose("agent-edit.effort", "medium")?
     go(mut b, "agent-edit.save")?
     b.see("Chooser", "#bot-agents")?
     b.see("Does exactly what the task says and nothing else.", "#bot-agents")?
-    b.see("Model of the bot", "#bot-agents")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
     go(mut b, "agent.edit")?
-    has_value(mut b, "agent-edit.effort", "medium")?
+    has_value(mut b, "agent-edit.name", "Chooser")?
     go_and_answer(mut b, "agent.archive")?
-    b.see("No agents yet")?
+    b.see("No leaders yet")?
     go(mut b, "agent.restore")?
-    b.see("Model of the bot", "#bot-agents")?
-}
-
-/// The way of real work: a person writes to the bot, the bot starts a thread of its agent, the thread runs on the other
-/// server, and its result comes back.
-priv fn give_work(mut b: Browser) needs { Drive } fails { Fault } {
-    b.step("A bot gives work to its agent")?
-    go(mut b, "bot.tab.home")?
-    b.fill("bot.text", TASK)?
-    b.click_for("bot.send", .Page("/t/"))?
-    // The side list shows an agent only while it has something to do.
-    go_later(mut b, "side.agent", "Chooser")?
-    b.look("bots-agents")?
-    go(mut b, "agent.thread", "Pick a number")?
-    go(mut b, "side.bot", BOT)?
-    go(mut b, "bot.running", "Pick a number")?
-    go(mut b, "side.bot", BOT)?
-
-    b.step("The question of the agent shows on Home")?
-    see_later(mut b, "Questions for you")?
-    b.look("bots-home")?
-    go_later(mut b, "bot.ask", "Which number")?
-    // The answer starts the next turn once this one is over.
-    see_later(mut b, "Needs you", "#head")?
-
-    b.step("The result comes back to the open page by itself")?
-    b.pick("asks.option", "7", .Sends("/pick/"))?
-    go(mut b, "side.bot", BOT)?
-    b.wait_for("Home is open before the result is there", "window.stayed = !document.querySelector('[data-c=\"bot.result\"]')")?
-    see_later(mut b, "The number is 7", "bot.result")?
-    b.wait_for("nobody loaded the page again", "window.stayed")?
-    b.look("bots-result")?
-    go(mut b, "bot.result", "Pick a number")?
-    b.see("The number is 7", ".it")?
-
-    b.step("The bot hears the result in its conversation")?
-    go(mut b, "side.bot", BOT)?
-    // While the bot reads the result, the conversation is in the list of running work.
-    go_later(mut b, "bot.conversation", "Getting started")?
-    b.see("Chooser finished: Pick a number")?
-}
-
-priv fn pause_bot(mut b: Browser) needs { Drive } fails { Fault } {
-    b.step("A paused bot lets messages wait")?
-    go(mut b, "side.bot", BOT)?
-    go(mut b, "bot.tab.settings")?
-    go(mut b, "bot.pause")?
-    b.see("Paused. Messages and routines wait.")?
-    go(mut b, "bot.tab.home")?
-    b.fill("bot.text", "What is 20 + 22? Answer with the number only.")?
-    b.choose("bot.where", "new")?
-    b.click_for("bot.send", .Page("/t/"))?
-    let talk = b.where()?
-    b.see("Waiting for a server", "#head")?
-
-    b.step("A resumed bot answers them")?
-    go(mut b, "side.bot", BOT)?
-    b.see("What is 20", "bot.running")?
-    go(mut b, "bot.resume")?
-    b.gone("Paused. Messages and routines wait until you resume it.")?
-    b.open(talk)?
-    see_later(mut b, "42", ".it")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
 }
 
 priv fn fork_bot(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Fork a bot")?
-    go(mut b, "side.bot", BOT)?
-    b.click_for("bot.fork", .Text("It starts with the same files and agents."))?
+    to_bot(mut b, BOT)?
+    b.click_for("bot.fork", .Text("It starts with the same files and Leaders."))?
     b.look("bots-fork")?
-    b.click_for("fork-bot.close", .Gone("It starts with the same files and agents."))?
-    b.click_for("bot.fork", .Text("It starts with the same files and agents."))?
+    b.click_for("fork-bot.close", .Gone("It starts with the same files and Leaders."))?
+    b.click_for("bot.fork", .Text("It starts with the same files and Leaders."))?
     b.fill("bot-fork.name", "Copy")?
     go(mut b, "bot-fork.save")?
     b.see("Copy", ".bar")?
-    go(mut b, "bot.tab.agents")?
+    go(mut b, "bot.tab.leaders")?
     b.see("Chooser", "#bot-agents")?
     go(mut b, "bot.tab.compare")?
     b.see("The files are the same as those of $BOT")?
@@ -267,58 +177,68 @@ priv fn fork_bot(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("What Copy changed since it was forked from $BOT.")?
     b.see("I am a copy.", ".patch")?
     b.look("bots-compare")?
+    b.wait_for("it is side by side like the last one", "document.body.dataset.diff.split(' ').includes('split')")?
     b.click("compare.patch.split")?
-    b.wait_for("the patch is side by side", "document.querySelector('.patch.split')")?
+    b.wait_for("the lines are below each other again", "!document.body.dataset.diff.split(' ').includes('split')")?
     b.click("compare.patch.file")?
     b.wait_for("the file in the patch is closed", "!document.querySelector('.patch .file').open")?
 
     b.step("Take the changes of a fork over")?
     b.click_and_answer("compare.take", true, .Text("The changes are taken over."))?
     b.see("The files are the same as those of $BOT")?
-    go(mut b, "side.bot", BOT)?
-    go(mut b, "bot.tab.files")?
+    to_bot(mut b, BOT)?
+    go(mut b, "workspace-tab.files")?
     go(mut b, "files.file", "SOUL.md")?
     b.see("I am a copy.", ".drawn")?
 }
 
-priv fn change_settings(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("Change the settings of a bot")?
-    // The choice of projects needs a project. It comes this late so that no agent tries to clone it.
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Abacus")?
-    b.fill("project.url", "https://example.com/abacus.git")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    go(mut b, "side.bot", BOT)?
+/// The page of a God has no field: a person writes to it in its chat. A copy has one, and it leads to its one chat.
+priv fn write_to_copy(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Nobody starts another conversation with a God")?
+    to_bot(mut b, BOT)?
+    b.wait_for("its page has no field and no choice", "!document.querySelector('[data-c=\"bot.text\"], [data-c=\"bot.where\"]')")?
+    b.click_for("workspace.chat", .Page("/t/th_"))?
+
+    b.step("Write to a copy, twice, in its one chat")?
+    to_bot(mut b, "Copy")?
+    b.fill("bot.text", "What is 20 + 22? Answer with the number only.")?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    let chat = b.where()?
+    see_later(mut b, "42", ".it")?
+    to_bot(mut b, "Copy")?
+    b.fill("bot.text", "What is 30 + 33? Answer with the number only.")?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    if b.where()? != chat { fail Fault.Wrong("The second message began another conversation") }
+    see_later(mut b, "63", ".it")?
+}
+
+priv fn change_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Change the settings of a copy")?
+    // The choice of repositories needs one in this workspace.
+    let key = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$key/repositories")?
+    b.fill("repository-add.repos", "https://example.com/abacus.git")?
+    b.click_for("repository-add.save", .Text("abacus"))?
+    to_bot(mut b, "Copy")?
     go(mut b, "bot.tab.settings")?
     b.look("bots-settings")?
-    b.fill("bot-settings.name", "Adder")?
+    b.fill("bot-settings.name", "Copy")?
     b.fill("bot-settings.purpose", "Adds things for a test.")?
-    b.choose("bot-settings.model", "")?
-    b.choose("bot-settings.effort", "medium")?
     b.click("bot-settings.project")?
     go(mut b, "bot-settings.save")?
     b.see("Saved. New conversations use these settings.")?
-    b.see("Adder", "side.bot")?
     has_value(mut b, "bot-settings.purpose", "Adds things for a test.")?
-    has_value(mut b, "bot-settings.model", "")?
-    has_value(mut b, "bot-settings.effort", "medium")?
     has_value(mut b, "bot-settings.project", "on")?
-    // The default model may be an expensive one, so the bot does not keep it.
-    b.choose("bot-settings.model", "claude/$model")?
-    go(mut b, "bot-settings.save")?
-    has_value(mut b, "bot-settings.model", "claude/$model")?
 }
 
 priv fn archive_bot(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Archive a bot and use it again from the list")?
-    go(mut b, "side.bot", "Copy")?
+    to_bot(mut b, "Copy")?
     go(mut b, "bot.tab.settings")?
     go_and_answer(mut b, "bot.archive")?
     b.see("Use again", "bots.restore")?
-    b.gone("Copy", "side.bot")?
     b.look("bots-list")?
     go(mut b, "bots.restore")?
-    b.see("Copy", "side.bot")?
 
     b.step("Use an archived bot again from its settings")?
     go(mut b, "bot.tab.settings")?
@@ -327,7 +247,6 @@ priv fn archive_bot(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("Archived", ".bar")?
     go(mut b, "bot.tab.settings")?
     go(mut b, "bot.restore")?
-    b.see("Copy", "side.bot")?
     b.gone("Archived", ".bar")?
 }
 
@@ -338,6 +257,13 @@ priv fn go(mut b: Browser, control: str, text: str = "") needs { Drive } fails {
     b.wait_for("the page takes a mark", "document.querySelector('#main').left = true")?
     b.pick(control, text, .Any)?
     arrive(mut b, control)?
+}
+
+/// Opens the page of a God or of a copy, from the list of them.
+priv fn to_bot(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    let origin = b.read("location.origin")?
+    b.open("$origin/b")?
+    go(mut b, "bots.open", name)?
 }
 
 /// Like `go`, for a control that asks first. The answer is yes.
@@ -352,30 +278,12 @@ priv fn arrive(mut b: Browser, control: str) needs { Drive } fails { Fault } {
     b.wait_for("$control opens a page", "document.readyState === 'complete' && document.querySelector('#main') && !document.querySelector('#main').left")?
 }
 
-/// Like `go`, for a control that is only there after a model did something.
-priv fn go_later(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
-    b.patience_ms = MODEL_MS
-    let done = try go(mut b, control, text)
-    b.patience_ms = PAGE_MS
-    done?
-}
-
 /// Like `see`, for something that a model brings.
 priv fn see_later(mut b: Browser, text: str, within: str = "") needs { Drive } fails { Fault } {
     b.patience_ms = MODEL_MS
     let done = try b.see(text, within)
     b.patience_ms = PAGE_MS
     done?
-}
-
-/// Waits until the turn in the conversation with this title is over. The side list shows it on every page.
-priv fn wait_for_turn(mut b: Browser, title: str) needs { Drive } fails { Fault } {
-    let state = "[...document.querySelectorAll('[data-c=\"side.thread\"]')].find(e => e.innerText.includes(${std.json.encode(title)}))?.querySelector('.dot').title"
-    b.patience_ms = MODEL_MS
-    let done = try b.wait_for("the turn in \"$title\" ends", "(s => s && s !== 'Working' && s !== 'Waiting for a server')($state)")
-    b.patience_ms = PAGE_MS
-    done?
-    b.wait_for("the turn in \"$title\" does not fail", "$state !== 'Failed'")?
 }
 
 priv fn has_value(mut b: Browser, control: str, want: str) needs { Drive } fails { Fault } {

@@ -1,0 +1,88 @@
+/// The intake board belongs to the God, independently of model sessions, queues and Quest tasks.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "board")
+pub struct BoardEntry {
+    pub id: str,
+    pub bot: str,
+    pub thread: str,
+    pub from: str = "",
+    /// A note keeps the exact original message. A task refers to its notes through sources.
+    pub words: str = "",
+    pub files: Vec<str> = [],
+    pub title: str = "",
+    pub sources: Vec<str> = [],
+    pub place: u64 = 0,
+    pub after: Vec<str> = [],
+    /// open (note), ready or waiting (task), joined, posted, answered or dropped.
+    pub state: str = "open",
+    pub target: str = "",
+    /// One owner message can ask for several tasks, just as it can ask for several Quests.
+    pub targets: Vec<str> = [],
+    pub missions: Vec<str> = [],
+    pub reason: str = "",
+    pub reminders: u64 = 0,
+    pub created: u64 = 0,
+    pub updated: u64 = 0,
+}
+
+pub fn BoardEntry.pending(e: BoardEntry) -> bool { e.state == "open" || e.state == "ready" || e.state == "waiting" }
+
+/// The words of a note in one line of a list. An answer comes with its question as a quote on top, and reads "Tulips
+/// (to: Tulips or roses?)" here.
+pub fn note_words(words: str) -> str {
+    let (asked, said): (Vec<str>, Vec<str>) = ([], [])
+    for line in words.split("\n") {
+        let text = line.trim()
+        if said.is_empty() && text.starts_with(">") { asked.push(text[1..].trim().clone()) } else if !text.is_empty() { said.push(text.clone()) }
+    }
+    let question = std.text.join(asked, " ")
+    let answer = std.text.join(said, " ")
+    if question.is_empty() { return answer }
+    if answer.is_empty() { question } else { "$answer (to: ${short(question, 80)})" }
+}
+
+pub fn World.at_board(w: World, t: Thread) -> bool {
+    // A run that learns skills writes files itself, and hears nobody.
+    if !w.pref(.Thread(t.id.clone()), "learns").is_empty() { return false }
+    is_at_home(t) && t.task.is_empty() && t.room.is_empty() && !is_tidy(t) && w.mission_of(t).is_none() && !w.is_child(t.id)
+}
+
+/// Open notes and tasks in display order. Closed entries remain available for proof and follow-ups.
+pub fn World.board_for(w: World, bot: str) -> Vec<BoardEntry> {
+    let out: Vec<BoardEntry> = []
+    for e in w.board.rows.values() { if e.bot == bot && e.pending() { out.push(e.clone()) } }
+    out.sort_by({ a, b => if a.place != b.place { a.place.cmp(b.place) } else { a.created.cmp(b.created) } })
+    out
+}
+
+pub fn World.keep_board(mut w: World, move e: BoardEntry) needs { Change } {
+    w.touch("side")
+    w.touch("board:${e.bot}")
+    w.touch("cards:${e.thread}")
+    if w.bots.find(e.bot) is .Some(b) && b.main != e.thread { let main = b.main.clone(); w.touch("cards:$main") }
+    e.updated = now()
+    w.board.put(move e)
+}
+
+/// Use the message id, never its text: two identical messages are still two requests.
+pub fn World.capture_note(mut w: World, t: Thread, id: str, from: str, text: str, files: Vec<str>) needs { Change } {
+    if w.board.has(id) { return }
+    w.keep_board(BoardEntry { id: id.clone(), bot: t.bot.clone(), thread: t.id.clone(), from: from.clone(), words: text.clone(), files: files.clone(), created: now() })
+}
+
+/// A reminder is a continuation, not a new owner message. Count per note, across restarts.
+pub fn World.remind_board(mut w: World, turn: Turn) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if !w.at_board(t) || !t.turn.is_empty() || !t.queue.is_empty() { return }
+    let ids: Vec<str> = []
+    for e in w.board_for(t.bot) {
+        if e.thread != t.id || e.state != "open" || e.reminders >= 2 { continue }
+        ids.push(e.id.clone())
+        let _ = w.board.edit(e.id, { mut x => x.reminders += 1 })
+    }
+    if !ids.is_empty() {
+        w.start_turn(t.id, .Ichor, "", "Still open: ${std.text.join(ids, ", ")}. Use post_quest or edit_board for each now. Record the actual answer for questions.", [], .Some(turn.tool_session.clone()))
+    }
+}

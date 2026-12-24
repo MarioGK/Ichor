@@ -1,0 +1,245 @@
+/// The bloom of a delivered quest and its sound: once for each delivery and person, over the page and never in its way.
+namespace journey
+
+priv const FX_CHAT: str = "th_forge"
+priv const FX_CARD: str = "document.querySelector('.quest-card[data-look=\"delivered\"]')"
+
+pub fn effects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Ichor")?
+    b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Strength and sound")
+    let choices = try effects_choices(mut b, w)
+    b.end_feature(move choices)
+    b.feature("Delivered while nobody looked")
+    let away = try effects_away(mut b, mut w)
+    b.end_feature(move away)
+    b.feature("A field, and less motion")
+    let still = try effects_still(mut b, mut w)
+    b.end_feature(move still)
+    let _ = try b.media([])
+    let _ = try b.size(1280, 800)
+    b.feature("A quest is delivered while somebody looks")
+    let live = try effects_live(mut b, w)
+    b.end_feature(move live)
+    // This one is the last: the page of this browser stays hidden after it.
+    b.feature("A hidden page")
+    effects_hidden(mut b, w)?
+}
+
+/// Everything that was there while it played is gone, and no picture is asked for any more.
+priv fn effects_over(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the effect is over and its canvas is gone", "ichor.effects.playing === '' && !document.getElementById('effect') && ichor.effects.played.length > 0")?
+}
+
+priv fn effects_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Strong and silent until somebody wants something else")?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("the usual choices", "document.querySelector('[data-c=\"look.effects\"]').value === 'strong' && !document.querySelector('[data-c=\"effects.sound\"]').checked && !ichor.effects.sounds && ichor.effects.played.length === 0")?
+    b.wait_for("they come into view", "(document.getElementById('effects').scrollIntoView({block: 'start'}), true)")?
+    b.look("effects-settings")?
+    b.open("${w.origin}/settings/look")?
+
+    b.step("The canvas takes no clicks: a switch under the running bloom still works")?
+    let _ = b.read("(window.pictures = 0, window.others = '', window.raf ??= requestAnimationFrame, window.requestAnimationFrame = f => { const who = Error().stack.split('\\n').slice(1).find(l => l.includes('/web/')) ?? ''; if (who.includes('/effects.js')) pictures++; else others = who.trim(); return raf(f) }, addEventListener('click', e => { if (e.target.dataset.c === 'effects.sound') window.under = ichor.effects.playing }, true), 'ready')")?
+    b.click_for("effects.try", .Any)?
+    b.wait_for("a bloom over the switch", "(c => c && getComputedStyle(c.parentElement).pointerEvents === 'none' && (r => r.width > 100 && r.height > 100)(c.getBoundingClientRect()))(document.querySelector('#effect canvas'))")?
+    b.click("effects.sound")?
+    b.wait_for("the click went through the bloom, and the sound is on", "window.under === 'bloom' && document.querySelector('[data-c=\"effects.sound\"]').checked && ichor.effects.sounds")?
+    effects_over(mut b)?
+    let before = b.read("String(window.pictures)")?
+    if before == "0" { fail Fault.Wrong("The bloom asked for no pictures") }
+    nap(600)
+    if b.read("String(window.pictures)")? != before { fail Fault.Wrong("The effects still ask for pictures after the bloom") }
+    b.say("Pictures of the bloom: $before. Others that asked for one: ${b.read("window.others || 'nobody'")?}")
+    b.proves("ichor.effect.clicks")
+
+    b.step("With sound, on this device only, and as loud as wanted")?
+    b.click_for("effects.try", .Any)?
+    effects_over(mut b)?
+    b.wait_for("the first one was silent, the second one sounded", "ichor.effects.played.length === 2 && !ichor.effects.played[0].sound && ichor.effects.played[1].sound")?
+    b.set_time("effects.volume", "40")?
+    b.see("40%", "#effects")?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("both stay after loading again", "document.querySelector('[data-c=\"effects.sound\"]').checked && document.querySelector('[data-c=\"effects.volume\"]').value === '40'")?
+    for raw in w.documents("prefs")? { if raw.contains("effects.sound") || raw.contains("effects.volume") { fail Fault.Wrong("The sound of one device is kept for all devices") } }
+    b.wait_for("silent until a tap, as the browser wants it", "!ichor.effects.sounds")?
+    b.proves("ichor.effect.sound")
+
+    b.step("Off, calm, strong and wild")?
+    for (word, value) in [("Calm", "calm"), ("Wild", "wild")] {
+        b.choose("look.effects", word)?
+        b.wait_for("the page knows $value", "document.documentElement.dataset.effects === '$value'")?
+    }
+    b.choose("look.effects", "Off")?
+    b.wait_for("nothing plays when it is off", "document.documentElement.dataset.effects === 'none' && ichor.effects.sample(document.getElementById('effects')) === false && !document.getElementById('effect')")?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("it stays off after loading again", "document.querySelector('[data-c=\"look.effects\"]').value === 'none'")?
+    b.choose("look.effects", "Strong")?
+    b.wait_for("strong again", "!('effects' in document.documentElement.dataset)")?
+    b.proves("ichor.effect.strength")
+}
+
+/// Delivered quests with their cards in the chat of the God, as they are in the database after the leaders brought them.
+priv fn effects_deliver(mut b: Browser, mut w: World, names: Vec<(str, str)>, ended: u64) needs { Drive } fails { Fault } {
+    b.open("about:blank")?
+    w.stop_brain()?
+    let quests: Vec<brain.Mission> = []
+    let cards: Vec<brain.Item> = []
+    for i in 0..names.len() {
+        let (name, leader) = names[i]
+        let id = "mi_forge_${std.text.lower(name)}"
+        let at = ended + i
+        quests.push(brain.Mission { id: id.clone(), bot: "bo_forge", title: name.clone(), goal: "Forge $name", asked_in: FX_CHAT.clone(), leader: leader.clone(), assignment: "assigned", state: .Done, report: "$name is forged.", created: at - 60_000, ended: at })
+        cards.push(brain.Item { id: "it_forge_${std.text.lower(name)}", thread: FX_CHAT.clone(), turn: "quest-$id", n: at, author: .Ichor, kind: .Notice, tool: "quest-card", from: id.clone(), text: name.clone(), at })
+    }
+    w.write_rows(quests)?
+    w.write_items(cards)?
+    w.start_brain()?
+}
+
+priv fn effects_away(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A quest from before the first visit does not bloom")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let gods: Vec<brain.Bot> = [brain.Bot { id: "bo_forge", name: "Ember", main: FX_CHAT.clone(), created: brain.now() }]
+    w.write_rows(gods)?
+    let leaders: Vec<brain.Agent> = [brain.Agent { id: "ag_thea", bot: "bo_forge", name: "Thea", face: "001", created: brain.now() }, brain.Agent { id: "ag_marlo", bot: "bo_forge", name: "Marlo", face: "004", created: brain.now() }]
+    w.write_rows(leaders)?
+    w.write_threads([brain.Thread { id: FX_CHAT.clone(), bot: "bo_forge", title: "Ember" }])?
+    w.start_brain()?
+    effects_deliver(mut b, mut w, [("Anvil", "ag_thea")], brain.now() - 86_400_000)?
+    let chat = "${w.origin}/t/$FX_CHAT"
+    b.open(chat)?
+    b.wait_for("the card of the old quest", "$FX_CARD?.innerText.includes('Anvil')")?
+    effects_nothing(mut b)?
+
+    b.step("Two quests delivered meanwhile become one bloom on the newest card, with the portraits of their leaders")?
+    effects_deliver(mut b, mut w, [("Hammer", "ag_thea"), ("Tongs", "ag_marlo")], brain.now())?
+    b.open(chat)?
+    b.wait_for("the words while it plays", "(p => p?.textContent === '2 quests were delivered while you were away' && +p.style.opacity > .9)(document.querySelector('#effect p'))")?
+    let _ = b.shot("effects-away-1280")?
+    b.wait_for("the real portraits were loaded for it", "['001', '004'].every(n => performance.getEntriesByType('resource').some(e => e.name.includes('/web/leaders/') && e.name.includes(n + '.webp')))")?
+    effects_over(mut b)?
+    b.wait_for("only one, on the newest card", "ichor.effects.played.length === 1 && ichor.effects.played[0].id === 'mi_forge_tongs' && !ichor.effects.played[0].small")?
+    nap(1_000)
+    b.wait_for("still only one", "ichor.effects.played.length === 1 && ichor.effects.playing === ''")?
+
+    b.step("The choices are under the card of the first delivery")?
+    b.wait_for("they stand right after the card", "document.querySelector('.quest-card[data-quest=\"mi_forge_tongs\"]').nextElementSibling?.id === 'effects-strip'")?
+    b.look("effects-choices")?
+    b.click_for("effects.strip-sound", .Text("Turn the sound on"))?
+    b.click_for("effects.strip-sound", .Text("Sound is on"))?
+    b.pick("effects.strength", "Calm", .Sends("/settings/look/set"))?
+    b.wait_for("calm, and it shows itself", "document.documentElement.dataset.effects === 'calm' && ichor.effects.playing === 'bloom'")?
+    effects_over(mut b)?
+    b.pick("effects.strength", "Strong", .Sends("/settings/look/set"))?
+    effects_over(mut b)?
+    b.wait_for("the choices are still there", "!!document.getElementById('effects-strip')")?
+    b.click_for("effects.strip-done", .Gone("Sound is on"))?
+    b.proves("ichor.effect.choices")
+
+    b.step("The same deliveries never bloom again")?
+    b.open(chat)?
+    effects_nothing(mut b)?
+    b.wait_for("the choices do not come back", "!document.getElementById('effects-strip')")?
+    b.proves("ichor.effect.away")
+
+    b.step("On the board it is a small one on the row")?
+    effects_deliver(mut b, mut w, [("Bellows", "ag_thea")], brain.now())?
+    b.open("${w.origin}/m/board")?
+    b.wait_for("the small bloom", "!!document.querySelector('#effect[data-small] canvas') && +document.querySelector('#effect p').style.opacity > .9")?
+    let _ = b.shot("effects-board-1280")?
+    effects_over(mut b)?
+    b.wait_for("one small bloom", "ichor.effects.played.length === 1 && ichor.effects.played[0].small && ichor.effects.played[0].id === 'mi_forge_bellows'")?
+    b.open(chat)?
+    effects_nothing(mut b)?
+    b.proves("ichor.effect.board")
+}
+
+/// The page had time to ask and to begin, and nothing played.
+priv fn effects_nothing(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the page asked what is due", "!!window.ichor?.effects")?
+    nap(2_000)
+    if b.read("ichor.effects.playing + ichor.effects.played.length")? != "0" { fail Fault.Wrong("Something played: ${b.read("JSON.stringify(ichor.effects.played)")?}") }
+}
+
+priv fn effects_still(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Nothing lies over the field in which somebody writes")?
+    b.open("${w.origin}/t/$FX_CHAT")?
+    b.fill("composer.text", "Still writing")?
+    let _ = b.read("String(ichor.effects.sample(document.querySelector('.composer')))")?
+    let seen = """
+        ((c, f) => { if (!c || !f || !(+c.width)) return ''; const o = c.getBoundingClientRect(), r = f.getBoundingClientRect(), k = c.width / o.width, x = c.getContext('2d')
+          const some = (l, t, w, h) => { const d = x.getImageData(l, t, w, h).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false }
+          return !some(0, 0, c.width, c.height) ? '' : some((r.left - o.left) * k, (r.top - o.top) * k, r.width * k, r.height * k) ? 'covered' : 'free' })(document.querySelector('#effect canvas'), document.activeElement.closest('.composer'))
+        """
+    b.wait_for("the bloom is drawn around the field and not over it", "(v => { if (v === 'covered') window.covered = true; return v === 'free' && +ichor.effects.playing.length })($seen)")?
+    b.wait_for("never while it played", "(v => { if (v === 'covered') window.covered = true; return ichor.effects.playing === '' })($seen) && !window.covered")?
+    b.wait_for("the words are still there", "document.querySelector('.composer').innerText.includes('Still writing') || document.querySelector('[data-c=\"composer.text\"]').value === 'Still writing'")?
+    b.fill("composer.text", "")?
+    b.proves("ichor.effect.field")
+
+    b.step("On a phone")?
+    b.size(390, 844)?
+    b.wait_for("the card is in view", "$FX_CARD && ([...document.querySelectorAll('.quest-card')].at(-1).scrollIntoView({block: 'center'}), true)")?
+    let _ = b.read("String(ichor.effects.sample([...document.querySelectorAll('.quest-card')].at(-1)))")?
+    nap(1_800)
+    let _ = b.shot("effects-bloom-390")?
+    effects_over(mut b)?
+
+    b.step("With less motion there is one picture that stands still, and words, and no sound")?
+    effects_deliver(mut b, mut w, [("Tiller", "ag_marlo")], brain.now())?
+    b.media([("prefers-reduced-motion", "reduce")])?
+    b.open("${w.origin}/t/$FX_CHAT")?
+    b.wait_for("the picture and its words", "document.querySelector('#effect p')?.textContent === 'Delivered while you were away' && document.querySelector('#effect canvas').width > 0")?
+    let first = b.read("document.querySelector('#effect canvas').toDataURL()")?
+    let _ = b.shot("effects-still-390")?
+    nap(700)
+    if b.read("document.querySelector('#effect canvas')?.toDataURL() ?? ''")? != first { fail Fault.Wrong("The picture moved") }
+    effects_over(mut b)?
+    b.wait_for("it stood still and was silent, although the sound is on", "(p => p.still && p.pictures === 0 && !p.sound && ichor.effects.played.length === 1)(ichor.effects.played[0]) && JSON.parse(localStorage.getItem('ichor-effects')).sound")?
+    b.proves("ichor.effect.calm")
+    b.media([])?
+    b.size(1280, 800)?
+}
+
+priv fn effects_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A leader delivers a real quest, and its card blooms at that moment")?
+    b.patience_ms = 240_000
+    let model = flow_model(mut b, w, true)?
+    quest_model_only(mut b, w, model)?
+    let chat = b.call_god(w, "Lampwright", "Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.")?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Create wick.txt containing FLAME in a scratch worktree and verify it with cat. One small task, start now.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the page hears of the delivery and plays", "!!$FX_CARD && (ichor.effects.playing === 'bloom' || ichor.effects.played.length > 0)")?
+    b.patience_ms = 15_000
+    b.say("At the delivery: ${b.read("JSON.stringify((s => ({ card: Math.round($FX_CARD.getBoundingClientRect().top), window: s.clientHeight, below: Math.round(s.scrollHeight - s.scrollTop - s.clientHeight), small: !!document.querySelector('#effect[data-small]'), played: ichor.effects.played }))(document.getElementById('scroll')))")?}")
+    b.wait_for("the bloom is on the card, which came into view", "ichor.effects.playing === 'bloom' && (r => r && r.top >= 0 && r.bottom <= innerHeight)($FX_CARD?.getBoundingClientRect())")?
+    nap(1_800)
+    let _ = b.shot("effects-live-1280")?
+    effects_over(mut b)?
+    b.wait_for("it was the one of this quest, on its card", "(p => p.id === $FX_CARD.dataset.quest && !p.small && !p.still)(ichor.effects.played[0])")?
+    b.say("Pictures of the live bloom: ${b.read("JSON.stringify(ichor.effects.played[0])")?}")
+    nap(2_000)
+    b.wait_for("once", "ichor.effects.played.length === 1")?
+    b.patience_ms = 15_000
+    b.wait_for("the chat is at its end again", "(e => e.scrollHeight - e.scrollTop - e.clientHeight < 80)(document.getElementById('scroll'))")?
+    b.open(chat)?
+    effects_nothing(mut b)?
+    b.proves("ichor.effect.bloom")
+}
+
+priv fn effects_hidden(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.patience_ms = 15_000
+    b.step("When the page is hidden the bloom ends at once")?
+    b.open("${w.origin}/settings/look")?
+    b.click_for("effects.try", .Any)?
+    b.wait_for("it plays", "ichor.effects.playing === 'bloom'")?
+    let _ = b.call("Page.setWebLifecycleState", "{\"state\":\"frozen\"}")?
+    let _ = b.call("Page.setWebLifecycleState", "{\"state\":\"active\"}")?
+    b.wait_for("hidden, and nothing is left of it", "document.hidden && ichor.effects.playing === '' && !document.getElementById('effect') && !ichor.effects.sounds")?
+    b.wait_for("nothing begins while nobody looks", "ichor.effects.sample(document.getElementById('effects')) === false")?
+    b.proves("ichor.effect.hidden")
+}

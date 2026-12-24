@@ -11,10 +11,111 @@ pub fn take_chosen(mut t: Thread) -> Option<Waiting> {
     (try t.queue.remove(at)).ok()
 }
 
+/// How long a message is held for somebody who changes it. A window that was closed must not hold it for ever.
+priv const EDIT_MS: u64 = 900_000
+
+/// The next message that may go out by itself. One that somebody changes keeps its place, so nothing passes it. While a person has
+/// the thread, only messages of people go out.
+pub fn next_waiting(mut t: Thread, taken: bool, at: u64) -> Option<Waiting> {
+    if t.queue.is_empty() || t.queue[0].held > at { return .None }
+    if !taken { return take_waiting(mut t.queue) }
+    let first = t.queue.find_index({ q => q.author == .Person && q.held <= at })?
+    (try t.queue.remove(first)).ok()
+}
+
+/// Starts the turn of a waiting message, with the model that was chosen for it.
+pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change } {
+    if !q.output_schema.is_empty() { w.ask_for_data(thread, q.output_schema) }
+    if !q.wake_thread.is_empty() { w.set_pref(.Thread(thread.clone()), "wake.once", q.wake_thread) }
+    if split_model(q.model) is .Some(m) {
+        if w.threads.rows.get_cloned(thread) is .Some(t) {
+            let profile = profile_choice(q.model).0
+            let problem = w.profile_problem(t.workspace, t.id, t.project, q.model)
+            if problem.is_empty() { problem = w.choose_model(t, model_key(m.0, m.1), q.effort, profile) }
+            if !problem.is_empty() {
+                let _ = w.threads.edit(thread, { mut x => x.queue.push(q.clone()) })
+                w.touch("queue:$thread")
+                w.tell_thread(thread, "The chosen model cannot be used. $problem Edit the waiting message to choose another account.")
+                return
+            }
+        }
+    }
+    if q.fresh_memory { w.fresh_memory(thread, q.from.starts_with("ro_")) }
+    w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()), q.board_note)
+    if !q.way.is_empty() && w.threads.find(thread) is .Some(t) && w.turns.find(t.turn) is .Some(turn) {
+        let prompt = turn.prompt.clone()
+        let _ = w.items.edit(prompt, { mut i => i.way = q.way.clone() })
+    }
+    w.schedule_started(thread, q)
+}
+
+/// Starts what waits when nothing runs.
+pub fn World.queue_goes_on(mut w: World, thread: str) needs { Change } {
+    if w.move_holds(thread) { return }
+    let taken = !w.taken_by(thread).is_empty()
+    let at = now()
+    let next: Option<Waiting> = .None
+    let _ = w.threads.edit(thread, { mut x => if x.turn.is_empty() { next = next_waiting(mut x, taken, at) } })
+    w.touch("queue:$thread")
+    if next is .Some(q) { w.start_waiting(thread, q) }
+}
+
+/// Another text for a message that waits. It keeps its place.
+pub fn World.edit_waiting(mut w: World, thread: str, id: str, text: str) needs { Change } {
+    let _ = w.threads.edit(thread, { mut x => for y in mut x.queue { if y.id == id { y.text = text.clone() } } })
+    w.touch("queue:$thread")
+}
+
+/// Holds a message for whoever changes it, or lets it go again.
+priv fn World.hold_waiting(mut w: World, thread: str, id: str, on: bool) needs { Change } {
+    let until: u64 = if on { now() + EDIT_MS } else { 0 }
+    let _ = w.threads.edit(thread, { mut x => for y in mut x.queue { if y.id == id { y.held = until } } })
+    w.touch("queue:$thread")
+}
+
+/// Messages whose editor was left open too long go out again.
+pub fn World.watch_queues(mut w: World) needs { Change } {
+    let at = now()
+    let late: Vec<str> = []
+    w.threads.rows.for_each({ id, t => if t.queue.any({ q => q.held > 0 && q.held < at }) { late.push(id.clone()) } })
+    for id in late { w.release_waiting(id, "") }
+}
+
+/// Nobody changes the message any more. It starts when its turn came meanwhile. Empty is for all that are held too long.
+pub fn World.release_waiting(mut w: World, thread: str, id: str) needs { Change } {
+    let at = now()
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let first = !t.queue.is_empty() && t.queue[0].held > 0
+    let _ = w.threads.edit(thread, { mut x => for y in mut x.queue { if y.id == id || (id.is_empty() && y.held < at) { y.held = 0 } } })
+    w.touch("queue:$thread")
+    // After Stop the queue waits for a person, also when somebody has changed a message in it.
+    let stopped = match w.newest_turn(thread) { .Some(x) => x.state == .Stopped, .None => false }
+    if first && t.turn.is_empty() && !stopped { w.queue_goes_on(thread) }
+}
+
+/// The composer changes a waiting message instead of sending a new one.
+pub fn World.save_waiting(mut w: World, q: Req, t: Thread, files: Vec<str>) -> Reply needs { Change } {
+    let id = q.field("waiting")
+    let .Some(at) = t.queue.find_index({ x => x.id == id }) else { return .Say("This message was already sent. Your text is still here.") }
+    let kept: Vec<str> = []
+    for p in q.sent { if p.0 == "kept" && t.queue[at].files.contains(p.1) { kept.push(p.1.clone()) } }
+    kept.append_cloned(files)
+    let text = q.field("text")
+    let _ = w.threads.edit(t.id, { mut x => for y in mut x.queue { if y.id == id {
+        y.text = text.clone()
+        y.tool_session = q.session.clone()
+        y.from = q.user.clone()
+        y.files = kept.clone()
+    } } })
+    w.release_waiting(t.id, id)
+    accepted("")
+}
+
 /// `/t/<thread>/queue/<message>/<verb>`, and `all` as the message for the whole queue.
 pub fn World.queue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     let id = t.id.clone()
     if q.at(3) == "all" {
+        if t.queue.any({ x => x.author == .Person && x.tool_session != q.session }) { return .Say("Only combine messages from the current session.") }
         w.join_queue(t)
         return .Done
     }
@@ -23,26 +124,79 @@ pub fn World.queue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
     match q.at(4) {
         "edit" => {
             if mine.author != .Person { return .Say("Only messages of people can be changed.") }
-            return .Draw(edit_box("waiting", "/t/$id/queue/${mine.id}/save", mine.text, "It keeps its place and goes out when its turn comes.", "Save").into_str())
+            w.hold_waiting(id, mine.id, true)
+            let files: Vec<WaitingFile> = []
+            for f in mine.files { files.push(WaitingFile { id: f.clone(), name: match w.files.find(f) { .Some(x) => x.name.clone(), .None => "a file" } }) }
+            return .Data(std.json.encode(WaitingDraft { id: mine.id.clone(), text: mine.text.clone(), files, model: if mine.model.is_empty() { model_key(t.provider, t.model) } else { mine.model.clone() }, effort: if mine.model.is_empty() { t.effort.clone() } else { mine.effort.clone() } }))
         }
-        "save" => {
-            let text = q.field("text")
-            if text.trim().is_empty() { return .Say("Write something first.") }
-            if mine.author != .Person { return .Missing }
-            let _ = w.threads.edit(id, { mut x => for y in mut x.queue { if y.id == mine.id { y.text = text.clone() } } })
-            w.touch("queue:$id")
-            return .Draw(edit_closed())
-        }
+        "release" => w.release_waiting(id, mine.id)
         "up" => if at > 0 { w.move_waiting(id, at, at - 1) }
         "down" => w.move_waiting(id, at, at + 1)
         "to" => w.move_waiting(id, at, std.num.parse_u64(q.at(5)) ?? at)
         "interrupt" => w.send_first(id, mine)
+        "now" => if t.turn.is_empty() { w.send_first(id, mine) } else { w.steer(id, mine.id) }
         _ => return .Missing
     }
     .Done
 }
 
-priv fn World.move_waiting(mut w: World, thread: str, from: u64, to: u64) needs { Change } {
+/// The same message once, however often a browser sends it. The browser repeats one when the answer got lost.
+pub fn World.thread_act_once(mut w: World, q: Req) -> Reply needs { Change } {
+    let who = q.field("letter_owner")
+    if !who.is_empty() && who != person_key(q.user) { return .Refused("Sign in as the person who wrote this message.") }
+    let receipt = message_receipt(q)
+    if receipt.is_empty() { return w.thread_act(q) }
+    let key = "${q.user}:$receipt"
+    if w.sent_once.get_cloned(key) is .Some(html) { return .Draw(html) }
+    if w.receipt_for(q.user, receipt) is .Some(url) { return accepted(url) }
+    let reply = w.thread_act(q)
+    if reply is .Draw(html) && html.contains("id=\"sent\"") {
+        if w.sent_once.len() > 5000 { w.sent_once = Map.new() }
+        w.sent_once.insert(key, html.clone())
+        if w.receipt_for(q.user, receipt).is_none() { w.keep_receipt(q.user, receipt) }
+    }
+    reply
+}
+
+/// Send. While a turn runs it says what happens with the message, because that is a setting.
+pub fn send_button(mut h: http.HtmlBuf) {
+    kit.open(mut h, "button", [("type", "submit"), ("class", "btn main"), ("data-c", "composer.send")])
+    kit.icon(mut h, "send")
+    kit.elem(mut h, "span", [("class", "send-plain")], "Send")
+    kit.elem(mut h, "span", [("class", "send-wait"), ("title", "It waits until this turn is over. Ctrl and Enter sends it into the turn.")], "Send later")
+    kit.elem(mut h, "span", [("class", "send-steer"), ("title", "The model reads it before its next step. Ctrl and Enter lets it wait.")], "Send into turn")
+    kit.close(mut h, "button")
+}
+
+/// A new thread started, and the person stays where they are to write the next one.
+pub fn World.started_behind(w: World, thread: str) -> Reply needs { std.sys.Random } {
+    let title = match w.threads.find(thread) { .Some(t) => t.title.clone(), .None => "" }
+    let sent = match accepted("") { .Draw(html) => html, _ => "" }
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "started-behind"), ("class", "started-behind")])
+    kit.open(mut h, "a", [("href", "/t/$thread"), ("data-c", "composer.started"), ("class", "link")])
+    h.text("Started in background: $title")
+    kit.close(mut h, "a")
+    kit.end(mut h)
+    .Draw("$sent${h.finish().into_str()}")
+}
+
+/// Over the text of the composer while it changes a waiting message, see `queue.js`.
+pub fn changing_bar(mut h: http.HtmlBuf) {
+    kit.open(mut h, "div", [("id", "changing")])
+    kit.elem(mut h, "span", [("class", "grow")], "Changes a waiting message. It keeps its place.")
+    kit.button(mut h, "changing.cancel", "Cancel", "", .Ghost, .Here("ichor.leaveWaiting()"))
+    kit.end(mut h)
+}
+
+/// What the composer gets to change a waiting message.
+@derive(std.Json)
+priv struct WaitingDraft { id: str, text: str, files: Vec<WaitingFile>, model: str, effort: str }
+@derive(std.Json)
+priv struct WaitingFile { id: str, name: str }
+
+/// Puts a waiting message into another place, counted without the message itself.
+pub fn World.move_waiting(mut w: World, thread: str, from: u64, to: u64) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let end = std.num.min(to, t.queue.len() - 1)
     let list: Vec<Waiting> = []
@@ -56,12 +210,28 @@ priv fn World.move_waiting(mut w: World, thread: str, from: u64, to: u64) needs 
     w.touch("queue:$thread")
 }
 
+/// A message that cannot go into this turn. A command after `/` is for the program and not for its model, so it goes to the front
+/// and is next. While the program shortens its memory there is no model that could read anything, so that is skipped.
+pub fn World.steer_other_way(mut w: World, t: Thread, turn: Turn, waiting: str) -> bool needs { Change } {
+    let .Some(at) = t.queue.find_index({ q => q.id == waiting }) else { return false }
+    let mine = t.queue[at].clone()
+    let word = mine.text.trim().split(" ")[0].clone()
+    if word.len() > 1 && word.starts_with("/") && word.split("/").len() == 2 {
+        w.move_waiting(t.id, at, 0)
+        return true
+    }
+    let shortens = match w.items.find(turn.prompt) { .Some(i) => is_compact(i.text), .None => false }
+    if !shortens { return false }
+    w.send_first(t.id, mine)
+    true
+}
+
 /// Stops the running turn and starts this message, whatever waits before it.
 pub fn World.send_first(mut w: World, thread: str, m: Waiting) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.turn.is_empty() {
         w.unqueue(thread, m.id)
-        w.start_turn(thread, m.author, m.from, m.text, m.files)
+        w.start_waiting(thread, m)
         return
     }
     let _ = w.threads.edit(thread, { mut x =>
@@ -92,14 +262,17 @@ priv fn World.join_queue(mut w: World, t: Thread) needs { Change } {
 
 pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "queue"), ("class", "queue")])
-    if !t.host.is_empty() && !t.turn.is_empty() && !w.online(t.host) {
-        let name = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "The server" }
-        kit.div(mut h, "line away-server")
-        kit.elem(mut h, "span", [("class", "grow")], if w.can_wake(t.host) { "$name is not awake. This thread goes on as soon as it is." } else { "$name is not connected. This thread waits until it is back." })
-        if w.may_move(t) { kit.button(mut h, "thread.move", "Go on on another server", "server", .Plain, .Post("/t/${t.id}/move")) }
-        kit.end(mut h)
-    }
+    // The composer shows Stop or Resume in place of Send by these, see `queue.css`.
+    let marks: Vec<(str, str)> = [("id", "queue"), ("class", "queue")]
+    if (!t.turn.is_empty() || w.busy_children(t.id) > 0) && !w.is_room(t.id) { marks.push(("data-running", "")) }
+    if !t.turn.is_empty() && t.state != .Queued && !w.is_room(t.id) { marks.push(("data-enter", if w.setting_in(t.workspace).enter_steers { "steer" } else { "wait" })) }
+    if w.can_resume(t) { marks.push(("data-stopped", "")) }
+    kit.open(mut h, "div", marks)
+    w.stop_notice(mut h, t)
+    w.team_bar(mut h, t)
+    let why = w.why_waiting(t)
+    if !why.is_empty() && (t.host.is_empty() || w.online(t.host)) { kit.say(mut h, "muted small why-waiting", why) }
+    w.draw_limit_note(mut h, t)
     let people: u64 = 0
     for q in t.queue { if q.author == .Person { people += 1 } }
     if people > 1 {
@@ -118,15 +291,19 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
             h.raw("<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01\"/></svg>")
             kit.close(mut h, "button")
         }
-        kit.elem(mut h, "span", [("class", "grow")], q.text)
+        if q.author != .Person { kit.elem(mut h, "span", [("class", "small")], w.waiting_from(q)) }
+        kit.elem(mut h, "span", [("class", "grow")], chips_as_words(q.text))
+        if split_model(q.model) is .Some(m) { kit.elem(mut h, "span", [("class", "muted small queued-model")], w.model_words(t.workspace, m.0, m.1, w.fit_effort(t.workspace, q.model, q.effort))) }
+        if q.held > now() { kit.elem(mut h, "span", [("class", "small held")], "Being changed") }
         w.waiting_files(mut h, q.files)
-        // A message with images starts a turn of its own, because a running turn only takes text.
         if t.turn.is_empty() { kit.button(mut h, "queue.start", "Send now", "", .Ghost, .Post("$url/interrupt")) }
-        else if running && q.files.is_empty() { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
+        else if running && w.is_compacting(t) { kit.button(mut h, "queue.skip-compact", "Skip compaction and send this message", "", .Ghost, .Post("$url/interrupt")) }
+        else if running && (q.files.is_empty() || !w.at_board(t)) { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
-        kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Post("/t/${t.id}/unqueue/${q.id}"))
+        kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
         kit.menu(mut h, "queue-menu-${q.id}")
-        if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Post("$url/edit")) }
+        if q.author == .Person { kit.button(mut h, "queue.stash", "Put aside", "layers", .Item, .Here("ichor.stashWaiting('$url')")) }
+        if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Here("ichor.changeWaiting('$url')")) }
         if i > 0 { kit.button(mut h, "queue.up", "Move up", "", .Item, .Post("$url/up")) }
         if i + 1 < t.queue.len() { kit.button(mut h, "queue.down", "Move down", "", .Item, .Post("$url/down")) }
         if !t.turn.is_empty() { kit.button(mut h, "queue.interrupt", "Stop the model and send", "stop", .Item, .Post("$url/interrupt")) }
@@ -140,14 +317,17 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 /// After a message went into the queue: hands it to the running turn when Enter means that. `other` turns it around.
 pub fn World.steer_if_wanted(mut w: World, thread: str, other: bool) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if w.at_board(t) { return }
     if w.setting_in(t.workspace).enter_steers == other { return }
     if t.turn.is_empty() || t.queue.is_empty() { return }
     let last = t.queue[t.queue.len() - 1].clone()
-    if last.author == .Person && last.files.is_empty() { w.steer(thread, last.id) }
+    if last.author == .Person { w.steer(thread, last.id) }
 }
 
-/// Messages of people in this thread for the arrow key, newest first.
-pub fn World.recall_list(w: World, t: Thread) -> str {
+priv const RECALL_PAGE: u64 = 25
+
+/// Messages of people in this thread for the arrow key, newest first, a page of them after the first `from`.
+pub fn World.recall_list(w: World, t: Thread, from: u64) -> str {
     let all: Vec<str> = []
     for id in w.shown_items(t.id) {
         if w.items.find(id) is .Some(i) { if i.author == .Person && i.kind == .Text { all.push(i.text.clone()) } }
@@ -155,8 +335,11 @@ pub fn World.recall_list(w: World, t: Thread) -> str {
     for q in t.queue { if q.author == .Person { all.push(q.text.clone()) } }
     all.reverse()
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "ul", [("id", "recall"), ("hidden", "")])
-    for i in 0..std.num.min(all.len(), 50) { kit.elem(mut h, "li", [], all[i]) }
+    let end = std.num.min(all.len(), std.num.min(from, all.len()) + RECALL_PAGE)
+    let a: Vec<(str, str)> = [("id", "recall"), ("hidden", "")]
+    if end < all.len() { a.push(("data-more", "")) }
+    kit.open(mut h, "ul", a)
+    for i in std.num.min(from, end)..end { kit.elem(mut h, "li", [], all[i]) }
     kit.close(mut h, "ul")
     h.finish().into_str()
 }
@@ -180,11 +363,21 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.input(mut h, "thread-settings", kit.field(s.quiet_days, "days", "Settle quiet threads after days", "0 leaves them open. An answer that you have not read keeps its thread open.", "number", "", true))
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
+    w.quiet_projects(mut h, q)
+    w.asking_settings(mut h, q)
+    w.context_settings(mut h, q.workspace)
+    w.move_settings(mut h, q.workspace)
+    w.compact_settings(mut h, q.workspace)
+    chat_choices(mut h)
     h.raw("</div></div>")
     Page { title: "Threads", main: h.finish() }
 }
 
 pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "compact" { return w.compact_settings_act(q) }
+    if q.at(2) == "project" { return w.save_quiet_project(q) }
+    if q.at(2) == "move" { return w.move_settings_act(q) }
+    if q.at(2) == "context" { return w.context_settings_act(q) }
     let days = std.num.parse_u64(q.field("days").trim()) ?? 9999
     if days > 3650 { return .Wrong { form: "thread-settings", message: "Enter a number of days from 0 to 3650." } }
     let s = w.setting_in(q.workspace)

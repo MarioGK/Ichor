@@ -1,0 +1,84 @@
+/// The context menu: what a right click, a long press or the menu key opens on a row. The page has one empty menu, and
+/// `web/menu.js` asks the brain for its lines when it opens, so a list with hundreds of rows carries none of them.
+///
+/// 1. Give the row the attribute `kit.context("/menu/thing/<id>")`.
+/// 2. Answer that address in `World.menu_act` with `kit.choices(title, back, list)`.
+///
+/// A line with `Act.Menu(url)` shows another menu in the same place. The same `Act` on a button of a page opens the menu
+/// below that button. Fields that a script added to the request (see `ichor-menu` in `menu.js`), such as the selected rows,
+/// come along with every `Post` and `Sure` of the menu.
+namespace kit
+
+pub struct Choice {
+    /// The name of the control.
+    pub control: str,
+    pub label: str,
+    pub act: Act,
+    pub sign: str = "",
+    /// Small words at the end: a key, a time or a count.
+    pub note: str = "",
+    /// Why it cannot be used now. The line stays visible and grey.
+    pub off: str = "",
+    /// It deletes something.
+    pub bad: bool = false,
+    /// Begins a new group, with a line above.
+    pub apart: bool = false,
+    pub ticked: bool = false,
+    /// The menu stays open and is asked for again after this line did its work, for lines that switch something.
+    pub stay: bool = false,
+}
+
+/// The attribute that gives an element its context menu.
+pub fn context(url: str) -> (str, str) { ("data-menu", url.clone()) }
+
+/// The lines of a menu. `back` is the address of the menu before this one, or empty. `sent` are the fields that go along.
+pub fn choices(title: str, back: str, list: Vec<Choice>, sent: Vec<(str, str)>) -> http.SafeHtml { choices_find(title, back, list, sent, "") }
+
+/// The same with a field that filters a long list by what somebody types. `find` is its hint.
+pub fn choices_find(title: str, back: str, list: Vec<Choice>, sent: Vec<(str, str)>, find: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    open(mut h, "form", [("id", "context-lines"), ("class", "context-lines"), ("aria-label", title.clone())])
+    for f in sent { open(mut h, "input", [("type", "hidden"), ("name", f.0.clone()), ("value", f.1.clone())]) }
+    if back.is_empty() { say(mut h, "context-title", title) } else {
+        open(mut h, "button", [("type", "button"), ("class", "item context-back"), ("role", "menuitem"), ("tabindex", "-1"), ("data-c", "menu.back"), ("data-menu-open", back.clone())])
+        icon(mut h, "left")
+        elem(mut h, "span", [("class", "grow")], title)
+        close(mut h, "button")
+    }
+    if !find.is_empty() { open(mut h, "input", [("type", "search"), ("class", "context-find"), ("data-c", "menu.find"), ("placeholder", find.clone()), ("aria-label", find.clone()), ("autocomplete", "off")]) }
+    for c in list { choice(mut h, c) }
+    close(mut h, "form")
+    h.finish()
+}
+
+priv fn choice(mut h: http.HtmlBuf, c: Choice) {
+    let link = c.act is .Go(_) && c.off.is_empty()
+    let class = "item"
+    if c.bad { class.push(" bad") }
+    if c.apart { h.raw("<hr>") }
+    let attrs: Vec<(str, str)> = [("class", class), ("role", if c.ticked { "menuitemcheckbox" } else { "menuitem" }), ("tabindex", "-1"), ("data-c", c.control.clone())]
+    if c.ticked { attrs.push(("aria-checked", "true")) }
+    if c.stay { attrs.push(("data-stay", "")) }
+    if !link { attrs.push(("type", "button")) }
+    if !c.off.is_empty() {
+        attrs.push(("aria-disabled", "true"))
+        attrs.push(("title", c.off.clone()))
+    } else {
+        match c.act {
+            .Go(url) => attrs.push(("href", if safe_url(url) { url.clone() } else { "#" }))
+            .Post(url) => attrs.push(("data-on:click", "@post(${js(url)}, {contentType: 'form'})"))
+            .Sure { url, question } => attrs.push(("data-on:click", "confirm(${js(question)}) && @post(${js(url)}, {contentType: 'form'})"))
+            .Menu(url) => attrs.push(("data-menu-open", url.clone()))
+            .Show(id) => attrs.push(("popovertarget", id.clone()))
+            .Here(code) => attrs.push(("data-on:click", code.clone()))
+            .Hide(_) | .Submit => ()
+        }
+    }
+    open(mut h, if link { "a" } else { "button" }, attrs)
+    if !c.sign.is_empty() { icon(mut h, c.sign) }
+    elem(mut h, "span", [("class", "grow")], c.label)
+    if !c.note.is_empty() { elem(mut h, "small", [], c.note) }
+    if c.ticked { icon(mut h, "check") }
+    if c.act is .Menu(_) { icon(mut h, "right") }
+    close(mut h, if link { "a" } else { "button" })
+}

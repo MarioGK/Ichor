@@ -1,0 +1,182 @@
+/// More groups of the part `permission`: files in answers, a second person, what waits for a person, and routines that only
+/// plan.
+namespace journey
+
+priv const RUTH: str = "ruth@example.com"
+
+/// A second person with a session of her own. Returns the word of her cookie.
+pub fn permission_second_person(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
+    let word = brain.sha256("ruth ${w.cookie}")
+    let at = brain.now()
+    // An open page would report the lost connection as a mistake.
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_ruth", email: RUTH, name: "Ruth Falk", since: at }], [(word.clone(), brain.Session { id: "", user: "us_ruth", until: at + 86_400_000 })])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", RUTH)?
+    b.click_for("settings.add", .Text(RUTH))?
+    word
+}
+
+pub fn permission_claims(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("One person takes a question on, and the others see it")?
+    let ruth = permission_second_person(mut b, mut w)?
+    b.open("${w.origin}/asks")?
+    b.click_for("team-ask.open", .Text("What do you want to know?"))?
+    b.fill("team-ask.question", "Who waters the garden?")?
+    b.click_for("team-ask.save", .Page("/asks"))?
+    b.see("Who waters the garden?", "#asklist")?
+    let id = b.read("[...document.querySelectorAll('#asklist section')].find(e => e.innerText.includes('Who waters the garden?')).id.slice(4)")?
+    let _ = access_status(w, by_cookie(ruth), .Post, "/asks/$id/claim", "", 204)?
+    b.see("Ruth Falk works on this", "#asklist")?
+    b.look("claimed")?
+    b.fill("asks.text", "I do")?
+    b.click_for("asks.send", .Text("Ruth Falk works on this. Wait until it is given back"))?
+    b.click_for("asks.release", .Text("Only the person who took this on can give it back."))?
+    let _ = access_status(w, by_cookie(ruth), .Post, "/asks/$id/release", "", 204)?
+    b.click_for("asks.claim", .Text("works on this"))?
+    b.click_for("asks.release", .Gone("works on this"))?
+
+    b.step("After ten minutes the question is free again")?
+    let _ = access_status(w, by_cookie(ruth), .Post, "/asks/$id/claim", "", 204)?
+    b.see("Ruth Falk works on this", "#asklist")?
+    let taken = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    // The clock cannot be moved, so what is saved moves back: she began nine minutes and forty seconds ago.
+    let row: Option<brain.Ask> = .None
+    for text in w.documents("asks")? { let one = std.json.decode<brain.Ask>(text) ?? continue; if one.id == id { row = .Some(one) } }
+    let .Some(a) = row else { fail Fault.Wrong("The question is not saved") }
+    if a.claimed_until + 60_000 < taken + 600_000 || a.claimed_until > taken + 600_000 { fail Fault.Wrong("It is not hers for ten minutes, but until ${a.claimed_until} at $taken") }
+    a.claimed_until -= 580_000
+    let free = a.claimed_until
+    w.write_rows<brain.Ask>([a])?
+    w.start_brain()?
+    while brain.now() <= free { nap(500) }
+    b.open("${w.origin}/asks")?
+    b.see("Who waters the garden?", "#asklist")?
+    b.gone("Ruth Falk works on this", "#asklist")?
+    b.fill("asks.text", "I do")?
+    b.click_for("asks.send", .Gone("Who waters the garden?"))?
+    b.proves("old.decisions.claim")
+}
+
+pub fn permission_answers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An answer in own words with files, beside a draft that stays")?
+    let leaf = "${w.folder}/leaf-note.txt"
+    let spare = "${w.folder}/spare-note.txt"
+    std.sys.write_text(leaf, "The oldest tree is a walnut.\n") catch { e => fail Fault.Wrong("cannot write the note: $e") }
+    std.sys.write_text(spare, "Nobody needs this.\n") catch { e => fail Fault.Wrong("cannot write the note: $e") }
+    begin(mut b, w, "Call AskUserQuestion exactly once with one question: header Tree, question Which tree?, options Oak and Elm. Give each option a description, and a preview with this Markdown for Oak: **wide crown** and for Elm: **tall crown**. I may answer with an attached file. Then read that file with the Read tool, and reply only with the kind of tree that the file names.")?
+    b.fill("composer.text", "a draft for later")?
+    asked_long(mut b, "the question with previews", "[...document.querySelectorAll('.choice-preview strong')].map(e => e.innerText).join() === 'wide crown,tall crown'")?
+    b.proves("t3.question.preview")
+    b.wait_for("what the field is for", "document.querySelector('form.questions textarea').placeholder === 'Type your own answer, or leave this blank to use the selected option'")?
+    b.attach("question.attach", [leaf.clone(), spare.clone()])?
+    b.wait_for("both files arrived", "document.querySelectorAll('.question-files .chip input').length === 2")?
+    b.pick("question.unattach", "spare-note.txt", .Any)?
+    b.wait_for("one is left", "document.querySelectorAll('.question-files .chip').length === 1")?
+    b.fill("question.text", "See the file")?
+    b.look("answer-with-a-file")?
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model read the file", model_says("/walnut/i"))?
+    if b.value("composer.text")? != "a draft for later" { fail Fault.Wrong("The draft of the message is gone") }
+    b.wait_for("the files of the answer are not those of the message", "!document.querySelector('#images .chip')")?
+    b.fill("composer.text", "")?
+    b.proves("t3.question.free-text")
+
+    b.step("The answered question stays, with everything in it")?
+    b.pick("asked.open", "Which tree?", .Text("Elm"))?
+    b.wait_for("options, words and file", "(t => ['Oak', 'Elm', 'See the file', 'leaf-note.txt'].every(x => t.includes(x)))(document.querySelector('.asked').innerText)")?
+    b.click_for("asked.file", .Page("file=fi_"))?
+    b.see("The oldest tree is a walnut.", "#panel")?
+    close_panel(mut b)?
+    b.proves("t3.question.history")
+}
+
+pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The menu says that something waits, and it can be answered in the list")?
+    let news = watch_outside(w, "thread.needs_input")?
+    let model = "claude/${w.model(.Claude)?}"
+    let other = permission_project(mut b, w, "Pond")?
+    begin_in(mut b, w, other, model, "Call AskUserQuestion exactly once with one question: header Depth, question Which depth?, options Shallow and Deep. Then reply only with the chosen option.")?
+    asked_long(mut b, "the first question", "document.querySelector('form.questions')")?
+    let project = permission_project(mut b, w, "Hedge")?
+    begin_in(mut b, w, project, model, "Call AskUserQuestion exactly once with one question: header Height, question Which height?, options Low and High. Then reply only with the chosen option.")?
+    asked_long(mut b, "the question", "document.querySelector('form.questions')")?
+    let thread_id = b.read("location.pathname.split('/')[2]")?
+    outside_change(w, news, "thread.needs_input", thread_id, "kind", "user_input")?
+    place_says(mut b, "Main", "Needs you")?
+    b.go("/p")?
+    b.wait_for("one question for Hedge", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(e=>e.querySelector('b').textContent==='Hedge' && e.querySelector('.badge.ask')?.innerText==='1 request')")?
+    b.go("/asks")?
+    b.wait_for("kind, urgency, project and answers", "(all => all.length === 2 && [['Hedge', 'Low', 'High'], ['Pond', 'Shallow', 'Deep']].every(words => all.some(t => ['Question', 'A model waits', ...words].every(x => t.includes(x)))))([...document.querySelectorAll('#asklist section')].map(e => e.innerText))")?
+    b.look("question-in-the-list")?
+    b.pick("question.pick", "Deep", .Any)?
+    b.gone("Pond", "#asklist")?
+    b.pick("question.pick", "High", .Any)?
+    b.see("Nothing needs you", "#asklist")?
+    b.open("${w.origin}/t/$thread_id")?
+    asked_long(mut b, "the model has the answer", model_says("/high/i"))?
+    outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
+    b.go("/p")?
+    b.wait_for("the project and workspace stop asking", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(e=>e.querySelector('b').textContent==='Hedge' && !e.querySelector('.badge.ask')) && !document.querySelector('[data-c=\"side.workspace\"] .dot.ask')")?
+    b.proves("old.decisions.count")
+    b.proves("old.decisions.inbox")
+}
+
+pub fn permission_routine_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A routine only plans")?
+    let model = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, model)?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Plan the week")?
+    b.fill("routines.instructions", "Plan how to add the file week.txt with the text hi. Look at nothing first. The plan has the heading Add the week and two short steps. Present it with ExitPlanMode.")?
+    b.choose("routines.repeat", "never")?
+    b.click("routines.plan")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('week')")?
+    b.wait_for("the thread plans", "document.querySelector('[name=plan]').checked")?
+
+    b.step("An agent of a workflow only plans")?
+    flow_file(mut b, w, "planner", "{version:1},async()=>agent('draft',{model:'$model',plan:true,brief:'Plan how to add the file reed.txt with the text hi. Look at nothing first. The plan has the heading Add a reed and two short steps. Present it with ExitPlanMode.',timeout:180000,quiet:1500})")?
+    start_named_flow(mut b, "planner")?
+    b.click_for("flows.thread", .Page("/t/th_"))?
+    asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('reed')")?
+    b.wait_for("the thread plans", "document.querySelector('[name=plan]').checked")?
+    b.wait_for("it made no file", "!document.querySelector('.made')")?
+    b.proves("t3.plan.mode")
+}
+
+pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The steps of a model are one line that opens")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let _ = b.start_thread(w, "-", "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then do them one after the other with the text hi in each file, and call update_steps after each file. Then say done.", model)?
+    asked_long(mut b, "how many are done, and the current one", "/^0\\/3\\s+Create plum.txt/.test(document.querySelector('.steps-list summary')?.innerText.trim() ?? '')")?
+    b.click_for("steps.open", .Text("Create fig.txt"))?
+    asked_long(mut b, "it goes on while it is open", "document.querySelector('.steps-list')?.open && document.querySelectorAll('.steps-all .done').length > 0")?
+    asked_long(mut b, "all are done, in the same line of the thread", "($ALL_WORK, [...document.querySelectorAll('.steps-list summary')].at(-1)?.textContent.includes('3/3') && document.querySelectorAll('.steps-list').length === 1)")?
+    b.look("steps")?
+    b.proves("t3.plan.tasks")
+    b.proves("t3.providers.task-list")
+}
+
+pub fn permission_bot_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A bot lists what waits for a person")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/asks")?
+    b.click_for("team-ask.open", .Text("What do you want to know?"))?
+    b.fill("team-ask.question", "Who paints the birdhouse?")?
+    b.click_for("team-ask.save", .Page("/asks"))?
+    let _ = b.call_god(w, "Pip", "Answer in one short line.", model)?
+    asked_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Call the tool list_decisions of the server ichor. Then reply only with the last word of the question that somebody asked there.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "it knows the question", model_says("/birdhouse/i"))?
+    b.open("${w.origin}/asks")?
+    b.fill("asks.text", "Me")?
+    b.click_for("asks.send", .Gone("Who paints the birdhouse?"))?
+    b.proves("old.decisions.bot-tool")
+}

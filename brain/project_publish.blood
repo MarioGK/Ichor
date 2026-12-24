@@ -1,0 +1,122 @@
+/// The owner chooses for which projects, and on which servers, finished turns go to the main branch.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "repo_status", about: "Show local edits and unpublished commits, and public GitHub checks, failed annotations and deployment for a commit in this project.")
+pub struct RepoStatus {
+    @kit.Args(about: "Commit hash; defaults to the current checkout") pub revision: str = "",
+    @kit.Args(about: "Wait up to eight minutes for CI and deployment") pub wait: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "repo_publish", about: "Commit the edits of this private worktree, rebase on the latest main and push. Only for projects and servers that the owner chose for it. Never force pushes.")
+pub struct RepoPublish { @kit.Args(about: "Confirm that the changes are ready for main", required: true) pub ready: bool = false }
+
+pub fn World.repository_call(mut w: World, by: Caller, turn: Turn, token: str, name: str, args: str) -> wire.Called needs { Change } {
+    let t = by.thread.clone()
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return wire.Called { text: "Choose a project first.", failed: true } }
+    let place = w.place_of(t, t.branch)
+    if !(place is .Project { project, .. } && project == p.id) || t.host != turn.host { return wire.Called { text: "This thread has no project checkout.", failed: true } }
+    let work: wire.ProjectWork = if name == "repo_publish" {
+        let target = w.publish_to(t, turn, turn.host)
+        if target.is_empty() || !(read_args<RepoPublish>(args) is .Ok(a) && a.ready) { return wire.Called { text: "The owner has not chosen this project and server for publishing, or the edits are not ready.", failed: true } }
+        .PublishNow { thread: t.id.clone(), token: token.clone(), target }
+    } else {
+        let .Ok(a) = read_args<RepoStatus>(args) else { return wire.Called { text: "Expected a revision and a wait flag.", failed: true } }
+        let github = match w.repo_at(p.workspace, p.url) { .Some((host, path)) => if host == "github.com" && !w.forge_off(p.workspace, host) { path.clone() } else { "" }, .None => "" }
+        .Status { revision: a.revision.trim(), wait: a.wait, github }
+    }
+    let call = w.open_call(by)
+    let part = "repository-call:$call"
+    w.look(turn.host, place, .Agent(.Projects(work)), part)
+    if w.seen.get_cloned(part) is .Some(a) { w.repository_answer(part, a) }
+    wire.Called { text: "", wait: call }
+}
+
+pub fn World.repository_answer(mut w: World, part: str, answer: Answer) needs { std.sys.Clock } {
+    let _ = w.seen.remove(part)
+    let call = split_part(part).1
+    let .Some(turn) = w.connecting.open.get_cloned(call) else { return }
+    w.finish_worker_call(call, turn, answer.error.is_empty(), w.without_keys(if answer.error.is_empty() { answer.text } else { answer.error }))
+}
+
+priv fn World.publish_remote(w: World, p: Project) -> str {
+    if p.archived || w.is_cloning(p.id) { return "" }
+    if p.folder.is_empty() { return p.url.clone() }
+    let f = w.facts_of(p.id)
+    if f.there && f.repo { f.remote } else { "" }
+}
+
+pub fn World.publishing_card(w: World, mut h: http.HtmlBuf, p: Project) {
+    let url = w.publish_remote(p)
+    if url.is_empty() { return }
+    let own = Whose.Project(p.id.clone())
+    let enabled = w.pref(own, "publish.remote") == url
+    kit.card(mut h, "Publish completed turns", "After an owner's successful turn, commit the worktree and push to main. A project and its work server must both allow this. Shared folders and plan turns never publish.")
+    kit.elem(mut h, "div", [("class", "path")], url)
+    let root = "/p/${p.id}/publishing"
+    kit.button(mut h, "publishing.project", if enabled { "Disable for this project" } else { "Allow for this project" }, "fork", .Plain, .Sure { url: "$root/project?on=${if enabled { "0" } else { "1" }}&at=${sha256(url)}", question: if enabled { "Stop publishing from this project?" } else { "Allow automatic pushes to main at $url for ${p.name}?" } })
+    for host in w.hosts_for(p.workspace) {
+        if host.role != .Workers || !host.machine.is_empty() || (!p.host.is_empty() && host.id != p.host) { continue }
+        let on = w.pref(own, "publish.${host.id}") == url
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow")], host.name)
+        kit.button(mut h, "publishing.server", if on { "Disable on server" } else { "Allow on server" }, "server", .Plain, .Sure { url: "$root/${host.id}?on=${if on { "0" } else { "1" }}&at=${sha256(url)}", question: if on { "Disable publishing of ${p.name} on ${host.name}?" } else { "Allow ${host.name} to push ${p.name} to main at $url?" } })
+        kit.end(mut h)
+    }
+    if w.seen.get_view("publish-error:${p.id}") is .Some(a) { kit.say(mut h, "wrong", a.error) }
+    kit.end(mut h)
+}
+
+pub fn World.publishing_act(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
+    if !w.is_owner(q.user) || !(w.sessions.find(q.session) is .Some(s) && s.kind.is_empty()) { return .Refused("Only the owner in a browser can enable publishing.") }
+    let remote = w.publish_remote(p)
+    if remote.is_empty() || sha256(remote) != q.asked("at") { return .Say("The remote changed. Review the new address first.") }
+    let host = q.at(3)
+    let target = if q.asked("on") == "1" { remote } else { "" }
+    let own = Whose.Project(p.id.clone())
+    if host == "project" {
+        w.set_pref(own, "publish.remote", target)
+    } else {
+        let .Some(server) = w.hosts.find(host) else { return .Missing }
+        if server.role != .Workers || !server.machine.is_empty() || (!p.host.is_empty() && p.host != host) { return .Missing }
+        if !w.serves(host, p.workspace) { return .Say(NOT_FOR.clone()) }
+        if !w.reachable(host) { return .Say("The server is offline.") }
+        let part = "publish-allow:${p.id}:$host"
+        if w.looks.values().any({ l => l.part == part }) { return .Say("The server is saving this choice.") }
+        w.set_pref(own, "publish.$host", "")
+        let _ = w.seen.remove("publish-error:${p.id}")
+        w.look(host, .Packs, .Agent(.Projects(.Publishing { project: p.id.clone(), target })), part)
+    }
+    w.touch("project:${p.id}")
+    .Done
+}
+
+pub fn World.publishing_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let (id, host) = split_part(split_part(part).1)
+    let .Some(p) = w.projects.rows.get_cloned(id) else { return }
+    if !answer.error.is_empty() { w.seen.insert("publish-error:$id", Answer { error: answer.error.clone() }) }
+    else if answer.text == w.publish_remote(p) { w.set_pref(.Project(id.clone()), "publish.$host", answer.text) }
+    w.touch("project:$id")
+}
+
+pub fn World.publish_to(w: World, t: Thread, turn: Turn, host: str) -> str needs { std.sys.Clock } {
+    if w.mission_of(t).is_some() { return "" }
+    if t.project.is_empty() || !t.bot.is_empty() || !t.folder.is_empty() || w.plans(t) || turn.plan { return "" }
+    let own = Whose.Project(t.project.clone())
+    let chosen = w.pref(own, "publish.remote")
+    if chosen.is_empty() || w.pref(own, "publish.$host") != chosen { return "" }
+    let .Some(p) = w.projects.find(t.project) else { return "" }
+    if w.publish_remote(p) != chosen || w.pref(.Thread(t.id.clone()), "start.mode") == "local" { return "" }
+    if !w.turn_rights(turn, t).contains(EVERYTHING) || !w.personal_tool(turn, t) { return "" }
+    if !(w.person_of(turn.tool_session) is .Some(user) && w.is_owner(user)) { return "" }
+    chosen
+}
+
+pub fn World.check_publication(w: World, turn: Turn, t: Thread, req: http.Request) -> http.Response needs { std.sys.Clock } {
+    let check = req.json<wire.Call>() catch { _ => return http.Response.status(400) }
+    if check.name.is_empty() || w.publish_to(t, turn, turn.host) != check.name || check.args.len() > 1_000_000 { return http.Response.status(403) }
+    if w.without_keys(check.args) != check.args { return http.Response.status(403) }
+    http.Response.text(200, "allowed")
+}

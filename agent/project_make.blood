@@ -1,0 +1,84 @@
+/// New projects: a folder with a repository from nothing but a name, and the way of a repository to its first server.
+namespace agent
+
+/// A name that is taken gets a number, up to this one.
+priv const PROJECT_TRIES: u64 = 100
+
+/// `River boat!` becomes `river-boat`. Accents go, and what has no letters at all is `project`.
+pub fn project_slug(name: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(name).chars() {
+        let plain = plain_letter(c)
+        if plain.is_empty() { gap = !out.is_empty(); continue }
+        if gap { out.push("-"); gap = false }
+        out.push(plain)
+        if out.len() >= 60 { break }
+    }
+    if out.is_empty() { "project" } else { out }
+}
+
+priv fn plain_letter(c: u32) -> str {
+    if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { return std.text.from_scalar(c) }
+    let same: [(str, str); 11] = [("àáâãäåāă", "a"), ("çćč", "c"), ("èéêëēěę", "e"), ("ìíîïī", "i"), ("ñńň", "n"), ("òóôõöøō", "o"), ("ùúûüūů", "u"), ("ýÿ", "y"), ("žźż", "z"), ("šś", "s"), ("ß", "ss")]
+    let one = std.text.from_scalar(c)
+    for s in same { if s.0.contains(one) { return s.1.clone() } }
+    ""
+}
+
+pub fn make_project(setup: Setup, name: str, home: str) -> wire.Made needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let base = if home.trim().is_empty() { "~/projects" } else { home.trim().clone() }
+    // The folder for projects may not be there yet, and only whole paths can be made.
+    let user = ""
+    for e in setup.env { if e.starts_with("HOME=") { user = e[5..e.len()].clone() } }
+    if base.starts_with("~/") { base = "$user/${base[2..base.len()]}" }
+    if !base.starts_with("/") { fail Refused { text: "The folder for new projects has to be a whole path such as ~/projects." } }
+    make_folder(base)?
+    let root = project_path(setup, base)?
+    let slug = project_slug(name)
+    let path = ""
+    for i in 1..=PROJECT_TRIES {
+        let want = if i == 1 { "$root/$slug" } else { "$root/$slug-$i" }
+        // Making it is the test, so two at the same moment never get the same one.
+        if (try std.sys.Fs.create_dir(want)) is .Ok(_) { path = want; break }
+        if !has(want) { fail Refused { text: "The folder $want cannot be made." } }
+    }
+    if path.is_empty() { fail Refused { text: "There are $PROJECT_TRIES folders named $slug already." } }
+    let made = wire.Made {}
+    let done = try {
+        let _ = git(setup, path, ["init", "--quiet", "--initial-branch=main"])?
+        write_file("$path/README.md", "# ${name.trim()}\n")?
+        write_file("$path/icon.svg", new_icon(name))?
+        write_file("$path/ichor.json", "{\n  \"iconPath\": \"icon.svg\"\n}\n")?
+        name_author(setup, path)?
+        let _ = git(setup, path, ["add", "-A"])?
+        let _ = git(setup, path, ["commit", "--quiet", "--message=Start ${name.trim()}"])?
+    }
+    if done is .Err(e) { made.wrong = e.text.clone() }
+    made.folder = browse_folder(setup, path)?
+    made
+}
+
+/// The first letter in a round square. Its color comes from the name.
+priv fn new_icon(name: str) -> str {
+    let hue = std.num.parse_u64("${std.crypto.sha256(name)[0]}") ?? 0
+    let letter = "P"
+    for c in std.text.upper(name.trim()).chars() { letter = std.text.from_scalar(c); break }
+    let safe = letter.replace("&", "&amp;").replace("<", "&lt;")
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"hsl(${hue * 360 / 256} 60% 42%)\"/><text x=\"32\" y=\"43\" font-family=\"sans-serif\" font-size=\"32\" font-weight=\"700\" text-anchor=\"middle\" fill=\"#fff\">$safe</text></svg>\n"
+}
+
+pub fn send_project(setup: Setup, folder: str, remote: str, url: str) -> wire.Sent needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let path = registered_folder(setup, folder)?
+    check_url(url)?
+    check_branch(remote)?
+    if remote.contains("/") { fail Refused { text: "The name of the remote has a / in it." } }
+    if !has("$path/.git") { fail Refused { text: "There is no repository in $path." } }
+    let have = (git(setup, path, ["remote", "get-url", remote.clone()]) ?? "").trim().clone()
+    if !have.is_empty() && have != url { fail Refused { text: "There is a remote named $remote already: ${without_login(have)}" } }
+    if have.is_empty() { let _ = git(setup, path, ["remote", "add", remote.clone(), url.clone()])? }
+    let s = wire.Sent { branch: (git(setup, path, ["branch", "--show-current"]) ?? "").trim() }
+    if s.branch.is_empty() { s.wrong = "The repository is on no branch."; return s }
+    match (try git(setup, path, ["push", "--quiet", "--set-upstream", remote.clone(), s.branch.clone()])) { .Ok(_) => s.pushed = true, .Err(e) => s.wrong = e.text.clone() }
+    s
+}

@@ -1,4 +1,4 @@
-/// What Noe promises to its bots: files that it writes for them, the work journal, a memory that is loaded whole, messages
+/// What Ichor promises to its bots: files that it writes for them, the work journal, a memory that is loaded whole, messages
 /// that reach a running turn, keys that nobody else sees, a name and picture of their own, and a comparison with a fork.
 /// This part has its own brain, agents and database, so it makes everything it needs.
 ///
@@ -29,7 +29,7 @@ pub fn promises_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let disk = try promise_disk(mut b, mut w)
     b.end_feature(move disk)
 
-    for provider in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+    for provider in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity] {
         b.feature("A message reaches a running turn of $provider")
         let steered = try promise_steer(mut b, w, provider)
         b.end_feature(move steered)
@@ -61,7 +61,8 @@ pub fn promises_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let key = pasted_key()
     b.step("A key in a message waits for a decision")?
-    b.open(w.origin)?
+    let thread = render_ask(mut b, w, "claude/${w.model(.Claude)?}", "Reply only Ready.")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.fill("composer.text", "Look at my repositories with $key and tell me the newest one.")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
     b.see("GITHUB_TOKEN", ".dialog")?
@@ -70,16 +71,16 @@ priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Send it without the key")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
-    b.click_for("keys.drop", .Page("/t/th_"))?
+    b.click_for("keys.drop", .Text("with [removed key]"))?
     b.see("with [removed key] and tell me", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
 
     b.step("Keep the key in the vault with one click")?
     w.vault()?
-    b.open(w.origin)?
+    b.open(thread)?
     b.fill("composer.text", "Look at my repositories with $key and tell me the newest one.")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
-    b.click_for("keys.keep", .Page("/t/th_"))?
+    b.click_for("keys.keep", .Text("with [GITHUB_TOKEN]"))?
     b.see("with [GITHUB_TOKEN] and tell me", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.open("${w.origin}/settings/secrets")?
@@ -87,9 +88,9 @@ priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("From a message", "#secretlist")?
 
     b.step("The vault knows it now, so nobody is asked again")?
-    b.open(w.origin)?
+    b.open(thread)?
     b.fill("composer.text", "Once more with $key please.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Once more with [GITHUB_TOKEN] please.", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     let places = w.places_with(key)?
@@ -103,18 +104,19 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     // An open page would report the lost connection as a mistake.
     b.open("about:blank")?
     w.stop_brain()?
-    w.brain_env = ["NOE_LEAST_DISK_GB=1000000"]
+    w.brain_env = ["ICHOR_LEAST_DISK_GB=1000000"]
     w.start_brain()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers say that their disk is full", "__journey.text('#fleet').split('The disk is almost full.').length === 3")?
     b.look("disk-full")?
+    b.see("Programs fail once it is full.", "#fleet")?
+    b.click_for("fleet.tidy", .Page("/settings/worktrees"))?
+    b.see("Tidy up now", "clean.now")?
+    b.proves("t3.worktree-cleanup.low-disk")
 
     b.step("New work waits, and starts when there is room again")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Reply only with the word Ready.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply only with the word Ready.", model)?
     let thread = b.where()?
     b.see("Waiting for a server", "#head")?
     b.open("about:blank")?
@@ -133,10 +135,7 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 priv fn promise_steer(mut b: Browser, w: World, provider: wire.Provider) needs { Drive } fails { Fault } {
     b.step("Send a word while a command runs")?
     let model = "${brain.name_of(provider)}/${w.model(provider)?}"
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Run the shell command `sleep 20` and wait for its end. Meanwhile I send you a word. Afterwards reply with only that word, in capital letters.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run the shell command `sleep 20` and wait for its end. Meanwhile I send you a word. Afterwards reply with only that word, in capital letters.", model)?
     promise_see(mut b, "sleep 20", "item.command")?
     b.fill("composer.text", "The word is cobalt.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -151,37 +150,33 @@ priv fn promise_steer(mut b: Browser, w: World, provider: wire.Provider) needs {
 
 /// Makes the bot Moss. `homes` gets the address of its page.
 priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive } fails { Fault } {
-    b.step("Its first conversation asks for a real task")?
+    b.step("A new God waits for the first message")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Moss")?
-    b.fill("bot-new.purpose", "Keeps short notes about plants for a test. Every answer is one sentence.")?
-    b.choose("bot-new.model", model)?
-    b.choose("bot-new.effort", "low")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.see("ask for one real task", "#turns")?
+    let _ = b.call_god(w, "Moss", "Keeps short notes about plants for a test. Every answer is one sentence.", model, "low")?
+    b.wait_for("the chat is ready without an unsolicited turn", "document.querySelector('#composer') && !document.querySelector('#turns .turn')")?
     promise_wait(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Moss", .Page("/b/bo_"))?
+    b.open(w.god_page("Moss")?)?
     let home = b.where()?
     homes.push(home.clone())
     promise_file(mut b, "$home/files/BOT.md", "Keeps short notes about plants")?
 
-    b.step("Give it a picture")?
+    b.step("Its picture is the one of its workspace")?
     b.open("$home/settings")?
-    b.fill("bot-picture.mark", "abc")?
-    b.click_for("bot-picture.save", .Text("Use one emoji, or one or two letters."))?
-    b.fill("bot-picture.mark", "🌱")?
-    b.choose("bot-picture.color", "green")?
-    b.click_for("bot-picture.save", .Text("The picture is saved."))?
-    b.see("🌱", "#bot-face")?
+    b.click_for("bot.workspace", .Page("/settings/workspaces/"))?
+    b.click("picture.open")?
+    w.write("moss.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"21\" fill=\"green\"/></svg>")?
+    b.attach("picture.upload", ["${w.folder}/moss.svg"])?
+    b.wait_for("the new picture", "document.querySelector('img.workspace-preview')?.naturalWidth === 192")?
+    let picture = b.read("document.querySelector('img.workspace-preview').getAttribute('src')")?
+    b.open(home)?
+    b.wait_for("the God has it too", "document.querySelector('#bot-face img')?.getAttribute('src') === ${quoted(picture)}")?
     b.look("bot-picture")?
-    promise_file(mut b, "$home/files/BOT.md", "🌱, green")?
 
     b.step("A routine is a file in its repository")?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Water the moss")?
     b.fill("routines.instructions", "Reply only with the word watered.")?
-    b.choose("routines.where", "Bot: Moss")?
+    b.choose("routines.where", "God: Moss")?
     b.fill("routines.schedule", "0 6 1 1 *")?
     b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine = b.where()?
@@ -205,22 +200,28 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
     promise_file(mut b, "$home/files/routines", "This folder is empty.")?
 }
 
-/// All calls are in one message, so one turn is enough. A program writes the key, as it happens
-/// without a bad thought: a bot itself refuses, and Noe holds back a key in a message.
+/// A God has no shell in its chat. The run in which it learns works in its repository, so a person lets that one write the
+/// files. A program writes the key, as it happens without a bad thought: a model refuses, and Ichor holds back a key in a message.
 priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails { Fault } {
-    b.step("The bot changes itself, suggests a bot, and writes a key and a long index")?
-    b.open(home)?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", """
-        This is a test of your tools. Do exactly these three things, all at once in one message, and then reply only with OK:
-        1. Call `change_yourself` with the name `Fern` and the color `teal`.
-        2. Call `suggest_bot` with the name `Ledger`, the purpose `Counts seeds. Every answer is one word.` and the why `Seeds are not plants yet.`
-        3. Run this in the shell: mkdir -p files; echo 'gbxra tuc_Mx4Ja8Oi2Kp6Zw1Ud9Yf3Qg7Es5Lt0CnR2Hv' | tr 'A-Za-z' 'N-ZA-Mn-za-m' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
+    b.step("The God changes itself")?
+    b.tell_god(home, "Call `change_yourself` once with the name `Fern` and the color `teal`. Then reply only with OK.")?
+    promise_see(mut b, "Fern", "side.workspace")?
+
+    b.step("What came back three times is learned, in a run that writes files")?
+    for cups in ["one cup", "two cups", "three cups"] { b.tell_god(home, "Note about the moss tray: it got $cups of water. Use no tools and reply only with NOTED.")? }
+    promise_wait(mut b, "the last answer", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.open("$home/rules")?
+    b.click_for("bot.learn", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.open("$routine/edit")?
+    b.fill("routines.instructions", """
+        This is a test of your shell. Do nothing about the requests below. Run exactly this command in your own folder, and then reply only with OK:
+        mkdir -p files memory; echo 'gbxra tuc_Mx4Ja8Oi2Kp6Zw1Ud9Yf3Qg7Es5Lt0CnR2Hv' | tr 'A-Za-z' 'N-ZA-Mn-za-m' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
         """)?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
     let talk = b.where()?
-    promise_wait(mut b, "both offers", "document.querySelector('[data-c=\"asks.create\"]') && document.querySelector('[data-c=\"asks.keep\"]')")?
-    b.see("Fern", "side.bot")?
+    promise_wait(mut b, "the offer for the key", "document.querySelector('[data-c=\"asks.keep\"]')")?
     b.look("bot-offers")?
 
     b.step("The bot hears that its index is too long")?
@@ -233,24 +234,31 @@ priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails
     let places = w.places_with("$WRITTEN_START$WRITTEN_REST")?
     if places.len() > 0 { fail Fault.Wrong("The key can be read in ${std.text.join(places, ", ")}") }
 
-    b.step("Create the suggested bot with one click")?
     b.open(talk)?
-    b.click_for("asks.create", .Page("/t/th_"))?
-    b.click_for("thread.stop", .Sends("/stop"))?
-    b.see("Ledger", "side.bot")?
-    b.open(talk)?
-    b.see("The person created the bot Ledger", "#turns")?
     promise_wait(mut b, "the bot is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     // The page draws the Markdown, and the color came with the new name.
     promise_file(mut b, "$home/files/BOT.md", ", teal")?
 }
 
 priv fn promise_trial(mut b: Browser, home: str) needs { Drive } fails { Fault } {
-    b.step("Fork the bot and give both the same task")?
+    b.step("Fork the God and give both the same task")?
     b.open(home)?
     b.click_for("bot.fork", .Text("It starts with the same files"))?
     b.fill("bot-fork.name", "Lichen")?
     b.click_for("bot-fork.save", .Text("Compare"))?
+    let copy = b.where()?.split("?")[0].clone()
+
+    b.step("A copy has a picture of its own")?
+    b.open("$copy/settings")?
+    b.fill("bot-picture.mark", "abc")?
+    b.click_for("bot-picture.save", .Text("Use one emoji, or one or two letters."))?
+    b.fill("bot-picture.mark", "🌱")?
+    b.choose("bot-picture.color", "green")?
+    b.click_for("bot-picture.save", .Text("The picture is saved."))?
+    b.see("🌱", "#bot-face")?
+    b.look("bot-copy-picture")?
+    promise_file(mut b, "$copy/files/BOT.md", "🌱, green")?
+    b.open(copy)?
     b.click_for("bot.tab.compare", .Text("The same task for both"))?
     b.fill("bot-trial.task", "Reply only with the word Pebble.")?
     b.click_for("bot-trial.save", .Text("Open conversation"))?
@@ -276,15 +284,15 @@ priv fn promise_move(mut b: Browser, home: str) needs { Drive } fails { Fault } 
     b.step("Give it to another bot")?
     b.open(mission)?
     b.click_for("mission.menu", .Text("Give up"))?
-    b.click_for("mission.open-move", .Text("It leads the mission in a new conversation."))?
+    b.click_for("mission.open-move", .Text("It leads the quest in a new conversation."))?
     b.look("mission-move")?
-    b.click_for("move-mission.close", .Gone("It leads the mission in a new conversation."))?
+    b.click_for("move-mission.close", .Gone("It leads the quest in a new conversation."))?
     b.click_for("mission.menu", .Text("Give up"))?
-    b.click_for("mission.open-move", .Text("It leads the mission in a new conversation."))?
+    b.click_for("mission.open-move", .Text("It leads the quest in a new conversation."))?
     b.choose("mission.move.bot", "Lichen")?
-    b.click_for("mission.move.save", .Gone("It leads the mission in a new conversation."))?
+    b.click_for("mission.move.save", .Gone("It leads the quest in a new conversation."))?
     b.click_for("mission.lead", .Page("/t/th_"))?
-    b.see("You take this mission over from Fern.", "#turns")?
+    b.see("You take this quest over from Fern.", "#turns")?
     promise_file(mut b, "$home/files/missions", "This folder is empty.")?
 
     b.step("Give it up, so that nothing starts later")?
@@ -313,7 +321,7 @@ priv fn promise_see(mut b: Browser, text: str, within: str) needs { Drive } fail
     if done is .Err(f) { fail f.clone() }
 }
 
-/// Opens a file or folder of a bot until it has this text. Noe writes its files a few seconds after a change and only
+/// Opens a file or folder of a bot until it has this text. Ichor writes its files a few seconds after a change and only
 /// between turns, and an open page shows a file as it was.
 priv fn promise_file(mut b: Browser, url: str, text: str) needs { Drive } fails { Fault } {
     let end = ticks() + PROMISE_MS

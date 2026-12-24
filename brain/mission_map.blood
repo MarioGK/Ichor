@@ -22,8 +22,9 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
     let tasks: Vec<Task> = []
     for t in w.tasks_of(m.id) { if t.state != .Dropped { tasks.push(t.clone()) } }
     if tasks.is_empty() {
-        if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the lead again, or add the first task yourself.") } else {
-            kit.empty(mut h, if m.state == .Planning { "The lead is making the plan" } else { "No tasks" }, if m.state == .Planning { "The map appears here as soon as it is ready." } else { "Add a task, or write to the lead." })
+        if m.assignment == "open" && m.state == .Planning { kit.empty(mut h, "Posted", "Free Leaders are considering this Quest.") }
+        else if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the Leader again, or add the first task yourself.") } else {
+            kit.empty(mut h, if m.state == .Planning { "The Leader is making the plan" } else { "No tasks" }, if m.state == .Planning { "The map appears here as soon as it is ready." } else { "Add a task, or write to your God." })
         }
         kit.end(mut h)
         return h.finish()
@@ -71,7 +72,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
         kit.elem(mut h, "span", [("class", "grow")], state_word(t))
         kit.elem(mut h, "span", [("class", "num")], time_word(t, now()))
         kit.end(mut h)
-        kit.elem(mut h, "div", [("class", "node-title")], t.title)
+        kit.elem(mut h, "div", [("class", "node-title"), ("translate", "no")], t.title)
         kit.div(mut h, "node-foot")
         kit.elem(mut h, "span", [("class", "grow")], "${t.n} · ${w.owner_of(t)}")
         if t.rounds > 0 { kit.elem(mut h, "span", [("class", "round")], "${t.rounds} failed ${if t.rounds == 1 { "check" } else { "checks" }}") }
@@ -276,7 +277,7 @@ pub fn state_word(t: Task) -> str {
         .Planned => if t.next.is_empty() { "Planned" } else { "Goes on soon" }
         .Running => "Running", .Checking => "Checking", .Done => "Done", .Dropped => "Dropped"
         .NeedsYou => "Needs you"
-        .Waiting => match t.wait { .Lead => "Lead changes the plan", .Quota => "Waits for quota", .Mission => "Waits for a mission", .Time => "Waits for a time", .Checks => "Waits for checks", .Review => "Waits for a review", .Webhook => "Waits for a webhook", _ => "Waiting" }
+        .Waiting => match t.wait { .Lead => "Lead changes the plan", .Quota => "Waits for quota", .Mission => "Waits for a quest", .Time => "Waits for a time", .Checks => "Waits for checks", .Review => "Waits for a review", .Webhook => "Waits for a webhook", _ => "Waiting" }
     }
 }
 
@@ -298,5 +299,5 @@ pub fn World.owner_of(w: World, t: Task) -> str {
     if w.bots.find(t.bot) is .Some(b) { return b.name.clone() }
     if split_model(t.model) is .Some(m) { return m.1.clone() }
     if w.threads.find(t.thread) is .Some(x) { if !x.model.is_empty() { return x.model.clone() } }
-    "Worker"
+    if t.role.is_empty() { "Party member" } else { t.role.clone() }
 }

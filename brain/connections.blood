@@ -1,5 +1,5 @@
 /// MCP servers. The brain keeps them once for a workspace, and every thread on every server gets the ones that apply to
-/// it. A model sees their tools beside those of Noe, in the same `noe` bridge, for every provider.
+/// it. A model sees their tools beside those of Ichor, in the same `ichor` bridge, for every provider.
 ///
 /// A server with an address is called by the brain, so its tokens never reach a worker. A server with a command runs
 /// beside the turn: the bridge starts it when the model calls it first. See `docs/tools-and-skills.md`.
@@ -38,11 +38,18 @@ pub struct Connection {
     /// The client that a person registered by hand, when the server does not take new ones by itself.
     pub client: str = "",
     pub client_secret: str = "",
+    /// The other Ichor that this is, see `links.blood`. Its address and token come from there.
+    pub link: str = "",
     /// The bot that proposed it, why, and the question about it. It does nothing until a person accepts it.
     pub proposed: str = "",
     pub why: str = "",
     pub ask: str = "",
     pub created: u64 = 0,
+    pub revision: str = "",
+    pub icon: str = "",
+    pub project: str = "",
+    pub issuer: str = "",
+    pub endpoint: str = "",
 }
 
 /// An exception for one bot, agent or project.
@@ -50,7 +57,7 @@ pub struct Connection {
 pub struct Reach { pub who: str = "", pub on: bool = false }
 
 @derive(std.Json, std.Eq)
-pub struct ConnectionTool { pub name: str = "", pub about: str = "", pub schema: str = "", pub off: bool = false }
+pub struct ConnectionTool { pub name: str = "", pub about: str = "", pub schema: str = "", pub off: bool = false, pub ui: wire.McpUi = wire.McpUi {} }
 
 /// The sign-in with OAuth. `sealed` holds the tokens and the secret of the client, encrypted with age.
 @derive(std.Json, std.Eq)
@@ -86,14 +93,19 @@ pub struct ConnectionState {
     pub renewing: Set<str> = Set.new(),
     /// Conversations with servers, one for each thread.
     pub sessions: Map<str, McpPlace> = Map.new(),
+    pub context: Map<str, McpContext> = Map.new(),
+    pub registry: Map<str, McpRegistry> = Map.new(),
 }
 
 pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u64 }
 
 pub struct ConnectionJob { pub connection: str, pub work: ConnectionWork }
 pub enum ConnectionWork {
-    Test,
-    Call { call: str, turn: str, thread: str, tool: str, input: str },
+    Test { revision: str },
+    Registry { workspace: str, term: str },
+    Call { call: str, turn: str, thread: str, tool: str, input: str, revision: str },
+    App { call: str, thread: str, item: str, method: str, params: str, approved: bool },
+    Catalog { call: str, turn: str, thread: str, method: str, params: str, revision: str },
     Login { user: str },
     Finish { code: str, login: ConnectionLogin },
 }
@@ -102,7 +114,7 @@ pub enum ConnectionWork {
 
 /// Whether something with these rules is for a thread. The nearest rule wins: agent, bot, project, everybody.
 pub fn reaches(t: Thread, workspace: str, wide: bool, rules: Vec<Reach>) -> bool {
-    if t.workspace != workspace { return false }
+    if t.workspace != workspace && workspace != LIBRARY_ALL { return false }
     for who in [t.agent.clone(), t.bot.clone(), t.project.clone()] {
         if who.is_empty() { continue }
         for r in rules { if r.who == who { return r.on } }
@@ -111,9 +123,10 @@ pub fn reaches(t: Thread, workspace: str, wide: bool, rules: Vec<Reach>) -> bool
 }
 
 pub fn World.connections_for(w: World, t: Thread) -> Vec<Connection> {
+    if w.policy.denies("mcpGateway") { return [] }
     let out: Vec<Connection> = []
     if is_tidy(t) { return out }
-    w.connections.rows.for_each({ _, c => if !c.off && c.proposed.is_empty() && reaches(t, c.workspace, c.wide, c.rules) { out.push(c.clone()) } })
+    w.connections.rows.for_each({ _, c => if w.mcp_in_scope(t, c) && w.mcp_enabled(t, c.id, !c.off && reaches(t, c.workspace, c.wide, c.rules)) { out.push(c.clone()) } })
     out
 }
 
@@ -122,7 +135,7 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
     let out: Vec<str> = []
     for c in w.connections_for(by.thread) {
         for t in c.tools {
-            if t.off { continue }
+            if t.off || !t.ui.model { continue }
             out.push("{\"name\":${std.json.encode(wire.tool_label(c.name, t.name))},\"description\":${std.json.encode(t.about)},\"inputSchema\":${if t.schema.is_empty() { "{\"type\":\"object\"}" } else { t.schema.clone() }}}")
         }
     }
@@ -131,21 +144,24 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
 
 /// A call to a tool of a server. Nothing waits here: the brain makes the call in the background, or the agent does it.
 pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -> wire.Called needs { Change } {
-    let server = label[0..label.find("__") ?? label.len()].clone()
     for c in w.connections_for(by.thread) {
-        if c.name != server { continue }
+        if !label.starts_with("${wire.tool_prefix(c.name)}__") || c.checked == 0 { continue }
         for t in c.tools {
-            if t.off || wire.tool_label(c.name, t.name) != label { continue }
+            if t.off || !t.ui.model || wire.tool_label(c.name, t.name) != label { continue }
             if input.len() > 1_000_000 { return wire.Called { text: "The arguments are larger than 1 MB.", failed: true } }
             if c.kind == .Command {
                 return match w.local_call(c, by.thread, t.name, input) {
-                    .Ok(call) => wire.Called { text: "", run: .Some(call) }
+                    .Ok(call) => {
+                        let local = call.clone()
+                        local.resource = t.ui.resource.clone()
+                        wire.Called { text: "", run: .Some(local) }
+                    }
                     .Err(why) => wire.Called { text: why, failed: true }
                 }
             }
             let id = new_id("ca")
             w.connecting.open.insert(id.clone(), by.turn.clone())
-            w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Call { call: id.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), tool: t.name.clone(), input: input.clone() } })
+            w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Call { call: id.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), tool: t.name.clone(), input: input.clone(), revision: c.revision.clone() } })
             return wire.Called { text: "", wait: id }
         }
     }
@@ -161,16 +177,16 @@ pub fn World.call_result(mut w: World, by: Caller, id: str) -> wire.Called {
         }
     }
     if w.connecting.open.get_cloned(id) == .Some(by.turn.clone()) { return wire.Called { text: "", wait: id.clone() } }
-    wire.Called { text: "Noe restarted while this call ran. It may have been carried out. Look before you call again.", failed: true }
+    wire.Called { text: "Ichor restarted while this call ran. It may have been carried out. Look before you call again.", failed: true }
 }
 
 /// Everything that an agent needs to run a server. The values travel with the call and are never written down.
-priv fn World.local_call(w: World, c: Connection, t: Thread, tool: str, input: str) -> Result<wire.LocalCall, str> {
+pub fn World.local_call(w: World, c: Connection, t: Thread, tool: str, input: str) -> Result<wire.LocalCall, str> {
     let env: Vec<wire.Pair> = []
     for p in c.env { env.push(wire.Pair { name: p.name.clone(), value: w.fill(p.value, t, c.id)? }) }
     let hide: Vec<str> = []
     for p in w.secrets_for(t) { hide.push(p.name.clone()) }
-    .Ok(wire.LocalCall { server: c.name.clone(), tool: tool.clone(), input: if input.trim().is_empty() { "{}" } else { input.clone() }, command: c.command.clone(), args: c.args.clone(), env, hide })
+    .Ok(wire.LocalCall { server: c.name.clone(), binding: "${c.id}/${c.revision}", tool: tool.clone(), input: if input.trim().is_empty() { "{}" } else { input.clone() }, command: c.command.clone(), args: c.args.clone(), env, hide })
 }
 
 // --- Secrets ---
@@ -181,7 +197,9 @@ priv fn secret_refs(text: str) -> Result<Vec<str>, str> {
     let at: u64 = 0
     while (try text.find_from("$${", at)).ok() is .Some(from) {
         let end = text.find_from("}", from) ?? return .Err("A $${ has no end.")
-        out.push(secret_name(text[from + 2..end].clone())?)
+        let ref = text[from + 2..end].clone()
+        if ref.starts_with("env:") { ref = ref[4..ref.len()].clone() }
+        out.push(secret_name(ref[0..ref.find(":-") ?? ref.len()].clone())?)
         at = end + 1
     }
     .Ok(out)
@@ -190,22 +208,32 @@ priv fn secret_refs(text: str) -> Result<Vec<str>, str> {
 /// Puts the values of the vault into a text. A value of the server itself wins over one of the bot, and that over one
 /// for everybody.
 pub fn World.fill(w: World, text: str, t: Thread, owner: str) -> Result<str, str> {
-    let out = text.clone()
+    let out = ""
+    let cursor: u64 = 0
     for name in secret_refs(text)? {
+        let start = text.find_from("$${", cursor) ?? return .Err("A variable could not be read.")
+        let end = text.find_from("}", start) ?? return .Err("A variable could not be read.")
+        let part = text[start..end].clone()
+        out.push(text[cursor..start].clone())
+        cursor = end + 1
         let best: u64 = 0
         let value = ""
         w.secrets.rows.for_each({ id, s =>
             if s.name == name {
-                let rank: u64 = if s.bot == owner { 3 } else if s.workspace != t.workspace { 0 } else if s.bot.is_empty() { 1 } else if s.bot == t.bot { 2 } else { 0 }
+                let rank: u64 = if s.workspace != t.workspace { 0 } else if !owner.is_empty() && s.bot == owner { 3 } else if s.bot.is_empty() { 1 } else if s.bot == t.bot { 2 } else { 0 }
                 if rank > best && w.values.contains(id) {
                     best = rank
                     value = w.values.get_cloned(id) ?? ""
                 }
             }
         })
-        if best == 0 { return .Err("The secret $name is not in the vault, or this conversation may not use it. A person can add it in Settings, Secrets.") }
-        out = out.replace("$${$name}", value)
+        if best == 0 || value.is_empty() {
+            if (try part.find(":-")).ok() is .Some(at) { value = part[at + 2..part.len()].clone() }
+            else if best == 0 { return .Err("The secret $name is not in the vault, or this conversation may not use it. A person can add it in Settings, Secrets.") }
+        }
+        out.push(value)
     }
+    out.push(text[cursor..text.len()].clone())
     .Ok(out)
 }
 
@@ -239,6 +267,11 @@ priv fn is_open_header(name: str) -> bool {
 @derive(std.Json)
 pub struct ConnectionDraft {
     pub name: str = "",
+    pub project: str = "",
+    pub issuer: str = "",
+    pub endpoint: str = "",
+    pub private_headers: bool = false,
+    pub private_env: bool = false,
     pub kind: ConnectionKind = ConnectionKind.Address,
     pub url: str = "",
     pub headers: Vec<wire.Pair> = [],
@@ -254,14 +287,19 @@ pub struct ConnectionDraft {
 pub struct ConnectionVault { pub server: str, pub name: str, pub value: str, pub sealed: str = "" }
 
 /// Checks a draft, and takes every secret value out of it. `${NAME}` stays in its place.
-priv fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
-    if !wire.is_plain_name(d.name, 24) { return .Err("The name needs 1 to 24 small letters, digits or dashes, such as github.") }
-    if d.name == "noe" { return .Err("The name noe is taken by the tools of Noe.") }
+pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
+    if !mcp_name(d.name) { return .Err("Start with a letter and use up to 48 small letters, digits, dashes or underscores.") }
+    if d.name == "ichor" || d.name == "t3-code" || d.name == "t3-code-direct" { return .Err("The name ${d.name} is reserved.") }
     if d.kind == .Address {
         d.command = ""
         d.args = []
         d.env = []
         check_address(d.url)?
+        for address in [d.issuer.clone(), d.endpoint.clone()] {
+            if address.is_empty() { continue }
+            if d.client.is_empty() || address.contains("$${") { return .Err("Use a client id and a fixed OAuth address.") }
+            check_login_url(address, is_near(host_of_url(d.url)))?
+        }
         for i in 0..d.headers.len() {
             let name = d.headers[i].name.clone()
             if name.is_empty() { return .Err("A header has no name.") }
@@ -269,7 +307,7 @@ priv fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> 
                 let b = name.byte(k)
                 if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_') { return .Err("$name is not the name of a header.") }
             }
-            d.headers[i].value = hide_value(d.name, name, d.headers[i].value, !is_open_header(name) && (is_private(name, d.headers[i].value) || d.headers[i].value.len() >= 8), mut vault)?
+            d.headers[i].value = hide_value(d.name, name, d.headers[i].value, d.private_headers || (!is_open_header(name) && (is_private(name, d.headers[i].value) || d.headers[i].value.len() >= 8)), mut vault)?
         }
         if !d.client_secret.is_empty() { d.client_secret = hide_value(d.name, "CLIENT_SECRET", d.client_secret, true, mut vault)? }
         return .Ok(())
@@ -278,6 +316,8 @@ priv fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> 
     d.headers = []
     d.client = ""
     d.client_secret = ""
+    d.issuer = ""
+    d.endpoint = ""
     if d.command.trim().is_empty() || d.command.contains("\n") { return .Err("${d.name} needs a command, such as npx.") }
     if d.command.trim().contains(" ") && !d.command.starts_with("/") { return .Err("Write only the program as the command. Its arguments go into their own field, one per line.") }
     if d.args.len() > 100 { return .Err("${d.name} has too many arguments.") }
@@ -295,8 +335,8 @@ priv fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> 
     for i in 0..d.env.len() {
         let name = d.env[i].name.clone()
         if !is_variable(name) { return .Err("$name is not a name for a variable.") }
-        if name.starts_with("NOE_") || name.starts_with("LD_") || name.starts_with("DYLD_") { return .Err("The variable $name is used by the system.") }
-        d.env[i].value = hide_value(d.name, name, d.env[i].value, is_private(name, d.env[i].value), mut vault)?
+        if name.starts_with("ICHOR_") || name.starts_with("LD_") || name.starts_with("DYLD_") { return .Err("The variable $name is used by the system.") }
+        d.env[i].value = hide_value(d.name, name, d.env[i].value, d.private_env || is_private(name, d.env[i].value), mut vault)?
     }
     .Ok(())
 }
@@ -318,7 +358,9 @@ priv fn is_variable(name: str) -> bool {
 /// The value as it may be stored. A secret goes into the vault under the name of its header or variable.
 priv fn hide_value(server: str, name: str, given: str, secret: bool, mut vault: Vec<ConnectionVault>) -> Result<str, str> {
     let value = given.trim().replace("$${env:", "$${")
-    if !secret_refs(value)?.is_empty() || value.is_empty() || !secret { return .Ok(value) }
+    if value == "ENTER_VALUE" { return .Err("Enter the value of $name again, or remove it.") }
+    let refs = secret_refs(value)?
+    if value.is_empty() || !secret { return .Ok(value) }
     let front = ""
     for word in ["Bearer ", "bearer ", "Basic ", "token "] {
         if value.starts_with(word) {
@@ -326,6 +368,10 @@ priv fn hide_value(server: str, name: str, given: str, secret: bool, mut vault: 
             value = value[word.len()..value.len()].trim()
             break
         }
+    }
+    if !refs.is_empty() {
+        if refs.len() == 1 && value == "$${${refs[0]}}" { return .Ok("$front$value") }
+        return .Err("Use a single vault reference for the secret $name. Keep literal values and defaults out of it.")
     }
     if value.len() < 4 { return .Err("The value of $name needs at least 4 characters.") }
     let key = std.text.ascii_upper_str(name).replace("-", "_")
@@ -407,7 +453,8 @@ priv fn read_drafts(sent: Vec<(str, str)>, mut out: Vec<ConnectionDraft>) -> Res
     if !q.field("json").trim().is_empty() { return read_pasted(q.field("json"), mut out) }
     if q.field("kind").is_empty() { return .Err("Paste the settings of a server first.") }
     let d = ConnectionDraft {
-        name: wire.plain_name(q.field("name"), 24), kind: if q.field("kind") == "command" { .Command } else { .Address }, url: q.field("url").trim(),
+        name: std.text.ascii_lower_str(q.field("name").trim()), kind: if q.field("kind") == "command" { .Command } else { .Address }, url: q.field("url").trim(),
+        project: q.field("project"), issuer: q.field("issuer").trim(), endpoint: q.field("endpoint").trim(), private_headers: q.field("private_headers") == "on", private_env: q.field("private_env") == "on",
         command: q.field("command").trim(), client: q.field("client").trim(), client_secret: q.field("client_secret").trim(),
     }
     d.headers = read_pairs(q.field("headers"), ":")?
@@ -417,7 +464,7 @@ priv fn read_drafts(sent: Vec<(str, str)>, mut out: Vec<ConnectionDraft>) -> Res
     .Ok(())
 }
 
-priv fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
+pub fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
     let out: Vec<wire.Pair> = []
     for line in text.lines() {
         if line.trim().is_empty() { continue }
@@ -428,7 +475,7 @@ priv fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
 }
 
 /// The JSON that other programs use: `mcpServers`, `servers` or `mcp`, or only what is inside.
-priv fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str> {
+pub fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str> {
     let v = std.json.Value.parse(text) catch { _ => return .Err("This is not JSON. Copy the whole block with its outer braces.") }
     let list = v.clone()
     for key in ["mcpServers", "servers", "mcp"] {
@@ -443,7 +490,12 @@ priv fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str>
         let s = values[i].clone()
         let name = keys[i].clone()
         if !s.is_object() { return .Err("$name does not describe a server.") }
-        let d = ConnectionDraft { name: wire.plain_name(name, 24) }
+        let d = ConnectionDraft { name: std.text.ascii_lower_str(name.trim()) }
+        let oauth = s.get("oauth") ?? .Null
+        d.client = text_at(oauth, "clientId")
+        d.client_secret = text_at(oauth, "clientSecret")
+        d.issuer = text_at(oauth, "issuer")
+        d.endpoint = text_at(oauth, "tokenEndpoint")
         for key in ["url", "serverUrl", "httpUrl"] { if d.url.is_empty() { d.url = text_at(s, key) } }
         d.kind = if d.url.is_empty() { .Command } else { .Address }
         let command = s.get("command") ?? .Null
@@ -479,9 +531,9 @@ priv fn pairs_of(v: std.json.Value) -> Vec<wire.Pair> {
 
 // --- Changes ---
 
-priv fn World.connection_named(w: World, workspace: str, name: str) -> Option<Connection> {
+pub fn World.connection_named(w: World, workspace: str, name: str, project: str = "") -> Option<Connection> {
     let found: Option<Connection> = .None
-    w.connections.rows.for_each({ _, c => if c.workspace == workspace && c.name == name { found = .Some(c.clone()) } })
+    w.connections.rows.for_each({ _, c => if c.workspace == workspace && c.name == name && c.project == project { found = .Some(c.clone()) } })
     found
 }
 
@@ -516,16 +568,22 @@ priv fn World.drop_connection_secret(mut w: World, id: str) needs { Change } {
 }
 
 /// Takes the draft over into a server and reads its tools.
-priv fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
+pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
     let c = old.clone()
     // Another place is another account.
-    if c.url != d.url || c.client != d.client {
+    if c.url != d.url || c.client != d.client || c.issuer != d.issuer || c.endpoint != d.endpoint || c.client_secret != d.client_secret || vault.any({ v => v.server == d.name && v.name == "CLIENT_SECRET" }) {
         c.auth = ConnectionAuth {}
         c.sse = false
         c.locked = false
         w.forget_tokens(c.id)
     }
     c.name = d.name.clone()
+    let _ = w.connecting.links.remove(c.id)
+    c.revision = new_id("rev")
+    c.icon = ""
+    c.project = d.project.clone()
+    c.issuer = d.issuer.clone()
+    c.endpoint = d.endpoint.clone()
     c.kind = d.kind
     c.url = d.url.clone()
     c.headers = d.headers.clone()
@@ -535,8 +593,12 @@ priv fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft,
     c.client = d.client.clone()
     c.client_secret = d.client_secret.clone()
     c.error = ""
+    c.checked = 0
+    let _ = w.connecting.busy.remove(c.id)
     w.connections.put(c.clone())
+    w.server_edition(c.id, server_snapshot(old))
     w.keep_connection_secrets(c, vault)
+    if old.name.is_empty() { w.share_mcp_grant(c) }
     w.end_conversations(c.id)
     if c.proposed.is_empty() { w.test_connection(c.id) }
     w.touch_connection(c.id)
@@ -554,7 +616,7 @@ pub fn World.forget_tokens(mut w: World, id: str) {
 }
 
 /// One thing at a time for each server. Something that never ended, such as a worker that went away, does not block it.
-priv fn World.claim_connection(mut w: World, id: str) -> bool needs { std.sys.Clock } {
+pub fn World.claim_connection(mut w: World, id: str) -> bool needs { std.sys.Clock } {
     if (w.connecting.busy.get_cloned(id) ?? 0) + 180_000 > now() { return false }
     w.connecting.busy.insert(id.clone(), now())
     true
@@ -566,14 +628,15 @@ pub fn World.test_connection(mut w: World, id: str) needs { Change } {
     if !w.claim_connection(id) { return }
     w.touch_connection(id)
     if c.kind == .Address {
-        w.connecting.jobs.push(ConnectionJob { connection: id.clone(), work: .Test })
+        w.connecting.jobs.push(ConnectionJob { connection: id.clone(), work: .Test { revision: c.revision.clone() } })
         return
     }
+    let part = "connection-tools:$id:${c.revision}"
     match w.local_call(c, Thread { id: "", workspace: c.workspace.clone() }, "", "{}") {
-        .Ok(call) => w.look(w.fetching_host(), .Scratch { thread: "tools" }, .Tools { call }, "connection-tools:$id")
+        .Ok(call) => w.look(w.fetching_host(c.workspace), .Scratch { thread: "tools" }, .Tools { call }, part)
         .Err(why) => w.connection_tested(id, .Err(why))
     }
-    if w.seen.get_cloned("connection-tools:$id") is .Some(a) { if !a.error.is_empty() && !w.looks_for("connection-tools:$id") { w.connection_answer("connection-tools:$id", a) } }
+    if w.seen.get_cloned(part) is .Some(a) { if !a.error.is_empty() && !w.looks_for(part) { w.connection_answer(part, a) } }
 }
 
 /// Whether an answer for this part is on its way.
@@ -584,9 +647,9 @@ pub fn World.looks_for(w: World, part: str) -> bool {
 }
 
 /// A server that can fetch or try something for the brain: a worker before a bot server.
-pub fn World.fetching_host(w: World) -> str needs { std.sys.Clock } {
+pub fn World.fetching_host(w: World, workspace: str) -> str needs { std.sys.Clock } {
     let best = ""
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(workspace) {
         if h.paused || !w.reachable(h.id) { continue }
         // A machine at Agent 37 should sleep and not do this.
         if h.role == .Workers && h.machine.is_empty() { return h.id.clone() }
@@ -597,8 +660,11 @@ pub fn World.fetching_host(w: World) -> str needs { std.sys.Clock } {
 
 /// What a worker found out about a server with a command.
 pub fn World.connection_answer(mut w: World, part: str, a: Answer) needs { Change } {
-    let id = part["connection-tools:".len()..part.len()].clone()
     let _ = w.seen.remove(part)
+    let bits = part.split(":")
+    let id = bits.get_cloned(1) ?? return
+    let .Some(c) = w.connections.find(id) else { return }
+    if c.revision != (bits.get_cloned(2) ?? "") { return }
     if !a.error.is_empty() {
         w.connection_tested(id, .Err(a.error.clone()))
         return
@@ -609,6 +675,7 @@ pub fn World.connection_answer(mut w: World, part: str, a: Answer) needs { Chang
 /// Keeps the tools of a server. The ones that a person switched off stay off.
 pub fn World.connection_tested(mut w: World, id: str, found: Result<Vec<wire.ToolInfo>, str>) needs { Change } {
     let _ = w.connecting.busy.remove(id)
+    if w.connections.find(id) is .Some(c) && found.is_ok() { w.set_pref(.Workspace(c.workspace.clone()), "mcp.failed.$id", "") }
     let why = match found { .Ok(_) => "", .Err(e) => short(w.mask(e), 2000) }
     let tools: Vec<ConnectionTool> = []
     if w.connections.find(id) is .Some(c) {
@@ -616,17 +683,18 @@ pub fn World.connection_tested(mut w: World, id: str, found: Result<Vec<wire.Too
             for t in list {
                 let off = false
                 for old in c.tools { if old.name == t.name { off = old.off } }
-                tools.push(ConnectionTool { name: t.name.clone(), about: w.mask(t.about), schema: t.schema.clone(), off })
+                tools.push(ConnectionTool { name: t.name.clone(), about: w.mask(t.about), schema: t.schema.clone(), off, ui: t.ui.clone() })
             }
         }
     }
     let _ = w.connections.edit(id, { mut c =>
+        let changed = c.checked == 0
         c.checked = now()
         c.error = why.clone()
         // A server that is down for a moment keeps its tools.
-        if why.is_empty() {
+        if why.is_empty() || changed {
             c.tools = tools.clone()
-            c.locked = false
+            if why.is_empty() { c.locked = false }
         }
     })
     w.touch_connection(id)
@@ -639,6 +707,8 @@ pub fn World.drop_connection(mut w: World, id: str) needs { Change } {
     for key in own { w.drop_connection_secret(key) }
     w.forget_tokens(id)
     w.end_conversations(id)
+    let before = server_snapshot(c)
+    if !before.is_empty() { let _ = w.record_edit(c.workspace, "server", id, c.name, before, "") }
     w.connections.drop(id)
     w.touch("connectionlist:${c.workspace}")
     w.touch("connection:$id")
@@ -648,6 +718,9 @@ pub fn World.drop_connection(mut w: World, id: str) needs { Change } {
 /// Every second. Tools of servers change, so they are read again once a day.
 pub fn World.tick_connections(mut w: World) needs { Change } {
     let at = now()
+    for key in w.connecting.context.keys() {
+        if w.connecting.context.get_view(key) is .Some(ctx) && (ctx.at + 86_400_000 < at || !w.sessions.has(ctx.session)) { let _ = w.connecting.context.remove(key) }
+    }
     if w.connecting.results.len() > 0 {
         let old: Vec<str> = []
         w.connecting.results.for_each({ id, r => if r.at + 600_000 < at { old.push(id.clone()) } })
@@ -668,13 +741,28 @@ pub fn World.tick_connections(mut w: World) needs { Change } {
 }
 
 pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.agent_browser_act(q) is .Some(done) { return done }
     let id = q.at(2)
+    if id == "discover" { return w.mcp_discover(q) }
+    if id == "hide" { return w.mcp_hide(q) }
+    if id == "check" {
+        let ids: Vec<str> = []
+        for c in w.connections.rows.values() { if c.workspace == q.workspace && c.proposed.is_empty() && !c.off { ids.push(c.id.clone()) } }
+        for key in ids { w.test_connection(key) }
+        return .Done
+    }
+    if id == "list" {
+        let short_list = q.field("list") == "short"
+        w.set_pref(.Workspace(q.workspace.clone()), "tools.list", if short_list { "short" } else { "" })
+        return .Say(if short_list { "Agents find the tools now by themselves. It counts from their next turn on." } else { "Agents get the list of all tools." })
+    }
     if id == "add" || id == "paste" {
         let form = if id == "add" { "connection-add" } else { "connection-paste" }
         let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form, message: why } }
         let names: Vec<str> = []
         for d in drafts {
-            if names.contains(d.name) || w.connection_named(q.workspace, d.name) is .Some(_) { return .Wrong { form, message: "There is already a server with the name ${d.name}." } }
+            if !d.project.is_empty() && w.workspace_of_project(d.project) != .Some(q.workspace.clone()) { return .Missing }
+            if names.contains(d.name) || w.connection_named(q.workspace, d.name, d.project) is .Some(_) { return .Wrong { form, message: "There is already a server with the name ${d.name}." } }
             names.push(d.name.clone())
         }
         let last = ""
@@ -687,17 +775,33 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(c) = w.connections.rows.get_cloned(id) else { return .Missing }
     if c.workspace != q.workspace { return .Missing }
     match q.at(3) {
+        "login" => return w.mcp_login_act(q, c)
+        "eager" => {
+            if c.kind != .Command || !c.proposed.is_empty() { return .Missing }
+            let key = "mcp.eager.$id"
+            let on = w.pref(.Workspace(c.workspace.clone()), key) == "on"
+            w.set_pref(.Workspace(c.workspace.clone()), key, if on { "" } else { "on" })
+        }
+        "dismiss" => {
+            w.set_pref(.Workspace(c.workspace.clone()), "mcp.dismiss.$id", "yes")
+            w.mcp_notice_changed(c.workspace)
+        }
         "save" => {
             let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form: "connection-edit", message: why } }
             let .Some(d) = drafts.get_cloned(0) else { return .Missing }
-            if w.connection_named(c.workspace, d.name) is .Some(other) { if other.id != id { return .Wrong { form: "connection-edit", message: "There is already a server with the name ${d.name}." } } }
+            if !d.project.is_empty() && w.workspace_of_project(d.project) != .Some(q.workspace.clone()) { return .Missing }
+            if w.connection_named(c.workspace, d.name, d.project) is .Some(other) { if other.id != id { return .Wrong { form: "connection-edit", message: "There is already a server with the name ${d.name}." } } }
             w.keep_connection(c, d, vault)
             return .Go("/settings/tools/$id")
         }
         "test" => w.test_connection(id)
         "switch" => {
-            let _ = w.connections.edit(id, { mut x => x.off = !x.off })
+            let _ = w.connections.edit(id, { mut x => x.off = !x.off; x.revision = new_id("rev") })
+            let _ = w.connecting.busy.remove(id)
+            let _ = w.connecting.links.remove(id)
+            w.end_conversations(id)
             if c.off { w.test_connection(id) }
+            w.mcp_notice_changed(c.workspace)
         }
         "remove" => {
             w.drop_connection(id)
@@ -721,8 +825,10 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
             let _ = w.connections.edit(id, { mut x =>
                 x.auth.sealed = ""
                 x.auth.since = 0
+                x.revision = new_id("rev")
                 x.locked = true
             })
+            w.mcp_notice_changed(c.workspace)
         }
         "tool" => {
             let label = q.at(4)
@@ -739,6 +845,7 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         _ => return .Missing
     }
+    if q.at(3) == "switch" || q.at(3) == "reach" { w.server_edition(id, server_snapshot(c)) }
     w.touch_connection(id)
     .Done
 }
@@ -757,7 +864,7 @@ pub fn World.change_reach(w: World, q: Req, mut wide: bool, mut rules: Vec<Reach
         "drop" => { rules.retain({ r => r.who != q.at(5) }) }
         "add" => {
             let who = q.field("who")
-            if w.reach_name(who).is_empty() { return .Some("Choose a bot, an agent or a project.") }
+            if w.reach_name(who).is_empty() { return .Some("Choose a God, an agent or a project.") }
             let on = q.field("on") == "1"
             rules.retain({ r => r.who != who })
             rules.push(Reach { who, on })
@@ -769,7 +876,7 @@ pub fn World.change_reach(w: World, q: Req, mut wide: bool, mut rules: Vec<Reach
 
 /// "Cup", "Reviewer of Cup" or "Website", or nothing when it is gone.
 pub fn World.reach_name(w: World, who: str) -> str {
-    if w.bots.find(who) is .Some(b) { return "The bot ${b.name}" }
+    if w.bots.find(who) is .Some(b) { return "The God ${b.name}" }
     if w.agents.find(who) is .Some(a) { return "The agent ${a.name} of ${w.name_from(a.bot)}" }
     if w.projects.find(who) is .Some(p) { return "The project ${p.name}" }
     ""
@@ -786,7 +893,7 @@ priv const PROPOSAL_NO: str = "No, thanks"
 pub struct ListToolsAndSkills {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "propose_mcp_server", about: "Proposes an MCP server for the whole workspace. A person sees a question and decides. Give either url or command. Never write a token or password: write $${NAME} in its place, and ask for the value with ask_secret.")
+@kit.Args(tool: "propose_mcp_server", about: "Proposes an MCP server for the whole workspace. A person sees a question and decides. Give either url or command. Write $${NAME} instead of a token or password. The proposal asks privately for missing values; do not ask separately.")
 pub struct ProposeServer {
     @kit.Args(about: "Short name in small letters, such as github", required: true) pub name: str = "",
     @kit.Args(about: "What it is good for, in one or two sentences for the person", required: true) pub why: str = "",
@@ -818,16 +925,16 @@ pub fn World.connection_tool(mut w: World, by: Caller, name: str, args: str) -> 
     .Some(done)
 }
 
-priv fn World.tools_as_text(w: World, by: Caller) -> str {
+pub fn World.tools_as_text(w: World, by: Caller) -> str {
     let t = by.thread
     let out = "## MCP servers"
     let any = false
     for c in w.connections.rows.values() {
-        if c.workspace != t.workspace { continue }
+        if !w.mcp_in_scope(t, c) && (c.proposed.is_empty() || c.workspace != t.workspace || c.proposed != t.bot) { continue }
         any = true
         let on: u64 = 0
         for x in c.tools { if !x.off { on += 1 } }
-        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if c.off { "switched off" } else if !reaches(t, c.workspace, c.wide, c.rules) { "not for this conversation" } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${c.name}__…" }
+        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if !w.mcp_enabled(t, c.id, !c.off && reaches(t, c.workspace, c.wide, c.rules)) { if c.off { "switched off" } else { "not for this conversation" } } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${wire.tool_prefix(c.name)}__…" }
         out.push("\n- ${c.name} (${if c.kind == .Address { host_of_url(c.url) } else { c.command.clone() }}): $state")
     }
     if !any { out.push("\nNone.") }
@@ -856,10 +963,10 @@ priv fn World.propose_connection(mut w: World, by: Caller, a: ProposeServer) -> 
     d.env = read_pairs(std.text.join(a.env, "\n"), "=")?
     let vault: Vec<ConnectionVault> = []
     clean_draft(mut d, mut vault)?
-    if !vault.is_empty() { return .Err("Do not write the value of ${vault[0].name}. Write $${${vault[0].name}} in its place, and ask the person for it with ask_secret.") }
+    if !vault.is_empty() { return .Err("Do not write the value of ${vault[0].name}. Write $${${vault[0].name}} in its place. The proposal asks the person privately.") }
     if w.connection_named(by.thread.workspace, d.name) is .Some(c) { return .Err(if c.proposed.is_empty() { "There is already a server with the name ${d.name}." } else { "${d.name} is already proposed. Wait for the answer." }) }
     let id = new_id("co")
-    let place = if d.kind == .Address { "at ${d.url}" } else { "that runs `${d.command} ${short(std.text.join(d.args, " "), 400)}` on the workers" }
+    let place = if d.kind == .Address { "at ${d.url}" } else { "that runs `${d.command} ${short(std.text.join(d.args, " "), 400)}` on the work servers" }
     let ask = w.ask_about(by, "May I add the MCP server ${d.name} $place for this workspace? ${short(one_line(a.why.trim()), 500)}")
     w.keep_connection(Connection { id: id.clone(), workspace: by.thread.workspace.clone(), created: now(), proposed: by.thread.bot.clone(), why: short(a.why.trim(), 500), ask }, d, [])
     .Ok("The person is asked. End your turn. The answer arrives as your next message, and the tools are there in the turn after it.")
@@ -867,6 +974,7 @@ priv fn World.propose_connection(mut w: World, by: Caller, a: ProposeServer) -> 
 
 priv fn World.accept_connection(mut w: World, id: str) needs { Change } {
     let _ = w.connections.edit(id, { mut c => c.proposed = "" })
+    w.server_edition(id, "")
     w.test_connection(id)
     w.touch_connection(id)
 }
@@ -892,7 +1000,26 @@ pub fn World.close_proposal(mut w: World, ask: str, yes: bool, what: str) needs 
     w.asks.put(a.clone())
     w.show_asking(a.thread)
     w.touch_asks(a.thread)
-    w.say(a.thread, .Noe, "", if yes { "A person added $what that you proposed." } else { "A person does not want $what that you proposed." }, [])
+    w.say(a.thread, .Ichor, "", if yes { "A person added $what that you proposed." } else { "A person does not want $what that you proposed." }, [])
+}
+
+/// Only the server may use a value entered on its proposal. Ask for one missing reference at a time.
+pub fn World.proposal_key(w: World, ask: str) -> Option<(Connection, str)> {
+    for c in w.connections.rows.values() {
+        if c.ask != ask || c.proposed.is_empty() { continue }
+        let texts: Vec<str> = [c.url.clone()]
+        for p in c.headers { texts.push(p.value.clone()) }
+        for p in c.env { texts.push(p.value.clone()) }
+        for text in texts {
+            let .Ok(names) = secret_refs(text) else { continue }
+            for name in names {
+                if text.contains("$${$name}") || text.contains("$${env:$name}") {
+                    if w.fill("$${$name}", Thread { id: "", workspace: c.workspace.clone() }, c.id).is_err() { return .Some((c.clone(), name.clone())) }
+                }
+            }
+        }
+    }
+    .None
 }
 
 /// Where a person can look at a proposal before they answer, for the card of the question.

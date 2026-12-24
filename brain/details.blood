@@ -1,0 +1,284 @@
+/// The tab Details of the right panel: where a thread works, what belongs to it, and what is left. Each person chooses the
+/// items and their order, with a right click on the list or in Settings, Threads.
+namespace brain
+
+/// Every item: its name in the choice, its words, and whether it shows before anybody chose.
+priv const DETAILS: [(str, str, bool); 15] = [
+    ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch", true),
+    ("gitActions", "Git", false), ("repositories", "Repositories", true), ("changes", "Changes", true), ("servers", "Programs with a port", true), ("automations", "Routines", true),
+    ("lineage", "Related threads", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
+]
+
+/// The items in the order of a person, each with whether it shows. "a,b,-c" says that `c` is hidden. New items keep their
+/// usual state at the end.
+pub fn World.details_plan(w: World, user: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for x in w.pref(.Person(user.clone()), "details.items").split(",") {
+        if x.is_empty() { continue }
+        let off = x.starts_with("-")
+        let id = if off { x[1..x.len()].clone() } else { x.clone() }
+        if DETAILS.any({ d => d.0 == id }) && !out.any({ o => o.0 == id }) { out.push((id, !off)) }
+    }
+    for d in DETAILS { if !out.any({ o => o.0 == d.0 }) { out.push((d.0.clone(), d.2)) } }
+    out
+}
+
+pub fn details_name(id: str) -> str { match DETAILS.find_index({ d => d.0 == id }) { .Some(i) => DETAILS[i].1.clone(), .None => id.clone() } }
+
+pub fn World.keep_details(mut w: World, user: str, plan: Vec<(str, bool)>) needs { store.Db } {
+    let words = plan.map { x => if x.1 { x.0.clone() } else { "-${x.0}" } }
+    w.set_pref(.Person(user.clone()), "details.items", std.text.join(words, ","))
+}
+
+/// `/menu/details`: every item with a tick. `/menu/details/toggle/<item>` changes one and shows the menu again.
+pub fn World.details_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Change } {
+    let list: Vec<kit.Choice> = []
+    for x in w.details_plan(q.user) { list.push(kit.Choice { control: "details.item", label: details_name(x.0), act: .Post("/details/${x.0}/toggle"), ticked: x.1, stay: true }) }
+    list.push(kit.Choice { control: "details.order", label: "Order", sign: "list", act: .Go("/settings/threads"), apart: true })
+    list.push(kit.Choice { control: "details.reset", label: "Back to the usual ones", sign: "undo", act: .Post("/details/reset") })
+    .Some(kit.choices("Details of a thread", "", list, []))
+}
+
+/// `/details/<item>/toggle`, `/details/order` with `row` from the page in Settings, and `/details/reset`.
+pub fn World.details_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let plan = w.details_plan(q.user)
+    match q.at(1) {
+        "reset" => w.set_pref(.Person(q.user.clone()), "details.items", "")
+        "order" => {
+            // Two lines: what shows, and what does not.
+            let lines = q.field("row").split("|")
+            let next: Vec<(str, bool)> = []
+            for i in 0..2 { for id in (lines.get_cloned(i) ?? "").split(",") { if DETAILS.any({ d => d.0 == id }) && !next.any({ n => n.0 == id }) { next.push((id.clone(), i == 0)) } } }
+            w.keep_details(q.user, next)
+        }
+        _ => {
+            if !DETAILS.any({ d => d.0 == q.at(1) }) { return .Missing }
+            for x in mut plan { if x.0 == q.at(1) { x.1 = !x.1 } }
+            w.keep_details(q.user, plan)
+        }
+    }
+    w.touch_details_of(q.user)
+    if q.at(1) == "order" { .Draw(w.details_editor(q.user).into_str()) } else { .Done }
+}
+
+/// The two shelves in Settings. `web/side.js` lets a person drag the items.
+pub fn World.details_editor(w: World, user: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "details-editor"), ("class", "stack"), ("data-save", "/details/order")])
+    let plan = w.details_plan(user)
+    for (name, label, on) in [("top", "Shown, from the top", true), ("hidden", "Hidden", false)] {
+        kit.open(mut h, "div", [("class", "row-shelf"), ("data-line", name.clone())])
+        kit.elem(mut h, "span", [("class", "label")], label)
+        kit.div(mut h, "row-tokens")
+        for x in plan { if x.1 == on { kit.elem(mut h, "button", [("type", "button"), ("class", "row-token"), ("data-item", x.0.clone()), ("data-c", "details.token"), ("aria-label", "${details_name(x.0)}, $label")], details_name(x.0)) } }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+// --- The tab ---
+
+pub fn details_topic(thread: str, user: str) -> str { "details:$thread:${person_key(user)}" }
+
+/// Every open list of a person, after they chose other items.
+priv fn World.touch_details_of(mut w: World, user: str) {
+    let key = person_key(user)
+    for t in w.side_open.keys() { if t.starts_with("details:") && t.ends_with(":$key") { let _ = w.dirty.insert(t.clone()) } }
+}
+/// A server came or went, and each of them names one.
+pub fn World.touch_all_details(mut w: World) { for t in w.side_open.keys() { if t.starts_with("details:") { let _ = w.dirty.insert(t.clone()) } } }
+/// The lists about one thread.
+pub fn World.touch_details(mut w: World, thread: str) {
+    for t in w.side_open.keys() { if t.starts_with("details:$thread:") { let _ = w.dirty.insert(t.clone()) } }
+}
+
+pub fn World.details_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req, mut on: Vec<str>) needs { std.sys.Clock } {
+    on.push(details_topic(t.id, q.user))
+    if !t.host.is_empty() { kit.open(mut h, "i", [("hidden", ""), ("data-init", "@post('/ports/${t.id}/look')")]); h.raw("</i>") }
+    h.safe(w.draw_details(t, q.user))
+}
+
+pub fn World.draw_details_part(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let p = part.split(":")
+    let t = w.threads.rows.get_cloned(p.get_cloned(1) ?? "")?
+    let user = w.person_by_key(p.get_cloned(2) ?? "")
+    if user.is_empty() { return .None }
+    .Some(Drawn { topic: part.clone(), html: w.draw_details(t, user) })
+}
+
+pub fn World.draw_details(w: World, t: Thread, user: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    kit.open(mut h, "div", [("id", "details"), ("class", "details"), ("data-menu", "/menu/details")])
+    let shown: u64 = 0
+    for x in w.details_plan(user) {
+        if !x.1 { continue }
+        let part = http.HtmlBuf.new()
+        w.draw_detail(mut part, x.0, t)
+        let html = part.finish()
+        if html.as_str().is_empty() { continue }
+        shown += 1
+        kit.open(mut h, "section", [("class", "detail"), ("data-detail", x.0.clone())])
+        kit.elem(mut h, "h3", [], details_name(x.0))
+        h.safe(html)
+        kit.close(mut h, "section")
+    }
+    if shown == 0 { kit.say(mut h, "muted small", "Nothing to show yet. A right click chooses what is here.") }
+    kit.div(mut h, "line")
+    kit.button(mut h, "details.choose", "Choose what is here", "sliders", .Ghost, .Menu("/menu/details"))
+    kit.end(mut h)
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn detail_line(mut h: http.HtmlBuf, sign: str, text: str, more: str = "") {
+    kit.div(mut h, "detail-line")
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "span", [("class", "grow"), ("title", text.clone())], text)
+    if !more.is_empty() { kit.elem(mut h, "small", [("class", "muted")], more) }
+    kit.end(mut h)
+}
+
+priv fn detail_link(mut h: http.HtmlBuf, control: str, url: str, sign: str, text: str, more: str = "") {
+    kit.open(mut h, "a", [("class", "detail-line"), ("href", url.clone()), ("data-c", control.clone())])
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "span", [("class", "grow")], text)
+    if !more.is_empty() { kit.elem(mut h, "small", [("class", "muted")], more) }
+    kit.close(mut h, "a")
+}
+
+priv fn World.draw_detail(w: World, mut h: http.HtmlBuf, id: str, t: Thread) needs { std.sys.Clock } {
+    let at = now()
+    let tree = !t.project.is_empty() && !t.branch.is_empty()
+    match id {
+        "environment" => if w.hosts.find(t.host) is .Some(x) { detail_link(mut h, "details.server", "/settings/servers", "server/sky", x.name, if w.online(x.id) { "connected" } else { "offline" }) }
+        "workspace" => if !t.host.is_empty() {
+            let own = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
+            if tree { detail_line(mut h, "folder/teal", "trees/$own", "worktree") } else if t.bot.is_empty() { detail_line(mut h, "folder/teal", "scratch/$own", "own folder") } else { detail_line(mut h, "folder/teal", "The repository of ${w.name_from(t.bot)}") }
+        }
+        "openIn" => if !t.host.is_empty() { detail_link(mut h, "details.files", "?panel=files", "files/sky", "Browse the files") }
+        "scripts" => for a in w.actions_for(t.project) { if !t.host.is_empty() && !t.project.is_empty() {
+            kit.open(mut h, "button", [("type", "button"), ("class", "detail-line"), ("data-c", "details.action"), ("data-run", "/actions/${t.id}/run/${a.id}"), ("title", a.command.clone())])
+            kit.icon(mut h, "play/green")
+            kit.elem(mut h, "span", [("class", "grow")], a.name)
+            kit.close(mut h, "button")
+        } }
+        "branch" => {
+            if tree {
+                kit.open(mut h, "button", [("type", "button"), ("class", "detail-line"), ("data-c", "details.branch"), ("title", "Copy the name of the branch"), ("data-on:click", "ichor.copyText(${kit.js(t.branch)})")])
+                kit.icon(mut h, "fork/green")
+                kit.elem(mut h, "span", [("class", "grow")], t.branch)
+                kit.close(mut h, "button")
+            }
+        }
+        "gitActions" => if tree { detail_link(mut h, "details.git", "?panel=changes", "diff/green", "Commit, push and compare") }
+        "repositories" => if w.projects.find(t.project) is .Some(p) { detail_line(mut h, "folder/teal", p.url, "from ${p.base}") }
+        "changes" => {
+            let n: u64 = 0
+            for turn in w.turn_ids(t.id) { if w.turns.find(turn) is .Some(x) { if !x.files.is_empty() { n = x.files.len() } } }
+            if tree || n > 0 { detail_link(mut h, "details.changes", "?panel=changes", "diff/green", if n == 0 { "Look at the changes" } else { "$n ${if n == 1 { "file" } else { "files" }} changed last" }) }
+        }
+        "servers" => if w.port_views.get_view(t.id) is .Some(v) { for a in v.apps {
+            if !a.web || a.port == 0 { continue }
+            kit.div(mut h, "detail-line")
+            kit.dot(mut h, .Good, "Answers")
+            kit.open(mut h, "button", [("type", "button"), ("class", "detail-open grow"), ("data-c", "details.port"), ("data-port-open", "http://localhost:${a.port}/"), ("title", "Open in the browser of the thread")])
+            h.text("${a.name} :${a.port}")
+            kit.close(mut h, "button")
+            kit.button(mut h, "details.port-stop", "Stop ${a.name}", "stop", .Icon, .Sure { url: "/ports/${t.id}/stop/${a.port}", question: "End ${a.name} on port ${a.port}?" })
+            kit.end(mut h)
+        } }
+        "automations" => for r in w.routines.rows.values() {
+            if r.thread != t.id && r.result != "thread:${t.id}" { continue }
+            detail_link(mut h, "details.routine", "/routines/${r.id}", "clock/teal", r.name, if r.paused { "paused" } else if r.next > 0 { w.when(w.own_zone(t.workspace), r.next, at) } else { "" })
+        }
+        "lineage" => w.draw_family(mut h, t)
+        "tasks" => w.draw_todo(mut h, t)
+        "usage" => if w.loads.get_view(t.host) is .Some(l) { for x in l.quotas { if x.provider == t.provider { detail_line(mut h, "pulse/sky", "${x.name}: ${x.used}% used", if x.until * 1000 > at { "again ${w.when(w.own_zone(t.workspace), x.until * 1000, at)}" } else { "" }) } } }
+        "context" => if t.context > 0 { detail_line(mut h, "brain/pink", if t.context_limit > 0 { "${t.context * 100 / t.context_limit}% used" } else { "${kit.tokens(t.context)} tokens" }, if t.context_limit > 0 { "${kit.tokens(t.context)} of ${kit.tokens(t.context_limit)}" } else { "" }) }
+        "machineLoad" => if w.loads.get_view(t.host) is .Some(l) { detail_line(mut h, "server/sky", "Processors ${l.cpu}%, memory ${l.memory * 100 / std.num.max(1, l.memory_total)}%", "${bytes_text(l.disk_free)} free") }
+        _ => ()
+    }
+}
+
+/// Where a thread comes from and what came from it, each with its state.
+priv fn World.draw_family(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    let row: Vec<(str, Thread)> = []
+    if w.children.find(t.id) is .Some(c) { if w.threads.rows.get_cloned(c.parent) is .Some(p) { row.push(("works for", move p)) } }
+    else if w.threads.rows.get_cloned(t.parent) is .Some(p) { row.push(("started by", move p)) }
+    if w.fork_source(t) is .Some(s) { row.push(("forked from", move s)) }
+    for f in w.forks_of(t) { row.push(("fork", f.0.clone())) }
+    // Threads that this one started and that are nobody's agents.
+    w.threads.rows.for_each({ id, x => if x.parent == t.id && x.agent.is_empty() && !w.is_child(id) && !row.any({ r => r.1.id == id }) { row.push(("started here", x.clone())) } })
+    let done: Vec<Thread> = []
+    for x in w.team(t.id) { if w.is_at_work(x.id) || x.state == .Asking { row.push(("agent", x.clone())) } else { done.push(x.clone()) } }
+    for r in row { w.family_row(mut h, r.0, r.1) }
+    if done.is_empty() { return }
+    kit.open(mut h, "details", [("class", "detail-more"), ("data-preserve-attr", "open")])
+    kit.elem(mut h, "summary", [("data-c", "details.former")], "${done.len()} former ${if done.len() == 1 { "agent" } else { "agents" }}")
+    for x in done { w.family_row(mut h, "agent", x) }
+    kit.close(mut h, "details")
+}
+
+priv fn World.family_row(w: World, mut h: http.HtmlBuf, kind: str, t: Thread) needs { std.sys.Clock } {
+    let s = w.status_of(t)
+    kit.open(mut h, "a", [("class", "detail-line"), ("href", "/t/${t.id}"), ("data-c", "details.thread")])
+    kit.dot(mut h, s.tone, s.word)
+    kit.elem(mut h, "span", [("class", "grow")], t.title)
+    kit.elem(mut h, "small", [("class", "muted")], "$kind, ${short_ago(s.since, now())}")
+    kit.close(mut h, "a")
+}
+
+// --- The to-do list ---
+
+pub struct Todo { pub text: str, pub state: str = "pending" }
+
+/// The list that the model keeps for itself. Claude Code writes all of it with `TodoWrite`, or one entry at a time with
+/// `TaskCreate` and `TaskUpdate`. Codex has `update_plan` and OpenCode `todowrite`.
+pub fn World.todo_of(w: World, thread: str) -> Vec<Todo> {
+    let out: Vec<Todo> = []
+    for id in w.shown_items(thread) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.kind != .Tool || i.input.is_empty() { continue }
+        let name = std.text.lower(i.tool)
+        // How the agents hand it on today, whatever the provider calls it. The others are in older threads.
+        if i.tool == wire.STEPS {
+            let steps = std.json.decode<Vec<wire.Step>>(i.input) catch { _ => continue }
+            out = []
+            for s in steps { out.push(Todo { text: s.text.clone(), state: match s.state { .Done => "completed", .Now => "in_progress", .Later => "pending" } }) }
+        } else if name == "todowrite" || name == "update_plan" || name == "todo_write" {
+            let v = std.json.Value.parse(i.input) catch { _ => continue }
+            let list = if v.get_view("todos").is_some() { jpart(v, "todos") } else { jpart(v, "plan") }
+            out = jeach(list, { x => Todo { text: if jtext(x, "content").is_empty() { jtext(x, "step") } else { jtext(x, "content") }, state: jtext(x, "status") } })
+        } else if name == "taskcreate" {
+            let v = std.json.Value.parse(i.input) catch { _ => continue }
+            out.push(Todo { text: jtext(v, "subject") })
+        } else if name == "taskupdate" {
+            let v = std.json.Value.parse(i.input) catch { _ => continue }
+            let n = std.num.parse_u64(jtext(v, "taskId")) ?? 0
+            if n > 0 && n <= out.len() && !jtext(v, "status").is_empty() { out[n - 1].state = jtext(v, "status") }
+        }
+    }
+    out.filter { x => !x.text.is_empty() && x.state != "deleted" }
+}
+
+priv fn World.draw_todo(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let list = w.todo_of(t.id)
+    if list.is_empty() { return }
+    let done = list.count({ x => is_todo_over(x) })
+    let current = ""
+    for x in list { if current.is_empty() && x.state == "in_progress" { current = x.text.clone() } }
+    for x in list { if current.is_empty() && !is_todo_over(x) { current = x.text.clone() } }
+    // Folded, only the current one shows.
+    kit.open(mut h, "details", [("class", "detail-more"), ("data-preserve-attr", "open")])
+    kit.elem(mut h, "summary", [("data-c", "details.todo")], "$done of ${list.len()} done${if current.is_empty() { "" } else { ": $current" }}")
+    for x in list {
+        kit.div(mut h, "detail-line todo-${if is_todo_over(x) { "done" } else if x.state == "in_progress" { "now" } else { "open" }}")
+        kit.icon(mut h, if is_todo_over(x) { "check/green" } else if x.state == "in_progress" { "right/blue" } else { "minus/slate" })
+        kit.elem(mut h, "span", [("class", "grow")], x.text)
+        kit.end(mut h)
+    }
+    kit.close(mut h, "details")
+}
+priv fn is_todo_over(x: Todo) -> bool { x.state == "completed" || x.state == "done" }

@@ -1,0 +1,44 @@
+/// Servers and connection.
+namespace journey
+
+/// A new composer may already have the approved model from a previous message.
+pub fn fleet_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    prepare_model(mut b, model)?
+}
+
+pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open a worker's local page at its own address")?
+    w.stop_brain()?
+    let now = brain.now()
+    w.write_threads([brain.Thread { id: SHELL_THREAD, title: "Harbour forecast", named: true, host: "ho_workers", created: now, updated: now }])?
+    w.start_brain()?
+    make_folder("${w.folder}/forecast")?
+    w.write("forecast/index.html", "<!doctype html><meta name=viewport content='width=device-width'><link rel=icon href='data:,'><title>Forecast</title><div style='height:200vh'>Harbour forecast</div><p>High tide at noon</p>")?
+    let port = w.serve_folder("${w.folder}/forecast")?.split(":")[2].clone()
+    b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("a connection to both agents", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/ports")?
+    b.wait_for("the chosen thread", "document.querySelector('[data-c=\"ports.thread\"]').value === '$SHELL_THREAD'")?
+    b.fill("ports.port", port)?
+    b.click_for("ports.add", .Text("$port-0190"))?
+    let url = b.read("document.querySelector('[data-c=\"port.address\"]').href")?
+    b.size(390, 844)?
+    b.open(url)?
+    b.wait_for("the local page at a separate address", "location.hostname.startsWith('$port-0190') && document.body.innerText.includes('High tide at noon')")?
+
+    b.step("Switch off direct access and check a previously opened address")?
+    b.size(1280, 800)?
+    b.open("${w.origin}/ports")?
+    b.pick("ports.host", "Work server", .Text("Allow addresses"))?
+    b.allow_status(404)
+    b.open(url)?
+    b.see("Addresses are switched off for this server")?
+    b.open("${w.origin}/ports")?
+    b.pick("ports.host", "Work server", .Gone("Allow addresses"))?
+    b.open(url)?
+    b.wait_for("the same address works again", "document.body.innerText.includes('High tide at noon')")?
+    b.proves("t3.environments.preview-tunnel-switch")
+    b.open("${w.origin}/ports")?
+    b.click_for("ports.stop", .Text("No ports yet"))?
+}

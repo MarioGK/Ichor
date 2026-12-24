@@ -1,0 +1,66 @@
+/// Two tools about the folder of a turn. `ichor-agent tools` runs in that folder, so it answers them itself.
+namespace agent
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "worktree_status", about: "Says where this conversation works: whether its folder is a Git worktree, its path, its branch, the repository, and the main branch on the server of the project.")
+pub struct WorktreeStatus {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "worktree_list", about: "Lists the branches of this repository, with the folder in which each one is checked out. In pages.")
+pub struct WorktreeList {
+    @kit.Args(about: "The page, from 1") pub page: u64 = 0,
+    @kit.Args(about: "Part of the name of a branch") pub name: str = "",
+}
+
+priv const BRANCHES_A_PAGE: u64 = 50
+
+/// The list of tools with these two at its end.
+pub fn with_worktree_tools(tools: str) -> str {
+    let list = tools.trim()
+    if list.len() < 3 || !list.ends_with("]") { return list }
+    "${list[0..list.len() - 1]},${WorktreeStatus.entry()},${WorktreeList.entry()}]"
+}
+
+pub fn worktree_tool(name: str, args: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let text = match name {
+        "worktree_status" => worktree_status()
+        "worktree_list" => worktree_list(std.json.decode<WorktreeList>(args) ?? WorktreeList {})
+        _ => return .None
+    }
+    .Some("{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":false}")
+}
+
+/// Git in the folder of this program, which is the one of the turn. Empty when it does not work.
+priv fn git_here(args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args = args.clone()
+    cmd.timeout_ns = 20_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "" }
+    if out.status is .Code { code: 0 } { out.stdout.trim() } else { "" }
+}
+
+priv fn worktree_status() -> str needs { std.sys.Process } {
+    let path = git_here(["rev-parse", "--show-toplevel"])
+    if path.is_empty() { return "attached: no\nThis conversation has a plain folder and no repository." }
+    let own = git_here(["rev-parse", "--path-format=absolute", "--git-dir"])
+    let common = git_here(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    let branch = git_here(["branch", "--show-current"])
+    let first = git_here(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+    "attached: ${if own != common { "yes" } else { "no, this is the repository itself" }}\npath: $path\nbranch: ${if branch.is_empty() { "none, HEAD is detached" } else { branch }}\nrepository: $common\norigin default: ${if first.is_empty() { "unknown" } else { first }}"
+}
+
+priv fn worktree_list(a: WorktreeList) -> str needs { std.sys.Process } {
+    let all: Vec<str> = []
+    for line in git_here(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%09%(worktreepath)", "refs/heads", "refs/remotes/origin"]).lines() {
+        let two = line.split("\t")
+        if two[0].is_empty() || !two[0].contains(a.name) { continue }
+        all.push(if two.len() > 1 && !two[1].is_empty() { "${two[0]}  checked out in ${two[1]}" } else { two[0].clone() })
+    }
+    if all.is_empty() { return "No branches fit." }
+    let page = std.num.max(a.page, 1)
+    let from = std.num.min(std.num.min(page - 1, 1_000_000) * BRANCHES_A_PAGE, all.len())
+    let to = std.num.min(from + BRANCHES_A_PAGE, all.len())
+    let out = std.text.join(all.slice(from, to), "\n")
+    if to < all.len() { out.push("\n[${all.len() - to} more. Ask for page ${page + 1}.]") }
+    out
+}

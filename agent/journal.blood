@@ -94,6 +94,8 @@ priv fn open_pages(folder: str) -> Pages needs { std.sys.Fs, std.sys.Clock, std.
         p.next = std.num.max(p.next, l.next)
         if l.event is .Some(e) {
             p.next = std.num.max(p.next, e.n + 1)
+            // The goodbye of the agent before. It would arrive after this one has connected, and then the server gets no work.
+            if e.body is .Bye { .. } { continue }
             p.waiting.push(Waiting { n: e.n, json: std.json.encode(e), key: key_of(e.body) })
         }
     }
@@ -119,7 +121,9 @@ priv fn write(mut p: Pages, folder: str, said: wire.Said) needs { std.sys.Fs, st
     match said {
         .Item { turn, item } => drop_shows(mut p, "$turn.${item.id}")
         .Ended { turn, end: _ } => drop_shows(mut p, "$turn.")
+        .Aside { turn, .. } => drop_shows(mut p, "$turn.aside")
         .Screen { terminal, .. } => drop_shows(mut p, "screen:$terminal")
+        .Shell { view } => drop_shows(mut p, "shell:${view.id}")
         _ => {}
     }
 }
@@ -156,10 +160,34 @@ priv fn put_show(mut p: Pages, said: wire.Said) {
         .Screen { terminal, .. } => "screen:$terminal"
         .Load { .. } => "load"
         .Browser { view } => "view:${view.thread}"
+        .Shell { view } => "shell:${view.id}"
+        .Opens { thread, .. } => "opens:$thread"
+        .Ports { view } => "ports:${view.thread}"
+        .Aside { turn, .. } => "$turn.aside"
+        .Progress { order, .. } => "progress:$order"
         _ => "other"
     }
-    let json = std.json.encode(wire.Event { body: said.clone() })
+    let json = if said is .Shell { view } { joined_view(p, key, view) } else { std.json.encode(wire.Event { body: said.clone() }) }
     if p.shows.find_index({ s => s.key == key }) is .Some(at) { p.shows[at].json = move json } else { p.shows.push(Showing { key, json }) }
+}
+
+/// The lines of a view that was not sent yet go along with the next one.
+priv fn joined_view(p: Pages, key: str, view: wire.ShellView) -> str {
+    let next = view.clone()
+    if p.shows.find_index({ s => s.key == key }) is .Some(at) {
+        let before = (try std.json.decode<wire.Event>(p.shows[at].json)).ok()
+        if before is .Some(e) { if e.body is .Shell { view: old } {
+            if next.quiet && !old.quiet {
+                next = old.clone()
+                next.state = view.state.clone()
+            } else if !next.reset && !old.quiet && old.end == next.from && old.lines.len() < 2_000_000 {
+                next.lines = "${old.lines}${next.lines}"
+                next.from = old.from
+                next.reset = old.reset
+            }
+        } }
+    }
+    std.json.encode(wire.Event { body: .Shell { view: next } })
 }
 
 /// The greeting goes alone and first. Then come numbered events, and with them what is due to be shown.
@@ -185,7 +213,7 @@ priv fn pack(mut p: Pages) -> Option<Parcel> needs { std.sys.Clock } {
         let later: Vec<Showing> = []
         for s in p.shows {
             // At most 10 a second for each item, and 15 for a terminal.
-            let gap: u64 = if s.key.starts_with("screen:") { 66 } else { 100 }
+            let gap: u64 = if s.key.starts_with("shell:") { 40 } else if s.key.starts_with("screen:") { 66 } else { 100 }
             if (p.shown.get_cloned(s.key) ?? 0) + gap > now {
                 later.push(s.clone())
                 continue
@@ -224,7 +252,7 @@ priv fn settle(mut p: Pages, folder: str, parcel: Parcel, n: u64) needs { std.sy
 /// A screen may not change again, so it is shown once more. A partial text is followed by a longer one or by its item.
 priv fn put_back(mut p: Pages, parcel: Parcel) {
     for s in parcel.shown {
-        if !(s.key.starts_with("screen:") || s.key.starts_with("view:")) || p.shows.any({ x => x.key == s.key }) || p.waiting.any({ w => w.key == s.key }) { continue }
+        if !(s.key.starts_with("screen:") || s.key.starts_with("view:") || s.key.starts_with("shell:") || s.key.starts_with("opens:")) || p.shows.any({ x => x.key == s.key }) || p.waiting.any({ w => w.key == s.key }) { continue }
         p.shows.push(s.clone())
     }
 }

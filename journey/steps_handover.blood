@@ -1,0 +1,154 @@
+/// Another model, another provider, a smaller or an empty memory: what the model knows after each change.
+namespace journey
+
+priv const HANDOVER_QUESTION: str = "Which secret color and which secret animal did I tell you in this session? Do not use any tool. Write the word unknown for each one that you cannot see. Answer in one short line."
+
+pub fn handover_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.step("Two servers offer Claude")?
+    b.enter(w)?
+    let model = "claude/${w.model(.Claude)?}"
+    b.patience_ms = 90_000
+    defer move_patience(mut b, usual)
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+    handover_settings(mut b, w)?
+    handover_compact(mut b, w, model)?
+    handover_border(mut b, w)?
+    handover_providers(mut b, w, model)?
+    handover_large(mut b, model)?
+}
+
+/// Whether the last answer has these words, and lacks those.
+priv fn handover_last(mut b: Browser, has: Vec<str>, lacks: Vec<str>) needs { Drive } fails { Fault } {
+    let answer = std.text.lower(b.read(MOVE_ANSWER)?)
+    for word in has { if !answer.contains(word) { fail Fault.Wrong("the model does not know \"$word\". It answered $answer") } }
+    for word in lacks { if answer.contains(word) { fail Fault.Wrong("the model knows \"$word\", which it must not. It answered $answer") } }
+}
+
+priv fn handover_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("How much of a conversation goes along to another model")?
+    b.open("${w.origin}/settings/threads")?
+    b.see("Another model takes over")?
+    b.look("handover-settings")?
+    if b.value("context-settings.tokens")? != "16000" { fail Fault.Wrong("the usual value is not 16000") }
+    b.fill("context-settings.tokens", "100")?
+    b.click_for("context-settings.save", .Text("Enter from 1024 to 64000 tokens for another model."))?
+    b.fill("context-settings.tokens", "2000")?
+    b.click_for("context-settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings/threads")?
+    b.wait_for("the setting is kept", "document.querySelector('[data-c=\"context-settings.tokens\"]').value === '2000'")?
+}
+
+priv fn handover_compact(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A message waits for a summary, or skips it")?
+    let _ = b.start_thread(w, "-", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.", model)?
+    move_word(mut b, "maple")?
+    move_done(mut b)?
+    b.fill("composer.text", "/compact")?
+    b.press("Escape")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Compacting", "#turns")?
+    b.fill("composer.text", "The secret animal is an otter. Do not run anything. Reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Skip compaction and send this message", "#queue")?
+    b.look("handover-compacting")?
+    b.see("Memory shortened", "#turns .thread-mark")?
+    move_word(mut b, "birch")?
+    move_done(mut b)?
+    b.click_for("thread.menu", .Text("Shorten the memory"))?
+    b.click_for("thread.compact", .Sends("/compact"))?
+    close_menus(mut b)?
+    b.see("Compacting", "#turns .turn:last-of-type")?
+    b.fill("composer.text", "Do not run anything. Reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.click_for("queue.skip-compact", .Sends("/interrupt"))?
+    move_word(mut b, "cedar")?
+    move_done(mut b)?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["teal", "otter"], [])?
+    b.proves("t3.threads.context.compact")
+}
+
+priv fn handover_border(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Nothing crosses the border of a new session: no answer, no fork and no other model")?
+    b.fill("composer.text", "/clear")?
+    b.pick("composer.command", "/clear", .Text("starts a new session"))?
+    b.look("handover-fresh")?
+    b.click_for("composer.keep-session", .Gone("starts a new session"))?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["teal", "otter"], [])?
+    b.fill("composer.text", "/clear")?
+    b.pick("composer.command", "/clear", .Text("starts a new session"))?
+    move_say(mut b, HANDOVER_QUESTION)?
+    b.see("New session", ".session-line")?
+    handover_last(mut b, ["unknown"], ["teal", "otter"])?
+    // What came before is still on the page.
+    b.see("The secret color is teal", "#turns .mine")?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Sends("/fork"))?
+    b.see("(fork)", "#head .title")?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["unknown"], ["teal", "otter"])?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    handover_choose(mut b, w, other)?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["unknown"], ["teal", "otter"])?
+    b.proves("t3.threads.context.fresh-session")
+    b.proves("t3.context.clear")
+}
+
+/// Configure only this worker. The workspace picker belongs to the God.
+fn handover_choose(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let id = move_id(mut b)?
+    let setting = w.ichor_ends(0, ["thread", "configure", id, "--model", model.clone()], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+    if !setting.starts_with(model) { fail Fault.Wrong("The thread did not switch to $model: $setting") }
+    b.open(b.where()?)?
+    b.wait_for("the new model of this thread", "document.querySelector('#head')?.dataset.model === ${std.json.encode(model)}")?
+}
+
+priv fn handover_large(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    b.step("A message that is too long is refused, and nothing is sent")?
+    b.wait_for("Ichor answers", "(window.__huge ??= fetch(location.pathname + '/say', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'lorem '.repeat(30000), model: ${std.json.encode(model)} }) }).then(r => r.text().then(t => r.status + ' ' + t), e => 'nothing: ' + e).then(t => { window.__said = t }), !!window.__said)")?
+    let said = b.read("window.__said.slice(0, 600)")?
+    if !said.contains("60000 characters too long") { fail Fault.Wrong("a message that is too long was not refused: $said") }
+    b.gone("lorem", "#turns")?
+}
+
+priv fn handover_providers(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Another provider gets the conversation, and the first one goes on with its own")?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    let _ = b.start_thread(w, "-", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.", model)?
+    move_word(mut b, "maple")?
+    move_done(mut b)?
+    handover_choose(mut b, w, other)?
+    move_say(mut b, "The secret animal is an otter. Do not run anything. Reply with the word birch in capital letters only.")?
+    b.see("Context handoff", "#turns .context-row")?
+    b.see("Claude ·", "#turns .context-row")?
+    b.see("→ Antigravity ·", "#turns .context-row")?
+    b.look("handover-row")?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["teal", "otter"], [])?
+    handover_choose(mut b, w, model)?
+    move_say(mut b, HANDOVER_QUESTION)?
+    handover_last(mut b, ["teal", "otter"], [])?
+    // The same conversation of Claude goes on: both of its turns name one session.
+    let id = move_id(mut b)?
+    let limit = ticks() + 20_000
+    loop {
+        let sessions: Vec<str> = []
+        for d in w.documents("turns")? {
+            if !d.contains("\"thread\":\"$id\"") || !d.contains("\"provider\":\"Claude\"") { continue }
+            let c = std.json.Value.parse(d) ?? std.json.Value.Null
+            let s = (c.get("session") ?? std.json.Value.Null).as_str() ?? ""
+            if !s.is_empty() { sessions.push(s) }
+        }
+        if sessions.len() >= 2 {
+            if sessions[0] != sessions[1] { fail Fault.Wrong("Claude did not go on with its own conversation: ${std.text.join(sessions, " and ")}") }
+            break
+        }
+        if ticks() > limit { fail Fault.Wrong("the turns of Claude have no session: ${sessions.len()}") }
+        nap(500)
+    }
+    for row in ["t3.threads.context.switch-provider", "t3.threads.context.divider", "t3.context.provider-switch-context"] { b.proves(row) }
+}

@@ -1,0 +1,84 @@
+namespace brain
+
+pub struct LibraryImport { pub kind: str, pub name: str, pub text: str = "", pub files: Vec<wire.SkillFile> = [], pub problem: str = "" }
+
+pub fn World.imports(w: World, a: Answer) -> Vec<LibraryImport> {
+    let out: Vec<LibraryImport> = []
+    let list = std.json.decode<Vec<wire.LibraryFile>>(a.text) catch { _ => return out }
+    for f in list {
+        let entry = LibraryImport { kind: f.kind.clone(), name: f.path.clone(), problem: f.problem.clone() }
+        if !entry.problem.is_empty() { out.push(move entry); continue }
+        if f.kind == "server" {
+            let drafts: Vec<ConnectionDraft> = []
+            if read_pasted(f.text, mut drafts) is .Err(_) { entry.problem = "Cannot read the MCP configuration."; out.push(move entry); continue }
+            for d in mut drafts {
+                let vault: Vec<ConnectionVault> = []
+                let item = LibraryImport { kind: "server", name: d.name.clone() }
+                if clean_draft(mut d, mut vault) is .Err(_) || !vault.is_empty() || w.without_keys(server_json(d)) != server_json(d) { item.problem = "Check this server and replace any credentials with vault references." }
+                else { item.text = server_json(d) }
+                out.push(move item)
+            }
+            continue
+        }
+        if f.kind == "skill" {
+            for file in f.files {
+                let text = skill_text(file) ?? ""
+                if w.without_keys(text) != text || file.path.ends_with(".env") || file.path.ends_with(".pem") { entry.problem = "Possible credentials in this skill."; break }
+                if file.path == "SKILL.md" {
+                    let (name, _) = wire.skill_head(text)
+                    entry.text = text.clone()
+                    if !name.is_empty() { entry.name = name.clone() }
+                }
+            }
+            if entry.problem.is_empty() && entry.text.is_empty() { entry.problem = "No readable SKILL.md." }
+            entry.files = f.files.clone()
+        } else { entry.text = f.text.clone() }
+        out.push(move entry)
+    }
+    out
+}
+
+pub fn World.import_problem(w: World, space: str, f: LibraryImport) -> str {
+    if !f.problem.is_empty() { return f.problem.clone() }
+    if w.without_keys(f.text) != f.text { return "Possible credentials. Use vault references." }
+    if f.kind == "skill" && w.skill_named(space, f.name).is_some() { return "Already in Ichor" }
+    if f.kind == "server" && w.connection_named(space, f.name).is_some() { return "Already in Ichor" }
+    if f.kind == "instructions" {
+        let words = w.pref(.Workspace(space.clone()), "library.instructions")
+        if words.contains(f.text.trim()) { return "Already in Ichor" }
+        if words.len() + f.text.trim().len() + 2 > 8192 { return "Would exceed the 8 KiB instruction limit." }
+    }
+    ""
+}
+
+pub fn World.library_preview(w: World, key: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let (_, space) = split_part(key)
+    kit.open(mut h, "div", [("id", "library-preview"), ("class", "stack")])
+    if w.seen.get_cloned("library:$key") is .Some(a) {
+        if a.at == 0 { kit.say(mut h, "muted", "Reading the folder…") }
+        else if !a.error.is_empty() { kit.say(mut h, "muted", w.without_keys(a.error)) }
+        else if a.at + 900_000 >= now() {
+            let entries = w.imports(a)
+            let token = sha256(a.text)
+            kit.elem(mut h, "h3", [], "Preview · ${entries.len()} items")
+            for i in 0..entries.len() {
+                let f = entries[i].clone()
+                let why = w.import_problem(space, f)
+                kit.div(mut h, "line")
+                kit.open(mut h, "details", [("class", "grow")])
+                kit.elem(mut h, "summary", [("data-c", "library.preview")], "${f.name}${if f.files.is_empty() { "" } else { " · ${f.files.len()} files" }}")
+                if f.problem.is_empty() {
+                    kit.elem(mut h, "pre", [], w.without_keys(f.text))
+                    for file in f.files { kit.say(mut h, "muted", file.path) }
+                }
+                kit.close(mut h, "details")
+                if !why.is_empty() { kit.say(mut h, "muted", why) }
+                else { kit.button(mut h, "library.copy", "Import", "", .Plain, .Post("/settings/instructions/copy/$i/${if space == LIBRARY_ALL { "all" } else { "workspace" }}/$token")) }
+                kit.end(mut h)
+            }
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}

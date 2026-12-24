@@ -1,0 +1,244 @@
+/// The worktree of a thread before its first turn: what is chosen for it, the steps while a server prepares it, and
+/// ending that. `agent/trees.blood` does the work.
+namespace brain
+
+/// The two steps after those of the server: what the project runs in a new folder (`actions.blood`), and the model.
+priv const SETUP_STEP: str = "Setup command"
+priv const START_STEP: str = "Start the model"
+
+/// A choice about Git: the one of the thread, the project or the workspace, or what is usual.
+pub fn World.git_choice(w: World, t: Thread, name: str, usual: str) -> str {
+    w.pref_first([.Thread(t.id.clone()), .Project(t.project.clone()), .Workspace(t.workspace.clone())], name, usual)
+}
+
+/// The same for something new in a project.
+pub fn World.project_choice(w: World, project: str, workspace: str, name: str, usual: str) -> str {
+    w.pref_first([.Project(project.clone()), .Workspace(workspace.clone())], name, usual)
+}
+
+/// The branch that a thread starts from and is compared with.
+pub fn World.base_for(w: World, t: Thread, p: Project) -> str { w.pref_or(.Thread(t.id.clone()), "start.base", p.base) }
+
+/// Whether a thread works in a worktree of a project that belongs to it alone.
+pub fn World.has_own_tree(w: World, t: Thread) -> bool {
+    !t.project.is_empty() && w.projects.has(t.project) && (t.bot.is_empty() || !t.agent.is_empty()) && !w.threads.has(t.folder) && !is_shared_place(t) && !t.folder.starts_with("th_") && w.pref(.Thread(t.id.clone()), "start.mode") != "local"
+}
+
+priv fn World.tree_plan(w: World, t: Thread, host: str) -> wire.TreePlan {
+    wire.TreePlan {
+        local: w.pref_or(.Thread(t.id.clone()), "start.from-origin", w.git_choice(t, "git.newest", w.pref_or(.Project(t.project.clone()), "origin", "on"))) == "off",
+        modules: w.pref_or(.Thread(t.id.clone()), "git.modules", w.layer_value(t.project, host, t.workspace, "git.modules", "all").value),
+        sparse: w.pref_or(.Thread(t.id.clone()), "git.sparse", w.layer_value(t.project, host, t.workspace, "git.sparse", "").value),
+        home: w.pref(.Host(host.clone()), "git.trees"), fast: w.git_choice(t, "git.fast", "off") == "on",
+    }
+}
+
+/// Holds the first turn until the worker has prepared the worktree, and pins the folder to that worker. A worktree that
+/// was tidied away is prepared again.
+pub fn World.preparing(mut w: World, t: Thread, host: str) -> bool needs { Change } {
+    if !t.copy_from.is_empty() {
+        w.fetch_files(t.id)
+        return true
+    }
+    if w.is_swept_now(t.id) || w.setup_shell(t.id) is .Some(_) { return true }
+    // Tidied away, or moved to a server where nobody has prepared it yet.
+    let again = !w.pref(.Thread(t.id.clone()), "git.gone").is_empty() || w.pref(.Thread(t.id.clone()), "move.setup") == "1"
+    if (!t.branch.is_empty() && !again) || !w.has_own_tree(t) { return false }
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return false }
+    if w.in_project_folder(t, p) { return false }
+    let steps = p.folder.is_empty() && match w.hosts.find(host) { .Some(h) => h.git, .None => false }
+    let part = "setup:${t.id}"
+    if w.seen.contains(part) { return true }
+    let _ = w.threads.edit(t.id, { mut x => x.host = host.clone() })
+    if !steps {
+        // An older agent makes the folder when the command begins.
+        let at = w.threads.rows.get_cloned(t.id) ?? t.clone()
+        return w.run_setup(at, p)
+    }
+    w.seen.insert(part.clone(), Answer {})
+    let _ = w.seen.remove("prep:${t.id}")
+    let place = w.place_of(t, w.own_branch(t))
+    let plan = w.tree_plan(t, host)
+    w.look(host, place, .Agent(.Git(.Prepare { how: plan })), part)
+    w.touch("prep:${t.id}")
+    true
+}
+
+/// A server says how far a `AgentTask.Git` is.
+pub fn World.git_progress(mut w: World, host: str, order: str, steps: Vec<wire.GitStep>) needs { std.sys.Clock } {
+    let .Some(look) = w.looks.get_cloned(order) else { return }
+    if look.host != host { return }
+    let id = split_part(look.part).1
+    let part = if look.part.starts_with("setup:") { "prep:$id" } else { "doing:${look.part}" }
+    let all = steps.clone()
+    if look.part.starts_with("setup:") {
+        all.push(wire.GitStep { name: SETUP_STEP })
+        all.push(wire.GitStep { name: START_STEP })
+    }
+    w.seen.insert(part.clone(), Answer { text: std.json.encode(all), at: now() })
+    w.touch(part)
+}
+
+pub fn World.steps_seen(w: World, part: str) -> Vec<wire.GitStep> {
+    match w.seen.get_view(part) { .Some(a) => std.json.decode<Vec<wire.GitStep>>(a.text) ?? [], .None => [] }
+}
+
+priv fn World.keep_steps(mut w: World, part: str, steps: Vec<wire.GitStep>) needs { std.sys.Clock } {
+    w.seen.insert(part.clone(), Answer { text: std.json.encode(steps), at: now() })
+    w.touch(part)
+}
+
+/// The folder is there, or not. The commands of the project follow, and the first turn after them.
+pub fn World.setup_done(mut w: World, part: str, answer: Answer) needs { Change } {
+    let id = part[6..part.len()].clone()
+    let _ = w.seen.remove(part)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    if !answer.error.is_empty() {
+        w.prep_failed(t, answer.error)
+        return
+    }
+    let done = std.json.decode<wire.Prepared>(answer.text) ?? wire.Prepared {}
+    if !done.path.is_empty() { w.set_pref(.Thread(id.clone()), "git.path", done.path) }
+    if !done.warning.is_empty() { w.tell_thread(id, done.warning) }
+    let steps = w.steps_seen("prep:$id")
+    for s in mut steps { if s.name != SETUP_STEP && s.name != START_STEP && (s.state == "run" || s.state == "wait") { s.state = "done"; s.ended = now() } }
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
+    // It marks the thread as ready when there is nothing to wait for.
+    let waits = w.run_setup(t, p)
+    for s in mut steps {
+        if s.name == SETUP_STEP { s.state = if waits { "run" } else { "skip" }; s.detail = if waits { "" } else { "There is none to wait for." }; s.began = now() }
+        if s.name == START_STEP && !waits { s.state = "run"; s.began = now() }
+    }
+    w.keep_steps("prep:$id", steps)
+    if waits { return }
+    w.setup_over(id)
+    w.dispatch()
+}
+
+/// The first turn may begin. `World.setup_over` calls it.
+pub fn World.prep_over(mut w: World, id: str) needs { Change } {
+    let steps = w.steps_seen("prep:$id")
+    if !steps.is_empty() {
+        for s in mut steps {
+            if s.name == SETUP_STEP && s.state == "run" { s.state = "done"; s.ended = now() }
+            if s.name == START_STEP { s.state = "run"; s.began = now() }
+        }
+        w.keep_steps("prep:$id", steps)
+    }
+    w.set_pref(.Thread(id.clone()), "git.gone", "")
+    w.name_branch(id)
+}
+
+/// A step did not work. The card keeps saying which one, and the turn ends with it.
+pub fn World.prep_failed(mut w: World, t: Thread, error: str) needs { Change } {
+    let steps = w.steps_seen("prep:${t.id}")
+    let step = "The worktree"
+    for s in mut steps {
+        if s.state == "run" { s.state = "fail"; s.ended = now(); s.detail = short(error, 1000) }
+        if s.state == "fail" { step = s.name.clone() }
+    }
+    if !steps.is_empty() { w.keep_steps("prep:${t.id}", steps) }
+    if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "$step did not work. ${short(error, 2000)}" }) }
+}
+
+/// What the command of a new folder writes.
+pub fn World.setup_says(mut w: World, s: Shell, tail: str) needs { Change } {
+    let steps = w.steps_seen("prep:${s.thread}")
+    let lines: Vec<str> = []
+    for l in tail.lines() { if !l.trim().is_empty() { lines.push(short(l, 400)) } }
+    while lines.len() > 8 { let _ = try lines.remove(0) }
+    let changed = false
+    for x in mut steps { if x.name == SETUP_STEP && x.state == "run" && !lines.is_empty() { x.lines = lines.clone(); x.detail = s.command.clone(); changed = true } }
+    if changed { w.keep_steps("prep:${s.thread}", steps) }
+}
+
+/// Whether a server prepares the folder of this thread now.
+pub fn World.is_preparing(w: World, thread: str) -> bool { w.seen.contains("setup:$thread") || w.setup_shell(thread) is .Some(_) }
+
+/// Ends the work behind a part of a page. Its answer says that it was cancelled, unless nobody waits for it any more.
+pub fn World.cancel_look(mut w: World, part: str, waits: bool) needs { Change } {
+    let found: Vec<(str, str)> = []
+    for id in w.looks.keys() { if w.looks.get_view(id) is .Some(l) { if l.part == part { found.push((id.clone(), l.host.clone())) } } }
+    for f in found {
+        let _ = w.order(f.1, .Cancel { order: f.0.clone() })
+        if !waits { let _ = w.looks.remove(f.0) }
+    }
+}
+
+/// Ends the preparation of a folder without waiting for the server.
+pub fn World.drop_setup(mut w: World, thread: str) needs { Change } {
+    if !w.is_preparing(thread) { return }
+    w.cancel_look("setup:$thread", false)
+    for s in w.shells_of(thread) { if s.why == "wait" && !s.ended { w.close_shell(s) } }
+    let _ = w.seen.remove("setup:$thread")
+    let _ = w.seen.remove("prep:$thread")
+    w.touch("prep:$thread")
+}
+
+/// Ends the preparation. When it was for the first message, that becomes a draft again.
+pub fn World.cancel_setup(mut w: World, thread: str) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
+    if !w.is_preparing(thread) { return .Say("The worktree is ready already.") }
+    w.drop_setup(thread)
+    let first: Option<Item> = .None
+    if w.turns.rows.get_cloned(t.turn) is .Some(turn) {
+        first = w.items.rows.get_cloned(turn.prompt)
+        w.end_turn(turn.id, wire.End { result: .Stopped })
+    }
+    if first is .Some(i) {
+        if i.author == .Person && w.shown_items(thread).len() == 1 {
+            w.branch_off(thread, item_before(t, i.n), "")
+            let _ = w.threads.edit(thread, { mut x =>
+                x.draft = i.text.clone()
+                x.draft_files = i.files.clone()
+            })
+        }
+    }
+    w.touch("turns:$thread")
+    w.touch("head:$thread")
+    .Go("/t/$thread")
+}
+
+/// The steps above the composer, from the first one until the model starts. After a failure they stay until the next try.
+pub fn World.draw_prep(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let steps = w.steps_seen("prep:$id")
+    let running = match w.threads.find(id) { .Some(t) => !t.turn.is_empty() && t.state == .Queued || t.state == .Running, .None => false }
+    let started = match w.threads.find(id) { .Some(t) => match w.turns.find(t.turn) { .Some(x) => x.state == .Running, .None => false }, .None => true }
+    let failed = steps.any({ s => s.state == "fail" })
+    if started || (!running && !failed) || (steps.is_empty() && !w.is_preparing(id)) {
+        kit.open(mut h, "div", [("id", "prep"), ("hidden", "")])
+        kit.end(mut h)
+        return h.finish()
+    }
+    kit.open(mut h, "div", [("id", "prep"), ("class", "card prep"), ("role", "status")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "b", [("class", "grow")], if failed { "The worktree is not ready" } else { "Preparing the worktree" })
+    if w.setup_shell(id) is .Some(_) { kit.button(mut h, "prep.terminal", "Terminal", "terminal", .Ghost, .Go("?panel=terminal")) }
+    if w.is_preparing(id) { kit.button(mut h, "prep.cancel", "Cancel", "x", .Ghost, .Post("/git/$id/cancel-setup")) }
+    kit.end(mut h)
+    draw_git_steps(mut h, steps)
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Steps with their state, and the last lines of the one that runs or failed.
+pub fn draw_git_steps(mut h: http.HtmlBuf, steps: Vec<wire.GitStep>) needs { std.sys.Clock } {
+    h.raw("<ol class=\"git-steps\">")
+    for s in steps {
+        let (tone, word): (kit.Tone, str) = match s.state {
+            "run" => (.Busy, "Running"), "done" => (.Good, "Done"), "skip" => (.Idle, "Skipped"), "warn" => (.Ask, "Warning"), "fail" => (.Bad, "Failed"), _ => (.Wait, "Waits")
+        }
+        kit.open(mut h, "li", [("data-state", s.state.clone())])
+        kit.div(mut h, "line")
+        kit.dot(mut h, tone, word)
+        kit.elem(mut h, "span", [("class", "grow")], s.name)
+        let took = if s.state == "run" && s.percent <= 100 { "${s.percent}%" } else if s.state == "skip" { "skipped" } else if s.began > 0 && s.ended > s.began + 999 { kit.duration(s.ended - s.began) } else { "" }
+        if !took.is_empty() { kit.elem(mut h, "span", [("class", "muted small num")], took) }
+        kit.end(mut h)
+        if !s.detail.is_empty() && s.state != "done" { kit.say(mut h, "muted small git-detail", s.detail) }
+        if !s.lines.is_empty() && (s.state == "run" || s.state == "fail") { kit.elem(mut h, "pre", [("class", "git-lines")], std.text.join(s.lines, "\n")) }
+        kit.close(mut h, "li")
+    }
+    h.raw("</ol>")
+}

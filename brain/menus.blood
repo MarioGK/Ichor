@@ -1,0 +1,20 @@
+/// The context menus: `POST /menu/<kind>/<id>` answers with the lines of one, see `kit/menu.blood`. Each kind is a line
+/// here and a function in the file of its feature. The thing in the address decides about the workspace, see
+/// `World.workspace_at`.
+namespace brain
+
+pub fn World.menu_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let html: Option<http.SafeHtml> = match q.at(1) {
+        "t" => w.thread_menu(q)
+        "w" => w.place_menu(q)
+        "setting" => w.setting_menu(q)
+        "msg" => w.message_menu(q)
+        "file" => w.file_menu(q)
+        "filelink" => w.file_link_menu(q)
+        "link" => w.web_link_menu(q)
+        "h" => w.host_menu(q)
+        "details" => w.details_menu(q)
+        _ => .None
+    }
+    match move html { .Some(lines) => .Draw(http.SafeHtml.into_str(move lines)), .None => .Missing }
+}

@@ -64,7 +64,8 @@ priv const SKILLS_MOST: u64 = 200
 pub fn World.skills_for(w: World, t: Thread) -> Vec<wire.SkillRef> {
     let out: Vec<wire.SkillRef> = []
     if is_tidy(t) { return out }
-    w.skills.rows.for_each({ id, s => if !s.off && s.proposed.is_empty() && !s.hash.is_empty() && reaches(t, s.workspace, s.wide, s.rules) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
+    let hidden = w.mcp_disabled(t, "skill", t.host)
+    w.skills.rows.for_each({ id, s => if w.skill_in_scope(t, s) && !s.hash.is_empty() && !hidden.contains(s.name) && w.mcp_enabled(t, id, !s.off && reaches(t, s.workspace, s.wide, s.rules)) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
     out
 }
 
@@ -80,7 +81,7 @@ pub fn World.skill_download(w: World, by: Caller, id: str) -> http.Response {
 pub fn World.skills_as_text(w: World, t: Thread) -> str {
     let out = ""
     for s in w.skills.rows.values() {
-        if s.workspace != t.workspace { continue }
+        if !w.skill_in_scope(t, s) && (s.workspace != t.workspace || s.proposed.is_empty()) { continue }
         let state = if !s.proposed.is_empty() { "proposed, waits for a person" } else if s.off { "switched off" } else if !reaches(t, s.workspace, s.wide, s.rules) { "not for this conversation" } else { "you have it" }
         out.push("\n- ${s.name}: $state. ${short(one_line(s.about), 200)}")
     }
@@ -92,7 +93,15 @@ pub fn World.touch_skill(mut w: World, id: str) {
     if w.skills.find(id) is .Some(s) { w.touch("skilllist:${s.workspace}") }
 }
 
-priv fn World.skill_named(w: World, workspace: str, name: str) -> Option<Skill> {
+pub fn World.skill_in_scope(w: World, t: Thread, s: Skill) -> bool {
+    if !s.proposed.is_empty() { return false }
+    if s.workspace == t.workspace { return true }
+    if s.workspace != LIBRARY_ALL { return false }
+    if w.skill_named(t.workspace, s.name) is .Some(local) { return !local.proposed.is_empty() }
+    true
+}
+
+pub fn World.skill_named(w: World, workspace: str, name: str) -> Option<Skill> {
     let found: Option<Skill> = .None
     w.skills.rows.for_each({ _, s => if s.workspace == workspace && s.name == name { found = .Some(s.clone()) } })
     found
@@ -100,13 +109,20 @@ priv fn World.skill_named(w: World, workspace: str, name: str) -> Option<Skill> 
 
 // --- Files ---
 
-priv fn skill_text(f: wire.SkillFile) -> Option<str> {
+pub fn skill_text(f: wire.SkillFile) -> Option<str> {
     let bytes = std.enc.base64_decode_vec(f.data, .Standard) catch { _ => return .None }
     let text = (try std.text.from_utf8(bytes)).ok()?
     if text.contains("\0") { .None } else { .Some(text) }
 }
 
-priv fn text_file(path: str, text: str, run: bool) -> wire.SkillFile { wire.SkillFile { path: path.clone(), data: std.enc.base64_str(std.bytes.of_str(text), .Standard), run } }
+pub fn text_file(path: str, text: str, run: bool) -> wire.SkillFile { wire.SkillFile { path: path.clone(), data: std.enc.base64_str(std.bytes.of_str(text), .Standard), run } }
+
+pub fn World.flow_skill(mut w: World, workspace: str) -> Reply needs { Change } {
+    match w.keep_skill(Skill { id: new_id("sk"), workspace: workspace.clone(), created: now() }, [text_file("SKILL.md", FLOW_SKILL, false)]) {
+        .Ok(_) => .Say("Installed ichor-workflows.")
+        .Err(why) => .Say(why.clone())
+    }
+}
 
 /// Every provider wants a name and a description at the top. The name has to be the one of the folder.
 priv fn with_head(text: str, name: str, about: str) -> str {
@@ -138,7 +154,7 @@ priv fn first_words(text: str) -> str {
 }
 
 /// Checks the files of a skill and keeps them. `s` has everything else.
-priv fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>) -> Result<str, str> needs { Change } {
+pub fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>) -> Result<str, str> needs { Change } {
     if files.len() > wire.SKILL_FILES { return .Err("A skill has at most ${wire.SKILL_FILES} files.") }
     let size: u64 = 0
     let main = ""
@@ -170,14 +186,17 @@ priv fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>
     s.hash = sha256(std.json.encode(out))
     s.updated = now()
     let id = s.id.clone()
+    let before = w.skill_snapshot(id)
     w.skill_files.put(SkillFiles { id: id.clone(), files: out })
     w.skills.put(move s)
+    w.skill_edition(id, before)
     w.touch_skill(id)
     .Ok(id)
 }
 
 pub fn World.drop_skill(mut w: World, id: str) needs { Change } {
     let .Some(s) = w.skills.rows.get_cloned(id) else { return }
+    if s.proposed.is_empty() { let _ = w.record_edit(s.workspace, "skill", id, s.name, w.skill_snapshot(id), "") }
     w.skills.drop(id)
     w.skill_files.drop(id)
     w.touch("skilllist:${s.workspace}")
@@ -186,6 +205,7 @@ pub fn World.drop_skill(mut w: World, id: str) needs { Change } {
 
 pub fn World.accept_skill(mut w: World, id: str) needs { Change } {
     let _ = w.skills.edit(id, { mut s => s.proposed = "" })
+    w.skill_edition(id, "")
     w.touch_skill(id)
 }
 
@@ -207,7 +227,7 @@ priv fn read_git_address(mut f: SkillFetch) -> Result<(), str> {
         }
     }
     let user = if url.contains("://") { host_of_url(url) } else { "" }
-    if user.contains("@") && (user.contains(":") || url.starts_with("http")) && !url.starts_with("ssh://") { return .Err("Take the password out of the address. The workers use their own access to Git.") }
+    if user.contains("@") && (user.contains(":") || url.starts_with("http")) && !url.starts_with("ssh://") { return .Err("Take the password out of the address. The work servers use their own access to Git.") }
     if f.folder.starts_with("/") { f.folder = f.folder[1..f.folder.len()].clone() }
     if f.folder.ends_with("/") { f.folder = f.folder[0..f.folder.len() - 1].clone() }
     if !f.folder.is_empty() && !wire.is_skill_path(f.folder) { return .Err("This folder cannot be used.") }
@@ -223,7 +243,7 @@ priv fn World.fetch_skill(mut w: World, f: SkillFetch) needs { Change } {
     job.at = now()
     w.fetching.insert(id, job)
     if w.bots.rows.get_cloned(f.from) is .Some(b) { w.look(b.host, home_place(b), .Skill { folder: f.folder.clone() }, part) }
-    else { w.look(w.fetching_host(), .Scratch { thread: "skills" }, .Skill { url: f.url.clone(), branch: f.branch.clone(), folder: f.folder.clone() }, part) }
+    else { w.look(w.fetching_host(f.workspace), .Scratch { thread: "skills" }, .Skill { url: f.url.clone(), branch: f.branch.clone(), folder: f.folder.clone() }, part) }
     w.touch("skilllist:${f.workspace}")
     if !w.looks_for(part) { if w.seen.get_cloned(part) is .Some(a) { w.skill_answer(part, a) } }
 }
@@ -249,7 +269,7 @@ pub fn World.skill_answer(mut w: World, part: str, a: Answer) needs { Change } {
         // A bot proposed it, so the bot hears what went wrong.
         let list: Vec<str> = []
         for o in f.others { list.push("- ${o.folder}") }
-        w.say(f.thread, .Noe, "", if why.is_empty() { "There are several skills at this address. Propose one of these folders:\n${std.text.join(list, "\n")}" } else { "The skill was not proposed. $why" }, [])
+        w.say(f.thread, .Ichor, "", if why.is_empty() { "There are several skills at this address. Propose one of these folders:\n${std.text.join(list, "\n")}" } else { "The skill was not proposed. $why" }, [])
         return
     }
     f.error = why
@@ -258,7 +278,7 @@ pub fn World.skill_answer(mut w: World, part: str, a: Answer) needs { Change } {
     if !f.skill.is_empty() { w.touch_skill(f.skill) }
 }
 
-priv fn World.take_skill(mut w: World, f: SkillFetch, pack: wire.SkillPack) -> Result<(), str> needs { Change } {
+pub fn World.take_skill(mut w: World, f: SkillFetch, pack: wire.SkillPack) -> Result<(), str> needs { Change } {
     if w.skills.rows.get_cloned(f.skill) is .Some(old) {
         old.commit = pack.commit.clone()
         old.edited = false
@@ -311,7 +331,7 @@ pub fn World.propose_skill(mut w: World, by: Caller, a: ProposeSkill) -> Result<
 
 priv fn file_key(path: str) -> str { sha256(path)[0..16].clone() }
 
-priv fn World.files_of(w: World, id: str) -> Vec<wire.SkillFile> { match w.skill_files.find(id) { .Some(f) => f.files.clone(), .None => [] } }
+pub fn World.files_of(w: World, id: str) -> Vec<wire.SkillFile> { match w.skill_files.find(id) { .Some(f) => f.files.clone(), .None => [] } }
 
 priv fn skill_url(id: str, path: str) -> str {
     let out = "/settings/skills/$id?file="
@@ -322,6 +342,13 @@ priv fn skill_url(id: str, path: str) -> str {
 pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(2)
     match id {
+        "registry" => return w.search_registry(q)
+        "slash" => {
+            let owner = Whose.Person(q.user.clone())
+            let off = w.pref(owner, "composer.skills") == "off"
+            w.set_pref(owner, "composer.skills", if off { "" } else { "off" })
+            return .Go("/settings/skills")
+        }
         "install" => {
             let f = SkillFetch { workspace: q.workspace.clone(), url: q.field("url"), branch: q.field("branch").trim(), folder: q.field("folder").trim() }
             if read_git_address(mut f) is .Err(why) { return .Wrong { form: "skill-install", message: why } }
@@ -363,6 +390,7 @@ pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let .Some(s) = w.skills.rows.get_cloned(id) else { return .Missing }
     if s.workspace != q.workspace { return .Missing }
+    let before = w.skill_snapshot(id)
     match q.at(3) {
         "switch" => { let _ = w.skills.edit(id, { mut x => x.off = !x.off }) }
         "remove" => {
@@ -416,6 +444,7 @@ pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         _ => return .Missing
     }
+    if q.at(3) == "switch" || q.at(3) == "reach" { w.skill_edition(id, before) }
     w.touch_skill(id)
     .Done
 }
@@ -430,7 +459,16 @@ pub fn World.skills_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     settings_frame(mut h, "Skills")
     kit.say(mut h, "muted", "A skill tells the models how to do something. Every conversation on every server gets the ones that apply to it.")
+    let off = w.pref(.Person(q.user.clone()), "composer.skills") == "off"
+    kit.button(mut h, "skills.slash", if off { "Show skills in the / menu" } else { "Hide skills from the / menu" }, "", .Ghost, .Post("/settings/skills/slash"))
+    kit.open(mut h, "details", [("class", "replace")])
+    kit.elem(mut h, "summary", [("data-c", "registry.open")], "Search the skills registry")
+    kit.form_open(mut h, "registry", "/settings/skills/registry")
+    kit.input(mut h, "registry", kit.Field { name: "search", label: "Search skills.sh", value: "", hint: "The search goes to skills.sh and the results are shared in this workspace.", required: true })
+    kit.form_end(mut h, "registry", "Search")
+    kit.close(mut h, "details")
     h.safe(w.draw_skills(q.workspace))
+    w.mcp_discovery_form(mut h, q.workspace)
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "install-skill", "Install a skill")
@@ -459,6 +497,7 @@ priv fn short_commit(c: str) -> str { if c.len() > 7 { c[0..7].clone() } else { 
 pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "skilllist"), ("class", "stack")])
+    w.draw_mcp_registry(mut h, workspace)
     let any = false
     for id in w.fetching.keys() {
         let .Some(f) = w.fetching.get_cloned(id) else { continue }
@@ -472,7 +511,7 @@ pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.
             any = true
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
-            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/skills/${s.id}"), ("data-c", "skills.open")], s.name)
+            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/skills/${s.id}"), ("data-c", "skills.open"), ("translate", "no")], s.name)
             if first { kit.badge(mut h, .Ask, "Proposed") } else {
                 if s.off { kit.badge(mut h, .Idle, "Off") }
                 kit.button(mut h, "skills.switch", if s.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/skills/${s.id}/switch"))
@@ -483,7 +522,8 @@ pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.
             kit.end(mut h)
         }
     }
-    if !any { kit.empty(mut h, "No skills yet", "Install one from Git, write one here, or let a bot propose one of its own.") }
+    if !any { kit.empty(mut h, "No skills yet", "Install one from Git, write one here, or let a God propose one of its own.") }
+    w.mcp_inventory(mut h, workspace, true)
     kit.end(mut h)
     h.finish()
 }
@@ -495,7 +535,7 @@ priv fn World.draw_fetch(w: World, mut h: http.HtmlBuf, id: str, f: SkillFetch) 
     let waiting = f.error.is_empty() && f.others.is_empty()
     kit.dot(mut h, if waiting { .Busy } else if f.error.is_empty() { .Ask } else { .Bad }, if waiting { "Fetching" } else if f.error.is_empty() { "Choose" } else { "Failed" })
     let place = if f.url.is_empty() { w.name_from(f.from) } else { f.url.clone() }
-    kit.elem(mut h, "span", [("class", "grow wraps")], if waiting { "A worker fetches $place" } else if f.error.is_empty() { "$place has several skills. Take the ones you want." } else { "$place could not be fetched" })
+    kit.elem(mut h, "span", [("class", "grow wraps")], if waiting { "A work server fetches $place" } else if f.error.is_empty() { "$place has several skills. Take the ones you want." } else { "$place could not be fetched" })
     // Also while it runs: a worker that went away never answers.
     kit.button(mut h, "skills.fetch-close", "Close", "x", .Icon, .Post("/settings/skills/fetch/$id/close"))
     kit.end(mut h)
@@ -504,7 +544,7 @@ priv fn World.draw_fetch(w: World, mut h: http.HtmlBuf, id: str, f: SkillFetch) 
         let o = f.others[i].clone()
         kit.div(mut h, "line tool-row")
         kit.div(mut h, "grow")
-        kit.elem(mut h, "div", [("class", "strong wraps")], if o.name.is_empty() { o.folder.clone() } else { o.name.clone() })
+        kit.elem(mut h, "div", [("class", "strong wraps"), ("translate", "no")], if o.name.is_empty() { o.folder.clone() } else { o.name.clone() })
         kit.say(mut h, "muted small", short(one_line(o.about), 200))
         kit.end(mut h)
         kit.button(mut h, "skills.take", "Install", "", .Plain, .Post("/settings/skills/fetch/$id/take/$i"))
@@ -579,7 +619,7 @@ pub fn World.draw_skill(w: World, id: str) -> http.SafeHtml needs { std.sys.Cloc
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of("Skills"))
-    kit.elem(mut h, "h3", [("class", "grow wraps")], s.name)
+    kit.elem(mut h, "h3", [("class", "grow wraps"), ("translate", "no")], s.name)
     if !s.proposed.is_empty() { kit.badge(mut h, .Ask, "Proposed") } else if s.off { kit.badge(mut h, .Idle, "Off") }
     kit.end(mut h)
     kit.say(mut h, "", s.about)

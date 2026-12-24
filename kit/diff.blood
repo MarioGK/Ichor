@@ -27,6 +27,23 @@ priv struct DiffFile {
     total: u64 = 0,
 }
 
+/// How the files of a patch are drawn. `control` begins the names of all controls.
+pub struct PatchLook {
+    pub control: str,
+    /// Lines can be chosen for a comment, under this name.
+    pub line_control: str = "",
+    /// Each file has a button that opens this menu. See `web/diffs.js`.
+    pub menu: str = "",
+    /// An address that answers with the lines between two groups. It gets `file`, `from`, `to` and `old`.
+    pub gaps: str = "",
+    /// Files start folded, except a single one.
+    pub fold: bool = false,
+    /// The file that starts open whatever else is said.
+    pub show: str = "",
+    /// What there is to say about files that are not text, by their path.
+    pub notes: Vec<(str, str)> = [],
+}
+
 /// The changes of a patch. Each line has the id `file:side:line`, where comments can be attached.
 pub fn patch(mut h: http.HtmlBuf, control: str, patch: str, line_control: str = "") {
     let files = read_patch(patch)
@@ -42,35 +59,86 @@ pub fn patch(mut h: http.HtmlBuf, control: str, patch: str, line_control: str = 
             removed += f.removed
         }
     }
-    // A live update keeps the view and the open files. The class is kept too, so this is a `section`: a `div` that
-    // stood here before, such as an empty state, would become the patch and keep its own class.
-    open(mut h, "section", [("class", "patch"), ("data-preserve-attr", "class")])
+    // A live update keeps the open files. This is a `section`: a `div` that stood here before, such as an empty state,
+    // would become the patch and keep its own class.
+    open(mut h, "section", [("class", "patch")])
     div(mut h, "patch-bar")
     elem(mut h, "span", [], if files.len() == 1 { "1 file" } else { "${files.len()} files" })
     counts(mut h, added, removed)
     elem(mut h, "span", [("class", "grow")], "")
-    button(mut h, "$control.split", "Side by side", "", .Ghost, .Here("el.closest('.patch').classList.toggle('split'); el.setAttribute('aria-pressed', el.closest('.patch').classList.contains('split'))"))
+    split_button(mut h, control)
     end(mut h)
+    draw_files(mut h, files, PatchLook { control: control.clone(), line_control: line_control.clone() })
+    close(mut h, "section")
+}
+
+/// One switch for all patches of the page. The browser tells the brain, so that it stays.
+pub fn split_button(mut h: http.HtmlBuf, control: str) {
+    button(mut h, "$control.split", "Side by side", "", .Ghost, .Here("ichor.diffs.turn('split')"))
+}
+
+/// Only the files, for a page that has a frame of its own around them.
+pub fn patch_files(mut h: http.HtmlBuf, patch: str, look: PatchLook) { draw_files(mut h, read_patch(patch), look) }
+
+/// The id of a file on the page.
+pub fn patch_id(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let sum = std.crypto.sha256(path)
+    for i in 0..8 { out.push_hex(sum[i].to_u64(), 2, .Lower) }
+    "f-${out.to_str() ?? ""}"
+}
+
+/// Files that check others, by the names that people usually give them.
+pub fn is_test(path: str) -> bool {
+    let low = std.text.lower(path)
+    let parts = low.split("/")
+    for i in 0..parts.len() {
+        if i + 1 < parts.len() && ["test", "tests", "__tests__", "spec", "specs", "__mocks__", "__snapshots__", "testdata"].any({ t => t == parts[i] }) { return true }
+    }
+    let name = parts[parts.len() - 1].clone()
+    [".test.", ".spec.", "_test.", "_tests.", "_spec.", ".snap"].any({ t => name.contains(t) }) || name.starts_with("test_")
+}
+
+/// The first line of a file: its name, what happened to it and how much.
+pub fn file_head(mut h: http.HtmlBuf, look: PatchLook, path: str, name: str, badge_text: str, added: u64, removed: u64) {
+    open(mut h, "summary", [("data-c", "${look.control}.file")])
+    elem(mut h, "span", [("class", "path")], name)
+    if badge_text == "added" { elem(mut h, "span", [("class", "badge good")], "added") }
+    if badge_text == "deleted" { elem(mut h, "span", [("class", "badge bad")], "deleted") }
+    counts(mut h, added, removed)
+    if !look.menu.is_empty() {
+        open(mut h, "button", [
+            ("type", "button"), ("class", "btn ghost icon file-more"), ("data-c", "${look.control}.file-menu"), ("popovertarget", look.menu.clone()),
+            ("data-path", path.clone()), ("data-gone", if badge_text == "deleted" { "1" } else { "" }), ("title", "More for this file"), ("aria-label", "More for this file"),
+        ])
+        icon(mut h, "more")
+        close(mut h, "button")
+    }
+    close(mut h, "summary")
+}
+
+/// The attributes of the frame of a file.
+pub fn file_attrs(path: str, is_open: bool) -> Vec<(str, str)> {
+    let attrs: Vec<(str, str)> = [("class", "file"), ("id", patch_id(path)), ("data-file", path.clone()), ("data-preserve-attr", "open")]
+    if is_test(path) { attrs.push(("data-test", "")) }
+    if is_open { attrs.push(("open", "")) }
+    attrs
+}
+
+priv fn draw_files(mut h: http.HtmlBuf, files: Vec<DiffFile>, look: PatchLook) {
     let shown = if files.len() > MAX_FILES { MAX_FILES } else { files.len() }
     for i in 0..shown {
         if files.get_view(i) is .Some(f) {
             let path = if f.new.is_empty() { f.old.clone() } else { f.new.clone() }
-            let attrs: Vec<(str, str)> = [("class", "file"), ("data-preserve-attr", "open")]
-            if f.total <= BIG_FILE { attrs.push(("open", "")) }
-            open(mut h, "details", attrs)
-            open(mut h, "summary", [("data-c", "$control.file")])
+            let is_open = if look.fold { look.show == path || (look.show.is_empty() && files.len() == 1) } else { f.total <= BIG_FILE || look.show == path }
+            open(mut h, "details", file_attrs(path, is_open))
             let name = if !f.old.is_empty() && !f.new.is_empty() && f.old != f.new { "${f.old} → ${f.new}" } else { path.clone() }
-            elem(mut h, "span", [("class", "path")], name)
-            if f.old.is_empty() && !f.new.is_empty() { elem(mut h, "span", [("class", "badge good")], "added") }
-            if f.new.is_empty() && !f.old.is_empty() { elem(mut h, "span", [("class", "badge bad")], "deleted") }
-            counts(mut h, f.added, f.removed)
-            close(mut h, "summary")
-            file_body(mut h, f, path.replace(" ", "%20"), line_control)
+            file_head(mut h, look, path, name, if f.old.is_empty() && !f.new.is_empty() { "added" } else if f.new.is_empty() && !f.old.is_empty() { "deleted" } else { "" }, f.added, f.removed)
+            file_body(mut h, f, path.replace(" ", "%20"), look)
             close(mut h, "details")
         }
     }
     if files.len() > shown { say(mut h, "diff-note", "${files.len() - shown} more files are not shown.") }
-    close(mut h, "section")
 }
 
 /// A ```diff block. It may be a whole patch or only some `+` and `-` lines.
@@ -82,25 +150,66 @@ priv fn diff_block(mut h: http.HtmlBuf, code: str) {
         if files.get_view(i) is .Some(f) {
             let path = if f.new.is_empty() { f.old.clone() } else { f.new.clone() }
             if !path.is_empty() { say(mut h, "diff-path", path) }
-            file_body(mut h, f, "")
+            file_body(mut h, f, "", PatchLook { control: "" })
         }
     }
     end(mut h)
 }
 
-priv fn counts(mut h: http.HtmlBuf, added: u64, removed: u64) {
-    elem(mut h, "span", [("class", "plus")], "+$added")
-    elem(mut h, "span", [("class", "minus")], "−$removed")
+pub fn counts(mut h: http.HtmlBuf, added: u64, removed: u64) {
+    if added > 0 || removed == 0 { elem(mut h, "span", [("class", "plus")], "+$added") }
+    if removed > 0 { elem(mut h, "span", [("class", "minus")], "−$removed") }
 }
 
-priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str, line_control: str = "") {
-    div(mut h, "hunks")
-    for note in 0..f.notes.len() { say(mut h, "diff-note", f.notes.get_cloned(note) ?? "") }
+/// The colors of the old and the new text of a file. Each side is read from its start, because a comment or a text can go
+/// over many lines.
+priv struct Paint { language: str, old: Vec<Vec<syntax.Span>> = [], new: Vec<Vec<syntax.Span>> = [] }
+
+priv fn paint_of(path: str, hunk: DiffHunk) -> Paint {
+    let dot = path.rfind(".") ?? path.len()
+    let out = Paint { language: if dot < path.len() && !path[dot..path.len()].contains("/") { std.text.lower(path[dot + 1..path.len()]) } else { "" } }
+    if out.language.is_empty() { return out }
+    let before = syntax.start(out.language)
+    let after = syntax.start(out.language)
+    for i in 0..hunk.lines.len() {
+        let old: Vec<syntax.Span> = []
+        let new: Vec<syntax.Span> = []
+        if hunk.lines.get_view(i) is .Some(l) {
+            // A line of a packed file can be a megabyte.
+            if l.text.len() <= 2000 {
+                if l.sign != '+' { syntax.lex_line(mut before, l.text, mut old) }
+                if l.sign != '-' { syntax.lex_line(mut after, l.text, mut new) }
+            }
+        }
+        out.old.push(old)
+        out.new.push(new)
+    }
+    out
+}
+
+priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str, look: PatchLook) {
+    if look.line_control.is_empty() { div(mut h, "hunks") } else { open(mut h, "div", [("class", "hunks"), ("tabindex", "0"), ("role", "group"), ("aria-label", "Lines. The arrows choose one, Shift takes more, and Enter writes a comment.")]) }
+    let path = if f.new.is_empty() { f.old.clone() } else { f.new.clone() }
+    let note = ""
+    for n in look.notes { if n.0 == path { note = n.1.clone() } }
+    if !note.is_empty() { say(mut h, "diff-note", "$note.") }
+    else { for n in 0..f.notes.len() { say(mut h, "diff-note", f.notes.get_cloned(n) ?? "") } }
+    if note.is_empty() && f.hunks.is_empty() && f.notes.is_empty() { say(mut h, "diff-note", if f.old.is_empty() { "An empty file." } else { "No lines changed." }) }
     let left = MAX_LINES
+    // Where the last group ended, in the old and in the new text.
+    let old_end: u64 = 0
+    let new_end: u64 = 0
+    let gaps = !look.gaps.is_empty() && !f.new.is_empty() && !f.old.is_empty()
     for k in 0..f.hunks.len() {
         if left == 0 { break }
         if f.hunks.get_view(k) is .Some(hunk) {
-            if !hunk.head.is_empty() { say(mut h, "hunk", hunk.head.clone()) }
+            if !hunk.head.is_empty() {
+                let (old_from, new_from) = hunk_start(hunk)
+                if gaps && new_from > new_end + 1 { gap_row(mut h, look, path, new_end + 1, new_from - 1, old_from - (new_from - new_end - 1), hunk_words(hunk.head)) }
+                // A new or deleted file is one group from its first line to its last.
+                else if k > 0 || (!gaps && !f.old.is_empty() && !f.new.is_empty()) { say(mut h, "hunk", hunk.head.clone()) }
+            }
+            let paint = paint_of(path, hunk)
             let at: u64 = 0
             while at < hunk.lines.len() && left > 0 {
                 let same = sign_at(hunk.lines, at) == ' '
@@ -118,31 +227,91 @@ priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str, line_control: str =
                 left -= if size > left { left } else { size }
                 // Context is written twice, once per column. The stacked view hides the old copy.
                 h.raw(if same { "<div class=\"chg same\"><div class=\"olds\">" } else { "<div class=\"chg\"><div class=\"olds\">" })
-                for i in at..mid { pair_line(mut h, hunk.lines, i, if same { to } else { mid + (i - at) }, to, id, "old", line_control) }
+                for i in at..mid { pair_line(mut h, hunk.lines, i, if same { to } else { mid + (i - at) }, to, id, "old", look.line_control, paint.old) }
                 h.raw("</div><div class=\"news\">")
                 if same {
-                    for i in at..mid { pair_line(mut h, hunk.lines, i, to, to, id, "new", line_control) }
+                    for i in at..mid { pair_line(mut h, hunk.lines, i, to, to, id, "new", look.line_control, paint.new) }
                 } else {
                     for i in mid..to {
                         let k2 = i - mid
-                        pair_line(mut h, hunk.lines, i, if at + k2 < mid { at + k2 } else { to }, to, id, "new", line_control)
+                        pair_line(mut h, hunk.lines, i, if at + k2 < mid { at + k2 } else { to }, to, id, "new", look.line_control, paint.new)
                     }
                 }
                 h.raw("</div></div>")
                 at = to
             }
+            for i in 0..hunk.lines.len() {
+                if hunk.lines.get_view(i) is .Some(l) {
+                    if l.old > 0 { old_end = l.old }
+                    if l.new > 0 { new_end = l.new }
+                }
+            }
         }
     }
+    // How many lines follow is only known to the server.
+    if gaps && left > 0 && !f.hunks.is_empty() { gap_row(mut h, look, path, new_end + 1, 0, old_end + 1, "") }
     if f.total > MAX_LINES { say(mut h, "diff-note", "${f.total - MAX_LINES} more lines are not shown.") }
     end(mut h)
 }
+
+/// The first line of a group in the old and the new text.
+priv fn hunk_start(hunk: DiffHunk) -> (u64, u64) {
+    let old: u64 = 0
+    let new: u64 = 0
+    for i in 0..hunk.lines.len() {
+        if hunk.lines.get_view(i) is .Some(l) {
+            if old == 0 && l.old > 0 { old = l.old }
+            if new == 0 && l.new > 0 { new = l.new }
+            if old > 0 && new > 0 { break }
+        }
+    }
+    (old, new)
+}
+
+/// What Git says about the place of a group, such as the name of the function.
+priv fn hunk_words(head: str) -> str {
+    let at = head.find_from("@@", 2) ?? return ""
+    head[at + 2..head.len()].trim()
+}
+
+/// Lines that did not change. A click brings them from the server. `to` is 0 for everything until the end.
+pub fn gap_row(mut h: http.HtmlBuf, look: PatchLook, path: str, from: u64, to: u64, old: u64, words: str) {
+    let url = look.gaps.clone()
+    url.push("&file=")
+    std.url.encode_component(mut url, path)
+    open(mut h, "button", [("type", "button"), ("class", "hunk gap"), ("id", gap_id(path, from)), ("data-c", "${look.control}.gap"), ("data-on:click", "@post(${js("$url&from=$from&to=$to&old=$old")})")])
+    icon(mut h, "list")
+    elem(mut h, "span", [], if to == 0 { "Show the rest" } else if to == from { "Show 1 unchanged line" } else { "Show ${to - from + 1} unchanged lines" })
+    if !words.is_empty() { elem(mut h, "span", [("class", "gap-words")], words) }
+    close(mut h, "button")
+}
+
+pub fn gap_id(path: str, from: u64) -> str { "${patch_id(path)}-g$from" }
+
+/// The lines that come in place of a gap, inside of `gap_open`.
+pub fn gap_lines(mut h: http.HtmlBuf, look: PatchLook, path: str, from: u64, old: u64, text: Vec<str>) {
+    let lines: Vec<DiffLine> = []
+    for i in 0..text.len() { lines.push(DiffLine { sign: ' ', old: old + i, new: from + i, text: text[i].clone() }) }
+    let hunk = DiffHunk { head: "", lines }
+    let paint = paint_of(path, hunk)
+    let id = path.replace(" ", "%20")
+    div(mut h, "chg same")
+    h.raw("<div class=\"olds\">")
+    for i in 0..hunk.lines.len() { pair_line(mut h, hunk.lines, i, hunk.lines.len(), hunk.lines.len(), id, "old", look.line_control, paint.old) }
+    h.raw("</div><div class=\"news\">")
+    for i in 0..hunk.lines.len() { pair_line(mut h, hunk.lines, i, hunk.lines.len(), hunk.lines.len(), id, "new", look.line_control, paint.new) }
+    h.raw("</div></div>")
+}
+
+/// The place of a gap after its lines came. Close it with `end`.
+pub fn gap_open(mut h: http.HtmlBuf, path: str, from: u64) { open(mut h, "div", [("id", gap_id(path, from)), ("class", "gap-open")]) }
 
 priv fn sign_at(lines: Vec<DiffLine>, i: u64) -> u8 {
     if lines.get_view(i) is .Some(l) { l.sign } else { 0 }
 }
 
 /// One line. `other` is the line it replaced or was replaced by, when that is below `to`.
-priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, id: str, side: str, line_control: str) {
+priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, id: str, side: str, line_control: str, paint: Vec<Vec<syntax.Span>>) {
     let .Some(l) = lines.get_view(i) else { return }
     h.raw(match l.sign { '+' => "<div class=\"dl add\"", '-' => "<div class=\"dl del\"", _ => "<div class=\"dl\"" })
     let number = if side == "old" { l.old } else { l.new }
@@ -161,21 +330,52 @@ priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64,
     h.raw("</i><i>")
     if l.new > 0 { h.raw("${l.new}") }
     h.raw("</i><code>")
-    let marked = false
-    if l.sign != ' ' && other < to && lines.get_view(other) is .Some(o) {
-        marked = words(mut h, l.text.clone(), o.text.clone())
-    }
-    if !marked { h.text(l.text.clone()) }
+    let marks: Vec<(u64, u64)> = []
+    if l.sign != ' ' && other < to && lines.get_view(other) is .Some(o) { marks = words(l.text.clone(), o.text.clone()) }
+    painted(mut h, l.text.clone(), paint.get_cloned(i) ?? [], marks)
     h.raw("</code></div>")
 }
 
-/// Writes `line` with the words that `other` does not have marked. Says no when the two have little in common,
-/// because then everything would be marked.
-priv fn words(mut h: http.HtmlBuf, line: str, other: str) -> bool {
-    if line.len() > 500 || other.len() > 500 { return false }
+/// A line with the colors of its language, and with the changed words marked. A mark can begin in the middle of a word of
+/// the language, so both are cut where either begins or ends.
+priv fn painted(mut h: http.HtmlBuf, text: str, spans: Vec<syntax.Span>, marks: Vec<(u64, u64)>) {
+    let at: u64 = 0
+    let s: u64 = 0
+    let m: u64 = 0
+    while at < text.len() {
+        while s < spans.len() && (spans.get_cloned(s) ?? syntax.Span { start: 0, end: 0, tone: .Plain }).end <= at { s += 1 }
+        while m < marks.len() && marks[m].1 <= at { m += 1 }
+        let end = text.len()
+        let class = ""
+        if spans.get_cloned(s) is .Some(x) {
+            if x.start > at { end = std.num.min(end, x.start) } else {
+                class = tone_class(x.tone)
+                end = std.num.min(end, x.end)
+            }
+        }
+        let marked = false
+        if m < marks.len() {
+            if marks[m].0 > at { end = std.num.min(end, marks[m].0) } else {
+                marked = true
+                end = std.num.min(end, marks[m].1)
+            }
+        }
+        while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+        if marked { h.raw("<mark>") }
+        if class.is_empty() { h.text(text[at..end].clone()) } else { elem(mut h, "span", [("class", class)], text[at..end].clone()) }
+        if marked { h.raw("</mark>") }
+        at = end
+    }
+}
+
+/// The places of the words in `line` that `other` does not have. Nothing when the two have little in common, because then
+/// everything would be marked.
+priv fn words(line: str, other: str) -> Vec<(u64, u64)> {
+    let none: Vec<(u64, u64)> = []
+    if line.len() > 500 || other.len() > 500 { return none }
     let a = tokens_of(line)
     let b = tokens_of(other)
-    if a.len() > 150 || b.len() > 150 { return false }
+    if a.len() > 150 || b.len() > 150 { return none }
     let wide = b.len() + 1
     // Longest common subsequence, filled from the end.
     let table: Vec<u64> = []
@@ -217,19 +417,17 @@ priv fn words(mut h: http.HtmlBuf, line: str, other: str) -> bool {
             y += 1
         }
     }
-    if common * 3 < all { return false }
-    let at: u64 = 0
-    while at < a.len() {
-        let keep = kept.get_cloned(at) ?? true
-        let run = std.bytes.Bytes.new()
-        while at < a.len() && (kept.get_cloned(at) ?? true) == keep {
-            run.push_str(a.get_cloned(at) ?? "")
-            at += 1
+    if common * 3 < all { return none }
+    let out: Vec<(u64, u64)> = []
+    let place: u64 = 0
+    for i in 0..a.len() {
+        let size = (a.get_cloned(i) ?? "").len()
+        if !(kept.get_cloned(i) ?? true) {
+            if !out.is_empty() && out[out.len() - 1].1 == place { out[out.len() - 1].1 = place + size } else { out.push((place, place + size)) }
         }
-        let text = run.to_str() catch { std.Malformed => "" }
-        if keep { h.text(text) } else { elem(mut h, "mark", [], text) }
+        place += size
     }
-    true
+    out
 }
 
 /// Words, runs of spaces and single signs.
@@ -386,4 +584,12 @@ priv fn range_of(text: str, sign: str) -> Option<(u64, u64)> {
     // Numbers from outside must not overflow the counting later.
     if start > 1000000000 || count > 1000000000 { return .None }
     .Some((start, count))
+}
+
+/// A text with its button to copy it.
+pub fn code_block(mut h: http.HtmlBuf, label: str, text: str) {
+    code_open(mut h, label)
+    h.raw("<pre class=\"code-source\"><code>")
+    h.text(text)
+    h.raw("</code></pre></div>")
 }

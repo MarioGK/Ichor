@@ -1,0 +1,170 @@
+/// Safe copies: what a thread did not commit or push also lies on another server, so that the loss of one server loses
+/// little. After a turn, and every ten minutes while one runs, the server of the thread packs its folder as for a move,
+/// and another server for work keeps the pack. Only the newest one is kept, and nothing goes to the server of the project.
+namespace brain
+
+/// The safe copy of a thread. The id is the one of the thread.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "safe_copies")
+pub struct SafeCopy {
+    pub id: str,
+    /// The server of the thread when it was made, and the one that keeps it.
+    pub home: str = "",
+    pub keeper: str = "",
+    pub at: u64 = 0,
+    pub luggage: wire.Luggage = wire.Luggage {},
+    /// Why the last try made none.
+    pub problem: str = "",
+}
+
+/// A copy that is being made: what was packed and where it goes.
+pub struct SafeWork { pub host: str, pub keeper: str, pub since: u64, pub luggage: wire.Luggage = wire.Luggage {} }
+
+priv const SAFE_SOON_MS: u64 = 5_000
+priv const SAFE_AGAIN_MS: u64 = 600_000
+/// So many at the same time, because each one goes through the brain.
+priv const SAFE_AT_ONCE: u64 = 2
+
+/// Whether this thread has files that a copy can save.
+priv fn World.safe_wanted(w: World, t: Thread) -> bool {
+    if t.host.is_empty() || !t.folder.is_empty() || !t.room.is_empty() || w.is_room(t.id) || w.copies_off(t.workspace) { return false }
+    let place = w.place_of(t, t.branch)
+    if place is .Project { thread, suite, .. } { return suite.folder.is_empty() && thread == t.id }
+    place is .Scratch { .. }
+}
+
+/// The server that keeps the copy: the same as before when it is there, else the one with the most free disk.
+priv fn World.safe_keeper(w: World, t: Thread) -> str needs { std.sys.Clock } {
+    let before = match w.safe_copies.find(t.id) { .Some(c) => c.keeper.clone(), .None => "" }
+    let best = ""
+    let most: u64 = 0
+    for h in w.hosts_for(t.workspace) {
+        // A rented machine goes away by itself.
+        if h.role != .Workers || h.id == t.host || !h.moves || !h.machine.is_empty() || !w.reachable(h.id) || w.is_full(h.id) { continue }
+        if h.id == before { return before }
+        let free = match w.loads.get_view(h.id) { .Some(l) => l.disk_free + 1, .None => 1 }
+        if free > most {
+            most = free
+            best = h.id.clone()
+        }
+    }
+    best
+}
+
+pub fn World.safe_after_turn(mut w: World, thread: str) needs { Change } { w.safe_due.insert(thread.clone(), now() + SAFE_SOON_MS) }
+
+/// The copy belongs to a server that the thread has left.
+pub fn World.safe_forget(mut w: World, thread: str) needs { Change } {
+    if w.safe_copies.rows.get_cloned(thread) is .Some(c) {
+        w.drop_pack(c)
+        w.safe_copies.drop(thread)
+    }
+    w.safe_after_turn(thread)
+}
+
+pub fn World.drop_pack(mut w: World, c: SafeCopy) needs { Change } {
+    if !c.luggage.pack.is_empty() && w.reachable(c.keeper) { w.look(c.keeper, .Safe, .Files { work: .Drop { path: c.luggage.pack.clone() } }, "gone:safe-${c.id}") }
+}
+
+pub fn World.tick_safe(mut w: World) needs { Change } {
+    let at = now()
+    // A turn that runs for long.
+    if at > w.safe_looked + 60_000 {
+        w.safe_looked = at
+        let long: Vec<str> = []
+        w.threads.rows.for_each({ id, t => if t.state == .Running && !t.turn.is_empty() && !w.safe_due.contains(id) && !w.safe_work.contains(id) {
+            let last = match w.safe_copies.find(id) { .Some(c) => c.at, .None => 0 }
+            let began = match w.turns.find(t.turn) { .Some(x) => x.started, .None => 0 }
+            if began > 0 && std.num.max(last, began) + SAFE_AGAIN_MS < at { long.push(id.clone()) }
+        } })
+        for id in long { w.safe_due.insert(id.clone(), at) }
+        for id in w.safe_work.keys() {
+            let late = match w.safe_work.get_view(id) { .Some(x) => x.since + 2 * SAFE_AGAIN_MS < at, .None => false }
+            if late { w.unship("safe:$id"); let _ = w.safe_work.remove(id) }
+        }
+    }
+    for id in w.safe_due.keys() {
+        if w.safe_work.len() >= SAFE_AT_ONCE { return }
+        if (w.safe_due.get_cloned(id) ?? 0) > at || w.safe_work.contains(id) || w.is_moving(id) { continue }
+        let .Some(t) = w.threads.rows.get_cloned(id) else { let _ = w.safe_due.remove(id); continue }
+        let able = match w.hosts.find(t.host) { .Some(h) => h.moves, .None => false }
+        let keeper = if able && w.safe_wanted(t) { w.safe_keeper(t) } else { "" }
+        if keeper.is_empty() || !w.reachable(t.host) {
+            let _ = w.safe_due.remove(id)
+            continue
+        }
+        let _ = w.safe_due.remove(id)
+        let known = match w.safe_copies.find(id) { .Some(c) => if c.keeper == keeper && c.home == t.host { c.luggage.print.clone() } else { "" }, .None => "" }
+        w.safe_work.insert(id.clone(), SafeWork { host: t.host.clone(), keeper, since: at })
+        w.look(t.host, w.move_place(t), .Leave { what: wire.Leaving { id: "safe-${random_hex(8)}", known } }, "safe:$id")
+    }
+}
+
+/// The folder is packed.
+pub fn World.safe_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = part[5..part.len()].clone()
+    let .Some(x) = w.safe_work.remove(id) else { return }
+    let c = w.safe_copies.rows.get_cloned(id) ?? SafeCopy { id: id.clone() }
+    let l = std.json.decode<wire.Luggage>(answer.text) ?? wire.Luggage {}
+    if !answer.error.is_empty() || l.id.is_empty() {
+        c.problem = answer.error.clone()
+        w.safe_copies.put(move c)
+        return
+    }
+    if l.pack.is_empty() {
+        // Nothing changed since the last one, or there is nothing to save.
+        c.at = now()
+        c.problem = ""
+        if l.kind == .Nothing || l.print != c.luggage.print { c.luggage = l.clone(); c.home = x.host.clone(); c.keeper = x.keeper.clone() }
+        w.safe_copies.put(move c)
+        return
+    }
+    let work = SafeWork { host: x.host.clone(), keeper: x.keeper.clone(), since: now(), luggage: l.clone() }
+    w.safe_work.insert(id.clone(), move work)
+    w.ship(Cargo { job: "safe:$id", from: x.host.clone(), from_place: .Packs, from_path: l.pack.clone(), to: x.keeper.clone(), to_place: .Safe, to_path: l.pack.clone(), size: l.size })
+}
+
+/// The pack lies on the other server. The one before it can go.
+pub fn World.safe_shipped(mut w: World, id: str, error: str) needs { Change } {
+    let .Some(x) = w.safe_work.remove(id) else { return }
+    let old = w.safe_copies.rows.get_cloned(id)
+    if !error.is_empty() {
+        let c = old ?? SafeCopy { id: id.clone() }
+        c.problem = error.clone()
+        w.safe_copies.put(move c)
+        return
+    }
+    if w.reachable(x.host) { w.look(x.host, .Packs, .Files { work: .Drop { path: x.luggage.pack.clone() } }, "gone:pack-$id") }
+    if old is .Some(c) { w.drop_pack(c) }
+    // The thread may have moved or gone meanwhile. Then nobody needs this copy.
+    let home = match w.threads.find(id) { .Some(t) => t.host.clone(), .None => "" }
+    let made = SafeCopy { id: id.clone(), home: x.host.clone(), keeper: x.keeper.clone(), at: now(), luggage: x.luggage.clone() }
+    if home != x.host {
+        w.drop_pack(made)
+        return
+    }
+    w.safe_copies.put(move made)
+}
+
+/// Fills a move with the safe copy of its thread. False when there is none that helps.
+pub fn World.pack_from_safe(w: World, mut m: Move) -> bool needs { std.sys.Clock } {
+    let .Some(c) = w.safe_copies.rows.get_cloned(m.id) else { return false }
+    if c.home != m.from || c.luggage.pack.is_empty() || !w.reachable(c.keeper) { return false }
+    m.step = .Carrying
+    m.safe = c.at
+    m.keeper = c.keeper.clone()
+    m.luggage = c.luggage.clone()
+    true
+}
+
+/// What a person should know before a thread leaves a server that does not answer.
+pub fn World.safe_words(w: World, t: Thread, name: str) -> str needs { std.sys.Clock } {
+    if w.safe_copies.rows.get_cloned(t.id) is .Some(c) {
+        if c.home == t.host && !c.luggage.pack.is_empty() {
+            if w.reachable(c.keeper) { return "$name does not answer. There is a safe copy of the files from ${ago_text(now(), c.at)}. What changed after that stays on $name." }
+            return "$name does not answer, and neither does ${w.server_name(c.keeper)}, which has the safe copy of the files. The thread would start with what was pushed."
+        }
+    }
+    "$name does not answer, and there is no safe copy of the files. The thread starts with what was pushed."
+}

@@ -1,0 +1,255 @@
+/// Servers in trouble: too little memory or disk, processors that are too busy, and disks that everything waits for. The
+/// menu says so, names the threads that take most, and each browser can hide it for a while.
+///
+/// A level begins at one value and ends only well below it, so a warning does not flicker.
+namespace brain
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Trouble { None, Raised, Severe }
+
+priv fn Trouble.rank(t: Trouble) -> u64 { match t { .None => 0, .Raised => 1, .Severe => 2 } }
+
+/// One kind of trouble of a server. `since` names the time when it began, and a new one has another.
+pub struct Strained { pub kind: str, pub level: Trouble = Trouble.None, pub since: u64 = 0 }
+
+/// A server stood still. `id` is the time when it was heard.
+pub struct Frozen { pub id: u64, pub host: str, pub seconds: u64, pub load: u64, pub cores: u64 }
+
+pub const STRAINS: [str; 4] = ["memory", "disk", "cpu", "io"]
+
+/// Below 40 percent of where it began it is over.
+priv fn holds(old: Trouble, level: Trouble, value: u64, limit: u64) -> bool { limit > 0 && value >= (if old.rank() >= level.rank() { limit * 4 / 10 } else { limit }) }
+
+priv fn grade(old: Trouble, value: u64, raised: u64, severe: u64) -> Trouble {
+    if holds(old, .Severe, value, severe) { .Severe } else if holds(old, .Raised, value, raised) { .Raised } else { .None }
+}
+
+/// Free space, so less is worse. It is over with a quarter more than the limit.
+priv fn grade_disk(old: Trouble, free: u64, raised: u64, severe: u64) -> Trouble {
+    if free < severe || (old == .Severe && free < severe * 5 / 4) { return .Severe }
+    if free < raised || (old != .None && free < raised * 5 / 4) { .Raised } else { .None }
+}
+
+priv const GIB: u64 = 1_073_741_824
+
+/// A limit that somebody set for this server, or 0.
+pub fn World.warn_at(w: World, host: str, kind: str) -> u64 { std.num.min(std.num.parse_u64(w.pref(.Host(host.clone()), "fleet.warn.$kind")) ?? 0, 1_000_000) }
+
+pub fn World.judge_strain(mut w: World, host: str) needs { Change } {
+    let .Some(l) = w.loads.get_cloned(host) else { return }
+    let old = w.fleet.strained.get_cloned(host) ?? []
+    let s = l.strain.clone()
+    let used = l.memory * 100 / std.num.max(1, l.memory_total)
+    let out: Vec<Strained> = []
+    let turned = false
+    for kind in STRAINS {
+        let was = Strained { kind: kind.clone() }
+        for x in old { if x.kind == kind { was = x.clone() } }
+        let own = w.warn_at(host, kind)
+        let level: Trouble = match kind {
+            // Other programs that wait at a limit of their own also raise this number, so it counts only when memory is short.
+            "memory" => {
+                let short = used > 90
+                let by_wait: Trouble = if short { if grade(was.level, s.memory_full, 200, 1000).rank() >= grade(was.level, s.memory_some, 1000, 0).rank() { grade(was.level, s.memory_full, 200, 1000) } else { .Raised } } else { .None }
+                if by_wait == .None && own > 0 && used >= own { .Raised } else { by_wait }
+            }
+            "disk" => {
+                let total = std.num.max(1, disk_total(s))
+                let (raised, severe) = if disk_total(s) == 0 { (20 * GIB, 5 * GIB) } else { (std.num.min(20 * GIB, total * 15 / 100), std.num.min(5 * GIB, total * 5 / 100)) }
+                grade_disk(was.level, l.disk_free, std.num.max(raised, own * GIB), severe)
+            }
+            // Work that waits is only too much while the processors are nearly always busy.
+            "cpu" => if l.cpu > (if was.level == .None { 90 } else { 75 }) { grade(was.level, s.cpu_some, 2500, 6000) } else if own > 0 && l.cpu >= own { .Raised } else { .None }
+            _ => grade(was.level, s.io_full, 1000, 3000)
+        }
+        if level != was.level { turned = true }
+        out.push(Strained { kind: kind.clone(), level, since: if level == .None { 0 } else if was.since == 0 { now() } else { was.since } })
+    }
+    w.fleet.strained.insert(host.clone(), out)
+    if s.froze >= 5000 {
+        w.fleet.frozen.insert(host.clone(), Frozen { id: now(), host: host.clone(), seconds: s.froze / 1000, load: s.load / 100, cores: w.cores_of(host) })
+        turned = true
+    }
+    if turned {
+        w.touch("side")
+        w.touch("host:$host")
+    }
+}
+
+priv fn disk_total(s: wire.Strain) -> u64 {
+    for d in s.disks { if d.own { return d.total } }
+    0
+}
+priv fn World.cores_of(w: World, host: str) -> u64 { match w.hosts.find(host) { .Some(h) => h.about.cores, .None => 0 } }
+
+pub fn strain_words(kind: str) -> str { match kind { "memory" => "low on memory", "disk" => "almost out of disk space", "cpu" => "overloaded", _ => "waiting for its disk" } }
+
+/// What it means, in a sentence.
+pub fn World.strain_about(w: World, host: str, kind: str) -> str {
+    let l = w.loads.get_cloned(host) ?? wire.Load { cpu: 0, memory: 0, memory_total: 0, disk_free: 0, turns: 0 }
+    match kind {
+        "memory" => "${gigabytes(l.memory)} of ${gigabytes(l.memory_total)} are in use, and programs wait for more. When nothing is left, the system ends one."
+        "disk" => "${gigabytes(l.disk_free)} are free. Without room turns fail and nothing can be saved."
+        "cpu" => "Its processors are busy to ${l.cpu}%, and work waits for its turn. Everything there gets slower."
+        _ => "Programs stand still until the disk answers. Large copies or a failing disk do that."
+    }
+}
+
+pub fn gigabytes(bytes: u64) -> str {
+    let tenths = bytes * 10 / GIB
+    if tenths >= 100 || tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
+}
+
+/// The troubles of a server that count right now, worst first.
+pub fn World.strains_of(w: World, host: str) -> Vec<Strained> needs { std.sys.Clock } {
+    if !w.online(host) { return [] }
+    let out = (w.fleet.strained.get_cloned(host) ?? []).filter { x => x.level != .None }
+    out.sort_by({ a, b => b.level.rank().cmp(a.level.rank()) })
+    out
+}
+
+/// The three threads that take most of what is short.
+pub fn World.heaviest_threads(w: World, host: str, kind: str) -> Vec<wire.Heavy> {
+    let list: Vec<wire.Heavy> = match w.loads.get_view(host) { .Some(l) => l.strain.heavy.clone(), .None => [] }
+    // Less than a quarter of a processor is nothing.
+    list = list.filter { x => w.threads.has(x.thread) && (if kind == "cpu" { x.cpu >= 25 } else { x.memory > 0 }) }
+    if kind == "cpu" { list.sort_by({ a, b => b.cpu.cmp(a.cpu) }) } else { list.sort_by({ a, b => b.memory.cmp(a.memory) }) }
+    list.truncate(3)
+    list
+}
+
+/// Whether a thread is one of those that a warning names, for its row in the menu.
+pub fn World.weighs(w: World, t: Thread) -> str needs { std.sys.Clock } {
+    if t.host.is_empty() || t.turn.is_empty() { return "" }
+    for x in w.strains_of(t.host) {
+        if x.kind != "memory" && x.kind != "cpu" { continue }
+        if w.heaviest_threads(t.host, x.kind).any({ y => y.thread == t.id }) { return if x.kind == "cpu" { "Takes much of the processors of ${w.server_name(t.host)}" } else { "Takes much of the memory of ${w.server_name(t.host)}" } }
+    }
+    ""
+}
+
+// --- Hiding it ---
+
+/// What this browser hides: `<kind>=<since>@<until>`. It counts only for the same trouble, so one that comes back shows again.
+priv fn World.is_hidden_strain(w: World, session: str, host: str, x: Strained) -> bool needs { std.sys.Clock } {
+    for one in w.pref(.Device(session.clone()), "fleet.hide.$host").split(" ") {
+        let words = one.split("@")
+        if words.len() != 2 || words[0] != "${x.kind}=${x.since}" { continue }
+        let until = std.num.parse_u64(words[1]) ?? 1
+        if until == 0 || until > now() { return true }
+    }
+    false
+}
+
+/// The part of the menu about servers in trouble, and what `fleet.js` tells once.
+pub fn World.side_strain(w: World, mut h: http.HtmlBuf, session: str) needs { std.sys.Clock } {
+    let news: Vec<str> = []
+    for f in w.fleet.frozen.values() {
+        if f.id + 600_000 < now() { continue }
+        news.push("${f.id}|${w.server_name(f.host)} froze for ${f.seconds} s.|${if f.cores > 0 && f.load > f.cores { "Its processors are overloaded: load ${f.load} on ${f.cores}." } else { "It was too busy to answer, or it slept. Its load is ${f.load}." }}")
+    }
+    kit.elem(mut h, "i", [("hidden", ""), ("id", "fleet-news"), ("data-news", std.text.join(news, "\n"))], "")
+    let list: Vec<(str, Strained)> = []
+    let hosts: Vec<str> = []
+    for x in w.hosts.rows.values() {
+        for s in w.strains_of(x.id) {
+            if w.is_hidden_strain(session, x.id, s) { continue }
+            list.push((x.id.clone(), s.clone()))
+            if !hosts.contains(x.id) { hosts.push(x.id.clone()) }
+        }
+    }
+    // Only who can do something about it hears of it here.
+    if list.is_empty() || !w.workspace_ids().any({ id => w.rights_in(session, id).contains("servers.manage") }) { return }
+    let severe = list.any({ x => x.1.level == .Severe })
+    let text = if hosts.len() == 1 {
+        let words: Vec<str> = []
+        for x in list { words.push(strain_words(x.1.kind)) }
+        "${w.server_name(hosts[0])} is ${std.text.join(words, " and ")}"
+    } else { "${hosts.len()} servers are in trouble" }
+    let to = if hosts.len() == 1 { "/menu/h/${hosts[0]}" } else { "/menu/h" }
+    kit.open(mut h, "button", [("type", "button"), ("class", if severe { "item strain severe" } else { "item strain" }), ("data-c", "side.strain"), ("title", text.clone()), ("data-menu-open", to), ("aria-haspopup", "menu")])
+    kit.icon(mut h, "pulse")
+    kit.elem(mut h, "span", [("class", "grow")], text)
+    kit.close(mut h, "button")
+}
+
+/// `/menu/h/<server>`: what is wrong, which threads take most, and hiding it. `/menu/h` lists the servers in trouble.
+pub fn World.host_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Change } {
+    let host = q.at(2)
+    if host.is_empty() {
+        let list: Vec<kit.Choice> = []
+        for x in w.hosts.rows.values() {
+            let s = w.strains_of(x.id).filter { issue => !w.is_hidden_strain(q.session, x.id, issue) }
+            if !s.is_empty() { list.push(kit.Choice { control: "strain.server", label: x.name.clone(), sign: w.host_sign(x), note: strain_words(s[0].kind), act: .Menu("/menu/h/${x.id}") }) }
+        }
+        return .Some(kit.choices("Servers in trouble", "", list, []))
+    }
+    let x = w.hosts.rows.get_cloned(host)?
+    let strains = w.strains_of(host).filter { issue => !w.is_hidden_strain(q.session, host, issue) }
+    let more = q.at(3)
+    if more == "thread" {
+        let t = w.threads.rows.get_cloned(q.at(4))?
+        if t.host != host || t.workspace != q.workspace { return .None }
+        let list: Vec<kit.Choice> = [kit.Choice { control: "strain.open", label: "Open it", sign: "chat/blue", act: .Go("/t/${t.id}") }]
+        if q.can("threads.write") {
+            list.push(kit.Choice { control: "strain.move", label: "Continue on another server…", sign: "server/sky", act: .Go("/t/${t.id}?move=1") })
+            list.push(kit.Choice { control: "strain.kill", label: "Force stop", sign: "stop", bad: true, act: .Sure { url: "/t/${t.id}/kill", question: "End all programs of “${t.title}” at once? What it has not saved is lost." } })
+        }
+        return .Some(kit.choices(t.title, "/menu/h/$host", list, []))
+    }
+    let list: Vec<kit.Choice> = []
+    for s in strains {
+        list.push(kit.Choice { control: "strain.about", label: w.strain_about(host, s.kind), sign: if s.level == .Severe { "pulse/amber" } else { "pulse/slate" }, act: .Go("/fleet/$host"), apart: !list.is_empty() })
+        if s.kind == "disk" || s.kind == "io" { continue }
+        for y in w.heaviest_threads(host, s.kind) {
+            let .Some(t) = w.threads.find(y.thread) else { continue }
+            if t.host != host || t.workspace != q.workspace { continue }
+            list.push(kit.Choice { control: "strain.thread", label: t.title.clone(), sign: "chat/blue", note: if s.kind == "cpu" { "${tenths(y.cpu)} processors" } else { gigabytes(y.memory) }, act: .Menu("/menu/h/$host/thread/${t.id}") })
+        }
+    }
+    if strains.is_empty() { list.push(kit.Choice { control: "strain.over", label: "It is fine again.", sign: "check/green", act: .Go("/fleet/$host") }) } else {
+        list.push(kit.Choice { control: "strain.hide", label: "Hide until it is over", sign: "eye/slate", act: .Post("/fleet/$host/hide/over"), apart: true })
+        list.push(kit.Choice { control: "strain.hide-hour", label: "Hide for 1 hour", sign: "clock/slate", act: .Post("/fleet/$host/hide/hour") })
+        list.push(kit.Choice { control: "strain.hide-day", label: "Hide until tomorrow", sign: "moon/slate", act: .Post("/fleet/$host/hide/tomorrow") })
+    }
+    .Some(kit.choices(x.name, "", list, []))
+}
+priv fn tenths(hundredths: u64) -> str { "${hundredths / 100}.${hundredths % 100 / 10}" }
+
+pub fn World.hide_strain(mut w: World, q: Req, host: str) -> Reply needs { Change } {
+    let until: u64 = match q.at(3) { "over" => 0, "hour" => now() + 3_600_000, "tomorrow" => w.tomorrow(q.workspace), _ => return .Missing }
+    let words: Vec<str> = []
+    let previous = w.pref(.Device(q.session.clone()), "fleet.hide.$host").split(" ")
+    for s in w.strains_of(host) {
+        let prefix = "${s.kind}=${s.since}@"
+        if w.is_hidden_strain(q.session, host, s) {
+            for entry in previous { if entry.starts_with(prefix) { words.push(entry.clone()) } }
+        } else { words.push("$prefix$until") }
+    }
+    w.set_pref(.Device(q.session.clone()), "fleet.hide.$host", std.text.join(words, " "))
+    w.touch("side")
+    .Done
+}
+
+/// Eight in the morning of the next day, in the time zone of the workspace.
+priv fn World.tomorrow(w: World, workspace: str) -> u64 needs { std.sys.Clock } {
+    let zone = w.own_zone(workspace)
+    w.at_clock(zone, std.time.days_from_civil(w.civil(zone, now()).date) + 1, 480)
+}
+
+/// Numbers from a server are kept small, because they are multiplied later.
+pub fn bounded_strain(s: wire.Strain) -> wire.Strain {
+    let out = s.clone()
+    out.memory_some = bounded(s.memory_some)
+    out.memory_full = bounded(s.memory_full)
+    out.cpu_some = bounded(s.cpu_some)
+    out.io_full = bounded(s.io_full)
+    out.load = bounded(s.load)
+    out.up = bounded(s.up)
+    out.froze = bounded(s.froze)
+    out.disks.truncate(16)
+    out.heavy.truncate(6)
+    for i in 0..out.disks.len() { out.disks[i] = wire.Disk { mount: short(out.disks[i].mount, 200), total: bounded(out.disks[i].total), free: bounded(out.disks[i].free), own: out.disks[i].own } }
+    for i in 0..out.heavy.len() { out.heavy[i] = wire.Heavy { thread: out.heavy[i].thread.clone(), memory: bounded(out.heavy[i].memory), cpu: bounded(out.heavy[i].cpu) } }
+    out
+}

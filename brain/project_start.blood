@@ -1,0 +1,225 @@
+/// Projects from nothing but a name, and the way of a repository to a host: a new private repository, its address as the
+/// remote, and the first push. HTTPS uses the selected account for both creation and the push.
+namespace brain
+
+/// A project that is being made, until the server and the host are done.
+@derive(std.Json)
+priv struct NewProject { workspace: str = "", host: str = "", name: str = "", forge: str = "", user: str = "", id: str = "" }
+
+/// What a person chose for the first push.
+@derive(std.Json, std.Eq)
+pub struct SendPlan { pub host: str = "", pub owner: str = "", pub name: str = "", pub private: bool = true, pub remote: str = "origin", pub ssh: bool = false, pub project: str = "" }
+
+/// Where new projects and clones of a server go. A person can choose another folder for each server.
+pub fn World.projects_home(w: World, host: str) -> str { w.pref_or(.Host(host.clone()), "projects.home", "~/projects") }
+
+/// The hosts that a repository can be made at: those with a sign-in that are not switched off.
+pub fn World.making_hosts(w: World, workspace: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (_, x) in w.forge_places_offered(workspace) { if w.forge_place(workspace, x, "") is .Ok(p) { if !p.token.is_empty() { out.push((x.clone(), "${forge_traits(p.kind).name}, $x")) } } }
+    out
+}
+
+pub fn World.new_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    let hosts = w.worker_choices(q.workspace)
+    if hosts.is_empty() { kit.empty(mut h, "No server for work yet", "Add a server in Settings, Servers."); return }
+    kit.say(mut h, "muted small", "Makes a folder with a repository, a README and an icon.")
+    kit.form_open(mut h, "newproject", "/projects/new")
+    kit.input(mut h, "newproject", kit.field("", "name", "Name", "The folder gets a short form of it, and a number when it is taken.", "text", "", true))
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Server")
+    server_field(mut h, "newproject.host", hosts, "")
+    kit.close(mut h, "label")
+    let places: Vec<(str, str)> = [("", "Only on the server")]
+    places.append_move(w.making_hosts(q.workspace))
+    if places.len() > 1 {
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Private repository")
+        select(mut h, "newproject.forge", "forge", "Private repository", places, "")
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "newproject", "Make project")
+    // Only a live completion can navigate. A second visit starts with an empty form.
+    kit.elem(mut h, "div", [("id", "making"), ("role", "status")], "")
+}
+
+/// What happens with a new project right now. When it is there, its page opens.
+pub fn World.draw_making(w: World, key: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "making"), ("role", "status")])
+    if w.seen.get_view("making:$key") is .Some(a) {
+        if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
+        else if a.text.starts_with("/p/") { kit.elem(mut h, "i", [("hidden", ""), ("data-init", visit_code(a.text))], "") }
+        else { kit.say(mut h, "muted", a.text) }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.making_says(mut w: World, key: str, text: str, error: str) needs { std.sys.Clock } {
+    w.seen.insert("making:$key", Answer { text: text.clone(), error: error.clone(), at: now() })
+    w.touch("making:$key")
+}
+
+pub fn World.new_project_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let name = short(one_line(q.field("name").trim()), 100)
+    if name.is_empty() { return .Wrong { form: "newproject", message: "Name is needed." } }
+    let host = q.field("host")
+    let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers && w.serves(x.id, q.workspace), .None => false }
+    if !good { return .Missing }
+    let forge = q.field("forge")
+    if !forge.is_empty() && !w.making_hosts(q.workspace).any({ x => x.0 == forge }) { return .Missing }
+    let key = browse_key(q.user)
+    w.seen.insert("new-project:$key", Answer { text: std.json.encode(NewProject { workspace: q.workspace.clone(), host: host.clone(), name: name.clone(), forge, user: q.user.clone() }) })
+    w.making_says(key, "Making the folder…", "")
+    w.look(host, .Packs, .Agent(.Projects(.Make { name, home: w.projects_home(host) })), "made-project:$key")
+    .Done
+}
+
+// --- To a host ---
+
+/// The form for a repository without a remote.
+pub fn World.send_card(w: World, mut h: http.HtmlBuf, p: Project, f: wire.ProjectFacts) {
+    if p.folder.is_empty() || !f.repo { return }
+    if w.seen.get_view("sent:${p.id}") is .Some(a) { kit.say(mut h, if a.error.is_empty() { "muted" } else { "wrong" }, if a.error.is_empty() { a.text } else { a.error }) }
+    if !f.remote.is_empty() { return }
+    let hosts = w.making_hosts(p.workspace)
+    if hosts.is_empty() { kit.say(mut h, "muted small", "This repository is only on ${w.server_name(p.host)}. To publish it, sign in to a host in Settings, Source control."); return }
+    kit.button(mut h, "project.publish", "Publish repository", "lift/teal", .Plain, .Show("publish"))
+    kit.dialog(mut h, "publish", "Publish ${p.name}")
+    kit.form_open(mut h, "publish", "/p/${p.id}/publish")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Host")
+    select(mut h, "publish.host", "host", "Host", hosts, "")
+    kit.close(mut h, "label")
+    kit.input(mut h, "publish", kit.field(project_repo_name(p.name), "repo", "Repository", "A name, or owner/name for an organization", "text", "", true))
+    kit.input(mut h, "publish", kit.field(true, "private", "Private", "", "switch", "", false))
+    kit.input(mut h, "publish", kit.field("origin", "remote", "Name of the remote", "", "text", "", true))
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Push with")
+    select(mut h, "publish.way", "way", "Push with", [("https", "HTTPS"), ("ssh", "SSH")], "https")
+    kit.elem(mut h, "small", [], "HTTPS uses your workspace account. SSH uses the key on the work server.")
+    kit.close(mut h, "label")
+    kit.form_end(mut h, "publish", "Publish")
+    kit.end(mut h)
+}
+
+/// A name that every host takes.
+pub fn project_repo_name(name: str) -> str {
+    let out = ""
+    for c in name.trim().chars() {
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        if plain { out.push(std.text.from_scalar(c)) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { "project" } else { out }
+}
+
+pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
+    if p.folder.is_empty() || !w.making_hosts(p.workspace).any({ x => x.0 == q.field("host") }) { return .Missing }
+    let whole = q.field("repo").trim()
+    let cut = whole.rfind("/") ?? 0
+    let plan = SendPlan {
+        host: q.field("host"), owner: whole[0..cut].clone(), name: whole[if cut == 0 { 0 } else { cut + 1 }..whole.len()].clone(),
+        private: q.field("private") == "on", remote: q.field("remote").trim(), ssh: q.field("way") == "ssh", project: p.id.clone(),
+    }
+    if plan.name.is_empty() || plan.name != project_repo_name(plan.name) { return .Wrong { form: "publish", message: "Use letters, digits, dots, dashes and underscores for the name." } }
+    if plan.remote.is_empty() || plan.remote != project_repo_name(plan.remote) { return .Wrong { form: "publish", message: "This is no name for a remote." } }
+    let why = w.send_repo(p, plan, q.user)
+    if why.is_empty() { .Go("/p/${p.id}/settings") } else { .Wrong { form: "publish", message: why } }
+}
+
+/// Makes the repository at the host. The rest follows in `repo_made`.
+pub fn World.send_repo(mut w: World, p: Project, plan: SendPlan, user: str) -> str needs { Change } {
+    if !w.forge_places_offered(p.workspace).any({ x => x.1 == plan.host }) { return "Enable this host in Settings, Source control first." }
+    match w.forge_place(p.workspace, plan.host, "${plan.owner}/${plan.name}") {
+        .Err(f) => return f.text()
+        .Ok(place) => if place.token.is_empty() { return "Ichor is not signed in to ${plan.host}." }
+    }
+    w.sent_says(p.id, "Making the repository at ${plan.host}…", "")
+    if !w.forge_want(ForgeJob { workspace: p.workspace.clone(), user: user.clone(), work: .MakeRepo { plan: plan.clone() } }) { return "This is on its way already." }
+    ""
+}
+
+priv fn World.sent_says(mut w: World, id: str, text: str, error: str) needs { std.sys.Clock } {
+    w.seen.insert("sent:$id", Answer { text: text.clone(), error: error.clone(), at: now() })
+    w.touch("project:$id")
+}
+
+/// The host made it, or says why not.
+pub fn World.repo_made(mut w: World, plan: SendPlan, made: Result<ForgeRepo, str>) needs { Change } {
+    let .Some(p) = w.projects.rows.get_cloned(plan.project) else { return }
+    match made {
+        .Err(why) => w.sent_says(p.id, "", why)
+        .Ok(r) => {
+            w.sent_says(p.id, "Pushing to ${r.web}…", "")
+            let url = if plan.ssh && !r.ssh.is_empty() { r.ssh.clone() } else { r.clone.clone() }
+            w.look(p.host, .Packs, .Agent(.Projects(.Send { folder: p.folder.clone(), remote: plan.remote.clone(), url: url.clone() })), "send-project:${p.id}", w.git_login(p.workspace, url))
+        }
+    }
+}
+
+/// Answers of the server about new projects and first pushes.
+pub fn World.start_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    let (kind, id) = split_part(part)
+    match kind {
+        "made-project" => {
+            let _ = w.seen.remove(part)
+            let .Some(a) = w.seen.remove("new-project:$id") else { return }
+            let n = std.json.decode<NewProject>(a.text) ?? NewProject {}
+            let m = std.json.decode<wire.Made>(answer.text) ?? wire.Made {}
+            if !answer.error.is_empty() || m.folder.path.is_empty() { w.making_says(id, "", if answer.error.is_empty() { "The server did not answer." } else { answer.error.clone() }); return }
+            match w.add_folder(n.workspace, n.host, m.folder, n.name, []) {
+                .Err(why) => w.making_says(id, "", why)
+                .Ok(made) => {
+                    if !m.wrong.is_empty() { w.sent_says(made, "", "The project is there, but its first commit was not made. ${m.wrong}") }
+                    else if !n.forge.is_empty() { if w.projects.rows.get_cloned(made) is .Some(p) {
+                        let why = w.send_repo(p, SendPlan { host: n.forge.clone(), name: last_name(p.folder), project: made.clone() }, n.user)
+                        if !why.is_empty() { w.sent_says(made, "", why) }
+                    } }
+                    w.making_says(id, "/p/$made", "")
+                }
+            }
+        }
+        "send-project" => {
+            let _ = w.seen.remove(part)
+            let .Some(p) = w.projects.rows.get_cloned(id) else { return }
+            let s = std.json.decode<wire.Sent>(answer.text) ?? wire.Sent {}
+            if !answer.error.is_empty() { w.sent_says(id, "", answer.error) }
+            else if s.pushed { w.sent_says(id, "Published. The branch ${s.branch} is pushed.", "") }
+            else { w.sent_says(id, "", "The repository and remote are ready, but the push failed. ${s.wrong} Check the sign-in in Settings, Source control, then retry Push in Changes.") }
+            w.ask_facts(p)
+        }
+        "thread-folder" => {
+            let _ = w.seen.remove(part)
+            let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+            let b = std.json.decode<wire.Browsed>(answer.text) ?? wire.Browsed {}
+            if !answer.error.is_empty() || b.path.is_empty() { w.tell_thread(id, if answer.error.is_empty() { "The server did not answer." } else { answer.error.clone() }); return }
+            match w.add_folder(t.workspace, t.host, b, t.title, []) {
+                .Err(why) => w.tell_thread(id, why)
+                .Ok(made) => {
+                    // The thread stays where it is, and so do its files.
+                    let _ = w.threads.edit(id, { mut x => { x.project = made.clone(); x.folder = made.clone(); x.branch = if b.repo { b.branch.clone() } else { "" } } })
+                    w.touch("head:$id")
+                    w.touch("side")
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `POST /t/<thread>/project`: the folder of a thread without a project becomes one, in place.
+pub fn World.thread_to_project(mut w: World, t: Thread) -> Reply needs { Change } {
+    if !t.project.is_empty() || !t.bot.is_empty() || !t.folder.is_empty() { return .Say("Only a thread with a folder of its own can become a project.") }
+    if t.host.is_empty() { return .Say("This thread has no folder yet. Write a message first.") }
+    if !t.turn.is_empty() { return .Say("The model works in this folder. Stop it first, or wait.") }
+    w.look(t.host, .Scratch { thread: t.id.clone() }, .Agent(.Projects(.Here)), "thread-folder:${t.id}")
+    .Done
+}
+
+/// Repositories that a host found for the list with this key.
+pub fn World.repos_found(mut w: World, list: str, found: Result<Vec<ForgeRepo>, str>) needs { std.sys.Clock } {
+    w.seen.insert("repos:$list", match found { .Ok(all) => Answer { text: std.json.encode(all), at: now() }, .Err(why) => Answer { error: why.clone(), at: now() } })
+    w.touch("repos:$list")
+}

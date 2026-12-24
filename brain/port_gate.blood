@@ -1,0 +1,371 @@
+/// The gate to the ports of threads. It listens on a port of its own, and Caddy sends the host names of `ICHOR_PORTS` there.
+///
+/// ```text
+/// browser ── Caddy ── gate ── line ── ichor-agent ── program on the worker
+/// ```
+///
+/// The brain opens no connection to a server: agents open lines to `/agent/line`, and the gate joins a request with one.
+/// What comes back is from a program that anybody can have written, so it never shares an origin, a cookie or a connection
+/// with Ichor or with another port:
+///
+/// - Every port has its own host name. Its cookie is only good there, and stands for the session of a person.
+/// - The program never sees this cookie. An answer cannot set cookies for other hosts or delete those of Ichor.
+/// - One connection carries one request. So Caddy never gives a request of somebody else to the program of the one before.
+/// - A page of another site, also of another port, can only link here. Its requests and WebSockets are refused.
+namespace brain
+
+/// A line of an agent that waits for a request.
+pub linear struct PortLine { pub host: str, pub fd: std.os.Fd, pub early: std.bytes.Bytes, pub since: u64 }
+
+pub fn drop_line(move l: PortLine) needs { std.sys.Net } {
+    let PortLine { fd, .. } = move l
+    std.sys.Net.close_quiet(move fd)
+}
+pub fn drop_unsent(move e: std.sync.SendError<PortLine>) needs { std.sys.Net } {
+    match move e { .Full { item } => drop_line(move item), .Closed { item } => drop_line(move item) }
+}
+
+priv const GATE_MOST: u64 = 600
+priv const GATE_WAITS: u64 = 262_144
+priv const GATE_HEAD_MS: u64 = 15_000
+priv const GATE_LINE_MS: u64 = 12_000
+/// Agents give up on an unused line later than this.
+priv const GATE_SPARE_MS: u64 = 90_000
+priv const GATE_SPARES: u64 = 6
+/// How often an open connection is asked whether its person may still be here.
+priv const GATE_CHECK_MS: u64 = 5_000
+
+priv enum GatePhase { Asks, Waits, Hears, Flows, Leaves }
+
+priv struct GateVisit {
+    n: u64,
+    browser: std.os.Fd,
+    line: Option<std.os.Fd> = Option.None,
+    phase: GatePhase = GatePhase.Asks,
+    from_browser: std.bytes.Bytes = std.bytes.Bytes.new(),
+    from_line: std.bytes.Bytes = std.bytes.Bytes.new(),
+    to_browser: std.bytes.Bytes = std.bytes.Bytes.new(),
+    to_line: std.bytes.Bytes = std.bytes.Bytes.new(),
+    name: str = "",
+    key: str = "",
+    host: str = "",
+    port: u64 = 0,
+    upgrade: bool = false,
+    since: u64,
+    checked: u64 = 0,
+    over: bool = false,
+}
+
+pub fn run_port_gate(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>, stop: std.sync.Atomic<bool>)
+    needs { Change, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    if config.ports.is_empty() { return }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(config.ports_at), std.sys.ListenOptions {}) catch {
+        e => {
+            std.sys.Stdio.eprintln("The ports of threads have no address: $e")
+            return
+        }
+    }
+    std.sys.Net.set_nonblocking(listener, true) ?? ()
+    let ear = kit.Ear.open() catch {
+        _ => {
+            std.sys.Net.close_quiet(move listener)
+            return
+        }
+    }
+    ear.want(listener, 0, true, false)
+    let visits: Vec<GateVisit> = Vec.new_linear()
+    let spares: Vec<PortLine> = Vec.new_linear()
+    let asked: Map<str, u64> = Map.new()
+    let number: u64 = 0
+    while !stop.load(.Relaxed) {
+        let waits = false
+        for i in 0..visits.len_linear() { if visits[i].phase is .Waits { waits = true } }
+        let ready = ear.listen(if waits { 4 } else { 50 })
+        let now = gate_ms()
+        while ready.contains(0) && visits.len_linear() < GATE_MOST {
+            let got = try std.sys.Net.accept_nonblocking(listener)
+            match move got {
+                .Ok(fd) => {
+                    number += 1
+                    visits.push_linear(GateVisit { n: number, browser: move fd, since: now })
+                }
+                .Err(_) => break
+            }
+        }
+        loop {
+            let got = lines.try_recv()
+            match move got { .Ok(l) => spares.push_linear(move l), .Err(_) => break }
+        }
+        spares = keep_spares(move spares, now)
+        let over = false
+        for i in 0..visits.len_linear() {
+            let n = visits[i].n
+            visits[i].turn(world, config, ready.contains(n * 2), ready.contains(n * 2 + 1), now)
+            if visits[i].phase is .Waits { visits[i].join(world, mut spares, mut asked, now) }
+            visits[i].send()
+            if visits[i].over { over = true } else { visits[i].wants(mut ear) }
+        }
+        if !over { continue }
+        let all = std.mem.replace(mut visits, Vec.new_linear())
+        let left: Vec<GateVisit> = Vec.new_linear()
+        all.drain_with({ move v => if v.over { v.leave(mut ear) } else { left.push_linear(move v) } })
+        let none = std.mem.replace(mut visits, move left)
+        none.drain_with({ move v => v.leave(mut ear) })
+    }
+    visits.drain_with({ move v => v.leave(mut ear) })
+    spares.drain_with({ move l => drop_line(move l) })
+    ear.forget(listener)
+    ear.close()
+    std.sys.Net.close_quiet(move listener)
+}
+
+priv fn gate_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn keep_spares(move spares: Vec<PortLine>, now: u64) -> Vec<PortLine> needs { std.sys.Net } {
+    let left: Vec<PortLine> = Vec.new_linear()
+    spares.drain_with({ move l => if l.since + GATE_SPARE_MS < now { drop_line(move l) } else { left.push_linear(move l) } })
+    left
+}
+
+priv fn GateVisit.leave(move v: GateVisit, mut ear: kit.Ear) needs { std.sys.Net, std.sys.Poll } {
+    ear.forget(v.browser)
+    if v.line is .Some(fd) { ear.forget(fd) }
+    let GateVisit { browser, line, .. } = move v
+    std.sys.Net.close_quiet(move browser)
+    match move line { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => {} }
+}
+
+priv fn GateVisit.wants(v: GateVisit, mut ear: kit.Ear) needs { std.sys.Poll } {
+    let room = match v.phase { .Asks => true, .Leaves => false, _ => v.to_line.len() + v.from_browser.len() < GATE_WAITS }
+    ear.want(v.browser, v.n * 2, room, !v.to_browser.is_empty())
+    if v.line is .Some(fd) { ear.want(fd, v.n * 2 + 1, v.to_browser.len() + v.from_line.len() < GATE_WAITS, !v.to_line.is_empty()) }
+}
+
+/// Writes what waits. A visit that has nothing more to say ends then.
+priv fn GateVisit.send(mut v: GateVisit) needs { std.sys.Net } {
+    if v.over { return }
+    if !v.to_browser.is_empty() { if kit.pour(v.browser, mut v.to_browser) == .Closed { v.over = true } }
+    if v.line is .Some(fd) { if !v.to_line.is_empty() { if kit.pour(fd, mut v.to_line) == .Closed { v.to_line.clear() } } }
+    if v.phase is .Leaves && v.to_browser.is_empty() { v.over = true }
+}
+
+priv fn GateVisit.answer(mut v: GateVisit, status: str, title: str, text: str) {
+    v.to_browser.push_str(kit.web_answer(status, [], kit.web_page(title, text)))
+    v.phase = .Leaves
+}
+priv fn GateVisit.redirect(mut v: GateVisit, to: str, fields: Vec<(str, str)>) {
+    let all = fields.clone()
+    all.push(("Location", to.clone()))
+    all.push(("Referrer-Policy", "no-referrer"))
+    v.to_browser.push_str(kit.web_answer("302 Found", all, ""))
+    v.phase = .Leaves
+}
+
+/// One round of a visit: reads what came and decides.
+priv fn GateVisit.turn(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, browser: bool, line: bool, now: u64) needs { Change, std.sys.Net } {
+    if v.phase is .Leaves { return }
+    if browser {
+        let most = if v.phase is .Asks { 70_000 } else { GATE_WAITS }
+        if kit.fill(v.browser, mut v.from_browser, most) == .Closed {
+            v.over = true
+            return
+        }
+    }
+    if v.phase is .Asks {
+        match kit.read_head(v.from_browser) {
+            .Wait => if now > v.since + GATE_HEAD_MS { v.over = true }
+            .Broken => v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Ichor does not understand.")
+            .Head { head, size } => {
+                v.from_browser.consume(size)
+                v.ask(world, config, head, now)
+            }
+        }
+        return
+    }
+    if now > v.checked + GATE_CHECK_MS {
+        v.checked = now
+        let still = false
+        world.with_mutex { mut w => still = w.port_host(v.name, v.key).is_some() }
+        if !still {
+            v.over = true
+            return
+        }
+    }
+    if v.phase is .Waits { return }
+    if !v.from_browser.is_empty() {
+        v.to_line.push_bytes(v.from_browser.view_of())
+        v.from_browser.clear()
+    }
+    let ended = false
+    if line { if v.line is .Some(fd) { ended = kit.fill(fd, mut v.from_line, GATE_WAITS) == .Closed } }
+    if v.phase is .Hears { v.hear(config) }
+    if v.phase is .Flows && !v.from_line.is_empty() {
+        v.to_browser.push_bytes(v.from_line.view_of())
+        v.from_line.clear()
+    }
+    if ended {
+        if v.phase is .Hears { v.answer("502 Bad Gateway", "The program did not answer", "It ended the connection. Look at its output in the terminal and load this page again.") }
+        v.phase = .Leaves
+    }
+}
+
+/// Who asks for what. Nothing of a request goes to a server before this is known.
+priv fn GateVisit.ask(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, move head: kit.WebHead, now: u64) needs { Change } {
+    let words = head.first.split(" ")
+    if words.len() != 3 || !words[2].starts_with("HTTP/1.") || !words[1].starts_with("/") { return v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Ichor does not understand.") }
+    let cut = config.ports.find("*") ?? 0
+    let scheme = config.ports[0..cut].clone()
+    let after = config.ports[cut + 1..config.ports.len()].clone()
+    let hosts = head.fields.filter { f => f.0.eq_ignore_ascii_case("host") }
+    let host = if hosts.len() == 1 { std.text.ascii_lower_str(hosts[0].1) } else { "" }
+    v.name = if host.ends_with(after) { host[0..host.len() - after.len()].clone() } else { "" }
+    if read_port_name(v.name).is_none() { return v.answer("404 Not Found", "There is nothing at this address", "Open the port from its thread in Ichor.") }
+    let own = "$scheme$host"
+    let (method, target) = (words[0].clone(), words[1].clone())
+    let reads = method == "GET" || method == "HEAD"
+    let cookie = if config.ports.starts_with("https://") { "__Host-ichor_port" } else { "ichor_port" }
+    if target.starts_with("/_ichor/enter?") {
+        let ticket = http.Form.get_cloned(http.Form.parse(target["/_ichor/enter?".len()..target.len()]), "ticket") ?? ""
+        let entered: Option<(str, str)> = .None
+        world.with_mutex { mut w => entered = w.port_enter(v.name, ticket) }
+        let .Some((value, to)) = entered else { return v.redirect("${config.origin}/port/${v.name}", []) }
+        let set = http.Cookie.format(cookie, value, http.CookieOptions { secure: config.ports.starts_with("https://") }) ?? ""
+        return v.redirect(to, [("Set-Cookie", set)])
+    }
+    v.key = http.Cookie.get(head.get("cookie"), cookie) ?? ""
+    let found: Option<(str, u64)> = .None
+    world.with_mutex { mut w => found = w.port_host(v.name, v.key) }
+    let .Some((server, port)) = found else {
+        // A page goes through Ichor, which knows whether somebody is signed in. Everything else cannot follow that.
+        if method == "GET" && (head.get("sec-fetch-mode") == "navigate" || head.get("accept").contains("text/html")) {
+            let to = ""
+            std.url.encode_component(mut to, target)
+            return v.redirect("${config.origin}/port/${v.name}?to=$to", [])
+        }
+        return v.answer("401 Unauthorized", "Sign in to Ichor first", "Then load this page again.")
+    }
+    // Every port is on the same site as the others, so the browser sends its cookie along with requests of their pages.
+    v.upgrade = head.get("upgrade").eq_ignore_ascii_case("websocket")
+    let origin = head.get("origin")
+    let site = head.get("sec-fetch-site")
+    let foreign = (!origin.is_empty() && origin != own) || site == "cross-site" || site == "same-site"
+    if foreign && !(reads && !v.upgrade && head.get("sec-fetch-mode") == "navigate" && head.get("sec-fetch-dest") == "document") {
+        return v.answer("403 Forbidden", "Another page asked for this", "Only pages of this address itself can use it.")
+    }
+    v.host = server
+    v.port = port
+    v.checked = now
+    v.since = now
+    let near = "localhost:$port"
+    let left: Vec<str> = []
+    for c in head.get("cookie").split(";") { if !c.trim().is_empty() && !c.trim().starts_with("$cookie=") { left.push(c.trim()) } }
+    let referer = head.get("referer")
+    head.drop(["host", "cookie", "connection", "origin", "referer", "forwarded", "via", "x-real-ip", "keep-alive", "proxy-connection", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-server"])
+    head.fields = head.fields.filter { f => !std.text.ascii_lower_str(f.0).starts_with("x-ichor-") }
+    // Programs for development only trust pages from localhost, so for them it looks like one.
+    head.fields.push(("Host", near.clone()))
+    if !left.is_empty() { head.fields.push(("Cookie", std.text.join(left, "; "))) }
+    if !origin.is_empty() { head.fields.push(("Origin", "http://$near")) }
+    if referer.starts_with("$own/") { head.fields.push(("Referer", "http://$near${referer[own.len()..referer.len()]}")) }
+    head.fields.push(("Connection", if v.upgrade { "Upgrade" } else { "close" }))
+    v.to_line.push_str("${std.json.encode(wire.PortWish { port })}\n")
+    v.to_line.push_str(head.write())
+    v.phase = .Waits
+}
+
+/// Takes a line of the server, and asks for more before they run out.
+priv fn GateVisit.join(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<World>>, mut spares: Vec<PortLine>, mut asked: Map<str, u64>, now: u64) needs { Change, std.sys.Net } {
+    if v.over { return }
+    let mine: Option<std.os.Fd> = .None
+    let left: Vec<PortLine> = Vec.new_linear()
+    let count: u64 = 0
+    let all = std.mem.replace(mut spares, Vec.new_linear())
+    let host = v.host.clone()
+    for l in move all {
+        if l.host != host {
+            left.push_linear(move l)
+            continue
+        }
+        if mine.is_none() {
+            // A line that has ended while it waited reads as closed.
+            let heard = std.bytes.Bytes.new()
+            if kit.fill(l.fd, mut heard, 1) == .Closed || !heard.is_empty() {
+                drop_line(move l)
+                continue
+            }
+            let PortLine { fd, .. } = move l
+            close_fd(std.mem.replace(mut mine, .Some(move fd)))
+            continue
+        }
+        count += 1
+        left.push_linear(move l)
+    }
+    let none = std.mem.replace(mut spares, move left)
+    none.drain_with({ move l => drop_line(move l) })
+    if count < GATE_SPARES / 2 && (asked.get_cloned(host) ?? 0) + 150 < now {
+        asked.insert(host.clone(), now)
+        world.with_mutex { mut w => if w.reachable(host) { let _ = w.order(host, .Lines { count: GATE_SPARES }) } }
+    }
+    if mine.is_some() {
+        close_fd(std.mem.replace(mut v.line, move mine))
+        v.phase = .Hears
+        return
+    }
+    close_fd(move mine)
+    if now > v.since + GATE_LINE_MS { v.answer("504 Gateway Timeout", "The server does not answer", "It may be offline, or it still has an older version of Ichor.") }
+}
+
+priv fn close_fd(move fd: Option<std.os.Fd>) needs { std.sys.Net } { match move fd { .Some(x) => std.sys.Net.close_quiet(move x), .None => {} } }
+
+/// The head of the answer. What a program could use against Ichor or another port is taken out.
+priv fn GateVisit.hear(mut v: GateVisit, config: Config) {
+    loop {
+        let (head, size) = match kit.read_head(v.from_line) {
+            .Wait => return
+            .Broken => return v.answer("502 Bad Gateway", "The program does not speak HTTP", "What it answered is no web page.")
+            .Head { head, size } => (head.clone(), size)
+        }
+        let status = (head.first.split(" ").get_cloned(1) ?? "").clone()
+        if !head.first.starts_with("HTTP/1.") || status.len() != 3 { return v.answer("502 Bad Gateway", "The program does not speak HTTP", "What it answered is no web page.") }
+        v.from_line.consume(size)
+        let changes = status == "101"
+        if changes && !v.upgrade { return v.answer("502 Bad Gateway", "The program gave no page", "It wanted to change the protocol, and nobody had asked for that.") }
+        // Hints before the answer, which only a direct connection needs.
+        if status.starts_with("1") && !changes { continue }
+        let near: Vec<str> = ["http://localhost:${v.port}", "http://127.0.0.1:${v.port}"]
+        let fields: Vec<(str, str)> = []
+        for f in head.fields {
+            let name = std.text.ascii_lower_str(f.0)
+            match name {
+                // These reach beyond the host name.
+                "clear-site-data" | "strict-transport-security" | "public-key-pins" | "alt-svc" | "keep-alive" | "proxy-connection" => {}
+                "connection" => if changes { fields.push(f.clone()) }
+                "set-cookie" => if own_cookie(f.1) is .Some(c) { fields.push((f.0.clone(), c)) }
+                "location" => {
+                    let to = f.1.clone()
+                    for n in near { if to == n || to.starts_with("$n/") { to = if to == n { "/" } else { to[n.len()..to.len()].clone() } } }
+                    fields.push((f.0.clone(), to))
+                }
+                _ => fields.push(f.clone())
+            }
+        }
+        if !changes { fields.push(("Connection", "close")) }
+        // Another port must not put this page into a frame and catch clicks for it.
+        fields.push(("Content-Security-Policy", "frame-ancestors 'self'"))
+        fields.push(("Origin-Agent-Cluster", "?1"))
+        let _ = config.ports_at
+        v.to_browser.push_str(kit.WebHead { first: head.first.clone(), fields }.write())
+        v.phase = .Flows
+        return
+    }
+}
+
+/// A cookie of the program, only for its own host. The one of Ichor cannot be replaced.
+priv fn own_cookie(text: str) -> Option<str> {
+    let parts = text.split(";")
+    let name = parts[0][0..parts[0].find("=") ?? parts[0].len()].clone().trim()
+    if name.is_empty() || std.text.ascii_lower_str(name).contains("ichor_") { return .None }
+    let out: Vec<str> = []
+    for p in parts { if !std.text.ascii_lower_str(p.trim()).starts_with("domain") { out.push(p.trim()) } }
+    .Some(std.text.join(out, "; "))
+}

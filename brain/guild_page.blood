@@ -1,0 +1,9 @@
+/// The page of a quest: how far it is, who does what this second, the trials and the changes. The plan with everything that
+/// can be changed by hand is one tab further.
+namespace brain
+
+pub fn World.draw_quest(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    kit.guild_page(mut h, w.guild_quest(m, 2))
+    h.finish()
+}

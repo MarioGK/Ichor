@@ -1,0 +1,37 @@
+/// Conversations that the programs of providers keep on a server, made outside of Ichor. A person can bring them in.
+namespace wire
+
+@derive(std.Json)
+pub enum ChatWork {
+    /// Every conversation, by the folder that it was in. The answer is `Vec<ChatFolder>`.
+    Scan,
+    /// The messages of one of them. The answer is `ChatText`.
+    Read { provider: Provider, file: str },
+}
+
+@derive(std.Json)
+pub struct ChatFolder {
+    pub path: str = "",
+    /// Where its repository was cloned from, or empty.
+    pub remote: str = "",
+    pub chats: Vec<Chat> = [],
+}
+
+@derive(std.Json)
+pub struct Chat {
+    pub provider: Provider,
+    pub id: str = "",
+    /// Its file below the folder of the program.
+    pub file: str = "",
+    /// The beginning of its first message.
+    pub title: str = "",
+    /// Milliseconds since 1970 when it was used last.
+    pub at: u64 = 0,
+}
+
+/// `person` is false for the model.
+@derive(std.Json)
+pub struct ChatMessage { pub person: bool = false, pub text: str = "", pub at: u64 = 0 }
+
+@derive(std.Json)
+pub struct ChatText { pub id: str = "", pub messages: Vec<ChatMessage> = [], pub model: str = "", pub cut: bool = false }

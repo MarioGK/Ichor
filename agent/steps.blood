@@ -1,0 +1,186 @@
+/// Commands that take long: what they write is seen while they run, and a person can end them.
+namespace agent
+
+/// Where long work says how far it is. The folder of a thread is also made when nobody looks, with `NoSteps`.
+pub shareable service Steps {
+    /// The step `name` is now `run`, `done`, `skip`, `warn` or `fail`.
+    fn step(name: str, state: str, detail: str)
+    fn percent(n: u64)
+    /// A line that a command wrote.
+    fn line(text: str)
+    /// Whether somebody wants this to end.
+    fn stopped() -> bool
+}
+
+pub layer NoSteps: Steps {
+    fn step(name: str, state: str, detail: str) {}
+    fn percent(n: u64) {}
+    fn line(text: str) {}
+    fn stopped() -> bool { false }
+}
+
+/// Lines that a step keeps for people.
+priv const STEP_LINES: u64 = 8
+pub const CANCELLED: str = "This was cancelled."
+
+/// Tells the brain. `list` begins with the steps that will come.
+pub layer TellSteps(data: str, order: str, stopping: std.sync.Atomic<bool>, list: std.sync.Mutex<Vec<wire.GitStep>>): Steps needs { Report, std.sys.Fs, std.sys.Clock } {
+    fn step(name: str, state: str, detail: str) {
+        let at = wall_ms()
+        let now = list.with({ mut l =>
+            let i = l.find_index({ s => s.name == name }) ?? l.len()
+            if i == l.len() { l.push(wire.GitStep { name: name.clone() }) }
+            l[i].state = state.clone()
+            l[i].detail = clip(detail, 1000)
+            if state == "run" {
+                l[i].began = at
+                l[i].lines = []
+            } else { l[i].ended = at }
+            l[i].percent = 101
+            l.clone()
+        })
+        Report.show(.Progress { order: order.clone(), steps: now })
+    }
+    fn percent(n: u64) {
+        let now = list.with({ mut l =>
+            let changed = false
+            for s in mut l { if s.state == "run" && s.percent != n { s.percent = n; changed = true } }
+            if changed { l.clone() } else { [] }
+        })
+        if !now.is_empty() { Report.show(.Progress { order: order.clone(), steps: now }) }
+    }
+    fn line(text: str) {
+        let now = list.with({ mut l =>
+            for s in mut l {
+                if s.state != "run" { continue }
+                s.lines.push(clip(text, 400))
+                if s.lines.len() > STEP_LINES { let _ = try s.lines.remove(0) }
+            }
+            l.clone()
+        })
+        Report.show(.Progress { order: order.clone(), steps: now })
+    }
+    fn stopped() -> bool { stopping.load(.Acquire) || has(cancel_file(data, order)) }
+}
+
+/// A cancelled order leaves a file, because its work runs in another task.
+priv fn cancel_file(data: str, order: str) -> str { "$data/cancelled/$order" }
+
+pub fn cancel_order(setup: Setup, order: str) needs { std.sys.Fs } {
+    if (try check_id(order)) is .Err(_) { return }
+    let _ = try make_folder("${setup.data}/cancelled")
+    let _ = try write_file(cancel_file(setup.data, order), "")
+}
+
+pub fn drop_cancel(setup: Setup, order: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(cancel_file(setup.data, order)) }
+
+pub struct LiveRan { pub exit: i64, pub output: str }
+
+/// Runs a program and passes on each line at once. Lines that only count up, such as `Updating files: 40%`, become a
+/// percentage.
+pub fn run_live(program: str, args: Vec<str>, move env: Vec<str>, folder: str, seconds: u64) -> LiveRan needs { std.sys.Process, std.sys.Clock, Steps } fails { Refused } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = folder.clone()
+    cmd.env = .Some(move env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .MergeStdout
+    // Everything that it starts ends with it.
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) catch { e => fail refused(e) }
+    child.close_stdin()
+    let end = std.sys.Clock.now() + seconds * 1_000_000_000
+    let part = std.bytes.Bytes.new()
+    let open = ""
+    let lines: Vec<str> = []
+    let over: Option<std.sys.Exit> = .None
+    let why = ""
+    loop {
+        part.clear()
+        let got = try { child.read_stdout_within(mut part, 200_000_000)? } catch { e => if e.kind is .TimedOut { 1 } else { 0 } }
+        if part.len() > 0 {
+            open.push(std.text.from_utf8_lossy(part.view_of()).replace("\r", "\n"))
+            let words = open.split("\n")
+            for i in 0..words.len() - 1 { take_line(words[i], mut lines) }
+            open = clip(words[words.len() - 1], 4000)
+        }
+        if got == 0 { break }
+        if Steps.stopped() {
+            why = CANCELLED
+            break
+        }
+        // A program in the background can keep the output open after the command ended.
+        if over is .Some(_) && part.is_empty() { break }
+        if over is .None { over = child.try_wait() ?? .None }
+        if std.sys.Clock.now() > end {
+            why = "This took longer than ${said_seconds(seconds)} and was stopped."
+            break
+        }
+        continue
+    }
+    take_line(open, mut lines)
+    if why.is_empty() && over is .None {
+        // The output ended, so the program is about to.
+        over = child.wait_within(10_000_000_000) ?? .None
+    }
+    child.abort()
+    if !why.is_empty() { fail Refused { text: why } }
+    LiveRan {
+        exit: match over { .Some(.Code { code }) => code.to_i64(), .Some(.Signal { number }) => 128 + number.to_i64(), _ => 124 },
+        output: std.text.join(lines, "\n"),
+    }
+}
+
+priv fn said_seconds(s: u64) -> str { if s >= 120 { "${s / 60} minutes" } else { "$s seconds" } }
+
+priv fn take_line(raw: str, mut lines: Vec<str>) needs { Steps } {
+    let text = without_colors(raw).trim()
+    if text.is_empty() { return }
+    if percent_in(text) is .Some(n) {
+        Steps.percent(n)
+        if n < 100 { return }
+    } else { Steps.line(text) }
+    lines.push(clip(text, 2000))
+    if lines.len() > 60 { let _ = try lines.remove(0) }
+}
+
+/// The 40 of `Updating files:  40% (4/10)`.
+priv fn percent_in(text: str) -> Option<u64> {
+    let at = (try text.find("% (")).ok()?
+    let from = at
+    while from > 0 && is_digit(text.byte(from - 1)) { from -= 1 }
+    if from == at { return .None }
+    .Some(std.num.min(100, (try std.num.parse_u64(text[from..at])).ok()?))
+}
+
+/// Colors and the like begin with an escape and end with a letter.
+priv fn without_colors(text: str) -> str {
+    if !text.contains("\x1b") { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 27 {
+            i += 1
+            if i < text.len() && text.byte(i) == '[' {
+                i += 1
+                while i < text.len() && !is_letter(text.byte(i)) { i += 1 }
+            }
+            i += 1
+            continue
+        }
+        out.push_byte(text.byte(i))
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// Git, seen while it runs. Fails with what it complained about.
+pub fn git_live(setup: Setup, folder: str, args: Vec<str>, seconds: u64 = 900) -> str needs { std.sys.Process, std.sys.Clock, Steps } fails { Refused } {
+    let all: Vec<str> = ["-c", "core.quotepath=off"]
+    all.append_cloned(args)
+    let env = git_env(setup, "")
+    artifact_git(setup, folder, args, mut env)?
+    let ran = run_live("git", all, move env, folder, seconds)?
+    if ran.exit == 0 { return ran.output }
+    fail Refused { text: if ran.output.is_empty() { "Git stopped without a reason." } else { clip(ran.output, 4000) } }
+}

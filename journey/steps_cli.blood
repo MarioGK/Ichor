@@ -1,0 +1,503 @@
+/// Ichor for other programs: the command line `ichor`, JSON for scripts, and Ichor as an MCP server.
+namespace journey
+
+pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Ichor")?
+    b.enter(w)?
+    b.end_feature(.Ok(()))
+
+    b.feature("Local demo without a sign-in")
+    b.end_feature(try cli_demo(mut b, w))
+
+    b.feature("The command line")
+    let line = try cli_line_steps(mut b, w)
+    let signed = line.is_ok()
+    b.end_feature(move line)
+    if !signed { return }
+
+    b.feature("Project folders on an offline worker")
+    let folders = try cli_folder_steps(mut b, mut w)
+    b.end_feature(move folders)
+
+    b.feature("Themes from scripts")
+    let themes = try cli_theme_steps(mut b, w)
+    b.end_feature(move themes)
+
+    b.feature("Workflows from scripts")
+    let workflows = try cli_workflows(mut b, w)
+    b.end_feature(move workflows)
+
+    b.feature("Signing programs in")
+    let auth = try cli_auth_steps(mut b, w)
+    b.end_feature(move auth)
+
+    b.feature("JSON for scripts")
+    let json = try cli_json_steps(mut b, w)
+    b.end_feature(move json)
+
+    b.feature("Everything else from scripts")
+    let work = try cli_work_steps(mut b, w)
+    b.end_feature(move work)
+
+    b.feature("Threads from scripts")
+    let threads = try cli_thread_steps(mut b, w)
+    b.end_feature(move threads)
+
+    b.feature("Conversations from outside of Ichor")
+    let chats = try import_steps(mut b, w)
+    b.end_feature(move chats)
+
+    b.feature("Routines and events from scripts")
+    b.end_feature(try cli_routine_steps(mut b, w))
+
+    b.feature("Usage, Quests and Gods from scripts")
+    let models = try cli_model_steps(mut b, w)
+    b.end_feature(move models)
+
+    b.feature("Unconfirmed operations from scripts")
+    let effects = try ops_unknown_steps(mut b, mut w, true)
+    b.end_feature(move effects)
+
+    b.feature("Speech proxy health")
+    let speech = try cli_speech_steps(mut b, w)
+    b.end_feature(move speech)
+}
+
+priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An optional speech service has no address until one is configured")?
+    let _ = w.ichor_ends(1, ["voice", "test-proxy", "--timeout", "121"])?
+    let off = w.ichor(["voice", "test-proxy", "--json"])?
+    if off.code != 1 || json_at(off.out, "status")? != "unconfigured" { fail Fault.Wrong("Unexpected speech proxy status: ${off.out}") }
+    b.open("${w.origin}/settings/checks")?
+    b.click_for("checks.speech", .Text("Speech proxy: unconfigured"))?
+    w.vault()?
+    let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_URL"], "https://speech.invalid/with/path")?
+    let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_TOKEN"], brain.random_hex(20))?
+    let _ = w.ichor_says(["secret", "grants", "ICHOR_STT_PROXY_TOKEN"], "only the speech service")?
+    let bad = w.ichor(["voice", "test-proxy", "--json"])?
+    if bad.code != 1 || json_at(bad.out, "status")? != "unconfigured" { fail Fault.Wrong("A non-origin speech address was accepted") }
+    b.step("A worker checks the speech service without exposing the address or key")?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = std.sys.Fs.read_text("$home/.config/ichor/speech.json") ?? std.sys.Fs.read_text("$home/.config/noe/speech.json") ?? ""
+    let speech = std.json.decode<brain.SpeechFile>(file) ?? brain.SpeechFile {}
+    let origin = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_URL") ?? speech.url.trim()
+    if origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
+    if origin.ends_with("/v1") { origin = origin[0..origin.len() - 3].clone() }
+    if origin.is_empty() { fail Fault.Missing("No dedicated speech proxy address for the journey") }
+    let key = std.sys.Env.var_non_empty("ICHOR_JOURNEY_STT_PROXY_TOKEN") ?? speech.token.trim()
+    if key.is_empty() { fail Fault.Missing("No dedicated speech proxy key for the journey") }
+    let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_URL"], origin)?
+    let _ = w.ichor_ends(0, ["secret", "set", "ICHOR_STT_PROXY_TOKEN"], key)?
+    let live = w.ichor(["voice", "test-proxy", "--json"])?
+    if live.out.contains(origin) || live.out.contains(key) || live.err.contains(key) || live.err.contains(origin) { fail Fault.Wrong("Private speech settings appeared in the result") }
+    if live.code != 0 || json_at(live.out, "healthy")? != "true" { fail Fault.Wrong("The test speech service did not answer successfully") }
+    b.proves("old.cli.voice")
+}
+
+priv fn cli_folder_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let root = "${w.folder}/shore"
+    let extra = "${w.folder}/waves"
+    make_folder(root)?
+    make_folder(extra)?
+    b.step("The installed project command works while the coordinator is stopped")?
+    let pier = "${w.folder}/pier"
+    make_folder(pier)?
+    w.write("project.token", cli_token(w, "Local project command", "usual")?)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let offline = try {
+        let url = w.project_offline(["project", "add", pier.clone(), "--server", "ho_workers", "--track", extra.clone()])?
+        if !url.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("Offline add gave no project link") }
+        must_be("Offline rename", w.project_offline(["project", "rename", pier.clone(), "West pier"])?, url)?
+        must_be("Offline removal", w.project_offline(["project", "remove", pier.clone()])?, url)?
+    }
+    w.start_brain()?
+    b.enter(w)?
+    offline?
+    let _ = w.ichor_says(["project", "list", "--archived"], "West pier")?
+    if w.ichor_ends(0, ["project", "list"])?.contains("West pier") { fail Fault.Wrong("Offline removal did not hide the project") }
+
+    b.step("Add and rename folders while the worker is offline")?
+    w.stop_workers()?
+    let result = try {
+        let id = w.ichor_ends(0, ["project", "add", root.clone(), "--server", "ho_workers", "--track", extra.clone(), "--title", "Shore"])?
+        let _ = w.ichor_says(["project", "rename", id.clone(), "Beach"], "Beach")?
+        let view = w.ichor_ends(0, ["project", "show", root.clone(), "--json"])?
+        must_be("Tracked folder", json_at(view, "track.0")?, extra)?
+        must_be("Name", json_at(view, "name")?, "Beach")?
+        id
+    }
+    w.start_workers()?
+    let id = result?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers to reconnect", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/p/$id/settings")?
+    b.see(extra, "#project-facts .repo-row")?
+    let model = w.model(.Claude)?
+    let thread = w.ichor_ends(0, ["thread", "start", id.clone(), "Answer only BEACH.", "--model", "claude/$model"])?
+    let _ = w.ichor_says(["thread", "wait", thread.clone()], "BEACH")?
+    let removed = w.ichor_ends(0, ["project", "remove", root.clone(), "--force", "--json"])?
+    must_be("Removed threads", json_at(removed, "deleted_threads")?, "1")?
+    let _ = w.ichor_ends(1, ["thread", "show", thread])?
+    if !(std.sys.Fs.exists(root) ?? false) || !(std.sys.Fs.exists(extra) ?? false) { fail Fault.Wrong("Removal deleted a worker folder") }
+    b.proves("t3.cli.project")
+}
+
+priv fn cli_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose a theme for everybody and clear it")?
+    b.open("${w.origin}/settings/look")?
+    let _ = w.ichor_says(["theme", "set", "ocean"], "Ocean")?
+    token_is(mut b, "bg", "#09141d")?
+    let _ = w.ichor_says(["theme", "show", "--json"], "Ocean")?
+    let _ = w.ichor_ends(1, ["theme", "set", "nowhere"])?
+    let _ = w.ichor_says(["theme", "clear"], "No default theme")?
+    must_be("The default", json_at(w.ichor_ends(0, ["theme", "show", "--json"])?, "id")?, "")?
+    b.proves("t3.cli.theme")
+}
+
+/// Programs of others that sign in and work in Ichor.
+pub fn apps_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("Open Ichor, with a project")?
+    b.enter(w)?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/p", "name=Dunes&url=https://example.com/dunes.git&base=main")?
+    if made.status != 200 { fail Fault.Wrong("The project was not made: ${made.status} ${made.text}") }
+    b.end_feature(.Ok(()))
+
+    b.feature("Apps of others")
+    let apps = try outside_steps(mut b, w)
+    b.end_feature(move apps)
+
+    b.feature("Claude Code as an outside agent")
+    let outside = try outside_claude_steps(mut b, w)
+    b.end_feature(move outside)
+
+    b.feature("JSON for projects")
+    let rest = try rest_steps(mut b, w)
+    b.end_feature(move rest)
+
+    b.feature("Names and links of Ichors from scripts")
+    let environment = try environment_steps(mut b, mut w)
+    b.end_feature(move environment)
+}
+
+/// Reports of agents, and events for programs outside.
+pub fn reports_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } fails { Fault } {
+    b.step("Open Ichor, and sign the command line in")?
+    b.enter(w)?
+    let _ = w.ichor_says(["login", w.origin.clone(), "--token"], "Signed in to", "${cli_token(w, "Laptop", "usual")?}\n")?
+    b.end_feature(.Ok(()))
+
+    b.feature("Reports of agents")
+    let reports = try report_steps(mut b, w)
+    b.end_feature(move reports)
+
+    b.feature("Looking into a problem")
+    let triage = try outlook_triage(mut b, mut w)
+    b.end_feature(move triage)
+
+    b.feature("Looking into a problem in a terminal")
+    let terminal = try triage_terminal_steps(mut b, mut w)
+    b.end_feature(move terminal)
+
+    b.feature("Checks and traces")
+    let doctor = try doctor_steps(mut b, mut w)
+    b.end_feature(move doctor)
+
+    b.feature("Events for programs outside")
+    let events = try outside_events(mut b, mut w)
+    b.end_feature(move events)
+}
+
+/// A token of the person, as Settings, Devices makes it.
+pub fn cli_token(w: World, label: str, preset: str) -> str needs { Drive } fails { Fault } {
+    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=$label&days=5&preset=$preset")?
+    let at = made.text.find("ichor_") catch { _ => fail Fault.Wrong("There is no token in the answer: ${made.text}") }
+    made.text[at..at + "ichor_".len() + 64].clone()
+}
+
+priv fn cli_line_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Ichor answers without a sign-in that it lives, and which version it is")?
+    for path in ["/_ichor/livez", "/_ichor/readyz"] { must_be(path, w.direct(.Nobody, .Get, path)?.text, "ok")? }
+    must_be("The version", json_at(w.direct(.Nobody, .Get, "/_ichor/version")?.text, "version")?, "dev")?
+    b.proves("old.api.health")
+
+    b.step("Without a sign-in ichor says what to do, and ends with 2")?
+    let lost = w.ichor_ends(2, ["thread", "list"])?
+    if !lost.contains("ichor login") { fail Fault.Wrong("It does not say how to sign in: $lost") }
+    let help = w.ichor_says(["--help"], "project")?
+    if !help.contains("thread") || !help.contains("2 when a person") { fail Fault.Wrong("The help lacks the groups or the statuses: $help") }
+    let _ = w.ichor_ends(2, ["thread", "fly"])?
+
+    b.step("Sign in with a token from standard input")?
+    let token = cli_token(w, "Laptop", "usual")?
+    let no = w.ichor_ends(2, ["login", w.origin.clone(), "--token"], "ichor_${brain.random_hex(32)}\n")?
+    if no.contains("ichor_") { fail Fault.Wrong("The error shows a token") }
+    let _ = w.ichor_says(["login", w.origin.clone(), "--token"], "Signed in to", "$token\n")?
+    let mode = std.sys.Fs.stat("${w.folder}/person/.config/ichor/login.json") catch { e => fail Fault.Wrong("There is no file with the sign-in: $e") }
+    if mode.mode % 512 != 384 { fail Fault.Wrong("Others can read the file with the token: mode ${mode.mode % 512}") }
+    let all = w.ichor_says(["status"], "Main")?
+    if !all.contains("Version dev") { fail Fault.Wrong("The version is missing: $all") }
+    must_be("The role", json_at(w.ichor_ends(0, ["status", "--json"])?, "workspaces.0.role")?, "owner")?
+    b.open("${w.origin}/settings/devices")?
+    b.see("Laptop", "#sessions")?
+
+    b.step("Errors never show a token, not even one that somebody typed")?
+    let secret = "ichor_${brain.random_hex(32)}"
+    let said = w.ichor_ends(1, ["thread", "show", secret.clone()])?
+    if said.contains(secret) || !said.contains("[hidden]") { fail Fault.Wrong("The error is: $said") }
+    b.proves("old.cli.none")
+
+    b.step("Add a project by a folder, find it, rename it and list it")?
+    let repo = "${w.folder}/tides"
+    make_folder(repo)?
+    let _ = project_git_at(w, repo, ["init", "-q", "-b", "main"])?
+    let _ = project_git_at(w, repo, ["commit", "-q", "--allow-empty", "-m", "Begin"])?
+    let copy = "${w.folder}/person/tides-copy"
+    let _ = project_git_at(w, w.folder, ["clone", "-q", repo.clone(), copy.clone()])?
+    let made = w.ichor_ends(0, ["project", "add", ".", "--title", "Tides", "--json"], "", copy)?
+    must_be("The address", json_at(made, "url")?, repo)?
+    must_be("The base", json_at(made, "base")?, "main")?
+    let id = json_at(made, "id")?
+    let again = w.ichor_ends(1, ["project", "add", copy.clone()])?
+    if !again.contains("already a project") { fail Fault.Wrong("The same repository can be added twice: $again") }
+    let _ = w.ichor_says(["project", "rename", copy.clone(), "High tides"], "High tides")?
+    let _ = w.ichor_says(["project", "list"], "High tides")?
+    let _ = w.ichor_says(["project", "show", "high tides"], repo)?
+    b.open("${w.origin}/p/$id")?
+    b.see("High tides", ".bar")?
+
+    b.step("Attach a related repository and keep its project after detaching")?
+    let other = "https://example.com/coast.git"
+    let pair = w.ichor_ends(0, ["repo", "attach", id.clone(), "coast", other.clone(), "--json"])?
+    let coast = json_at(pair, "1.id")?
+    must_be("The second repository", json_at(pair, "1.url")?, other)?
+    let _ = w.ichor_says(["repo", "list", id.clone()], "coast")?
+    b.open("${w.origin}/p/$id")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("repos.open", .Page("/p/$coast"))?
+    let _ = w.ichor_ends(0, ["repo", "remove", id.clone(), coast.clone()])?
+    if w.ichor_ends(0, ["repo", "list", id.clone()])?.contains(other) { fail Fault.Wrong("The repository is still attached") }
+    let _ = w.ichor_says(["project", "show", coast.clone()], other)?
+    b.proves("old.cli.repo")
+    b.step("Attach and detach the same project in a browser")?
+    b.open("${w.origin}/p/$id")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.fill("repos.alias", "seaside")?
+    b.fill("repos.url", other)?
+    b.fill("repos.base", "main")?
+    b.click_for("repos.save", .Sends("/repos"))?
+    b.wait_for("the new link", "document.querySelector('[data-c=\"repos.open\"]')?.innerText.trim() === 'seaside'")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("repos.detach", .Sends("/$coast"))?
+    b.wait_for("the link is gone", "!document.querySelector('[data-c=\"repos.open\"]')")?
+    if w.ichor_ends(0, ["repo", "list", id.clone()])?.contains(other) { fail Fault.Wrong("Detach did not remove the association") }
+
+    b.step("Archive a project, and remove one")?
+    b.open("${w.origin}/settings/devices")?
+    let _ = w.ichor_says(["project", "archive", id.clone()], "Archived")?
+    if w.ichor_ends(0, ["project", "list"])?.contains("High tides") { fail Fault.Wrong("An archived project is still listed") }
+    let _ = w.ichor_says(["project", "list", "--archived"], "archived")?
+    let _ = w.ichor_says(["project", "remove", id.clone()], "Removed")?
+    let _ = w.ichor_ends(1, ["project", "show", id.clone()])?
+    b.proves("old.cli.project")
+    b.proves("t3.outside.cli-project")
+}
+
+priv fn project_git_at(w: World, folder: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.args = ["-C", folder.clone(), "-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    for a in args { c.args.push(a.clone()) }
+    c.env = .Some(bare_env(w.folder))
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git does not start: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("git ${std.text.join(args, " ")}: ${out.stderr}") }
+    out.stdout.trim()
+}
+
+priv fn cli_json(w: World, pass: Pass, method: http.Method, path: str, body: str, want: u64) -> str needs { Drive } fails { Fault } {
+    let got = w.direct(pass, method, path, body)?
+    if got.status != want { fail Fault.Wrong("$path answered ${got.status} and not $want: ${brain.short(got.text, 300)}") }
+    got.text.clone()
+}
+
+priv fn cli_json_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let token = cli_token(w, "Script", "usual")?
+    let reads = cli_token(w, "Reader", "read")?
+
+    b.step("The list of operations, each with its arguments and its right")?
+    let list = cli_json(w, by_token(token), .Get, "/api", "", 200)?
+    if !list.contains("\"start_thread\"") || !list.contains("\"threads.write\"") { fail Fault.Wrong("The list of operations is wrong: ${brain.short(list, 400)}") }
+    let _ = cli_json(w, .Nobody, .Get, "/api", "", 401)?
+
+    b.step("Every change of a page also works for a script, once for each id")?
+    let first = w.command(by_token(token), "/api/do/p", "{\"name\":\"Dunes\",\"url\":\"https://example.com/dunes.git\",\"base\":\"main\"}", "make-dunes")?
+    let second = w.command(by_token(token), "/api/do/p", "{\"name\":\"Dunes\",\"url\":\"https://example.com/dunes.git\",\"base\":\"main\"}", "make-dunes")?
+    if first.status != 200 || first.text != second.text { fail Fault.Wrong("The repeat gave another answer: ${first.text} and ${second.text}") }
+    let page = json_at(first.text, "url")?
+    let projects = cli_json(w, by_token(token), .Get, "/api/list_projects", "", 200)?
+    if projects.split("\"Dunes\"").len() != 2 { fail Fault.Wrong("There is not exactly one project named Dunes: $projects") }
+    b.open("${w.origin}$page")?
+    b.see("Dunes", ".bar")?
+    let wrong = w.command(by_token(token), "/api/do/p", "{\"name\":\"\"}", "")?
+    if wrong.status != 422 { fail Fault.Wrong("A form without a name was taken: ${wrong.status} ${wrong.text}") }
+
+    b.step("A page of somebody else cannot send commands with the cookie of a person")?
+    let strange = w.command_from(by_cookie(w.cookie), "https://evil.example", "/api/do/p", "{\"name\":\"Evil\",\"url\":\"https://example.com/evil.git\",\"base\":\"main\"}")?
+    if strange.status != 403 { fail Fault.Wrong("It answered ${strange.status}") }
+    let own = w.command(by_cookie(w.cookie), "/api/do/settings/keys/none", "{}", "")?
+    if own.status == 403 { fail Fault.Wrong("The own page was refused: ${own.text}") }
+    b.proves("old.api.http-commands")
+
+    b.step("A token that only reads cannot change anything, and wrong arguments are named")?
+    let _ = cli_json(w, by_token(reads), .Get, "/api/list_projects", "", 200)?
+    let _ = cli_json(w, by_token(reads), .Post, "/api/add_project", "name=No&url=https://example.com/no.git", 403)?
+    let _ = cli_json(w, by_token(reads), .Post, "/api/do/p", "name=No&url=https://example.com/no.git&base=main", 403)?
+    let odd = cli_json(w, by_token(token), .Post, "/api/add_project", "name=No&adress=x", 422)?
+    if !odd.contains("no argument named adress") { fail Fault.Wrong("The mistake is not named: $odd") }
+    let _ = cli_json(w, by_token(token), .Get, "/api/add_project", "", 405)?
+    let _ = cli_json(w, by_token(token), .Post, "/api/fly", "", 404)?
+
+    b.step("A key in a text is refused")?
+    let key = w.command(by_token(token), "/api/start_thread", "{\"message\":\"Use ghp_${brain.random_hex(18)}\"}", "")?
+    if key.status != 422 || !key.text.contains("vault") { fail Fault.Wrong("It answered ${key.status} ${key.text}") }
+}
+
+priv fn cli_thread_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Start a thread from a script and wait for the answer")?
+    let model = w.model(.Claude)?
+    let id = w.ichor_ends(0, ["thread", "start", "-", "-", "--provider", "claude", "--model", model.clone(), "--title", "From a script"], "Answer with the one word HARBOR and nothing else.")?
+    if !id.starts_with("th_") || id.contains("\n") { fail Fault.Wrong("It printed more than the id: $id") }
+    let reply = w.ichor_ends(0, ["thread", "wait", id.clone()])?
+    if !reply.contains("HARBOR") { fail Fault.Wrong("The answer is: $reply") }
+    // The server for work has joined with its token and has run the model.
+    b.proves("old.cli.worker")
+    b.open("${w.origin}/t/$id")?
+    b.see("From a script", "#head")?
+    b.see("HARBOR", "#turns")?
+
+    b.step("Freeze a conversation, list its status without the link and revoke it")?
+    let share = w.ichor_ends(0, ["share", "create", "--thread", id.clone(), "--expires-days", "1", "--json"])?
+    let copy = json_at(share, "id")?
+    let url = json_at(share, "url")?
+    let at = url.find("/s/") catch { _ => fail Fault.Wrong("Missing shared link") }
+    let snapshot = url[at..url.len()].clone()
+    let listed = w.ichor_ends(0, ["share", "list", "--json"])?
+    if !listed.contains(copy) || listed.contains(snapshot) || listed.contains(json_at(share, "token")?) { fail Fault.Wrong("The list omitted the copy or exposed its token") }
+    if !w.direct(.Nobody, .Get, snapshot, "")?.text.contains("HARBOR") { fail Fault.Wrong("The copy lacks the answer") }
+    let _ = w.ichor_says(["share", "revoke", copy.clone()], "Revoked")?
+    let _ = w.ichor_says(["share", "list"], "Revoked")?
+    if w.direct(.Nobody, .Get, snapshot, "")?.text.contains("HARBOR") { fail Fault.Wrong("The revoked copy still opens") }
+    b.proves("old.cli.share")
+
+    b.step("Send with --wait prints the reply, and JSON has everything")?
+    let next = w.ichor_ends(0, ["thread", "send", id.clone(), "Answer with the one word LANTERN and nothing else.", "--wait", "--json"])?
+    must_be("The outcome", json_at(next, "outcome")?, "completed")?
+    if !json_at(next, "reply")?.contains("LANTERN") { fail Fault.Wrong("The answer is: $next") }
+
+    b.step("Show has the state and who wrote each message")?
+    let shown = w.ichor_ends(0, ["thread", "show", id.clone(), "--messages", "2", "--json"])?
+    must_be("The state", json_at(shown, "thread.state")?, "idle")?
+    must_be("The author", json_at(shown, "messages.0.created_by")?, "user")?
+    must_be("The way of the message", json_at(shown, "messages.0.creation_source")?, "api")?
+    must_be("The author of the answer", json_at(shown, "messages.1.created_by")?, "agent")?
+    must_be("The way of the answer", json_at(shown, "messages.1.creation_source")?, "provider")?
+    must_be("A third message", json_at(shown, "messages.2.id")?, "")?
+    let _ = w.ichor_says(["thread", "list"], id)?
+
+    b.step("Settle, and bring it back")?
+    let _ = w.ichor_says(["thread", "settle", id.clone()], "Settled")?
+    if w.ichor_ends(0, ["thread", "list"])?.contains(id) { fail Fault.Wrong("A settled thread is still in the list") }
+    let _ = w.ichor_says(["thread", "list", "--show", "settled"], id)?
+    let _ = w.ichor_says(["thread", "unsettle", id.clone()], "back")?
+    let _ = w.ichor_says(["thread", "list"], id)?
+
+    b.step("Show and change the model")?
+    let _ = w.ichor_says(["thread", "configure", id.clone()], "claude/$model")?
+    let configured = w.ichor_ends(0, ["thread", "configure", id.clone(), "--model", "claude/$model", "--option", "effort=low", "--json"])?
+    must_be("New effort", json_at(configured, "effort")?, "low")?
+    must_be("Saved effort", json_at(w.ichor_ends(0, ["thread", "show", id.clone(), "--json"])?, "thread.effort")?, "low")?
+    let bad = w.ichor_ends(1, ["thread", "configure", id.clone(), "--model", "claude/none-like-this"])?
+    if !bad.contains("must be one of") { fail Fault.Wrong("The error is: $bad") }
+
+    b.step("A model that asks: exit status 2, needs input, and the message is the answer")?
+    let listener = cli_token(w, "Questions", "read")?
+    let before = json_at(event_ask(w, listener, "events/poll", "{\"name\":\"thread.needs_input\"}")?, "result.cursor")?
+    let asks = w.ichor(["thread", "send", id.clone(), "Call the tool ask_user of ichor with the question: Which color? Then end your turn. When the answer comes, repeat only the color in capital letters.", "--wait"])?
+    if asks.code != 2 || !asks.err.contains("Which color?") { fail Fault.Wrong("With a question it ended with ${asks.code}: ${asks.out} ${asks.err}") }
+    if !w.ichor_ends(0, ["thread", "list"])?.contains("$id  needs input") { fail Fault.Wrong("The list does not say that it needs input") }
+    let no = w.ichor_ends(1, ["thread", "send", id.clone(), "Forget it", "--fresh"])?
+    if !no.contains("Answer its question first") { fail Fault.Wrong("--fresh was taken while a question is open: $no") }
+    let color = w.ichor_ends(0, ["thread", "send", id.clone(), "teal", "--wait"])?
+    if !color.contains("TEAL") { fail Fault.Wrong("The answer did not arrive: $color") }
+    for change in ["needs_input", "input_resolved"] {
+        let news = event_ask(w, listener, "events/poll", "{\"name\":\"thread.$change\",\"cursor\":\"$before\",\"arguments\":{\"threadIds\":[\"$id\"]}}")?
+        must_be("Question event", json_at(news, "result.events.0.data.kind")?, "user_input")?
+        must_be("One event per transition", json_at(news, "result.events.1.eventId")?, "")?
+    }
+
+    b.step("A fresh memory, and a failure with status 1")?
+    let blank = w.ichor_ends(0, ["thread", "send", id.clone(), "Answer only with the word PEBBLE.", "--fresh", "--wait"])?
+    if !blank.contains("PEBBLE") { fail Fault.Wrong("After --fresh it said: $blank") }
+    b.open("${w.origin}/t/$id")?
+    b.see("The model starts with a fresh memory here.", "#turns")?
+    let _ = w.ichor_ends(0, ["thread", "send", id.clone(), "Count from 1 to 400, each number in words on its own line."])?
+    let busy = w.ichor(["thread", "configure", id.clone(), "--provider", "codex", "--model", "gpt-6-luna"])?
+    if busy.code == 0 { fail Fault.Wrong("The provider changed while a turn runs: ${busy.out}") }
+    let _ = w.ichor_says(["thread", "stop", id.clone()], "It stops now.")?
+    let stopped = w.ichor(["thread", "wait", id.clone()])?
+    if stopped.code != 1 || !stopped.err.contains("stopped") { fail Fault.Wrong("A stopped thread ended with ${stopped.code}: ${stopped.err}") }
+    b.proves("t3.cli.thread-send")
+    b.proves("t3.cli.thread-show-list")
+    b.proves("t3.cli.thread-configure")
+
+    b.step("An answer as data that fits a schema")?
+    let shape = "{\"type\":\"object\",\"properties\":{\"harbor\":{\"type\":\"string\"},\"boats\":{\"type\":\"integer\"}},\"required\":[\"harbor\",\"boats\"]}"
+    std.sys.write_text("${w.folder}/person/shape.json", shape) catch { e => fail Fault.Wrong("cannot write the schema: $e") }
+    let data = w.ichor_ends(0, ["thread", "start", "-", "The harbor Velma has 12 boats. Return that.", "--model", "claude/$model", "--output-schema", "shape.json", "--wait"])?
+    must_be("The harbor", json_at(data, "harbor")?, "Velma")?
+    must_be("The boats", json_at(data, "boats")?, "12")?
+    let _ = w.ichor_ends(1, ["thread", "start", "-", "x", "--output-schema", "{nonsense"])?
+    let _ = w.ichor_ends(1, ["thread", "start", "-", "x", "--worktree", "main"])?
+
+    b.step("Start from a branch, choose the model options and generate a title")?
+    let repo = "${w.folder}/tides"
+    let _ = project_git_at(w, repo, ["switch", "-c", "spring"])?
+    std.sys.write_text("$repo/season", "SPRING87") catch { _ => fail Fault.Wrong("Cannot write the branch marker") }
+    let _ = project_git_at(w, repo, ["add", "season"])?
+    let _ = project_git_at(w, repo, ["commit", "-qm", "Begin spring"])?
+    let _ = project_git_at(w, repo, ["switch", "main"])?
+    let path = "${w.folder}/person/tides-copy"
+    let p = w.ichor_ends(0, ["project", "add", path.clone()])?
+    let prompt = "Read the season file and the current Git branch. Answer only with the file contents and branch name."
+    let tree = w.ichor_ends(0, ["thread", "start", path.clone(), prompt.clone(), "--generate-title", "--worktree", "spring", "--branch", "check/tides", "--provider", "claude", "--model", model.clone(), "--option", "effort=medium", "--option", "effort=low", "--wait", "--json"])?
+    let reply_tree = json_at(tree, "reply")?
+    if !reply_tree.contains("SPRING87") || !reply_tree.contains("check/tides") { fail Fault.Wrong("Unexpected worktree: $reply_tree") }
+    must_be("The chosen project", json_at(tree, "thread.project")?, p)?
+    must_be("The last option", json_at(tree, "thread.effort")?, "low")?
+    let until = ticks() + 45_000
+    loop {
+        let current = w.ichor_ends(0, ["thread", "list", p.clone(), "--json"])?
+        let title = json_at(current, "0.title")?
+        if !title.is_empty() && !prompt.starts_with(title) && title != "New thread" { break }
+        if ticks() > until { fail Fault.Wrong("No title was generated: $title") }
+        nap(400)
+        continue
+    }
+    b.proves("t3.cli.thread-start")
+    b.proves("t3.outside.cli-thread")
+
+    b.step("Shells of a thread know their thread and its folder")?
+    let shell = w.ichor_ends(0, ["thread", "send", id.clone(), "Run exactly this command in your shell and answer only with its output: echo \"$$ICHOR_THREAD|$$ICHOR_FOLDER|$$(pwd)\"", "--wait"])?
+    if !shell.contains("$id|") { fail Fault.Wrong("The shell does not know its thread: $shell") }
+    let words = shell.trim().split("|")
+    if words.len() < 3 || words[1].is_empty() || words[1] != words[2].split("\n")[0] { fail Fault.Wrong("The folder is not the one of the thread: $shell") }
+    b.proves("t3.cli.thread-env")
+
+    b.step("Search over HTTP")?
+    let token = cli_token(w, "Finder", "read")?
+    let found = cli_json(w, by_token(token), .Get, "/api/search?q=lantern", "", 200)?
+    must_be("The kind of the first result", json_at(found, "0.kind")?, "thread")?
+    must_be("The thread", json_at(found, "0.id")?, id)?
+    must_be("A project", json_at(cli_json(w, by_token(token), .Get, "/api/search?q=dunes", "", 200)?, "0.kind")?, "project")?
+    must_be("A page of Settings", json_at(cli_json(w, by_token(token), .Get, "/api/search?q=secrets", "", 200)?, "0.kind")?, "setting")?
+    b.proves("old.api.search")
+}

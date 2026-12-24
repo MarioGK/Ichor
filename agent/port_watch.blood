@@ -1,0 +1,179 @@
+/// Which programs of a thread listen on a port and answer like a web page. The brain asks while somebody looks.
+namespace agent
+
+pub struct PortOrder { pub thread: str, pub place: wire.Place, pub what: wire.PortDo }
+
+priv const PORT_ROUND_MS: u64 = 3_000
+priv const PORT_LOOK_MS: u64 = 60_000
+/// How long a page may take until its program answers for the first time.
+priv const PORT_AWAIT_MS: u64 = 120_000
+priv const PORT_URLS: u64 = 32
+
+priv struct PortLook { place: wire.Place, urls: Vec<str>, until: u64, next: u64 = 0, said: str = "" }
+priv struct PortAwait { thread: str, place: wire.Place, url: str, site: str, until: u64, next: u64 = 0 }
+
+pub fn watch_ports(crew: Crew) needs { Report, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+    let looks: Map<str, PortLook> = Map.new()
+    let awaits: Vec<PortAwait> = []
+    // What a program answered, so that nobody is asked every three seconds.
+    let known: Map<str, (bool, u64)> = Map.new()
+    while !crew.is_stopping() {
+        std.sys.Clock.sleep(ms(100))
+        let now = hold_ms()
+        while crew.ports.try_recv() is .Ok(o) {
+            match o.what {
+                // The page that asks has nothing yet, so the next answer goes out in any case.
+                .Look { urls } => looks.insert(o.thread.clone(), PortLook { place: o.place.clone(), urls: urls.slice(0, std.num.min(urls.len(), PORT_URLS)), until: now + PORT_LOOK_MS })
+                .Await { url, site } => {
+                    awaits.retain({ a => a.thread != o.thread || a.url != url })
+                    awaits.push(PortAwait { thread: o.thread.clone(), place: o.place.clone(), url: url.clone(), site: site.clone(), until: now + PORT_AWAIT_MS })
+                }
+            }
+        }
+        for thread in looks.keys() {
+            let .Some(l) = looks.get_cloned(thread) else { continue }
+            if l.until < now {
+                let _ = looks.remove(thread)
+                continue
+            }
+            if l.next > now { continue }
+            let view = ports_now(crew, thread, l, mut known)
+            let said = std.json.encode(view)
+            if said != l.said { Report.show(.Ports { view }) }
+            l.said = said
+            l.next = hold_ms() + PORT_ROUND_MS
+            looks.insert(thread.clone(), l.clone())
+        }
+        let left: Vec<PortAwait> = []
+        for a in awaits {
+            if a.next > now {
+                left.push(a.clone())
+                continue
+            }
+            if url_answers(a.url) {
+                crew.browsers.state.with { mut s => s.keep_site(a.site) }
+                let _ = crew.browsers.hands.try_send(BrowserOrder { thread: a.thread.clone(), place: a.place.clone(), what: .Open { url: a.url.clone() } })
+            } else if a.until > now { left.push(PortAwait { next: hold_ms() + 500, ..a.clone() }) }
+        }
+        awaits = move left
+    }
+}
+
+priv fn ports_now(crew: Crew, thread: str, l: PortLook, mut known: Map<str, (bool, u64)>) -> wire.PortView needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+    let folder = try { folder_of(crew.setup, l.place)?.path } catch { Refused { .. } => "" }
+    let out: Vec<wire.PortApp> = []
+    for x in thread_ports(thread, folder) {
+        let app = x.app.clone()
+        let key = "${x.pid}:${app.port}"
+        app.web = lately(known, key)
+        if !app.web {
+            app.web = port_answers(app.port)
+            known.insert(key, (app.web, hold_ms()))
+        }
+        out.push(app)
+    }
+    for url in l.urls {
+        let yes = lately(known, url)
+        if !yes {
+            yes = url_answers(url)
+            known.insert(url.clone(), (yes, hold_ms()))
+        }
+        if yes { out.push(wire.PortApp { url: url.clone(), web: true }) }
+    }
+    if known.len() > 500 { known.clear() }
+    wire.PortView { thread: thread.clone(), apps: out }
+}
+
+/// Whether it answered in the last 20 seconds. No is asked again.
+priv fn lately(known: Map<str, (bool, u64)>, key: str) -> bool needs { std.sys.Clock } {
+    match known.get_cloned(key) { .Some((yes, at)) => yes && at + 20_000 > hold_ms(), .None => false }
+}
+
+/// Whether something on this port speaks HTTP.
+priv fn port_answers(port: u64) -> bool needs { std.sys.Clock, std.sys.Net } {
+    if port == 0 || port > 65535 { return false }
+    let .Some(fd) = dial_here(port.to_u16()) else { return false }
+    let said = std.bytes.Bytes.new()
+    let _ = try std.sys.Net.send(fd, "HEAD / HTTP/1.1\r\nHost: localhost:$port\r\nConnection: close\r\nUser-Agent: Ichor\r\n\r\n")
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let end = hold_ms() + 1_500
+    while said.len() < 5 && hold_ms() < end {
+        if kit.fill(fd, mut said, 4096) == .Closed { break }
+        if said.len() < 5 { std.sys.Clock.sleep(ms(10)) }
+    }
+    std.sys.Net.close_quiet(move fd)
+    std.bytes.starts_with(said.view_of(), b"HTTP/")
+}
+
+/// A program can listen only for IPv4 or only for IPv6.
+pub fn dial_here(port: u16) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let limit = std.os.Timespec { sec: 1, nsec: 0 }
+    let four = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(limit))
+    match move four {
+        .Ok(fd) => return .Some(move fd)
+        .Err(_) => {}
+    }
+    let six = try std.sys.Net.connect(std.sys.SocketAddr.localhost_v6(port), .Some(limit))
+    match move six { .Ok(fd) => .Some(move fd), .Err(_) => .None }
+}
+
+/// Whether an address answers with anything but an error of its server. Only `curl` speaks TLS here.
+priv fn url_answers(url: str) -> bool needs { std.sys.Process } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return false }
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-sk", "-o", "/dev/null", "-m", "3", "-w", "%{http_code}", "--", url.clone()]
+    cmd.timeout_ns = 5_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    let code = std.num.parse_u64(out.stdout.trim()) ?? 0
+    code >= 200 && code < 500
+}
+
+priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "fish", "dash", "ichor-agent"]
+
+/// Ends the program that listens on a port, with what belongs to it. Only a program that this thread started.
+pub fn stop_port(thread: str, port: u64, folder: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused } {
+    // Darwin can only attribute a listener to a unique worktree, not a shared checkout.
+    if std.os.target() is .MacOs && !folder.ends_with("/$thread") { fail Refused { text: "Only a program in this thread's own folder can be stopped here." } }
+    let signals: [i32; 2] = [15, 9]
+    for sig in signals {
+        let found = stopping_port(thread, port, folder)
+        if found.is_empty() { return "" }
+        for x in found { for pid in job_of(x.pid) { let _ = try std.sys.Process.kill(pid, sig) } }
+        let end = hold_ms() + 4_000
+        while hold_ms() < end {
+            if stopping_port(thread, port, folder).is_empty() { return "" }
+            std.sys.Clock.sleep(ms(100))
+        }
+    }
+    fail Refused { text: "The program on port $port did not end." }
+}
+
+priv fn on_port(thread: str, port: u64) -> Vec<ThreadPort> needs { std.sys.Fs } { linux_thread_ports(thread, "").filter { x => x.app.port == port } }
+
+priv fn stopping_port(thread: str, port: u64, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .MacOs { return mac_thread_ports(folder).filter { x => x.app.port == port } }
+    on_port(thread, port)
+}
+
+/// The processes of the same job: a dev server is often started by a script. A job that a shell or the program of a
+/// provider leads is more than that, so then it is only the process itself.
+priv fn job_of(pid: u64) -> Vec<u64> needs { std.sys.Fs } {
+    let group = stat_field(pid, 2)
+    let leader = read_proc("/proc/$group/comm").trim()
+    if group < 2 || SHELLS.any({ s => s == leader }) || OWN_PROGRAMS.any({ p => p == leader }) { return [pid] }
+    let out: Vec<u64> = [pid]
+    for e in std.sys.Fs.list("/proc") ?? [] {
+        if e.name.is_empty() || !is_digit(e.name.byte(0)) { continue }
+        let other = std.num.parse_u64(e.name) ?? 0
+        if other > 1 && other != pid && stat_field(other, 2) == group { out.push(other) }
+    }
+    out
+}
+
+/// A field of `/proc/<pid>/stat` after the name: 1 is the parent, 2 the group.
+priv fn stat_field(pid: u64, n: u64) -> u64 needs { std.sys.Fs } {
+    let stat = read_proc("/proc/$pid/stat")
+    let after = stat.rfind(")") ?? 0
+    let parts = words(stat[after..stat.len()].clone())
+    if parts.len() > n + 1 { std.num.parse_u64(parts[n + 1]) ?? 0 } else { 0 }
+}

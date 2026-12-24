@@ -1,0 +1,179 @@
+/// Nothing asks for permission, whatever a server, a repository or an older Ichor wanted. Then what works for a thread, and
+/// questions of the other providers.
+namespace journey
+
+priv const NOBODY_ASKED: str = "!document.querySelector('.asked, #asks section')"
+
+pub fn permission_full(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("There is no permission to choose, only whether a thread plans first")?
+    let model = "claude/${w.model(.Claude)?}"
+    begin_ready(mut b, w, "-", model)?
+    b.wait_for("the composer has the switch for plans and no permission", "document.querySelector('[data-c=\"composer.plan\"]') && !document.querySelector('[name=mode]')")?
+    b.open("${w.origin}/settings/threads")?
+    b.gone("Permission of new threads", "#main")?
+    b.gone("Risky tasks of missions", "#main")?
+    b.open("${w.origin}/settings/tools")?
+    b.see("Browser for agents", "#agent-browser")?
+    b.gone("Always allowed", "#main")?
+
+    b.step("A repository whose rules want a question for commands and files does not make anybody wait")?
+    let project = permission_project(mut b, w, "Thicket")?
+    let folder = "${w.folder}/repo-Thicket"
+    make_folder("$folder/.claude")?
+    std.sys.write_text("$folder/.claude/settings.json", "{\"permissions\":{\"ask\":[\"Bash(mkdir:*)\",\"Read\",\"Write\"]}}\n") catch { e => fail Fault.Wrong("cannot write the rule: $e") }
+    modelx_git(w, folder, ["add", ".claude/settings.json"])?
+    modelx_git(w, folder, ["commit", "-qm", "Ask before folders"])?
+    begin_in(mut b, w, project, model, "First use the Read tool to read README.md. Then use the Bash tool to run exactly this command: mkdir thicket_folder && touch thicket_folder/twig.txt\nThen use the Write tool to create .github/workflows/check.yml with the text hi. At the end reply only with the word finished.")?
+    asked_long(mut b, "both files are there", "(t => t.includes('twig.txt') && t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
+    b.wait_for("nobody was asked", NOBODY_ASKED)?
+}
+
+/// What an older Ichor has stored: a thread that asks first, and a command that nobody has allowed yet.
+pub fn permission_old(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A thread that asked first, and what it waited for, go on with full permission")?
+    let _ = w.model(.Claude)?
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: "th_careful", title: "Careful thread", named: true, state: .Asking, model: w.model(.Claude)?, created: at, updated: at }])?
+    w.write_prefs([brain.Prefs { id: brain.Whose.Thread("th_careful").id(), values: [wire.Pair { name: "permission.mode", value: "ask" }] }])?
+    let asks: Vec<brain.Ask> = [brain.Ask { id: "as_careful", thread: "th_careful", turn: "tu_careful", question: "Run a command: mkdir early_folder", at, request: .Some(wire.Request { id: "re_careful", kind: .Command, detail: "mkdir early_folder", rule: "command:mkdir" }) }]
+    w.write_rows(asks)?
+    w.start_brain()?
+    b.open("${w.origin}/asks")?
+    b.see("Nothing needs you", "#asklist")?
+    b.open("${w.origin}/t/th_careful")?
+    b.pick("asked.open", "mkdir early_folder", .Text("Everything has full permission now."))?
+    b.fill("composer.text", "Use the Bash tool to run exactly this command: mkdir later_folder && touch later_folder/twig.txt\nAfter it ran, reply only with the word finished.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the command ran", "document.querySelector('.made')?.innerText.includes('twig.txt')")?
+    b.wait_for("nobody was asked", "!document.querySelector('#asks section') && document.querySelectorAll('.asked').length === 1")?
+}
+
+pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("What a thread starts while it plans only plans too")?
+    let model = "claude/${w.model(.Claude)?}"
+    begin_plan(mut b, w, model, "Starting a subagent that only plans changes nothing, so it is wanted while you plan. Ask me nothing. Call the tool delegate_task of the server ichor with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
+    asked_long(mut b, "the party member", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
+    b.pick("about.open", "Planning child", .Page("/t/th_"))?
+    b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
+    asked_long(mut b, "its plan", "document.querySelector('.plan-card')")?
+    b.wait_for("nobody was asked", NOBODY_ASKED)?
+    b.proves("t3.permissions.plan-mode")
+}
+
+pub fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A helper of the provider works without asking, and its work can be read")?
+    begin(mut b, w, "Use the Agent tool once, not in the background, with the subagent_type general-purpose and the description Folder maker. Give it exactly this task: run the command mkdir helper_folder with the Bash tool, then reply done. Then reply only with the word finished.")?
+    asked_long(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && ${model_says("/finished/i")}")?
+    b.wait_for("nobody was asked", NOBODY_ASKED)?
+    let parent = b.read("location.pathname")?
+    b.pick("about.open", "Folder maker", .Page("/t/th_he"))?
+    if b.read("String(!!document.querySelector('[data-c=\"turn.work\"]'))")? != "true" {
+        let there = b.read("(r => { r.open('GET', location.pathname, false); r.send(); const page = new DOMParser().parseFromString(r.responseText, 'text/html'); return page.querySelector('#turns').outerHTML.slice(0, 1500) })(new XMLHttpRequest())")?
+        fail Fault.Wrong("The page does not show the work. The server sends: $there")
+    }
+    open_work(mut b)?
+    b.see("mkdir helper_folder", "item.command")?
+    b.see("takes no messages", "#read-only")?
+    b.wait_for("the helper has an answer but no composer", "!document.querySelector('#composer') && [...document.querySelectorAll('#turns .it .md')].some(e=>/done/i.test(e.innerText))")?
+    b.click_for("read-only.parent", .Page(parent.clone()))?
+    b.wait_for("writing belongs to the parent", "document.querySelector('#composer [name=text]') && location.pathname === ${quoted(parent)}")?
+    b.proves("t3.threads.delegate.native")
+}
+
+pub fn permission_browser(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Without the browser a model has no tools for it")?
+    let model = "claude/${w.model(.Claude)?}"
+    let project = permission_project(mut b, w, "Meadow")?
+    let look = "Call the tool browser_open of the server ichor with the url about:blank. When you have no tool with that name, reply only with the words no browser here."
+    b.open("${w.origin}/settings/tools")?
+    b.look("browser-of-agents")?
+    b.pick("browser-for.project", "Meadow", .Text("Switch on"))?
+    begin_in(mut b, w, project, model, look)?
+    asked_long(mut b, "the tool is not there", model_says("/no browser here/i"))?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("browser-for.project", "Meadow", .Gone("Switch on"))?
+    b.pick("browser-for.host", "Work server", .Text("Switch on"))?
+    begin_in(mut b, w, project, model, look)?
+    asked_long(mut b, "nor on this server", model_says("/no browser here/i"))?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("browser-for.host", "Work server", .Gone("Switch on"))?
+    begin_in(mut b, w, project, model, look)?
+    asked_long(mut b, "with it the tool is there", "document.querySelector('#turns').textContent.includes('browser_open') && [...document.querySelectorAll('.it .step')].some(e => e.textContent.includes('browser_open'))")?
+    b.proves("t3.permissions.agent-browser-switch")
+}
+
+pub fn permission_file_limit(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Each question has its own files, up to 100 in all answers")?
+    make_folder("${w.folder}/many")?
+    let many: Vec<str> = []
+    for i in 1..=100 {
+        let path = "${w.folder}/many/note-$i.txt"
+        std.sys.write_text(path, "Note $i\n") catch { e => fail Fault.Wrong("cannot write a note: $e") }
+        many.push(path)
+    }
+    begin(mut b, w, "Call AskUserQuestion exactly once with two questions. First: header Map, question Which map?, options Old and New. Second: header Key, question Which key?, options Small and Big. I may answer with attached files. Then count how many different files my answers name, read none of them, and reply only with that number.")?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions')")?
+    b.wait_for("nothing moves any more", "(top => new Promise(done => { const was = top(); setTimeout(() => done(was === top()), 700) }))(() => document.querySelector('[data-c=\"question.attach\"]').getBoundingClientRect().top)")?
+    b.attach("question.attach", many.slice(0, 99))?
+    let usual = b.patience_ms
+    b.patience_ms = ASK_MS
+    let arrived = try b.wait_for("they arrived", "document.querySelectorAll('.question-files .chip input').length === 99")
+    b.patience_ms = usual
+    if arrived is .Err(f) { fail f.clone() }
+    b.click("question.next")?
+    b.wait_for("the second question has none", "!document.querySelector('form.questions .question:not([hidden]) .chip')")?
+    b.attach("question.attach", many.slice(98, 100))?
+    b.see("Attach up to 100 files to these answers.")?
+    b.wait_for("a picture is pasted into the answer", """
+        (async () => {
+          const c = document.createElement('canvas'); c.width = c.height = 20; c.getContext('2d').fillRect(0, 0, 20, 20)
+          const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer()
+          data.items.add(new File([blob], 'key.png', { type: 'image/png' }))
+          const field = document.querySelector('form.questions .question:not([hidden]) textarea')
+          field.focus()
+          field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+          return true
+        })()
+        """)?
+    b.wait_for("it is the last one, and belongs to this question alone", "document.querySelectorAll('.question-files .chip input').length === 100 && (all => all.length === 1 && all[0].innerText.includes('key.png'))([...document.querySelectorAll('form.questions .question:not([hidden]) .chip')]) && !document.querySelector('#images .chip')")?
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model has all paths", model_says("/\\b100\\b/"))?
+    b.proves("t3.question.files")
+}
+
+pub fn permission_antigravity(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Questions of Antigravity come back to the same turn")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let _ = b.start_thread(w, "-", "First run exactly this command in the shell: mkdir birch_folder && touch birch_folder/twig.txt\nThen use your tool ask_question one time with two questions: Which color? with the options Red and Blue, and Which fruits? with the options Apple, Pear and Plum, where several can be chosen. Then reply with one line that has the color and the fruits.", model)?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.wait_for("the command did not ask", "!document.querySelector('.asked')")?
+    b.pick("question.pick", "Blue", .Any)?
+    b.pick("question.check", "Apple", .Any)?
+    b.pick("question.check", "Plum", .Any)?
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model has the answers", "[...document.querySelectorAll('.it')].some(e => ['Blue', 'Apple', 'Plum'].every(x => e.innerText.includes(x)))")?
+    b.wait_for("the command ran", "document.querySelector('.made')?.innerText.includes('twig.txt')")?
+}
+
+pub fn permission_codex(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Questions of Codex, while it plans")?
+    let model = "codex/${w.model(.Codex)?}"
+    begin_plan(mut b, w, model, "Use request_user_input to ask me two questions: color with the options Red and Blue, and size with the options Small and Large. Then give a very short plan for a file with both answers in it.")?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.pick("question.pick", "Blue", .Any)?
+    b.pick("question.pick", "Large", .Sends("/answers"))?
+    asked_long(mut b, "the plan with both answers", "(t => t.includes('Blue') && t.includes('Large'))(document.querySelector('.plan-card')?.innerText ?? '')")?
+    b.proves("t3.permissions.clarifying-questions")
+}
+
+/// A thread that plans talks to the private server of OpenCode, and only there its questions reach a person.
+pub fn permission_opencode(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Questions of OpenCode, while it plans")?
+    let model = "opencode/${w.model(.OpenCode)?}"
+    begin_plan(mut b, w, model, "Use your question tool to ask me one question: Which color? with the options Red and Blue. Then give a very short plan for a file with the answer in it.")?
+    asked_long(mut b, "the question", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.pick("question.pick", "Blue", .Sends("/answers"))?
+    asked_long(mut b, "the plan with the answer", "document.querySelector('.plan-card')?.innerText.includes('Blue')")?
+}

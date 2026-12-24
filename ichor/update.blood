@@ -1,0 +1,55 @@
+/// `ichor update`: takes the newest release of `ichor` in the place of this program. The checksum of the release has to fit.
+namespace ichor
+
+priv const RELEASES: str = "https://github.com/MarioGK/Ichor/releases"
+
+priv fn curl_words(args: Vec<str>, most: u64) -> Vec<u8> needs { std.sys.Process } fails { Trouble } {
+    let c = std.sys.command("curl")
+    c.args = ["-q", "--proto", "=https", "-fsSL", "--max-time", "120", "--retry", "2"]
+    for a in args { c.args.push(a.clone()) }
+    c.stderr = .Null
+    let out = std.sys.run_bytes(c, most) catch { _ => fail trouble("The program curl is missing.") }
+    if !(out.status is .Code(0)) { fail trouble("The releases of Ichor cannot be reached.") }
+    out.stdout.clone()
+}
+
+pub fn update(check: bool, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let system = match std.os.target() { .Linux => "linux", .MacOs => "macos", _ => fail trouble("There are releases for Linux and Apple silicon Macs.") }
+    let machine = std.text.from_utf8_lossy((std.sys.run_bytes(std.sys.argv_command(["uname", "-m"]), 100) catch { _ => fail trouble("The program uname is missing.") }).stdout.view_of()).trim()
+    let cpu = match machine { "x86_64" => "x86_64", "aarch64" | "arm64" => "arm64", _ => fail trouble("No release is available for $machine.") }
+    let name = "ichor-$system-$cpu"
+    let to = std.text.from_utf8_lossy(curl_words(["-o", "/dev/null", "-w", "%{url_effective}", "$RELEASES/latest"], 10_000)?.view_of())
+    let words = to.trim().split("/agent-")
+    if words.len() != 2 || words[1].len() != 64 { fail trouble("There is no release yet.") }
+    let version = words[1].clone()
+    for i in 0..version.len() {
+        let b = version.byte(i)
+        if !(b >= 'a' && b <= 'f' || b >= '0' && b <= '9') { fail trouble("The release identifier is invalid.") }
+    }
+    let sums = std.text.from_utf8_lossy(curl_words(["$RELEASES/download/agent-$version/SHA256SUMS"], 100_000)?.view_of())
+    let want = ""
+    for line in sums.lines() { if line.len() == 66 + name.len() && line.ends_with("  $name") { want = line[0..64].clone() } }
+    if want.is_empty() { fail trouble("The newest release has no $name yet.") }
+    let me = std.sys.Process.self_path() catch { _ => fail trouble("This program does not know its own file.") }
+    let mine = file_hash(std.sys.Fs.read(me) catch { _ => fail trouble("This program cannot read itself.") })
+    let new = mine != want
+    if !new || check { return say(if json { "{\"newest\":\"$version\",\"update\":$new}" } else if new { "There is a newer ichor: ${version[0..12]}. Run ichor update." } else { "This is the newest ichor." })? }
+    let bytes = curl_words(["$RELEASES/download/agent-$version/$name"], 200_000_000)?
+    if file_hash(bytes) != want { fail trouble("The download does not fit its checksum. Nothing was changed.") }
+    // Beside the old file, so that the change is one step and nothing half is ever there.
+    let part = "$me.${std.sys.Clock.wall().ns}.new"
+    std.sys.Fs.write_atomic(part, bytes) catch { _ => fail trouble("Cannot write beside $me. Nothing was changed.") }
+    errdefer { let _ = try std.sys.Fs.remove(part) }
+    let c = std.sys.command("chmod")
+    c.args = ["755", part.clone()]
+    let changed = std.sys.Process.run_status(c) catch { _ => fail trouble("Cannot set permissions on the new file. Nothing was changed.") }
+    if !(changed.status is .Code(0)) { fail trouble("Cannot set permissions on the new file. Nothing was changed.") }
+    std.sys.Fs.rename(part, me) catch { _ => fail trouble("Cannot replace $me. Nothing was changed.") }
+    say(if json { "{\"newest\":\"$version\",\"update\":true,\"done\":true}" } else { "Updated to ${version[0..12]}." })?
+}
+
+priv fn file_hash(bytes: Vec<u8>) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}

@@ -1,0 +1,4 @@
+.bot-line { color: var(--muted); font-size: .92em; overflow-wrap: anywhere; margin: 8px 0 }
+.bot-line summary { cursor: pointer; min-height: 24px; line-height: 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.bot-line p { color: var(--soft); white-space: pre-wrap }
+#mission-head .notice .grow { min-width: 0; overflow-wrap: anywhere }

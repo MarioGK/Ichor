@@ -1,0 +1,42 @@
+/// News for the folders of projects. Fetching changes nothing that a person sees. A repository only goes forward when that
+/// cannot touch any work.
+namespace agent
+
+pub fn fetch_project(setup: Setup, at: wire.ProjectAt, pull: bool) -> wire.Fetched needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let root = registered_folder(setup, at.folder)?
+    let out = wire.Fetched {}
+    for r in project_repos(setup, root, at.more, file_ignores(root)) {
+        if r.state != "git" || r.remote.is_empty() || r.module { continue }
+        let path = if r.added { r.path.clone() } else if r.path.is_empty() { root.clone() } else { "$root/${r.path}" }
+        let before = remote_refs(setup, path)
+        // Somebody may have to type a password. Nobody is there, so this has little time.
+        let ran = try git_raw(setup, path, ["fetch", "--quiet", "--no-auto-gc", "origin"], "", 60_000_000_000)
+        match ran {
+            .Err(e) => { out.wrong = e.text.clone(); continue }
+            .Ok(x) => if !(x.status is .Code { code: 0 }) { out.wrong = clip(x.stderr.trim(), 500); continue }
+        }
+        if remote_refs(setup, path) != before { out.news = true }
+        if !pull { continue }
+        let name = if r.path.is_empty() { "." } else { r.path.clone() }
+        let why = pull_quietly(setup, path)
+        if why.is_empty() { out.pulled.push(name) } else if why != "-" { out.kept.push("$name: $why") }
+    }
+    out
+}
+
+priv fn remote_refs(setup: Setup, path: str) -> str needs { std.sys.Process } { digest(git(setup, path, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"]) ?? "") }
+
+/// Moves the main branch to its upstream. Returns why not, "-" when there is nothing new, or nothing when it moved.
+priv fn pull_quietly(setup: Setup, path: str) -> str needs { std.sys.Process } {
+    let on = (git(setup, path, ["branch", "--show-current"]) ?? "").trim()
+    let main = (git(setup, path, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) ?? "origin/main").trim().replace("origin/", "")
+    if on != main { return "It is not on its main branch." }
+    let up = (git(setup, path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]) ?? "").trim()
+    if up.is_empty() { return "The branch has no upstream." }
+    let two = (git(setup, path, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) ?? "").trim().split("\t")
+    if two.len() != 2 || two[1] == "0" { return "-" }
+    if two[0] != "0" { return "It has commits of its own." }
+    if !(git(setup, path, ["status", "--porcelain"]) ?? "?").trim().is_empty() { return "It has changes or new files." }
+    let _ = git(setup, path, ["merge", "--quiet", "--ff-only", "@{upstream}"]) catch { e => return e.text.clone() }
+    ""
+}

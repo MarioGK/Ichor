@@ -1,0 +1,75 @@
+/// Small choices that belong to somebody or something: a person, a workspace, a project, a thread or a server. A new
+/// feature with a switch keeps it here and needs no field in `model.blood`.
+///
+/// Names have the feature in front, such as `look.font` or `keys.composer.send`. An empty value means "not chosen".
+namespace brain
+
+/// The id says whose choices they are, see `Whose`.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "prefs")
+pub struct Prefs { pub id: str, pub values: Vec<wire.Pair> = [] }
+
+pub enum Whose { Person(str), Workspace(str), Project(str), Thread(str), Host(str),
+    /// One browser, by the id of its session. For what somebody wants different on the phone and on the desk.
+    Device(str),
+}
+
+/// TerraScale refuses an id with a colon, and then the choice is gone after a restart.
+pub fn Whose.id(o: Whose) -> str {
+    match o {
+        .Person(id) => "person-$id"
+        .Workspace(id) => "workspace-$id"
+        .Project(id) => "project-$id"
+        .Thread(id) => "thread-$id"
+        .Host(id) => "host-$id"
+        .Device(id) => "device-$id"
+    }
+}
+
+/// What was chosen, or empty.
+pub fn World.pref(w: World, of: Whose, name: str) -> str {
+    let .Some(p) = w.prefs.find(of.id()) else { return "" }
+    for v in p.values { if v.name == name { return v.value.clone() } }
+    ""
+}
+
+pub fn World.pref_or(w: World, of: Whose, name: str, usual: str) -> str {
+    let have = w.pref(of, name)
+    if have.is_empty() { usual.clone() } else { have }
+}
+
+/// The first of these that chose something, for example thread, project, workspace.
+pub fn World.pref_first(w: World, of: Vec<Whose>, name: str, usual: str) -> str {
+    for o in of {
+        let have = w.pref(o, name)
+        if !have.is_empty() { return have }
+    }
+    usual.clone()
+}
+
+/// Everything chosen whose name begins with `start`.
+pub fn World.prefs_from(w: World, of: Whose, start: str) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    let .Some(p) = w.prefs.find(of.id()) else { return out }
+    for v in p.values { if v.name.starts_with(start) { out.push(v.clone()) } }
+    out
+}
+
+/// Keeps a choice. An empty value takes it back.
+pub fn World.set_pref(mut w: World, of: Whose, name: str, value: str) needs { store.Db } {
+    let id = of.id()
+    let p = w.prefs.rows.get_cloned(id) ?? Prefs { id: id.clone() }
+    let kept = p.values.filter { v => v.name != name }
+    if !value.is_empty() { kept.push(wire.Pair { name: name.clone(), value: value.clone() }) }
+    if kept.is_empty() {
+        if w.prefs.has(id) { w.prefs.drop(id) }
+        return
+    }
+    p.values = kept
+    w.prefs.put(move p)
+}
+
+/// The thing is gone, and its choices with it.
+pub fn World.drop_prefs(mut w: World, of: Whose) needs { store.Db } {
+    if w.prefs.has(of.id()) { w.prefs.drop(of.id()) }
+}

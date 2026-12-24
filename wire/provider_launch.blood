@@ -1,0 +1,16 @@
+namespace wire
+
+/// Settings for just the provider process. Never part of a stored turn.
+@derive(std.Json)
+pub struct ProviderLaunch {
+    pub binary: str = "",
+    pub shadow: str = "",
+    pub args: Vec<str> = [],
+    pub vars: Vec<Pair> = [],
+    pub endpoint: str = "",
+    pub google_settings: str = "",
+}
+
+pub fn Provider.program(p: Provider) -> str {
+    match p { .Antigravity => "agy", _ => p.name() }
+}

@@ -1,22 +1,34 @@
 /// Codex app-server. Request ids 1 to 3 set up the session and turn.
 namespace agent
 
-fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("codex")
+fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
+    let cmd = provider_command(job, "codex")
     cmd.args = ["app-server"]
+    if !job.turn.launch.shadow.is_empty() { cmd.args.append_cloned(["-c", "cli_auth_credentials_store=\"file\""]) }
+    for name in job.turn.hidden_servers { cmd.args.push("-c"); cmd.args.push("mcp_servers.${quoted(name)}.enabled=false") }
+    if !job.turn.hidden_skills.is_empty() {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let disabled: Vec<str> = []
+        for name in job.turn.hidden_skills {
+            for root in ["$home/.codex", "$home/.agents", "${job.folder}/.agents"] { disabled.push("{path=${quoted("$root/skills/$name/SKILL.md")}, enabled=false}") }
+        }
+        cmd.args.push("-c")
+        cmd.args.push("skills.config=[${std.text.join(disabled, ",")}]")
+    }
     if job.tools.len() > 0 {
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.command=${quoted(job.tools[0])}")
+        cmd.args.push("mcp_servers.ichor.command=${quoted(job.tools[0])}")
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.args=${tool_args(job)}")
+        cmd.args.push("mcp_servers.ichor.args=${tool_args(job)}")
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.env_vars=[\"NOE_BRAIN\",\"NOE_TOKEN\",\"NOE_BROWSER\"]")
+        cmd.args.push("mcp_servers.ichor.env_vars=[\"ICHOR_BRAIN\",\"ICHOR_TOKEN\",\"ICHOR_BROWSER\"]")
         // A tool of an MCP server can take longer than the minute that Codex waits.
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.tool_timeout_sec=600")
+        cmd.args.push("mcp_servers.ichor.tool_timeout_sec=3700")
     }
     if !job.models.is_empty() { cmd.args.append_move(gate_codex(job.models)) }
-    l.rpc(1, "initialize", r#"{"clientInfo":{"name":"noe","title":"Noe","version":"1"}} "#)
+    else if !job.turn.launch.endpoint.is_empty() { cmd.args.append_move(gate_codex(job.turn.launch.endpoint, "OPENAI_API_KEY")) }
+    l.rpc(1, "initialize", r#"{"clientInfo":{"name":"ichor","title":"Ichor","version":"1"},"capabilities":{"experimentalApi":true}} "#)
     cmd
 }
 
@@ -26,13 +38,42 @@ fn Live.codex_open(mut l: Live, job: Job) {
     let args = "{\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\",\"cwd\":${quoted(job.folder)}"
     if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
     if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-    if !job.models.is_empty() { args.push(",\"modelProvider\":\"noe\"") }
+    if !job.models.is_empty() || !t.launch.endpoint.is_empty() { args.push(",\"modelProvider\":\"ichor\"") }
     if t.fork != "" {
         args.push(",\"threadId\":${quoted(t.fork)}")
         if t.mark != "" { args.push(",\"lastTurnId\":${quoted(t.mark)}") }
         l.rpc(2, "thread/fork", "$args}")
     } else if t.session == "" { l.rpc(2, "thread/start", "$args}") }
     else { l.rpc(2, "thread/resume", "$args,\"threadId\":${quoted(t.session)}}") }
+}
+
+/// The earlier conversation as messages of its own, so that Codex keeps it like one that it had itself.
+fn codex_history(t: wire.Turn) -> str {
+    let list: Vec<str> = []
+    for h in t.history { list.push("{\"type\":\"message\",\"role\":\"${if h.mine { "assistant" } else { "user" }}\",\"content\":[{\"type\":\"${if h.mine { "output_text" } else { "input_text" }}\",\"text\":${quoted(h.text)}}]}") }
+    "[${std.text.join(list, ",")}]"
+}
+
+/// The same as text, for a Codex that does not know the request.
+fn history_text(t: wire.Turn) -> str {
+    let list: Vec<str> = []
+    for h in t.history { list.push("${if h.mine { "You" } else { "The person" }}:\n${h.text}") }
+    "<conversation_so_far>\n${std.text.join(list, "\n\n")}\n</conversation_so_far>\n\n"
+}
+
+/// Sends the message, or only the request for a summary.
+fn Live.codex_begin(mut l: Live, job: Job) {
+    let t = job.turn
+    if t.prompt.trim() == "/compact" || t.prompt.starts_with("/compact ") {
+        l.rpc(3, "thread/compact/start", "{\"threadId\":${quoted(l.end.session)}}")
+        return
+    }
+    let input = codex_input(if l.plain { "${history_text(t)}${t.prompt}" } else { t.prompt.clone() })
+    for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
+    let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
+    if t.effort != "" { args.push(",\"effort\":${quoted(t.effort)}") }
+    if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
+    l.rpc(3, "turn/start", "$args${codex_options(t)}${codex_mode(t, l.model)}}")
 }
 
 fn codex_input(s: str) -> str { "{\"type\":\"text\",\"text\":${quoted(s)},\"text_elements\":[]}" }
@@ -44,11 +85,15 @@ fn Live.codex_steer(mut l: Live, s: str) -> str {
     "${100 + l.requests}"
 }
 
-fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report } {
+fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report, std.sys.Clock, std.sys.Fs } {
     let ty = word(item, "type")
     let id = word(item, "id")
     if ty == "agentMessage" || ty == "plan" {
         if done { l.text(id, if ty == "plan" { .Plan } else { .Text }, word(item, "text")) }
+        return
+    }
+    if ty == "contextCompaction" {
+        if done { l.compacted(0, 0, false) } else { l.compacting() }
         return
     }
     if ty == "reasoning" {
@@ -59,6 +104,11 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
             for i in 0..parts.len() { text.push(rendered(parts.at(i) ?? .Null)) }
             l.text(id, .Thinking, text)
         }
+        return
+    }
+    if ty == "imageGeneration" {
+        l.begin(id, "Make a picture", field(item, "revisedPrompt"), "", false)
+        if done { l.codex_picture(item); l.complete(id, "", word(item, "status") == "failed") }
         return
     }
     let title = word(item, "tool")
@@ -72,19 +122,24 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
         input = field(item, "changes")
         for i in 0..input.len() {
             let change = input.at(i) ?? .Null
-            output.push("${word(change, "path")}\n${word(change, "diff")}\n")
+            let path = plain_path(word(change, "path"))
+            output.push("--- a/$path\n+++ b/$path\n${word(change, "diff").trim()}\n")
         }
     } else if ty != "mcpToolCall" && ty != "dynamicToolCall" && ty != "webSearch" && ty != "collabAgentToolCall" && ty != "imageView" {
         return
     }
+    if ty == "collabAgentToolCall" { l.codex_spawns(item) }
+    if ty == "imageView" { input = item.clone() }
+    if l.helper == "" { l.note_wait(title, input) }
     l.begin(id, title, input, word(item, "command"), ty == "fileChange")
     if done {
         if output == "" { output = rendered(field(item, "error")) }
-        l.complete(id, output, word(item, "status") == "failed" || count(item, "exitCode") > 0)
+        let imgs = media_viewed_from_content(field(item, "result.content"))
+        l.complete_with(id, output, word(item, "status") == "failed", field(item, "exitCode").as_i64(), imgs)
     }
 }
 
-fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock } {
+fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let method = word(v, "method")
     let p = field(v, "params")
     let t = job.turn
@@ -97,6 +152,15 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             return
         }
         // A Codex that does not know the request for skills still does the work.
+        if !field(v, "error").is_null() && id == 5 && !l.plain {
+            l.plain = true
+            // Only this answer says for sure that nothing was kept. After any other one a new conversation begins.
+            if field(v, "error.code").as_i64() == .Some(-32601) { l.codex_begin(job) } else {
+                l.end.session = ""
+                l.codex_open(job)
+            }
+            return
+        }
         if !field(v, "error").is_null() && id != 4 {
             if id == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
             return
@@ -111,25 +175,29 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             2 => {
                 l.started(word(v, "result.thread.id"))
                 if word(v, "result.model") != "" { l.model = word(v, "result.model") }
-                let input = codex_input(t.prompt)
-                for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
-                let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
-                if t.effort != "" { args.push(",\"effort\":${quoted(t.effort)}") }
-                if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-                l.rpc(3, "turn/start", "$args}")
+                if !t.history.is_empty() && !l.plain && t.session == "" && t.fork == "" { l.rpc(5, "thread/inject_items", "{\"threadId\":${quoted(l.end.session)},\"items\":${codex_history(t)}}") } else { l.codex_begin(job) }
             }
-            3 => { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone(); l.ready = true }
+            5 => l.codex_begin(job),
+            3 => {
+                // Shortening the memory has no answer of its own. Its turn is named by `turn/started`.
+                if word(v, "result.turn.id") != "" { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone() }
+                l.ready = true
+            }
             _ => (),
         }
         return
     }
+    if l.codex_helper(method, p) { return }
     let id = word(p, "itemId")
     match method {
+        "turn/started" => if l.turn_id == "" { l.turn_id = word(p, "turn.id"); l.end.mark = l.turn_id.clone() },
         "thread/started" => l.started(word(p, "thread.id")),
         "item/started" | "item/completed" => l.codex_item(field(p, "item"), method == "item/completed"),
         "item/agentMessage/delta" => l.partial(id, .Text, word(p, "delta")),
+        "item/commandExecution/outputDelta" => l.output_piece(id, word(p, "delta")),
         "item/plan/delta" => l.partial(id, .Plan, word(p, "delta")),
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => l.partial(id, .Thinking, word(p, "delta")),
+        "turn/plan/updated" => l.steps(field(p, "plan"), "step"),
         "thread/tokenUsage/updated" => {
             let u = field(p, "tokenUsage")
             l.codex_usage(field(u, "total"), field(u, "last"))

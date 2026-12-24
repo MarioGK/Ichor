@@ -1,0 +1,63 @@
+namespace brain
+
+pub fn World.ops_service_page(w: World, host: str) -> Option<Page> needs { std.sys.Clock } {
+    let .Some(server) = w.hosts.find(host) else { return .None }
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Updates")
+    kit.card(mut h, "Service · ${server.name}", "The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Ichor user service.")
+    let part = "ops-service:$host"
+    let busy = false
+    w.looks.for_each({ _, x => if x.part == part { busy = true } })
+    if !w.reachable(host) { kit.say(mut h, "notice", "This agent is offline. Its status cannot be checked until it reconnects.") }
+    else if busy { h.raw("<p data-service-busy role=\"status\">Waiting for the agent…</p>") }
+    else {
+        let a = w.seen.get_cloned(part) ?? Answer {}
+        if !a.error.is_empty() { kit.say(mut h, "notice", a.error) }
+        if !a.text.is_empty() { kit.say(mut h, "ops-wrap", a.text) }
+        kit.div(mut h, "ops-actions")
+        if a.text.contains("Startup failed.") || a.text.contains("Download failed.") {
+            kit.button(mut h, "service.copy", "Copy details", "", .Plain, .Here("ichor.copyService()"))
+            kit.button(mut h, "service.updates", "Review updates", "", .Plain, .Go("/settings/updates"))
+        }
+        kit.button(mut h, "service.status", "Check service", "", .Plain, .Post("/settings/service/$host/status"))
+        if a.text.contains("New jobs: normal priority") {
+            kit.button(mut h, "service.protect", "Protect agent", "", .Plain, .Sure { question: "Give new provider jobs and terminal shells nice 10 and OOM score adjustment 500? Linux can end them before this agent under memory pressure. Existing jobs, SSH and Tailscale stay unchanged.", url: "/settings/service/$host/protect" })
+        } else if a.text.contains("New jobs: lower priority") {
+            kit.button(mut h, "service.undo", "Undo protection", "", .Plain, .Sure { question: "Use normal priority for new jobs? Existing jobs keep their current priority.", url: "/settings/service/$host/undo" })
+        }
+        if a.text.starts_with("Managed agent · ") && !w.runs_on(host) {
+            for (action, title, note) in [
+                ("restart", "Restart", "Restart the agent? It will disconnect briefly."),
+                ("repair", "Repair", "Reinstall startup settings and restart this agent? Data and service.env stay."),
+                ("remove", "Remove service", "Disable startup and stop this agent? You will need access to the machine to start it again."),
+                ("uninstall", "Uninstall agent", "Stop the agent and remove its service, launcher, token and downloads? Data and service.env stay. Reconnection requires installation on the machine.")
+            ] {
+                kit.button(mut h, "service.$action", title, "", if action == "remove" || action == "uninstall" { .Danger } else { .Plain }, .Sure { question: note.clone(), url: "/settings/service/$host/$action" })
+            }
+        }
+        kit.end(mut h)
+    }
+    h.raw("</div></div></div>")
+    .Some(Page { title: "Agent service", main: h.finish() })
+}
+
+pub fn World.ops_service_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let host = q.at(2)
+    let action = q.at(3)
+    if !w.hosts.has(host) || !w.reachable(host) { return .Say("This agent is offline.") }
+    let part = "ops-service:$host"
+    if action == "protect" || action == "undo" {
+        let .Some(a) = w.seen.get_view(part) else { return .Missing }
+        if !a.text.contains("New jobs:") || a.at + 60_000 < now() { return .Say("Check the service again first.") }
+    } else if action != "status" {
+        if action != "repair" && action != "remove" && action != "restart" && action != "uninstall" { return .Missing }
+        let .Some(a) = w.seen.get_cloned(part) else { return .Missing }
+        if !a.text.starts_with("Managed agent · ") || a.at + 60_000 < now() || w.runs_on(host) { return .Say("Check the service again when the server is idle.") }
+    }
+    let _ = w.seen.remove(part)
+    w.look(host, .Packs, .Agent(.Service { action }), part)
+    .Go("/settings/service/$host")
+}

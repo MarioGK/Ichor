@@ -1,0 +1,230 @@
+/// Accessibility: focus, lists, what a screen reader hears, contrast, motion, directions and translated pages.
+namespace journey
+
+pub fn heard_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Threads to go through")?
+    b.enter(w)?
+    going_seed(mut b, mut w)?
+    b.end_feature(.Ok(()))
+    // Everything is on the page at once here, because no model runs.
+    b.patience_ms = 9_000
+
+    b.feature("Skip link")
+    let skip = try heard_skip(mut b, w)
+    b.end_feature(move skip)
+
+    b.feature("Areas")
+    let areas = try heard_areas(mut b, w)
+    b.end_feature(move areas)
+
+    b.feature("The menu")
+    let menu = try heard_menu(mut b, w)
+    b.end_feature(move menu)
+
+    b.feature("Lists")
+    let lists = try heard_lists(mut b, w)
+    b.end_feature(move lists)
+
+    b.feature("Swiping")
+    let swipe = try heard_swipe(mut b, w)
+    b.end_feature(move swipe)
+
+    b.feature("Colors, motion and directions")
+    let colors = try heard_colors(mut b, w)
+    b.end_feature(move colors)
+
+    b.feature("Translated pages")
+    let translated = try heard_translated(mut b, w)
+    b.end_feature(move translated)
+}
+
+priv fn heard_skip(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The first link leads to the content")?
+    b.open("${w.origin}/t/th_talk_02")?
+    b.wait_for("begin before everything", "(b => (b.tabIndex = -1, b.focus(), b.removeAttribute('tabindex'), !document.activeElement.closest('main')))(document.body)")?
+    b.press("Tab")?
+    b.wait_for("the first stop is the link", "document.activeElement.dataset.c === 'skip' && document.activeElement.getBoundingClientRect().top > 0")?
+    b.click_for("skip", .Any)?
+    b.wait_for("the focus is in the content", "document.activeElement.id === 'main' && location.pathname === '/t/th_talk_02'")?
+    b.proves("old.nav.skip-link")
+}
+
+priv fn heard_areas(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("F6 goes around the areas, and each one gives the focus back to its last control")?
+    // The chat of a workspace is a line of the menu, so the menu has an open one.
+    let chat = "/t/${b.new_workspace(w, "Cove")?}"
+    b.go("$chat?panel=missions")?
+    b.wait_for("begin in the message", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.attach\"]'))")?
+    b.press("F6")?
+    b.wait_for("the panel", "document.querySelector('#panel').contains(document.activeElement)")?
+    b.press("F6")?
+    b.wait_for("the menu, on the current workspace", "document.activeElement.matches('#side [data-here]') && document.querySelector('nav#side').getAttribute('aria-label')==='Menu'")?
+    b.press("Control+F6")?
+    b.wait_for("the conversation", "document.activeElement.id === 'scroll' && document.activeElement.getAttribute('role') === 'region'")?
+    b.press("F6")?
+    b.wait_for("the message, where the focus was last", "document.activeElement.dataset.c === 'composer.attach'")?
+    b.press("Shift+F6")?
+    b.wait_for("back to the conversation", "document.activeElement.id === 'scroll'")?
+    b.press("Control+Shift+F6")?
+    b.wait_for("back to the menu", "document.querySelector('#side').contains(document.activeElement)")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("in the message again", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.text\"]'))")?
+    b.press("F6")?
+    b.wait_for("a closed panel is left out", "document.querySelector('#side').contains(document.activeElement)")?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("in the content", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.email\"]'))")?
+    b.press("Shift+F6")?
+    b.wait_for("the list of pages", "document.activeElement.dataset.c === 'settings.people'")?
+    b.press("F6")?
+    b.wait_for("the content, where it was", "document.activeElement.dataset.c === 'settings.email'")?
+    b.proves("t3.a11y.focus-areas")
+}
+
+priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The menu can be hidden, says so, and stays hidden")?
+    b.open("${w.origin}/t/th_talk_02")?
+    b.press("Control+b")?
+    b.wait_for("no menu", "!document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#main').getBoundingClientRect().width > 1200")?
+    b.wait_for("it is said", was_heard("Menu hidden"))?
+    b.look("heard-no-menu")?
+    b.open("${w.origin}/t/th_talk_03")?
+    b.wait_for("still hidden after a new load", "!document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#main').getBoundingClientRect().width > 1200")?
+    b.wait_for("two distinct atomic live regions", "(() => { const nodes=[...document.querySelectorAll('#spoken > [aria-live=polite][aria-atomic=true]')]; if(nodes.length!==2) return false; window.speechLog=[]; nodes.forEach((node,index)=>new MutationObserver(()=>{if(node.textContent) speechLog.push([index,node.textContent])}).observe(node,{childList:true,subtree:true,characterData:true})); return true })()")?
+    b.press("Control+b")?
+    b.wait_for("the menu", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.wait_for("it is said too", was_heard("Menu shown"))?
+    b.press("Control+b")?
+    b.wait_for("the other region has the same words", "(a => a.filter(e => e.textContent === 'Menu hidden').length === 1)([...document.querySelectorAll('#spoken [aria-live=polite]')])")?
+    b.click_for("side.open", .Any)?
+    b.wait_for("the button brings it back", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.wait_for("the menu announcements alternate", "speechLog.map(x=>x[1]).join('|')==='Menu shown|Menu hidden|Menu shown' && speechLog[0][0]!==speechLog[1][0] && speechLog[2][0]===speechLog[0][0]")?
+    let _ = b.ask("(ichor.announce('Menu shown'),true)")?
+    b.wait_for("identical consecutive words arrive in the other region", "speechLog.length===4 && speechLog[3][1]==='Menu shown' && speechLog[3][0]===speechLog[1][0]")?
+    b.proves("t3.keys.sidebar-toggle")
+    b.proves("old.nav.sidebar-toggle")
+    b.proves("t3.a11y.announce-sidebar")
+}
+
+priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Go through the menu and the pages of Settings with the arrow keys")?
+    let _ = b.new_workspace(w, "Dune")?
+    let row = "document.activeElement"
+    let here = b.words_of("location.pathname")?
+    b.wait_for("the first workspace has the focus", "(e => (e.focus(), document.activeElement === e && e.innerText.includes('Dune')))(document.querySelector('[data-c=\"side.workspace\"]'))")?
+    b.press("ArrowDown")?
+    b.wait_for("the workspace below it, and nothing opened", "$row.dataset.c === 'side.workspace' && $row.innerText.includes('Cove') && location.pathname === '$here'")?
+    b.press("ArrowUp")?
+    b.wait_for("and up again", "$row.innerText.includes('Dune')")?
+    b.press("ArrowDown")?
+    b.wait_for("the menu key, as the system sends it", "($row.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, pointerType: '' })), true)")?
+    b.see("Cove", ".context-title")?
+    b.press("Escape")?
+    b.wait_for("Escape closes it and the row has the focus", "!document.querySelector('#context-menu:popover-open') && $row.dataset.c === 'side.workspace' && $row.innerText.includes('Cove')")?
+    let below = b.words_of("$row.getAttribute('href')")?
+    b.press("Enter")?
+    at_page(mut b, below)?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.wait_for("the list of pages", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.general\"]'))")?
+    let next = b.words_of("(all => all[all.findIndex(a => a.dataset.c === 'settings.general') + 1].getAttribute('href'))([...document.querySelectorAll('#main .settings-nav .tabs a')])")?
+    b.press("ArrowDown")?
+    b.wait_for("the next page has the focus and is not open", "$row.getAttribute('href') === '$next' && location.pathname === '/settings'")?
+    b.press("Enter")?
+    at_page(mut b, next)?
+    b.proves("t3.a11y.list-arrow-keys")
+}
+
+priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("On a phone a swipe from the edge brings the menu, and another one takes it away")?
+    b.go("/t/th_talk_02")?
+    b.size(390, 844)?
+    b.swipe_page(200, 380)?
+    b.wait_for("a swipe from the middle brings nothing", "location.pathname === '/t/th_talk_02'")?
+    b.swipe_page(6, 260)?
+    at_page(mut b, "/")?
+    b.wait_for("the menu fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())")?
+    b.swipe_page(380, 150)?
+    at_page(mut b, "/t/th_talk_02")?
+    b.wait_for("the chat fills it again", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#main').getBoundingClientRect())")?
+    b.size(1280, 800)?
+    b.proves("old.nav.swipe")
+}
+
+priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Colors of the system, less motion, and languages from right to left")?
+    b.media([("prefers-reduced-motion", "reduce")])?
+    b.size(1280, 800)?
+    b.open("${w.origin}/settings/look")?
+    b.set_time("look.panel.ms", "400")?
+    b.wait_for("panel animations enabled under reduced motion", "matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('[data-c=\"look.panel.ms\"]').value==='400'")?
+    let _ = b.ask("(() => { window.motions=[]; for(const event of ['transitionrun','animationstart']) document.addEventListener(event,e=>motions.push(e.type+':'+e.target.className),true); return true })()")?
+    b.choose("look.mode", "Light")?
+    b.wait_for("the light theme is applied", "document.documentElement.dataset.mode==='light'")?
+    b.choose("look.mode", "Dark")?
+    b.click("look.private")?
+    b.wait_for("private data is covered", "document.documentElement.dataset.private==='on'")?
+    let _ = b.ask("(ichor.visit('/t/th_talk_02?panel=missions'), true)")?
+    b.see("Question 1 of talk 2", "#turns")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Talk 3")?
+    b.see("Talk 3", "#matches")?
+    b.press("Escape")?
+    b.wait_for("no theme, list or panel transition ran", "motions.length===0 && !document.getAnimations().some(a=>a.playState==='running')")?
+    b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => [null, '::before', '::after'].every(part => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e, part))))")?
+    b.proves("t3.a11y.reduced-motion")
+    b.media([("forced-colors", "active")])?
+    b.wait_for("the colors of the system are on", "matchMedia('(forced-colors: active)').matches")?
+    b.fill("composer.text", "Pier address: pier@example.org")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Waiting for a server", "#head")?
+    b.wait_for("a visible status has an edge and the workspace a frame", "[...document.querySelectorAll('#head .badge')].some(e=>e.checkVisibility() && e.innerText.includes('Waiting for a server') && getComputedStyle(e).borderTopStyle==='solid') && getComputedStyle(document.querySelector('#side [data-here]')).outlineStyle==='solid'")?
+    b.wait_for("a real address stays masked", "[...(CSS.highlights.get('private')??[])].some(range=>{const r=new Range();r.setStart(range.startContainer,range.startOffset);r.setEnd(range.endContainer,range.endOffset);const s=getComputedStyle(r.startContainer.parentElement,'::highlight(private)');return r.toString()==='pier@example.org' && r.getBoundingClientRect().width>0 && (s.color==='rgba(0, 0, 0, 0)' || s.color===s.backgroundColor) && s.backgroundColor!=='rgba(0, 0, 0, 0)'})")?
+    b.press("Control+f")?
+    b.fill("find.text", "harbor")?
+    b.wait_for("highlighted text is visible and contrasts with its background", "[...(CSS.highlights.get('found-now')??[])].some(r=>{const s=getComputedStyle(r.startContainer.parentElement,'::highlight(found-now)'); return r.toString()==='harbor' && r.getBoundingClientRect().width>0 && s.color!==s.backgroundColor && ![s.color,s.backgroundColor].includes('rgba(0, 0, 0, 0)')})")?
+    let _ = b.shot("heard-contrast")?
+    b.press("Escape")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.media([])?
+    b.proves("t3.a11y.forced-colors")
+    b.step("Direction follows the language while editing and after sending")?
+    b.fill("composer.text", "مرحبا بالعالم\nשלום עולם\nplain words")?
+    b.wait_for("Arabic and Hebrew begin on the right, Latin on the left", "(() => {const lines=[...document.querySelectorAll('#composer .ln')].filter(e=>e.innerText.trim());return lines.length===3 && lines.every((e,i)=>{const r=new Range();r.selectNodeContents(e);const a=r.getBoundingClientRect(),b=e.getBoundingClientRect();return a.width>0 && (i<2 ? b.right-a.right<3 && a.left-b.left>20 : a.left-b.left<3 && b.right-a.right>20)})})()")?
+    b.fill("composer.text", "שלום עולם\n\n    code stays\n\nplain words")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("שלום עולם", "#turns .mine")?
+    b.wait_for("each paragraph has its own direction", """
+        (all => { const side = e => { const r = new Range(); r.selectNodeContents(e); const t = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return Math.abs(b.right - t.right) < 2 && t.left - b.left > 20 ? 'right' : 'left' }
+          return side(all[0]) === 'right' && side(all.at(-1)) === 'left' })([...[...document.querySelectorAll('#turns .mine')].at(-1).querySelectorAll('.md > p')])
+        """)?
+    b.wait_for("code goes from left to right", "getComputedStyle([...document.querySelectorAll('#turns .mine')].at(-1).querySelector('pre')).direction === 'ltr'")?
+    b.wait_for("the message field too", "getComputedStyle(document.querySelector('#composer .ln')).unicodeBidi === 'plaintext'")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.proves("t3.a11y.text-direction")
+}
+
+priv fn heard_translated(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A page that the browser translated goes on")?
+    b.wait_for("every text is in an element of the translator", """
+        (() => { const walk = document.createTreeWalker(document.querySelector('.app'), NodeFilter.SHOW_TEXT), all = []
+          while (walk.nextNode()) if (walk.currentNode.data.trim() && !walk.currentNode.parentElement.closest('textarea, option')) all.push(walk.currentNode)
+          for (const t of all) { const f = document.createElement('font'); f.append(document.createElement('font')); f.firstChild.textContent = t.data.toUpperCase(); t.replaceWith(f) }
+          return all.length > 20 })()
+        """)?
+    b.fill("composer.text", "Words after the translation")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Words after the translation", "#turns .mine")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("thread.menu", .Any)?
+    b.click_for("thread.rename", .Any)?
+    b.fill("rename.title", "A new name")?
+    b.click_for("rename.save", .Sends("/rename"))?
+    b.see("A new name", "#head .title")?
+    b.open_thread("A new name")?
+    b.see("Words after the translation", "#turns .mine")?
+    b.proves("t3.a11y.page-translation")
+}
+
+/// Whether a screen reader got these words just now.
+pub fn was_heard(words: str) -> str { "document.querySelector('#spoken').textContent.includes(${std.json.encode(words)})" }

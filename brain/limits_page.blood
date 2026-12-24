@@ -1,0 +1,416 @@
+/// Settings, Usage, Limits: every plan with its windows, its pace, what to use next, a calendar of the resets, and the
+/// addresses that people added.
+namespace brain
+
+pub const LIMIT_VIEWS: str = "weeks|sessions"
+
+/// The part that changes by itself. Each number is there twice, as used and as left, and the class of the page shows one.
+pub fn World.draw_limits_part(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    let at = now()
+    let secs = at / 1000
+    let sources = w.limit_sources(workspace)
+    kit.open(mut h, "div", [("id", "limits"), ("class", "stack")])
+    w.draw_limit_head(mut h, workspace, sources, secs)
+    let advice = advice_of(sources, secs)
+    if !advice.moves.is_empty() {
+        kit.card(mut h, "Move work", "")
+        for m in advice.moves {
+            kit.div(mut h, "line limit-move")
+            kit.icon(mut h, kit.sign_of(title_of(m.0.provider)))
+            kit.icon(mut h, "out")
+            kit.icon(mut h, kit.sign_of(title_of(m.1.provider)))
+            kit.elem(mut h, "span", [("class", "grow")], m.2)
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    let order: Vec<wire.Provider> = []
+    for s in sources { if (!s.limits.is_empty() || !s.credits.is_empty() || w.seen.contains("limits-reset:${s.id}")) && !order.contains(s.provider) { order.push(s.provider.clone()) } }
+    if order.is_empty() { kit.empty(mut h, "No limits yet", "Nobody has told what is left of a plan. Ask now, or look below at what is missing.") }
+    for p in order {
+        let own: Vec<LimitSource> = []
+        for s in sources { if s.provider == p && (!s.limits.is_empty() || !s.credits.is_empty() || w.seen.contains("limits-reset:${s.id}")) { own.push(s.clone()) } }
+        kit.open(mut h, "section", [("class", "card limit-card"), ("data-provider", name_of(p))])
+        kit.div(mut h, "line")
+        kit.chip(mut h, kit.sign_of(title_of(p)))
+        kit.elem(mut h, "h3", [("class", "grow")], title_of(p))
+        for n in advice.next { if n.0 == p && own.len() > 1 { kit.elem(mut h, "span", [("class", "small limit-next")], "Use next: ${n.1}, ${n.2}") } }
+        kit.end(mut h)
+        if own.len() > 1 { draw_pooled(mut h, own, secs) }
+        for s in own { w.draw_limit_source(mut h, workspace, s, secs) }
+        kit.close(mut h, "section")
+    }
+    // What is missing, and why.
+    let silent = sources.filter { s => s.limits.is_empty() }
+    // Installed programs with no account in this workspace have no quota source yet.
+    // Keep them out of the balances that dispatch uses.
+    for host in w.hosts.rows.values() {
+        if !w.online(host.id) { continue }
+        for o in w.offers_on(host, workspace) {
+            if o.signed_in || w.goes_through(host.id, workspace, o.provider) { continue }
+            silent.push(LimitSource { id: "host:${host.id}:${o.provider.name()}", name: host.name.clone(), host: host.id.clone(), provider: o.provider.clone(), closed: "Not signed in to this workspace" })
+        }
+    }
+    let off: Vec<str> = []
+    for x in w.hosts_for(workspace) { if !w.online(x.id) && w.lends(x.id, workspace) { off.push(x.name.clone()) } }
+    if !silent.is_empty() || !off.is_empty() {
+        kit.card(mut h, "Without data", "")
+        for s in silent {
+            kit.div(mut h, "line")
+            kit.icon(mut h, kit.sign_of(title_of(s.provider)))
+            kit.elem(mut h, "span", [("class", "grow")], "${title_of(s.provider)}, ${s.name}: ${w.why_no_limits(s)}")
+            if s.closed == "Sign in again" || s.closed == "Not signed in to this workspace" { kit.button(mut h, "limits.sign-in", "Sign in", "key", .Ghost, .Go("/settings/accounts")) }
+            kit.end(mut h)
+        }
+        if !off.is_empty() { kit.say(mut h, "muted", "${off.len()} ${if off.len() == 1 { "server does" } else { "servers do" }} not answer: ${std.text.join(off, ", ")}.") }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.why_no_limits(w: World, s: LimitSource) -> str {
+    if !s.closed.is_empty() { return "${s.closed}." }
+    if s.host.is_empty() { return "The provider says it with the next answer." }
+    if w.hosts.find(s.host) is .Some(h) { for o in h.offers { if o.provider == s.provider && o.by_key { return "It uses a key, and a key has no plan." } } }
+    match s.provider {
+        .Claude | .Codex | .Antigravity => "Its program has not said it yet."
+        _ => "This program does not say what is left."
+    }
+}
+
+priv fn World.draw_limit_head(w: World, mut h: http.HtmlBuf, workspace: str, sources: Vec<LimitSource>, at: u64) needs { std.sys.Clock } {
+    let counts: Map<str, u64> = Map.new()
+    for s in sources { if !s.limits.is_empty() { let word = plan_state(s.limits, at).1; counts.insert(word.clone(), (counts.lookup(word) ?? 0) + 1) } }
+    kit.div(mut h, "line")
+    kit.div(mut h, "grow line")
+    for (word, tone) in [("Ready", kit.Tone.Good), ("Low", kit.Tone.Wait), ("Critical", kit.Tone.Ask), ("Used up", kit.Tone.Bad)] {
+        if counts.lookup(word) is .Some(n) { kit.badge(mut h, tone, "$n ${std.text.lower(word)}") }
+    }
+    kit.end(mut h)
+    let asked = w.limits_asked.lookup(workspace) ?? 0
+    if asked > 0 { kit.elem(mut h, "span", [("class", "muted small")], "Asked ${ago(asked, now())}") }
+    kit.button(mut h, "limits.refresh", "Ask now", "reload", .Plain, .Post("/settings/usage/refresh"))
+    kit.end(mut h)
+}
+
+/// Both forms of a percentage. The class of the page shows one of them.
+priv fn draw_percent(mut h: http.HtmlBuf, q: wire.Quota) {
+    kit.elem(mut h, "span", [("class", "as-left")], "${left_of(q)}% left")
+    kit.elem(mut h, "span", [("class", "as-used")], "${100 - left_of(q)}% used")
+}
+
+/// All accounts of a provider as one bar for each window, with a part for each account.
+priv fn draw_pooled(mut h: http.HtmlBuf, own: Vec<LimitSource>, at: u64) {
+    let names: Vec<str> = []
+    for s in own { for q in s.limits { if s.closed.is_empty() && !names.contains(q.name) { names.push(q.name.clone()) } } }
+    for name in names {
+        let parts: Vec<(str, wire.Quota)> = []
+        for s in own { if s.closed.is_empty() { for q in s.limits { if q.name == name { parts.push((s.name.clone(), q.clone())) } } } }
+        if parts.len() < 2 { continue }
+        let left: u64 = 0
+        for p in parts { left += left_of(p.1) }
+        let share = left / parts.len()
+        kit.div(mut h, "cost-bar pooled")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow strong")], "All ${parts.len()} accounts · $name")
+        kit.elem(mut h, "span", [("class", "num small as-left")], "$share% left")
+        kit.elem(mut h, "span", [("class", "num small as-used")], "${100 - share}% used")
+        kit.end(mut h)
+        kit.div(mut h, "pool")
+        for p in parts {
+            kit.open(mut h, "span", [("class", "pool-part"), ("title", "${p.0}: ${left_of(p.1)}% left")])
+            kit.open(mut h, "i", [("style", "width:${left_of(p.1)}%")])
+            kit.close(mut h, "i")
+            kit.close(mut h, "span")
+        }
+        kit.end(mut h)
+        // When each one is full again, and what that adds to the whole.
+        parts.sort_by({ a, b => a.1.until.cmp(b.1.until) })
+        let back: Vec<str> = []
+        for p in parts { if p.1.until > at && p.1.used > 0 { back.push("${p.0} in ${kit.duration((p.1.until - at) * 1000)}: +${std.num.min(p.1.used, 100) / parts.len()}%") } }
+        if !back.is_empty() { kit.say(mut h, "muted small", "Refills: ${std.text.join(back, ", ")}") }
+        kit.end(mut h)
+    }
+}
+
+priv fn World.draw_limit_source(w: World, mut h: http.HtmlBuf, workspace: str, s: LimitSource, at: u64) needs { std.sys.Clock } {
+    kit.open(mut h, "div", [("class", "limit-source"), if s.hub { ("data-hub", "") } else { ("data-source", "plan") }])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h4", [("class", "grow"), ("translate", "no")], s.name)
+    let plan = ""
+    for q in s.limits { if plan.is_empty() { plan = q.plan.clone() } }
+    if !plan.is_empty() { kit.badge(mut h, .Idle, plan) }
+    let (tone, word) = plan_state(s.limits, at)
+    if !s.closed.is_empty() { kit.badge(mut h, .Idle, s.closed) } else if !s.limits.is_empty() { kit.badge(mut h, tone, word) }
+    kit.end(mut h)
+    for q in s.limits { w.draw_window(mut h, workspace, q, at) }
+    for i in 0..s.credits.len() {
+        let c = s.credits[i].clone()
+        if c.until > 0 && c.until <= at { continue }
+        kit.div(mut h, "line small limit-credit")
+        kit.icon(mut h, if c.kind == "reset" { "reload/green" } else { "coin/green" })
+        let end = if c.until <= at { "" } else if c.kind == "renews" { ", ${w.when(w.own_zone(workspace), c.until * 1000, now())}" } else { ", until ${w.when(w.own_zone(workspace), c.until * 1000, now())}" }
+        kit.elem(mut h, "span", [("class", "grow")], "${if c.count > 0 { "${c.count} × " } else { "" }}${c.text}$end")
+        if c.kind == "reset" && c.count > 0 && s.closed.is_empty() {
+            let url = "/settings/usage/reset?version=${reset_version(c)}&source="
+            std.url.encode_component(mut url, s.id)
+            kit.button(mut h, "limits.reset", "Use reset", "", .Plain, .Sure { url, question: "Use one saved reset of ${s.name}? The limits start again now, and the reset is gone." })
+        }
+        kit.end(mut h)
+    }
+    if w.seen.get_view("limits-reset:${s.id}") is .Some(a) { kit.say(mut h, if a.error.is_empty() { "small good" } else { "small wrong" }, if a.at == 0 { "Asking…" } else if a.error.is_empty() { a.text } else { a.error }) }
+    kit.end(mut h)
+}
+
+/// One window: what is left, when it starts again, the mark for the time, and the pace in words.
+pub fn World.draw_window(w: World, mut h: http.HtmlBuf, workspace: str, q: wire.Quota, at: u64) needs { std.sys.Clock } {
+    let p = pace_of(q, at)
+    kit.div(mut h, "cost-bar limit-window")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], q.name)
+    kit.open(mut h, "span", [("class", "num small muted")])
+    draw_percent(mut h, q)
+    if q.until > at { h.text(" · starts again in ${kit.duration((q.until - at) * 1000)}") }
+    kit.close(mut h, "span")
+    kit.end(mut h)
+    kit.open(mut h, "div", [("class", if q.used >= 80 { "limit-meter high" } else { "limit-meter" }), ("role", "img"), ("aria-label", "${q.name}: ${left_of(q)}% left")])
+    kit.open(mut h, "i", [("class", "as-left"), ("style", "width:${left_of(q)}%")])
+    kit.close(mut h, "i")
+    kit.open(mut h, "i", [("class", "as-used"), ("style", "width:${100 - left_of(q)}%")])
+    kit.close(mut h, "i")
+    if p.state != .Unknown && p.state != .Used {
+        kit.elem(mut h, "b", [("class", "as-left"), ("style", "left:${100 - p.elapsed}%"), ("title", "At an even pace ${100 - p.elapsed}% would be left now")], "")
+        kit.elem(mut h, "b", [("class", "as-used"), ("style", "left:${p.elapsed}%"), ("title", "At an even pace ${p.elapsed}% would be used now")], "")
+    }
+    kit.end(mut h)
+    if p.state != .Unknown {
+        let more: Vec<str> = []
+        if p.state == .Used { if q.until > at { more.push("back ${w.when(w.own_zone(workspace), q.until * 1000, now())}") } }
+        else {
+            more.push("${p.safe} is safe")
+            if p.out_at > 0 { more.push("empty ${w.when(w.own_zone(workspace), p.out_at * 1000, now())}, ${kit.duration((q.until - p.out_at) * 1000)} early") }
+            else if p.unused >= 5 && p.state != .Early { more.push("about ${p.unused}% stays unused") }
+        }
+        kit.div(mut h, "small limit-pace")
+        kit.elem(mut h, "span", [("class", "pace-${std.text.lower(p.state.word()).replace(" ", "-")}")], p.state.word())
+        if !more.is_empty() { kit.elem(mut h, "span", [("class", "muted")], " · ${std.text.join(more, " · ")}") }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+// --- The calendar ---
+
+/// Two weeks with the long windows, or three days with those of a few hours. `offset` moves by a week or a day.
+pub fn World.draw_calendar(w: World, mut h: http.HtmlBuf, workspace: str, sessions: bool, offset: i64) needs { std.sys.Clock } {
+    let zone = w.own_zone(workspace)
+    let at = now() / 1000
+    let days: u64 = if sessions { 3 } else { 14 }
+    // The beginning of today, and for weeks of this week.
+    let c = w.civil(zone, at * 1000)
+    let today = at - (c.time.hour.to_u64() * 3600 + c.time.minute.to_u64() * 60 + at % 60)
+    let back: u64 = if sessions { 0 } else { ((std.time.days_from_civil(c.date) + 4) % 7).to_u64() }
+    let from = (today.to_i64() - back.to_i64() * 86_400 + offset * (if sessions { 86_400i64 } else { 604_800i64 })).to_u64()
+    let to = from + days * 86_400
+    kit.card(mut h, "When the plans start again", "")
+    kit.div(mut h, "line")
+    let here = "/settings/usage/view?view=limits&calendar="
+    kit.div(mut h, "usage-choice")
+    usage_choice(mut h, "calendar.two-weeks", "Two weeks", !sessions, "view=limits&calendar=weeks")
+    usage_choice(mut h, "calendar.three-days", "Three days", sessions, "view=limits&calendar=sessions")
+    kit.end(mut h)
+    h.raw("<span class=\"grow\"></span>")
+    let mode = if sessions { "sessions" } else { "weeks" }
+    kit.button(mut h, "calendar.back", "Earlier", "left", .Icon, .Post("$here$mode&at=${offset - 1}"))
+    if offset != 0 { kit.button(mut h, "calendar.today", "Today", "", .Ghost, .Post("$here$mode")) }
+    kit.button(mut h, "calendar.next", "Later", "right", .Icon, .Post("$here$mode&at=${offset + 1}"))
+    kit.end(mut h)
+
+    let lanes: Vec<(LimitSource, wire.Quota)> = []
+    for s in w.limit_sources(workspace) {
+        if !s.closed.is_empty() { continue }
+        for q in s.limits {
+            let period = period_of_quota(q)
+            if period > 0 && q.until > at && (if sessions { period < 86_400 } else { period >= 86_400 && period <= 14 * 86_400 }) { lanes.push((s.clone(), q.clone())) }
+        }
+    }
+    if lanes.is_empty() { kit.say(mut h, "muted", if sessions { "No plan has a window of a few hours right now." } else { "No plan has a window of days right now." }) }
+    else {
+        lanes.sort_by({ a, b => a.1.until.cmp(b.1.until) })
+        kit.div(mut h, "calendar")
+        kit.div(mut h, "calendar-head")
+        for d in 0..days {
+            let day = w.civil(zone, (from + d * 86_400 + 43_200) * 1000)
+            kit.open(mut h, "span", [("class", if from + d * 86_400 == today { "today" } else { "" })])
+            kit.elem(mut h, "b", [], std.time.weekday_short(std.time.weekday(day.date)))
+            h.text(" ${day.date.day.to_u64()}")
+            kit.close(mut h, "span")
+        }
+        kit.end(mut h)
+        for l in lanes {
+            let period = period_of_quota(l.1)
+            let p = pace_of(l.1, at)
+            kit.div(mut h, "calendar-lane")
+            kit.div(mut h, "calendar-name small")
+            kit.icon(mut h, kit.sign_of(title_of(l.0.provider)))
+            kit.elem(mut h, "span", [], "${l.0.name} · ${l.1.name}")
+            kit.end(mut h)
+            kit.div(mut h, "calendar-bars")
+            // The first end of this window after the beginning of the calendar.
+            let end = l.1.until
+            while end > from + period { end -= period }
+            while end <= from { end += period }
+            while end - period < to {
+                let start = end - period
+                let a = std.num.max(start, from)
+                let b = std.num.min(end, to)
+                let kind = if end == l.1.until { "live" } else if end <= at { "past" } else { "next" }
+                kit.open(mut h, "span", [("class", "calendar-bar $kind"), ("style", "left:${permille(a - from, to - from)}%;width:${permille(b - a, to - from)}%"), ("title", "${w.when(zone, start * 1000, now())} to ${w.when(zone, end * 1000, now())}${if kind == "live" { ", ${left_of(l.1)}% left" } else { "" }}")])
+                if kind == "live" { h.text("${left_of(l.1)}%") }
+                kit.close(mut h, "span")
+                end += period
+            }
+            if at >= from && at < to { kit.elem(mut h, "i", [("class", "calendar-now"), ("style", "left:${permille(at - from, to - from)}%"), ("title", "Now")], "") }
+            if p.out_at >= from && p.out_at < to && p.out_at > 0 { kit.elem(mut h, "i", [("class", "calendar-empty"), ("style", "left:${permille(p.out_at - from, to - from)}%"), ("title", "Empty ${w.when(zone, p.out_at * 1000, now())}")], "") }
+            kit.end(mut h)
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+        // A narrow screen has no room for bars, so it gets a list.
+        kit.div(mut h, "calendar-list")
+        for l in lanes {
+            let p = pace_of(l.1, at)
+            kit.div(mut h, "line small")
+            kit.icon(mut h, kit.sign_of(title_of(l.0.provider)))
+            kit.elem(mut h, "span", [("class", "grow")], "${l.0.name} · ${l.1.name}")
+            kit.elem(mut h, "span", [("class", "num")], "${w.when(zone, l.1.until * 1000, now())}${if p.out_at > 0 { ", empty ${w.when(zone, p.out_at * 1000, now())}" } else { "" }}")
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// A share in percent with one digit behind the point.
+priv fn permille(part: u64, all: u64) -> str {
+    let n = part * 1000 / std.num.max(all, 1)
+    "${n / 10}.${n % 10}"
+}
+
+// --- More addresses ---
+
+@derive(kit.Form)
+pub struct AddressForm {
+    @kit.Form(kind: "hidden") pub id: str = "",
+    @kit.Form(required: true) pub name: str = "",
+    @kit.Form(label: "What is there", choices: "Limits as JSON|CLIProxyAPI|GLM Coding Plan|OpenCode Go|OpenCode Console|Claude plan") pub kind: str = "Limits as JSON",
+    @kit.Form(label: "Address", hint: "Server URL for JSON, CLIProxyAPI and OpenCode Console. For GLM use https://api.z.ai or https://open.bigmodel.cn. Leave empty for other plans.") pub url: str = "",
+    @kit.Form(label: "Organization ID", hint: "Only for Claude, to redeem saved resets.") pub org: str = "",
+    @kit.Form(label: "Key", kind: "secret", hint: "Use the management key of a hub, a Go key or the bearer token for this plan. Empty keeps the key for the same address.") pub value: str = "",
+    @kit.Form(label: "Counts for", choices: "|claude|codex|antigravity|opencode|cursor", hint: "Turns of this provider stop when these limits are used up. Not set only shows them.") pub counts_for: str = "",
+}
+
+pub fn World.draw_addresses(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
+    kit.card(mut h, "More places with limits", "The accounts of a CLIProxyAPI, or any address that answers with limits as JSON.")
+    for a in w.limit_addresses(workspace) {
+        kit.div(mut h, "line")
+        kit.div(mut h, "grow")
+        kit.say(mut h, "strong", a.name)
+        kit.say(mut h, if a.error.is_empty() { "muted small" } else { "wrong" }, if !a.error.is_empty() { a.error.clone() } else if a.at == 0 { "Not asked yet" } else { "${a.accounts.len()} ${if a.accounts.len() == 1 { "account" } else { "accounts" }}, asked ${ago(a.at, now())}" })
+        kit.end(mut h)
+        kit.button(mut h, "address.edit", "Edit", "edit", .Icon, .Show("address-${a.id}"))
+        kit.button(mut h, "address.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/usage/forget?address=${a.id}", question: "Remove ${a.name} and its key?" })
+        kit.end(mut h)
+    }
+    kit.button(mut h, "address.add", "Add an address", "plus", .Plain, .Show("address-new"))
+    kit.end(mut h)
+    let forms: Vec<AddressForm> = [AddressForm {}]
+    for a in w.limit_addresses(workspace) { forms.push(AddressForm { id: a.id.clone(), name: a.name.clone(), kind: source_label(a.kind), url: a.url.clone(), org: a.org.clone(), counts_for: a.counts_for.clone() }) }
+    for f in forms {
+        let id = if f.id.is_empty() { "new" } else { f.id.clone() }
+        kit.dialog(mut h, "address-$id", if f.id.is_empty() { "Add an address" } else { "Change ${f.name}" })
+        kit.form(mut h, "address", "/settings/usage/address", f, "Save address")
+        kit.end(mut h)
+    }
+}
+
+priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
+    let f = try { AddressForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "address", message } }
+    let url = f.url.trim().clone()
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    let kind = source_kind(f.kind)
+    if kind == "go" || kind == "claude" { url = source_url(kind, "") }
+    if !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: "address", message: "The address has to start with https:// or http://." } }
+    if url.contains(" ") || url.len() > 1000 { return .Wrong { form: "address", message: "This is no address." } }
+    let value = q.field("value")
+    if !value.is_empty() { let problem = value_problem(q); if !problem.is_empty() { return .Wrong { form: "address", message: problem } } }
+    let a = LimitAddress { id: new_id("la") }
+    for x in w.limit_addresses(q.workspace) { if x.id == f.id { a = x.clone() } }
+    // A key only goes to the address that it was written for.
+    if a.url != url || a.kind != kind || !value.is_empty() || a.org != f.org.trim() {
+        a.accounts = []
+        a.at = 0
+        if value.is_empty() && (a.url != url || a.kind != kind) { if w.address_key(a.id) is .Some(x) {
+            w.secrets.drop(x.id)
+            let _ = w.values.remove(x.id)
+        } }
+    }
+    a.name = short(f.name, 60)
+    a.kind = kind
+    a.revision = random_hex(8)
+    a.org = if a.kind == "claude" { short(f.org.trim(), 80) } else { "" }
+    a.url = url
+    a.counts_for = f.counts_for.clone()
+    a.error = ""
+    if !value.is_empty() { w.keep_secret("LIMITS_KEY", "", a.name, value, q.field("sealed"), q.workspace, "$LIMIT_KEY${a.id}") }
+    w.keep_address(q.workspace, a)
+    w.refresh_limits(q.workspace)
+    .Go("/settings/usage?view=limits")
+}
+
+/// `/settings/usage/<what>` for everything about limits. `.None` when it is about something else.
+pub fn World.limits_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    match q.at(2) {
+        "refresh" => {
+            w.refresh_limits(q.workspace)
+            .Some(.Done)
+        }
+        "address" => .Some(w.save_address(q))
+        "forget" => {
+            w.drop_address(q.workspace, q.asked("address"))
+            .Some(.Go("/settings/usage?view=limits"))
+        }
+        "shows" => {
+            w.set_pref(.Person(q.user.clone()), "usage.shows", if q.field("shows") == "used" { "used" } else { "" })
+            .Some(.Go("/settings/usage?view=limits"))
+        }
+        "resume" => {
+            w.set_pref(.Workspace(q.workspace.clone()), "limits.resume", if q.field("resume") == "ask" { "ask" } else { "" })
+            .Some(.Go("/settings/usage?view=limits"))
+        }
+        "snapshot" => .Some(w.limits_snapshot(q))
+        "parts" => {
+            w.set_pref(.Person(q.user.clone()), "usage.parts", short(q.asked("parts"), 100))
+            .Some(.Done)
+        }
+        "every" => {
+            w.set_pref(.Workspace(""), "limits.every", match q.field("every") { "0" | "1" | "5" | "30" | "60" => q.field("every"), _ => "" })
+            .Some(.Go("/settings/usage?view=limits"))
+        }
+        "reset" => .Some(w.use_saved_reset(q))
+        _ => .None
+    }
+}
+
+/// The provider has answered about a saved reset.
+pub fn World.reset_answered(mut w: World, part: str) needs { Change } {
+    // Keep the request ID for this balance. Another page may still have the old button.
+    let source = split_part(part).1
+    for id in w.workspace_ids() {
+        if !w.limit_sources(id).any({ s => s.id == source }) { continue }
+        w.refresh_limits(id)
+        w.touch("limits:$id")
+    }
+}

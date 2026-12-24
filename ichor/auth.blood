@@ -1,0 +1,138 @@
+/// `ichor auth`: links that sign one more device in, tokens for scripts, and programs that wait for an approval.
+namespace ichor
+
+@derive(cli.Command)
+pub enum AuthCommand {
+    @cli.Command(help: "Links that sign one more device in, once")
+    Pairing { cmd: PairingCommand },
+    @cli.Command(help: "Tokens and devices that are signed in")
+    Session { cmd: SessionCommand },
+    @cli.Command(help: "Programs that show a code and wait")
+    ConnectDevice { cmd: ConnectDeviceCommand },
+}
+
+@derive(cli.Command)
+pub enum PairingCommand {
+    @cli.Command(help: "Make a link")
+    Create {
+        @cli.Command(help: "How long it works, such as 30s, 10m or 2h", default: "10m") ttl: str,
+        @cli.Command(help: "What the device is called") label: Option<str>,
+        @cli.Command(help: "Another address of this Ichor for the link") base_url: Option<str>,
+        @cli.Command(help: "The device may only read") read_only: bool,
+        json: bool,
+    },
+    @cli.Command(help: "List the links that nobody has used")
+    List { json: bool },
+    @cli.Command(help: "Take a link back")
+    Revoke { @cli.Command(positional: true, help: "Id of the link") link: str, json: bool },
+}
+
+@derive(cli.Command)
+pub enum SessionCommand {
+    @cli.Command(help: "Make a token. It is printed only now")
+    Issue {
+        @cli.Command(help: "What it is for") label: str,
+        @cli.Command(help: "Ends when unused for so many days", default: "90") days: u64,
+        @cli.Command(help: "One right, such as threads.read. May repeat") scope: Vec<str>,
+        @cli.Command(help: "The token may only read") read_only: bool,
+        json: bool,
+    },
+    @cli.Command(help: "List every device and token")
+    List { json: bool },
+    @cli.Command(help: "Sign a device or a token out")
+    Revoke { @cli.Command(positional: true, help: "Id of the device or token") session: str, json: bool },
+}
+
+@derive(cli.Command)
+pub enum ConnectDeviceCommand {
+    @cli.Command(help: "List the programs that wait")
+    List { json: bool },
+    @cli.Command(help: "Approve the program that shows this code")
+    Approve {
+        @cli.Command(positional: true, help: "The code") code: str,
+        @cli.Command(help: "read, supervised, full or person", default: "person") level: str,
+        json: bool,
+    },
+    @cli.Command(help: "Decline the program that shows this code")
+    Revoke { @cli.Command(positional: true, help: "The code") code: str, json: bool },
+}
+
+/// `90s`, `10m`, `2h` or `1d` as minutes, at least one.
+pub fn minutes(text: str) -> u64 fails { Trouble } {
+    if text.len() < 2 { fail trouble("Write a time as 30s, 10m or 2h.") }
+    let n: Option<u64> = try std.num.parse_u64(text[0..text.len() - 1])
+    let .Some(count) = n else { fail trouble("Write a time as 30s, 10m or 2h.") }
+    if count == 0 || count > 100_000 { fail trouble("Write a time as 30s, 10m or 2h.") }
+    match text[text.len() - 1..text.len()] {
+        "s" => std.num.max((count + 59) / 60, 1)
+        "m" => count
+        "h" => count * 60
+        "d" => count * 1440
+        _ => fail trouble("Write a time as 30s, 10m or 2h.")
+    }
+}
+
+pub fn auth(c: AuthCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let a = Args {}
+    match c {
+        .Pairing { cmd } => match cmd {
+            .Create { ttl, label, base_url, read_only, json } => {
+                a.number("minutes", minutes(ttl)?)
+                a.maybe("label", label)
+                a.maybe("address", base_url)
+                if read_only { a.text("rights", "read") }
+                show(run(l, "make_link", a.json())?, json, ["link"])?
+            }
+            .List { json } => show(run(l, "list_links", "")?, json, ["id", "label", "rights", "until"])?
+            .Revoke { link, json } => {
+                a.text("link", link)
+                let body = run(l, "revoke_link", a.json())?
+                say(if json { body } else { "Taken back." })?
+            }
+        }
+        .Session { cmd } => match cmd {
+            .Issue { label, days, scope, read_only, json } => {
+                a.text("label", label)
+                a.number("days", days)
+                a.list("rights", scope)
+                a.flag("read_only", read_only)
+                show(run(l, "make_token", a.json())?, json, ["token"])?
+            }
+            .List { json } => show(run(l, "list_sessions", "")?, json, ["id", "kind", "name", "rights", "last_used"])?
+            .Revoke { session, json } => {
+                a.text("session", session)
+                let body = run(l, "revoke_session", a.json())?
+                say(if json { body } else { "Signed out." })?
+            }
+        }
+        .ConnectDevice { cmd } => match cmd {
+            .List { json } => show(run(l, "list_waiting", "")?, json, ["code", "name", "since"])?
+            .Approve { code, level, json } => {
+                a.text("code", code)
+                a.text("level", level)
+                let body = run(l, "answer_waiting", a.json())?
+                say(if json { body } else { "Approved. The program is signed in now." })?
+            }
+            .Revoke { code, json } => {
+                a.text("code", code)
+                a.flag("decline", true)
+                let body = run(l, "answer_waiting", a.json())?
+                say(if json { body } else { "Declined." })?
+            }
+        }
+    }
+}
+
+/// A link for a phone: its QR code goes to the terminal, so nothing else sees it.
+pub fn pair(ttl: str, label: Option<str>, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    a.number("minutes", minutes(ttl)?)
+    a.maybe("label", label)
+    let body = run(known_login(), "make_link", a.json())?
+    if json { return say(body)? }
+    let v = std.json.Value.parse(body) ?? .Null
+    let link = text_of(v, "link")
+    if qr_lines(link) is .Some(lines) { say(std.text.join(lines, "\n"))? }
+    say("$link\nIt works once, until ${text_of(v, "until")}.")?
+}

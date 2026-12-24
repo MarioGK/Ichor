@@ -1,0 +1,223 @@
+/// The colors of a theme. A theme is made of two colors, the page and the accent, for each mode, and single colors that
+/// somebody chose. All others follow from the ones of Ichor at the top of `web/ichor.css`: a gray stays at its place between
+/// the page and the words, and every other color keeps its hue and gets as light or dark as it must be to be read.
+namespace brain
+
+/// One name of `web/ichor.css` with its value on white and on black.
+pub struct ColorName { pub name: str, pub light: str, pub dark: str }
+
+/// Red, green and blue from 0 to 255.
+@derive(Copy)
+pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+
+/// What the look needs in memory: the colors of `ichor.css`, the name of a test version from `ICHOR_STAGE`, and how often the
+/// look of each person changed since the start.
+pub struct LookState {
+    pub palette: Vec<ColorName> = [],
+    pub stage: str = "",
+    pub changed: Map<str, u64> = Map.new(),
+    /// The regions of the pages that were open since the start, see `region.blood`.
+    pub regions: Set<str> = Set.new(),
+    /// When old tool calls are looked for again, and from which size of all threads on. See `old_calls.blood`.
+    pub calls_next: u64 = 0,
+    pub calls_above: u64 = 1_073_741_824,
+}
+
+/// Colors that `ichor.css` makes from others. A theme can still set them.
+priv const MADE_COLORS: [(str, str); 7] = [
+    ("code-bg", "var(--card)"), ("code-text", "var(--text)"), ("screen-bg", "var(--card)"), ("screen-text", "var(--text)"), ("mine", "color-mix(in srgb, var(--accent) 15%, var(--bg))"),
+    ("mine-line", "color-mix(in srgb, var(--accent) 32%, var(--bg))"), ("mine-text", "var(--text)"),
+]
+
+/// Reads the names from the style sheet, so a new color needs no line here.
+pub fn read_palette(styles: str) -> Vec<ColorName> {
+    let out: Vec<ColorName> = []
+    let from = styles.find(":root {") ?? return out
+    let to = styles.find_from("\n}", from) ?? return out
+    for part in styles[from..to].clone().split(";") {
+        // A comment can name a color too.
+        let start = match (try part.rfind("*/")) { .Ok(at) => at + 2, .Err(_) => 0 }
+        let line = part[start..part.len()].trim()
+        let at = line.find("--") ?? continue
+        line = line[at..line.len()].clone()
+        let colon = line.find(":") ?? continue
+        let value = line[colon + 1..line.len()].trim()
+        if !value.starts_with("light-dark(#") || !value.ends_with(")") { continue }
+        let pair = value[11..value.len() - 1].clone().split(",")
+        if pair.len() == 2 { out.push(ColorName { name: line[2..colon].trim(), light: pair[0].trim(), dark: pair[1].trim() }) }
+    }
+    out
+}
+
+priv fn hex_digit(b: u8) -> Option<f64> {
+    let c = std.text.ascii_lower(b)
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_f64()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_f64() + 10.0) }
+    .None
+}
+
+/// "#abc", "#aabbcc" or "#aabbccdd". What shines through is left out.
+pub fn read_color(text: str) -> Option<Rgb> {
+    let t = text.trim()
+    if !t.starts_with("#") { return .None }
+    let d: Vec<f64> = []
+    for i in 1..t.len() { d.push(hex_digit(t.byte(i))?) }
+    if d.len() == 3 || d.len() == 4 { return .Some(Rgb { r: d[0] * 17.0, g: d[1] * 17.0, b: d[2] * 17.0 }) }
+    if d.len() != 6 && d.len() != 8 { return .None }
+    .Some(Rgb { r: d[0] * 16.0 + d[1], g: d[2] * 16.0 + d[3], b: d[4] * 16.0 + d[5] })
+}
+
+pub fn Rgb.hex(c: Rgb) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("#")
+    for v in [c.r, c.g, c.b] { out.push_hex(std.f64.round(std.f64.clamp(v, 0.0, 255.0)).to_u64(), 2, .Lower) }
+    out.to_str() ?? "#000000"
+}
+
+/// `part` of `b` in `a`, from 0 to 1.
+pub fn mix_colors(a: Rgb, b: Rgb, part: f64) -> Rgb { Rgb { r: a.r + (b.r - a.r) * part, g: a.g + (b.g - a.g) * part, b: a.b + (b.b - a.b) * part } }
+
+priv fn linear(v: f64) -> f64 {
+    let x = v / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}
+priv fn lightness(c: Rgb) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+pub fn contrast_of(a: Rgb, b: Rgb) -> f64 {
+    let x = lightness(a)
+    let y = lightness(b)
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+/// The same color, moved toward the words of the page until it can be read on all of these.
+pub fn readable(color: Rgb, on: Vec<Rgb>, ink: Rgb, least: f64) -> Rgb {
+    for step in 0..=20 {
+        let c = mix_colors(color, ink, step.to_f64() / 20.0)
+        let good = true
+        for back in on { if contrast_of(c, back) < least { good = false } }
+        if good { return c }
+    }
+    ink
+}
+
+/// Colors that are only seen as an area or a line. They need no contrast to be read.
+priv fn is_quiet(name: str) -> bool {
+    match name {
+        "bg" | "side-bg" | "card" | "raised" | "active" | "chosen" | "dim" | "line" | "line-strong" | "line-hover" | "line-bright" | "link-line" | "wire" | "wire-done" => true
+        "off" | "quiet" | "bad-line" | "check-a" | "check-b" | "paper" | "edge" | "grab" | "bar" | "accent-ink" | "screen-cursor" => true
+        _ => false
+    }
+}
+priv fn is_line(name: str) -> bool { name.starts_with("line") || name.starts_with("wire") || name == "edge" }
+
+/// Every color of one side of a theme: name and value. An empty side is the one of Ichor.
+pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wire.Pair> {
+    let base = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+    let words = Rgb { r: 255.0, g: 255.0, b: 255.0 }
+    for t in l.palette {
+        let value = read_color(if light { t.light } else { t.dark }) ?? base
+        if t.name == "bg" { base = value }
+        if t.name == "text" { words = value }
+    }
+    let page = read_color(side.page) ?? base
+    let own = !side.page.is_empty() && page.hex() != base.hex()
+    let given: Map<str, str> = Map.new()
+    for c in side.colors { given.insert(c.name.clone(), c.value.clone()) }
+    // Words take a little of the page, as those of Ichor do.
+    let ink = read_color(given.lookup("text") ?? "") ?? if own { mix_colors(words, page, 0.04) } else { words }
+    let accent = read_color(side.accent)
+    let span = words.g - base.g
+    let out: Vec<wire.Pair> = []
+    let backs: Vec<Rgb> = [page]
+    for t in l.palette { if t.name == "raised" || t.name == "active" || t.name == "card" { if read_color(if light { t.light } else { t.dark }) is .Some(c) { backs.push(mix_colors(page, ink, std.f64.clamp((c.g - base.g) / span, 0.0, 1.0))) } } }
+    for t in l.palette {
+        if given.lookup(t.name) is .Some(v) {
+            if read_color(v) is .Some(_) {
+                out.push(wire.Pair { name: t.name.clone(), value: v })
+                continue
+            }
+        }
+        let text = if light { t.light } else { t.dark }
+        let c = read_color(text) ?? continue
+        let high = std.f64.max(c.r, std.f64.max(c.g, c.b))
+        let low = std.f64.min(c.r, std.f64.min(c.g, c.b))
+        // Always six digits, and eight where something shines through.
+        let value = if text.len() == 9 { text.clone() } else { c.hex() }
+        if accent is .Some(a) {
+            let shown = readable(a, [page], ink, 3.0)
+            let made: Option<Rgb> = match t.name {
+                "accent" | "accent-deep" | "on" => .Some(shown)
+                "accent-hover" => .Some(mix_colors(shown, ink, 0.25))
+                "accent-ink" => .Some(ink_on(shown))
+                "link" => .Some(readable(a, backs, ink, 4.6))
+                "link-line" => .Some(mix_colors(page, a, 0.5))
+                _ => .None
+            }
+            if made is .Some(m) {
+                out.push(wire.Pair { name: t.name.clone(), value: m.hex() })
+                continue
+            }
+        }
+        if own && t.name != "screen-cursor" && t.name != "accent-ink" && t.name != "accent-deep" {
+            let gray = high - low < 46.0
+            let now = if gray { mix_colors(page, ink, std.f64.clamp((c.g - base.g) / span, 0.0, 1.0)) } else { c }
+            if !is_quiet(t.name) { now = readable(now, backs, ink, 4.6) }
+            value = now.hex()
+        }
+        out.push(wire.Pair { name: t.name.clone(), value })
+    }
+    out
+}
+
+/// Black or white, whatever is read better on this color.
+priv fn ink_on(c: Rgb) -> Rgb {
+    let white = Rgb { r: 255.0, g: 255.0, b: 255.0 }
+    let dark = Rgb { r: 11.0, g: 5.0, b: 6.0 }
+    if contrast_of(white, c) >= contrast_of(dark, c) { white } else { dark }
+}
+
+/// Less contrast brings words and lines nearer to the page, more brings them nearer to the words. Lines change less.
+priv fn with_contrast(list: Vec<wire.Pair>, contrast: f64) -> Vec<wire.Pair> {
+    if contrast == 100.0 { return list.clone() }
+    let page = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+    for p in list { if p.name == "bg" { page = read_color(p.value) ?? page } }
+    let far = ink_on(page)
+    let out: Vec<wire.Pair> = []
+    for p in list {
+        let line = is_line(p.name)
+        let c = read_color(p.value)
+        if (is_quiet(p.name) && !line) || p.name == "accent" || p.name == "accent-deep" || p.name == "accent-hover" || p.name == "on" || c.is_none() {
+            out.push(p.clone())
+            continue
+        }
+        let now = c ?? page
+        let made = if contrast < 100.0 { mix_colors(page, now, contrast / 100.0) } else { mix_colors(now, far, (contrast - 100.0) / 100.0 * if line { 0.25 } else { 0.8 }) }
+        out.push(wire.Pair { name: p.name.clone(), value: made.hex() })
+    }
+    out
+}
+
+/// The variables for the page, or nothing when all is as `ichor.css` says.
+pub fn LookState.style_of(l: LookState, light: ThemeSide, dark: ThemeSide, contrast: f64) -> str {
+    if light.is_plain() && dark.is_plain() && contrast == 100.0 { return "" }
+    let a = with_contrast(l.colors_of(light, true), contrast)
+    let b = with_contrast(l.colors_of(dark, false), contrast)
+    let out = ":root{"
+    for i in 0..a.len() { out.push("--${a[i].name}:light-dark(${a[i].value},${b[i].value});") }
+    for m in MADE_COLORS {
+        let x = light.own_color(m.0)
+        let y = dark.own_color(m.0)
+        if x.is_empty() && y.is_empty() { continue }
+        out.push("--${m.0}:light-dark(${if x.is_empty() { m.1.clone() } else { x }},${if y.is_empty() { m.1.clone() } else { y }});")
+    }
+    out.push("}")
+    out
+}
+
+pub fn made_colors() -> Vec<str> { [m.0.clone() for m in MADE_COLORS] }
+
+/// The value of Ichor itself.
+pub fn LookState.own_value(l: LookState, name: str, light: bool) -> str {
+    for c in l.palette { if c.name == name { return (read_color(if light { c.light } else { c.dark }) ?? Rgb { r: 0.0, g: 0.0, b: 0.0 }).hex() } }
+    ""
+}

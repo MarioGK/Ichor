@@ -1,0 +1,41 @@
+/// A receiver of webhooks, as a program outside of Ichor has one. It answers the question of the start, checks nothing and
+/// remembers everything, so that a step can check the signatures.
+namespace journey
+
+pub struct HookGot { pub id: str, pub at: str, pub sign: str, pub lease: str, pub body: str }
+pub struct HookMemory { pub got: Vec<HookGot> = [], pub fail: u64 = 0, pub deaf: bool = false }
+
+pub layer HookEar(memory: std.sync.Mutex<HookMemory>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/hook", 1)? }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id != 1 { return .Reply(http.Response.status(404)) }
+        let body = std.bytes.to_str(req.body_bytes()) ?? ""
+        let one = HookGot { id: req.header("webhook-id") ?? "", at: req.header("webhook-timestamp") ?? "", sign: req.header("webhook-signature") ?? "", lease: req.header("x-mcp-subscription-id") ?? "", body: body.clone() }
+        let v = std.json.Value.parse(body) ?? .Null
+        let word = match v.get_view("challenge") { .Some(x) => x.as_str() ?? "", .None => "" }
+        let status: u16 = memory.with({ mut m =>
+            m.got.push(one.clone())
+            if !word.is_empty() && m.deaf { 204 } else if word.is_empty() && m.fail > 0 {
+                m.fail -= 1
+                500
+            } else { 200 }
+        })
+        .Reply(http.Response.text(status, if word.is_empty() || status != 200 { "" } else { "{\"challenge\":\"$word\"}" }))
+    }
+}
+
+pub fn serve_ear(listener: std.os.Fd, memory: std.sync.Mutex<HookMemory>, done: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.SseHub } {
+    provide { HookEar(memory), UntilDone(done), http.WorkerLane.None, http.PipeLane.None } {
+        http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(20), drain_ms: 200 }) catch {
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("The receiver cannot be served: $kind")
+            _ => std.sys.Stdio.eprintln("The receiver has two routes that are the same")
+        }
+    }
+}
+
+/// The check that every receiver of Standard Webhooks makes.
+pub fn HookGot.is_signed(g: HookGot, secret: str) -> bool {
+    let key = std.enc.base64_decode_vec(std.bytes.of_str(secret[6..secret.len()]), .Standard) catch { _ => return false }
+    let want = "v1,${std.enc.base64_str(std.crypto.hmac_sha256(key, std.bytes.of_str("${g.id}.${g.at}.${g.body}")), .Standard)}"
+    g.sign.split(" ").any({ s => s == want })
+}

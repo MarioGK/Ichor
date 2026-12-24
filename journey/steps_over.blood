@@ -1,0 +1,196 @@
+/// A thread goes on on a linked Ichor, with its conversation and with what nobody committed or pushed. What arrives is
+/// compared on the disks of the two servers.
+namespace journey
+
+pub fn over_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    let other = World.plan("${w.folder}/pier")
+    let usual = b.patience_ms
+    let done = try over_with(mut b, mut w, mut other)
+    b.patience_ms = usual
+    if World.close(move other) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    match done { .Ok(_) => (), .Err(f) => fail f.clone() }
+}
+
+priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("Two Ichors with the same repository, and a link that may do everything")?
+    w.vault()?
+    let model = "claude/${w.model(.Claude)?}"
+    make_folder(other.folder)?
+    other.lay_ground()?
+    other.origin = "http://localhost:${free_port()?}"
+    other.start_brain()?
+    other.start_agents()?
+    b.enter(w)?
+    let project = move_project(mut b, w)?
+    let line = ichors_code(mut b, other, "read")?
+    over_link(mut b, w, line, "· Read only ·")?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.see("Pier", ".map-links")?
+    b.click_for("map.link", .Page("/settings/links"))?
+    b.see("· Read only ·", "#ichors")?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.wait_for("focus the linked Ichor", "(document.querySelector('.map-links a').focus(), document.activeElement.dataset.c === 'map.link')")?
+    b.press(" ")?
+    b.click_for("map.connect", .Page("/settings/links?address="))?
+    if b.value("links.list")?.trim() != other.origin { fail Fault.Wrong("the link is for the wrong Ichor") }
+    b.patience_ms = 120_000
+
+    b.step("The dialog says why a linked Ichor cannot take the thread")?
+    let _ = b.start_thread(w, project.split("/p/")[1], "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.", model)?
+    move_word(mut b, "maple")?
+    move_done(mut b)?
+    let thread = b.where()?
+    over_dialog(mut b)?
+    b.see("The link may only read.", "#move-over .move-server.off")?
+    b.click_for("move-thread.close", .Any)?
+    let full = ichors_code(mut b, other, "full")?
+    b.click_for("links.copy-pairing", .Any)?
+    let pairing = b.read("navigator.clipboard.readText()")?
+    if !pairing.starts_with("${other.origin}/settings/links#pair=") { fail Fault.Wrong("the pairing link does not name the other Ichor") }
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.drag_from_to("document.querySelector('.map-create button')", "document.querySelector('.map-links a')")?
+    b.wait_for("the link form has the dropped address", "document.querySelector('[data-c=\"links.list\"]')?.value.trim() === ${quoted(other.origin)}")?
+    b.fill("links.list", "")?
+    b.type_text(pairing)?
+    if b.value("links.list")? != full { fail Fault.Wrong("the pairing link did not fill the address and code") }
+    b.click_for("links.add", .Text("· Full ·"))?
+    b.proves("t3.environments.add")
+    b.proves("t3.environments.map")
+    b.open(thread)?
+    over_dialog(mut b)?
+    b.see("No project there has the repository of this thread.", "#move-over .move-server.off")?
+    b.look("over-reason")?
+    b.click_for("move-thread.close", .Any)?
+    let again = ""
+    for name in ["Harbor there", "Harbor again"] {
+        b.cookie(other.origin, "ichor_session", other.cookie)?
+        b.open("${other.origin}/p")?
+        // The same repository, written in another way.
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/harbor.git/")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        again = b.where()?.split("/p/")[1].clone()
+    }
+    b.open(thread)?
+    over_dialog(mut b)?
+    b.wait_for("two projects to choose from", "document.querySelectorAll('[data-c=\"move.project\"] option').length === 2")?
+    b.look("over-dialog")?
+
+    b.step("Move it: commits, staged, changed and new files and the conversation arrive")?
+    let id = move_id(mut b)?
+    let from = move_tree(w, "workers", id)?
+    let _ = move_shell(w, from, "printf 'four\\n' >> pier.txt; git commit -qam 'A longer pier'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt; printf 'A=1\\n' > .env")?
+    let before = move_shell(w, from, MOVE_STATE)?
+    b.click("move.ichor")?
+    b.choose("move.project", "Harbor again")?
+    b.click_for("move.save", .Sends("/move/start"))?
+    b.see("This thread went on to Pier", "#turns .note")?
+    b.see("Here it can only be read.", "#moving")?
+    b.see("It takes no messages.", "#stand")?
+    b.look("over-left")?
+    let there = b.read("document.querySelector('[data-c=\"over.follow\"]').getAttribute('href').split('/').at(-1)")?
+    let to = move_tree(other, "workers", there)?
+    move_same("the Git state", over_state(before), over_state(move_shell(w, to, MOVE_STATE)?))?
+    if !move_shell(w, to, "ls .env 2>/dev/null || true")?.is_empty() { fail Fault.Wrong("a file that Git ignores went along") }
+    b.click_for("over.follow", .Page("panel=linked"))?
+    b.see("maple", "#linked")?
+    b.cookie(other.origin, "ichor_session", other.cookie)?
+    b.open("${other.origin}/t/$there")?
+    b.see("This thread came from the Ichor", "#turns .note")?
+    let placed = false
+    for d in other.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(d) ?? continue
+        if t.id == there && t.project == again { placed = true }
+    }
+    if !placed { fail Fault.Wrong("the thread is not in the project that was chosen there") }
+    move_done(mut b)?
+    move_say(mut b, "Which secret color did I tell you at the start of this conversation? Answer with that one word.")?
+    if !std.text.lower(b.read(MOVE_ANSWER)?).contains("teal") { fail Fault.Wrong("the model there does not know the conversation: ${b.read(MOVE_ANSWER)?}") }
+    b.proves("t3.links.handoff-machine")
+    b.proves("t3.threads.move.destinations")
+    b.proves("t3.threads.move.choose-project")
+    b.end_feature(.Ok(()))
+    b.feature("Agent handoff between linked installations")
+    let quay = World.plan("${w.folder}/quay")
+    let result = try over_asked(mut b, w, mut other, mut quay, model)
+    if World.close(move quay) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    result?
+}
+
+priv fn over_asked(mut b: Browser, w: World, mut pier: World, mut quay: World, model: str) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("Choose one of two linked destinations and cancel the approved move with a message")?
+    make_folder(quay.folder)?
+    quay.lay_ground()?
+    quay.origin = "http://localhost:${free_port()?}"
+    quay.start_brain()?
+    quay.start_agents()?
+    b.cookie(quay.origin, "ichor_session", quay.cookie)?
+    b.open("${quay.origin}/settings/links")?
+    b.fill("links.name", "Quay")?
+    b.choose("links.code-level", "full")?
+    b.click_for("links.code", .Text("Paste this line on the other Ichor"))?
+    let code = b.words_of("document.querySelector('#link-code .token').innerText.trim()")?
+    over_link(mut b, w, code, "Quay")?
+    let id = b.start_thread(w, "-", "Use Ichor ask_to_move without naming a server, with prompt 'Reply only ACORN'. After calling it run sleep 35 in the foreground, then reply only ASKED.", model)?
+    b.see("ACORN", "#moving .move-card")?
+    b.wait_for("both linked machines can accept the thread", "document.querySelectorAll('#moving [data-c=\"move.ichor\"]').length===2 && document.querySelector('.turn.runs')")?
+    b.pick("move.ichor", "Quay", .Any)?
+    b.click_for("move.save", .Text("Moving to Quay when this turn ends"))?
+    b.fill("composer.text", "Stay here and reply only STAYED.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.gone("Moving to Quay", "#moving")?
+    px_reply(mut b, "STAYED")?
+    must_be("the original thread", move_id(mut b)?, id)?
+    b.gone("Here it can only be read.", "#moving")?
+    b.step("Choose Pier and its project on a card, and the other Ichor restarts while the files go over")?
+    let source = b.start_thread(w, "Harbor", "The secret color is teal. No tools. Reply only MAPLE.", model)?
+    px_reply(mut b, "MAPLE")?
+    let from = move_tree(w, "workers", source)?
+    let _ = move_shell(w, from, "head -c 30000000 /dev/urandom > big.bin; git add big.bin; git commit -qm 'A heavy anchor'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt")?
+    let state = "$MOVE_STATE; sha256sum big.bin"
+    let before = move_shell(w, from, state)?
+    move_say(mut b, "Call Ichor ask_to_move without a server, with prompt 'No tools. Reply only CHESTNUT'. End your turn with ASKED.")?
+    b.see("CHESTNUT", "#moving .move-card")?
+    let count = pier.documents("threads")?.len()
+    b.pick("move.ichor", "Pier", .Any)?
+    b.choose("move.project", "Harbor again")?
+    b.click_for("move.save", .Text("The files go over"))?
+    pier.stop_brain()?
+    b.see("Pier does not answer right now. The move goes on as soon as it does.", "#moving")?
+    pier.start_brain()?
+    b.see("This thread went on to Pier", "#turns .note")?
+    let there = b.read("document.querySelector('[data-c=\"over.follow\"]').getAttribute('href').split('/').at(-1)")?
+    if pier.documents("threads")?.len() != count + 1 { fail Fault.Wrong("the repeated move did not leave exactly one new thread on Pier") }
+    move_same("the Git state", over_state(before), over_state(move_shell(w, move_tree(pier, "workers", there)?, state)?))?
+    b.see("Here it can only be read.", "#moving")?
+    let refused = w.command(by_cookie(w.cookie), "/api/message_thread", "{\"thread\":\"$source\",\"text\":\"Reply only WRONG.\"}", "")?
+    if refused.status < 400 { fail Fault.Wrong("the old copy took a message: ${refused.text}") }
+    b.click_for("over.follow", .Page("panel=linked"))?
+    b.see("CHESTNUT", "#linked")?
+    b.cookie(pier.origin, "ichor_session", pier.cookie)?
+    b.open("${pier.origin}/t/$there")?
+    b.see("This thread came from the Ichor", "#turns .note")?
+    b.see("The secret color is teal", "#turns")?
+    b.wait_for("the new turn used the approved instructions", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.trim()==='CHESTNUT' && !document.querySelector('.turn.runs')")?
+    for row in ["t3.links.handoff-agent", "t3.card.handoff", "t3.tools.thread-handoff", "t3.worktrees.move-machine"] { b.proves(row) }
+}
+
+/// The branch has the name of the thread, which is another one there, and so is what it follows.
+priv fn over_state(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.lines() { if !line.starts_with("## ") { out.push(line.clone()) } }
+    std.text.join(out, "\n")
+}
+
+priv fn over_dialog(mut b: Browser) needs { Drive } fails { Fault } {
+    close_menus(mut b)?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text("Let the model go on at once"))?
+    b.wait_for("every linked Ichor has answered", "document.querySelector('#move-over') && !document.querySelector('#move-over').innerText.includes('Asking')")?
+}
+
+priv fn over_link(mut b: Browser, w: World, line: str, sign: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text(sign.clone()))?
+}

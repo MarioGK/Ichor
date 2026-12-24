@@ -1,0 +1,460 @@
+/// Milestones: what is worth telling to somebody outside, such as the end of a turn or a question. They are only in
+/// memory, the last 1000 of them, because everything that they are about is kept elsewhere.
+///
+/// Outside agents get them from `/mcp` as MCP events (the extension `io.modelcontextprotocol/events`) in three ways:
+/// `events/poll`, `events/stream`, and `events/subscribe` with an https address for signed webhooks. A subscription is a
+/// lease of an hour at most, so whoever is gone gets nothing after that. A feature calls `World.outside_milestone` where its
+/// state changes, and a new kind is a line in `MILESTONES`.
+namespace brain
+
+/// The workflow events cover both workflows and missions.
+pub const MILESTONES: [(str, str); 11] = [
+    ("thread.run_settled", "A thread's turn ended: completed, failed, interrupted or cancelled.")
+    ("thread.needs_input", "An agent waits on a person to answer a question.")
+    ("thread.input_resolved", "A question an agent waited on was answered, or lapsed.")
+    ("thread.guest_request", "A guest on a shared thread asked for something.")
+    ("thread.guest_request_resolved", "A guest's request was sent, dismissed, or its link closed.")
+    ("workflow.run_started", "A workflow or quest started.")
+    ("workflow.needs_input", "A workflow or quest asks a person a question.")
+    ("workflow.input_resolved", "A question was answered or withdrawn.")
+    ("workflow.run_paused", "A workflow or quest paused.")
+    ("workflow.run_resumed", "A workflow or quest resumed.")
+    ("workflow.run_ended", "A workflow or quest ended.")
+]
+
+priv const MILESTONES_KEPT: u64 = 1000
+/// The longest lease of a webhook, and the usual one.
+priv const LEASE_MS: u64 = 3_600_000
+priv const HOOKS_OUT_EACH: u64 = 20
+priv const EVENTS_USUAL: u64 = 100
+
+pub struct Milestone {
+    /// Grows by one with each, and is the place after which somebody reads on.
+    pub n: u64 = 0,
+    pub id: str = "",
+    pub name: str,
+    pub workspace: str = "",
+    pub thread: str = "",
+    pub project: str = "",
+    pub mission: str = "",
+    /// It is about a helper of another thread, or a task of a mission.
+    pub child: bool = false,
+    /// user, agent, system or guest.
+    pub actor: str = "system",
+    /// More fields of its data, as JSON.
+    pub more: Vec<(str, str)> = [],
+    pub at: u64 = 0,
+}
+
+/// What somebody wants to hear. Empty lists are everything.
+pub struct EventWish { pub name: str, pub projects: Vec<str> = [], pub threads: Vec<str> = [], pub missions: Vec<str> = [], pub children: bool = false }
+
+/// A webhook: signed events for an https address, one after the other.
+pub struct EventLease {
+    pub id: str, pub session: str, pub user: str, pub wish: EventWish, pub url: str,
+    /// The newest secret first. The one before still signs for some minutes, so that nobody misses the change.
+    pub secrets: Vec<(str, u64)>,
+    pub until: u64, pub after: u64,
+    pub next: u64 = 0, pub tries: u64 = 0, pub busy: bool = false,
+    pub delivered: u64 = 0, pub error: str = "",
+    /// Set when the access of the app ended: one last message says so.
+    pub over: bool = false,
+}
+
+/// A stream of `events/stream`, by its connection.
+pub struct EventStream { pub q: Req, pub rpc: str, pub wish: EventWish, pub after: u64, pub begun: bool = false, pub cut: bool = false, pub beat: u64, pub spoke: u64 }
+
+pub struct EventHub {
+    pub list: Vec<Milestone> = [],
+    pub n: u64 = 0,
+    pub leases: Map<str, EventLease> = Map.new(),
+    pub streams: Map<u64, EventStream> = Map.new(),
+    /// Addresses that did not answer to the question, and when. Asking again at once changes nothing.
+    pub refused: Map<str, (u64, str)> = Map.new(),
+}
+
+pub fn World.outside_milestone(mut w: World, move m: Milestone) needs { std.sys.Clock } {
+    if w.threads.rows.get_cloned(m.thread) is .Some(t) {
+        m.workspace = t.workspace.clone()
+        m.project = t.project.clone()
+        m.child = !t.agent.is_empty() || !t.task.is_empty() || !t.room.is_empty()
+    }
+    w.events_out.n += 1
+    m.n = w.events_out.n
+    m.at = now()
+    m.id = "evt_${sha256("${w.born} ${m.n} ${m.name}")[0..22]}"
+    w.events_out.list.push(move m)
+    if w.events_out.list.len() > MILESTONES_KEPT { let _ = try w.events_out.list.remove(0) }
+}
+
+/// The end of a turn.
+pub fn World.milestone_turn(mut w: World, thread: str, turn: str) needs { std.sys.Clock } {
+    let .Some(t) = w.turns.rows.get_cloned(turn) else { return }
+    let outcome = match t.state { .Finished => "completed", .Failed | .Quota => "failed", .Stopped => if t.started == 0 { "cancelled" } else { "interrupted" }, _ => return }
+    w.outside_milestone(Milestone { name: "thread.run_settled", thread: thread.clone(), actor: "agent", more: [("runId", turn.clone()), ("outcome", outcome)] })
+}
+
+/// A question that opens or ends. Those of a mission are also about its workflow.
+pub fn World.milestone_ask(mut w: World, a: Ask, how: str) needs { std.sys.Clock } {
+    if a.thread.is_empty() { return }
+    let more: Vec<(str, str)> = [("requestId", a.id.clone()), ("kind", "user_input")]
+    if !how.is_empty() { more.push(("resolution", if how == "answered" { "resolved" } else { "cancelled" })) }
+    w.outside_milestone(Milestone { name: if how.is_empty() { "thread.needs_input" } else { "thread.input_resolved" }, thread: a.thread.clone(), actor: if how.is_empty() { "agent" } else { "user" }, more })
+    let task = match w.threads.find(a.thread) { .Some(t) => t.task.clone(), .None => "" }
+    if w.tasks.rows.get_cloned(if a.task.is_empty() { task } else { a.task }) is .Some(t) {
+        w.milestone_mission(t.mission, if how.is_empty() { "workflow.needs_input" } else { "workflow.input_resolved" }, [("step", t.id.clone()), if how.is_empty() { ("question", a.question.clone()) } else { ("resolution", if how == "answered" { "answered" } else { "withdrawn" }) }])
+    }
+}
+
+pub fn World.milestone_mission(mut w: World, mission: str, name: str, more: Vec<(str, str)>) needs { std.sys.Clock } {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    let all: Vec<(str, str)> = [("workflowRunId", m.id.clone()), ("workflow", if m.playbook.is_empty() { "mission" } else { m.playbook.clone() }), ("runTitle", m.title.clone())]
+    all.append_cloned(more)
+    w.outside_milestone(Milestone { name: name.clone(), workspace: m.workspace.clone(), project: m.project.clone(), mission: m.id.clone(), more: all })
+}
+
+/// Compare before saving so a retry or a restart cannot announce the same transition twice.
+pub fn World.milestone_flow(mut w: World, r: FlowRun) needs { std.sys.Clock } {
+    let changes: Vec<(str, str)> = []
+    if w.flow_runs.find(r.id) is .Some(old) {
+        if old.ended == 0 && r.ended != 0 { changes.push(("run_ended", "")) }
+        else if old.state != r.state {
+            if r.state == "paused" { changes.push(("run_paused", "")) }
+            if old.state == "paused" { changes.push(("run_resumed", "")) }
+        }
+        for s in r.steps {
+            if s.kind != "ask" || s.ask.is_empty() { continue }
+            let before = old.steps.any({ x => x.ask == s.ask && x.state == "waiting" })
+            if before != (s.state == "waiting") { changes.push((if before { "input_resolved" } else { "needs_input" }, s.name.clone())) }
+        }
+    } else { changes.push(("run_started", "")) }
+    for c in changes {
+        w.outside_milestone(Milestone { name: "workflow.${c.0}", workspace: r.workspace.clone(), mission: r.id.clone(), child: !r.parent.is_empty(),
+            more: [("workflowRunId", r.id.clone()), ("workflow", r.name.clone()), ("runTitle", r.title.clone()), ("step", c.1.clone()), ("status", r.state.clone())] })
+    }
+}
+
+// --- Reading ---
+
+priv fn World.event_data(w: World, m: Milestone) -> str {
+    let parts: Vec<str> = [
+        "\"id\":${std.json.encode(m.id)}", "\"type\":${std.json.encode(m.name)}", "\"occurredAt\":${std.json.encode(audit_time(m.at))}",
+        "\"projectId\":${if m.project.is_empty() { "null" } else { std.json.encode(m.project) }}", "\"threadId\":${if m.thread.is_empty() { "null" } else { std.json.encode(m.thread) }}",
+        "\"actor\":{\"type\":${std.json.encode(m.actor)}}", "\"isSubagentChild\":${m.child}",
+    ]
+    for f in m.more { parts.push("${std.json.encode(f.0)}:${std.json.encode(w.mask(f.1))}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn World.event_json(w: World, m: Milestone) -> str {
+    "{\"eventId\":${std.json.encode(m.id)},\"name\":${std.json.encode(m.name)},\"timestamp\":${std.json.encode(audit_time(m.at))},\"cursor\":\"${w.event_cursor(m.n)}\",\"data\":${w.event_data(m)}}"
+}
+
+/// A place in the list. After a restart of the brain the old ones mean nothing any more, so they carry its start.
+priv fn World.event_cursor(w: World, n: u64) -> str { "${w.born}.$n" }
+
+/// Reads a cursor. The second value says that something in between is gone.
+priv fn World.event_after(w: World, cursor: str) -> (u64, bool) {
+    let first = if w.events_out.list.is_empty() { w.events_out.n + 1 } else { w.events_out.list[0].n }
+    if cursor.is_empty() { return (w.events_out.n, false) }
+    let words = cursor.split(".")
+    if words.len() != 2 || words[0] != "${w.born}" { return (first - 1, true) }
+    let n = std.num.parse_u64(words[1]) ?? 0
+    if n < first - 1 { (first - 1, true) } else { (std.num.min(n, w.events_out.n), false) }
+}
+
+/// Whether somebody may hear of it: the rights of the session in its workspace count at this moment.
+priv fn World.hears(w: World, session: str, wish: EventWish, m: Milestone) -> bool needs { std.sys.Clock } {
+    if m.name != wish.name || (m.child && !wish.children) { return false }
+    if !wish.projects.is_empty() && !wish.projects.contains(m.project) { return false }
+    if !wish.threads.is_empty() && !wish.threads.contains(m.thread) { return false }
+    if !wish.missions.is_empty() && !wish.missions.contains(m.mission) { return false }
+    w.rights_in(session, m.workspace).contains("threads.read")
+}
+
+priv fn texts_in(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match jpart(v, key) { .List { items } => { for i in 0..items.len() { out.push(items[i].as_str() ?? "") } }, _ => {} }
+    out
+}
+
+priv fn read_wish(params: std.json.Value) -> Option<EventWish> {
+    let name = jtext(params, "name")
+    let known = false
+    for m in MILESTONES { if m.0 == name { known = true } }
+    if !known { return .None }
+    let a = jpart(params, "arguments")
+    .Some(EventWish { name, projects: texts_in(a, "projectIds"), threads: texts_in(a, "threadIds"), missions: texts_in(a, "workflowRunIds"), children: jflag(a, "includeSubagentChildren") })
+}
+
+pub fn event_types() -> str {
+    let out: Vec<str> = []
+    for m in MILESTONES {
+        out.push("{\"name\":${std.json.encode(m.0)},\"description\":${std.json.encode(m.1)},\"inputSchema\":{\"type\":\"object\",\"properties\":{\"projectIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"threadIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"workflowRunIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"includeSubagentChildren\":{\"type\":\"boolean\",\"description\":\"Also threads of helpers and of tasks\"}}}}")
+    }
+    "{\"events\":[${std.text.join(out, ",")}]}"
+}
+
+// --- The methods of `/mcp` ---
+
+/// What a method about events answers: a text at once, or nothing when the connection stays open as a stream.
+pub fn World.events_ask(mut w: World, q: Req, method: str, params: std.json.Value, rpc: str, conn: u64) -> Option<str> needs { Change } {
+    if method == "events/list" { return .Some(mcp_good(rpc, event_types())) }
+    let .Some(wish) = read_wish(params) else { return .Some(event_bad(rpc, -32023, "There is no event ${short(jtext(params, "name"), 60)}.", "\"kind\":\"event\"")) }
+    let (after, cut) = w.event_after(jtext(params, "cursor"))
+    match method {
+        "events/poll" => {
+            let want = jnumber(params, "maxEvents")
+            let most = if want == 0 { EVENTS_USUAL } else { std.num.min(want, MILESTONES_KEPT) }
+            let found: Vec<str> = []
+            let more = false
+            for m in w.events_out.list {
+                if m.n <= after || !w.hears(q.session, wish, m) { continue }
+                if found.len() == most {
+                    more = true
+                    break
+                }
+                found.push(w.event_json(m))
+                after = m.n
+            }
+            if !more { after = w.events_out.n }
+            .Some(mcp_good(rpc, "{\"events\":[${std.text.join(found, ",")}],\"cursor\":\"${w.event_cursor(after)}\",\"truncated\":$cut,\"hasMore\":$more}"))
+        }
+        "events/stream" => {
+            let wanted = jnumber(params, "heartbeatMs")
+            let beat = std.num.clamp(if wanted == 0 { 15_000 } else { wanted }, 1_000, 60_000)
+            w.events_out.streams.insert(conn, EventStream { q: q.clone(), rpc: rpc.clone(), wish, after, cut, beat, spoke: now() })
+            .None
+        }
+        "events/unsubscribe" => {
+            let id = lease_id(q.session, wish.name, jtext(jpart(params, "delivery"), "url"))
+            if w.events_out.leases.remove(id).is_none() { return .Some(event_bad(rpc, -32023, "There is no subscription like that.", "\"kind\":\"subscription\"")) }
+            .Some(mcp_good(rpc, "{}"))
+        }
+        _ => .Some(mcp_bad(rpc, -32601, "Ichor does not know ${short(method, 60)}."))
+    }
+}
+
+priv fn event_bad(rpc: str, code: i64, text: str, data: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"error\":{\"code\":$code,\"message\":${std.json.encode(text)},\"data\":{$data}}}" }
+
+/// Writes the news of a stream. `.None` when this connection is none.
+pub fn events_pull(world: std.sync.Shared<std.sync.Mutex<World>>, conn: u64, mut out: std.bytes.Bytes) -> Option<http.PullStep> needs { Change } {
+    let step: Option<http.PullStep> = .None
+    world.with_mutex { mut w =>
+        let .Some(s) = w.events_out.streams.get_cloned(conn) else { return }
+        let at = now()
+        let lines: Vec<str> = []
+        let mark = "\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":${s.rpc}}"
+        if w.person_of(s.q.session).is_none() {
+            // It says why, then closes.
+            out.push_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/events/terminated\",\"params\":{\"error\":{\"code\":-32024,\"message\":\"Access revoked\"},$mark}}\n\nevent: message\ndata: ${event_bad(s.rpc, -32024, "Access revoked", "\"reason\":\"Access revoked\"")}\n\n")
+            let _ = w.events_out.streams.remove(conn)
+            step = .Some(.Done)
+            return
+        }
+        if !s.begun {
+            lines.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/events/active\",\"params\":{\"cursor\":\"${w.event_cursor(s.after)}\",\"truncated\":${s.cut},\"heartbeatMs\":${s.beat},$mark}}")
+            s.begun = true
+        }
+        for m in w.events_out.list {
+            if m.n <= s.after { continue }
+            if w.hears(s.q.session, s.wish, m) {
+                let e = w.event_json(m)
+                lines.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/events/event\",\"params\":${e[0..e.len() - 1]},$mark}}")
+            }
+            s.after = m.n
+        }
+        if lines.is_empty() && at >= s.spoke + s.beat { lines.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/events/heartbeat\",\"params\":{\"cursor\":\"${w.event_cursor(s.after)}\",$mark}}") }
+        if !lines.is_empty() { s.spoke = at }
+        for l in lines { out.push_str("event: message\ndata: $l\n\n") }
+        step = .Some(if lines.is_empty() { .Wait } else { .More })
+        w.events_out.streams.insert(conn, s)
+    }
+    step
+}
+
+pub fn events_head() -> http.Outcome { .Pull { head: http.ResponseHead.new(200).with_header("Content-Type", "text/event-stream") ?? http.ResponseHead.new(200) } }
+
+// --- Webhooks ---
+
+priv fn lease_id(session: str, name: str, url: str) -> str { "sub_${sha256("$session $name $url")[0..32]}" }
+
+/// The bytes of a secret as Standard Webhooks writes it: `whsec_` and 24 to 64 bytes in base64.
+priv fn hook_secret(text: str) -> Option<Vec<u8>> {
+    if !text.starts_with("whsec_") || text.len() > 200 { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text[6..text.len()]), .Standard) catch { _ => return .None }
+    if bytes.len() < 24 || bytes.len() > 64 { .None } else { .Some(bytes) }
+}
+
+/// The signature over id, time and body, one for each secret that still counts.
+priv fn hook_signs(secrets: Vec<str>, id: str, at: u64, body: str) -> str {
+    let out: Vec<str> = []
+    for s in secrets { if hook_secret(s) is .Some(key) { out.push("v1,${std.enc.base64_str(std.crypto.hmac_sha256(key, std.bytes.of_str("$id.$at.$body")), .Standard)}") } }
+    std.text.join(out, " ")
+}
+
+/// An address that may get events: https and public, or one that `ICHOR_WEBHOOK_HOSTS` names for a test. Returns the
+/// address of the machine, so that the request goes exactly there, whatever the name means a moment later.
+priv fn hook_place(config: Config, url: str) -> Result<str, str> needs { http.HostLookup } {
+    if check_address(url) is .Err(why) { return .Err(why) }
+    let host = host_of_url(url)
+    let name = host.clone()
+    if (try host.find("]")).ok() is .Some(at) { name = host[1..at].clone() } else if (try host.find(":")).ok() is .Some(at) { name = host[0..at].clone() }
+    let trusted = config.webhook_hosts.split(",").any({ h => !h.trim().is_empty() && h.trim() == name })
+    if !trusted && !url.starts_with("https://") { return .Err("A webhook needs https.") }
+    let found = http.HostLookup.resolve(name) catch { _ => return .Err("$name could not be found.") }
+    if found.is_empty() { return .Err("$name could not be found.") }
+    if !trusted { for ip in found { if http.is_private(ip) { return .Err("$name is not a public address.") } } }
+    .Ok(found[0].clone())
+}
+
+/// Sends one signed message. Returns the status and the beginning of the answer.
+priv fn hook_send(url: str, ip: str, id: str, lease: str, secrets: Vec<str>, body: str) -> Result<CurlAnswer, str> needs { Outside } {
+    let at = now() / 1000
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("webhook-id", id.clone()), ("webhook-timestamp", "$at"), ("webhook-signature", hook_signs(secrets, id, at, body)), ("x-mcp-subscription-id", lease.clone())]
+    curl(CurlAsk { url: url.clone(), headers, body: body.clone(), limit_ms: 15_000, at: ip.clone(), most: 8192 })
+}
+
+/// `events/subscribe`. The address first has to repeat a word, so that nobody can send events to a stranger.
+pub fn events_subscribe(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req, params: std.json.Value, rpc: str) -> str needs { Change, std.sys.Process, http.HostLookup } {
+    let .Some(wish) = read_wish(params) else { return event_bad(rpc, -32023, "There is no event ${short(jtext(params, "name"), 60)}.", "\"kind\":\"event\"") }
+    let d = jpart(params, "delivery")
+    let (url, secret) = (jtext(d, "url"), jtext(d, "secret"))
+    if jtext(d, "mode") != "webhook" || hook_secret(secret).is_none() { return mcp_bad(rpc, -32602, "A subscription needs the mode webhook, an address and a secret: whsec_ and 24 to 64 bytes in base64.") }
+    let wanted = jnumber(params, "ttlMs")
+    let lease = std.num.clamp(if wanted == 0 { LEASE_MS } else { wanted }, 60_000, LEASE_MS)
+    let id = lease_id(q.session, wish.name, url)
+    let known: Option<EventLease> = .None
+    let full = false
+    let refused = ""
+    world.with_mutex { mut w =>
+        w.tidy_leases()
+        known = w.events_out.leases.get_cloned(id)
+        let mine: u64 = 0
+        w.events_out.leases.for_each({ _, l => if l.session == q.session { mine += 1 } })
+        full = known.is_none() && mine >= HOOKS_OUT_EACH
+        if w.events_out.refused.get_cloned("$id ${sha256(secret)[0..8]}") is .Some(r) { if r.0 + 30_000 > now() { refused = r.1.clone() } }
+    }
+    if full { return mcp_bad(rpc, -32602, "An app can have $HOOKS_OUT_EACH subscriptions. End one first.") }
+    if !refused.is_empty() { return event_bad(rpc, -32027, "The address did not repeat the word.", "\"reason\":\"$refused\"") }
+    let ip = match hook_place(config, url) { .Ok(x) => x.clone(), .Err(why) => return mcp_bad(rpc, -32602, why) }
+    if known.is_none() {
+        let word = random_hex(16)
+        let said = provide { HaltWhen(std.sync.Atomic.new<bool>(false)) } { hook_send(url, ip, "msg_verification_${random_hex(12)}", id, [secret.clone()], "{\"type\":\"verification\",\"challenge\":\"$word\"}") }
+        let good = match said { .Ok(a) => a.status >= 200 && a.status < 300 && jtext(std.json.Value.parse(a.body) ?? .Null, "challenge") == word, .Err(_) => false }
+        if !good {
+            world.with_mutex { mut w =>
+                if w.events_out.refused.len() > 500 { w.events_out.refused.clear() }
+                w.events_out.refused.insert("$id ${sha256(secret)[0..8]}", (now(), "challenge_failed"))
+            }
+            return event_bad(rpc, -32027, "The address did not repeat the word.", "\"reason\":\"challenge_failed\"")
+        }
+    }
+    let answer = ""
+    world.with_mutex { mut w =>
+        let (after, cut) = w.event_after(jtext(params, "cursor"))
+        let at = now()
+        let l = w.events_out.leases.get_cloned(id) ?? EventLease { id: id.clone(), session: q.session.clone(), user: q.user.clone(), wish: wish.clone(), url: url.clone(), secrets: [], until: 0, after }
+        l.wish = wish.clone()
+        l.until = at + lease
+        if l.secrets.is_empty() || l.secrets[0].0 != secret {
+            let old: Vec<(str, u64)> = []
+            for s in l.secrets { if old.is_empty() { old.push((s.0.clone(), at + 600_000)) } }
+            l.secrets = [(secret.clone(), 0)]
+            l.secrets.append_move(move old)
+        }
+        let status = "\"active\":true,\"lastDeliveryAt\":${if l.delivered == 0 { "null" } else { std.json.encode(audit_time(l.delivered)) }},\"lastError\":${if l.error.is_empty() { "null" } else { std.json.encode(l.error) }}"
+        answer = mcp_good(rpc, "{\"id\":\"$id\",\"cursor\":\"${w.event_cursor(l.after)}\",\"truncated\":$cut,\"ttlMs\":$lease,\"expiresAt\":${std.json.encode(audit_time(l.until))},\"deliveryStatus\":{$status}}")
+        w.events_out.leases.insert(id.clone(), l)
+    }
+    answer
+}
+
+/// Leases that are over go. One whose app lost its access gets a last message first.
+priv fn World.tidy_leases(mut w: World) needs { std.sys.Clock } {
+    let at = now()
+    for id in w.events_out.leases.keys() {
+        let .Some(l) = w.events_out.leases.get_cloned(id) else { continue }
+        if l.until < at { let _ = w.events_out.leases.remove(id) } else if !l.over && w.person_of(l.session).is_none() {
+            l.over = true
+            l.next = 0
+            l.tries = 0
+            w.events_out.leases.insert(id.clone(), l)
+        }
+    }
+}
+
+priv struct HookJob { lease: EventLease, id: str, n: u64, body: str }
+
+/// The next message that is due. A lease sends one after the other, so their order stays.
+priv fn World.next_hook(mut w: World) -> Option<HookJob> needs { std.sys.Clock } {
+    if w.events_out.leases.len() == 0 { return .None }
+    w.tidy_leases()
+    let at = now()
+    for id in w.events_out.leases.keys() {
+        let .Some(l) = w.events_out.leases.get_cloned(id) else { continue }
+        if l.busy || l.next > at { continue }
+        let job: Option<HookJob> = .None
+        if l.over { job = .Some(HookJob { lease: l.clone(), id: "msg_terminated_${sha256("$id $at")[0..20]}", n: l.after, body: "{\"type\":\"terminated\",\"error\":{\"code\":-32024,\"message\":\"Access revoked\"}}" }) } else {
+            for m in w.events_out.list {
+                if m.n <= l.after { continue }
+                if w.hears(l.session, l.wish, m) {
+                    job = .Some(HookJob { lease: l.clone(), id: m.id.clone(), n: m.n, body: w.event_json(m) })
+                    break
+                }
+                l.after = m.n
+            }
+        }
+        l.busy = job.is_some()
+        w.events_out.leases.insert(id.clone(), l)
+        if job.is_some() { return job }
+    }
+    .None
+}
+
+/// Sends events to webhooks until Ichor stops. What fails is tried again after 30 seconds, then later, five times.
+pub fn serve_hooks_out(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process, http.HostLookup } {
+    provide { HaltWhen(stop) } { send_hooks_out(world, config) }
+}
+
+priv fn send_hooks_out(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config) needs { Change, Outside, http.HostLookup } {
+    while !Halting.halting() {
+        let job: Option<HookJob> = .None
+        world.with_mutex { mut w => job = w.next_hook() }
+        let .Some(j) = job else {
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
+        }
+        let at = now()
+        let secrets: Vec<str> = []
+        for s in j.lease.secrets { if s.1 == 0 || s.1 > at { secrets.push(s.0.clone()) } }
+        // The name is looked up each time, so it cannot lead to a machine nearby later.
+        let (status, why): (u64, str) = match hook_place(config, j.lease.url) {
+            .Err(text) => (0, text.clone())
+            .Ok(ip) => match hook_send(j.lease.url, ip, j.id, j.lease.id, secrets, j.body) { .Ok(a) => (a.status, ""), .Err(text) => (0, text.clone()) }
+        }
+        world.with_mutex { mut w =>
+            let .Some(l) = w.events_out.leases.get_cloned(j.lease.id) else { return }
+            l.busy = false
+            let good = status >= 200 && status < 300
+            // 410 says that nobody wants it. That is final and no failure.
+            let final = good || status == 410 || l.tries >= 5
+            l.error = if good || status == 410 { "" } else if status == 0 { "unreachable" } else { "http_${status / 100}xx" }
+            if good { l.delivered = now() }
+            if final {
+                l.after = j.n
+                l.tries = 0
+                l.next = 0
+                if l.over {
+                    let _ = w.events_out.leases.remove(j.lease.id)
+                    return
+                }
+            } else {
+                l.tries += 1
+                l.next = now() + config.webhook_retry_ms * l.tries
+            }
+            w.events_out.leases.insert(j.lease.id.clone(), l)
+        }
+        let _ = why
+    }
+}

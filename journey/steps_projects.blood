@@ -11,14 +11,15 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("settings.save", .Text("Settings saved."))?
 
     b.step("Allow a person and remove them again")?
-    b.click_for("settings.people", .Text("journey@example.com · Owner"))?
+    b.click_for("settings.people", .Text("journey@example.com"))?
+    b.see("Owner", ".person")?
     b.fill("settings.email", "Reader@example.com")?
     b.click_for("settings.add", .Text("reader@example.com"))?
     b.look("people")?
     b.click_for("settings.remove", .Gone("reader@example.com"))?
     b.click_for("settings.secrets", .Text("Add secret"))?
     b.look("project-secrets")?
-    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("29 days ago")?
     b.look("usage")?
     b.click_for("settings.general", .Text("Tidy hour"))?
@@ -33,7 +34,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = project_git(w, ["init", "-b", "main"])?
     let _ = project_git(w, ["add", "docs/guide.md"])?
     let _ = project_git(w, ["commit", "-m", "First guide"])?
-    b.click_for("project.list", .Text("Add project"))?
+    b.open("${w.origin}/p")?
+    b.see("Add project")?
     b.look("projects")?
     b.fill("project.name", "Rivers")?
     b.fill("project.url", repo)?
@@ -51,7 +53,7 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Edit project"))?
     b.fill("project.name", "Waterways")?
     b.click_for("project.save", .Text("Waterways"))?
-    b.click_for("project.list", .Text("Add project"))?
+    b.open("${w.origin}/p")?
     b.pick("project.open", "Waterways", .Page("/p/pr_"))?
     b.see("Waterways", ".bar")?
 
@@ -62,7 +64,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_and_answer("project.archive", true, .Text("Add project"))?
     b.gone("Waterways", "project.open")?
-    b.gone("Waterways", "side.project")?
+    b.open("${w.origin}/p")?
+    b.gone("Waterways", "project.open")?
     b.click_for("side.settings", .Text("Tidy hour"))?
     b.allow_status(401)
     b.click_for("settings.logout", .Text("Sign in with TerraScale"))?
@@ -91,19 +94,9 @@ priv fn project_git(w: World, args: Vec<str>) -> str needs { Drive } fails { Fau
 
 priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Choose Claude and start a project thread")?
-    b.click_for("side.settings", .Text("Tidy hour"))?
     let key = "claude/$model"
-    b.choose("settings.model", key)?
-    b.click_for("settings.save", .Text("Settings saved."))?
-    b.click_for("settings.people", .Text("Who may sign in"))?
-    b.click_for("settings.general", .Text("Tidy hour"))?
-    if b.value("settings.model")? != key { fail Fault.Wrong("The default model was not saved") }
-    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
-    b.choose("composer.model", key)?
-    if b.value("composer.model")? != key { fail Fault.Wrong("The composer has the wrong model") }
-    b.fill("composer.text", "Reply only with ready. Do not change files or use tools.")?
-    b.click_for("composer.send", .Page("/t/"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    workspace_model(mut b, w, key)?
+    let thread = b.start_thread(w, "Waterways", "Reply only with ready. Do not change files or use tools.", key)?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("Claude to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -111,21 +104,23 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("project-thread")?
 
     b.step("Run a command in the project terminal")?
+    b.patience_ms = 45_000
     open_panel(mut b, "terminal")?
+    // The setup command leaves its completed tab open beside the interactive shell.
+    b.see("Setup", "terminal.tab")?
+    b.wait_for("setup to finish", "document.querySelector('.terms .console')?.innerText.includes('Done')")?
+    b.click_for("terminal.close-tab", .Sends("/close"))?
     b.see("Open terminal", "#panel")?
     b.look("terminal")?
-    b.click_for("terminal.open", .Text("Close terminal"))?
-    b.gone("Waiting for the server…", "terminal.keys")?
-    b.press("Shift+Tab")?
-    b.click_for("terminal.keys", .Gone("Waiting for the server…"))?
-    b.wait_for("the terminal to take keyboard input", "document.activeElement.matches('.screen')")?
-    let command = "cat docs/guide.md"
-    for i in 0..command.len() { b.press(command[i..i + 1])? }
+    open_terminal(mut b)?
+    b.write("cat docs/guide.md")?
     b.press("Enter")?
     b.see("River guide", "terminal.keys")?
     b.look("terminal-output")?
-    b.click_for("terminal.close", .Gone("Close terminal"))?
+    b.click_for(if b.controls()?.contains("terminal.close-tab") { "terminal.close-tab" } else { "terminal.close" }, .Sends("/close"))?
+    b.see("Open terminal", "#panel")?
     close_panel(mut b)?
+    b.patience_ms = usual
 
     b.step("Browse, search and edit the guide")?
     open_panel(mut b, "files")?
@@ -148,29 +143,29 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("file-search")?
     b.pick("files.hit", "docs/guide.md:1", .Page("mode=read"))?
     b.see("# River guide", ".code")?
-    b.click_for("files.edit", .Text("Save"))?
     b.look("file-editor")?
     b.fill("files.text", "# Canal routes\n")?
-    b.click_for("files.save", .Text("Saved."))?
-    b.click_for("files.code", .Page("mode=read"))?
+    b.see("Saved.", "#shelf-saved")?
     b.see("# Canal routes", ".code")?
     close_panel(mut b)?
 
     b.step("Review the changed line and send a comment")?
     open_panel(mut b, "changes")?
-    b.see("Select a line to comment.", "#diff")?
+    b.see("Select a line to comment", "#diff")?
     b.see("First guide", "#log")?
     b.look("changes")?
     b.pick("changes.file", "docs/guide.md", .Gone("Canal routes"))?
     b.pick("changes.file", "docs/guide.md", .Text("Canal routes"))?
-    b.click("changes.split")?
-    b.wait_for("the split diff", "document.querySelector('#diff .patch.split')")?
+    b.click_for("changes.split", .Sends("/diffs/layout/split"))?
+    b.wait_for("the split diff", "document.querySelector('#diff .olds').getBoundingClientRect().right <= document.querySelector('#diff .news').getBoundingClientRect().left + 1")?
     b.look("split-diff")?
-    b.pick("changes.line", "Canal routes", .Text("docs/guide.md:new:1"))?
+    b.pick("changes.line", "Canal routes", .Text("docs/guide.md, line 1"))?
     b.fill("changes.comment", "Keep this heading. Reply only OK without editing files.")?
     b.look("line-comment")?
-    b.click_for("changes.send", .Text("Review comments"))?
-    b.see("docs/guide.md:new:1 · Keep this heading", ".mine")?
+    b.click_for("changes.add", .Text("guide.md:1"))?
+    b.look("line-comment-waits")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Keep this heading", ".mine")?
     b.patience_ms = 60_000
     b.wait_for("the review turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
@@ -182,9 +177,12 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("Describe canal routes", "#log")?
     b.see("No changes", "#diff")?
     b.click_for("changes.push", .Sends("/changes/$thread/push"))?
-    let branch = "refs/heads/noe/$thread"
+    // A model has named the branch after the task by now, or it still has the first name.
+    b.see("Pushed ", "#action")?
+    let name = b.read("document.querySelector('[data-c=\"git.branch\"]').textContent.trim()")?
+    let branch = "refs/heads/$name"
     let end = ticks() + b.patience_ms
-    while project_git(w, ["branch", "--list", "noe/$thread"])?.is_empty() {
+    while project_git(w, ["branch", "--list", name.clone()])?.is_empty() {
         if ticks() > end { fail Fault.Wrong("Push did not create $branch in the local origin") }
         nap(100)
     }
@@ -192,10 +190,11 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
         fail Fault.Wrong("The pushed guide has the wrong contents")
     }
     b.see(project_git(w, ["rev-parse", branch.clone()])?, "#action")?
+    b.pick("changes.show-commit", "Describe canal routes", .Page("view=commit"))?
     b.click_and_answer("changes.revert", true, .Text("Revert \"Describe canal routes\""))?
     close_panel(mut b)?
     open_panel(mut b, "files")?
-    b.pick("files.open", "docs", .Text("guide.md"))?
+    // The folder is still open from before.
     b.pick("files.open", "guide.md", .Text("River guide"))?
     b.see("River guide", ".panel .md")?
     close_panel(mut b)?
@@ -204,8 +203,9 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("thread.settle", .Sends("/t/$thread/settle"))?
     b.wait_for("the thread to be settled", "document.querySelector('[data-c=\"thread.settle\"]').textContent.includes('Open again')")?
     b.click_for("side.settings", .Text("Tidy hour"))?
-    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("Waterways", ".wrap")?
     b.see(model, ".wrap")?
-    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Waterways", .Page("/p/pr_"))?
 }

@@ -1,0 +1,141 @@
+/// What a screen reader hears and what the keys of the composer do while real models work.
+namespace journey
+
+pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    b.enter(w)?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers offer Claude", CLAUDE_ON_BOTH)?
+    b.patience_ms = usual
+    b.step("The open thread says its status only, until somebody wants more, and the title can begin with the status")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.wait_for("status only, and the usual title", "document.querySelector('[data-c=\"reading.announce\"]').value === '' && !document.querySelector('[data-c=\"reading.title\"]').checked")?
+    b.see("goes to the next area", ".key-help")?
+    b.look("spoken-reading")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, SAY_AND_RUN)?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "Working")?
+    said(mut b, "Done")?
+    b.wait_for("nothing but the status", "!window.heard.some(t => t.includes('I look first') || t.includes('echo lantern'))")?
+    b.wait_for("the usual title", "!/^(Working|Needs)/.test(document.title)")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.choose("reading.announce", "messages")?
+    b.click("reading.title")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, SAY_AND_RUN)?
+    b.wait_for("the title begins with it", "document.title.startsWith('Working · ')")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "I look first")?
+    said(mut b, "Done")?
+    b.wait_for("no step was said", "!window.heard.some(t => t.includes('echo lantern'))")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "Done")?
+    b.wait_for("a long message is cut", "window.heard.some(t => t.endsWith('…') && t.length > 250 && t.length <= 301) && window.heard.every(t => t.length <= 301)")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.choose("reading.announce", "all")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.")?
+    said(mut b, "echo lantern")?
+    said(mut b, "Needs your input")?
+    b.wait_for("the title says it", "document.title.startsWith('Needs your input · ')")?
+    b.click_for("asks.option", .Sends("/pick/"))?
+    said(mut b, "Done")?
+    b.proves("t3.a11y.window-title-status")
+    b.proves("t3.a11y.announce-open-thread")
+    b.proves("t3.threads.activity.screen-reader")
+
+    b.step("Other workspaces say when their God has finished or needs somebody")?
+    let near = b.call_god(w, "Cove", "Answer short questions.", "claude/$model", "low")?.replace(w.origin, "")
+    let far = b.call_god(w, "Dune", "Answer short questions.", "claude/$model", "low")?.replace(w.origin, "")
+    b.go("/asks")?
+    record(mut b)?
+    let focus = "(document.activeElement.id || document.activeElement.localName)"
+    let before = b.words_of(focus)?
+    for (chat, text) in [(near.clone(), "Reply only with the word pier."), (far.clone(), "Do not answer yet. First ask me with your tool for questions which lamp is out, with the options north and south.")] {
+        b.wait_for("a message to $chat", "fetch('$chat/say', { method: 'POST', body: new URLSearchParams({ text: ${std.json.encode(text)} }) }).then(r => r.text()).then(() => true)")?
+    }
+    said(mut b, "Finished: Cove")?
+    said(mut b, "Needs you: Dune")?
+    if b.words_of(focus)? != before { fail Fault.Wrong("the focus moved") }
+    // The row for this also wants a thread that fails, and no step shows one yet.
+
+    b.end_feature(.Ok(()))
+    b.feature("Sending by key")
+    let sending = try spoken_sending(mut b, w, model)
+    b.end_feature(move sending)
+}
+
+/// Two messages with a command between them.
+priv const SAY_AND_RUN: str = "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon."
+
+priv fn spoken_start(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, "-", text, "claude/$model")?
+}
+
+/// A thread that has answered once. What is said is kept in the page, so the message that counts is written in it.
+priv fn spoken_ready(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    spoken_start(mut b, w, model, "Reply only with the word ready.")?
+    b.see("ready", "#turns .it .md")?
+    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    record(mut b)?
+}
+priv fn spoken_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+}
+
+/// Keeps everything that is said from now on, until the document is loaded again.
+priv fn record(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("listen", "(window.heard = [], new MutationObserver(l => l.forEach(m => m.target.textContent && heard.push(m.target.textContent))).observe(document.querySelector('#spoken'), { childList: true, subtree: true }), new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => heard.push(n.textContent)))).observe(document.querySelector('#heard'), { childList: true }), true)")?
+}
+
+priv fn said(mut b: Browser, words: str) needs { Drive } fails { Fault } {
+    let was = b.patience_ms
+    b.patience_ms = 90_000
+    b.wait_for("\"$words\" is said", "window.heard.some(t => t.includes(${std.json.encode(words)}))")?
+    b.patience_ms = was
+}
+
+priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Send the other way, send a waiting message now, and take it back into the field")?
+    b.patience_ms = 60_000
+    spoken_start(mut b, w, model, "Run the shell command sleep 45. Then reply only with the word done.")?
+    b.see("sleep 45", "#turns")?
+    b.fill("composer.text", "Remember the word cedar.")?
+    b.press("Control+Enter")?
+    // Enter waits as usual, so with Control the model has it at once.
+    b.see("Remember the word cedar.", "#turns .mine")?
+    b.gone("Remember the word cedar.", "#queue")?
+    b.fill("composer.text", "Remember the word willow.")?
+    b.press("Enter")?
+    b.see("Remember the word willow.", "#queue")?
+    b.wait_for("the field is empty again", "!document.querySelector('#composer [name=text]').value")?
+    b.press("Alt+ArrowUp")?
+    b.wait_for("the message is in the field again", "document.querySelector('#composer.changing [name=text]')?.value === 'Remember the word willow.'")?
+    b.press("Escape")?
+    b.wait_for("and Escape lets it wait as it was", "!document.querySelector('#composer').classList.contains('changing') && !document.querySelector('#composer [name=text]').value")?
+    b.press("Control+Shift+Enter")?
+    b.see("Remember the word willow.", "#turns .mine")?
+    b.gone("Remember the word willow.", "#queue")?
+    b.wait_for("the empty field has the focus", "(e => (e.focus(), !e.value))(document.querySelector('#composer [name=text]'))")?
+    b.press("Escape")?
+    b.wait_for("Escape stops the model", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("Put a draft aside with a key, and take it back with the same one")?
+    b.fill("composer.text", "A word about cedars, for later")?
+    b.press("Control+s")?
+    b.see("The draft is put aside.", "#toasts")?
+    b.wait_for("the field is empty", "document.querySelector('#composer [name=text]').value === ''")?
+    b.press("Control+s")?
+    b.wait_for("the draft is back", "document.querySelector('#composer [name=text]').value === 'A word about cedars, for later'")?
+    b.fill("composer.text", "")?
+    b.proves("t3.keys.composer-send")
+}
+
+/// On the page with the servers, once both have said what they can do. On a busy machine that takes a while.
+pub const CLAUDE_ON_BOTH: str = "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2"

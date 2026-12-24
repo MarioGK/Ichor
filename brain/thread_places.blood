@@ -1,0 +1,246 @@
+/// Where a thread works: another project, the same folder as another thread, the branch that is checked out, and a folder
+/// that is gone. The conversation always stays. Moving to another server is in `moves.blood`.
+namespace brain
+
+/// `/t/<thread>/place/<word>`.
+pub fn World.place_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let id = t.id.clone()
+    let of: Whose = .Thread(id.clone())
+    match q.at(3) {
+        "project" => return .Draw(w.draw_project_box(t).into_str())
+        "to-project" => {
+            let why = w.move_to_project(t, if q.at(4).is_empty() { q.field("project") } else { q.at(4) })
+            if !why.is_empty() { return if q.at(4).is_empty() { .Wrong { form: "to-project", message: why } } else { .Say(why) } }
+            return .Draw("<div id=\"move-box\"></div>")
+        }
+        "restore" => {
+            if !t.turn.is_empty() { return .Say("The model works right now. Stop it first.") }
+            if !w.reachable(t.host) { return .Say(w.why_away(t.host, "The server is not connected.")) }
+            w.look(t.host, w.move_place(t), .Agent(.Switch { branch: t.branch.clone() }), "home-branch:$id")
+        }
+        "keep-branch" => {
+            let now_on = w.pref(of, "branch.now")
+            if now_on.is_empty() { return .Done }
+            w.take_branch(t, now_on)
+        }
+        "again" => return w.try_folder(t, false)
+        "anew" => return w.try_folder(t, true)
+        "loose" => {
+            let turn = w.pref(of, "folder.gone")
+            let why = w.move_to_project(t, "")
+            if !why.is_empty() { return .Say(why) }
+            w.set_pref(of, "folder.gone", "")
+            if !turn.is_empty() { w.retry_later(id, turn, 0) }
+        }
+        _ => return .Missing
+    }
+    w.touch("session:$id")
+    w.touch("head:$id")
+    w.touch("side")
+    w.dispatch()
+    .Done
+}
+
+// --- Another project ---
+
+/// The dialog, in the place that every page has for it.
+priv fn World.draw_project_box(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Random } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "move-box")])
+    kit.dialog(mut h, "to-project-box", "Move to a project")
+    let why = w.project_blocker(t)
+    if !why.is_empty() { kit.say(mut h, "muted", why) } else {
+        kit.form_open(mut h, "to-project", "/t/${t.id}/place/to-project")
+        kit.say(mut h, "hint", "The conversation stays. From the next message on the model works in the folder of the new project. The files stay where they are.")
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Project")
+        let list: Vec<(str, str)> = []
+        for p in w.projects.rows.values() { if !p.archived && p.workspace == t.workspace && p.id != t.project { list.push((p.id.clone(), p.name.clone())) } }
+        if !t.project.is_empty() { list.push(("none", "No project, an empty folder")) }
+        select(mut h, "to-project.project", "project", "Project", list, "")
+        kit.close(mut h, "label")
+        kit.form_end(mut h, "to-project", "Move")
+    }
+    kit.end(mut h)
+    kit.elem(mut h, "i", [("data-init", "document.getElementById('to-project-box').showPopover() /* ${random_hex(4)} */")], "")
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Why a thread keeps its project, or nothing.
+priv fn World.project_blocker(w: World, t: Thread) -> str {
+    if w.is_room(t.id) || !t.room.is_empty() { return "A room has no project." }
+    if !t.bot.is_empty() || !t.agent.is_empty() || !t.task.is_empty() || is_tidy(t) { return "A God or Quest thread keeps its project." }
+    if !t.parent.is_empty() { return "This thread belongs to another one and keeps its project." }
+    if w.move_holds(t.id) { return "This thread is moving to another server. Wait until it is there." }
+    if !t.turn.is_empty() { return "The model works right now. Stop it, then move the thread." }
+    let shared = ""
+    w.threads.rows.for_each({ _, x => if x.folder == t.id { shared = "\"${x.title}\" works in the folder of this thread, so it stays in its project." } })
+    shared
+}
+
+/// The next turn runs in the folder of this project, or in an empty one for none. Returns why not.
+pub fn World.move_to_project(mut w: World, t: Thread, to: str) -> str needs { Change } {
+    let project = if to == "none" { "" } else { to.clone() }
+    let why = w.project_blocker(t)
+    if !why.is_empty() { return why }
+    if project == t.project && t.folder.is_empty() { return "The thread is there already." }
+    let name = "no project"
+    if !project.is_empty() {
+        let .Some(p) = w.projects.find(project) else { return "Choose a project." }
+        if p.archived || p.workspace != t.workspace { return "Choose a project of this workspace." }
+        name = p.name.clone()
+    }
+    // The provider copies its conversation, because it only finds one in the folder where it began.
+    let source = w.memory_at(t, w.tip(t))
+    let old = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "no project" }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.project = project.clone()
+        x.folder = ""
+        x.branch = ""
+        x.session = ""
+        x.source = source.clone()
+        x.copy_from = ""
+        x.epoch += 1
+        x.aside = "The person moved this conversation from $old to $name. You work in another folder from now on, the current one. The files of the old folder stayed there."
+    })
+    // A thread without a project keeps its own old folder, so that one has to be empty for it.
+    let of: Whose = .Thread(t.id.clone())
+    for name in ["branch.now", "folder.gone", "move.setup"] { w.set_pref(of, name, "") }
+    w.set_pref(of, "folder.new", "1")
+    if w.safe_copies.has(t.id) { w.safe_forget(t.id) }
+    if w.last_n(t.id) > 0 { w.tell_thread(t.id, "This thread moved from $old to $name. The next message runs in the folder there. The files of the old folder stayed where they are.") }
+    w.touch("head:${t.id}")
+    w.touch("side")
+    ""
+}
+
+// --- The same folder ---
+
+/// The thread whose folder a new one shares, when that is possible.
+pub fn World.shared_folder(w: World, id: str, workspace: str) -> Option<Thread> {
+    let t = w.threads.rows.get_cloned(id)?
+    if t.workspace != workspace || !t.bot.is_empty() || !t.room.is_empty() || w.is_room(id) || t.host.is_empty() { return .None }
+    // One that shares a folder itself leads to the one that has it.
+    if t.folder.is_empty() { .Some(t) } else { w.threads.rows.get_cloned(t.folder) }
+}
+
+/// Above the composer of a new thread: which folder it shares.
+pub fn World.draw_shared_folder(w: World, mut h: http.HtmlBuf, id: str, workspace: str) {
+    let .Some(t) = w.shared_folder(id, workspace) else { return }
+    hidden(mut h, "folder", t.id)
+    kit.div(mut h, "line small muted composer-folder")
+    kit.icon(mut h, "fork/blue")
+    kit.elem(mut h, "span", [], "In the folder of \"${t.title}\"${if t.branch.is_empty() { "" } else { ", on the branch ${t.branch}" }}")
+    kit.end(mut h)
+}
+
+/// A new thread takes its place in the folder of another one.
+pub fn World.share_folder(w: World, mut n: NewThread, id: str) {
+    let .Some(t) = w.shared_folder(id, n.workspace) else { return }
+    n.folder = t.id.clone()
+    n.project = t.project.clone()
+    n.host = t.host.clone()
+    n.bot = ""
+}
+
+// --- The branch ---
+
+/// A turn ended, and the server says which branch is checked out now.
+pub fn World.note_branch(mut w: World, thread: str, branch: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let home = if t.folder.is_empty() { t.clone() } else { w.threads.rows.get_cloned(t.folder) ?? t.clone() }
+    let other = if branch.is_empty() || home.branch.is_empty() || branch == home.branch { "" } else { branch.clone() }
+    if w.pref(.Thread(home.id.clone()), "branch.now") == other { return }
+    w.set_pref(.Thread(home.id.clone()), "branch.now", other)
+    w.touch("session:${home.id}")
+    w.touch("cards:${home.id}")
+    w.touch("side")
+}
+
+/// The folder is on this branch as it should be, so no notice about another one stays.
+pub fn World.branch_settled(mut w: World, thread: str, branch: str) needs { Change } {
+    let of: Whose = .Thread(thread.clone())
+    w.set_pref(of, "branch.now", "")
+    w.set_pref(of, "branch.last", branch)
+    w.seen.insert("branch-is:$thread", Answer { text: branch.clone(), at: now() })
+    w.touch("cards:$thread")
+    w.touch("session:$thread")
+    w.touch("side")
+}
+
+/// The branch that is checked out instead of the one of the thread, or nothing.
+pub fn World.other_branch(w: World, t: Thread) -> str { w.pref(.Thread(if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }), "branch.now") }
+
+// --- A folder that is gone ---
+
+/// Tries the message once more. With `anew` the folder is made again: from the safe copy when there is one, and else from
+/// the branch.
+priv fn World.try_folder(mut w: World, t: Thread, anew: bool) -> Reply needs { Change } {
+    let of: Whose = .Thread(t.id.clone())
+    let turn = w.pref(of, "folder.gone")
+    if turn.is_empty() || !t.turn.is_empty() { return .Done }
+    w.set_pref(of, "folder.gone", "")
+    w.touch("session:${t.id}")
+    if anew {
+        w.set_pref(of, "folder.new", "1")
+        let m = Move { id: t.id.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), to: t.host.clone(), go_on: false, at: now() }
+        if w.pack_from_safe(mut m) { w.put_move(move m) }
+    }
+    w.retry_later(t.id, turn, 0)
+    w.dispatch()
+    .Done
+}
+
+/// The server found no folder for this turn. The message waits until a person decides.
+pub fn World.folder_gone(mut w: World, thread: str, turn: str) needs { Change } {
+    w.set_pref(.Thread(thread.clone()), "folder.gone", turn)
+    w.touch("session:$thread")
+}
+
+/// Whether the folder of a thread must be there already.
+pub fn World.expects_folder(mut w: World, t: Thread) -> bool needs { Change } {
+    let of: Whose = .Thread(t.id.clone())
+    if w.pref(of, "folder.new") == "1" {
+        w.set_pref(of, "folder.new", "")
+        return false
+    }
+    true
+}
+
+/// Lines above the composer about the folder.
+pub fn World.draw_place_notes(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    let of: Whose = .Thread(t.id.clone())
+    let url = "/t/${t.id}/place"
+    if !w.pref(of, "folder.gone").is_empty() {
+        let copy = match w.safe_copies.find(t.id) { .Some(c) => c.home == t.host && !c.luggage.pack.is_empty() && w.reachable(c.keeper), .None => false }
+        kit.div(mut h, "context-line folder-gone")
+        kit.elem(mut h, "b", [], "Workspace folder missing")
+        kit.elem(mut h, "p", [("class", "muted")], "The folder of this thread is not on ${w.server_name(t.host)} any more. Your message waits. ${if copy { "There is a safe copy of the files." } else { "What was not pushed is lost, unless you put the folder back." }}")
+        kit.div(mut h, "line")
+        kit.button(mut h, "folder.again", "Check again", "reload", .Plain, .Post("$url/again"))
+        kit.button(mut h, "folder.anew", if copy { "Bring back the safe copy" } else { "Make it again from the branch" }, "folder", .Plain, .Post("$url/anew"))
+        kit.button(mut h, "folder.project", "Choose another project", "", .Ghost, .Post("$url/project"))
+        if !t.project.is_empty() { kit.button(mut h, "folder.loose", "Continue without project", "", .Ghost, .Post("$url/loose")) }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    let other = w.pref(of, "branch.now")
+    if !other.is_empty() {
+        kit.div(mut h, "line context-line")
+        kit.icon(mut h, "fork/blue")
+        kit.elem(mut h, "span", [("class", "grow")], "You're currently checked out on another branch: $other instead of ${t.branch}.")
+        kit.button(mut h, "place.restore", "Restore branch", "", .Plain, .Post("$url/restore"))
+        kit.button(mut h, "place.keep", "Keep this one", "", .Ghost, .Post("$url/keep-branch"))
+        kit.end(mut h)
+    }
+}
+
+/// The server switched the branch, or says why not: "home-branch:<thread>".
+pub fn World.home_branch_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = part[12..part.len()].clone()
+    if !answer.error.is_empty() { w.tell_thread(id, "The branch could not be restored. ${answer.error}") } else if w.threads.rows.get_cloned(id) is .Some(t) { w.branch_settled(id, t.branch) }
+    w.touch("session:$id")
+    w.touch("side")
+}

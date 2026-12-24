@@ -1,4 +1,4 @@
-/// Turns that use the accounts of Noe instead of a sign-in of this server. Nothing on this machine is changed for them.
+/// Turns that use the accounts of Ichor instead of a sign-in of this server. Nothing on this machine is changed for them.
 ///
 /// - Claude Code and Codex send their requests to `<brain>/model` with the token of the turn. It is worth nothing later.
 /// - Antigravity only talks to Google. It gets the account in a folder of the thread, and the sign-in in there is deleted
@@ -15,16 +15,26 @@ priv const RIVALS: [str; 6] = ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", 
 /// Where the requests to models go.
 pub fn models_address(setup: Setup) -> str { "${setup.brain}/model" }
 
-priv fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
+pub fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
     let out: Vec<str> = []
     for e in env { if !names.any({ n => e.starts_with("$n=") }) { out.push(e.clone()) } }
     out
 }
 
-/// Changes the environment of a turn that uses the accounts of Noe.
+/// The environment of this server without its own keys, for a workspace that has accounts of its own.
+pub fn without_server_keys(env: Vec<str>) -> Vec<str> {
+    env.filter { e =>
+        let name = e[0..e.find("=") ?? e.len()].clone()
+        let key = name.ends_with("_KEY") || name.ends_with("_TOKEN") || name.ends_with("_SECRET") || name.ends_with("_PASSWORD") || RIVALS.any({ r => r == name })
+        !key && name != "ANTHROPIC_BASE_URL" && name != "OPENAI_BASE_URL"
+    }
+}
+
+/// Changes the environment of a turn that uses the accounts of Ichor.
 pub fn gate_env(setup: Setup, turn: wire.Turn, env: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     if !turn.gate { return env.clone() }
     match turn.provider {
+        .Codex => without_names(env, ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"])
         .Claude => {
             let out = with_env(with_env(without_names(env, RIVALS), "ANTHROPIC_BASE_URL", models_address(setup)), "ANTHROPIC_AUTH_TOKEN", turn.token)
             // On the machines of HomeLab `claude` is a script that puts in the gateway of the owner. This turns that off.
@@ -56,12 +66,13 @@ priv fn own_data(setup: Setup, workspace: str) -> str needs { std.sys.Process, s
     own
 }
 
-/// The settings of Codex for the accounts of Noe, as arguments. The file with its settings stays as it is.
-pub fn gate_codex(address: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for line in ["name=\"Noe\"", "base_url=${std.json.encode("$address/v1")}", "env_key=\"NOE_TOKEN\"", "wire_api=\"responses\"", "supports_websockets=false"] {
+/// The settings of Codex for the accounts of Ichor, as arguments. The file with its settings stays as it is.
+pub fn gate_codex(address: str, key: str = "ICHOR_TOKEN") -> Vec<str> {
+    let out: Vec<str> = ["-c", "model_provider=\"ichor\""]
+    let base = if address.ends_with("/v1") { address.clone() } else { "$address/v1" }
+    for line in ["name=\"Ichor\"", "base_url=${std.json.encode(base)}", "env_key=\"$key\"", "wire_api=\"responses\"", "supports_websockets=false"] {
         out.push("-c")
-        out.push("model_providers.noe.$line")
+        out.push("model_providers.ichor.$line")
     }
     out
 }
@@ -91,6 +102,13 @@ priv fn write_google(folder: str, text: str) needs { std.sys.Process, std.sys.Fs
 /// sign-in of this server. A conversation that is not in the folder is unknown to `agy`, for example because the account is
 /// new. Then the brain tells it again, as for every provider that forgot one.
 pub fn gate_google(setup: Setup, turn: wire.Turn) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if turn.provider == .Antigravity && !turn.launch.google_settings.is_empty() {
+        check_id(turn.thread)?
+        let folder = "${setup.data}/google-profiles/${turn.thread}"
+        make_folder("$folder/antigravity-acp")?
+        write_file("$folder/antigravity-acp/settings.json", turn.launch.google_settings)?
+        return folder
+    }
     if turn.provider != .Antigravity || !turn.gate { return "" }
     check_id(turn.thread)?
     let folder = google_folder(setup, turn.thread)
@@ -108,7 +126,7 @@ pub fn forget_google(setup: Setup) needs { std.sys.Fs } {
     for e in std.sys.Fs.list("${setup.data}/google") ?? [] { end_google("${setup.data}/google/${e.name}") }
 }
 
-/// The models of an account that Noe has. Only the program of the provider knows them.
+/// The models of an account that Ichor has. Only the program of the provider knows them.
 pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sign_in: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let out: Vec<str> = []
     let env = setup.env.clone()
@@ -127,12 +145,68 @@ pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sig
     out
 }
 
-priv fn program_says(words: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
-    let cmd = std.sys.command(words[0])
+/// What OpenCode can run in this folder, with what the folder itself says about it. A model for which the file says that it
+/// takes recordings has the word `audio` behind its name.
+pub fn folder_models(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    // Without a file there is nothing of its own, and starting the program for it takes a second.
+    if !has("$folder/opencode.json") && !has("$folder/opencode.jsonc") { return out }
+    let text = std.sys.Fs.read_text("$folder/opencode.json") catch { _ => std.sys.Fs.read_text("$folder/opencode.jsonc") ?? "" }
+    // Explicit project models can be absent from the global catalog until the provider first connects.
+    // Return only their ids and audio capability. Credentials and provider settings stay in the folder.
+    let config = std.json.Value.parse(wire.plain_json(text)) ?? .Null
+    let makers = field(config, "provider")
+    if makers is .Object { keys, values } {
+        let enabled = field(config, "enabled_providers")
+        let disabled = field(config, "disabled_providers")
+        for i in 0..keys.len() {
+            let name = keys[i].clone()
+            if name.is_empty() || name.contains("/") { continue }
+            let allowed = !enabled.is_array()
+            for j in 0..enabled.len() { if ((enabled.at(j) ?? .Null).as_str() ?? "") == name { allowed = true } }
+            for j in 0..disabled.len() { if ((disabled.at(j) ?? .Null).as_str() ?? "") == name { allowed = false } }
+            if !allowed { continue }
+            if field(values[i], "models") is .Object { keys: models, values: details } {
+                for j in 0..models.len() {
+                    if out.len() == 500 { return out }
+                    let model = models[j].clone()
+                    let id = "$name/$model"
+                    if model.is_empty() || id.len() > 200 || id.contains("\n") || id.contains("\r") || id.contains(" ") { continue }
+                    out.push(if takes_audio(field(details[j], "modalities.input")) { "$id audio" } else { id.clone() })
+                }
+            }
+        }
+    }
+    if !out.is_empty() { return out }
+    for line in program_says(["opencode", "--standalone", "models"], setup.env, folder)?.lines() {
+        if !line.contains("/") || line.contains(" ") { continue }
+        let id = line.trim()
+        let cut = id.find("/") ?? 0
+        let model = ((makers.get(id[0..cut]) ?? .Null).get("models") ?? .Null).get(id[cut + 1..id.len()]) ?? .Null
+        out.push(if takes_audio(field(model, "modalities.input")) { "$id audio" } else { id.clone() })
+    }
+    out
+}
+
+priv fn program_says(words: Vec<str>, env: Vec<str>, folder: str = "") -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let cmd = std.sys.command(cli(env, words[0]))
     cmd.args = words.slice(1, words.len())
     cmd.env = .Some(env.clone())
-    cmd.timeout_ns = 25_000_000_000
+    cmd.timeout_ns = 60_000_000_000
+    if folder != "" { cmd.cwd = folder.clone() }
     let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
     if !(out.status is .Code { code: 0 }) { fail Refused { text: "${words[0]} could not list its models." } }
     out.stdout.clone()
+}
+
+/// Whether this server may start a model. `ICHOR_RUN_MODELS` is a list such as `claude/haiku,codex/luna,opencode/*`: the name of
+/// the model has the word in it, `*` allows all of a provider, and `-` a turn without a name. Without the list everything may run.
+/// The tests use it, so that no mistake anywhere else can start an expensive model.
+pub fn may_run(provider: wire.Provider, model: str) -> bool needs { std.sys.Env } {
+    let .Some(list) = std.sys.Env.var("ICHOR_RUN_MODELS") else { return true }
+    let own = "${provider.name()}/"
+    list.split(",").any({ x =>
+        let word = if x.starts_with(own) { x[own.len()..x.len()].clone() } else { "" }
+        word == "*" || (word == "-" && model.is_empty()) || (!word.is_empty() && word != "-" && model.contains(word))
+    })
 }

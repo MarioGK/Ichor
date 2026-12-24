@@ -1,0 +1,67 @@
+/// The addresses of Ichor that this server can use. The service keeps them in a file and is a door with one local address,
+/// see `write_door` in `web/agent.sh`: it takes the first address that answers. The agent only says which one that is, tries
+/// new ones, and connects again when a better one is back.
+namespace agent
+
+priv fn routes_file() -> str needs { std.sys.Env } { std.sys.Env.var("ICHOR_ROUTES_FILE") ?? "" }
+
+pub fn known_routes(setup: Setup) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let file = routes_file()
+    if file.is_empty() { return [] }
+    let out: Vec<str> = []
+    for line in (std.sys.Fs.read_text(file) ?? "").lines() { if !line.trim().is_empty() { out.push(line.trim().clone()) } }
+    out
+}
+
+/// Empty when this Ichor answers there, and else why it cannot be used.
+pub fn try_route(url: str, who: str) -> str needs { std.sys.Process } {
+    if !is_plain_url(url) { return "This is not an address." }
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-sS", "-m", "8", "--proto", "=http,https", "$url/_ichor/who"]
+    c.stderr = .MergeStdout
+    c.timeout_ns = 12_000_000_000
+    let out = std.sys.run_bytes(c, 4_000) catch { e => return "curl did not run on this server: $e" }
+    let said = std.text.from_utf8_lossy(out.stdout.view_of()).trim()
+    if !(out.status is .Code(0)) { return "This server cannot reach it. ${clip(said, 200)}" }
+    if said != who { return "Another program answers there, and not this Ichor." }
+    ""
+}
+
+/// Keeps the new list. The service reads it at its next start, and that comes as soon as nothing runs here.
+pub fn new_routes(crew: Crew, urls: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let file = routes_file()
+    if file.is_empty() || urls.is_empty() { return }
+    for u in urls { if !is_plain_url(u) { return } }
+    if known_routes(crew.setup) == urls { return }
+    std.sys.Fs.write_atomic(file, "${std.text.join(urls, "\n")}\n") catch { e => std.sys.Stdio.eprintln("The addresses cannot be written down: $e") }
+    crew.rerouted.store(true, .Release)
+}
+
+/// Starts again with the new addresses, but never while somebody works here.
+pub fn restart_for_routes(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
+    if !crew.rerouted.load(.Acquire) { return }
+    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() { return }
+    service_step(crew, .Restart)
+}
+
+/// Every minute: which address the door would take now. It has checked it already, so changing to it interrupts nothing.
+pub fn look_for_better_route(crew: Crew) needs { std.sys.Process, std.sys.Stdio } {
+    let now = crew.route.with({ mut r => r.clone() })
+    if now.is_empty() || now == crew.setup.brain { return }
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-sS", "-m", "8", "-o", "/dev/null", "-D", "-", "${crew.setup.brain}/_ichor/livez"]
+    c.timeout_ns = 12_000_000_000
+    let out = std.sys.run_bytes(c, 20_000) catch { e => { std.sys.Stdio.eprintln("Cannot check the preferred route: $e"); return } }
+    for line in std.text.from_utf8_lossy(out.stdout.view_of()).lines() {
+        if std.text.ascii_lower_str(line).starts_with("ichor-route:") { if line["ichor-route:".len()..line.len()].trim() != now { crew.again.store(true, .Release) } }
+    }
+}
+
+pub fn is_plain_url(url: str) -> bool {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return false }
+    for i in 0..url.len() {
+        let c = url.byte(i)
+        if !is_letter(c) && !is_digit(c) && c != 45 && c != 46 && c != 47 && c != 58 { return false }
+    }
+    true
+}

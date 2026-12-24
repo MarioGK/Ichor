@@ -1,0 +1,100 @@
+/// The menu of a thread. Its lines and the keys send the same requests, so there is only one place that changes something,
+/// `World.threads_act`.
+namespace brain
+
+/// Keep the old personal choice until this device makes its own choice.
+pub fn World.asks_first(w: World, session: str, what: str) -> bool {
+    let base = if what == "delete" { "on" } else { "off" }
+    let inherited = match w.sessions.find(session) { .Some(s) => w.pref_or(.Person(s.user.clone()), "threads.ask.$what", base), .None => base }
+    w.pref_or(.Device(session.clone()), "threads.ask.$what", inherited) == "on"
+}
+
+priv fn sure(yes: bool, url: str, question: str) -> kit.Act { if yes { .Sure { url: url.clone(), question: question.clone() } } else { .Post(url.clone()) } }
+
+pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.sys.Clock } {
+    let id = q.at(2)
+    let t = w.threads.rows.get_cloned(id)?
+    let sent: Vec<(str, str)> = [("thread", id.clone())]
+    for name in ["here", "next"] { if !q.field(name).is_empty() { sent.push((name.clone(), q.field(name))) } }
+    let here = "/menu/t/$id"
+    if q.at(3) == "copy" { return .Some(w.copy_menu(t, here)) }
+    let list: Vec<kit.Choice> = []
+    let away = t.is_archived()
+    // The page only knows by the address of a line whether somebody may use it, and these two have none.
+    let closed = if q.can("threads.write") { "" } else { "You can only read here." }
+    if !away {
+        list.push(if t.settled { kit.Choice { control: "thread.reopen", label: "Open again", sign: "undo", note: w.key_note(q.user, "thread.settle"), act: .Post("/threads/open") } } else { kit.Choice { control: "thread.settle", label: "Settle", sign: "check", note: w.key_note(q.user, "thread.settle"), act: .Post("/threads/settle") } })
+        list.push(if t.unread { kit.Choice { control: "thread.read", label: "Mark as read", sign: "mail", act: .Post("/threads/read") } } else { kit.Choice { control: "thread.unread", label: "Mark as new", sign: "mail", act: .Post("/threads/unread"), off: w.no_step(t, .Unread) } })
+    }
+    if !away {
+        list.push(kit.Choice { control: "thread.continue-here", label: "Continue on another server…", sign: "server", act: .Post("/t/$id/move/open"), apart: true })
+        list.push(kit.Choice { control: "thread.to-project-here", label: "Move to project…", sign: "folder", act: .Post("/t/$id/place/project") })
+    }
+    list.push(kit.Choice { control: "thread.rename-here", label: "Rename", sign: "edit", act: .Post("/threads/rename"), off: closed.clone(), apart: !away })
+    if !away {
+        list.push(kit.Choice { control: "thread.retitle-here", label: if w.seen.contains("retitle:$id") { "Looking for a title…" } else { "Find a new title" }, sign: "spark", act: .Post("/t/$id/retitle"), off: if w.seen.contains("retitle:$id") { "A model is already looking for a title." } else { "" } })
+        list.push(kit.Choice { control: "thread.new-tab", label: "Open in a new tab", sign: "out", act: .Here("window.open('/t/${t.id}', '_blank')") })
+        list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
+        list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("ichorPhone.share({title:${kit.js(w.chat_name(t))},url:location.origin+'/t/${t.id}'})") })
+    }
+    list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.session, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
+    list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.session, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })
+    .Some(kit.choices(w.chat_name(t), "", list, sent))
+}
+
+priv fn World.copy_menu(w: World, t: Thread, back: str) -> http.SafeHtml {
+    let path = w.thread_work_path(t)
+    let list: Vec<kit.Choice> = [
+        kit.Choice { control: "copy.link", label: "Link", sign: "out", act: .Here("ichor.copyText(location.origin + '/t/${t.id}')") }
+        kit.Choice { control: "copy.id", label: "Id", sign: "tag", act: .Here("ichor.copyText('${t.id}')") }
+    ]
+    if !t.branch.is_empty() { list.push(kit.Choice { control: "copy.branch", label: "Branch", note: short(t.branch, 24), sign: "fork", act: .Here("ichor.copyText(${std.json.encode(t.branch)})") }) }
+    if !path.is_empty() { list.push(kit.Choice { control: "copy.path", label: "Path", note: short(path, 24), sign: "folder", act: .Here("ichor.copyText(${std.json.encode(path)})") }) }
+    kit.choices("Copy", back, list, [])
+}
+
+/// The verbs of `/threads/...` that open a dialog or need more than a step.
+pub fn World.threads_more(mut w: World, q: Req) -> Reply needs { Change } {
+    let verb = q.at(1)
+    if verb != "delete" && verb != "forget" && verb != "rename" { return w.threads_act(q) }
+    let ids = w.chosen_threads(q)
+    if ids.is_empty() { return .Say("Select at least one thread.") }
+    match verb {
+        "rename" => w.rename_asked(q, ids[0])
+        "delete" => w.delete_asked(q, ids)
+        _ => w.delete_chosen(q, ids)
+    }
+}
+
+/// The dialog for a new name, from the menu of a thread.
+priv fn World.rename_asked(w: World, q: Req, id: str) -> Reply {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    let h = http.HtmlBuf.new()
+    open_ask(mut h, "rename-here", "Rename thread", "/t/$id/rename", [], q)
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Title")
+    kit.open(mut h, "input", [("name", "title"), ("data-c", "rename-here.title"), ("required", ""), ("autocomplete", "off"), ("autofocus", ""), ("value", t.title.clone())])
+    kit.close(mut h, "label")
+    close_ask(mut h, "rename-here", "Save")
+    .Draw(h.finish().into_str())
+}
+
+/// A dialog that a menu opens: a form about the chosen threads. It takes the place of the one before.
+pub fn open_ask(mut h: http.HtmlBuf, control: str, title: str, url: str, ids: Vec<str>, q: Req) {
+    kit.open(mut h, "div", [("id", "ask-dialog"), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", title.clone()), ("data-ask", control.clone()), ("data-init", "el.matches(':popover-open') || el.showPopover()")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], title)
+    kit.button(mut h, "$control.close", "Close", "x", .Icon, .Hide("ask-dialog"))
+    kit.end(mut h)
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'}); el.closest('[popover]').hidePopover()")])
+    for id in ids { hidden(mut h, "thread", id) }
+    for name in ["here", "next"] { hidden(mut h, name, q.field(name)) }
+}
+
+pub fn close_ask(mut h: http.HtmlBuf, control: str, save: str) {
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "$control.save", save, "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}

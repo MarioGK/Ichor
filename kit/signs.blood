@@ -1,43 +1,111 @@
 /// The picture and the color of each kind of thing. A kind has the same ones in the menu, on its page, in tabs, in the
-/// palette and in empty lists, so people find it by its color. Amber only means that something needs a person.
+/// palette and in empty lists, so people find it by its color. Amber only means that something needs a person, and crimson
+/// (`ichor`) is the god and what is alive.
 ///
-/// A sign is the name of an icon with its color: "flag/orange". Every place that takes the name of an icon takes a sign.
+/// A sign is the name of an icon with its color: "quest/orange". Every place that takes the name of an icon takes a sign.
 namespace kit
 
 /// The sign of a page, a tab or a provider by its name, or nothing.
 pub fn sign_of(name: str) -> str {
     match name {
-        "New thread" | "Threads" | "Conversations" => "chat/blue"
+        "New thread" | "Threads" | "Conversations" | "Beside" => "chat/blue"
+        "God" => "spark/pink"
+        "Leaders" | "Leader" => "users/violet"
+        "Workspace" => "layers/teal"
+        "Repositories" => "folder/teal"
+        "Side list" | "What a row shows" => "list/blue"
+        "Archive" | "Nothing is archived" => "archive/slate"
+        "Groups" => "layers/teal"
+        "Ask first" => "bell/slate"
+        "Times to snooze" => "moon/violet"
+        "Hide threads by tag" => "tag/slate"
         "Search" => "search/blue"
         "Questions" => "bell/amber"
         "Activity" => "pulse/blue"
-        "Bots" | "Agents" | "Agent" => "bot/violet"
+        "Gods" | "Gods" | "God" => "god/ichor"
+        "Agents" | "Agent" | "Party" | "Subagents" => "party/violet"
+        "Leader" | "Leaders" | "Team" => "leader/orange"
+        "Judge" => "judge/slate"
+        "Board" => "board/clay"
+        "Tavern" => "tavern/orange"
         "Rooms" => "users/pink"
+        "Reports" => "flag/slate"
+        "Rules" => "list/pink"
         "Projects" => "folder/teal"
-        "Missions" => "flag/orange"
+        "Quests" | "Quests" => "quest/orange"
         "Playbooks" => "book/orange"
-        "Changes" => "diff/green"
+        "Details" | "Details of a thread" => "list/blue"
+        "Changes" | "Diffs" => "diff/green"
         "Files" => "files/sky"
-        "Terminal" => "terminal/slate"
+        "Source control" => "fork/green"
+        "Summary" => "book/sky"
+        "Artifacts" => "files/pink"
+        "Guide" => "map/violet"
+        "Terminal" | "Terminals" => "terminal/slate"
+        "Actions" => "play/green"
+        "Ports" | "Forwarded ports" => "out/sky"
         "Browser" => "globe/blue"
+        "Composer" => "edit/blue"
         "Settings" | "General" => "gear/slate"
+        "Worktrees" => "fork/green"
         "Accounts" => "user/violet"
         "Workspaces" => "layers/teal"
         "People" | "Who may sign in" => "users/blue"
         "Servers" | "Sign-ins of the servers" => "server/sky"
+        "Programs that spend" => "coin/green"
+        "Your account" | "You" => "user/blue"
+        "Your devices" => "globe/blue"
+        "Ways to Ichor" => "globe/sky"
+        "On this device" => "eye/slate"
+        "Care" => "tool/slate"
+        "Load" => "pulse/sky"
+        "Programs" => "terminal/slate"
+        "Commands" => "terminal/slate"
+        "Time online" => "clock/sky"
+        "How Ichor uses it" => "sliders/slate"
         "Agent 37" => "cloud/sky"
+        "Other Ichors" | "Link another Ichor" | "Linked" => "globe/sky"
+        "Let another Ichor in" => "key/sky"
         "Models" => "spark/violet"
+        "Texts" => "edit/pink"
+        "Providers" | "Program" => "code/clay"
+        "Updates" => "reload/green"
+        "Sign in" => "key/violet"
+        "Its sessions" => "chat/blue"
+        "Model services" => "cloud/sky"
         "Tools" => "tool/orange"
         "Skills" => "book/pink"
         "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"
         "Events" | "New rule" | "Edit rule" => "bolt/orange"
         "Memory reviews" | "Memory review" => "brain/pink"
+        "Devices" => "globe/blue"
+        "Shared links" => "out/blue"
+        "New devices" => "key/green"
+        "Copies on this device" => "archive/sky"
+        "Page not found" => "search/slate"
+        "Audit log" => "list/slate"
         "Secrets" | "Key" | "Add a key for OpenCode" => "key/green"
-        "Notifications" | "What Noe tells you" => "bell/blue"
+        "Notifications" | "What Ichor tells you" => "bell/blue"
+        "Phone" | "Navigation on phones and tablets" => "frame/blue"
+        "Widgets" | "Home Screen widgets" => "frame/teal"
         "Quiet time" => "clock/violet"
-        "For one bot" => "bot/violet"
+        "For one God" => "god/ichor"
+        "Shortcuts" | "With the keyboard" => "key/teal"
+        "Reading" => "eye/teal"
+        "Appearance" | "Themes" | "Colors" => "sun/pink"
+        "Text" => "edit/blue"
+        "Window" => "panel/slate"
+        "Privacy" => "eye/teal"
+        "Arrange" => "list/violet"
+        "Language" => "globe/teal"
         "Usage" | "Tokens in the last 30 days" => "chart/green"
         "Cost in the last 30 days" | "Prices" => "coin/green"
+        "Limits" => "pulse/sky"
+        "Tokens" => "chart/green"
+        "Cost" => "coin/green"
+        "When the plans start again" => "clock/teal"
+        "Move work" => "out/orange"
+        "More places with limits" => "globe/sky"
         "What is left of the plans" => "pulse/sky"
         "Home" => "home/blue"
         "History" | "Timeline" => "clock/blue"
@@ -57,9 +125,10 @@ pub fn sign_of(name: str) -> str {
 /// The sign that fits a sentence such as "No missions yet".
 priv fn sign_in(text: str) -> str {
     let low = std.text.lower(text)
-    let words: [(str, str); 26] = [
-        ("playbook", "Playbooks"), ("mission", "Missions"), ("task", "Missions"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
-        ("bot", "Bots"), ("agent", "Bots"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
+    let words: [(str, str); 28] = [
+        ("action", "Actions"), ("terminal", "Terminal"),
+        ("playbook", "Playbooks"), ("mission", "Quests"), ("task", "Quests"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
+        ("bot", "Gods"), ("agent", "Agents"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
         ("secret", "Secrets"), ("skill", "Skills"), ("mcp", "Tools"), ("machine", "Agent 37"), ("server", "Servers"), ("repository", "Changes"),
         ("thread", "Threads"), ("changes", "Changes"), ("file", "Files"), ("found", "Search"), ("search", "Search"), ("project", "Projects"), ("here yet", "Activity"),
     ]

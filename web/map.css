@@ -1,0 +1,26 @@
+/* The map of the servers */
+.map-window { position: relative; height: min(520px, 60dvh); overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); touch-action: none; cursor: grab; }
+.map-window:active { cursor: grabbing; }
+.fleet-map { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: translate(var(--left, 0), var(--top, 0)) scale(var(--zoom, 1)); }
+.fleet-map svg { position: absolute; left: -600px; top: -460px; width: 1200px; height: 920px; overflow: visible; pointer-events: none; }
+.fleet-map .map-node svg { position: static; width: 18px; height: 18px; }
+.map-wire { stroke: var(--line-strong); stroke-width: 2; }
+.map-links { z-index: 0; }
+#fleet-map { z-index: 1; }
+.map-create { z-index: 2; }
+.map-create .btn { position: absolute; left: 88px; top: 0; transform: translate(-50%, -50%) scale(var(--handle, 1)); border-radius: 50%; cursor: crosshair; }
+.map-create .btn svg { position: static; width: 17px; height: 17px; }
+.map-links a[data-target] { outline: 3px solid var(--accent); }
+.map-node[data-selected] { outline: 2px solid var(--accent); background: var(--chosen); }
+#map-selection:empty { display: none; }
+.map-wire.good { stroke: var(--good); } .map-wire.bad { stroke: var(--bad); } .map-wire.wait { stroke: var(--busy); }
+.map-wire.dashed { stroke-dasharray: 6 6; }
+.map-node { position: absolute; left: calc(var(--x) * 1px); top: calc(var(--y) * 1px); transform: translate(-50%, -50%); width: 176px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); cursor: pointer; }
+.map-node:hover { border-color: var(--line-hover); background: var(--raised); }
+.map-node b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.map-node small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-node.ichor { grid-template-columns: minmax(0, 1fr); text-align: center; cursor: default; border-color: var(--accent); }
+.fleet-map [data-off] { opacity: .22; }
+.map-legend .dot { margin-left: 4px; }
+.map-keys { text-align: right; }
+@media (max-width: 860px) { .map-keys { display: none; } .map-window { height: 360px; } }

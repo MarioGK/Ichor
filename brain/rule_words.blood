@@ -1,0 +1,182 @@
+/// Finds standing rules in what a person writes, in English and Portuguese: "always ...", "never ...", "when ..., ...",
+/// "from now on ...", "prefer ...", "sempre", "nunca", "quando", "a partir de agora". It needs no model, so a clear rule is
+/// never missed. Questions, code, quotes, stories and things that count only once are no rules.
+namespace brain
+
+pub struct FoundRule {
+    /// When it counts, for example "when you make a commit". Empty is always.
+    pub when: str = "",
+    pub text: str = "",
+    /// The same for two ways to say the same.
+    pub key: str = "",
+}
+
+pub const RULE_MOST: u64 = 300
+priv const RULE_INPUT: u64 = 8_000
+
+/// The rules in a message, each one once.
+pub fn rules_in(text: str) -> Vec<FoundRule> {
+    let out: Vec<FoundRule> = []
+    let code = false
+    for line in short(text, RULE_INPUT).lines() {
+        let l = line.trim()
+        if l.starts_with("```") || l.starts_with("~~~") {
+            code = !code
+            continue
+        }
+        if code || l.is_empty() || l.starts_with(">") { continue }
+        for s in rule_sentences(l) {
+            if rule_in(s, 0) is .Some(r) { if !out.any({ x => x.key == r.key }) { out.push(r) } }
+        }
+    }
+    out
+}
+
+priv fn rule_sentences(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        let ends = b == '.' || b == '!' || b == '?' || b == ';'
+        if ends && (i + 1 == line.len() || line.byte(i + 1) == ' ') {
+            out.push(line[from..i + 1].trim())
+            from = i + 1
+        }
+    }
+    if from < line.len() { out.push(line[from..line.len()].trim()) }
+    out
+}
+
+/// The words of a sentence and the same words in small letters without accents.
+priv struct RuleWords { own: Vec<str>, low: Vec<str> }
+
+priv fn rule_words(text: str) -> RuleWords {
+    let w = RuleWords { own: [], low: [] }
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        w.own.push(word.clone())
+        w.low.push(rule_fold(word))
+    }
+    w
+}
+
+/// Only letters and digits, small and without accents.
+priv fn rule_fold(word: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let plain = plain_text(word)
+    for i in 0..plain.len() {
+        let b = plain.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b > 127 { out.push_byte(b) }
+    }
+    out.to_str() ?? ""
+}
+
+/// How many words `phrase` takes when the words from `at` begin with it, or 0.
+priv fn RuleWords.has(w: RuleWords, at: u64, phrase: str) -> u64 {
+    let want = phrase.split(" ")
+    if at + want.len() > w.low.len() { return 0 }
+    for i in 0..want.len() { if w.low[at + i] != want[i] { return 0 } }
+    want.len()
+}
+priv fn RuleWords.first(w: RuleWords, at: u64, phrases: [str]) -> u64 {
+    for p in phrases { if w.has(at, p) > 0 { return w.has(at, p) } }
+    0
+}
+priv fn RuleWords.rest(w: RuleWords, at: u64) -> str { std.text.join(w.own.slice(std.num.min(at, w.own.len()), w.own.len()), " ") }
+
+priv const RULE_NOISE: [str; 26] = ["please", "pls", "kindly", "also", "and", "so", "ok", "okay", "hey", "hi", "btw", "note", "fyi", "important", "reminder", "por favor", "lembrete", "nota", "importante", "tambem", "e", "entao", "oi", "ola", "bot", "ichor"]
+priv const RULE_WHEN: [str; 12] = ["whenever", "every time", "each time", "any time", "anytime", "when", "sempre que", "toda vez que", "todas as vezes que", "cada vez que", "quando", "qdo"]
+priv const RULE_FROM_NOW: [str; 15] = ["from now on", "going forward", "moving forward", "henceforth", "in the future", "as a general rule", "as a rule", "a partir de agora", "de agora em diante", "daqui pra frente", "daqui para frente", "daqui em diante", "como regra geral", "como regra", "from here on"]
+priv const RULE_WHO: [str; 9] = ["you", "we", "u", "voces", "voce", "vc", "tu", "a gente", "nos"]
+priv const RULE_MUST: [str; 15] = ["should", "must", "need to", "have to", "shall", "will", "deve", "devem", "precisa", "precisam", "tem que", "tens que", "deveria", "vai", "gotta"]
+/// "It always fails" and "never been there" describe something.
+priv const RULE_TELLS: [str; 26] = ["been", "was", "were", "is", "are", "happens", "happened", "seems", "did", "had", "has", "works", "fails", "breaks", "gets", "knew", "know", "mind", "foi", "era", "esta", "estava", "falha", "funciona", "quebra", "acontece"]
+priv const RULE_ONCE: [str; 25] = ["the answer arrives", "the answer comes", "the result arrives", "the results arrive", "youre ready", "you are ready", "ready", "done", "possible", "convenient", "you can", "you finish", "you get a chance", "you have time", "you have a minute", "youre done", "you are done", "its done", "der", "puder", "terminar", "acabar", "voce puder", "voce terminar", "possivel"]
+priv const RULE_ASKS: [str; 34] = ["will", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "has", "have", "had", "am", "shall", "might", "may", "i was", "i went", "we were", "vai", "vao", "foi", "sera", "seria", "fica", "posso", "devo", "sai", "termina", "chega", "comeca"]
+priv const RULE_TALE: [str; 12] = ["was", "were", "yesterday", "ago", "last", "foi", "era", "estava", "ontem", "passada", "passado", "earlier"]
+priv const RULE_NO_ORDER: [str; 24] = ["i", "he", "she", "they", "im", "ive", "it was", "it did", "it happened", "there was", "that was", "that is", "what", "why", "how", "who", "where", "is", "are", "eu", "ele", "ela", "como", "quem"]
+
+priv fn rule_tells(text: str) -> bool {
+    let w = rule_words(text)
+    for word in w.low { for t in RULE_TALE { if word == t { return true } } }
+    false
+}
+
+priv fn rule_in(sentence: str, depth: u64) -> Option<FoundRule> {
+    let s = sentence.trim()
+    if s.ends_with("?") || depth > 1 { return .None }
+    while s.ends_with(".") || s.ends_with("!") || s.ends_with(";") || s.ends_with(":") || s.ends_with(",") { s = s[0..s.len() - 1].trim() }
+    let w = rule_words(s.replace("- ", "").replace("* ", ""))
+    let at: u64 = 0
+    while w.first(at, RULE_NOISE) > 0 { at += w.first(at, RULE_NOISE) }
+    if w.low.len() < at + 2 { return .None }
+
+    // "When X, do Y." counts whenever X happens.
+    let n = w.first(at, RULE_WHEN)
+    if n > 0 {
+        let rest = w.rest(at + n)
+        let cut = rest.len()
+        let skip: u64 = 1
+        for mark in [", then ", ", ", ": ", " then ", ", entao ", " entao ", ", então ", " então "] {
+            if (try rest.find(mark)).ok() is .Some(x) { if x < cut {
+                cut = x
+                skip = mark.len()
+            } }
+        }
+        if cut == rest.len() { return .None }
+        let when = rest[0..cut].trim()
+        let act = rest[cut + skip..rest.len()].trim()
+        let c = rule_words(when)
+        let a = rule_words(act)
+        if when.len() < 2 || act.len() < 3 || rule_tells(when) || rule_tells(act) || a.first(0, RULE_NO_ORDER) > 0 { return .None }
+        let once = w.first(at, ["when", "whenever", "quando", "qdo"]) > 0
+        if once && (c.first(0, RULE_ONCE) > 0 || c.first(0, RULE_ASKS) > 0) { return .None }
+        let word = std.text.lower(std.text.join(w.own.slice(at, at + n), " "))
+        return rule_made("$word $when", act)
+    }
+
+    let m = w.first(at, RULE_FROM_NOW)
+    if m > 0 {
+        let rest = w.rest(at + m).trim()
+        if rule_in(rest, depth + 1) is .Some(inner) { return .Some(inner) }
+        if rest.len() < 3 || rule_words(rest).first(0, RULE_NO_ORDER) > 0 { return .None }
+        return rule_made("", rest)
+    }
+
+    let from = at
+    if w.first(from, ["dont ever", "do not ever"]) > 0 { return rule_made("", "Never ${w.rest(from + w.first(from, ["dont ever", "do not ever"]))}") }
+    if w.first(from, RULE_WHO) > 0 {
+        from += w.first(from, RULE_WHO)
+        if w.first(from, ["dont ever", "do not ever"]) > 0 { return rule_made("", "Never ${w.rest(from + w.first(from, ["dont ever", "do not ever"]))}") }
+    }
+    from += w.first(from, RULE_MUST)
+    let k = w.first(from, ["always", "never", "sempre", "nunca mais", "nunca", "jamais"])
+    if k > 0 && w.low.len() > from + k {
+        if w.first(from + k, RULE_TELLS) > 0 { return .None }
+        return rule_made("", w.rest(from))
+    }
+    let r = w.first(at, ["remember to", "lembre de", "lembrese de", "lembra de"])
+    if r > 0 && w.low.len() > at + r { return rule_made("", w.rest(at + r)) }
+    if w.first(at, ["prefer", "prefira"]) > 0 { return rule_made("", w.rest(at)) }
+    .None
+}
+
+/// A rule as a whole sentence, with the key that finds the same one again.
+pub fn rule_made(when: str, text: str) -> Option<FoundRule> {
+    let t = one_line(text).trim()
+    if t.len() < 3 { return .None }
+    let end = t.floor_char_boundary(1)
+    if end == 1 { t = "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
+    if !(t.ends_with(".") || t.ends_with("!") || t.ends_with("`") || t.ends_with(")")) { t.push(".") }
+    let w = rule_words(t)
+    let at: u64 = 0
+    // "Always use pnpm" and "from now on, use pnpm" are one rule.
+    while at + 1 < w.low.len() && w.first(at, ["always", "sempre", "please", "you", "we", "should", "must", "voce", "deve"]) > 0 { at += 1 }
+    let key = std.text.join(w.low.slice(at, w.low.len()), " ")
+    if key.is_empty() { return .None }
+    let c = rule_words(when)
+    let after = c.first(0, RULE_WHEN)
+    while after < c.low.len() && c.first(after, RULE_WHO) > 0 { after += c.first(after, RULE_WHO) }
+    if !when.is_empty() { key = "${std.text.join(c.low.slice(after, c.low.len()), " ")}|$key" }
+    .Some(FoundRule { when: short(when, 200), text: short(t, RULE_MOST), key })
+}

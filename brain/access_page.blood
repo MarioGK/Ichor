@@ -1,0 +1,466 @@
+/// Settings, Devices: everything that is signed in as this person, and tokens for programs. And the people, with their
+/// roles. Who may do what is decided in `access.blood`.
+namespace brain
+
+pub fn World.access_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) {
+        "devices" => .Some(w.devices_page(q))
+        "apps" => .Some(w.apps_page(q))
+        "reports" => .Some(w.reports_page(q))
+        "import" => .Some(w.import_page(q))
+        "audit" => .Some(w.audit_page(q))
+        _ => .None
+    }
+}
+
+pub fn World.access_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    match kind {
+        "chat-import" => .Some(Drawn { topic: "chat-import:$id", html: w.draw_import(workspace_id(id)) })
+        "reports" => .Some(Drawn { topic: "reports:$id", html: w.draw_reports(id) })
+        "apps" => .Some(Drawn { topic: "apps:$id", html: w.draw_apps(w.person_by_key(id)) })
+        "sessions" => .Some(Drawn { topic: "sessions:$id", html: w.draw_sessions(w.person_by_key(id)) })
+        "links" => .Some(Drawn { topic: "sessions:$id", html: w.draw_links(w.person_by_key(id)) })
+        _ => .None
+    }
+}
+
+pub fn World.access_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) {
+        "devices" => .Some(w.approval_act(q) ?? w.devices_act(q))
+        "apps" => .Some(w.apps_act(q))
+        "reports" => .Some(w.reports_act(q))
+        "import" => .Some(w.chat_import_act(q))
+        "people" => .Some(w.people_act(q))
+        _ => .None
+    }
+}
+
+// Live connections, for "connected now".
+
+pub fn World.line_opened(mut w: World, session: str) {
+    let n = w.lines.get_cloned(session) ?? 0
+    w.lines.insert(session.clone(), n + 1)
+    if n == 0 { w.touch_session(session) }
+}
+
+pub fn World.line_closed(mut w: World, session: str) {
+    let n = w.lines.remove(session) ?? 0
+    if n > 1 { w.lines.insert(session.clone(), n - 1) } else { w.touch_session(session) }
+}
+
+priv fn World.touch_session(mut w: World, session: str) {
+    let user = match w.sessions.find(session) { .Some(s) => s.user.clone(), .None => return }
+    w.touch_sessions(user)
+}
+
+/// Whoever may only read does not take the mark "new" away from the others.
+pub fn World.read_by(mut w: World, session: str, thread: str) needs { store.Db, std.sys.Clock } {
+    let at = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => return }
+    if w.rights_in(session, at).contains("threads.write") { w.mark_read(thread) }
+}
+
+/// A browser forgets a cookie after its days, so it gets the same one again now and then.
+pub fn World.cookie_is_old(w: World, session: str) -> bool needs { std.sys.Clock } {
+    match w.sessions.find(session) { .Some(s) => s.cookie_at + 86_400_000 < now(), .None => false }
+}
+pub fn World.cookie_sent(mut w: World, session: str) needs { store.Db, std.sys.Clock } {
+    let at = now()
+    let _ = w.sessions.edit(session, { mut s => s.cookie_at = at })
+}
+
+// What a browser says about itself.
+
+pub struct Device { pub kind: str, pub browser: str, pub system: str }
+
+pub fn device_of(agent: str) -> Device {
+    let system = if agent.contains("iPhone") { "iOS" } else if agent.contains("iPad") { "iPadOS" } else if agent.contains("Android") { "Android" } else if agent.contains("Windows") { "Windows" } else if agent.contains("CrOS") { "ChromeOS" } else if agent.contains("Mac OS X") { "macOS" } else if agent.contains("Linux") { "Linux" } else { "" }
+    let browser = if agent.contains("Edg") { "Edge" } else if agent.contains("OPR/") { "Opera" } else if agent.contains("Firefox/") || agent.contains("FxiOS/") { "Firefox" } else if agent.contains("Chrome/") || agent.contains("CriOS/") { "Chrome" } else if agent.contains("Safari/") { "Safari" } else { "" }
+    let kind = if browser.is_empty() { "bot" } else if agent.contains("iPad") || (agent.contains("Android") && !agent.contains("Mobile")) { "tablet" } else if agent.contains("Mobile") || agent.contains("iPhone") { "phone" } else { "computer" }
+    Device { kind, browser, system }
+}
+
+pub fn Session.name(s: Session) -> str { if !s.label.is_empty() { s.label.clone() } else if !s.kind.is_empty() { "A program" } else { device_name(s.agent) } }
+
+pub fn device_name(agent: str) -> str {
+    let d = device_of(agent)
+    if d.browser.is_empty() { "A browser" } else if d.system.is_empty() { d.browser.clone() } else { "${d.browser} on ${d.system}" }
+}
+
+/// A short name for a session in addresses. It is part of the SHA-256 of the cookie, and tells nothing about it.
+pub fn Session.key(s: Session) -> str {
+    let most: u64 = 16
+    s.id[0..std.num.min(most, s.id.len())].clone()
+}
+
+pub fn Session.rights_text(s: Session) -> str { if s.limited { rights_words(s.rights) } else { "Every right of the person" } }
+
+pub fn rights_words(rights: Vec<str>) -> str {
+    let same = rights.len() == reading_rights().len() && reading_rights().all({ r => rights.contains(r) })
+    if same { "Read only" } else { "${rights.len()} of ${RIGHTS.len()} rights" }
+}
+
+pub fn World.sessions_of(w: World, user: str) -> Vec<Session> needs { std.sys.Clock } {
+    let at = now()
+    let out: Vec<Session> = []
+    w.sessions.rows.for_each({ _, s => if s.user == user && s.until >= at { out.push(s.clone()) } })
+    out.sort_by({ a, b => b.seen.cmp(a.seen) })
+    out
+}
+
+// The page of devices.
+
+pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let me = w.sessions.rows.get_cloned(q.session) ?? Session { id: q.session.clone() }
+    bar(mut h, "Settings")
+    kit.button(mut h, "devices.token", "New token", "key", .Plain, .Show("new-token"))
+    kit.button(mut h, "devices.link", "Sign in a device", "plus", .Main, .Show("new-link"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Devices")
+    w.rights_notice(mut h, me)
+    kit.say(mut h, "muted", "Every browser and program that is signed in as you. One that is not used for ${SESSION_DAYS} days is signed out by itself.")
+    // The list is drawn once for all devices of a person, so the page itself says which one it is.
+    h.raw("<style>.session[data-key=\"${me.key()}\"] .session-me { display: inline-flex } .session[data-key=\"${me.key()}\"] [data-c=\"devices.revoke\"] { display: none }</style>")
+    h.safe(w.draw_sessions(q.user))
+    h.safe(w.draw_links(q.user))
+    kit.div(mut h, "line")
+    kit.button(mut h, "devices.others", "Sign out all other devices", "out", .Danger, .Sure { url: "/settings/devices/others", question: "Sign out every device and token except this one? They stop at once." })
+    if q.can(EVERYTHING) {
+        kit.button(mut h, "devices.reset", "Sign out everywhere", "out", .Danger, .Sure { url: "/settings/devices/reset", question: "Sign out here and on every device, revoke your tokens and cancel unused device and app codes? Make sure you can sign in again with TerraScale. Your TerraScale password stays the same." })
+    }
+    kit.end(mut h)
+    kit.card(mut h, "New devices", "Somebody with your password still needs a device that is signed in already.")
+    kit.open(mut h, "label", [("class", "field switch")])
+    kit.elem(mut h, "span", [("class", "label")], "Require approval for new devices")
+    let lever: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "devices.approval"), ("data-on:change", "@post('/settings/devices/approval')")]
+    if w.needs_approval() { lever.push(("checked", "")) }
+    kit.open(mut h, "input", lever)
+    kit.elem(mut h, "small", [], "A new browser shows a code for ten minutes. Compare it on a device where you are signed in, and let it in there. This counts for everybody. When nobody else is signed in, the first one gets in without it.")
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    kit.card(mut h, "What this device may do", "")
+    kit.div(mut h, "rights")
+    for r in RIGHTS {
+        let on = q.can(r.0)
+        kit.div(mut h, if on { "right on" } else { "right" })
+        kit.icon(mut h, if on { "check/green" } else { "x/slate" })
+        kit.div(mut h, "grow")
+        kit.say(mut h, "", r.1)
+        kit.say(mut h, "muted small", r.2)
+        kit.end(mut h)
+        kit.elem(mut h, "span", [("class", "muted small")], if on { "Granted" } else { "Not granted" })
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    w.password_card(mut h, q)
+    if q.can(EVERYTHING) { w.network_card(mut h) }
+    if q.can("addresses.change") { w.address_card(mut h, q) }
+    kit.end(mut h)
+    kit.end(mut h)
+    w.token_dialog(mut h, q, me)
+    w.link_dialog(mut h, q, me)
+    Page { title: "Devices", on: ["sessions:${person_key(q.user)}"], main: h.finish() }
+}
+
+/// An update of Ichor can bring new rights. A device with chosen rights does not get them by itself.
+priv fn World.rights_notice(w: World, mut h: http.HtmlBuf, me: Session) {
+    if !me.limited { return }
+    let new: Vec<str> = []
+    for r in RIGHTS { if !me.knows.contains(r.0) { new.push(r.1.clone()) } }
+    if new.is_empty() { return }
+    kit.div(mut h, "card rights-changed")
+    kit.elem(mut h, "b", [], "Permissions have changed")
+    kit.say(mut h, "muted", "Ichor has new rights since this device was signed in: ${std.text.join(new, ", ")}. Sign it in again with a new link to choose them.")
+    kit.button(mut h, "devices.again", "Sign in again with a link", "", .Plain, .Go("/pair"))
+    kit.end(mut h)
+}
+
+pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    kit.open(mut h, "div", [("id", "sessions"), ("class", "list")])
+    for s in w.sessions_of(user) {
+        let d = device_of(s.agent)
+        kit.open(mut h, "article", [("class", "session"), ("data-key", s.key()), ("data-kind", if s.kind.is_empty() { d.kind.clone() } else { s.kind.clone() })])
+        kit.icon(mut h, if !s.kind.is_empty() { "key/green" } else if d.kind == "bot" { "party/slate" } else { "globe/blue" })
+        kit.div(mut h, "grow session-about")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("translate", "no")], s.name())
+        kit.elem(mut h, "span", [("class", "badge good session-me")], "This device")
+        if w.lines.contains(s.id) { kit.badge(mut h, .Busy, "Connected now") }
+        kit.end(mut h)
+        let facts: Vec<str> = []
+        facts.push(match s.kind { "" => match d.kind { "phone" => "Phone", "tablet" => "Tablet", "bot" => "Program", _ => "Computer" }, "agent" => "Agent from outside", "guest" => "Guest link", _ => "Token" })
+        if !d.browser.is_empty() { facts.push("${d.browser}${if d.system.is_empty() { "" } else { " on ${d.system}" }}") }
+        facts.push(if s.ip.is_empty() { "Address unknown" } else { s.ip.clone() })
+        facts.push(if s.seen == 0 || (s.seen == s.made && !s.kind.is_empty() && s.agent.is_empty()) { "Never used" } else { "Last used ${ago(s.seen, at)}" })
+        kit.say(mut h, "muted small", std.text.join(facts, " · "))
+        let more: Vec<str> = [s.rights_text()]
+        if !s.within.is_empty() {
+            let names: Vec<str> = []
+            for x in s.within { names.push(w.workspace_name(workspace_id(x))) }
+            more.push("only in ${std.text.join(names, ", ")}")
+        }
+        if s.made > 0 { more.push("since ${audit_time(s.made)[0..10]}") }
+        more.push("until ${audit_time(s.until)[0..10]}")
+        kit.say(mut h, "muted small", std.text.join(more, " · "))
+        kit.end(mut h)
+        kit.button(mut h, "devices.revoke", "Revoke", "", .Plain, .Sure { url: "/settings/devices/${s.key()}/revoke", question: "Sign out ${s.name()}? It stops at once." })
+        kit.close(mut h, "article")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.token_dialog(w: World, mut h: http.HtmlBuf, q: Req, me: Session) {
+    kit.dialog(mut h, "new-token", "New token")
+    kit.form_open(mut h, "token", "/settings/devices/token")
+    kit.say(mut h, "muted", "A program shows it as `Authorization: Bearer …` at every address of Ichor. It never may more than you.")
+    kit.input(mut h, "token", kit.Field { name: "label", label: "What it is for", value: "", hint: "For example Backup script", required: true })
+    kit.input(mut h, "token", kit.Field { name: "days", label: "Ends when unused for days", value: "90", kind: "number", hint: "From 1 to 365", required: true })
+    w.rights_choice(mut h, "token", me)
+    w.within_choice(mut h, "token", q)
+    kit.form_end(mut h, "token", "Create token")
+    kit.end(mut h)
+}
+
+/// Which rights a new device or token gets: the usual ones, only reading, or chosen one by one.
+pub fn World.rights_choice(w: World, mut h: http.HtmlBuf, control: str, me: Session) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "What it may do")
+    select(mut h, "$control.preset", "preset", "What it may do", [("usual", "Everything usual"), ("read", "Read only"), ("chosen", "Choose one by one")], "usual")
+    kit.close(mut h, "label")
+    kit.div(mut h, "rights rights-choice")
+    let usual = usual_rights()
+    for r in RIGHTS {
+        if me.limited && !me.rights.contains(r.0) { continue }
+        kit.open(mut h, "label", [("class", "right"), ("title", r.2.clone())])
+        let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "right"), ("value", r.0.clone()), ("data-c", "$control.right")]
+        if usual.contains(r.0) { attrs.push(("checked", "")) }
+        kit.open(mut h, "input", attrs)
+        kit.elem(mut h, "span", [], r.1)
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+}
+
+pub fn World.within_choice(w: World, mut h: http.HtmlBuf, control: str, q: Req) {
+    let ids = w.workspace_ids().filter { id => w.session_enters(q.session, q.user, id) }
+    if ids.len() < 2 { return }
+    let options: Vec<(str, str)> = [("", "All workspaces")]
+    for id in ids { options.push((workspace_key(id), w.workspace_name(id))) }
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Where")
+    select(mut h, "$control.within", "within", "Where", options, "")
+    kit.close(mut h, "label")
+}
+
+/// What a form with `rights_choice` and `within_choice` asks for, never more than the session has that sends it.
+pub struct Grant { pub limited: bool, pub rights: Vec<str>, pub within: Vec<str>, pub only: str, pub ends: u64 }
+
+pub fn World.grant_from(w: World, q: Req) -> Result<Grant, str> {
+    let .Some(me) = w.sessions.rows.get_cloned(q.session) else { return .Err("You are not signed in.") }
+    let rights: Vec<str> = match q.field("preset") {
+        "read" => reading_rights()
+        "chosen" => {
+            let out: Vec<str> = []
+            for f in q.sent { if f.0 == "right" && all_rights().contains(f.1) && !out.contains(f.1) { out.push(f.1.clone()) } }
+            out
+        }
+        _ => usual_rights()
+    }
+    if me.limited { rights.retain({ r => me.rights.contains(r) }) }
+    if rights.is_empty() { return .Err("Choose at least one right.") }
+    let within = me.within.clone()
+    let place = q.field("within")
+    if !place.is_empty() {
+        if !w.session_enters(q.session, q.user, workspace_id(place)) { return .Err("There is no workspace like that.") }
+        within = [place]
+    }
+    .Ok(Grant { limited: true, rights, within, only: me.only.clone(), ends: me.ends })
+}
+
+priv fn World.devices_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(2) {
+        "reset" => {
+            w.reset_sign_ins(q.user)
+            return .Leave("/")
+        }
+        "token" => return w.make_token(q)
+        "link" => return w.make_link(q)
+        "address" => return w.address_act(q)
+        "network" => return w.network_act(q)
+        "unlink" => {
+            let .Some(p) = w.revoke_pairing("device", q.user, q.at(3)) else { return .Missing }
+            w.audit_note(q, "Took back a link for a device", if p.label.is_empty() { "Without a name" } else { p.label }, "Done", false)
+            return .Done
+        }
+        "others" => {
+            let n: u64 = 0
+            for s in w.sessions_of(q.user) {
+                if s.id == q.session { continue }
+                w.close_session(s.id)
+                n += 1
+            }
+            w.audit_note(q, "Signed out all other devices", "$n devices and tokens", "Done", false)
+            return .Say(if n == 0 { "No other device was signed in." } else { "Signed out $n ${if n == 1 { "device" } else { "devices" }}." })
+        }
+        _ => ()
+    }
+    if q.at(3) != "revoke" { return .Missing }
+    for s in w.sessions_of(q.user) {
+        if s.key() != q.at(2) { continue }
+        w.close_session(s.id)
+        w.audit_note(q, "Signed out a device", s.name(), "Done", false)
+        return .Done
+    }
+    .Missing
+}
+
+priv fn World.make_token(mut w: World, q: Req) -> Reply needs { Change } {
+    let label = q.field("label").trim()
+    if label.is_empty() { return .Wrong { form: "token", message: "Say what it is for." } }
+    let days = std.num.parse_u64(q.field("days")) ?? 0
+    if days < 1 || days > 365 { return .Wrong { form: "token", message: "Enter a number of days from 1 to 365." } }
+    let g = match w.grant_from(q) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "token", message: why.clone() } }
+    let word = w.open_session(NewSession { user: q.user.clone(), kind: "token", label: label.clone(), limited: g.limited, rights: g.rights, within: g.within, only: g.only, ends: g.ends, days })
+    w.audit_note(q, "Made a token", label, "Done", false)
+    let h = http.HtmlBuf.new()
+    shown_once(mut h, "token", "Token for $label", "Copy it now. Ichor does not know it any more after this and never shows it again.", word)
+    .Draw(h.finish().into_str())
+}
+
+/// Takes the place of a form in its dialog: something that is shown only now, with a button to copy it. When the browser
+/// does not allow that, the text is chosen and can be copied by hand.
+pub fn shown_once(mut h: http.HtmlBuf, control: str, title: str, hint: str, text: str) {
+    kit.open(mut h, "div", [("id", "form-$control"), ("class", "form")])
+    kit.elem(mut h, "b", [], title)
+    kit.say(mut h, "muted", hint)
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("readonly", ""), ("class", "grow mono"), ("aria-label", title.clone()), ("data-c", "$control.shown"), ("value", text.clone())])
+    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("ichor.copy(el)"))
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+// People.
+
+/// The card on the page of people: one line for each person and invitation. `q` in the address finds some of them.
+pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    let s = w.setting()
+    let term = std.text.lower(q.asked("q").trim())
+    let may = q.can("people.write")
+    let at = now()
+    kit.card(mut h, "Who may sign in", "")
+    kit.open(mut h, "form", [("class", "line"), ("method", "get"), ("action", "/settings/people")])
+    kit.open(mut h, "input", [("name", "q"), ("data-c", "people.term"), ("aria-label", "Search people"), ("placeholder", "A name, an address or a role"), ("value", q.asked("q")), ("class", "grow")])
+    kit.button(mut h, "people.find", "Search", "search", .Icon, .Submit)
+    h.raw("</form>")
+    let shown: u64 = 0
+    for u in w.users.rows.values() {
+        if !u.owner || !std.text.lower("${u.name} ${u.email} owner").contains(term) { continue }
+        shown += 1
+        kit.div(mut h, "person")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("class", "grow"), ("translate", "no")], if u.name.is_empty() { u.email } else { u.name })
+        kit.badge(mut h, .Good, "Owner")
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "${u.email} · ${w.last_use(u.id, at)}")
+        kit.end(mut h)
+    }
+    for email in s.allowed {
+        if w.owner_email(email) { continue }
+        let known: Option<User> = .None
+        w.users.rows.for_each({ _, u => if u.email == email { known = .Some(u.clone()) } })
+        let name = match known { .Some(u) => u.name.clone(), .None => "" }
+        let places = w.workspace_ids().filter { id => w.email_enters(email, id) }
+        let words = "$name $email"
+        for id in places { words.push(" ${w.rank_of(email, id).label()}") }
+        if !std.text.lower(words).contains(term) { continue }
+        shown += 1
+        kit.div(mut h, "person")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("class", "grow")], if name.is_empty() { email } else { name })
+        if may {
+            post_form(mut h, "/settings/remove")
+            hidden(mut h, "email", email)
+            kit.button(mut h, "settings.remove", "Remove", "", .Plain, .Submit)
+            h.raw("</form>")
+        }
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "${if is_invited(email) { "Came with an invitation" } else { email }} · ${match known { .Some(u) => w.last_use(u.id, at), .None => "Has not signed in yet" }}")
+        for id in places {
+            let rank = w.rank_of(email, id)
+            kit.open(mut h, "form", [("class", "line role-line"), ("data-on:change", "@post('/settings/people/role', {contentType: 'form'})"), ("data-on:submit__prevent", "@post('/settings/people/role', {contentType: 'form'})")])
+            hidden(mut h, "email", email)
+            hidden(mut h, "workspace", workspace_key(id))
+            kit.elem(mut h, "span", [("class", "grow muted"), ("translate", "no")], w.workspace_name(id))
+            if may { select(mut h, "people.role", "role", "Role of $email in ${w.workspace_name(id)}", rank_options(), rank.word()) } else { kit.badge(mut h, .Idle, rank.label()) }
+            h.raw("</form>")
+        }
+        if may { w.person_places(mut h, email) }
+        kit.end(mut h)
+    }
+    if q.can("people.write") { w.invites_card(mut h, term) }
+    if shown == 0 { kit.say(mut h, "muted", "Nobody fits \"${q.asked("q")}\".") }
+    if may {
+        post_form(mut h, "/settings/add")
+        kit.div(mut h, "line")
+        h.raw("<input type=\"email\" required name=\"email\" class=\"grow\" data-c=\"settings.email\" aria-label=\"Email address\" placeholder=\"Email address\">")
+        select(mut h, "settings.role", "role", "Role", rank_options(), Rank.Collaborator.word())
+        kit.button(mut h, "settings.add", "Add person", "plus", .Plain, .Submit)
+        kit.end(mut h)
+        h.raw("</form>")
+    }
+    kit.end(mut h)
+    kit.card(mut h, "What the roles mean", "")
+    kit.say(mut h, "muted", "A viewer reads everything in a workspace and changes nothing. A collaborator works there: threads, Gods, files, terminals and Git. An owner also manages its accounts, tools and secrets, and sees its audit log.")
+    kit.end(mut h)
+}
+
+pub fn rank_options() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for r in [Rank.Viewer, Rank.Collaborator, Rank.Owner] { out.push((r.word(), r.label())) }
+    out
+}
+
+priv fn World.last_use(w: World, user: str, at: u64) -> str {
+    let seen: u64 = 0
+    let here = false
+    w.sessions.rows.for_each({ id, s =>
+        if s.user == user {
+            seen = std.num.max(seen, s.seen)
+            if w.lines.contains(id) { here = true }
+        }
+    })
+    if here { "Here now" } else if seen == 0 { "Not here lately" } else { "Last here ${ago(seen, at)}" }
+}
+
+/// Whether the person with this address may enter a workspace, also before they signed in for the first time.
+pub fn World.email_enters(w: World, email: str, workspace: str) -> bool {
+    for l in w.setting().limits { if l.email == email { return l.workspaces.contains(workspace) } }
+    true
+}
+
+priv fn World.people_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "invite" { return w.make_invite(q) }
+    if q.at(2) == "uninvite" {
+        let .Some(p) = w.revoke_pairing("invite", "", q.at(3)) else { return .Missing }
+        w.audit_note(q, "Took back an invitation", if p.email.is_empty() { "With a link" } else { p.email }, "Done", false)
+        return .Go("/settings/people")
+    }
+    if q.at(2) != "role" { return .Missing }
+    let email = email_key(q.field("email"))
+    if !w.setting().allowed.contains(email) { return .Missing }
+    let at = workspace_id(q.field("workspace"))
+    if !w.is_open(at) || !w.email_enters(email, at) { return .Missing }
+    let .Some(rank) = rank_named(q.field("role")) else { return .Missing }
+    w.set_rank(email, at, rank, q.user)
+    w.users.rows.for_each({ id, u => if u.email == email { w.reranked.push(id.clone()) } })
+    w.audit_note(q, "Changed a role", email, "${rank.label()} in ${w.workspace_name(at)}", false)
+    .Say("$email is ${match rank { .Viewer => "a viewer", .Collaborator => "a collaborator", .Owner => "an owner" }} in ${w.workspace_name(at)} now.")
+}

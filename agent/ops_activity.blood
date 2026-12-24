@@ -1,0 +1,109 @@
+namespace agent
+
+pub struct Background {
+    pub plan: wire.ActivityPlan = wire.ActivityPlan {}, pub received: bool = false,
+    pub fetched: u64 = 0, pub checked: u64 = 0,
+    pub sleep: str = "Idle", pub last_fetch: str = "No fetch yet",
+}
+
+pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, repos: Vec<str>, logins: Vec<wire.Pair>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let at = wall_ms()
+    if save_clone_defaults(crew.setup, plan).is_err() { return "Could not save the project folder. Check the agent data directory." }
+    let state = crew.programs.with({ mut p =>
+        p.background.plan = plan.clone()
+        p.background.received = true
+        p.background.clone()
+    })
+    let power = wire.Diagnosis {}
+    if active && (plan.locked || plan.low || plan.battery) { ops_power(mut power) }
+    let reason = if !active { "no active browser" } else if plan.locked && power.locked == "yes" { "locked" }
+        else if plan.low && power.low_power == "yes" { "low power" } else if plan.battery && power.power == "Battery" { "on battery" } else { "" }
+    let sleep = if plan.awake { state.sleep.clone() } else { "Off" }
+    if !reason.is_empty() { return "Paused: $reason. Keep awake: $sleep." }
+    let interval = crew.look_every.load(.Acquire)
+    let seconds = if interval == 300 { std.num.clamp(plan.providers, 1, 60) * 60 } else { interval }
+    if seconds > 0 && state.checked + seconds * 1000 <= at {
+        crew.orders.with { mut o => o.refresh_offers = true }
+        crew.programs.with { mut p => p.due = true; p.background.checked = at }
+    }
+    let result = state.last_fetch.clone()
+    if plan.git == 0 { result = "Git fetch off" }
+    else if !repos.is_empty() && state.fetched + std.num.clamp(plan.git, 15, 3600) * 1000 <= at {
+        let count: u64 = 0
+        let failed: u64 = 0
+        for i in 0..repos.len() {
+            let url = repos[i]
+            let key = url_key(url)
+            let relative = clone_home(crew.setup, url) catch { Refused { .. } => { failed += 1; continue } }
+            let repo = "${crew.setup.data}/$relative/repo.git"
+            if (std.sys.Fs.resolve(repo) ?? "") != repo || (try check_url(url)).is_err() { continue }
+            let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => continue }
+            defer std.sys.Fs.close_quiet(move held)
+            if (git(crew.setup, repo, ["remote", "get-url", "origin"]) ?? "").trim() != url { continue }
+            let setup = git_setup(crew.setup, logins.filter { pair => pair.name == url })
+            if (try fetch(setup, repo)).is_err() { failed += 1; continue }
+            count += 1
+            let base = plan.pull_bases.get_cloned(i) ?? ""
+            if !base.is_empty() && (try ops_pull(crew, relative, key, base)).is_err() { failed += 1 }
+        }
+        result = "Fetched $count · $failed failed"
+        crew.programs.with { mut p => p.background.fetched = at; p.background.last_fetch = result.clone() }
+    }
+    "Active · Git ${plan.git} s · Providers ${plan.providers} min · $result. Keep awake: $sleep."
+}
+
+/// Only the shared local checkout may advance. Never update another thread's
+/// worktree, reset a branch, stash files or merge diverged history.
+priv fn ops_pull(crew: Crew, relative: str, key: str, base: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_branch(base)?
+    let setup: view Setup = crew.setup
+    let home = "${setup.data}/$relative"
+    let path = "$home/trees/local"
+    if !has(path) || (std.sys.Fs.resolve(path) ?? "") != path || !crew.turns.names().is_empty() { return }
+    let f = Folder { path: path.clone(), lock: key.clone(), branch: base.clone() }
+    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => return }
+    defer std.sys.Fs.close_quiet(move alone)
+    if git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim() != "$home/repo.git" { return }
+    if (git(setup, path, ["symbolic-ref", "HEAD"]) ?? "").trim() != "refs/heads/$base" { return }
+    let tip = "refs/remotes/origin/$base"
+    if !git_ok(setup, path, ["merge-base", "--is-ancestor", "HEAD", tip.clone()]) { return }
+    if !git(setup, path, ["--no-optional-locks", "status", "--porcelain", "--ignored", "--ignore-submodules=none"])?.is_empty() { return }
+    let _ = git(setup, path, ["-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", tip])?
+}
+
+priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
+    let busy = !crew.turns.names().is_empty()
+    !crew.is_stopping() && crew.programs.with({ mut p => p.background.plan.awake && busy })
+}
+
+/// logind's idle inhibitor prevents automatic suspend, keeping explicit sleep
+/// and lid-close actions available even for a headless user service. When
+/// the agent exits its pipe closes, so an orphan cannot hold the lock.
+pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let retry: u64 = 0
+    let pid = std.sys.Fs.read_link("/proc/self") ?? "agent"
+    while !crew.is_stopping() {
+        std.sys.Clock.sleep(ms(1000))
+        if !wants_awake(crew) || wall_ms() < retry { continue }
+        // On a Mac `caffeinate` ends with the agent, because the pipe of `cat` closes.
+        let mac = std.os.target() is .MacOs
+        let cmd = std.sys.command(if mac { "caffeinate" } else { "systemd-inhibit" })
+        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Ichor $pid", "--why=Turn in progress", "cat"] }
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => {
+            crew.programs.with { mut p => p.background.sleep = "Unavailable" }
+            retry = wall_ms() + 60_000
+            continue
+        } }
+        let failed = false
+        while wants_awake(crew) {
+            if (child.wait_within(1_000_000_000) ?? .None).is_some() { failed = true; break }
+            crew.programs.with { mut p => p.background.sleep = "Holding sleep lock" }
+        }
+        let issue = std.bytes.Bytes.new()
+        if failed { let _ = child.read_stderr_within(mut issue, 100_000_000) ?? 0 }
+        child.close_stdin()
+        child.abort()
+        crew.programs.with { mut p => p.background.sleep = if failed { "Unavailable: ${clip(std.text.from_utf8_lossy(issue.view_of()).trim(), 180)}" } else { "Idle" } }
+        if failed { retry = wall_ms() + 60_000 }
+    }
+}

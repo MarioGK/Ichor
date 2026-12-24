@@ -1,0 +1,89 @@
+namespace brain
+
+pub fn World.growth_page(w: World, mut h: http.HtmlBuf, q: Req, b: Bot, a: Agent) needs { std.sys.Clock } {
+    let base = "/b/${b.id}/agents/${a.id}"
+    let owner = w.controls_god(q)
+    let p = replay_growth(a.growth)
+    kit.open(mut h, "section", [("class", "grow-profile"), ("data-points", "${p.total}")])
+    kit.button(mut h, "grow.back", "Back to the team", "", .Ghost, .Go("/b/${b.id}/agents"))
+    kit.div(mut h, "grow-intro")
+    kit.guild_person(mut h, a.name, w.portrait_url(a.face, true), a.name, .Rests, true, "huge")
+    kit.div(mut h, "g-about")
+    kit.div(mut h, "g-line")
+    kit.elem(mut h, "h2", [("translate", "no")], a.name)
+    kit.elem(mut h, "span", [("class", "g-level num")], "Level ${p.level}")
+    kit.end(mut h)
+    let titles: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for e in a.growth {
+        if seen.insert(e.field.clone()) { titles.push("${growth_title(e.field)}, level ${replay_growth(a.growth, e.field).level}") }
+    }
+    if !titles.is_empty() { kit.say(mut h, "g-role", std.text.join(titles," · ")) }
+    kit.elem(mut h, "progress", [("value", "${p.fill}"), ("max", "100"), ("aria-label", "Progress to level ${p.level + 1}")], "${p.fill}%")
+    kit.say(mut h, "g-news", growth_missing(p))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.say(mut h, "muted small", "${p.total} points. Up to ${a.party_capacity()} party members can work at once. Each task still needs an independent judge.")
+    kit.elem(mut h, "h3", [], "What ${a.name} knows")
+    let notes = w.leader_notes(a)
+    if notes.is_empty() { kit.say(mut h, "muted", "No notes yet.") }
+    for n in notes {
+        kit.open(mut h, "article", [("class", "grow-note"), ("data-source", n.quest.clone())])
+        kit.elem(mut h, "p", [("translate", "no")], n.text)
+        kit.div(mut h, "line")
+        kit.elem(mut h, "time", [("class", "small muted num")], w.date_in(w.own_zone(b.workspace),n.date))
+        kit.elem(mut h, "a", [("data-c", "team.quest"), ("href", "/m/${n.quest}"), ("translate", "no")], n.title)
+        if owner {
+            kit.button(mut h, "grow.edit", "Correct", "edit", .Ghost, .Go("$base/growth?note=${n.quest}"))
+            kit.button(mut h, "grow.forget", "Remove", "", .Ghost, .Sure { url: "$base/forget/${n.quest}/${n.date}", question: "Remove this note from ${a.name}’s memory? The quest and its proof stay." })
+        }
+        kit.end(mut h)
+        if owner && q.asked("note") == n.quest {
+            kit.form_open(mut h, "grow-note", "$base/correct/${n.quest}/${n.date}")
+            kit.input(mut h, "grow-note", kit.Field { name: "text", label: "Correct this note", value: n.text.clone(), kind: "area", required: true, hint: "Keep it to 200 bytes." })
+            kit.form_end(mut h, "grow-note", "Save correction")
+        }
+        kit.close(mut h, "article")
+    }
+    kit.elem(mut h, "h3", [], "Skills tried on quests")
+    let skills: Vec<str> = []
+    for e in a.growth { if !e.skill.is_empty() { skills.push(e.skill.clone()) } }
+    kit.say(mut h, "g-news", if skills.is_empty() { "No verified skills yet." } else { std.text.join(skills, ", ") })
+    kit.elem(mut h, "h3", [], "Best quests")
+    let best = a.growth.clone()
+    best.sort_by({ x,y => if x.points() == y.points() { y.at.cmp(x.at) } else { y.points().cmp(x.points()) } })
+    if best.is_empty() { kit.say(mut h, "muted", "No deliveries yet.") }
+    for e in best.slice(0, std.num.min(5, best.len())) {
+        let .Some(m) = w.missions.find(e.quest) else { continue }
+        if m.bot != b.id { continue }
+        kit.div(mut h, "line grow-past")
+        kit.elem(mut h, "a", [("href", "/m/${m.id}"), ("data-c", "team.quest"), ("translate", "no")], m.card_title())
+        let why = if e.hard { "Large" } else { "Standard" }
+        if e.returns > 0 { why.push(" · sent back ${e.returns}×") }
+        if !e.skill.is_empty() { why.push(" · ${e.skill}") }
+        if !e.memory.is_empty() { why.push(" · memory verified") }
+        kit.elem(mut h, "small", [("class", "muted")], "$why · ${e.points()} points")
+        kit.end(mut h)
+    }
+    kit.say(mut h, "small muted", "Every 10 points adds a level. A delivery earns 10 points, or 16 for a large quest. Each return costs 3, down to 4. A newly tested skill adds 5 and a verified use of memory adds 3.")
+    kit.close(mut h, "section")
+}
+
+pub fn growth_missing(p: Practice) -> str {
+    let left = if p.left == 1 { "1 point" } else { "${p.left} points" }
+    "$left to level ${p.level + 1}. One delivery without a return will do it."
+}
+
+pub fn World.change_lesson(mut w: World, q: Req, b: Bot, a: Agent) -> Reply needs { Change } {
+    if b.workspace != q.workspace || w.rank_in(q.user,b.workspace) != .Some(Rank.Owner) { return .Missing }
+    let .Some(m) = w.missions.rows.get_cloned(q.at(5)) else { return .Missing }
+    if m.bot != a.bot || m.workspace != q.workspace { return .Missing }
+    let .Some(n) = w.leader_notes(a).find({ x => x.quest == m.id }) else { return .Missing }
+    if q.at(6) != "${n.date}" { return .Say("This note changed. Open the profile again to see it.") }
+    let text = if q.at(4) == "forget" { "" } else { one_line(q.field("text").trim()) }
+    if q.at(4) == "correct" && (text.is_empty() || text.len() > 200) { return .Wrong { form: "grow-note", message: "Write a note of up to 200 bytes." } }
+    w.save_lesson(m, a.id, text)
+    w.note_mission(m.id)
+    w.note(m.id, "", "memory", q.user, if text.is_empty() { "Removed a leader’s note." } else { "Corrected a leader’s note." })
+    .Go("/b/${b.id}/agents/${a.id}/growth")
+}

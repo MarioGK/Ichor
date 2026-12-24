@@ -1,0 +1,100 @@
+/// Long commands use a worker's terminal process. The session of the person who sent this turn must still have
+/// terminal access at each call. The prompt must come directly from the owner.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "run_command", about: "Run bash on a work server, in this thread's folder or a scratch folder on another named work server. After 120 seconds it continues. Use command_status instead of repeating the command.")
+pub struct McpRun {
+    @kit.Args(required: true) pub command: str = "",
+    pub server: str = "",
+    pub wait_seconds: u64 = 120,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "command_status", about: "List this thread's commands or read one by id. Output is available for three days.")
+pub struct McpStatus { pub id: str = "", pub wait_seconds: u64 = 0 }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "command_stop", about: "Stop one of your running commands in this thread.")
+pub struct McpStop { @kit.Args(required: true) pub id: str = "" }
+
+pub fn World.mcp_owner(w: World, by: Caller) -> Option<str> needs { std.sys.Clock } {
+    let turn = w.turns.rows.get_cloned(by.turn)?
+    if turn.thread != by.thread.id || turn.tool_session.is_empty() || w.plans(by.thread) { return .None }
+    let item = w.items.rows.get_cloned(turn.prompt)?
+    if !w.personal_tool(turn, by.thread) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
+    if turn.plan { return .None }
+    let rights = w.turn_rights(turn, by.thread)
+    if !rights.contains("terminals.use") { return .None }
+    .Some(item.from.clone())
+}
+
+pub fn World.mcp_command(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    let .Some(owner) = w.mcp_owner(by) else { return .Err("Only a turn that an owner began has command access, and none that plans.") }
+    if name == "run_command" {
+        let a = read_args<McpRun>(args)?
+        if a.command.trim().is_empty() || a.command.len() > 32_000 || a.command.contains("\0") { return .Err("Give a command up to 32 kB.") }
+        let target = by.thread.clone()
+        if !a.server.is_empty() {
+            let selected = ""
+            for h in w.hosts.rows.values() {
+                if h.role != .Workers || h.paused || (h.id != a.server && h.name != a.server) { continue }
+                if !selected.is_empty() { return .Err("Several work servers have that name. Give the id.") }
+                selected = h.id.clone()
+            }
+            if selected.is_empty() { return .Err("There is no work server with that name.") }
+            if selected != target.host {
+                target = Thread { id: by.thread.id.clone(), workspace: by.thread.workspace.clone(), host: selected }
+            }
+        }
+        let .Some(worker) = w.hosts.find(target.host) else { return .Err("Choose a connected work server.") }
+        if worker.role != .Workers || worker.paused || !w.reachable(target.host) { return .Err("Choose a connected work server.") }
+        let command = "exec bash -c '${a.command.replace("'", "'\\''")}' </dev/null"
+        let s = w.start_shell(target, Shell { id: "", user: owner.clone(), why: "model", name: "Model command", command }, 120, 32)
+        return w.mcp_follow(by, s, a.wait_seconds)
+    }
+    let a = read_args<McpStatus>(args)?
+    let list = ""
+    for s in w.shells_of(by.thread.id) {
+        if s.why != "model" || s.user != owner { continue }
+        if a.id.is_empty() && name == "command_status" { list.push("${mcp_status_line(s)}\n"); continue }
+        if s.id != a.id { continue }
+        if name == "command_stop" && !s.ended {
+            let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(by.thread), what: .Stop })
+            return .Ok("Sent stop for ${s.id}.")
+        }
+        return w.mcp_follow(by, s, a.wait_seconds)
+    }
+    if a.id.is_empty() && name == "command_status" { return .Ok(if list.is_empty() { "No commands." } else { list }) }
+    .Err("No such command in this thread.")
+}
+
+priv fn mcp_status_line(s: Shell) -> str {
+    "${s.id} on ${s.host}: ${if s.ended { "exited with ${s.code}" } else { "running" }}\n${s.output}"
+}
+
+priv fn World.mcp_follow(mut w: World, by: Caller, s: Shell, seconds: u64) -> Result<str, str> needs { Change } {
+    if s.ended || seconds == 0 { return .Ok(mcp_status_line(s)) }
+    let id = new_id("command")
+    w.tool_waits.insert(id.clone(), ToolWait { turn: by.turn.clone(), thread: s.id.clone(), until: now() + std.num.min(seconds, 540) * 1000 })
+    w.tool_wait = id
+    .Ok("")
+}
+
+pub fn World.mcp_command_result(mut w: World, by: Caller, id: str) -> wire.Called needs { Change } {
+    let no = wire.Called { text: "Command unavailable. Check command_status before repeating any work.", failed: true }
+    let .Some(x) = w.tool_waits.get_cloned(id) else { return no }
+    if x.turn != by.turn { return no }
+    let .Some(s) = w.shells.rows.get_cloned(x.thread) else { return no }
+    if s.thread != by.thread.id || w.mcp_owner(by) != .Some(s.user.clone()) { return no }
+    if !s.ended && now() < x.until { return wire.Called { text: "", wait: id.clone() } }
+    let _ = w.tool_waits.remove(id)
+    wire.Called { text: mcp_status_line(s) }
+}
+
+pub fn World.mcp_expire_commands(mut w: World) needs { Change } {
+    let expired: Vec<Shell> = []
+    let at = now()
+    w.shells.rows.for_each({ _, s => if s.why == "model" && s.ended && s.finished + 259_200_000 < at { expired.push(s.clone()) } })
+    for s in expired { w.close_shell(s) }
+}

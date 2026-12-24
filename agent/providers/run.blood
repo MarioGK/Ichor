@@ -3,16 +3,33 @@ namespace agent
 
 struct Live {
     turn: str,
+    provider: wire.Provider = wire.Provider.Claude,
     end: wire.End,
     done: bool = false,
     ready: bool = false,
     outgoing: std.bytes.Bytes = std.bytes.Bytes.new(),
     sent: u64 = 0,
     steers: Vec<Steered> = [],
+    /// Questions that wait for a person. See `requests.blood`.
+    asked: Vec<Asked> = [],
+    /// Helpers that the model started: what they are for, by their id, and the call that started them.
+    helpers: Map<str, (str, str)> = Map.new(),
     /// When a turn that seems over ends, unless the model goes on with a message that it just got.
     over_at: u64 = 0,
     calls: Map<str, wire.Item> = Map.new(),
+    /// When each call began.
+    began: Map<str, u64> = Map.new(),
+    /// Its steps, see `limits.blood`.
+    walk: Walk = Walk {},
     drafts: Map<str, str> = Map.new(),
+    /// Commands whose output can be read while they run, and when somebody looked last. See `output.blood`.
+    watched: Vec<Watched> = [],
+    looked: u64 = 0,
+    logs: str = "",
+    folder: str = "",
+    /// The item about a memory that is being shortened, and the tokens that it had.
+    compact: str = "",
+    compact_from: u64 = 0,
     sequence: u64 = 0,
     active: str = "",
     kind: wire.ItemKind = .Text,
@@ -22,6 +39,8 @@ struct Live {
     /// The private server of OpenCode, and the environment for programs that talk to it.
     server: str = "",
     server_env: Vec<str> = [],
+    /// Codex took the earlier conversation as text, because it does not know the request for messages.
+    plain: bool = false,
     /// The conversation to copy, as the program of the provider wants to have it named.
     source: str = "",
     /// The model that answers, as the provider names it.
@@ -32,6 +51,9 @@ struct Live {
     counted: bool = false,
     /// What the running request or prompt has used so far.
     during: wire.Used = wire.Used {},
+    /// The subagent that the entry in hand belongs to, and everything else beside the turn. See `helpers.blood`.
+    helper: str = "",
+    beside: Beside = Beside {},
 }
 
 /// How far a message for a running turn got.
@@ -81,7 +103,7 @@ fn Live.rpc(mut l: Live, id: u64, method: str, params: str) {
 fn Live.started(mut l: Live, id: str) needs { Report } {
     if id == "" || l.end.session == id { return }
     l.end.session = id.clone()
-    Report.say(.Started { turn: l.turn.clone(), session: id.clone() })
+    Report.say(.Started { turn: l.turn.clone(), session: id.clone(), folder: l.folder.clone() })
 }
 fn Live.finish(mut l: Live) {
     l.done = true
@@ -100,39 +122,60 @@ fn Live.forgot(mut l: Live) {
 fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
     let msg = std.text.ascii_lower_str(reason)
     l.done = true
-    if msg.contains("quota") || msg.contains("limitexceeded") || msg.contains("resource exhausted") || msg.contains("usage_limit") || msg.contains("usage limit") || msg.contains("rate_limit") || msg.contains("rate limit") || msg.contains("hit your limit") || msg.contains("resource_exhausted") {
+    if msg.contains("prompt is too long") || msg.contains("contextwindowexceeded") || msg.contains("context_length_exceeded") {
+        l.end.overflow = true
+        l.end.error = "The conversation does not fit into the memory of the model."
+    } else if msg.contains("quota") || msg.contains("limitexceeded") || msg.contains("resource exhausted") || msg.contains("usage_limit") || msg.contains("usage limit") || msg.contains("rate_limit") || msg.contains("rate limit") || msg.contains("hit your limit") || msg.contains("resource_exhausted") {
         l.end.result = .Quota
         l.end.error = "The provider has reached its limit."
-        if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }
-    } else if msg.contains("auth") || msg.contains("login") || msg.contains("sign in") || msg.contains("logged in") {
-        l.end.error = "Sign in to the provider on this server."
+        if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300; l.end.guessed = true }
+        if msg.contains("workspace") && msg.contains("limit") { l.end.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."; l.end.retry_at = 0; l.end.result = .Failed }
+    } else {
+        let plain = plain_error(l.provider, reason)
+        if plain != "" { l.end.error = plain }
     }
 }
 fn Live.partial(mut l: Live, id: str, kind: wire.ItemKind, delta: str) needs { Report } {
     if delta == "" { return }
     let text = l.drafts.remove(id) ?? ""
     text.push(delta)
-    Report.show(.Partial { turn: l.turn.clone(), item: id.clone(), kind, text: text.clone() })
+    Report.show(.Partial { turn: l.turn.clone(), item: id.clone(), kind, text: text.clone(), helper: l.helper.clone() })
     l.drafts.insert(id.clone(), move text)
 }
 fn Live.text(mut l: Live, id: str, kind: wire.ItemKind, full: str) needs { Report } {
     let draft = l.drafts.remove(id) ?? ""
     let text = if full == "" { draft } else { full.clone() }
-    if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind, text } }) }
+    if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind, text, helper: l.helper.clone() } }) }
 }
-fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: str, edit: bool) needs { Report } {
+fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: str, edit: bool) needs { Report, std.sys.Clock } {
     if id == "" || l.calls.contains(id) { return }
     let kind: wire.ItemKind = if edit { .Edit } else if command != "" { .Command } else { .Tool }
     let title = if command == "" { name.clone() } else { cut(command) }
-    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false }
+    let files = media_viewed_from_input(title, input)
+    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, about: if command == "" { "" } else { cut(word(input, "description")) }, helper: l.helper.clone(), files }
+    l.began.insert(id.clone(), std.sys.Clock.now())
+    if l.helper == "" { l.step(edit) }
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
-fn Live.complete(mut l: Live, id: str, output: str, failed: bool) needs { Report } {
+fn Live.complete(mut l: Live, id: str, output: str, failed: bool, exit: Option<i64> = Option.None) needs { Report, std.sys.Clock, std.sys.Fs } {
+    l.complete_with(id, output, failed, exit, [])
+}
+fn Live.complete_with(mut l: Live, id: str, output: str, failed: bool, exit: Option<i64>, extra_files: Vec<str>) needs { Report, std.sys.Clock, std.sys.Fs } {
     let .Some(item) = l.calls.remove(id) else { return }
+    l.watched = l.watched.filter { w => w.id != id }
+    let _ = l.drafts.remove(id)
     item.done = true
-    item.failed = failed
-    item.output = cut(without_pictures(output))
+    item.failed = failed || (exit ?? 0) != 0
+    item.exit = exit
+    if l.began.remove(id) is .Some(at) { item.took = (std.sys.Clock.now() - at) / 1_000_000 }
+    let whole = without_pictures(output)
+    if item.kind == .Command {
+        item.log = l.keep_log(id, whole)
+        // The end of the output of a command says how it went.
+        item.output = newest(whole, 60_000)
+    } else { item.output = cut(whole) }
+    for f in extra_files { if !item.files.contains(f) { item.files.push(f.clone()) } }
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 
@@ -141,13 +184,15 @@ fn tool_args(job: Job) -> str {
     std.json.encode(job.tools.slice(1, job.tools.len()))
 }
 
-fn Live.line(mut l: Live, job: Job, line: str) needs { Report, std.sys.Clock, std.sys.Fs } {
-    let .Ok(v) = try std.json.Value.parse(line) else { return }
+fn Live.line(mut l: Live, job: Job, line: str) needs { Report, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // The events of the server of OpenCode come as a stream of the web.
+    let .Ok(v) = try std.json.Value.parse(if line.starts_with("data: ") { line[6..line.len()].clone() } else { line.clone() }) else { return }
     match job.turn.provider {
-        .Claude => l.claude_event(v),
-        .Codex => l.codex_event(job, v),
-        .Antigravity => l.agy_event(job, v),
-        .OpenCode => l.open_event(v),
+        .Claude => if word(v, "type") == "control_request" { l.claude_control(job, v) } else if word(v, "type") == "control_cancel_request" { l.withdraw(word(v, "request_id")) } else { l.claude_event(v) },
+        .Codex => if !l.codex_request(job, v) { l.codex_event(job, v) },
+        .Antigravity => if !l.agy_request(job, v) { l.agy_event(job, v) },
+        .OpenCode => if open_is_direct(job.turn) { l.open_direct_event(job, v) } else { l.open_event(v) },
+        .Other { .. } => ()
     }
 }
 
@@ -164,27 +209,39 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                         let _ = child.write_some(std.bytes.of_str(interrupt)) ?? 0
                         let _ = child.wait_within(150000000) ?? .None
                     }
+                    end_commands(child.pid().to_u64())
                     l.end.result = .Stopped
                     l.end.error = ""
                     return
                 }
                 .Steer { order, text } => l.steers.push(Steered { order, text }),
+                .StopWork { work } => l.stop_work(job.turn.provider, work),
+                .Reply { order, request, reply } => {
+                    let there = l.replied(job, request, reply.clone())
+                    Report.say(.Answer { order: order.clone(), error: if there { "" } else { "The model does not wait for this any more." } })
+                }
             }
         }
+        l.look_aside()
+        if job.turn.provider == .Antigravity { l.agy_helpers(job) }
+        if job.turn.provider == .Claude { l.claude_frees_again() }
         if l.ready || (open && l.end.session != "") {
             for i in 0..l.steers.len() {
                 if l.steers[i].way != .Waits { continue }
                 let text = l.steers[i].text.clone()
+                if job.turn.provider == .Claude { l.claude_frees() }
                 let id = match job.turn.provider {
                     .Codex => l.codex_steer(text),
                     .Claude => { l.claude_message(quoted(text)); "sent" }
                     .Antigravity => l.agy_prompt(text, ""),
                     .OpenCode => l.open_steer(job, text),
+                    .Other { .. } => ""
                 }
                 l.steers[i].way = if id == "" { .Refused } else { .Sent }
                 l.steers[i].id = id
             }
         }
+        l.look_at_commands()
         if l.over_at > 0 && std.sys.Clock.now() > l.over_at { l.finish(); break }
         if l.sent < l.outgoing.len() {
             let n = child.write_some(l.outgoing.view_of()[l.sent..l.outgoing.len()]) catch {
@@ -208,6 +265,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
             l.line(job, std.bytes.to_str(buf.view_of()[start..at]) ?? "")
             start = at + 1
         }
+        if l.check_steps(job) { end_commands(child.pid().to_u64()); return }
         if start > 0 {
             let rest = std.bytes.Bytes.new()
             rest.push_bytes(buf.view_of()[start..buf.len()])
@@ -225,8 +283,9 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Codex => "Codex",
         .Antigravity => "Antigravity",
         .OpenCode => "OpenCode",
+        .Other { .. } => p.title()
     }
-    let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    let l = Live { walk: walk_of(job), provider: p.clone(), turn: job.turn.id.clone(), logs: job.logs.clone(), folder: job.folder.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
     if job.turn.fork != "" {
         l.source = if p == .Claude { claude_file(job) } else { job.turn.fork.clone() }
         if l.source == "" { l.forgot(); return l.end }
@@ -236,8 +295,13 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Codex => l.play(job, notes, l.codex_command(job), name),
         .Antigravity => l.play(job, notes, l.agy_command(job), name),
         .OpenCode => l.open_run(job, notes, name),
+        // `prepare_and_run` refuses these before.
+        .Other { .. } => { l.end.error = p.gone() }
     }
     l.close_usage()
+    // Which models really answered, also for a small text that is no turn and leaves no other trace on this server.
+    if !l.end.used.is_empty() { std.sys.Stdio.eprintln("Models that answered ${job.turn.id}: ${std.text.join(l.end.used.map({ u => u.model.replace("\n", " ") }), ", ")}") }
+    remember_chat(job.data, p, l.end.session)
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }
     l.end
 }
@@ -245,7 +309,9 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
 /// Runs the program of a provider from its start to its end.
 fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std.sys.Command, name: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     cmd.cwd = job.folder.clone()
+    cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
     if cmd.env.is_none() { cmd.env = .Some(job.env.clone()) }
+    lower_priority(job.data, mut cmd)
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => {
             l.end.error = "Could not start $name on this server."
@@ -267,8 +333,6 @@ fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std
             return
         }
         l.problem(words)
-        // The owner of this server can read the reason here.
-        if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }
     }
     if l.end.result == .Finished && job.turn.provider != .OpenCode {
         child.close_stdin()

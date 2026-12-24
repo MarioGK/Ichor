@@ -1,0 +1,162 @@
+/// Browser sign-ins belong to the device that started them. Neither the callback nor its code is kept.
+namespace brain
+
+pub fn World.current_signin(w: World, job: PoolJob) -> bool {
+    let active = match w.pools.get_view(job.workspace) { .Some(p) => p.sign_in.clone(), .None => Option<PoolSignIn>.None }
+    match job.wish {
+        .Start { attempt, .. } => match active { .Some(s) => s.attempt == attempt && s.error.is_empty(), .None => false }
+        .Finish { state, .. } | .Follow { state } => match active { .Some(s) => s.state == state && !s.done && s.error.is_empty(), .None => false }
+        _ => true
+    }
+}
+
+pub fn signin_callback(s: PoolSignIn, text: str) -> Option<PoolWish> {
+    if text.is_empty() || text.len() > 8192 || text.contains("\n") || text.contains("\r") { return .None }
+    let code = ""
+    let denied = false
+    if (try text.find("?")) is .Ok(i) {
+        let .Ok(start) = try s.url.find("?") else { return .None }
+        let redirect = http.Form.get_cloned(http.Form.parse(s.url[start + 1..].clone()), "redirect_uri") ?? ""
+        if redirect.is_empty() || text[0..i] != redirect { return .None }
+        let params = http.Form.parse(text[i + 1..].clone())
+        let seen: Set<str> = Set.new()
+        for p in params {
+            if !seen.insert(p.0.clone()) { return .None }
+            if p.0 == "code" { code = p.1.clone() }
+            if p.0 == "error" && !p.1.is_empty() { denied = true }
+        }
+        if http.Form.get_cloned(params, "state") != .Some(s.state.clone()) { return .None }
+    } else {
+        if s.provider == .Codex || text.contains("://") || text.contains(" ") { return .None }
+        let parts = text.split("#")
+        if parts.len() > 2 || (parts.len() == 2 && parts[1] != s.state) { return .None }
+        code = parts[0].clone()
+    }
+    if denied != code.is_empty() { return .None }
+    .Some(.Finish { state: s.state.clone(), code, denied })
+}
+
+pub fn signin_problem(why: str) -> str {
+    let text = std.text.ascii_lower_str(why)
+    if text.contains("expired") || text.contains("timeout") { return "The link expired. Start again for a new link." }
+    if text.contains("do not answer") || text.contains("status 50") { return "The accounts service is unavailable. Try again in a moment." }
+    if text.contains("mismatch") { return "This link belongs to another sign-in. Start again and use the new tab." }
+    "Authentication failed. Start again, approve access and return with the new code or address."
+}
+
+pub fn World.signin_failure(w: World, mut h: http.HtmlBuf, t: Thread, turn: Turn) {
+    let text = std.text.ascii_lower_str(turn.error)
+    let auth = ["401", "unauthorized", "sign in", "sign-in", "auth_unavailable", "not logged in", "login", "revoked", "invalid_grant", "token expired", "authentication", "api key", "refresh_token"]
+    let login = auth.any({ s => text.contains(s) })
+    let limited = ["quota", "rate limit", "reached its limit", "too many requests"].any({ s => text.contains(s) })
+    let reason = if login { "needs a new sign-in. Your conversation is saved." }
+        else if limited { "has reached its limit. Check usage or choose another account." }
+        else if text.contains("not installed") || text.contains("no such file") { "is not installed on this server." }
+        else if text.contains("unsupported version") || text.contains("too old") { "needs a supported version. Update the program on the server." }
+        else if text.contains("unknown model") || text.contains("does not support") { "does not offer this model. Refresh the model list or choose another model." }
+        else if text.contains("unavailable") || text.contains("not available") { "is unavailable. Check the server and try again." }
+        else if text.contains("not found") || text.contains("could not start") || text.contains("cannot start") { "could not start. Check or repair the program on the server." }
+        else { return }
+    let name = match w.selected_profile(t) { .Some(a) => a.label(), .None => title_of(turn.provider) }
+    let url = if turn.host.is_empty() { "/settings/providers" } else { provider_url(turn.host, turn.provider) }
+    let account = match w.selected_profile(t) { .Some(a) if a.method != "shared" && a.method != "own" => "/settings/accounts?profile=${a.id}", _ => "/settings/accounts" }
+    kit.div(mut h, "line notice sign-in-note now")
+    kit.elem(mut h, "span", [("class", "grow")], "$name $reason")
+    kit.button(mut h, "accounts.go", if login { "Sign in" } else if limited { "Usage" } else { "Check server" }, "key", .Plain, .Go(if login { account } else if limited { "/settings/usage" } else { url }))
+    kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
+    kit.end(mut h)
+}
+
+pub fn World.signin_setup(w: World, mut h: http.HtmlBuf, p: wire.Provider, workspace: str) needs { std.sys.Clock } {
+    let ready = w.workspace_doc(workspace).offers.any({ o => p == o.provider })
+    kit.open(mut h, "details", [("class", "signin-programs")])
+    kit.elem(mut h, "summary", [("data-c", "signin.setup")], "Set up ${p.title()} on servers")
+    if w.hosts.len() == 0 { kit.say(mut h, "muted", "Add a server in Settings, Servers first.") }
+    for x in w.hosts_for(workspace) {
+        let offer = w.offer_of(x.id, p)
+        let status = if !w.online(x.id) { "Offline" } else if w.provider_off(x.id, p) { "Disabled" } else if offer is .Some(o) {
+            if !o.busy.is_empty() { o.busy.clone() } else if o.broken { "Needs repair" } else if ready && x.gate { "Ready · workspace sign-in" } else if !x.gate { "Update Ichor for shared sign-in" } else { "Installed · sign in below" }
+        } else { "Not installed" }
+        kit.div(mut h, "line")
+        kit.say(mut h, "grow wraps", "${x.name} · $status")
+        kit.button(mut h, "signin.program", if offer.is_none() { "Set up" } else { "Check program" }, "", .Ghost, .Go(provider_url(x.id, p)))
+        kit.end(mut h)
+    }
+    kit.close(mut h, "details")
+}
+
+pub fn World.signin_host_problem(w: World, mut h: http.HtmlBuf, t: Thread) -> bool {
+    let .Some(host) = w.hosts.find(t.host) else { return false }
+    let name = match w.selected_profile(t) { .Some(a) => a.label(), .None => t.provider.title() }
+    let why = if w.provider_off(host.id, t.provider) { "is switched off" } else if w.offer_of(host.id, t.provider) is .Some(o) {
+        if o.broken { "cannot start" } else if !o.busy.is_empty() { "is being updated" } else if !o.note.is_empty() && !o.signed_in && !w.profile_gate(t, host.id) { o.note.clone() } else { "" }
+    } else { "is not installed" }
+    if why.is_empty() { return false }
+    kit.div(mut h, "line notice sign-in-note now")
+    kit.say(mut h, "grow wraps", "$name on ${host.name}: $why.")
+    kit.button(mut h, "accounts.go", "Check program", "reload", .Plain, .Go(provider_url(host.id, t.provider)))
+    kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
+    kit.end(mut h)
+    true
+}
+
+/// /logout must target the account that actually handled the turn, even if quota has since rotated.
+pub fn World.confirm_google_logout(w: World, mut h: http.HtmlBuf, q: Req) {
+    let .Some(t) = w.threads.find(q.asked("logout")) else { return }
+    if t.provider != .Antigravity || t.workspace != q.workspace { return }
+    let url = ""
+    let name = "Antigravity"
+    if w.selected_profile(t) is .Some(a) {
+        name = a.label()
+        if among(["key", "platform-key"], a.method) { url = "/settings/accounts/profile-unset/${a.id}/${a.key_name()}" }
+        if among(["enterprise", "platform"], a.method) { kit.say(mut h, "notice", "$name uses Google Cloud credentials. Switch off the account below to stop using them in Ichor."); return }
+    }
+    if url.is_empty() && w.last_turn(t.id) is .Some(last) && !last.account.is_empty() {
+        url = "/settings/accounts/remove?name="
+        std.url.encode_component(mut url, last.account)
+        if w.selected_profile(t) is .Some(a) && a.method == "own" { url.push("&profile=${a.id}") }
+    }
+    if url.is_empty() && !w.profile_gate(t, t.host) && !t.host.is_empty() { url = "${provider_url(t.host, t.provider)}/sign-out" }
+    if url.is_empty() { kit.say(mut h, "notice", "Choose the Antigravity sign-in to remove below."); return }
+    kit.card(mut h, "Sign out of $name?", "Threads using this login will stop. Their history stays in Ichor.")
+    let question = if url.ends_with("/sign-out") {
+        let machine = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "this server" }
+        "Sign out of Antigravity on $machine? Active turns sharing this login stop. Threads keep their history."
+    } else { w.shared_warning(t.workspace, t.provider, "Sign out") }
+    kit.button(mut h, "signin.logout", "Sign out", "", .Danger, .Sure { url, question })
+    kit.button(mut h, "signin.keep", "Keep signed in", "", .Ghost, .Go("/t/${t.id}"))
+    kit.end(mut h)
+}
+
+pub fn World.shared_warning(w: World, workspace: str, provider: wire.Provider, action: str) -> str {
+    let names: Vec<str> = []
+    for x in w.hosts.rows.values() { if x.gate && x.offers.any({ o => o.provider == provider }) { names.push(x.name.clone()) } }
+    let where = if names.is_empty() { w.workspace_name(workspace) } else { std.text.join(names, ", ") }
+    "$action for ${title_of(provider)} on $where? This shared sign-in affects Gods too. Active turns using it will stop. Threads keep their history."
+}
+
+pub fn World.stop_shared(mut w: World, workspace: str, provider: wire.Provider) needs { Change } {
+    let ids: Vec<str> = []
+    let owner = w.pool_workspace(workspace)
+    w.threads.rows.for_each({ _, t =>
+        if t.workspace == owner && t.provider == provider && !t.turn.is_empty() && t.state != .Queued && w.profile_gate(t, t.host) && w.profile_pool(t) == workspace { ids.push(t.id.clone()) }
+    })
+    for id in ids { w.stop(id) }
+}
+
+pub fn signin_email(mut h: http.HtmlBuf, email: str) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost signin-email"), ("aria-pressed", "false"), ("data-c", "signin.email"), ("data-on:click", "el.setAttribute('aria-pressed',el.getAttribute('aria-pressed')==='false'?'true':'false')")])
+    kit.elem(mut h, "span", [], "Show email")
+    kit.elem(mut h, "span", [], email)
+    kit.close(mut h, "button")
+}
+
+pub fn World.stop_local(mut w: World, host: str, provider: wire.Provider) needs { Change } {
+    let ids: Vec<str> = []
+    w.threads.rows.for_each({ _, t =>
+        if t.host != host || t.provider != provider || t.turn.is_empty() || t.state == .Queued || w.profile_gate(t, host) { return }
+        if w.selected_profile(t) is .Some(a) && (a.method != "server" || !a.shadow.is_empty()) { return }
+        ids.push(t.id.clone())
+    })
+    for id in ids { w.stop(id) }
+}

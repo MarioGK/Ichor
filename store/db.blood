@@ -12,10 +12,14 @@ pub struct Config {
 }
 
 pub struct DbError { pub status: u16, pub message: str }
+priv const LARGE_PAGE: str = "TerraScale page exceeds the response limit"
+priv const MAX_RESPONSE: u64 = 64 * 1024 * 1024
 
-/// Documents sent in one transaction. TerraScale takes 250.
+/// Changes sent in one transaction. TerraScale takes 250 of them, and at most 2 MiB in one request.
 priv const BATCH: u64 = 200
-priv const BATCH_BYTES: u64 = 2_000_000
+priv const BATCH_BYTES: u64 = 1_800_000
+/// Collections made in one request.
+priv const NEW_COLLECTIONS: u64 = 100
 
 pub shareable service Db {
     /// Keeps the newest version of a document. Returns once it is in the journal.
@@ -23,6 +27,13 @@ pub shareable service Db {
     fn drop(collection: str, id: str)
     /// Sends one batch. Returns how many documents still wait.
     fn send() -> u64 fails { DbError }
+    /// Only inspected between sends, while the writer holds its world lock.
+    fn caught_up() -> bool
+    fn page(collection: str, cursor: str) -> (Vec<str>, str) fails { DbError }
+    /// Before the writer starts: reads the whole database at once. `page` hands out what was read, once.
+    fn read_ahead(collections: Vec<str>) fails { DbError }
+    /// Drops what was read ahead and nobody took.
+    fn forget()
     /// Every document of a collection as JSON, oldest id first.
     fn rows(collection: str) -> Vec<str> fails { DbError }
     /// Creates the database and its collections if they are missing, and sends what the last run left behind.
@@ -37,6 +48,7 @@ priv struct Queue {
     waiting: std.OrderedMap<str, Change>,
     sending: u64 = 0,
     bookmark: str = "",
+    ahead: Map<str, Vec<str>> = Map.new(),
 }
 
 @derive(std.Json)
@@ -55,6 +67,21 @@ pub layer TerraScale(config: Config): Db needs { http.Client, std.sys.Fs, std.sy
         keep(queue, config, Change { c: collection.clone(), id: id.clone() })
     }
     fn send() -> u64 fails { DbError } { send_batch(queue, config)? }
+    fn caught_up() -> bool { queue.with { mut s => s.sending == 0 && s.waiting.len() == 0 } }
+    fn page(collection: str, cursor: str) -> (Vec<str>, str) fails { DbError } {
+        if cursor.is_empty() {
+            let ready = queue.with { mut s => s.ahead.remove(collection) }
+            match move ready { .Some(rows) => return (move rows, ""), .None => {} }
+        }
+        let rows: Vec<str> = []
+        let next = read_page(queue, config, collection, cursor, mut rows)?
+        (rows, next)
+    }
+    fn read_ahead(collections: Vec<str>) fails { DbError } {
+        let found = export_database(queue, config, collections)?
+        queue.with { mut s => s.ahead = move found }
+    }
+    fn forget() { queue.with { mut s => s.ahead = Map.new() } }
     fn rows(collection: str) -> Vec<str> fails { DbError } { read_rows(queue, config, collection)? }
     fn open(collections: Vec<str>) fails { DbError } { open_database(queue, config, collections)? }
 }
@@ -66,6 +93,7 @@ priv fn journal(config: Config) -> str { "${config.folder}/journal.jsonl" }
 priv fn keep(q: std.sync.Mutex<Queue>, config: Config, move change: Change) needs { std.sys.Fs, std.sys.Stdio } {
     let line = std.json.encode(change)
     q.with { mut s =>
+        let _ = s.ahead.remove(change.c)
         append_line(journal(config), line) catch {
             e => std.sys.Stdio.eprintln("journal: $e")
         }
@@ -79,120 +107,169 @@ priv fn append_line(path: str, line: str) needs { std.sys.Fs } fails { std.sys.I
     std.sys.Fs.write_all(fd, "$line\n")?
 }
 
+/// About what a change takes in the request. An id has no signs that JSON writes in a longer way.
+priv fn request_bytes(change: Change) -> u64 { change.json.len() + change.c.len() + change.id.len() + 64 }
+
 priv fn send_batch(q: std.sync.Mutex<Queue>, config: Config) -> u64 needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     let batch: Vec<Change> = []
     let bookmark = ""
     q.with { mut s =>
-        let size: u64 = 0
+        let size: u64 = 64
         bookmark = s.bookmark.clone()
-        while batch.len() < BATCH && size < BATCH_BYTES {
-            let key = s.waiting.key_at(0) catch { _ => break }
+        while batch.len() < BATCH {
+            let key = s.waiting.key_at(0) catch { NotFound { .. } => break }
+            let more = if s.waiting.get_view(key) is .Some(next) { request_bytes(next) } else { 0 }
+            // A document that is larger than that alone goes alone.
+            if !batch.is_empty() && size + more > BATCH_BYTES { break }
             let .Some(change) = s.waiting.remove(key) else { break }
-            size += change.json.len()
+            size += more
             batch.push(move change)
         }
         s.sending += batch.len()
     }
     if batch.is_empty() { return 0 }
-    try { post_batch(q, config, batch, bookmark)? } catch {
-        e => {
-            q.with { mut s =>
-                s.sending -= batch.len()
-                for change in batch {
-                    let key = "${change.c}/${change.id}"
-                    if !s.waiting.contains(key) { s.waiting.insert(move key, change.clone()) }
-                }
-            }
-            fail DbError { status: e.status, message: e.message.clone() }
-        }
-    }
+    let taken = batch.len()
+    let done = try post_batch(q, config, mut batch, bookmark)
     let left: u64 = 0
     q.with { mut s =>
-        s.sending -= batch.len()
+        s.sending -= taken
+        // After a failure these did not arrive. A newer version of a document that came meanwhile counts.
+        for change in batch {
+            let key = "${change.c}/${change.id}"
+            if !s.waiting.contains(key) { s.waiting.insert(move key, change.clone()) }
+        }
         left = s.waiting.len()
         if left == 0 && s.sending == 0 {
             std.sys.Fs.write(journal(config), []) catch { e => std.sys.Stdio.eprintln("journal: $e") }
         }
     }
+    if done is .Err(e) { fail e.clone() }
     left
 }
 
-/// Upserts go in one transaction. A delete goes alone, because a missing document would undo the whole transaction.
-priv fn post_batch(q: std.sync.Mutex<Queue>, config: Config, batch: Vec<Change>, bookmark: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
-    let body = "{\"operations\":["
+@derive(std.Json)
+priv struct Refusal { operation: Option<RefusedOperation> = .None }
+@derive(std.Json)
+priv struct RefusedOperation { index: u64, collection: str, id: str }
+
+/// The change that TerraScale names as the reason why it took none of them.
+priv fn named_change(message: str, batch: Vec<Change>) -> Option<u64> {
+    let said = std.json.decode<Refusal>(message) ?? return .None
+    let .Some(at) = said.operation else { return .None }
+    let .Some(change) = batch.get_view(at.index) else { return .None }
+    if change.c == at.collection && change.id == at.id { .Some(at.index) } else { .None }
+}
+
+priv fn transaction(batch: Vec<Change>) -> str {
+    let body = "{\"returnDocuments\":false,\"operations\":["
     let some = false
     for change in batch {
-        if change.json.is_empty() { continue }
         if some { body.push(",") }
         some = true
-        body.push("{\"op\":\"Upsert\",\"collection\":\"${change.c}\",\"id\":${std.json.encode(change.id)},\"data\":${change.json}}")
+        let id = std.json.encode(change.id)
+        if change.json.is_empty() { body.push("{\"op\":\"Delete\",\"collection\":\"${change.c}\",\"id\":$id,\"ifExists\":true}") }
+        else { body.push("{\"op\":\"Upsert\",\"collection\":\"${change.c}\",\"id\":$id,\"data\":${change.json}}") }
     }
     body.push("]}")
-    if some {
-        try { ask(q, config, .Post, "/transactions", body, bookmark)? } catch {
-            DbError { status, message } => {
-                if status < 400 || status >= 500 || status == 401 || status == 408 || status == 429 || batch.len() == 1 {
-                    if status == 400 || status == 413 || status == 422 { refused(config, batch, message) }
-                    else { fail DbError { status, message } }
-                } else {
-                    // One bad document must not block the others.
-                    for change in batch { post_batch(q, config, [change.clone()], bookmark)? }
-                    return
+    body
+}
+
+/// Writes and deletes go in one transaction. What arrived, or was refused for good, leaves `batch`. After a failure the
+/// rest is still in it.
+priv fn post_batch(q: std.sync.Mutex<Queue>, config: Config, mut batch: Vec<Change>, bookmark: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    // Changes that TerraScale cannot take now, although nothing is wrong with them.
+    let later: Vec<Change> = []
+    let why = DbError { status: 0, message: "" }
+    while !batch.is_empty() {
+        let e = try { ask(q, config, .Post, "/transactions", transaction(batch), bookmark)?; batch.clear(); break } catch { e => e.clone() }
+        if e.status < 400 || e.status >= 500 || e.status == 401 || e.status == 408 || e.status == 429 {
+            batch.append_move(move later)
+            fail move e
+        }
+        let at_fault = e.status == 400 || e.status == 413 || e.status == 422
+        let named = named_change(e.message, batch)
+        if named.is_none() && batch.len() > 1 {
+            // It does not say which one. One bad document must not block the others, so each goes alone.
+            while !batch.is_empty() {
+                let .Some(first) = batch.try_remove(0) else { break }
+                let one: Vec<Change> = [move first]
+                let sent = try post_batch(q, config, mut one, bookmark)
+                if sent is .Err(x) {
+                    batch.append_move(move one)
+                    batch.append_move(move later)
+                    fail x.clone()
                 }
-                ""
             }
+            break
         }
+        let .Some(change) = batch.try_remove(named ?? 0) else { break }
+        if at_fault { refused(config, change, e.message) } else { later.push(move change); why = move e }
     }
-    for change in batch {
-        if !change.json.is_empty() { continue }
-        let _ = try { ask(q, config, .Delete, "/collections/${change.c}/documents/${change.id}", "", bookmark)? } catch {
-            DbError { status, message } => if status == 404 { "" } else { fail DbError { status, message } }
-        }
+    if !later.is_empty() {
+        batch.append_move(move later)
+        fail move why
     }
 }
 
-priv fn refused(config: Config, batch: Vec<Change>, message: str) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn refused(config: Config, change: Change, message: str) needs { std.sys.Fs, std.sys.Stdio } {
     std.sys.Stdio.eprintln("TerraScale refused a document: $message")
-    for change in batch {
-        append_line("${config.folder}/refused.jsonl", std.json.encode(change)) catch { e => std.sys.Stdio.eprintln("journal: $e") }
-    }
+    append_line("${config.folder}/refused.jsonl", std.json.encode(change)) catch { e => std.sys.Stdio.eprintln("journal: $e") }
 }
 
 priv fn read_rows(q: std.sync.Mutex<Queue>, config: Config, collection: str) -> Vec<str> needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     let out: Vec<str> = []
     let cursor = ""
     loop {
-        let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
-        let bookmark = q.with { mut s => s.bookmark.clone() }
-        let text = ask(q, config, .Post, "/collections/$collection/query", "{\"limit\":500,\"includeTotal\":false$more}", bookmark)?
-        cursor = try { page_rows(text, mut out)? } catch {
-            std.json.Bad { .. } => fail DbError { status: 200, message: "unreadable page of $collection" }
-        }
+        cursor = read_page(q, config, collection, cursor, mut out)?
         if cursor.is_empty() { break }
         continue
     }
     out
 }
 
+priv fn read_page(q: std.sync.Mutex<Queue>, config: Config, collection: str, cursor: str, mut out: Vec<str>) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
+    let bookmark = q.with { mut s => s.bookmark.clone() }
+    let limit: u64 = 1000
+    loop {
+        let max_bytes: u64 = if limit == 1 { MAX_RESPONSE } else { 8 * 1024 * 1024 }
+        let text = ask_patiently(q, config, .Post, "/collections/$collection/query", "{\"limit\":$limit,\"includeTotal\":false$more}", bookmark, max_bytes) catch {
+            e => {
+                if e.status == 200 && e.message == LARGE_PAGE && limit > 1 { limit /= 2; continue }
+                fail e.clone()
+            }
+        }
+        return page_rows(text, mut out) catch { _ => fail DbError { status: 200, message: "unreadable page of $collection" } }
+    }
+}
+
 /// Adds the documents of a page to `out` and returns the next cursor. TerraScale keeps the id beside the data, so it
 /// is put back into the document.
-priv fn page_rows(text: str, mut out: Vec<str>) -> str fails { std.json.Bad } {
+pub fn page_rows(text: str, mut out: Vec<str>) -> str fails { std.json.Bad } {
     let page = std.json.Cursor.new(text)
     let items = page.field("items")?
     while items.next_elem()? is .Some(item) {
-        let id = item.field("id")?.as_str()?
-        let raw = std.bytes.to_str(item.field("data")?.raw()?) ?? "{}"
-        let rest: view str = raw[1..raw.len()]
-        let comma = if rest.trim() == "}" { "" } else { "," }
-        out.push("{\"id\":${std.json.encode(id)}$comma$rest")
+        out.push(whole_document(item)?)
         continue
     }
     page.opt_str("nextCursor")? ?? ""
 }
 
+priv fn whole_document(item: std.json.Cursor) -> str fails { std.json.Bad } {
+    let id = item.field("id")?.as_str()?
+    let raw = std.bytes.to_str(item.field("data")?.raw()?) ?? "{}"
+    let rest: view str = raw[1..raw.len()]
+    let comma = if rest.trim() == "}" { "" } else { "," }
+    "{\"id\":${std.json.encode(id)}$comma$rest"
+}
+
 priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec<str>) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     std.sys.Fs.make_dir_all(config.folder) catch { e => fail DbError { status: 0, message: "$e" } }
-    let bookmark = std.sys.Fs.read_text("${config.folder}/bookmark") ?? ""
+    let mark_file = "${config.folder}/bookmark"
+    let saved = std.sys.Fs.exists(mark_file) catch { e => fail DbError { status: 0, message: "Cannot check the database bookmark: $e" } }
+    let bookmark = if saved {
+        std.sys.Fs.read_text(mark_file) catch { _ => fail DbError { status: 0, message: "Cannot read the database bookmark" } }
+    } else { "" }
     // A torn UTF-8 character at the end must not hide earlier, complete changes.
     let path = journal(config)
     let exists = std.sys.Fs.exists(path) catch { e => fail DbError { status: 0, message: "$e" } }
@@ -222,42 +299,105 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
     }
     if bad { fail DbError { status: 0, message: "Invalid record in $path" } }
     let have: Vec<str> = []
-    let listed = try { ask(q, config, .Get, "/collections", "", "")? } catch {
+    // With the bookmark, or a copy that is behind would answer and hand out its older one for everything that follows.
+    let listed = try { ask_patiently(q, config, .Get, "/collections", "", bookmark)? } catch {
         DbError { status, message } => {
-            if status != 404 { fail DbError { status, message } }
+            if status != 404 || !bookmark.is_empty() { fail DbError { status, message } }
             let _ = request(q, config, .Post, "${config.url}/databases", "{\"name\":\"${config.database}\"}", "")?
+            // Every copy has to know it before something is written into it.
+            for _ in 0..50 { if (try ask(q, config, .Get, "/collections", "", "")).is_ok() { break } }
             "{}"
         }
     }
     for n in (std.json.decode<NamedPage>(listed) ?? NamedPage {}).items { have.push(n.name.clone()) }
-    for name in collections {
-        if have.contains(name) { continue }
-        let _ = ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")?
+    let missing: Vec<str> = []
+    for name in collections { if !have.contains(name) { missing.push(name.clone()) } }
+    while !missing.is_empty() {
+        let some: Vec<str> = []
+        while !missing.is_empty() && some.len() < NEW_COLLECTIONS { if missing.try_remove(0) is .Some(name) { some.push(name.clone()) } }
+        make_collections(q, config, some)?
     }
-    while send_batch(q, config)? > 0 {}
+    let tries: u64 = 0
+    loop {
+        let sent = try { send_batch(q, config)? } catch {
+            DbError { status, message } => {
+                tries += 1
+                if tries == 100 || !is_behind(status, message) { fail DbError { status, message } }
+                1
+            }
+        }
+        if sent == 0 { return }
+        continue
+    }
+}
+
+/// A copy that is still catching up says so, and a new one does not know the database yet. Both know it a moment later.
+pub fn is_behind(status: u16, message: str) -> bool { (status == 404 && message.contains("database_not_found")) || (status == 503 && message.contains("replication_catching_up")) }
+
+/// One request for all of them. The answers can come from copies that are a moment behind. So a collection that is there
+/// already is fine, and a new database that this copy does not know yet is asked for again.
+priv fn make_collections(q: std.sync.Mutex<Queue>, config: Config, names: Vec<str>) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    let list: Vec<str> = []
+    for name in names { list.push("{\"name\":\"$name\"}") }
+    let body = "{\"skipExisting\":true,\"collections\":[${std.text.join(list, ",")}]}"
+    for left in 0..100 {
+        let bookmark = q.with { mut s => s.bookmark.clone() }
+        let done = try { ask_patiently(q, config, .Post, "/collections/bulk/create", body, bookmark)? } catch {
+            DbError { status, message } => {
+                if left == 99 || !is_behind(status, message) { fail DbError { status, message } }
+                ""
+            }
+        }
+        if !done.is_empty() { return }
+    }
+}
+
+/// While Ichor starts, a copy of the database can still be catching up with the others. It waits some seconds itself before it
+/// says so, and the next try often reaches one that is ready.
+priv fn ask_patiently(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path: str, body: str, bookmark: str, max_bytes: u64 = MAX_RESPONSE) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    for i in 0..9 {
+        return request(q, config, method, "${config.url}/databases/${config.database}$path", body, bookmark, max_bytes) catch {
+            e => {
+                if i < 8 && e.status == 503 && e.message.contains("replication_catching_up") { continue }
+                fail e.clone()
+            }
+        }
+    }
+    fail DbError { status: 503, message: "TerraScale is catching up" }
 }
 
 priv fn ask(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     request(q, config, method, "${config.url}/databases/${config.database}$path", body, bookmark)?
 }
 
-priv fn request(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, url: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+priv fn request(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, url: str, body: str, bookmark: str, max_bytes: u64 = MAX_RESPONSE) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     try {
+        let reads = (method is .Get) || url.ends_with("/query")
         let req = http.ClientRequest.new(method, url).with_bearer(config.key)?
-            .with_max_response_bytes(64 * 1024 * 1024)
+            .with_max_response_bytes(max_bytes)
         if !body.is_empty() { req = req.with_json_body(body) }
         if !bookmark.is_empty() { req = req.with_header("X-TerraScale-Bookmark", bookmark)? }
         let resp = http.Client.execute(req)?
         let text = resp.text()?
         if resp.status < 200 || resp.status >= 300 { fail DbError { status: resp.status, message: text } }
+        // A copy that did not get as far as the bookmark in time answers all the same, with what it has. That is an older state.
+        let reached = resp.header("x-terrascale-bookmark-status") ?? "reached"
+        let behind = bookmark.is_empty() && (resp.header("x-terrascale-replication-status") ?? "") == "behind"
+        if reads && (reached != "reached" || behind) { fail DbError { status: 503, message: "replication_catching_up: this copy is behind" } }
         if resp.header("x-terrascale-bookmark") is .Some(mark) {
-            q.with { mut s => s.bookmark = mark.clone() }
-            std.sys.write_text("${config.folder}/bookmark", mark) catch { e => std.sys.Stdio.eprintln("bookmark: $e") }
+            // A reader must not take back the bookmark that a write has set meanwhile. Else a restart could miss that write.
+            q.with { mut s =>
+                if !mark.is_empty() && s.bookmark != mark && (!reads || s.bookmark == bookmark) {
+                    s.bookmark = mark.clone()
+                    std.sys.Fs.write_atomic("${config.folder}/bookmark", mark) catch { e => std.sys.Stdio.eprintln("bookmark: $e") }
+                }
+            }
         }
         text
     } catch {
         DbError { status, message } => fail DbError { status, message }
         http.ClientError.Request { .. } => fail DbError { status: 0, message: "TerraScale did not answer" }
+        http.ClientError.Response { status, kind: .BodyTooLarge { .. }, .. } => fail DbError { status, message: LARGE_PAGE.clone() }
         http.ClientError.Response { status, .. } => fail DbError { status, message: "TerraScale sent an unreadable answer" }
         _ => fail DbError { status: 0, message: "the TerraScale key is not a valid header" }
     }

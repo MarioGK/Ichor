@@ -1,0 +1,235 @@
+/// Settings, Models: what new threads start with, for everybody and for one project, the order, all on or off, and
+/// looking at the programs again.
+namespace journey
+
+pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open the catalog for the workspace god")?
+    b.enter(w)?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    b.step("Put a model in another place, and the picker follows")?
+    b.open("${w.origin}/settings/models")?
+    b.click_for("models.sort", .Any)?
+    b.look("model-order")?
+    let first = b.read("document.querySelector('#models-claude .model .strong').innerText")?
+    b.click_for("models.down", .Sends("/settings/models/down"))?
+    b.wait_for("the first one is the second now", "document.querySelectorAll('#models-claude .model .strong')[1].innerText === ${std.json.encode(first)}")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.wait_for("the picker has the same order", "[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value)[1].dataset.name === ${std.json.encode(first)}")?
+    b.open("${w.origin}/settings/models")?
+    b.click_for("models.sort", .Any)?
+    b.pick("models.up", first, .Sends("/settings/models/up"))?
+    b.wait_for("it is the first one again", "document.querySelector('#models-claude .model .strong').innerText === ${std.json.encode(first)}")?
+    let second_prov = ""
+    for candidate in ["antigravity", "codex"] {
+        if b.read("String(document.querySelectorAll('#models-$candidate .model').length >= 2)")? == "true" {
+            second_prov = candidate.clone()
+            break
+        }
+    }
+    if !second_prov.is_empty() {
+        let other_first = b.read("document.querySelector('#models-$second_prov .model .strong').innerText")?
+        b.pick("models.sort", if second_prov == "antigravity" { "Antigravity" } else { "Codex" }, .Any)?
+        b.pick("models.down", other_first, .Sends("/settings/models/down"))?
+        b.wait_for("second provider reordered independently", "document.querySelectorAll('#models-$second_prov .model .strong')[1].innerText === ${std.json.encode(other_first)} && document.querySelector('#models-claude .model .strong').innerText === ${std.json.encode(first)}")?
+        b.open("${w.origin}/settings/workspaces")?
+        b.click_for("workspace-model.model", .Text("All models"))?
+        b.wait_for("picker keeps independent order for both providers", "[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"$second_prov/\"]')].filter(e => e.value)[1]?.dataset.name === ${std.json.encode(other_first)} && [...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value)[0]?.dataset.name === ${std.json.encode(first)}")?
+        b.open("${w.origin}/settings/models")?
+        b.pick("models.sort", if second_prov == "antigravity" { "Antigravity" } else { "Codex" }, .Any)?
+        b.pick("models.up", other_first, .Sends("/settings/models/up"))?
+        b.wait_for("second provider restored", "document.querySelector('#models-$second_prov .model .strong').innerText === ${std.json.encode(other_first)}")?
+    }
+    b.proves("t3.models.order")
+
+    b.step("All shown models off and on, with a filter")?
+    b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
+    b.fill("models.find", "sonnet")?
+    b.click_for("models.all-off", .Sends("/settings/models/all"))?
+    b.fill("models.find", "")?
+    b.wait_for("every Sonnet is off and Opus is on", "((all, off) => all.filter(e => /sonnet/i.test(e.innerText)).every(off) && all.filter(e => /opus/i.test(e.innerText)).some(e => !off(e)))([...document.querySelectorAll('#models-claude .model')], e => e.querySelector('[role=switch]').getAttribute('aria-checked') === 'false')")?
+    let sonnet_hidden = b.read("String([...document.querySelectorAll('#models-claude .model')].filter(e => e.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'false').length)")?
+    b.wait_for("exact favorite and hidden counts", "document.querySelector('#models-claude .line .num')?.innerText.includes(', 1 favorite, $sonnet_hidden hidden')")?
+    b.click_for("models.all-on", .Sends("/settings/models/all"))?
+    b.wait_for("nothing is hidden", "document.querySelector('#models-claude').innerText.includes(', 1 favorite, 0 hidden')")?
+    b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
+
+    b.step("An own model is always there, is changed and goes")?
+    b.click_for("models.add", .Text("Save model"))?
+    b.fill("own-model.id", "claude-harbor-9")?
+    b.click_for("own-model.save", .Sends("/settings/models/own"))?
+    b.see("claude-harbor-9", "#models-claude")?
+    b.click_for("models.edit", .Text("Change claude-harbor-9"))?
+    b.fill("own-model.name", "Harbor Nine")?
+    b.click_for("own-model.save", .Sends("/settings/models/own"))?
+    b.see("Harbor Nine", "#models-claude")?
+    b.open("${w.origin}/settings/models")?
+    b.fill("models.find", "Harbor")?
+    b.click_for("models.all-off", .Text("There was nothing to switch."))?
+    b.fill("models.find", "")?
+    b.click_for("models.all-off", .Sends("/settings/models/all"))?
+    b.wait_for("custom model survives unfiltered bulk disable", "document.querySelector('#models-claude').innerText.includes('Harbor Nine') && document.querySelector('#models-claude').innerText.includes('Latest Haiku')")?
+    b.click_for("models.all-on", .Sends("/settings/models/all"))?
+    b.wait_for("all Claude models restored", "document.querySelector('#models-claude').innerText.includes(', 0 hidden')")?
+    b.proves("t3.models.hide")
+    b.open("${w.origin}/settings/workspaces")?
+    b.choose("workspace-model.model", "Harbor Nine")?
+    // No conversation runs with this catalog entry. Remove it while it is the saved selection.
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open("${w.origin}/settings/models")?
+    b.click_and_answer("models.remove", true, .Gone("Harbor Nine"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let gone = "#picker-list [value=\"claude/claude-harbor-9\"][aria-selected=true]"
+    b.see("Unavailable", gone)?
+    b.see("Choose another one.", gone)?
+    b.press("Escape")?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    b.proves("old.composer.model-gone")
+    b.open("${w.origin}/settings/models")?
+
+    b.step("Look at the programs now, and choose how often")?
+    let before = catalog_offers(w)?
+    b.click_for("models.refresh", .Text("look at the programs now."))?
+    catalog_newer(w, before)?
+    b.proves("old.composer.refresh-models")
+    b.open("${w.origin}/settings/models")?
+    b.see("The servers looked just now.")?
+    b.fill("models.every", "10")?
+    b.press("Enter")?
+    b.see("Enter 0, or 30 to 86400 seconds.")?
+    b.fill("models.every", "30")?
+    b.press("Enter")?
+    b.see("The servers look every 30 seconds.")?
+    catalog_newer(w, catalog_offers(w)?)?
+    b.fill("models.every", "0")?
+    b.press("Enter")?
+    b.see("The servers look only when you ask.")?
+    b.open("${w.origin}/settings/models")?
+    if b.value("models.every")? != "0" { fail Fault.Wrong("The interval was not kept") }
+    let stopped = catalog_offers(w)?
+    // Cross the interval just observed. A heartbeat must not count as a model check.
+    nap(36_000)
+    let later = catalog_offers(w)?
+    for (server, offer) in stopped {
+        if !later.any({ pair => pair.0 == server && pair.1.provider == offer.provider && pair.1.at == offer.at }) { fail Fault.Wrong("${offer.provider.title()} changed on $server with polling off") }
+    }
+    b.proves("t3.models.refresh")
+
+    b.step("A model that a server has for the first time is new")?
+    // Start the real worker with only the approved model, then let it publish its full catalog again.
+    b.open("${w.origin}/settings/servers")?
+    b.click_and_answer("fleet.remove", true, .Gone("Bot server"), "Bot server")?
+    w.stop_workers()?
+    let previous = w.worker_env.clone()
+    w.worker_env.push("ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}")
+    let restricted = try w.start_workers()
+    w.worker_env = previous
+    restricted?
+    let rows = "[...document.querySelectorAll('#models-claude .model')]"
+    modelsets_wait(mut b, "${w.origin}/settings/models", "only the approved model", "$rows.length === 1 && $rows[0].innerText.includes('Latest Haiku')")?
+    w.stop_workers()?
+    w.start_workers()?
+    modelsets_wait(mut b, "${w.origin}/settings/models", "the restored Claude catalog", "$rows.length > 3")?
+    b.open("${w.origin}/settings/workspaces")?
+    modelx_ready(mut b, "claude/haiku")?
+    b.wait_for("a mark for what is new, and none for what was there", "((all, is) => all.some(e => e.value !== 'claude/haiku' && is(e)) && !is(all.find(e => e.value === 'claude/haiku')))([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value), e => !!e.querySelector('.badge')?.textContent.includes('New'))")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.look("picker-new")?
+    b.pick("picker.star", "claude/haiku", .Sends("/settings/models/star"))?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("the favorite alone", "((all) => all.length === 1 && all[0].value === 'claude/haiku')([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()))")?
+    b.pick("picker.side", "claude/", .Any)?
+    b.wait_for("only Claude", "((all) => all.length > 3 && all.every(e => e.dataset.side === 'claude/'))([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()))")?
+    b.press("Escape")?
+    b.proves("t3.model.picker")
+    b.proves("old.composer.model-filter")
+
+    b.step("The automatic price list describes a newly offered model")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    modelsets_wait(mut b, "${w.origin}/settings/usage?view=prices", "a background update", "document.querySelector('#price-state')?.innerText.includes('prices of the public list, fresh')")?
+    let manifest = published_rates(w)?
+    if manifest.at == 0 || manifest.list.is_empty() { fail Fault.Wrong("No prices arrived in the background") }
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let candidate = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/claude-\"]')].find(e => e.dataset.name && e.querySelector('.badge')?.textContent === 'New' && /[KM] context/.test(e.textContent) && JSON.parse(e.dataset.efforts).length && e.title.includes('per million'))?.value || ''")?
+    if candidate.is_empty() { fail Fault.Wrong("No newly offered Claude model shows its name, context, levels and published prices") }
+    let found = false
+    for p in manifest.list {
+        if p.model != brain.price_name(candidate) || p.input == 0 || p.output == 0 { continue }
+        b.wait_for("the new model shows the fetched rates", "document.querySelector('[data-c=\"picker.row\"][value=\"$candidate\"]').title.includes('${brain.money(p.input)} input, ${brain.money(p.output)} output per million')")?
+        found = true
+    }
+    if !found { fail Fault.Wrong("$candidate was not in the automatic price list") }
+    b.press("Escape")?
+    b.proves("t3.models.manifest")
+
+    b.step("The picker says why a provider cannot be used, and leads to its setup")?
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.pick("picker.side", "antigravity/", .Any)?
+    b.see("Antigravity is switched off in this workspace.", "#model-picker")?
+    b.look("picker-off")?
+    b.click_for("picker.state", .Page("/settings/models"))?
+    b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
+    // A new workspace does not share server accounts. Leave the actual server sign-ins alone.
+    let _ = b.new_workspace(w, "Private catalog", "", false)?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.pick("picker.side", "claude/", .Any)?
+    b.see("Nobody has signed in to Claude in this workspace.", "#model-picker")?
+    b.click_for("accounts.go", .Page("/settings/accounts"))?
+    // Without a server no program is installed anywhere.
+    b.open("${w.origin}/settings/servers")?
+    b.click_and_answer("fleet.remove", true, .Text("No servers yet"), "Work server")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.pick("picker.side", "claude/", .Any)?
+    b.see("Claude is not installed on any server.", "#model-picker")?
+    b.click_for("picker.state", .Page("/settings/servers"))?
+    b.proves("t3.model.not-ready")
+}
+
+priv fn catalog_offers(w: World) -> Vec<(str, wire.Offer)> needs { Drive } fails { Fault } {
+    let out: Vec<(str, wire.Offer)> = []
+    let hosts = w.documents("hosts")?
+    if hosts.len() != 2 { fail Fault.Wrong("Expected both servers in the catalog") }
+    for row in hosts {
+        let host = std.json.decode<brain.Host>(row) ?? fail Fault.Wrong("Cannot read a server's catalog")
+        if !host.offers.any({ o => o.provider == .Claude && o.signed_in && o.models.contains("haiku") }) { fail Fault.Wrong("No signed-in Haiku on ${host.name}") }
+        for o in host.offers {
+            if o.at == 0 || o.version.is_empty() || (o.signed_in && o.models.is_empty()) { fail Fault.Wrong("Incomplete ${o.provider.title()} report on ${host.name}") }
+            out.push((host.name.clone(), o.clone()))
+        }
+    }
+    out
+}
+
+priv fn catalog_newer(w: World, before: Vec<(str, wire.Offer)>) needs { Drive } fails { Fault } {
+    let end = ticks() + 75_000
+    loop {
+        let after = catalog_offers(w)?
+        let stale = ""
+        for (server, o) in before {
+            if !after.any({ pair => pair.0 == server && pair.1.provider == o.provider && pair.1.at > o.at && !pair.1.version.is_empty() && pair.1.signed_in == o.signed_in && (!pair.1.signed_in || !pair.1.models.is_empty()) }) { stale = "${o.provider.title()} on $server" }
+        }
+        if stale.is_empty() { return }
+        if ticks() > end { fail Fault.Wrong("No fresh matching version, sign-in and model report for $stale") }
+        nap(1000)
+        continue
+    }
+}
+
+/// Loads a page again and again until something is on it that a server has to say first.
+priv fn modelsets_wait(mut b: Browser, url: str, what: str, condition: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 90_000
+    loop {
+        b.open(url)?
+        if b.read("String(!!($condition))")? == "true" { return }
+        if ticks() > end { fail Fault.Wrong("There never was $what") }
+        nap(1500)
+        continue
+    }
+}

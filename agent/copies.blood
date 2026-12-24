@@ -5,7 +5,7 @@ namespace agent
 /// Makes the folder `to` with the files of `from`, also those that are not committed. Files that Git ignores stay
 /// behind, because the setup command of the project makes them. A folder that exists already is not touched, so the
 /// order can be repeated.
-pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place, committed: bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     if to is .Scratch { thread } {
         check_id(thread)?
         let path = "${setup.data}/scratch/$thread"
@@ -20,7 +20,7 @@ pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place) needs { std.s
                 check_id(thread)?
                 check_branch(branch)?
                 let old = folder_of(setup, from)?
-                copy_worktree(setup, old, thread, branch)?
+                copy_worktree(setup, old, thread, branch, committed)?
                 return
             }
         }
@@ -74,13 +74,18 @@ priv fn copy_plain(setup: Setup, from: str, to: str) needs { std.sys.Process, st
 
 /// A second worktree at the same commit, on a branch of its own. What is not committed goes over as a tree: a copy of
 /// the index takes in every change, so the old folder does not change.
-priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str, committed: bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let trees = std.path.parent(old.path) catch { _ => fail Refused { text: "The old folder has no place." } }
     let path = "$trees/$thread"
     if has(path) { return }
     let held = hold(setup, old.lock)?
     defer std.sys.Fs.close_quiet(move held)
     let commit = head(setup, old.path)?
+    if committed {
+        let _ = git(setup, old.path, ["worktree", "prune"])?
+        let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit])?
+        return
+    }
     let real = git(setup, old.path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
     make_folder("${setup.data}/tmp")?
     let index = "${setup.data}/tmp/copy-${std.sys.Clock.now()}"
@@ -90,19 +95,23 @@ priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str) needs
     let _ = try std.sys.Fs.remove("$index.lock")
     let tree = match taken { .Ok(t) => t.clone(), .Err(e) => fail Refused { text: e.text.clone() } }
     let _ = git(setup, old.path, ["worktree", "prune"])?
-    let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit])?
+    let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit.clone()])?
     // The files of the tree come into the folder. Then the index goes back to the commit, so that they are changes again.
     let _ = git(setup, path, ["read-tree", "-u", "--reset", tree])?
     let _ = git(setup, path, ["reset", "-q"])?
+    // The clone is `repo.git` in the folder of the project. The copy can lie on another disk, beside the old folder.
+    let repo = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+    let home = std.path.parent(repo) catch { _ => fail Refused { text: "The clone of the project has no place." } }
+    keep_note(home, thread, TreeNote { plan: tree_note(home, std.path.file_name(old.path) ?? "").plan.clone(), path, start: commit })?
 }
 
 /// Every file of a folder as a tree of Git, also new ones.
-priv fn tree_of(setup: Setup, folder: str, index: str) -> str needs { std.sys.Process } fails { Refused } {
+pub fn tree_of(setup: Setup, folder: str, index: str) -> str needs { std.sys.Process } fails { Refused } {
     let _ = with_index(setup, folder, ["add", "-A"], index)?
     with_index(setup, folder, ["write-tree"], index)?.trim()
 }
 
-priv fn with_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
+pub fn with_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
     let out = git_raw(setup, folder, args, index)?
     if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr.trim(), 4000) } }
     out.stdout.clone()
@@ -116,27 +125,33 @@ priv layer Aside(heard: std.sync.Mutex<str>): Report {
     fn show(said: wire.Said) {}
 }
 
-/// Asks a model once, in an empty folder and without the tools of Noe.
-pub fn think(setup: Setup, order: str, what: wire.Question) -> str
+/// Asks a model once, in an empty folder and without the tools of Ichor.
+pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
-    let .Think { provider, model, account, prompt, gate, token, sign_in } = what else { fail Refused { text: "This is not a question for a model." } }
+    let setup: view Setup = crew.setup
+    let .Think { provider, model, effort, options, account, prompt, gate, token, sign_in, endpoints } = what else { fail Refused { text: "This is not a question for a model." } }
     if model.starts_with("-") { fail Refused { text: "$model is not a model." } }
+    if !may_run(provider, model) { fail Refused { text: "This server may not run ${provider.name()}/$model. ICHOR_RUN_MODELS says what it may." } }
     check_id(order)?
     let folder = "${setup.data}/tmp/think-$order"
     make_folder(folder)?
     defer { let _ = try std.sys.Fs.remove_tree(folder) }
     let turn = wire.Turn {
-        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider, model: model.clone(),
-        account: account.clone(), prompt: prompt.clone(), gate, token: token.clone(), sign_in: sign_in.clone(),
+        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider: provider.clone(), model: model.clone(), effort: effort.clone(),
+        account: account.clone(), options: options.clone(), prompt: prompt.clone(), gate, token: token.clone(), sign_in: sign_in.clone(), endpoints: endpoints.clone(),
     }
     let google = gate_google(setup, turn)?
     defer drop_google(google)
-    let env = gate_env(setup, turn, if gate { with_env(setup.env, "NOE_TOKEN", token) } else { setup.env.clone() })?
+    // A title or a suggestion needs none of the MCP servers of the person, also not those that are switched off here.
+    let view = mcp_google_view(setup.data, turn, google)?
+    defer drop_google(view)
+    let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "ICHOR_TOKEN", token) } else { setup.env.clone() })?)
+    env = endpoint_env(env, endpoints)
     let line = std.sync.Channel.new<Note>(1)
     defer std.sync.Channel.release(move line)
     let heard = std.sync.Mutex.new<str>("")
     defer drop_heard(move heard)
-    let end = run_aside(Job { turn, folder: folder.clone(), env, google: google.clone(), models: if gate { models_address(setup) } else { "" } }, line, heard)
+    let end = run_aside(Job { turn, folder: folder.clone(), env, google: if view.is_empty() { google.clone() } else { view.clone() }, models: if gate { models_address(setup) } else { "" } }, line, heard)
     if end.result != .Finished { fail Refused { text: if end.error.is_empty() { "The model gave no answer." } else { end.error.clone() } } }
     heard.with({ mut h => h.clone() })
 }

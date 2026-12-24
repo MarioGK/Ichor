@@ -1,0 +1,242 @@
+/// Tidying up worktrees and folders of threads on the workers. The rules belong to a workspace, and a project can have its
+/// own. The brain says which folders may go, and the server looks into each one and keeps what would be lost
+/// (`agent/sweep.blood`).
+namespace brain
+
+priv const CLEAN_DAY: u64 = 86_400_000
+priv const CLEAN_EVERY: u64 = 3_600_000
+/// What a person starts with settling, such as a last push, gets this long.
+priv const CLEAN_GRACE: u64 = 60_000
+
+pub struct CleanRules {
+    pub on: bool = false,
+    /// "" keeps worktrees with changes, "any" with any file that Git does not have, "tracked" only with edited files.
+    pub keep: str = "",
+    /// Days, or nothing.
+    pub quiet: Option<u64> = Option.None,
+    pub settled: Option<u64> = Option.None,
+    pub merged: bool = false,
+    pub unchanged: bool = false,
+    pub deleted: bool = false,
+}
+
+priv fn clean_days(text: str) -> Option<u64> { (try std.num.parse_u64(text)).ok() }
+
+pub fn World.clean_rules(w: World, project: str, workspace: str) -> CleanRules {
+    let mode = if project.is_empty() { "" } else { w.pref(.Project(project.clone()), "trees.mode") }
+    if mode == "off" { return CleanRules {} }
+    let of: Whose = if mode == "own" { .Project(project.clone()) } else { .Workspace(workspace.clone()) }
+    let r = CleanRules {
+        keep: w.pref(of, "trees.keep"), quiet: clean_days(w.pref(of, "trees.quiet")), settled: clean_days(w.pref(of, "trees.settled")),
+        merged: w.pref(of, "trees.merged") == "on", unchanged: w.pref(of, "trees.unchanged") == "on", deleted: w.pref(of, "trees.deleted") == "on",
+    }
+    r.on = r.quiet.is_some() || r.settled.is_some() || r.merged || r.unchanged
+    r
+}
+
+/// Whether the server looks at the folder of this thread right now, so that no turn may start in it.
+pub fn World.is_swept_now(w: World, thread: str) -> bool {
+    match w.seen.get_view("sweeping") { .Some(a) => a.text.contains("|$thread|"), .None => false }
+}
+
+/// Why a folder must stay, whatever the rules say.
+priv fn World.tree_in_use(w: World, t: Thread) -> str {
+    if !t.turn.is_empty() || !t.queue.is_empty() || (t.state != .Idle && t.state != .Failed) { return "The thread works." }
+    if w.git_busy(t.id) || w.looks.values().any({ l => l.part == "switch:${t.id}" || l.part == "discard:${t.id}" }) { return "Git is busy in this folder." }
+    if !t.copy_from.is_empty() || w.is_preparing(t.id) { return "The thread is being prepared." }
+    if w.threads.rows.values().any({ x => x.folder == t.id }) { return "Another thread works in this folder." }
+    // A shell keeps its folder, also while nobody looks. A command that ended does not.
+    for x in w.shells_of(t.id) { if !x.ended { return "A terminal is open in it." } }
+    if w.mission_of(t) is .Some(m) { if m.state != .Done && m.state != .Dropped { return "Its quest is still open." } }
+    if w.routines.rows.values().any({ r => r.thread == t.id && !r.paused }) { return "A routine works in it." }
+    ""
+}
+
+/// Whether the thread has a folder of its own on a server, and nobody tidied it away yet.
+priv fn World.has_folder(w: World, t: Thread) -> bool {
+    if t.host.is_empty() || !t.folder.is_empty() || w.has_suite(t) || !w.pref(.Thread(t.id.clone()), "git.gone").is_empty() { return false }
+    match w.place_of(t, t.branch) { .Project { thread, .. } => thread == t.id, .Scratch { .. } => true, _ => false }
+}
+
+/// The folders that a server may look at, with the reason, and those that stay without looking.
+priv fn World.sweep_list(w: World, host: str, workspace: Option<str>, keep: str) -> (Vec<wire.SweepTree>, Vec<wire.SweptTree>) needs { std.sys.Clock } {
+    let at = now()
+    let go: Vec<wire.SweepTree> = []
+    let stay: Vec<wire.SweptTree> = []
+    let own: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.host == host { own.push(t.clone()) } })
+    for t in own {
+        if workspace is .Some(id) { if t.workspace != id { continue } }
+        if !w.has_folder(t) { continue }
+        let r = w.clean_rules(t.project, t.workspace)
+        if !r.on || r.keep != keep { continue }
+        let why = ""
+        if r.quiet is .Some(days) { if t.updated + days * CLEAN_DAY <= at { why = "No activity for ${std.num.max(days, (at - std.num.min(at, t.updated)) / CLEAN_DAY)} days." } }
+        if r.settled is .Some(days) {
+            let since = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "git.settled")) ?? at
+            if t.settled && since + days * CLEAN_DAY + CLEAN_GRACE <= at { why = if days == 0 { "The thread is settled." } else { "Settled for $days days." } }
+        }
+        let when: Vec<str> = []
+        if why.is_empty() && !t.project.is_empty() {
+            if r.merged { when.push("merged") }
+            if r.unchanged && (t.settled || t.is_archived()) { when.push("unchanged") }
+        }
+        if why.is_empty() && when.is_empty() { continue }
+        let busy = w.tree_in_use(t)
+        if !busy.is_empty() { stay.push(wire.SweptTree { thread: t.id.clone(), kind: if t.project.is_empty() { "scratch" } else { "tree" }, why: busy }) }
+        else { go.push(wire.SweepTree { thread: t.id.clone(), place: w.place_of(t, w.own_branch(t)), when, why }) }
+    }
+    (go, stay)
+}
+
+/// Looks at every connected worker. A person asks for one workspace, the clock for all of them.
+pub fn World.start_sweep(mut w: World, workspace: Option<str>, by_hand: bool) -> bool needs { Change } {
+    if w.looks.values().any({ l => l.part.starts_with("sweep:") }) { return false }
+    w.note_settled()
+    let known: Vec<str> = []
+    w.threads.rows.for_each({ id, t =>
+        known.push(id.clone())
+        if !t.folder.is_empty() { known.push(t.folder.clone()) }
+    })
+    for id in w.routines.rows.keys() { known.push(id.clone()) }
+    for id in w.missions.rows.keys() { known.push(id.clone()) }
+    for id in ["shared", "skills"] { known.push(id.clone()) }
+    let captures = std.num.parse_u64(w.pref(.Workspace(""), "trees.captures")) ?? 0
+    let logs = std.num.parse_u64(w.pref(.Workspace(""), "trees.logs")) ?? 0
+    let hosts: Vec<str> = []
+    for h in w.hosts.rows.values() { if h.git && h.machine.is_empty() && w.reachable(h.id) { hosts.push(h.id.clone()) } }
+    let names = "|"
+    let asked = false
+    let report = CleanReport { at: now(), by_hand }
+    for host in hosts {
+        for keep in ["", "any", "tracked"] {
+            let (go, stay) = w.sweep_list(host, workspace, keep)
+            for s in stay {
+                if report.trees.len() < 200 { report.trees.push(CleanEntry { host: host.clone(), tree: s.clone() }) } else { report.more += 1 }
+            }
+            // One question of each server also names lost folders and old files.
+            if go.is_empty() && !(keep == "" && (by_hand || captures + logs > 0)) { continue }
+            for g in go { names.push("${g.thread}|") }
+            asked = true
+            w.look(host, .Scratch { thread: "sweep" }, .Agent(.Git(.Sweep { trees: go, known: known.clone(), keep: keep.clone(), captures: if keep == "" { captures } else { 0 }, logs: if keep == "" { logs } else { 0 } })), "sweep:$keep:$host")
+        }
+    }
+    if asked { w.seen.insert("sweeping", Answer { text: names, at: now() }) }
+    if asked || by_hand { w.seen.insert("swept", Answer { text: std.json.encode(report), at: now() }) }
+    w.touch_cleaned()
+    asked
+}
+
+@derive(std.Json)
+pub struct CleanEntry { pub host: str = "", pub tree: wire.SweptTree = wire.SweptTree {} }
+@derive(std.Json)
+pub struct CleanReport { pub at: u64 = 0, pub by_hand: bool = false, pub trees: Vec<CleanEntry> = [], pub more: u64 = 0, pub errors: Vec<str> = [] }
+
+pub fn World.clean_report(w: World) -> Option<CleanReport> {
+    let a = w.seen.get_view("swept")?
+    (try std.json.decode<CleanReport>(a.text)).ok()
+}
+
+pub fn World.sweep_done(mut w: World, part: str, answer: Answer) needs { Change } {
+    let host = split_part(split_part(part).1).1
+    let report = w.clean_report() ?? CleanReport { at: now() }
+    let got = std.json.decode<wire.Swept>(answer.text) ?? wire.Swept {}
+    if !answer.error.is_empty() { report.errors.push("${w.host_name(host)}: ${answer.error}") }
+    for s in got.trees {
+        if s.outcome == "gone" || s.outcome == "removed" {
+            if s.kind == "tree" { got.gone.push(s.thread.clone()) }
+        }
+        if s.outcome == "gone" { continue }
+        if report.trees.len() < 200 { report.trees.push(CleanEntry { host: host.clone(), tree: s.clone() }) } else { report.more += 1 }
+    }
+    for id in got.gone {
+        let .Some(t) = w.threads.find(id) else { continue }
+        if t.host != host || !w.is_swept_now(id) { continue }
+        w.set_pref(.Thread(id.clone()), "git.gone", "${now()}")
+        let _ = w.seen.remove("diff:$id")
+        let _ = w.seen.remove("git:$id")
+        w.touch("git:$id")
+        w.touch("head:$id")
+    }
+    report.more += got.more
+    w.seen.insert("swept", Answer { text: std.json.encode(report), at: now() })
+    let _ = w.seen.remove(part)
+    if !w.looks.values().any({ l => l.part.starts_with("sweep:") }) { let _ = w.seen.remove("sweeping") }
+    w.touch_cleaned()
+    w.dispatch()
+}
+
+/// Remembers since when a thread is settled, whoever settled it.
+priv fn World.note_settled(mut w: World) needs { Change } {
+    let fresh: Vec<str> = []
+    let open: Vec<str> = []
+    w.threads.rows.for_each({ id, t =>
+        let have = !w.pref(.Thread(id.clone()), "git.settled").is_empty()
+        if t.settled && !have && !t.host.is_empty() { fresh.push(id.clone()) }
+        if !t.settled && have { open.push(id.clone()) }
+    })
+    for id in fresh { w.set_pref(.Thread(id.clone()), "git.settled", "${now()}") }
+    for id in open { w.set_pref(.Thread(id.clone()), "git.settled", "") }
+}
+
+/// At the start, every hour, and soon after a rule changed.
+pub fn World.tick_cleanup(mut w: World) needs { Change } {
+    let at = now()
+    let last = match w.seen.get_view("sweep-clock") { .Some(a) => a.at, .None => w.born }
+    // The servers need a moment to connect after a start.
+    let wait = if w.seen.contains("sweep-clock") { CLEAN_EVERY } else { 60_000 }
+    if at < last + wait { return }
+    w.seen.insert("sweep-clock", Answer { at })
+    let _ = w.start_sweep(.None, false)
+}
+
+priv fn World.touch_cleaned(mut w: World) { for id in w.workspace_ids() { w.touch("cleaned:$id") } }
+
+pub fn World.clean_soon(mut w: World) needs { std.sys.Clock } { let _ = w.seen.remove("sweep-clock") }
+
+pub fn World.host_name(w: World, id: str) -> str { match w.hosts.find(id) { .Some(h) => h.name.clone(), .None => "A server that is gone" } }
+
+/// The report on the page of worktrees.
+pub fn World.draw_cleaned(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "cleaned"), ("class", "stack")])
+    let busy = w.looks.values().any({ l => l.part.starts_with("sweep:") })
+    if busy { kit.badge(mut h, .Busy, "Cleaning up") }
+    if w.clean_report() is .Some(r) {
+        // Whoever sees one workspace learns nothing about the others. What belongs to nobody is shown in the first one.
+        r.trees.retain({ e => match w.threads.find(e.tree.thread) { .Some(t) => t.workspace == workspace, .None => workspace.is_empty() } })
+        let won: u64 = 0
+        let removed: u64 = 0
+        let kept: u64 = 0
+        let failed: u64 = 0
+        for e in r.trees {
+            if e.tree.outcome == "removed" { removed += 1; won += e.tree.bytes }
+            if e.tree.outcome == "kept" { kept += 1 }
+            if e.tree.outcome == "failed" { failed += 1 }
+        }
+        if !busy { kit.elem(mut h, "p", [("class", "num")], "${kit.ago(r.at, now())}: $removed removed, $kept kept${if failed > 0 { ", $failed failed" } else { "" }}. ${bytes_text(won)} are free again.") }
+        for e in r.errors { kit.say(mut h, "wrong", e) }
+        let words: [(str, str, kit.Tone); 4] = [("removed", "Removed", .Good), ("kept", "Kept", .Idle), ("failed", "Failed", .Bad), ("orphan", "No thread", .Ask)]
+        for o in words {
+            if !r.trees.any({ e => e.tree.outcome == o.0 }) { continue }
+            kit.div(mut h, "list")
+            for e in r.trees {
+                if e.tree.outcome != o.0 { continue }
+                kit.div(mut h, "clean-row")
+                kit.badge(mut h, o.2, o.1)
+                kit.div(mut h, "grow")
+                if w.threads.find(e.tree.thread) is .Some(t) { kit.elem(mut h, "a", [("href", "/t/${t.id}"), ("data-c", "cleaned.thread")], t.title) }
+                else { kit.elem(mut h, "span", [("class", "code-path")], if e.tree.path.is_empty() { e.tree.kind } else { e.tree.path }) }
+                kit.say(mut h, "muted small", "${e.tree.why} ${w.host_name(e.host)}")
+                kit.end(mut h)
+                if e.tree.bytes > 0 { kit.elem(mut h, "span", [("class", "muted small num")], bytes_text(e.tree.bytes)) }
+                kit.end(mut h)
+            }
+            kit.end(mut h)
+        }
+        if r.more > 0 { kit.say(mut h, "muted small", "${r.more} more are not listed.") }
+        if r.trees.is_empty() && !busy { kit.say(mut h, "muted", "No folder fits the rules.") }
+    } else if !busy { kit.say(mut h, "muted", "Nothing was cleaned up since Ichor started.") }
+    kit.end(mut h)
+    h.finish()
+}

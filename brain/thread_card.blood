@@ -1,0 +1,36 @@
+/// The card beside a link to a thread, for somebody who rests on it.
+namespace brain
+
+/// "4m", "3h" or "2d".
+pub fn short_ago(at: u64, now: u64) -> str {
+    let s = if now > at { (now - at) / 1000 } else { 0 }
+    if s < 60 { "now" } else if s < 3600 { "${s / 60}m" } else if s < 86_400 { "${s / 3600}h" } else { "${s / 86_400}d" }
+}
+
+/// `POST /card/t/<id>`: what a row does not say, for somebody who rests on it.
+pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
+    if q.at(1) != "t" { return .Missing }
+    let .Some(t) = w.threads.rows.get_cloned(q.at(2)) else { return .Missing }
+    let s = w.status_of(t)
+    let at = now()
+    let h = http.HtmlBuf.new()
+    kit.elem(mut h, "b", [("translate", "no")], w.chat_name(t))
+    kit.div(mut h, "line card-state")
+    kit.dot(mut h, s.tone, s.word)
+    kit.elem(mut h, "span", [], if t.is_archived() { "Archived" } else if t.settled { "Settled" } else if s.tone == .Busy { "Working for ${kit.duration(at - s.since)}" } else { s.word })
+    kit.end(mut h)
+    let facts: Vec<(str, str)> = []
+    if w.projects.find(t.project) is .Some(p) { facts.push((kit.sign_of("Projects"), p.name.clone())) }
+    if w.bots.find(t.bot) is .Some(b) { facts.push((kit.sign_of("God"), if w.agents.find(t.agent) is .Some(a) { "${b.name}, ${a.name}" } else { b.name.clone() })) }
+    if !t.branch.is_empty() { facts.push(("fork", t.branch.clone())) }
+    if w.hosts.find(t.host) is .Some(x) { facts.push((kit.sign_of("Servers"), if w.online(x.id) { x.name.clone() } else { "${x.name}, offline" })) }
+    if !t.model.is_empty() { facts.push((kit.sign_of("Models"), model_key(t.provider, t.model))) }
+    facts.push(("clock", "Last used ${ago(t.updated, at)}, started ${ago(t.created, at)}"))
+    for f in facts {
+        kit.div(mut h, "card-fact")
+        kit.icon(mut h, f.0)
+        kit.elem(mut h, "span", [], f.1)
+        kit.end(mut h)
+    }
+    .Draw(h.finish().into_str())
+}

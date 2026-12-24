@@ -1,0 +1,67 @@
+/// How threads are read: what a screen reader hears and the title of the window. Widths, letters and hiding private data are
+/// choices of the look, see `look.blood`. These here belong to a browser and not to a person, so `web/reading.js` keeps them
+/// there, and the brain only draws the page.
+namespace brain
+
+pub fn World.reading_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Reading")
+    kit.card(mut h, "Reading", "")
+    kit.say(mut h, "muted", "These hold for this browser, right away.")
+    kit.open(mut h, "form", [("class", "form"), ("id", "reading"), ("data-on:submit__prevent", "true")])
+    reading_menu(mut h, "announce", "What a screen reader hears", [("", "Only the status"), ("messages", "Status and messages"), ("all", "Everything")], "Status is the start of a turn, when it needs you, and its end. Everything also names the current step.")
+    reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working or Needs your input, then the thread and its project. Others can see it on a shared screen.")
+    reading_switch(mut h, "modifier", "Send with Ctrl or Command + Enter", "Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.")
+    reading_switch(mut h, "quietTab", "Hide notification badges", "Keep unread activity counts out of the tab title, icon and installed app badge on this device.")
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    kit.card(mut h, "Earlier device settings", "Bring over drafts, sidebar width and appearance from an older Ichor or T3 browser storage export. Existing choices stay. The file and recovered text stay on this device.")
+    kit.button(mut h, "legacy.device", "Import browser data", "", .Plain, .Here("ichor.importDevice()"))
+    h.raw("<p id=\"legacy-status\" role=\"status\"></p><div class=\"ops-list\" id=\"legacy-drafts\"></div>")
+    kit.end(mut h)
+    keyboard_help(mut h)
+    h.raw("</div></div>")
+    Page { title: "Reading", main: h.finish() }
+}
+
+priv fn reading_menu(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, hint: str) {
+    menu_field(mut h, label)
+    select(mut h, "reading.$name", name, label, options, "")
+    if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
+    kit.close(mut h, "label")
+}
+
+priv fn reading_switch(mut h: http.HtmlBuf, name: str, label: str, hint: str) {
+    kit.open(mut h, "label", [("class", "reading-switch")])
+    kit.open(mut h, "input", [("type", "checkbox"), ("name", name.clone()), ("value", "on"), ("data-c", "reading.$name")])
+    kit.open(mut h, "span", [])
+    kit.elem(mut h, "span", [("class", "label")], label)
+    kit.elem(mut h, "small", [("class", "muted")], hint)
+    kit.close(mut h, "span")
+    kit.close(mut h, "label")
+}
+
+/// What the script reads about the thread on the page. It is drawn with the head, so it changes with the state.
+pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let state = if t.turn.is_empty() { "" } else { "working" }
+    if !w.asks_here(t.id).is_empty() { state = "input" }
+    let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+    kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project), ("data-plan", if w.plans(t) { "on" } else { "off" })])
+    kit.close(mut h, "span")
+}
+
+/// The author of a message as a heading that only a screen reader finds, so that it can go from message to message.
+pub fn World.message_heading(w: World, mut h: http.HtmlBuf, i: Item) {
+    if i.kind != .Text && i.kind != .Plan { return }
+    let who = match i.author {
+        .Person | .Bot => w.name_from(i.from), .Ichor => "Ichor"
+        .Model => match w.threads.rows.get_cloned(i.thread) {
+            .Some(t) => { if t.bot.is_empty() { t.provider.title() } else { w.voice_of(t) } }
+            .None => "Model"
+        }
+    }
+    kit.elem(mut h, "h3", [("class", "only-heard")], who)
+}

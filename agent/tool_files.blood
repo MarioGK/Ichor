@@ -1,0 +1,16 @@
+namespace agent
+
+pub fn stage_attachment(setup: Setup, folder: str, thread: str, file: str, name: str, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    check_id(thread)?
+    check_id(file)?
+    let source = inside(folder, path)?
+    let st = std.sys.Fs.stat(source) catch { e => fail refused(e) }
+    if st.kind != .File || st.len > wire.ATTACH_BYTES { fail Refused { text: "Choose a regular file of at most 50 MB." } }
+    let dest = "${setup.data}/attachments/$thread/$file"
+    make_folder(dest)?
+    let target = inside(dest, name)?
+    std.sys.Fs.copy_file(source, target) catch { e => fail refused(e) }
+    let size = (std.sys.Fs.stat(target) catch { e => fail refused(e) }).len
+    if size != st.len { fail Refused { text: "The file changed while it was being attached." } }
+    "$size"
+}

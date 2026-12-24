@@ -1,0 +1,70 @@
+/// A collection of repositories is a plain folder. Existing checkouts are never overwritten.
+namespace agent
+
+pub fn prepare_repositories(setup: Setup, plan: wire.RepositoryPlan) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_id(plan.id)?
+    let creating = !plan.slug.is_empty()
+    let root = plan.root.clone()
+    if creating {
+        check_id(plan.slug)?
+        if root.starts_with("~/") { root = "${env_get(setup.env, "HOME")}/${root[2..root.len()]}" }
+        if !root.starts_with("/") { fail Refused { text: "Choose an absolute folder for new projects." } }
+        make_folder(root)?
+    }
+    root = project_path(setup, root)?
+    let folder = if creating { "$root/${plan.slug}" } else { root.clone() }
+    let held = hold(setup, "folder-${url_key(folder)}")?
+    defer std.sys.Fs.close_quiet(move held)
+    if !plan.detach.is_empty() {
+        check_id(plan.detach)?
+        let from = "$folder/${plan.detach}"
+        if creating || !has("$from/.git") || (std.sys.Fs.resolve(from) ?? "") != from { fail Refused { text: "The repository moved. Refresh the project." } }
+        if git(setup, from, ["worktree", "list", "--porcelain"])?.lines().filter({ line => line.starts_with("worktree ") }).len() > 1 { fail Refused { text: "Remove the worktrees of this repository first." } }
+        let kept = "$folder/.removed-${plan.detach}-${plan.id}"
+        std.sys.Fs.rename(from, kept) catch { e => fail refused(e) }
+        return kept
+    }
+    if plan.sources.is_empty() || plan.sources.len() > wire.PROJECT_REPOS_MOST || (!creating && plan.sources.len() != 1) { fail Refused { text: "Choose repositories to add." } }
+    let part = "$root/.adding-${plan.id}"
+    let final = if creating { folder.clone() } else { "$folder/${plan.sources[0].alias}" }
+    if (try std.sys.Fs.lstat(final)).is_ok() { fail Refused { text: "A folder named $final exists already." } }
+    std.sys.Fs.create_dir(part) catch { e => fail refused(e) }
+    defer { let _ = try std.sys.Fs.remove_tree(part) }
+    for source in plan.sources {
+        check_id(source.alias)?
+        check_branch(source.branch)?
+        let to = "$part/${source.alias}"
+        if source.address.starts_with("/") {
+            // Copy the working files, never the original checkout's hooks, sign-ins or worktree pointers.
+            let from = project_path(setup, source.address)?
+            let data = std.sys.Fs.resolve(setup.data) ?? setup.data
+            if !is_folder("$from/.git") || (try std.sys.Fs.read_link("$from/.git")).is_ok() || from == "/" || root == from || root.starts_with("$from/") || data.starts_with("$from/") { fail Refused { text: "Choose a separate, complete Git checkout to copy." } }
+            if (git(setup, from, ["branch", "--show-current"]) ?? "").trim() != source.branch { fail Refused { text: "The folder is not on ${source.branch}. Choose its current branch to include local edits." } }
+            let _ = git(setup, part, ["clone", "--quiet", "--no-local", "--no-checkout", "--branch", source.branch.clone(), "--", from.clone(), to.clone()])?
+            let _ = git(setup, to, ["remote", "remove", "origin"])?
+            let _ = git(setup, to, ["read-tree", "HEAD"])?
+            for entry in (std.sys.Fs.list(from) catch { e => fail refused(e) }) {
+                if std.text.ascii_lower_str(entry.name) == ".git" { continue }
+                let cmd = std.sys.command("cp")
+                cmd.args = ["-a", "--", "$from/${entry.name}", to.clone()]
+                cmd.timeout_ns = 600_000_000_000
+                let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+                if !(out.status is .Code(0)) { fail Refused { text: "Could not copy ${source.alias}. The source is unchanged." } }
+            }
+        } else {
+            check_url(source.address)?
+            let _ = git(setup, part, ["clone", "--quiet", "--branch", source.branch.clone(), "--", source.address.clone(), to.clone()])?
+        }
+    }
+    let ready = if creating { part.clone() } else { "$part/${plan.sources[0].alias}" }
+    if (try std.sys.Fs.lstat(final)).is_ok() { fail Refused { text: "The destination is now in use." } }
+    std.sys.Fs.rename(ready, final) catch { e => fail refused(e) }
+    folder
+}
+
+/// The value of a variable in the list `NAME=value` that a program gets.
+priv fn env_get(env: Vec<str>, name: str) -> str {
+    let prefix = "$name="
+    for e in env { if e.starts_with(prefix) { return e[prefix.len()..e.len()].clone() } }
+    ""
+}

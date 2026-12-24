@@ -1,0 +1,30 @@
+/// Charges that other programs on this machine write into files: each line of `fleet-feeds/*.jsonl` in the data folder is
+/// one, in JSON. How far each file was read is kept, so a line is reported once, and one without its end waits.
+namespace agent
+
+priv const FEED_PIECE: u64 = 200_000
+
+pub fn read_feeds(setup: Setup) needs { Report, std.sys.Fs, std.sys.Stdio } {
+    let folder = "${setup.data}/fleet-feeds"
+    if !has(folder) { return }
+    let files = std.sys.Fs.list(folder) catch { e => { std.sys.Stdio.eprintln("Cannot list spending logs: $e"); return } }
+    for f in files {
+        if !f.name.ends_with(".jsonl") { continue }
+        let mark = "$folder/.${f.name}.read"
+        let from = std.num.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
+        let all = std.sys.Fs.read("$folder/${f.name}") catch { e => { std.sys.Stdio.eprintln("Cannot read a spending log: $e"); continue } }
+        // A file that became shorter is a new one.
+        if from > all.len() { from = 0 }
+        let to = from
+        let lines: Vec<wire.FeedLine> = []
+        for i in from..all.len() {
+            if all[i] != 10 { continue }
+            if i > to { lines.push(wire.FeedLine { at: to, text: std.text.from_utf8_lossy(all.view_of()[to..i]) }) }
+            to = i + 1
+            if to - from > FEED_PIECE { break }
+        }
+        if to == from { continue }
+        if !lines.is_empty() { Report.say(.Charges { file: f.name.clone(), lines }) }
+        std.sys.Fs.write_atomic(mark, "$to") catch { e => std.sys.Stdio.eprintln("Cannot save the spending log position: $e") }
+    }
+}

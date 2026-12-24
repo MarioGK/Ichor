@@ -10,6 +10,10 @@ Package {
         Dep { name: "wire" }
         // Describes tools for models.
         Dep { name: "kit", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]
     // For `std.os.Libc`, which `pty` reads and writes with.
     ffi: Ffi {}

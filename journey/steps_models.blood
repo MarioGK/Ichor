@@ -2,7 +2,7 @@
 /// here starts a turn, so models that are not for tests can be chosen.
 namespace journey
 
-pub fn models_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Every model of Claude is listed, and the search finds one")?
     b.enter(w)?
     b.click_for("side.settings", .Text("Tidy hour"))?
@@ -22,81 +22,95 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.fill("models.find", "")?
     b.see("Latest Opus", "#models-claude")?
 
-    b.step("Switch a model off, give one a star and choose the default")?
+    b.step("Choose the workspace god's model and open its small text settings")?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    b.open("${w.origin}/settings/models")?
+    b.click_for("models.texts", .Page("/settings/texts"))?
+    b.see("Titles")?
+    b.open("${w.origin}/settings/models")?
+    b.step("Switch a model off and give one a star")?
     b.pick("models.switch", "Latest Sonnet", .Sends("/settings/models/switch"))?
     model_shows(mut b, "Latest Sonnet", "models.switch", "aria-checked", "false")?
     b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
     model_shows(mut b, "Latest Opus", "models.star", "aria-pressed", "true")?
-    b.pick("models.default", "Latest Haiku", .Sends("/settings/models/default"))?
-    b.wait_for("Haiku is the default", "${model_line("Latest Haiku")}?.querySelector('.badge')?.innerText === 'Default'")?
+    b.wait_for("Haiku is the default", "${model_line("Latest Haiku")}?.querySelector('.badge')?.innerText === 'Workspace god'")?
     b.look("models-changed")?
 
     b.step("The default model and its provider stay on")?
-    b.pick("models.switch", "Latest Haiku", .Text("Choose another default first."))?
+    b.pick("models.switch", "Latest Haiku", .Text("Choose a different model in Workspaces first."))?
     model_shows(mut b, "Latest Haiku", "models.switch", "aria-checked", "true")?
-    b.pick("models.provider", "Claude", .Text("Choose a default of another provider first."))?
+    b.pick("models.provider", "Claude", .Text("Choose a different provider for the workspace god first."))?
     b.see("Latest Haiku", "#models-claude")?
+
+    b.step("All models of a provider on, or only the default, which always stays")?
+    let count = "document.querySelector('#models-claude .line .num').innerText"
+    b.pick("models.only", "Only the god’s model", .Sends("/settings/models/only"))?
+    b.wait_for("one model is on, and it is the default", "$count.startsWith('1 of ') && ${model_line("Latest Haiku")}.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked') === 'true'")?
+    b.look("models-only")?
+    b.pick("models.all-on", "Claude", .Sends("/settings/models/all"))?
+    b.wait_for("all are on", "(m => m && m[1] === m[2])($count.match(/^(\\d+) of (\\d+) on/))")?
+    b.proves("old.providers.models")
+    b.pick("models.switch", "Latest Sonnet", .Sends("/settings/models/switch"))?
+    model_shows(mut b, "Latest Sonnet", "models.switch", "aria-checked", "false")?
 
     b.step("The choices are kept")?
     b.open("${w.origin}/settings/models")?
     model_shows(mut b, "Latest Sonnet", "models.switch", "aria-checked", "false")?
     model_shows(mut b, "Latest Opus", "models.star", "aria-pressed", "true")?
-    b.open("${w.origin}/settings")?
-    if b.value("settings.model")? != "claude/haiku" { fail Fault.Wrong("General does not show the default model that was chosen under Models") }
-
     b.step("Menus show favorites first and leave out what is off")?
     // Menus have only what a signed-in server offers.
     let _ = w.model(.Claude)?
-    b.open(w.origin)?
-    b.wait_for("Opus under Favorites, Haiku below and no Sonnet", """
-        (menu => menu.querySelector('optgroup')?.label === 'Favorites' &&
-          menu.querySelector('optgroup option')?.value === 'claude/opus' &&
-          !!menu.querySelector('optgroup[label=Claude] option[value="claude/haiku"]') &&
-          !menu.querySelector('option[value="claude/sonnet"]'))(document.querySelector('[data-c="composer.model"]'))
-        """)?
-    b.choose("composer.model", "claude/haiku")?
-    b.wait_for("the menu of efforts has what the model takes", """
-        (menu => [...document.querySelector('[data-c="composer.effort"]').options].slice(1).map(o => o.value).join(' ') === menu.selectedOptions[0].dataset.efforts)(document.querySelector('[data-c="composer.model"]'))
-        """)?
-
-    b.step("Start a new thread with a model from the palette")?
-    b.click_for("palette.open", .Text("Find or open"))?
-    b.fill("palette.search", "haiku")?
-    b.pick("palette.model", "Latest Haiku", .Page("/?model="))?
-    if b.value("composer.model")? != "claude/haiku" { fail Fault.Wrong("The new thread has another model than the palette said") }
-
-    b.step("A routine keeps its model when that is switched off")?
-    b.open("${w.origin}/routines/new")?
-    b.fill("routines.name", "New year")?
-    b.fill("routines.instructions", "Say happy new year.")?
-    b.choose("routines.model", "claude/opus")?
-    b.fill("routines.schedule", "0 0 1 1 *")?
-    b.click_for("routines.save", .Page("/routines/ro_"))?
-    let routine = b.where()?
+    b.step("An independent browser sees hidden models and the server's order of favorites")?
     b.open("${w.origin}/settings/models")?
-    b.pick("models.switch", "Latest Opus", .Sends("/settings/models/switch"))?
-    model_shows(mut b, "Latest Opus", "models.switch", "aria-checked", "false")?
-    b.open("$routine/edit")?
-    if b.value("routines.model")? != "claude/opus" { fail Fault.Wrong("The routine lost its model") }
-    b.open(w.origin)?
-    b.wait_for("a new thread cannot choose it", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value=\"claude/opus\"]')")?
-    b.open(routine)?
-    b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
+    b.pick("models.star", "Latest Haiku", .Sends("/settings/models/star"))?
+    model_shows(mut b, "Latest Haiku", "models.star", "aria-pressed", "true")?
+    let other = Browser.start("${w.folder}/models-device", "${b.shots}/models-device")?
+    defer Browser.stop(move other)
+    other.enter(w)?
+    other.open("${w.origin}/settings/workspaces")?
+    let favorites = "[...document.querySelectorAll('[data-c=\"picker.row\"][data-star=\"1\"]')].map(e=>e.value).join()"
+    other.wait_for("favorites in selection order and hidden Sonnet", "$favorites === 'claude/opus,claude/haiku' && !document.querySelector('[data-c=\"picker.row\"][value=\"claude/sonnet\"]')")?
+    b.pick("models.star", "Latest Haiku", .Sends("/settings/models/star"))?
+    model_shows(mut b, "Latest Haiku", "models.star", "aria-pressed", "false")?
+    other.open("${w.origin}/settings/workspaces")?
+    other.wait_for("the other client sees the changed list", "$favorites === 'claude/opus'")?
+    b.proves("t3.settings.client-sync")
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.look("picker")?
+    b.wait_for("Opus and Haiku and no Sonnet", "${picker_shows("claude/opus")} && ${picker_shows("claude/haiku")} && !${picker_shows("claude/sonnet")}")?
+    b.wait_for("the favorite is the first named model", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(e => e.value && e.checkVisibility())?.value === 'claude/opus'")?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("only the favorite", "${picker_shows("claude/opus")} && !${picker_shows("claude/haiku")}")?
+    b.press("Escape")?
+    let god_chat = b.call_god(w, "Orchard", "Keep notes.", "claude/${w.model(.Claude)?}")?
+    b.open(god_chat)?
+    b.press("Control+Shift+M")?
+    b.wait_for("the God picker opened", "document.querySelector('#model-picker:popover-open')")?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("the God picker shows the same favorite order", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).map(e => e.value).join() === 'claude/opus'")?
+    b.press("Escape")?
+    b.proves("t3.model.favorites")
+    b.proves("t3.models.favorites")
 
     b.step("Switch a whole provider off and on")?
-    let codex = "codex/${w.model(.Codex)?}"
+    let provider = if (try w.model(.Codex)).is_ok() { wire.Provider.Codex } else { wire.Provider.Antigravity }
+    let name = provider.name()
+    let key = "$name/${w.model(provider)?}"
     b.open("${w.origin}/settings/models")?
-    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
-    b.see("off", "#models-codex")?
-    b.wait_for("its models are gone", "!document.querySelector('#models-codex .model')")?
+    b.pick("models.provider", provider.title(), .Sends("/settings/models/provider"))?
+    b.see("off", "#models-$name")?
+    b.wait_for("its models are gone", "!document.querySelector('#models-$name .model')")?
     b.look("models-provider-off")?
-    b.open(w.origin)?
-    b.wait_for("no menu shows Codex", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value^=\"codex/\"]')")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("the picker omits $name", "document.querySelector('[data-c=\"workspace-model.model\"]') && !document.querySelector('[data-c=\"picker.row\"][value^=\"$name/\"]')")?
     b.open("${w.origin}/settings/models")?
-    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
-    b.wait_for("its models are back", "document.querySelector('#models-codex .model')")?
-    b.open(w.origin)?
-    b.choose("composer.model", codex)?
+    b.pick("models.provider", provider.title(), .Sends("/settings/models/provider"))?
+    b.wait_for("its models are back", "document.querySelector('#models-$name .model')")?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.read("String(!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]'))")? != "true" { fail Fault.Missing("The worker does not offer $key") }
+    b.choose("workspace-model.model", key)?
+    if b.value("workspace-model.model")? != key { fail Fault.Wrong("The enabled provider is missing from the workspace picker") }
 }
 
 /// The line of a model, as JavaScript.
@@ -106,3 +120,6 @@ priv fn model_line(name: str) -> str { "[...document.querySelectorAll('.model')]
 priv fn model_shows(mut b: Browser, name: str, control: str, attribute: str, value: str) needs { Drive } fails { Fault } {
     b.wait_for("$name to have $attribute $value", "${model_line(name)}?.querySelector('[data-c=\"$control\"]')?.getAttribute('$attribute') === '$value'")?
 }
+
+/// Whether the open picker shows a model, as JavaScript.
+priv fn picker_shows(key: str) -> str { "!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]')?.checkVisibility()" }

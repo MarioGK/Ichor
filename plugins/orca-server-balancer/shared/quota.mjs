@@ -1,4 +1,4 @@
-// Turns the usage that Orca already collects into rows with a pace, using the same rules as Noe's limits view:
+// Turns the usage that Orca already collects into rows with a pace, using the same rules as Ichor's limits view:
 // compare the share used with the share of the window that has passed.
 
 const NAMES = {

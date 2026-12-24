@@ -1,0 +1,129 @@
+/// Moves that Ichor refuses, because work would be lost on the way, and those that need care.
+namespace journey
+
+pub fn refusals_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    let _ = move_begin(mut b, mut w)?
+    defer move_patience(mut b, usual)
+    let project = move_project(mut b, w)?
+    move_threads(mut b, mut w, project, [("th_boats", "Boats", true), ("th_piers", "Piers", true), ("th_lead", "Lead", true)])?
+    move_large_files(mut b, w)?
+    move_refusals(mut b, w)?
+    move_helpers(mut b, mut w, project)?
+}
+
+/// One reason after the other, each found by "Try again".
+priv fn move_refusals(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A move that would lose work is refused with the path and what to do")?
+    let way = move_first_way()
+    let id = "th_piers"
+    b.open("${w.origin}/t/$id")?
+    let home = move_tree(w, way.from, id)?
+    let _ = move_shell(w, home, "git switch -qc side; printf 'left\n' > pier.txt; git commit -qam left; git switch -q ichor/$id; printf 'right\n' > pier.txt; git commit -qam right; git merge side >/dev/null 2>&1 || true")?
+    move_start(mut b, false)?
+    b.see("Could not move to", "#moving")?
+    b.see("There are merge conflicts in pier.txt", "#moving")?
+    b.look("move-failed")?
+    let _ = move_shell(w, home, "printf 'both\n' > pier.txt; git add pier.txt")?
+    move_again(mut b, "A merge is not finished")?
+    let _ = move_shell(w, home, "git commit -qm merged; git init -q inner; cd inner; printf x > x; git add x; git commit -qm x")?
+    move_again(mut b, "inner is a repository inside of this one and not a submodule")?
+    let _ = move_shell(w, home, "rm -rf inner; git init -q ${w.folder}/part; git -C ${w.folder}/part commit -q --allow-empty -m p; git -c protocol.file.allow=always submodule --quiet add ${w.folder}/part part; printf p > part/p; git -C part add p; git -C part commit -qm p; git -C part push -q origin HEAD:refs/heads/more; git add part; git commit -qm 'A part'; printf more >> part/p")?
+    move_again(mut b, "The submodule part has changes that are not committed")?
+    let _ = move_shell(w, home, "git -C part commit -qam more")?
+    move_again(mut b, "The submodule part is at another commit than the one that is staged")?
+    let _ = move_shell(w, home, "git add part")?
+    move_again(mut b, "The submodule part has commits that were not pushed")?
+    let _ = move_shell(w, home, "git reset -q --hard HEAD~1; rm -rf part .gitmodules; git reset -q --hard; head -c 60000000 /dev/urandom > big.bin")?
+    move_again(mut b, "58 MB, and 50 MB go along at most. Push the branch, then move the thread again.")?
+    let _ = move_shell(w, home, "rm big.bin")?
+
+    b.step("A branch with other commits on the new server is never overwritten")?
+    move_other_branch(w, way, id)?
+    move_again(mut b, "on the new server has commits that this thread does not have")?
+    b.click_for("move.dismiss", .Gone("Could not move to"))?
+}
+
+pub fn move_again(mut b: Browser, why: str) needs { Drive } fails { Fault } {
+    b.click_for("move.again", .Sends("/move/again"))?
+    b.see(why, "#moving")?
+}
+
+/// Threads that worked for another one, a submodule, a hook at the new server and a branch that is open there.
+priv fn move_helpers(mut b: Browser, mut w: World, project: str) needs { Drive } fails { Fault } {
+    b.step("The work of helping threads goes along as branches, and submodules are checked out")?
+    let at = brain.now()
+    let of = project.split("/p/")[1].clone()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([
+        brain.Thread { id: "th_help_a", title: "Paint the rail", named: true, project: of.clone(), parent: "th_lead", host: "ho_workers", created: at, updated: at },
+        brain.Thread { id: "th_help_b", title: "Count the ropes", named: true, project: of.clone(), parent: "th_lead", host: "ho_workers", created: at, updated: at },
+    ])?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("all servers are back", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    for id in ["th_help_a", "th_help_b"] {
+        b.open("${w.origin}/t/$id?panel=files")?
+        let limit = ticks() + 60_000
+        while move_shell(w, "${w.folder}/workers/data", "ls -d projects/*/trees/$id 2>/dev/null || true")?.is_empty() {
+            if ticks() > limit { fail Fault.Wrong("the folder of $id was not made") }
+            nap(200)
+        }
+    }
+    close_panel(mut b)?
+    let way = move_first_way()
+    let lead = move_tree(w, "workers", "th_lead")?
+    let _ = move_shell(w, move_tree(w, "workers", "th_help_a")?, "printf 'rail\\n' > rail.txt; git add -A; git commit -qm Rail; printf 'more\\n' >> rail.txt")?
+    let _ = move_shell(w, move_tree(w, "workers", "th_help_b")?, "head -c 60000000 /dev/urandom > ropes.bin; git add -A; git commit -qm Ropes")?
+    make_folder("${w.folder}/deck")?
+    let _ = move_shell(w, "${w.folder}/deck", "git init -q -b main; printf 'plank\\n' > plank.txt; git add -A; git commit -qm Plank")?
+    let _ = move_shell(w, lead, "git -c protocol.file.allow=always submodule --quiet add ${w.folder}/deck deck; git commit -qm 'A deck'")?
+    // The settings of the new server allow submodules from a folder, and a hook there would leave a trace.
+    let _ = move_shell(w, w.folder, "git config --file spare/.gitconfig protocol.file.allow always")?
+    let repo = move_shell(w, "${w.folder}/spare/data", "ls -d projects/*/repo.git 2>/dev/null || true")?
+    if !repo.is_empty() { let _ = move_shell(w, "${w.folder}/spare/data/$repo", "printf '#!/bin/sh\\ntouch ${w.folder}/hook-ran\\n' > hooks/post-checkout; cp hooks/post-checkout hooks/reference-transaction; chmod +x hooks/post-checkout hooks/reference-transaction; git worktree add -q -b ichor/th_lead ${w.folder}/elsewhere refs/remotes/origin/main 2>/dev/null; mv ${w.folder}/hook-ran ${w.folder}/hook-before")? }
+    b.open("${w.origin}/t/th_lead")?
+    move_start(mut b, false)?
+    move_landed(mut b, 1)?
+    let to = move_tree(w, way.to, "th_lead")?
+    if move_shell(w, to, "cat deck/plank.txt")? != "plank" { fail Fault.Wrong("the submodule is not checked out on the new server") }
+    b.see("The work of the threads that helped is here as ichor/moved/", "#turns .note")?
+    b.see("it is too large to go along", "#turns .note")?
+    let branch = move_shell(w, to, "git for-each-ref --format='%(refname:short)' refs/heads/ichor/moved")?
+    if !branch.ends_with("/1-paint-the-rail") { fail Fault.Wrong("the branch of the helping thread is missing. There is: $branch") }
+    if move_shell(w, to, "git show $branch:rail.txt; git log -1 --format=%s $branch; git log -1 --format=%s $branch~1")? != "rail\nmore\nIchor: what was not committed\nRail" { fail Fault.Wrong("the helping thread's work is not complete") }
+    b.proves("t3.threads.move.subagents")
+    b.proves("t3.threads.move.limits")
+    b.proves("t3.threads.move.refused-git-states")
+    if repo.is_empty() { fail Fault.Wrong("the new server had no clone yet, so the hook and the branch prove nothing") }
+    if std.sys.Fs.exists("${w.folder}/hook-ran") ?? true { fail Fault.Wrong("a hook of the repository ran during the move") }
+    b.see("is open in another folder of this server", "#turns .note")?
+    if move_shell(w, to, "git branch --show-current")? != "" || move_shell(w, "${w.folder}/elsewhere", "git branch --show-current; git status --porcelain")? != "ichor/th_lead" { fail Fault.Wrong("the folder that had the branch was touched") }
+    b.proves("t3.threads.move.git-target")
+}
+
+/// Somebody else has a branch with the name of this one on the other server.
+priv fn move_other_branch(w: World, way: MoveWay, id: str) needs { Drive } fails { Fault } {
+    let repo = move_shell(w, "${w.folder}/${way.to}/data", "ls -d projects/*/repo.git")?
+    let _ = move_shell(w, "${w.folder}/${way.to}/data/$repo", "git update-ref refs/heads/ichor/$id $$(git commit-tree -p refs/remotes/origin/main -m 'Somebody else' refs/remotes/origin/main^{tree})")?
+}
+
+priv fn move_large_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Files of Git LFS arrive as pointers, and those that nobody has are refused")?
+    let way = move_first_way()
+    let id = "th_boats"
+    b.open("${w.origin}/t/$id")?
+    let from = move_tree(w, way.from, id)?
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n"
+    let _ = move_shell(w, from, "printf '*.psd filter=lfs diff=lfs merge=lfs -text\n' > .gitattributes; printf '$pointer' > boat.psd; git add -A; git commit -qm 'A large boat'")?
+    move_start(mut b, true)?
+    b.see("boat.psd is a file of Git LFS that the server of the project does not have.", "#moving")?
+    // Somebody pushed it meanwhile.
+    let _ = move_shell(w, w.folder, "rm harbor.git/hooks/pre-receive; git -C $from push -q origin HEAD:refs/heads/boats")?
+    b.click_for("move.again", .Sends("/move/again"))?
+    move_landed(mut b, 1)?
+    b.see("Large files of Git LFS are here as pointers. Download them only from a server that you trust", "#turns .note")?
+    if !move_shell(w, move_tree(w, way.to, id)?, "cat boat.psd; git status --porcelain")?.starts_with("version https://git-lfs") { fail Fault.Wrong("the pointer did not arrive") }
+    b.proves("t3.threads.move.lfs")
+}

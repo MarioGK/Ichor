@@ -12,48 +12,70 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     let id = t.id.clone()
     let what = q.at(2)
     if what == "queue" { return .Some(w.queue_act(q, t)) }
-    if what == "recall" { return .Some(.Draw(w.recall_list(t))) }
-    if what == "move" {
-        if !w.may_move(t) { return .Some(.Say("This thread stays with its server.")) }
-        w.move_thread(id)
-        w.dispatch()
-        return .Some(.Done)
-    }
+    if what == "recall" { return .Some(.Draw(w.recall_list(t, std.num.parse_u64(q.field("from")) ?? 0))) }
+    if what == "move" { return .Some(w.thread_move_act(q, t)) }
     if what == "away" {
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
         return .Some(.Draw(w.draw_away_items(t, a).into_str()))
     }
-    let known = ["fork", "edit", "again", "rewrite", "back"]
+    if what == "merge-back" { return .Some(w.merge_back_act(t)) }
+    if what == "go-on" || what == "retry" { return .Some(w.go_on_act(q, t)) }
+    let known = ["fork", "edit", "again", "rewrite", "back", "compose", "undraft"]
     if !known.any({ k => k == what }) { return .None }
     if is_tidy(t) { return .Some(.Say("A tidy-up cannot be changed or copied.")) }
-    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.tip(t), .None)}")) }
+    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.whole_until(t), .None, q.asked("folder") == "same")}")) }
     if what == "back" {
         if !t.turn.is_empty() { return .Some(busy()) }
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
+        if q.at(4) == "files" { return .Some(w.back_with_files(t, a, q.user)) }
         w.branch_off(id, a.to, WENT_BACK)
         return .Some(.Done)
+    }
+    if what == "undraft" {
+        let gone = q.at(3)
+        let left = t.draft_files.filter { f => f != gone }
+        let _ = w.threads.edit(id, { mut x => x.draft_files = left.clone() })
+        return .Some(.Go("/t/$id?draft=1"))
     }
     let .Some(i) = w.items.rows.get_cloned(q.at(3)) else { return .Some(.Missing) }
     if i.thread != id { return .Some(.Missing) }
     if what == "fork" {
         // A message of a person becomes the draft of the fork, so that it can be asked in another way.
-        let url = if i.author == .Person { w.fork_at(t, item_before(t, i.n), .Some(i)) } else { w.fork_at(t, i.n, .None) }
+        let url = if i.author == .Person { w.fork_at(t, item_before(t, i.n), .Some(i), false) } else { w.fork_at(t, i.n, .None, false) }
         return .Some(.Go("/t/$url"))
     }
     if i.author != .Person || i.kind != .Text { return .Some(.Say("Only messages of people can be changed.")) }
-    if what == "edit" { return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.", "Send").into_str())) }
+    if what == "edit" {
+        let (about, more) = w.files_offer(t, i)
+        return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.${if about.is_empty() { "" } else { " $about" }}", "Send", more, "/t/$id/compose/${i.id}").into_str()))
+    }
     if !t.turn.is_empty() { return .Some(busy()) }
+    if what == "compose" {
+        // The conversation ends before this message, and its words and files wait in the composer.
+        w.branch_off(id, item_before(t, i.n), WENT_BACK)
+        let _ = w.threads.edit(id, { mut x =>
+            x.draft = i.text.clone()
+            x.draft_files = i.files.clone()
+        })
+        return .Some(.Go("/t/$id?draft=1"))
+    }
     let text = if what == "again" { i.text.clone() } else { q.field("text") }
     if text.trim().is_empty() { return .Some(.Say("Write something first.")) }
+    if q.field("files") == "back" && !q.can("files.write") { return .Some(.Say("You may not change files here. Go back without them.")) }
+    if q.field("files") == "back" { return .Some(w.go_back_with_files(t, i, q.user, text)) }
     w.branch_off(id, item_before(t, i.n), WENT_BACK)
     w.say(id, .Person, q.user, text, i.files)
     .Some(.Draw(edit_closed()))
 }
 
+/// What the model hears when only the conversation went back.
+pub fn World.went_back(w: World) -> str { WENT_BACK }
+
 priv fn busy() -> Reply { .Say("The model works right now. Stop it first, then go back.") }
 
 /// The one place for editing, above the composer: an earlier message or a waiting one.
-pub fn edit_box(control: str, url: str, text: str, hint: str, save: str) -> http.SafeHtml {
+/// `files` is the name of a second button that also puts the files back.
+pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: str = "", compose: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "edit-box")])
     kit.open(mut h, "form", [("class", "card edit-box"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
@@ -61,6 +83,13 @@ pub fn edit_box(control: str, url: str, text: str, hint: str, save: str) -> http
     kit.div(mut h, "line")
     kit.elem(mut h, "span", [("class", "muted small grow")], hint)
     kit.button(mut h, "$control.cancel", "Cancel", "", .Ghost, .Here("document.getElementById('edit-box').replaceChildren()"))
+    if !compose.is_empty() { kit.button(mut h, "$control.compose", "Edit in the composer", "edit", .Ghost, .Post(compose.clone())) }
+    if !files.is_empty() {
+        kit.open(mut h, "button", [("type", "submit"), ("class", "btn"), ("name", "files"), ("value", "back"), ("data-c", "$control.files")])
+        kit.icon(mut h, "undo")
+        kit.elem(mut h, "span", [], files)
+        kit.close(mut h, "button")
+    }
     kit.button(mut h, "$control.save", save, "", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -70,19 +99,26 @@ pub fn edit_box(control: str, url: str, text: str, hint: str, save: str) -> http
 
 pub fn edit_closed() -> str { "<div id=\"edit-box\"></div>" }
 
-/// The small buttons under a message.
+/// What can be done with a message from here on. `message_foot` draws the line around it.
 pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
-    if i.kind != .Text || (i.author != .Person && i.author != .Model) { return }
     let .Some(t) = w.threads.rows.get_cloned(i.thread) else { return }
     // A room runs no model of its own, and its hidden conversations are shown inside of it.
     if is_tidy(t) || !t.room.is_empty() || w.is_room(t.id) { return }
-    kit.div(mut h, "msg-acts")
+    if i.aside {
+        kit.elem(mut h, "span", [("class", "muted small")], "Only for people")
+        kit.button(mut h, "message.promote", "Send it to the model too", "send", .Icon, .Post("/t/${t.id}/promote/${i.id}"))
+        return
+    }
     if i.author == .Person {
         kit.button(mut h, "message.again", "Send again", "undo", .Icon, .Post("/t/${t.id}/again/${i.id}"))
         kit.button(mut h, "message.edit", "Edit and go on from here", "edit", .Icon, .Post("/t/${t.id}/edit/${i.id}"))
         kit.button(mut h, "message.fork", "Fork before this message", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
-    } else { kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}")) }
-    kit.end(mut h)
+    } else if i.author == .Model {
+        // Only shown to people who chose a voice, see `speak.js`.
+        kit.button(mut h, "message.read", "Read aloud", "sound", .Icon, .Here("ichor.readAloud(el)"))
+        kit.button(mut h, "message.reply", "Reply to this answer", "chat", .Icon, .Here("0"))
+        kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
+    }
 }
 
 // --- What was put away ---
@@ -116,6 +152,7 @@ pub fn World.draw_marks(w: World, mut h: http.HtmlBuf, t: Thread, marks: Vec<Awa
         kit.icon(mut h, "clock")
         kit.elem(mut h, "span", [("class", "grow")], if count == 1 { "Put away: $first" } else { "Put away, $count messages: $first" })
         kit.button(mut h, "away.read", "Read", "", .Ghost, .Post("/t/${t.id}/away/${a.id}"))
+        if !w.pref(.Thread(t.id.clone()), "undo.files.${a.id}").is_empty() { kit.button(mut h, "away.files", "With its files", "undo", .Ghost, .Post("/t/${t.id}/back/${a.id}/files")) }
         kit.button(mut h, "away.back", "Go back to this", "", .Plain, .Post("/t/${t.id}/back/${a.id}"))
         kit.end(mut h)
         kit.open(mut h, "div", [("id", "read-${a.id}")])
@@ -135,18 +172,17 @@ pub fn World.draw_first_marks(w: World, mut h: http.HtmlBuf, thread: str, marks:
     if w.threads.rows.get_cloned(thread) is .Some(t) { w.draw_marks(mut h, t, marks, 0, 0) }
 }
 
-pub fn World.draw_turn_and_marks(w: World, mut h: http.HtmlBuf, thread: str, turn: str, marks: Vec<Away>) needs { std.sys.Clock } {
-    w.draw_turn(mut h, thread, turn)
+pub fn World.draw_turn_and_marks(w: World, mut h: http.HtmlBuf, thread: str, of: TurnIds, marks: Vec<Away>) needs { std.sys.Clock } {
+    w.draw_turn_with(mut h, of.turn, w.items_to_draw(of.turn, of.items))
+    w.draw_fork_rows(mut h, thread, of.turn)
     if marks.is_empty() { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let from: u64 = 0
     let to: u64 = 0
-    for id in w.shown_items(thread) {
+    for id in of.items {
         if w.items.find(id) is .Some(i) {
-            if i.turn == turn {
-                if from == 0 { from = i.n }
-                to = i.n
-            }
+            if from == 0 { from = i.n }
+            to = i.n
         }
     }
     if from > 0 { w.draw_marks(mut h, t, marks, from, to) }
@@ -158,10 +194,19 @@ pub fn World.draft_of(w: World, thread: str) -> str { match w.threads.find(threa
 pub fn World.draw_draft_files(w: World, mut h: http.HtmlBuf, thread: str) {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.draft_files.is_empty() { return }
-    kit.say(mut h, "muted small draft-files", "${t.draft_files.len()} attached files of the old message go along")
+    kit.div(mut h, "line draft-files")
+    for id in t.draft_files {
+        let .Some(f) = w.files.find(id) else { continue }
+        kit.open(mut h, "span", [("class", "badge")])
+        kit.icon(mut h, kit.file_sign(f.name))
+        h.text(f.name)
+        kit.button(mut h, "composer.drop-file", "Leave ${f.name} out", "x", .Icon, .Post("/t/$thread/undraft/$id"))
+        kit.close(mut h, "span")
+    }
+    kit.end(mut h)
 }
 
-priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml {
+priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "read-${a.id}"), ("class", "away-items")])
     for i in w.away_items(t, a) { w.draw_item(mut h, i) }
@@ -174,13 +219,16 @@ priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml {
 
 // --- Forks ---
 
-/// A new thread with the conversation up to the item `n`, its memory and its files.
-priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> str needs { Change } {
+/// A new thread with the conversation up to the item `n`, its memory and its files. With `same` it works in the folder of
+/// the old one instead of a copy.
+pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same: bool) -> str needs { Change } {
     let source = w.memory_at(t, n)
     let id = w.create_thread(NewThread {
         title: "${t.title} (fork)", workspace: t.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: t.project.clone(),
-        parent: if t.agent.is_empty() { "" } else { t.parent.clone() }, provider: .Some(t.provider), model: t.model.clone(), effort: t.effort.clone(),
+        parent: if t.agent.is_empty() { "" } else { t.parent.clone() }, provider: .Some(t.provider.clone()), model: t.model.clone(), effort: t.effort.clone(),
+        plan: if w.plans(t) { "on" } else { "" },
     })
+    w.keep_options(id, w.thread_options(t))
     let count: u64 = 0
     for old in w.items_to(t, n) {
         let .Some(i) = w.items.rows.get_cloned(old) else { continue }
@@ -194,13 +242,19 @@ priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> s
         w.add_item(move i)
     }
     let bot_files = w.place_of(t, t.branch) is .Bot { .. }
-    let files = !bot_files && !t.host.is_empty()
+    let shared = same && !bot_files && !t.host.is_empty()
+    let files = !bot_files && !shared && !t.host.is_empty()
     // A machine that sleeps wakes up for the first turn and copies then.
     let reachable = (w.online(t.host) || w.can_wake(t.host)) && w.can_fork(t.host)
     source.n = count
     let _ = w.threads.edit(id, { mut x =>
         x.source = source.clone()
-        x.aside = if files && reachable { COPIED } else if bot_files { SAME_FILES } else { "" }
+        x.aside = if files && reachable { COPIED } else if bot_files || shared { SAME_FILES } else { "" }
+        if shared {
+            x.host = t.host.clone()
+            x.branch = t.branch.clone()
+            x.folder = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
+        }
         if files && reachable {
             x.host = t.host.clone()
             x.copy_from = t.id.clone()
@@ -212,6 +266,7 @@ priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> s
     })
     if files && !reachable { w.tell_thread(id, "The files of the old thread could not be taken along, because its server is not connected. This thread starts with a new folder.") }
     if files && reachable { w.fetch_files(id) }
+    w.note_fork(t.id, id, n, count)
     id
 }
 
@@ -227,13 +282,14 @@ pub fn World.fetch_files(mut w: World, thread: str) needs { Change } {
     // The answer comes from the server, and until then nobody asks again.
     if !w.reachable(t.host) { return }
     w.seen.insert(part.clone(), Answer {})
-    let from = w.place_of(old, if old.branch.is_empty() { "noe/${old.id}" } else { old.branch.clone() })
-    w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from }, part)
+    let from = w.place_of(old, w.own_branch(old))
+    let committed = w.pref(.Thread(thread.clone()), "delegate.committed") == "on"
+    w.look(t.host, w.place_of(t, "ichor/$thread"), .Copy { from, committed }, part)
 }
 
-/// A note of Noe between two turns. `kind` marks what the model forgets, see `World.memory_at`.
+/// A note of Ichor between two turns. `kind` marks what the model forgets, see `World.memory_at`.
 pub fn World.tell_thread(mut w: World, thread: str, text: str) needs { Change } {
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "note-${new_id("no")}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "note-${new_id("no")}", n: w.next_n(thread), author: .Ichor, kind: .Notice, text: text.clone(), at: now() })
     w.touch("turns:$thread")
 }
 
@@ -243,50 +299,70 @@ pub fn World.rewind_answer(mut w: World, part: str, answer: Answer) needs { Chan
         let id = part[5..part.len()].clone()
         let _ = w.seen.remove(part)
         let _ = w.threads.edit(id, { mut x => x.copy_from = "" })
+        if !answer.error.is_empty() && w.pref(.Thread(id.clone()), "delegate.committed") == "on" {
+            if w.threads.rows.get_cloned(id) is .Some(t) {
+                if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "Could not prepare the parent's commit. ${answer.error}" }) }
+            }
+            return
+        }
         if !answer.error.is_empty() { w.tell_thread(id, "The files of the old thread could not be taken along. ${answer.error}") }
         w.dispatch()
     }
     if part.starts_with("title:") {
         let id = part[6..part.len()].clone()
         let _ = w.seen.remove(part)
-        w.take_title(id, answer.text)
+        let _ = w.take_title(id, answer.text, false)
+    }
+    if part.starts_with("retitle:") {
+        let id = part[8..part.len()].clone()
+        let _ = w.seen.remove(part)
+        let before = match w.threads.find(id) { .Some(t) => t.title.clone(), .None => "" }
+        let found = w.take_title(id, answer.text, true)
+        w.say_title(id, before, found, answer.error)
+        if !found { w.tell_thread(id, "No new title was found. ${if answer.error.is_empty() { "The model gave no title." } else { answer.error.clone() }}") }
     }
 }
 
 // --- Another provider or server ---
 
-/// The conversation goes on with a model of another provider, which reads it as text.
-pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, model: str) -> str needs { Change } {
+/// The conversation goes on with a model of another provider. One that answered here before goes on with its own
+/// conversation, and every other one reads what was said, see `World.recall_for`.
+pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, model: str, profile: str = "") -> str needs { Change } {
     if !t.host.is_empty() {
         let here = false
         let name = ""
         if w.hosts.find(t.host) is .Some(h) {
             name = h.name.clone()
-            here = w.offers_provider(h, t.workspace, provider)
+            here = if profile.is_empty() { w.offers_provider(h, t.workspace, provider) } else {
+                w.profile_available(h, Thread { id: t.id.clone(), project: t.project.clone(), workspace: t.workspace.clone(), provider: provider.clone() }, profile)
+            }
         }
-        if !here && !name.is_empty() { return "${name_of(provider)} is not signed in on $name, where the files of this thread are." }
+        if !here && !name.is_empty() { return "${provider.title()} is not signed in on $name, where the files of this thread are." }
     }
+    let source = w.earlier_session(t, provider, t.host)
+    let before = w.model_words(t.workspace, t.provider, t.model, "")
     let _ = w.threads.edit(t.id, { mut x =>
-        x.provider = provider
+        x.provider = provider.clone()
         x.model = model.clone()
         x.session = ""
-        x.source = Source {}
+        x.source = source.clone()
         x.epoch += 1
         x.context = 0
     })
-    if w.last_n(t.id) > 0 { w.tell_thread(t.id, "From here on ${name_of(provider)} answers. It reads the conversation above first.") }
+    if w.last_n(t.id) > 0 { w.mark_switch(t.id, "handover", before, w.model_words(t.workspace, provider, model, "")) }
     ""
 }
 
 /// A new conversation of the provider, with only the beginning and the end of this one.
-pub fn World.fresh_memory(mut w: World, thread: str) needs { Change } {
+pub fn World.fresh_memory(mut w: World, thread: str, empty: bool = false) needs { Change } {
     let _ = w.threads.edit(thread, { mut x =>
         x.session = ""
         x.source = Source {}
         x.epoch += 1
         x.context = 0
     })
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: "The model starts with a fresh memory here. It gets the beginning and the end of the conversation above and can look up the rest.", at: now() })
+    let text = if empty { "This routine starts with empty memory. No earlier messages were included." } else { "The model starts with a fresh memory here. It gets the beginning and the end of the conversation above and can look up the rest." }
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Ichor, kind: .Notice, text, at: now() })
     w.touch("turns:$thread")
 }
 
@@ -313,21 +389,13 @@ pub fn World.move_thread(mut w: World, thread: str) needs { Change } {
     let old = match w.hosts.find(t.host) { .Some(h) => h.name.clone(), .None => "its server" }
     let bot_home = ""
     if w.place_of(t, t.branch) is .Bot { .. } { if w.bots.find(t.bot) is .Some(b) { bot_home = b.host.clone() } }
-    if w.turns.rows.get_cloned(t.turn) is .Some(turn) {
-        if turn.state == .Sent && w.has_order(turn.host, turn.id) {
-            // The server never took it, so another one can.
-            let left: Vec<wire.Order> = []
-            for o in w.orders.remove(turn.host) ?? [] {
-                if o.body is .Turn { turn: x } { if x.id == turn.id { continue } }
-                left.push(o.clone())
-            }
-            w.orders.insert(turn.host.clone(), move left)
-            let _ = w.turns.edit(turn.id, { mut x => x.state = .Queued })
-            let _ = w.threads.edit(thread, { mut x => x.state = .Queued })
-        } else if turn.state == .Sent || turn.state == .Running {
-            // If the server comes back, it must not go on with this.
-            if w.hosts.has(turn.host) { let _ = w.order(turn.host, .Stop { turn: turn.id.clone() }) }
-            w.end_turn(turn.id, wire.End { result: .Stopped, error: "The server did not answer any more, so this was given up." })
+    w.give_up_turn(t)
+    let m = Move { id: thread.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), at: now() }
+    if bot_home.is_empty() && w.pack_from_safe(mut m) {
+        m.to = w.best_target(t, m.keeper)
+        if !m.to.is_empty() {
+            w.put_move(move m)
+            return
         }
     }
     let _ = w.seen.remove("setup:$thread")
@@ -346,6 +414,28 @@ pub fn World.move_thread(mut w: World, thread: str) needs { Change } {
     w.touch("side")
 }
 
+/// The server of a thread does not answer any more. A turn that it never took waits for another one, and one that ran ends.
+pub fn World.give_up_turn(mut w: World, t: Thread) needs { Change } {
+    let thread = t.id.clone()
+    if w.turns.rows.get_cloned(t.turn) is .Some(turn) {
+        if turn.state == .Sent && w.has_order(turn.host, turn.id) {
+            // The server never took it, so another one can.
+            let left: Vec<wire.Order> = []
+            for o in w.orders.remove(turn.host) ?? [] {
+                if o.body is .Turn { turn: x } { if x.id == turn.id { continue } }
+                left.push(o.clone())
+            }
+            w.orders.insert(turn.host.clone(), move left)
+            let _ = w.turns.edit(turn.id, { mut x => x.state = .Queued })
+            let _ = w.threads.edit(thread, { mut x => x.state = .Queued })
+        } else if turn.state == .Sent || turn.state == .Running {
+            // If the server comes back, it must not go on with this.
+            if w.hosts.has(turn.host) { let _ = w.order(turn.host, .Stop { turn: turn.id.clone() }) }
+            w.end_turn(turn.id, wire.End { result: .Stopped, error: "The server did not answer any more, so this was given up." })
+        }
+    }
+}
+
 /// Before a server is removed: what runs there ends now, because nobody would ever report its end.
 pub fn World.leave_server(mut w: World, host: str) needs { Change } {
     let running: Vec<str> = []
@@ -360,62 +450,61 @@ pub fn World.leave_server(mut w: World, host: str) needs { Change } {
 
 // --- Titles ---
 
-/// The cheapest model of a provider. OpenCode takes keys that cost money for each word, so it only uses its own model.
-priv fn cheap_model(o: wire.Offer, t: Thread) -> str {
-    if o.provider == .OpenCode { return if t.provider == .OpenCode { t.model.clone() } else { "" } }
-    for word in ["haiku", "luna", "helium-low", "-mini", "nano", "flash-lite", "flash"] {
-        for m in o.models { if m.contains(word) { return m.clone() } }
-    }
-    ""
-}
-
 /// After the first answer a cheap model finds a title, unless there is a better one already.
 pub fn World.ask_title(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.named || t.titled || !t.task.is_empty() || is_tidy(t) || !w.online(t.host) || w.seen.contains("title:$thread") { return }
-    let asked = ""
-    let answered = ""
-    let turns: Set<str> = Set.new()
-    for id in w.shown_items(thread) {
-        let .Some(i) = w.items.find(id) else { continue }
-        if i.kind != .Text { continue }
-        if i.author == .Model {
-            let _ = turns.insert(i.turn.clone())
-            answered = i.text.clone()
-        } else if asked.is_empty() { asked = i.text.clone() }
-    }
+    if w.is_helper(thread) || t.named || t.titled || !t.task.is_empty() || is_tidy(t) || !w.online(t.host) || w.seen.contains("title:$thread") { return }
+    let (talk, answers) = w.talk_of(thread)
     // Threads that are older than this keep the title that people know.
-    if turns.len() != 1 || asked.is_empty() { return }
-    let .Some(h) = w.hosts.rows.get_cloned(t.host) else { return }
-    let found: Option<(wire.Provider, str)> = .None
-    for o in w.offers_on(h, t.workspace) {
-        if !o.signed_in || !o.forks { continue }
-        let m = cheap_model(o, t)
-        if m.is_empty() { continue }
-        if found is .None || o.provider == t.provider { found = .Some((o.provider, m)) }
-    }
-    let .Some(with) = found else { return }
-    let .Some((gate, token, sign_in)) = w.pass_for(t.host, t.workspace, with.0) else { return }
-    let prompt = "Write a title for this conversation, at most six words, in the language of the person. Say what it is about. Answer with the title alone, without quotes and without a period.\n\n<person>\n${short(asked, 3000)}\n</person>\n<answer>\n${short(answered, 2000)}\n</answer>"
-    let part = "title:$thread"
-    w.seen.insert(part.clone(), Answer {})
-    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0, model: with.1.clone(), account: t.workspace.clone(), prompt, gate, token, sign_in }, part)
+    if answers != 1 || talk.is_empty() { return }
+    let _ = w.write_title(t, talk, "", "title:$thread")
 }
 
-priv fn World.take_title(mut w: World, thread: str, text: str) needs { Change } {
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.named || t.titled { return }
-    let line = ""
-    for l in text.lines() { if !l.trim().is_empty() { line = l.trim().replace("\"", "").replace("**", "").replace("# ", "").trim(); break } }
-    // A long line is an answer and no title.
-    if line.is_empty() || line.len() > 100 { return }
-    if line.ends_with(".") { line = line[0..line.len() - 1].clone() }
+/// Looks for a better title now, from all of the conversation. Returns why that does not work, or nothing.
+pub fn World.title_again(mut w: World, t: Thread) -> str needs { Change } {
+    if w.seen.contains("retitle:${t.id}") { return "A model is already looking for a title." }
+    let (talk, _) = w.talk_of(t.id)
+    if talk.is_empty() { return "There is nothing to name yet. Write a message first." }
+    let problem = w.write_title(t, talk, t.title, "retitle:${t.id}")
+    w.touch("head:${t.id}")
+    w.touch("side")
+    problem
+}
+
+priv fn World.write_title(mut w: World, t: Thread, talk: str, before: str, part: str) -> str needs { Change } {
+    let prompt = w.title_prompt(t.workspace, t.project, talk, before)
+    w.write_text(TextJob { workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part: part.clone() })
+}
+
+/// What was said in a thread, for a title, and how many turns answered. A long conversation keeps its
+/// beginning and its end.
+pub fn World.talk_of(w: World, thread: str) -> (str, u64) {
+    let turns: Set<str> = Set.new()
+    let all = ""
+    for id in w.shown_items(thread) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.kind != .Text || i.author == .Ichor || i.text.trim().is_empty() { continue }
+        if i.author == .Model { let _ = turns.insert(i.turn.clone()) }
+        all.push("${if i.author == .Model { "Model" } else { "Person" }}: ${short(i.text.trim(), 3000)}\n\n")
+    }
+    if all.len() > 20_000 { all = "${short(all, 8000)}\n\n[...]\n\n${all[all.floor_char_boundary(all.len() - 12_000)..all.len()]}" }
+    (all.trim().clone(), turns.len())
+}
+
+/// `again` is true when a person asked for it. Then it also takes the place of a title that somebody wrote.
+priv fn World.take_title(mut w: World, thread: str, text: str, again: bool) -> bool needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
+    if (t.named || t.titled) && !again { return false }
+    let line = written_title(text)
+    if line.is_empty() { return false }
     let _ = w.threads.edit(thread, { mut x =>
         x.title = line.clone()
         x.titled = true
+        x.named = false
     })
     w.touch("head:$thread")
     w.touch("side")
+    true
 }
 
 // --- Every second ---
@@ -428,6 +517,7 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
     if up != w.connected {
         let old = w.connected.clone()
         w.connected = up.clone()
+        w.touch_all_details()
         let changed: Vec<str> = []
         w.threads.rows.for_each({ id, t => if !t.turn.is_empty() && old.contains(t.host) != up.contains(t.host) { changed.push(id.clone()) } })
         for id in changed { w.touch("head:$id") }
@@ -435,19 +525,15 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
     if at < w.quiet_at + 60_000 { return }
     w.quiet_at = at
     let days_in: Map<str, u64> = Map.new()
-    for id in w.workspace_ids() { days_in.insert(id.clone(), std.num.min(w.setting_in(id).quiet_days, 3650)) }
     let quiet: Vec<str> = []
     w.threads.rows.for_each({ id, t =>
-        let days = days_in.lookup(t.workspace) ?? 0
-        // An answer that nobody has read is not quiet.
-        if days > 0 && !t.settled && !t.unread && t.state == .Idle && t.turn.is_empty() && t.queue.is_empty() && t.task.is_empty() && t.updated + days * 86_400_000 < at { quiet.push(id.clone()) }
+        let place = "${t.workspace}/${t.project}"
+        let days = match days_in.lookup(place) { .Some(d) => d, .None => {
+            let d = w.quiet_days_of(t.workspace, t.project)
+            days_in.insert(place, d)
+            d
+        } }
+        if days > 0 && quiet_since(t) + days * 86_400_000 < at && w.may_settle(t) { quiet.push(id.clone()) }
     })
-    for id in quiet {
-        let main = false
-        if w.threads.find(id) is .Some(t) { if w.bots.find(t.bot) is .Some(b) { main = b.main == id } }
-        if main { continue }
-        let _ = w.threads.edit(id, { mut x => x.settled = true })
-        w.touch("head:$id")
-        w.touch("side")
-    }
+    for id in quiet { let _ = w.take_step(id, .Settle) }
 }

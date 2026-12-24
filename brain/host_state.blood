@@ -1,0 +1,239 @@
+/// How the connection to each server is, in one word and a sentence, and the way from the browser to a provider for the
+/// explanation in `connection.js`.
+namespace brain
+
+/// What is known about servers only while the brain runs.
+pub struct FleetState {
+    /// How many streams of orders each agent has open. An agent that comes back opens the new one before the old one ends.
+    pub streams: Map<str, u64> = Map.new(),
+    /// When the last stream of a server ended, and the word with which its agent left.
+    pub hung_up: Map<str, u64> = Map.new(),
+    pub left: Map<str, str> = Map.new(),
+    /// Reports that this brain could not read, by server.
+    pub unreadable: Map<str, u64> = Map.new(),
+    /// The state of each server at the last look, so that pages are only drawn when it changes.
+    pub states: Map<str, HostState> = Map.new(),
+    /// Servers in trouble, and those that stood still a moment ago. See `host_strain.blood`.
+    pub strained: Map<str, Vec<Strained>> = Map.new(),
+    pub frozen: Map<str, Frozen> = Map.new(),
+    /// Since when each server has another version than this Ichor, and what was counted of its time online.
+    pub behind: Map<str, u64> = Map.new(),
+    pub staged: Map<str, u64> = Map.new(),
+    pub drain_minutes: u64 = DRAIN_MINUTES,
+    pub counted: u64 = 0,
+    /// What was spent today and in 30 days, counted every five minutes.
+    pub spent_today: u64 = 0,
+    pub spent_month: u64 = 0,
+    /// How Ichor is reached, and why an address did not work for a server. See `ways.blood`.
+    pub ways: WaysState = WaysState {},
+    pub tried: Map<str, str> = Map.new(),
+    pub removing: Map<str, u64> = Map.new(),
+    /// Pages that listen to each topic.
+    pub listened: Map<str, u64> = Map.new(),
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum HostState { Connected, Connecting, Reconnecting, Approval, Restarting, Offline, Off, Old, Failed, Asleep }
+
+/// An agent without a stream is on its way back for this long. After that it is offline.
+priv const COMING_BACK_MS: u64 = 120_000
+/// Installing another version takes a download.
+priv const RESTART_MS: u64 = 300_000
+
+pub fn HostState.word(s: HostState) -> str {
+    match s {
+        .Connected => "Connected", .Connecting => "Connecting", .Reconnecting => "Reconnecting", .Approval => "Waiting for approval", .Restarting => "Restarting",
+        .Offline => "Offline", .Off => "Switched off", .Old => "Agent not supported", .Failed => "Connection failed", .Asleep => "Asleep"
+    }
+}
+pub fn HostState.tone(s: HostState) -> kit.Tone {
+    match s { .Connected => .Good, .Connecting | .Reconnecting | .Restarting => .Wait, .Approval => .Ask, .Offline | .Old | .Failed => .Bad, .Off | .Asleep => .Idle }
+}
+
+pub fn World.agent_came(mut w: World, host: str) {
+    w.fleet.streams.insert(host.clone(), (w.fleet.streams.get_cloned(host) ?? 0) + 1)
+    let _ = w.fleet.hung_up.remove(host)
+    let _ = w.fleet.left.remove(host)
+    let _ = w.fleet.unreadable.remove(host)
+    w.touch("fleet")
+}
+pub fn World.agent_went(mut w: World, host: str) needs { std.sys.Clock } {
+    let n = w.fleet.streams.get_cloned(host) ?? 0
+    if n > 1 { w.fleet.streams.insert(host.clone(), n - 1) } else {
+        let _ = w.fleet.streams.remove(host)
+        w.fleet.hung_up.insert(host.clone(), now())
+    }
+    w.touch("fleet")
+}
+
+/// Pages open and close, and only what somebody looks at has to be drawn.
+pub fn World.topics_listened(mut w: World, topics: Vec<str>, more: bool) {
+    for t in topics {
+        let n = w.fleet.listened.get_cloned(t) ?? 0
+        if more { w.fleet.listened.insert(t.clone(), n + 1) } else if n > 1 { w.fleet.listened.insert(t.clone(), n - 1) } else { let _ = w.fleet.listened.remove(t) }
+    }
+}
+
+pub fn World.host_state(w: World, h: Host) -> HostState needs { std.sys.Clock } {
+    let at = now()
+    if h.paused { return .Off }
+    if w.machine_of(h.id) is .Some(m) { if m.state == .Asleep && !w.online(h.id) { return .Asleep } }
+    if (w.fleet.unreadable.get_cloned(h.id) ?? 0) + COMING_BACK_MS > at { return .Failed }
+    if w.online(h.id) && w.fleet.streams.contains(h.id) { return if h.version.is_empty() { .Connecting } else if h.moves { .Connected } else { .Old } }
+    if h.system.is_empty() { return .Connecting }
+    let gone = w.fleet.hung_up.get_cloned(h.id) ?? w.born
+    if w.fleet.left.contains(h.id) && gone + RESTART_MS > at { return .Restarting }
+    if gone + COMING_BACK_MS > at { return .Reconnecting }
+    .Offline
+}
+
+/// When something was heard from a server last. The document is only written now and then.
+pub fn World.host_heard(w: World, h: Host) -> u64 { std.num.max(h.seen, w.heard.get_cloned(h.id) ?? 0) }
+
+/// The state in a sentence, with what helps.
+pub fn World.state_words(w: World, h: Host, s: HostState) -> (str, str) needs { std.sys.Clock } {
+    let seen = w.host_heard(h)
+    let last = if seen == 0 { "" } else { " Last heard ${ago(seen, now())}." }
+    match s {
+        .Connected => if w.is_full(h.id) { ("Its disk is almost full, so it takes no new work.", "Make room on this server.") } else { ("Its agent answers.", "") }
+        .Connecting => ("Its agent has never connected.", "Repair on its page installs the agent again with one line to copy.")
+        .Reconnecting => ("The connection was just lost. Its agent tries again by itself.$last", "")
+        .Approval => ("It asked to join and waits for a person.", "Compare its code on the page Servers.")
+        .Restarting => (if (w.fleet.left.get_cloned(h.id) ?? "") == "update" { "Its agent installs another version and comes back.$last" } else { "Its agent was stopped or starts again.$last" }, "")
+        .Offline => ("Nothing is heard from it.$last", "Look whether the machine is on and has a network. When it is, use Repair on its page.")
+        .Off => ("Somebody switched it off here, so it gets no new work.", "Switch it on again on the page Servers.")
+        .Old => ("Its agent is too old for this Ichor.", "Use Repair on its page. Its data stays.")
+        .Failed => ("Its agent says something that this Ichor cannot read.", "Its version is newer or older than Ichor. Use Update or Repair on its page.")
+        .Asleep => ("It sleeps, because nothing runs there.", "It wakes up when somebody needs it.")
+    }
+}
+
+/// Once a second: draws what depends on the state of a server.
+pub fn World.tick_states(mut w: World) needs { Change } {
+    let turned: Vec<str> = []
+    for h in w.hosts.rows.values() {
+        let s = w.host_state(h)
+        if w.fleet.states.get_cloned(h.id) != .Some(s) {
+            w.fleet.states.insert(h.id.clone(), s)
+            turned.push(h.id.clone())
+        }
+    }
+    if turned.is_empty() { return }
+    w.touch("fleet")
+    for host in turned { w.touch("host:$host") }
+    let open: Vec<str> = []
+    for t in w.fleet.listened.keys() { if t.starts_with("thread:") { open.push(t[7..t.len()].clone()) } }
+    for id in open { if w.threads.find(id) is .Some(t) { if turned.contains(t.host) { w.touch("away:$id"); w.touch("machine:$id") } } }
+}
+
+/// The line above the composer while the server of the thread is away. Writing goes on, and the message waits.
+pub fn World.draw_away(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "server-away")])
+    if w.hosts.find(t.host) is .Some(x) {
+        let s = w.host_state(x)
+        let words = match s {
+            .Reconnecting | .Restarting => "${x.name} is ${std.text.lower(s.word())}. A message waits here until it is back."
+            .Offline => "${x.name} is offline. A message waits here until it is back."
+            .Old | .Failed => "${x.name}: ${w.state_words(x, s).0}"
+            // A server that sleeps is woken for a message.
+            _ => if !t.turn.is_empty() && !w.online(t.host) { "${x.name} is not awake. This goes on as soon as it is." } else { "" }
+        }
+        if !words.is_empty() {
+            kit.open(mut h, "div", [("class", "line away-line"), ("role", "status")])
+            kit.dot(mut h, s.tone(), s.word())
+            kit.elem(mut h, "span", [("class", "grow")], words)
+            if !t.turn.is_empty() && !w.online(t.host) && w.may_move(t) { kit.button(mut h, "thread.move", "Go on on another server", "server", .Plain, .Post("/t/${t.id}/move")) }
+            kit.button(mut h, "thread.away", "Details", "", .Ghost, .Here("ichor.diagnose({host: ${kit.js(x.id)}, thread: ${kit.js(t.id)}})"))
+            kit.end(mut h)
+        }
+        if s == .Connected && x.version.len() == 64 && w.version.len() == 64 && x.version != w.version {
+            kit.open(mut h, "div", [("class", "line away-line"), ("role", "status"), ("data-agent-version", "${x.id}:${x.version}:${w.version}")])
+            kit.elem(mut h, "span", [("class", "grow")], "${x.name} needs an update. ${w.version_words(x).0}")
+            if w.policy.updates && x.about.updates {
+                kit.button(mut h, "thread.update-agent", "Update", "reload", .Plain, .Post("/fleet/${x.id}/update"))
+            }
+            kit.button(mut h, "thread.hide-update", "Not now", "", .Ghost, .Here("ichor.hideAgentUpdate(el)"))
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+@derive(std.Json)
+priv struct WayStep { name: str, tone: str, words: str, help: str = "" }
+@derive(std.Json)
+priv struct WayAnswer { at: u64, version: str, files: str, server: str = "", route: str = "", steps: Vec<WayStep> }
+
+/// `POST /connection/look`: the steps that the brain knows, from itself to the provider of a thread.
+pub fn World.connection_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) != "look" { return .Missing }
+    let steps: Vec<WayStep> = []
+    steps.push(if w.stored { WayStep { name: "The database of Ichor", tone: "good", words: "Everything is saved." } } else {
+        WayStep { name: "The database of Ichor", tone: "bad", words: "TerraScale does not answer. Ichor goes on and keeps ${w.waiting_writes} changes until it does.", help: "Nothing to do. When it lasts, look at the status page of TerraScale." }
+    })
+    let out = WayAnswer { at: now(), version: w.version.clone(), files: w.web_files.clone(), steps: [] }
+    let host = q.field("host")
+    if w.hosts.rows.get_cloned(host) is .Some(h) && q.can("threads.read") && (w.serves(host, q.workspace) || w.in_all(q.user)) {
+        let s = w.host_state(h)
+        let (words, help) = w.state_words(h, s)
+        let tone = match s { .Connected => "good", .Asleep => "idle", _ => "bad" }
+        steps.push(WayStep { name: "The server ${h.name}", tone: tone.clone(), words, help })
+        out.server = h.version.clone()
+        out.route = h.name.clone()
+        let only: Option<wire.Provider> = match w.threads.rows.get_cloned(q.field("thread")) { .Some(t) => .Some(t.provider), .None => .None }
+        for o in w.offers_on(h, q.workspace) {
+            if only is .Some(p) { if o.provider != p { continue } }
+            let name = title_of(o.provider)
+            steps.push(if tone != "good" { WayStep { name, tone: "idle", words: "Nobody knows before the server answers." } } else if o.signed_in { WayStep { name, tone: "good", words: "Signed in${if o.version.is_empty() { "" } else { ", version ${o.version}" }}." } } else {
+                WayStep { name, tone: "bad", words: "Nobody is signed in there.", help: "Sign in on the page Accounts." }
+            })
+        }
+    }
+    out.steps = steps
+    .Data(std.json.encode(out))
+}
+
+/// A browser sends a message again when it did not hear the answer. The word `once` in the form tells that it is the same.
+/// Remember accepted messages across a restart or a new sign-in by the same person.
+pub fn message_receipt(q: Req) -> str {
+    if q.at(0) != "t" || (!q.at(1).is_empty() && q.at(2) != "say") { return "" }
+    let word = q.field("once")
+    if word.len() < 8 || word.len() > 64 { return "" }
+    sha256("${q.workspace}:${q.at(1)}:$word")
+}
+
+/// A receipt for a new conversation also remembers where to open it after a restart.
+pub fn World.receipt_for(w: World, user: str, word: str) -> Option<str> {
+    for entry in w.pref(.Person(user.clone()), "connection.once").split(" ") {
+        if entry == word { return .Some("") }
+        if entry.starts_with("$word:") { return .Some("/t/${entry[word.len() + 1..entry.len()]}") }
+    }
+    .None
+}
+
+pub fn World.keep_receipt(mut w: World, user: str, word: str, thread: str = "") needs { store.Db } {
+    if word.is_empty() { return }
+    let of = Whose.Person(user.clone())
+    let done = w.pref(of, "connection.once").split(" ")
+    done.push(if thread.is_empty() { word.clone() } else { "$word:$thread" })
+    let from = if done.len() > 40 { done.len() - 40 } else { 0 }
+    w.set_pref(of, "connection.once", std.text.join(done.slice(from, done.len()), " ").trim())
+}
+
+/// The page for an address that does not exist, inside of Ichor and with a way on.
+pub fn nothing_here(q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Page not found")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    kit.div(mut h, "empty")
+    kit.elem(mut h, "b", [], "There is nothing at this address.")
+    kit.elem(mut h, "p", [], "/${short(std.text.join(q.path, "/"), 200)} was removed, or the link has a mistake.")
+    kit.button(mut h, "missing.home", "Go home", "home", .Main, .Go("/"))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Page not found", main: h.finish() }
+}

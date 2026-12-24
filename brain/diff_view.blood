@@ -1,0 +1,591 @@
+/// The tab Changes: what is not committed, the whole branch, one commit, one turn or the whole thread. The page asks the
+/// server of the thread through `relay.blood`, so every window has a view of its own. How diffs look belongs to a person,
+/// see `diff_look.blood`. What the browser does with them is in `web/diffs.js`.
+namespace brain
+
+priv const DIFF_COMMITS: u64 = 100
+priv const DIFF_TURNS: u64 = 200
+
+/// What a window asked, for the answer. `step` is empty for everything, `more` for other files and `gap` for lines between.
+pub struct DiffAsk {
+    pub thread: str,
+    /// The address for more of the same.
+    pub url: str,
+    pub view: str,
+    pub repo: str = "",
+    pub base: str = "",
+    pub step: str = "",
+    pub file: str = "",
+    pub from: u64 = 0,
+    pub to: u64 = 0,
+    pub old: u64 = 0,
+    pub show: str = "",
+    pub fold: bool = true,
+    /// The patch as text.
+    pub plain: bool = false,
+    pub title: str = "",
+    /// Lines can be chosen for a comment.
+    pub notes: bool = true,
+    pub scratch: bool = false,
+}
+
+// --- Which two states ---
+
+/// The turns that people see and that have ended, newest first, with the first words of their message.
+pub fn World.diff_turns(w: World, t: Thread) -> Vec<(Turn, str)> {
+    let out: Vec<(Turn, str)> = []
+    let words: Map<str, str> = Map.new()
+    let order: Vec<str> = []
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.find(id) else { continue }
+        let name = first_turn(i.turn)
+        if words.contains(name) { continue }
+        if w.turns.find(name) is .Some(x) { if x.ended > 0 && x.started > 0 { order.push(name.clone()) } }
+        words.insert(name, short_title(i.text))
+    }
+    order.reverse()
+    for name in order {
+        if out.len() >= DIFF_TURNS { break }
+        if w.turns.rows.get_cloned(name) is .Some(x) { out.push((x, words.lookup(name) ?? "")) }
+    }
+    out
+}
+
+/// Why a turn has no diff.
+priv fn diff_missing(turn: Turn) -> str {
+    match turn.snapshot.state {
+        "missing" => "The files were not kept for this turn, because that took too long. ${turn.snapshot.note}"
+        "error" => "The files could not be kept for this turn. ${turn.snapshot.note}"
+        _ => "The files were not kept for this turn. That needs a Git repository."
+    }
+}
+
+priv fn turn_sides(turn: Turn) -> Result<wire.Sides, str> {
+    if !turn.commit.is_empty() { return .Ok(.Commit { id: turn.commit.clone() }) }
+    if turn.snapshot.state != "ready" { return .Err(diff_missing(turn)) }
+    .Ok(.Turn { turn: turn.id.clone() })
+}
+
+/// The two states behind a view, and its title. The error is for a person.
+priv fn World.diff_sides(w: World, t: Thread, view: str, base: str) -> Result<(wire.Sides, str), str> {
+    let cut = view.find(":") ?? view.len()
+    let arg = if cut < view.len() { view[cut + 1..view.len()].clone() } else { "" }
+    match view[0..cut].clone() {
+        "branch" => .Ok((.Branch { base: base.clone() }, "The whole branch"))
+        "commit" => .Ok((.Commit { id: arg }, "One commit"))
+        "turn" | "latest" => {
+            let all = w.diff_turns(t)
+            if all.is_empty() { return .Err("No turn has ended yet.") }
+            for x in all {
+                if !arg.is_empty() && x.0.id != arg { continue }
+                return match turn_sides(x.0) { .Ok(s) => .Ok((s.clone(), if arg.is_empty() { "Latest turn: ${x.1}" } else { "Turn: ${x.1}" })), .Err(e) => .Err(e.clone()) }
+            }
+            .Err("This turn is not in the conversation any more.")
+        }
+        "thread" => {
+            // From the first turn with files up to the one that is named, or to the newest.
+            let first = ""
+            let last = ""
+            for x in w.diff_turns(t) {
+                if last.is_empty() && !arg.is_empty() && x.0.id != arg { continue }
+                if x.0.snapshot.state != "ready" { continue }
+                if last.is_empty() { last = x.0.id.clone() }
+                first = x.0.id.clone()
+            }
+            if first.is_empty() { return .Err("The files were not kept for the turns of this thread.") }
+            .Ok((.Turns { first, last }, if arg.is_empty() { "The whole thread" } else { "From the start of the thread to this turn" }))
+        }
+        _ => .Ok((.Working, "Not committed"))
+    }
+}
+
+/// `/shelf/t/<thread>/diff?view=…`: what to ask the server, or why there is nothing to ask.
+pub fn World.diff_change(w: World, q: Req) -> Option<ShelfChange> {
+    let t = w.threads.rows.get_cloned(q.at(2))?
+    let view = q.asked("view")
+    let url = diff_address(t.id, view, q.asked("repo"), q.asked("base"))
+    let look = w.diff_look(q.user)
+    let d = DiffAsk {
+        scratch: t.bot.is_empty() && t.project.is_empty() && t.folder.is_empty() && !t.host.is_empty(),
+        thread: t.id.clone(), url, view: view.clone(), repo: q.asked("repo"), base: q.asked("base"), step: q.asked("step"), file: q.asked("file"),
+        from: std.num.parse_u64(q.asked("from")) ?? 1, to: std.num.parse_u64(q.asked("to")) ?? 0, old: std.num.parse_u64(q.asked("old")) ?? 1,
+        show: q.asked("show"), fold: look.fold, plain: q.asked("plain") == "1", notes: !w.is_room(t.id),
+    }
+    let c = ShelfChange { what: "diff", shelf: Shelf { kind: "t", id: t.id.clone() }, path: "", ask: .List { path: "" } }
+    match w.diff_sides(t, view, d.base) {
+        .Err(why) => c.wrong = why.clone()
+        .Ok(x) => {
+            d.title = x.1.clone()
+            let ask = wire.Compare { sides: x.0.clone(), repo: d.repo.clone(), calm: look.calm, whole: look.whole }
+            match d.step {
+                "gap" => ask.part = .Some(wire.FilePart { file: d.file.clone(), from: d.from, to: d.to })
+                "more" => for p in q.query { if p.0 == "file" { ask.files.push(p.1.clone()) } }
+                _ => {
+                    ask.commits = DIFF_COMMITS
+                }
+            }
+            c.ask = .Compare { ask }
+        }
+    }
+    c.diff = .Some(d)
+    .Some(c)
+}
+
+pub fn diff_address(thread: str, view: str, repo: str, base: str) -> str {
+    let url = "/shelf/t/$thread/diff?path=&view=${encoded(view)}"
+    if !repo.is_empty() { url.push("&repo=${encoded(repo)}") }
+    if !base.is_empty() { url.push("&base=${encoded(base)}") }
+    url
+}
+
+/// The page of a view, inside of the panel.
+pub fn diff_page(thread: str, view: str, repo: str, base: str, show: str) -> str {
+    let url = "/t/$thread?panel=changes&view=${encoded(view)}"
+    if !repo.is_empty() { url.push("&repo=${encoded(repo)}") }
+    if !base.is_empty() { url.push("&base=${encoded(base)}") }
+    if !show.is_empty() { url.push("&show=${encoded(show)}") }
+    url
+}
+
+// --- The panel ---
+
+pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) needs { std.sys.Clock } {
+    let view = if q.asked("view").is_empty() { "working" } else { q.asked("view") }
+    let url = diff_address(t.id, view, q.asked("repo"), q.asked("base"))
+    if !q.asked("show").is_empty() { url.push("&show=${encoded(q.asked("show"))}") }
+    if q.asked("plain") == "1" { url.push("&plain=1") }
+    let ask = "@post(${std.json.encode(url)})"
+    kit.open(mut h, "div", [("id", "changes"), ("class", "diffs"), ("data-thread", t.id.clone()), ("data-view", view.clone())])
+    kit.div(mut h, "diffs-bar")
+    kit.open(mut h, "form", [("method", "get"), ("class", "grow"), ("data-on:change", "el.requestSubmit()")])
+    hidden(mut h, "panel", "changes")
+    w.view_menu(mut h, t, view)
+    kit.close(mut h, "form")
+    kit.button(mut h, "changes.search", "Find in these changes", "search", .Icon, .Here("ichor.diffs.find()"))
+    kit.button(mut h, "changes.options", "How changes look", "gear", .Icon, .Show("diff-options"))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("id", "diff-options"), ("popover", "auto"), ("class", "menu diff-options"), ("role", "dialog"), ("aria-label", "How changes look")])
+    w.diff_choices(mut h, q.user, false)
+    if !t.project.is_empty() && q.can("git.write") && q.can("threads.write") && q.can("files.read") && view == "working" {
+        kit.button(mut h, "changes.project-guide", "Guide to working changes", "", .Item, .Sure { url: "/changes/${t.id}/project-guide", question: "Send the current uncommitted changes (up to 16 KiB) to the review model selected in Settings, Texts?" })
+    }
+    kit.button(mut h, "changes.plain", if q.asked("plain") == "1" { "Show the files" } else { "Show the patch as text" }, "code", .Item, .Go("${diff_page(t.id, view, q.asked("repo"), q.asked("base"), "")}${if q.asked("plain") == "1" { "" } else { "&plain=1" }}"))
+    kit.button(mut h, "changes.settings", "More in Settings", "gear", .Item, .Go("/settings/diffs"))
+    kit.end(mut h)
+    find_bar(mut h)
+    let git = w.has_git(t)
+    if git { w.git_panel(mut h, t, view == "working") } else { h.raw("<div id=\"action\"></div>") }
+    kit.open(mut h, "div", [("data-init", ask.clone()), ("data-on:refresh", ask), ("id", "diff-place")])
+    h.raw("<div id=\"diff\"><div class=\"muted small\">Loading changes…</div></div>")
+    if view == "working" && !git { w.commit_box(mut h, t) }
+    h.raw("<div id=\"log\"></div>")
+    kit.end(mut h)
+    file_menu(mut h, t)
+    kit.end(mut h)
+}
+
+/// The list of views. A commit is chosen in the list of commits below.
+priv fn World.view_menu(w: World, mut h: http.HtmlBuf, t: Thread, view: str) {
+    kit.open(mut h, "select", [("name", "view"), ("data-c", "changes.view"), ("aria-label", "What to compare"), ("class", "quiet")])
+    let options: Vec<(str, str)> = [("working", "Not committed"), ("branch", "The whole branch"), ("latest", "Latest turn"), ("thread", "The whole thread")]
+    if view.starts_with("commit:") { options.push((view.clone(), "One commit")) }
+    for o in options { diff_option(mut h, o.0, o.1, view) }
+    let turns = w.diff_turns(t)
+    if !turns.is_empty() {
+        kit.open(mut h, "optgroup", [("label", "Turns")])
+        for i in 0..turns.len() {
+            diff_option(mut h, "turn:${turns[i].0.id}", "${turns.len() - i}. ${turns[i].1}", if view == "thread:${turns[i].0.id}" { "turn:${turns[i].0.id}" } else { view })
+        }
+        kit.close(mut h, "optgroup")
+    }
+    kit.close(mut h, "select")
+}
+
+priv fn diff_option(mut h: http.HtmlBuf, value: str, label: str, chosen: str) {
+    let a: Vec<(str, str)> = [("value", value.clone())]
+    if value == chosen { a.push(("selected", "")) }
+    kit.elem(mut h, "option", a, label)
+}
+
+priv fn find_bar(mut h: http.HtmlBuf) {
+    kit.open(mut h, "div", [("id", "diff-find"), ("class", "line"), ("hidden", ""), ("role", "search")])
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "changes.find"), ("aria-label", "Find in these changes"), ("placeholder", "Find in these changes"), ("autocomplete", "off"), ("spellcheck", "false")])
+    h.raw("<span id=\"diff-found\" class=\"muted small num\" role=\"status\"></span>")
+    kit.button(mut h, "changes.find-previous", "Match before", "up", .Icon, .Here("ichor.diffs.next(-1)"))
+    kit.button(mut h, "changes.find-next", "Next match", "down", .Icon, .Here("ichor.diffs.next(1)"))
+    kit.button(mut h, "changes.find-close", "Close", "x", .Icon, .Here("ichor.diffs.find(false)"))
+    kit.end(mut h)
+}
+
+/// One menu for all files. `web/diffs.js` puts in the addresses of the file whose button opened it.
+priv fn file_menu(mut h: http.HtmlBuf, t: Thread) {
+    let s = Shelf { kind: "t", id: t.id.clone() }
+    kit.open(mut h, "div", [("id", "diff-file"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-page", s.page("view", "")), ("data-list", s.page("list", ""))])
+    kit.button(mut h, "changes.open", "Open the file", "file", .Item, .Go("#"))
+    kit.button(mut h, "changes.reveal", "Show it in its folder", "folder", .Item, .Go("#"))
+    kit.button(mut h, "changes.copy-path", "Copy the path", "list", .Item, .Here("ichor.diffs.copy(el, el.closest('.menu').dataset.path)"))
+    kit.end(mut h)
+}
+
+priv fn World.commit_box(w: World, mut h: http.HtmlBuf, t: Thread) {
+    post_form(mut h, "/changes/${t.id}/commit")
+    kit.div(mut h, "line")
+    h.raw("<textarea required name=\"message\" rows=\"1\" placeholder=\"Commit message\" aria-label=\"Commit message\" class=\"grow commit-field\" data-c=\"changes.message\"></textarea>")
+    kit.button(mut h, "changes.write", "Write the message from the changes", "spark/violet", .Icon, .Post("/changes/${t.id}/write"))
+    kit.button(mut h, "changes.commit", "Commit", "check", .Plain, .Submit)
+    kit.button(mut h, "changes.push", "Push", "send", .Plain, .Post("/changes/${t.id}/push"))
+    kit.end(mut h)
+    h.raw("<div id=\"commit-text\"></div>")
+    h.raw("</form>")
+}
+
+// --- The answer ---
+
+/// The parts of the page for one window.
+pub fn draw_diff(mut h: http.HtmlBuf, c: ShelfChange, a: Answer) {
+    let .Some(d) = c.diff else { return }
+    let error = if c.wrong.is_empty() { a.error.clone() } else { c.wrong.clone() }
+    let r = wire.Compared {}
+    if error.is_empty() { r = std.json.decode<wire.Compared>(a.text) catch { std.json.Bad { .. } => { error = "The server sent an unreadable answer. Reload to try again."; wire.Compared {} } } }
+    if d.step == "gap" {
+        draw_gap(mut h, d, r, error)
+        return
+    }
+    let look = diff_patch_look(d, r)
+    if d.step == "more" {
+        if !error.is_empty() { diff_toast(mut h, error); return }
+        kit.patch_files(mut h, r.patch, kit.PatchLook { fold: false, ..look.clone() })
+        return
+    }
+    kit.open(mut h, "div", [("id", "diff"), ("class", "stack")])
+    if error != "This folder is not a repository." { draw_diff_head(mut h, d, r) }
+    if error == "This folder is not a repository." {
+        kit.div(mut h, "no-repository")
+        kit.empty(mut h, "No repository", "The folder of this thread has no repository of Git, so there are no changes to show.")
+        if d.scratch { kit.button(mut h, "scratch.init", "Initialize Git", "fork", .Plain, .Post("/changes/${d.thread}/init")) }
+        kit.end(mut h)
+    }
+    else if !error.is_empty() { kit.empty(mut h, "This cannot be compared", error) }
+    else if d.plain { draw_plain(mut h, r) }
+    else { draw_diff_files(mut h, d, r, look) }
+    kit.end(mut h)
+    draw_commits(mut h, d, r)
+}
+
+priv fn diff_toast(mut h: http.HtmlBuf, text: str) { kit.elem(mut h, "div", [("id", "action"), ("class", "wrong")], text) }
+
+priv fn diff_patch_look(d: DiffAsk, r: wire.Compared) -> kit.PatchLook {
+    let notes: Vec<(str, str)> = []
+    for f in r.files { if !f.note.is_empty() { notes.push((f.path.clone(), f.note.clone())) } }
+    kit.PatchLook { control: "changes", line_control: if d.notes { "changes.line" } else { "" }, menu: "diff-file", gaps: "${d.url}&step=gap", fold: d.fold, show: d.show.clone(), notes }
+}
+
+priv fn draw_gap(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared, error: str) {
+    let look = diff_patch_look(d, r)
+    kit.gap_open(mut h, d.file, d.from)
+    if !error.is_empty() { kit.say(mut h, "diff-note wrong", error) }
+    else {
+        kit.gap_lines(mut h, look, d.file, d.from, d.old, r.lines)
+        let next = d.from + r.lines.len()
+        let end = if d.to == 0 { r.total } else { std.num.min(d.to, r.total) }
+        if next <= end && !r.lines.is_empty() { kit.gap_row(mut h, look, d.file, next, d.to, d.old + r.lines.len(), "") }
+        else if d.to == 0 { kit.say(mut h, "diff-note", "The end of the file.") }
+    }
+    kit.end(mut h)
+}
+
+/// What is compared: the repository, the branch or the commit.
+priv fn draw_diff_head(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared) {
+    if r.repos.len() > 1 {
+        kit.open(mut h, "form", [("method", "get"), ("data-on:change", "el.requestSubmit()")])
+        hidden(mut h, "panel", "changes")
+        hidden(mut h, "view", d.view)
+        let options: Vec<(str, str)> = []
+        for x in r.repos { options.push((x.clone(), if x.is_empty() { "The folder itself" } else { x.clone() })) }
+        select(mut h, "changes.repo", "repo", "Repository", options, d.repo)
+        kit.close(mut h, "form")
+    }
+    if r.commit is .Some(c) {
+        kit.div(mut h, "diff-commit")
+        kit.elem(mut h, "h3", [], c.title)
+        if !c.body.is_empty() { kit.say(mut h, "muted small plain", c.body) }
+        kit.div(mut h, "line")
+        kit.open(mut h, "span", [("class", "muted small grow")])
+        h.text("${c.author} · ")
+        kit.elem(mut h, "time", [("datetime", "${c.at}"), ("data-time", "${c.at}")], day_text(c.at))
+        kit.close(mut h, "span")
+        kit.button(mut h, "changes.copy-commit", c.id[0..std.num.min(c.id.len(), 10)].clone(), "list", .Ghost, .Here("ichor.diffs.copy(el, ${std.json.encode(c.id)})"))
+        if d.view.starts_with("commit:") && d.repo.is_empty() { kit.button(mut h, "changes.revert", "Revert", "undo", .Ghost, .Sure { url: "/changes/${d.thread}/revert/${c.id}", question: "Revert this commit?" }) }
+        kit.end(mut h)
+        kit.end(mut h)
+        return
+    }
+    kit.div(mut h, "line diff-title")
+    kit.elem(mut h, "h3", [("class", "grow")], if d.view == "working" || d.view.is_empty() { if r.branch.is_empty() { d.title.clone() } else { r.branch.clone() } } else { d.title.clone() })
+    if d.view.starts_with("turn:") { kit.button(mut h, "changes.until", "From the start", "", .Ghost, .Go(diff_page(d.thread, "thread:${d.view[5..d.view.len()]}", d.repo, "", ""))) }
+    if d.view.starts_with("thread:") { kit.button(mut h, "changes.only", "Only this turn", "", .Ghost, .Go(diff_page(d.thread, "turn:${d.view[7..d.view.len()]}", d.repo, "", ""))) }
+    kit.end(mut h)
+    if d.view == "branch" {
+        kit.open(mut h, "form", [("method", "get"), ("class", "line"), ("data-on:change", "el.requestSubmit()")])
+        hidden(mut h, "panel", "changes")
+        hidden(mut h, "view", "branch")
+        if !d.repo.is_empty() { hidden(mut h, "repo", d.repo) }
+        kit.elem(mut h, "span", [("class", "muted small")], "${r.branch} against")
+        // The usual one is found by the server of the thread, unless somebody names another one.
+        let options: Vec<(str, str)> = [("", if d.base.is_empty() { "${r.base} (automatic)" } else { "Automatic" })]
+        for b in r.bases { options.push((b.clone(), b.clone())) }
+        select(mut h, "changes.base", "base", "Branch to compare with", options, d.base)
+        kit.close(mut h, "form")
+    }
+}
+
+priv fn day_text(seconds: u64) -> str {
+    let at = std.time.Timestamp { ns: seconds.to_i64() * 1_000_000_000 }
+    let text = std.time.format_rfc3339(at)
+    "${text[0..10]} ${text[11..16]} UTC"
+}
+
+priv fn draw_plain(mut h: http.HtmlBuf, r: wire.Compared) {
+    if !r.later.is_empty() { kit.say(mut h, "muted small", "${r.later.len()} files are too large or too many for this text. Look at them as files.") }
+    if r.patch.is_empty() { kit.empty(mut h, "No changes", "There is nothing to compare.") }
+    else { kit.code_block(mut h, "patch", r.patch) }
+}
+
+priv fn draw_diff_files(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared, look: kit.PatchLook) {
+    if r.files.is_empty() {
+        kit.empty(mut h, "No changes", "There is nothing to compare.")
+        return
+    }
+    let added: u64 = 0
+    let removed: u64 = 0
+    for f in r.files {
+        added += f.added
+        removed += f.removed
+    }
+    kit.div(mut h, "patch-bar")
+    kit.elem(mut h, "span", [], if r.files.len() == 1 { "1 file" } else { "${r.files.len()} files" })
+    kit.counts(mut h, added, removed)
+    kit.elem(mut h, "span", [("class", "grow")], "")
+    if r.files.len() > 1 {
+        kit.button(mut h, "changes.unfold", "Unfold all files", "down", .Icon, .Here("ichor.diffs.fold(false)"))
+        kit.button(mut h, "changes.fold", "Fold all files", "up", .Icon, .Here("ichor.diffs.fold(true)"))
+    }
+    kit.split_button(mut h, "changes")
+    kit.end(mut h)
+    if d.notes { kit.say(mut h, "muted small", "Select a line to comment, or drag over several.") }
+    kit.div(mut h, "diff-both")
+    if r.files.len() > 1 { draw_tree(mut h, r.files) }
+    kit.open(mut h, "section", [("class", "patch")])
+    // One file is what somebody came for, so it starts open.
+    kit.patch_files(mut h, r.patch, kit.PatchLook { fold: d.fold && r.files.len() > 1, ..look.clone() })
+    for f in r.files {
+        if !f.binary { continue }
+        kit.open(mut h, "details", kit.file_attrs(f.path, r.files.len() == 1 || d.show == f.path || !d.fold))
+        kit.file_head(mut h, look, f.path, f.path, badge_of(f), 0, 0)
+        kit.say(mut h, "diff-note", "${f.note}.")
+        kit.close(mut h, "details")
+    }
+    draw_later(mut h, d, r, look)
+    kit.close(mut h, "section")
+    kit.end(mut h)
+}
+
+priv fn badge_of(f: wire.Changed) -> str { match f.status { "A" => "added", "D" => "deleted", _ => "" } }
+
+/// Files whose patches are not here yet. They come in groups when somebody scrolls to them, and large ones with a click.
+priv fn draw_later(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared, look: kit.PatchLook) {
+    let group: Vec<wire.Changed> = []
+    for f in r.files {
+        if !r.later.contains(f.path) { continue }
+        if f.added + f.removed > wire.DIFF_LINES {
+            kit.open(mut h, "details", kit.file_attrs(f.path, d.show == f.path))
+            kit.file_head(mut h, look, f.path, f.path, badge_of(f), f.added, f.removed)
+            kit.div(mut h, "diff-note")
+            kit.button(mut h, "changes.load", "Load ${f.added + f.removed} changed lines", "down", .Plain, .Post(more_url(d, [f.path.clone()])))
+            kit.end(mut h)
+            kit.close(mut h, "details")
+        } else { group.push(f.clone()) }
+    }
+    let at: u64 = 0
+    while at < group.len() {
+        let names: Vec<str> = []
+        for i in at..std.num.min(at + wire.DIFF_FILES, group.len()) { names.push(group[i].path.clone()) }
+        kit.open(mut h, "div", [("class", "patch diff-later"), ("data-on-intersect__once", "@post(${std.json.encode(more_url(d, names))})")])
+        for i in at..at + names.len() {
+            kit.open(mut h, "details", kit.file_attrs(group[i].path, false))
+            kit.file_head(mut h, look, group[i].path, group[i].path, badge_of(group[i]), group[i].added, group[i].removed)
+            kit.say(mut h, "diff-note", "Loading…")
+            kit.close(mut h, "details")
+        }
+        kit.end(mut h)
+        at += names.len()
+    }
+}
+
+priv fn more_url(d: DiffAsk, files: Vec<str>) -> str {
+    let url = "${d.url}&step=more"
+    for f in files { url.push("&file=${encoded(f)}") }
+    url
+}
+
+/// The files in their folders. A click goes to the file and unfolds it.
+priv fn draw_tree(mut h: http.HtmlBuf, files: Vec<wire.Changed>) {
+    let sorted = files.clone()
+    sorted.sort_by({ a, b => tree_key(a.path).cmp(tree_key(b.path)) })
+    kit.open(mut h, "details", [("class", "diff-tree"), ("data-preserve-attr", "open"), ("open", "")])
+    kit.elem(mut h, "summary", [("data-c", "changes.tree")], "Files")
+    kit.open(mut h, "nav", [("aria-label", "Changed files")])
+    let open_folders: Vec<str> = []
+    for f in sorted {
+        let parts = f.path.split("/")
+        let deep = parts.len() - 1
+        let same: u64 = 0
+        while same < deep && same < open_folders.len() && open_folders[same] == parts[same] { same += 1 }
+        open_folders.truncate(same)
+        for i in same..deep {
+            open_folders.push(parts[i].clone())
+            kit.open(mut h, "div", [("class", "tree-folder"), ("style", "--deep: $i")])
+            kit.icon(mut h, "folder/teal")
+            h.text(parts[i])
+            kit.end(mut h)
+        }
+        let word = match f.status { "A" => "Added", "D" => "Deleted", "T" => "Type changed", _ => "Changed" }
+        let a: Vec<(str, str)> = [("class", "item tree-file"), ("style", "--deep: $deep"), ("data-c", "changes.jump"), ("href", "#${kit.patch_id(f.path)}"), ("title", "$word: ${f.path}")]
+        if kit.is_test(f.path) { a.push(("data-test", "")) }
+        kit.open(mut h, "a", a)
+        kit.elem(mut h, "b", [("class", "tree-state tree-${std.text.lower(f.status)}"), ("aria-label", word)], f.status)
+        kit.elem(mut h, "span", [("class", "name")], parts[deep])
+        if f.binary { kit.elem(mut h, "span", [("class", "muted small")], "binary") } else { kit.counts(mut h, f.added, f.removed) }
+        kit.close(mut h, "a")
+    }
+    kit.close(mut h, "nav")
+    kit.close(mut h, "details")
+}
+
+/// Folders come before the files beside them.
+priv fn tree_key(path: str) -> str {
+    let parts = path.split("/")
+    let out = ""
+    for i in 0..parts.len() { out.push(if i + 1 < parts.len() { "0${parts[i]}/" } else { "1${parts[i]}" }) }
+    out
+}
+
+priv fn draw_commits(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared) {
+    kit.open(mut h, "div", [("id", "log")])
+    if !r.commits.is_empty() {
+        kit.elem(mut h, "h3", [], "Commits")
+        kit.open(mut h, "nav", [("class", "diff-commits"), ("aria-label", "Commits")])
+        for c in r.commits {
+            kit.open(mut h, "a", [("class", "item"), ("data-c", "changes.show-commit"), ("href", diff_page(d.thread, "commit:${c.id}", d.repo, "", "")), ("aria-current", if d.view == "commit:${c.id}" { "true" } else { "false" }), ("title", c.id.clone())])
+            kit.elem(mut h, "span", [("class", "name")], c.title)
+            kit.elem(mut h, "time", [("class", "muted small num"), ("datetime", "${c.at}"), ("data-time", "${c.at}")], day_text(c.at))
+            kit.close(mut h, "a")
+        }
+        kit.close(mut h, "nav")
+    }
+    kit.end(mut h)
+}
+
+// --- News ---
+
+/// Tells open pages that the files of a thread changed: they ask again, and may open the tab by themselves.
+pub fn World.files_changed(mut w: World, thread: str) { w.touch("stamp:$thread") }
+
+pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let t = w.threads.rows.get_cloned(id)?
+    let turn = ""
+    let files: u64 = 0
+    let lines: u64 = 0
+    let opens = ""
+    if w.last_turn(id) is .Some(x) {
+        // Only the end of a turn is news for somebody who does not look at the changes.
+        if x.ended > 0 && x.ended + 5_000 > now() {
+            turn = x.id.clone()
+            // Show work this turn started before offering the changes to its files.
+            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started && y.created <= x.ended { opens = "subagents" } })
+            for r in x.repos {
+                files += r.files.len() + r.more
+                for f in r.files { lines += f.added + f.removed }
+            }
+        }
+    }
+    let h = http.HtmlBuf.new()
+    let news = "{turn: ${std.json.encode(turn)}, files: $files, lines: $lines, opens: ${std.json.encode(opens)}}"
+    kit.elem(mut h, "i", [("id", "diff-stamp"), ("hidden", ""), ("data-repo", w.repo_words(t)), ("data-init", "ichor.diffs?.news($news) /* ${now()} */")], "")
+    .Some(Drawn { topic: "thread:$id", html: h.finish() })
+}
+
+/// The place of the news. The page also reads there which repository the thread works in.
+pub fn World.stamp_place(w: World, mut h: http.HtmlBuf, t: Thread) { kit.elem(mut h, "i", [("id", "diff-stamp"), ("hidden", ""), ("data-repo", w.repo_words(t))], "") }
+
+/// The end of the address of the project: `owner/name`, or the name of a folder.
+priv fn World.repo_words(w: World, t: Thread) -> str {
+    let .Some(p) = w.projects.find(t.project) else { return "" }
+    let url = p.url.replace("git@", "").replace(":", "/")
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    if url.ends_with(".git") { url = url[0..url.len() - 4].clone() }
+    let parts = url.split("/").filter { x => !x.is_empty() }
+    if parts.is_empty() { return "" }
+    let last = parts[parts.len() - 1].clone()
+    if p.url.starts_with("/") || p.url.starts_with("file:") || parts.len() < 3 { last } else { "${parts[parts.len() - 2]}/$last" }
+}
+
+// --- Under an answer ---
+
+priv const CARD_FIRST: u64 = 8
+
+/// What a turn changed, with lines and deleted files. Each file opens the diff of the turn there. False when there are no
+/// snapshots, and only names of files are known.
+pub fn World.draw_changed(w: World, mut h: http.HtmlBuf, t: Turn) -> bool {
+    let rows: Vec<(str, wire.Changed)> = []
+    let more: u64 = 0
+    for r in t.repos {
+        more += r.more
+        for f in r.files { rows.push((r.path.clone(), f.clone())) }
+    }
+    if rows.is_empty() { return false }
+    let added: u64 = 0
+    let removed: u64 = 0
+    for r in rows {
+        added += r.1.added
+        removed += r.1.removed
+    }
+    let count = rows.len() + more
+    kit.open(mut h, "div", [("class", "made changed"), ("id", "made-${t.id}")])
+    kit.open(mut h, "a", [("class", "changed-head"), ("data-c", "made.diff"), ("href", diff_page(t.thread, "turn:${t.id}", "", "", ""))])
+    kit.icon(mut h, "diff/green")
+    kit.elem(mut h, "span", [], if count == 1 { "1 file changed" } else { "$count files changed" })
+    kit.counts(mut h, added, removed)
+    kit.close(mut h, "a")
+    for i in 0..std.num.min(rows.len(), CARD_FIRST) { changed_row(mut h, t, rows[i].0, rows[i].1) }
+    if rows.len() > CARD_FIRST {
+        kit.open(mut h, "details", [("data-preserve-attr", "open")])
+        kit.elem(mut h, "summary", [("data-c", "made.more"), ("class", "muted small")], "${rows.len() - CARD_FIRST} more")
+        for i in CARD_FIRST..rows.len() { changed_row(mut h, t, rows[i].0, rows[i].1) }
+        kit.close(mut h, "details")
+    }
+    // Of files beside the repositories only the names are known.
+    let s = Shelf { kind: "t", id: t.thread.clone() }
+    let beside: u64 = 0
+    for f in t.files {
+        if beside >= CARD_FIRST || rows.any({ r => f == if r.0.is_empty() { r.1.path.clone() } else { "${r.0}/${r.1.path}" } }) { continue }
+        beside += 1
+        kit.open(mut h, "a", [("class", "changed-row"), ("data-c", "made.file"), ("href", s.page("view", f)), ("title", f.clone())])
+        kit.icon(mut h, kit.file_sign(f))
+        kit.elem(mut h, "span", [("class", "name")], f)
+        kit.close(mut h, "a")
+    }
+    if more > 0 { kit.say(mut h, "muted small", "$more more files are only in the diff.") }
+    kit.end(mut h)
+    true
+}
+
+priv fn changed_row(mut h: http.HtmlBuf, t: Turn, repo: str, f: wire.Changed) {
+    let full = if repo.is_empty() { f.path.clone() } else { "$repo/${f.path}" }
+    kit.open(mut h, "a", [("class", "changed-row"), ("data-c", "made.file"), ("href", diff_page(t.thread, "turn:${t.id}", repo, "", f.path)), ("title", full.clone())])
+    kit.icon(mut h, kit.file_sign(f.path))
+    kit.elem(mut h, "span", [("class", if f.status == "D" { "name gone" } else { "name" })], full)
+    if f.status == "D" { kit.elem(mut h, "span", [("class", "muted small")], "deleted") }
+    if f.binary { kit.elem(mut h, "span", [("class", "muted small")], "binary") } else { kit.counts(mut h, f.added, f.removed) }
+    kit.close(mut h, "a")
+}

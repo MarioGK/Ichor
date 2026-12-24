@@ -2,62 +2,172 @@
 namespace brain
 
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
-pub fn World.system_for(w: World, t: Thread) -> str {
+pub fn World.system_for(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let parts: Vec<str> = []
-    for p in [w.bot_system(t), w.mission_system(t), w.room_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    for p in [w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t), w.triage_system(t), w.goal_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    if !w.at_board(t) {
+        let guidance = w.library_words(t.workspace)
+        if !guidance.is_empty() { parts.push(guidance) }
+    }
     std.text.join(parts, "\n\n")
 }
 
 /// Values from the vault that a turn gets as environment variables.
-pub fn World.secrets_for(w: World, t: Thread) -> Vec<wire.Pair> { w.secret_pairs(t) }
+pub fn World.secrets_for(w: World, t: Thread) -> Vec<wire.Pair> {
+    let out = w.secret_pairs(t)
+    out
+}
 
 /// Runs after each turn, whatever its result.
 pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.note_work(thread, turn)
-    w.care_after_turn(thread, turn)
+    w.restarted(thread, turn)
+    w.note_lost_folder(thread, turn)
+    if w.seen.contains("suite:$thread") { if w.threads.rows.get_cloned(thread) is .Some(t) { w.look_at_suite(t) } }
+    let quiet = w.care_after_turn(thread, turn)
     w.trial_after_turn(thread)
-    if w.seen.contains("diff:$thread") { w.refresh_changes(thread) }
+    w.files_changed(thread)
+    w.child_after_turn(thread, turn)
+    if w.threads.rows.get_cloned(thread) is .Some(t) { w.look_at_branch(t, "after") }
+    w.touch("cards:$thread")
+    w.peer_after_turn(thread, turn)
+    w.wake_starter(thread, turn)
+    w.git_after_turn(thread)
     w.bot_after_turn(thread, turn)
     w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
-    w.activity_after_turn(thread, turn)
+    if !quiet { w.activity_after_turn(thread, turn) }
+    w.milestone_after_turn(thread, turn)
+    w.stand_after_turn(thread, turn)
     w.ask_title(thread)
+    w.milestone_turn(thread, turn)
+    w.safe_after_turn(thread)
+    w.goal_after_turn(thread, turn)
 }
 
 /// Runs every second: routines, waits, quotas and the tidy-up at night.
 pub fn World.tick(mut w: World) needs { Change } {
     w.tick_routines()
+    w.flow_tick()
     w.fire_rules()
     w.tick_watches()
     w.tick_tidy()
     w.tick_elastic()
     w.tick_rooms()
+    w.tick_moves()
+    w.tick_over()
+    w.tick_ferry()
+    w.tick_safe()
+    w.tick_lost()
     w.dispatch()
     w.run_missions()
     w.update_fleet()
+    w.tick_updates()
+    w.tick_otlp()
+    w.tick_background()
+    w.storage_tick()
     w.keep_bots()
     w.tick_accounts()
+    w.tick_limits()
+    if now() / 1000 % 60 == 0 { w.forget_dictation(); w.forget_openrouter(); w.tick_menu(); w.forget_shares() }
+    w.tick_prices()
+    w.tick_outside()
     w.watch_threads()
+    w.tick_compact()
+    w.watch_stops()
+    w.tick_agents()
+    w.watch_queues()
     w.tick_connections()
+    w.mcp_expire_commands()
+    w.end_secret_requests("")
+    w.tick_links()
+    w.tick_old_calls()
+    w.tick_go_on()
+    w.tick_forges()
+    w.tick_fetches()
+    w.tick_pictures()
+    w.tick_clones()
+    w.tick_actions()
+    w.tick_states()
+    w.tick_hosts()
+    w.tick_removing()
+    w.tick_cleanup()
+    w.tick_git()
+    w.tick_pending_activity()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
 pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("review-patch:") || part.starts_with("review-guide:") { w.ops_guide_answer(part, answer); return }
+    w.own_skill_answer(part, answer)
+    w.branch_answer(part, answer)
+    if part.starts_with("stage-tool:") { w.staged_file(part, answer); return }
+    if part.starts_with("project-tool:") { w.project_initialized(part, answer); return }
+    if part.starts_with("worktree-tool:") { w.worktree_answer(part, answer); return }
     w.reviews_answer(part, answer)
+    if part.starts_with("improve:") { w.improve_answer(part, answer) }
+    if part.starts_with("hostlog:") { w.touch("host:${part[8..part.len()]}") }
+    if part.starts_with("came:") { w.piece_came(part, answer) }
+    if part.starts_with("unpacked:") { w.unpacked_over(part, answer) }
+    if part.starts_with("over:") { let _ = w.seen.remove(part) }
+    if part.starts_with("route:") { w.route_tried(part, answer) }
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
+    if part.starts_with("reply:") { w.reply_answer(part, answer) }
     w.routine_checked(part, answer)
+    if part.starts_with("service-check:") { w.touch("accounts") }
+    if part.starts_with("endpoint-models:") { w.endpoint_answered(part, answer) }
+    if part.starts_with("setup-provider:") { w.touch_providers() }
+    if part.starts_with("import-scan:") || part.starts_with("import-run:") { w.import_answer(part, answer) }
+    if part.starts_with("flow-call:") { w.flow_answer(part, answer) }
+    if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
+    w.git_answered(part, answer)
+    if part.starts_with("sweep:") { w.sweep_done(part, answer) }
     if part.starts_with("setup:") { w.setup_done(part, answer) }
-    if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
+    if part.starts_with("home-branch:") { w.home_branch_answer(part, answer) }
+    if part.starts_with("moving:") { w.moving_answer(part, answer) }
+    if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
+    if part.starts_with("safe:") { w.safe_answer(part, answer) }
     w.bot_answer(part, answer)
+    if part.starts_with("port-stop:") { w.port_stopped(part, answer) }
     w.accounts_answer(part, answer)
     w.rewind_answer(part, answer)
+    if part.starts_with("outside:") { w.outside_said(part, answer) }
+    if part == "usage-prices" { w.prices_answered(answer) }
+    if part.starts_with("limits-reset:") { w.reset_answered(part) }
+    if part.starts_with("limits-host:") || part.starts_with("limits-address:") { w.limits_answered(part, answer) }
+    if part.starts_with("commit-diff:") || part.starts_with("commit-log:") { w.commit_facts(part, answer) }
+    if part.starts_with("openrouter:") { w.openrouter_said(part, answer) }
+    if part.starts_with("project-models:") { w.project_models_said(part, answer) }
+    if part.starts_with("text-service:") { w.service_answered(part, answer) }
+    if part.starts_with("goback:") { w.files_are_back(part, answer) }
+    w.left_answer(part, answer)
+    w.drafting_answer(part, answer)
+    if part.starts_with("tool-clone:") { w.tool_cloned(part, answer); return }
+    if part.starts_with("publish-allow:") { w.publishing_answer(part, answer); return }
+    if part.starts_with("collection:") { w.collection_answer(part, answer); return }
+    if part.starts_with("repository-call:") { w.repository_answer(part, answer); return }
+    w.project_answered(part, answer)
+    w.suite_answered(part, answer)
+    w.start_answered(part, answer)
+    w.lost_answered(part, answer)
+    w.project_called(part, answer)
+    w.fetch_answered(part, answer)
+    w.clone_answered(part, answer)
+    w.chat_import_answer(part, answer)
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
+    if part.starts_with("mcp-app:") { w.mcp_app_answer(part, answer) }
+    if part.starts_with("mcp-file:") { w.mcp_file_answer(part, answer) }
+    if part.starts_with("mcp-found:") {
+        let bits = part.split(":")
+        if bits.len() == 4 { w.touch("connectionlist:${bits[1]}"); w.touch("skilllist:${bits[1]}") }
+    }
     if part.starts_with("skill-get:") { w.skill_answer(part, answer) }
 }
 
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {
+    w.milestone("thread.answered", ask.thread, "answered", ask.question, "")
     w.proposal_answered(ask)
     if w.task_answered(ask) { return }
 }

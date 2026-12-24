@@ -8,8 +8,7 @@ pub fn World.care_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
         "routines" => {
             let id = q.at(1)
             if id.is_empty() { return .Some(w.routines_page(q)) }
-            if id == "new" { return w.routine_form(id, q.workspace) }
-            if q.at(2) == "edit" { return w.routine_form(id, q.workspace) }
+            if id == "new" || q.at(2) == "edit" { return w.routine_form(id, q) }
             w.routine_page(id)
         }
         "reviews" => if q.at(1).is_empty() { .Some(w.reviews_page(q)) } else { w.review_page(q.at(1)) }
@@ -47,29 +46,33 @@ pub fn World.care_parts(w: World, topic: str) -> Vec<str> {
 
 /// The tools of these features for a caller.
 pub fn World.care_tools(w: World, by: Caller) -> Vec<str> {
-    let out: Vec<str> = [AskUser.entry(), AskSecret.entry()]
-    if !by.thread.bot.is_empty() { for t in routine_tools() { out.push(t.clone()) } }
+    let out: Vec<str> = [AskUser.entry(), AskSecret.entry(), RequestSecret.entry()]
+    if !by.thread.bot.is_empty() { out.push(ListDecisions.entry()) }
+    for t in routine_tools() { out.push(t.clone()) }
     out
 }
 
 pub fn World.care_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
-    let bot = !by.thread.bot.is_empty()
     let done: Result<str, str> = match name {
         "ask_user" => match read_args<AskUser>(args) { .Ok(a) => w.ask_user(by, a), .Err(e) => .Err(e.clone()) }
         "ask_secret" => match read_args<AskSecret>(args) { .Ok(a) => w.ask_secret(by, a), .Err(e) => .Err(e.clone()) }
-        "create_routine" if bot => match read_args<CreateRoutine>(args) { .Ok(a) => w.create_routine(by, a), .Err(e) => .Err(e.clone()) }
-        "change_routine" if bot => match read_args<ChangeRoutine>(args) { .Ok(a) => w.change_routine(by, a), .Err(e) => .Err(e.clone()) }
-        "list_routines" if bot => match read_args<ListRoutines>(args) { .Ok(a) => w.list_routines(by, a), .Err(e) => .Err(e.clone()) }
-        "delete_routine" if bot => match read_args<DeleteRoutine>(args) { .Ok(a) => w.delete_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "list_decisions" if !by.thread.bot.is_empty() => match read_args<ListDecisions>(args) { .Ok(a) => w.list_decisions(by, a), .Err(e) => .Err(e.clone()) }
+        "create_routine" => match read_args<CreateRoutine>(args) { .Ok(a) => w.create_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "change_routine" => match read_args<ChangeRoutine>(args) { .Ok(a) => w.change_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "list_routines" => match read_args<ListRoutines>(args) { .Ok(a) => w.list_routines(by, a), .Err(e) => .Err(e.clone()) }
+        "delete_routine" => match read_args<DeleteRoutine>(args) { .Ok(a) => w.delete_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "run_routine" => match read_args<RunRoutine>(args) { .Ok(a) => w.run_by_tool(by, a), .Err(e) => .Err(e.clone()) }
         _ => return .None
     }
     .Some(done)
 }
 
 /// What these features do after a turn.
-pub fn World.care_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+pub fn World.care_after_turn(mut w: World, thread: str, turn: str) -> bool needs { Change } {
     w.show_asking(thread)
     w.note_secrets(thread, turn)
-    w.routines_saw(thread, turn)
+    let quiet = w.routines_saw(thread, turn)
     w.reviews_after_turn(thread, turn)
+    if w.threads.find(thread) is .Some(t) && is_tidy(t) { return true }
+    quiet
 }

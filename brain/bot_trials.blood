@@ -56,7 +56,7 @@ pub fn World.draw_trials(w: World, fork: Bot) -> http.SafeHtml {
         let mine = own[i].clone()
         let other: Option<Thread> = .None
         w.threads.rows.for_each({ _, t => if t.trial == mine.trial && t.bot != fork.id { other = .Some(t.clone()) } })
-        kit.elem(mut h, "h3", [], mine.title)
+        kit.elem(mut h, "h3", [("translate", "no")], mine.title)
         kit.div(mut h, "trial")
         if other is .Some(t) { w.trial_side(mut h, t) }
         w.trial_side(mut h, mine)
@@ -70,8 +70,8 @@ priv fn World.trial_side(w: World, mut h: http.HtmlBuf, t: Thread) {
     let c = w.trial_cost(t.id)
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
-    if w.bots.find(t.bot) is .Some(b) { draw_picture(mut h, b) }
-    kit.elem(mut h, "b", [("class", "grow")], w.name_from(t.bot))
+    w.picture(mut h, .Bot(t.bot.clone()), "bot-picture")
+    kit.elem(mut h, "b", [("class", "grow"), ("translate", "no")], w.name_from(t.bot))
     // A person reads the results here, so a new answer is no news.
     let over = t.state == .Idle
     kit.badge(mut h, if over { .Good } else { tone_of(t) }, if over { "Finished" } else { word_of(t) })

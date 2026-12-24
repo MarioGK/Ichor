@@ -64,11 +64,14 @@ pub fn field<T: FormValue>(value: T, name: str, label: str, hint: str, kind: str
     }
 }
 
+/// A choice is "value" or "value=What people read".
+pub fn choice_value(choice: str) -> str { choice.split("=")[0].clone() }
+
 pub fn take<T: FormValue>(sent: Vec<(str, str)>, name: str, label: str, choices: str, required: bool) -> T fails { Wrong } {
     let text = ""
     for pair in sent { if pair.0 == name { text = pair.1.clone() } }
     if required && text.trim().is_empty() { fail Wrong { field: name.clone(), message: "$label is needed." } }
-    if !choices.is_empty() && !text.is_empty() && !choices.split("|").contains(text) {
+    if !choices.is_empty() && !text.is_empty() && !choices.split("|").any({ c => choice_value(c) == text }) {
         fail Wrong { field: name.clone(), message: "Choose one of the options for $label." }
     }
     T.read_value(text) ?? fail Wrong { field: name.clone(), message: "$label is not right." }

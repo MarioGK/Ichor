@@ -11,12 +11,21 @@ pub struct Req {
     pub workspace: str = "",
     /// The tab of the right panel that this browser had open last, with `off-` in front when it closed the panel.
     pub panel: str = "",
+    /// This browser by its own cookie, for choices of the look that hold only here. See `look.blood`.
+    pub device: str = "",
     /// Only the changing part of the page is wanted, because the menu is already there.
     pub part: bool = false,
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.
     pub sent: Vec<(str, str)>,
+    /// What the session may do in this workspace, see `access.blood`. `World.act` looks again before it changes anything.
+    pub rights: Vec<str> = [],
+    /// The only thread that a guest sees.
+    pub only: str = "",
+    pub is_guest: bool = false,
+    /// Whether the browser connects directly (localhost, LAN or Tailscale), allowing attachments up to 2 GiB.
+    pub direct: bool = false,
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
 pub fn Req.asked(q: Req, name: str) -> str { pick(q.query, name) }
@@ -45,90 +54,250 @@ pub enum Reply {
     Leave(str),
     /// Shows a short message.
     Say(str),
+    /// A short message with one button, such as Undo, that posts to `url`. `go` is a page to open first, or empty.
+    Offer { text: str, control: str, label: str, url: str, go: str },
     /// Replaces the elements with the same ids.
     Draw(str),
     /// JSON for a script.
     Data(str),
+    ApiError { code: u16, message: str },
     /// Puts a message into the form with this control name.
     Wrong { form: str, message: str },
     Missing,
+    /// The person or the session may not do this. The text says why.
+    Refused(str),
 }
 
 /// A part of a page, drawn. Everybody who listens to `topic` gets it. The element in `html` has an id.
 pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if w.access_page(q) is .Some(p) { return .Some(p) }
     if w.care_page(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_page(q) }
+    if w.actions_page(q) is .Some(p) { return .Some(p) }
+    if w.look_pages(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "account" { return .Some(w.account_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
-    if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "workspaces" { return if q.at(2).is_empty() { .Some(w.workspaces_page(q)) } else { w.workspace_page(q) } }
+    if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "voice" { return .Some(w.voice_page(q)) }
+    if w.list_page(q) is .Some(p) { return .Some(p) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
+    if w.phone_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "source" { return .Some(w.forge_page(q)) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
-        "" => .Some(w.home_page(q))
+        "" => match w.workspace_chat(q.workspace) {
+            .Some(tid) => w.thread_page(Req { path: ["t", tid], ..q.clone() })
+            .None => .Some(w.home_page(q))
+        }
+        "welcome" => .Some(w.welcome_page(q))
+        "triage" => .Some(w.triage_page(q))
+        "new" => .Some(w.prompt_link_page(q))
+        "share-into" => .Some(w.share_into_page(q))
+        "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
+        "p" if q.at(1) == "demo" => .Some(showcase_page())
+        "p" if q.at(2) == "settings" => w.project_settings(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
+        "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
+        "settings" if q.at(1) == "diffs" => .Some(w.diff_settings(q))
+        "settings" if q.at(1) == "reading" => .Some(w.reading_page(q))
+        "settings" if q.at(1) == "projects" => w.projects_settings(q)
+        "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
+        "settings" if q.at(1) == "links" => .Some(w.links_page(q))
+        "settings" if q.at(1) == "providers" => w.providers_page(q)
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
+        "settings" if q.at(1) == "shares" => .Some(w.shares_page(q))
+        "settings" if q.at(1) == "composer" => .Some(w.composer_settings(q))
+        "settings" if q.at(1) == "worktrees" => .Some(w.worktrees_page(q))
         "settings" => w.settings_page(q)
-        "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
+        "fleet" => if q.at(2) == "login" { w.login_page(q) } else if !q.at(1).is_empty() { w.host_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         "rooms" => .Some(w.rooms_page(q))
+        "agents" => w.agents_page(q)
+        "ports" => .Some(w.ports_page(q))
         _ => .None
     }
 }
 
+/// Every change that a person or a program asks for. Who may do it is decided here and nowhere else, see `access.blood`.
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.refusal(q, true) is .Some(why) {
+        w.audit_refused(q, why)
+        return .Refused(why)
+    }
+    // The web layer has asked already, see `step_up.blood`. Whatever comes another way ends here.
+    if w.needs_proof(q) { return .Refused("This change needs your password for sensitive actions.") }
+    let mark = w.audit_before(q)
+    let began = now()
+    let previous = std.mem.replace(mut w.tool_session, q.session.clone())
+    let reply = w.do_act(q)
+    w.tool_session = previous
+    w.trace_action(q, began, reply)
+    w.audit_after(q, mark, reply)
+    reply
+}
+
+priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "api" && (q.at(1) == "threads" || q.at(1) == "projects") { return w.api_change(q) }
+    if q.at(0) == "api" && q.at(1) == "backups" { return w.backup_act(q) }
+    if q.at(0) == "api" && q.at(1) == "work-items" && q.at(3) == "heartbeat" { return w.work_heartbeat(q) }
+    if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_act(q) }
+    if w.actions_change(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "links" { return w.links_act(q) }
+    if w.look_acts(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
+    if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
+    if q.at(0) == "settings" && q.at(1) == "voice" { return w.voice_settings_act(q) }
+    if q.at(0) == "voice" { return w.voice_act(q) }
+    if w.list_act(q) is .Some(r) { return r }
     if w.notify_act(q) is .Some(r) { return r }
+    if w.phone_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "source" { return w.forge_act(q) }
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
-        "t" => w.thread_act(q)
-        "p" => w.project_act(q)
-        "threads" => w.bulk_threads(q)
+        "t" => w.thread_act_once(q)
+        "welcome" => w.welcome_act(q)
+        "share-into" => w.share_into_act(q)
+        "p" => match w.project_more(q) { .Some(r) => r, .None => w.project_act(q) }
+        "projects" => w.projects_act(q)
+        "suite" => w.suite_act(q)
+        "settings" if q.at(1) == "projects" => w.projects_settings_act(q)
+        "threads" => w.threads_more(q)
+        "side" => w.side_act(q)
+        "details" => w.details_act(q)
+        "card" => w.card_act(q)
+        "settings" if q.at(1) == "terminal" => w.terminal_settings_act(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
+        "settings" if q.at(1) == "keys" => if q.at(2) == "clash" { .Data(std.json.encode(w.key_clash(q))) } else { w.shortcuts_act(q) }
+        "settings" if q.at(1) == "providers" => w.providers_act(q)
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
+        "settings" if q.at(1) == "shares" => w.shares_act(q)
+        "settings" if q.at(1) == "composer" => w.composer_settings_act(q)
+        "settings" if q.at(1) == "worktrees" => w.worktrees_act(q)
+        "git" => w.git_act(q)
+        "git-base" => w.bases_act(q)
         "settings" => w.settings_act(q)
+        "guest" => w.guest_submit_act(q)
         "changes" => w.changes_act(q)
-        "files" => w.files_act(q)
+        "diffs" => w.diff_act(q)
+        "words" => draw_words(q)
         "attach" => w.attach_act(q)
+        "media" => w.media_act(q)
+        "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
+        "actions" => w.actions_act(q)
+        "ports" => w.ports_act(q)
         "browser" => w.browser_act(q)
-        "palette" => .Draw(w.matches_for(q.workspace, q.field("term")).into_str())
+        "connection" => w.connection_act(q)
+        "api" => w.spend_api(q)
+        "menu" => w.menu_act(q)
+        "linked" => w.linked_act(q)
+        "links" => w.text_links_act(q)
+        "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
         "rooms" => w.rooms_act(q)
+        "reports" => w.reports_act(q)
+        "effects" => w.effects_act(q)
         _ => .Missing
     }
 }
 
 pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if part.starts_with("details:") { return w.draw_details_part(part) }
+    if part.starts_with("sidelist:") { return w.draw_side_topic(part) }
     if w.draw_shared(part) is .Some(d) { return .Some(d) }
     let cut = part.find(":") ?? part.len()
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
+    if kind == "ichors" { return .Some(Drawn { topic: part.clone(), html: w.draw_ichors(workspace_id(id)) }) }
+    if kind == "linked" { return .Some(Drawn { topic: part.clone(), html: w.draw_linked(split_part(id).0, split_part(id).1) }) }
+    if kind == "keylist" { return .Some(Drawn { topic: part.clone(), html: w.draw_key_list(w.person_by_key(id)) }) }
+    if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
+    if kind == "flows" { return .Some(Drawn { topic: part.clone(), html: w.flow_list_html(id) }) }
+    if kind == "flow-run" { return .Some(Drawn { topic: part.clone(), html: w.flow_run_html(w.flow_runs.rows.get_cloned(id)?) }) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.phone_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.access_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_guest_part(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_guild_part(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_forge_part(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     match kind {
-        "diff" | "log" | "action" => w.draw_changes(kind, id)
-        "file" => w.draw_file(part)
+        "commit-text" => .Some(w.draw_commit_text(id))
+        "action" => w.draw_action(id)
+        "stamp" => w.draw_stamp(id)
+        "next" => .Some(Drawn { topic: "thread:$id", html: w.draw_next(id) })
+        "goback" => w.draw_going_back(id)
+        "suite" => .Some(Drawn { topic: "thread:$id", html: w.draw_suite(id) })
+        "project" => .Some(Drawn { topic: part.clone(), html: w.draw_project(id) })
+        "project-location" => .Some(Drawn { topic: "project:$id", html: w.project_location(w.projects.rows.get_cloned(id)?) })
+        "icon-now" => .Some(Drawn { topic: "project:$id", html: w.icon_now(w.projects.rows.get_cloned(id)?) })
+        "project-heading-icon" => .Some(Drawn { topic: part.clone(), html: w.project_heading_icon(w.projects.rows.get_cloned(id)?) })
+        "new-suite" => .Some(Drawn { topic: part.clone(), html: w.new_suite(w.projects.rows.get_cloned(id)?) })
+        "clone" => .Some(Drawn { topic: part.clone(), html: w.draw_clone(id) })
+        "artifact-sync" => .Some(Drawn { topic: part.clone(), html: w.artifact_status(id) })
+        "images" => .Some(Drawn { topic: "project:$id", html: w.draw_images(id) })
+        "repos" => .Some(Drawn { topic: "browse:$id", html: w.draw_found_repos(id) })
+        "ignored" => .Some(Drawn { topic: part.clone(), html: w.draw_ignored(id) })
+        "making" => .Some(Drawn { topic: "browse:$id", html: w.draw_making(id) })
+        "browse" => .Some(Drawn { topic: part.clone(), html: w.draw_browse(id) })
+        "prep" => .Some(Drawn { topic: "thread:$id", html: w.draw_prep(id) })
+        "git" | "pull-make" => .Some(Drawn { topic: "thread:$id", html: w.draw_git_parts(id) })
+        "doing" => .Some(Drawn { topic: "thread:${split_part(id).1}", html: w.draw_git_parts(split_part(id).1) })
+        "bases" => .Some(Drawn { topic: "bases:$id", html: w.draw_bases(id) })
+        "branches" => .Some(Drawn { topic: "thread:$id", html: w.draw_branches(id) })
+        "cleaned" => .Some(Drawn { topic: part.clone(), html: w.draw_cleaned(id) })
         "browser" => w.draw_browser(id)
+        "ports" => .Some(Drawn { topic: "shell:$id", html: w.draw_ports(id) })
+        "shells" => .Some(Drawn { topic: "shell:$id", html: w.draw_shells(id) })
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
+        "limits" => .Some(Drawn { topic: part.clone(), html: w.draw_limits_part(id) })
+        "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
+        "voice" => .Some(Drawn { topic: part.clone(), html: w.draw_voice(id) })
+        "look" => .Some(Drawn { topic: part.clone(), html: w.look_mark(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "joins" => .Some(Drawn { topic: part.clone(), html: w.draw_joins(w.person_by_key(id)) })
+        "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
+        "overs" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_over_list(t) }), .None => .None }
+        "ways" => .Some(Drawn { topic: "fleet", html: w.draw_ways() })
+        "fleetmap" => .Some(Drawn { topic: "fleet", html: w.draw_fleet_map() })
+        "host" => .Some(Drawn { topic: part.clone(), html: w.draw_host(id) })
+        "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
+        "providers" | "providerone" | "setup-provider" | "updates" | "endpoints" => w.draw_provider_part(kind, id)
+        "welcome" | "welcome-footer" | "import" | "import-scan" | "import-run" => w.draw_welcome_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
+        "gather" => .Some(Drawn { topic: part.clone(), html: w.shared_messages(id) })
+        "here" => .Some(Drawn { topic: part.clone(), html: w.room_here(id) })
+        "session" => .Some(Drawn { topic: "thread:$id", html: w.draw_session_note(id) })
+        "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
+        "cards" => .Some(Drawn { topic: "thread:$id", html: w.draw_cards(w.threads.rows.get_cloned(id)?) })
+        "opening" => .Some(Drawn { topic: "thread:$id", html: w.draw_opening(w.threads.rows.get_cloned(id)?) })
+        "strip" => .Some(Drawn { topic: "strip:$id", html: w.draw_strip(id) })
+        "beside" => .Some(Drawn { topic: "beside:$id", html: w.draw_beside(id) })
+        "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
+        "plan-saved" => w.draw_plan_saved(part)
+        "machine" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_thread_machine(t) }), .None => .None }
+        "away" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_away(t) }), .None => .None }
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -136,29 +305,60 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if topic.starts_with("gather:") || topic.starts_with("here:") { return [topic.clone()] }
+    if topic == "backups" { return [topic.clone()] }
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
+    if topic.starts_with("flows:") || topic.starts_with("flow-run:") { return [topic.clone()] }
+    if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
+    if topic.starts_with("cleaned:") || topic.starts_with("bases:") { return [topic.clone()] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic.starts_with("forges:") || topic.starts_with("forge-said:") || topic.starts_with("forge-device:") { return [topic.clone()] }
+    if topic.starts_with("sidelist:") || topic.starts_with("details:") || topic.starts_with("archive:") { return [topic.clone()] }
+    if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
+    if topic.starts_with("apps:") || topic.starts_with("reports:") || topic.starts_with("chat-import:") { return [topic.clone()] }
+    if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
+    if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("ichors:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic.starts_with("widget:") || topic.starts_with("widgets:") { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
+    if topic.starts_with("guest:") {
+        let id = topic[6..topic.len()].clone()
+        return ["guest-turns:$id", "guest-proposals:$id"]
+    }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
         let parts = w.care_parts(topic)
         parts.push("head:$id")
         parts.push("queue:$id")
+        parts.push("cards:$id")
+        parts.push("opening:$id")
+        parts.push("moving:$id")
+        parts.push("session:$id")
+        parts.push("next:$id")
+        parts.push("away:$id")
+        parts.push("machine:$id")
         parts.push("turns:$id")
+        parts.push("guest-requests:$id")
         if w.rooms.has(id) {
             parts.push("room:$id")
             parts.push("roomset:$id")
         }
         return parts
     }
-    if topic.starts_with("models:") { return models_parts(topic) }
-    if topic.starts_with("browser:") { return [topic.clone()] }
+    if topic.starts_with("models:") { return w.models_parts(topic) }
+    if topic.starts_with("project:") { return [topic.clone(), "icon-now:${split_part(topic).1}", "project-location:${split_part(topic).1}"] }
+    if topic.starts_with("clone:") || topic.starts_with("new-suite:") || topic.starts_with("browse:") { return [topic.clone()] }
+    if topic.starts_with("texts:") || topic.starts_with("voice:") || topic.starts_with("limits:") { return [topic.clone()] }
+    if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
+    if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("import:") { return [topic.clone()] }
+    if topic == "fleet" { return ["fleet", "fleetmap", "ways", "empty-machine"] }
+    if topic.starts_with("joins:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }
     }
+    if topic.starts_with("board:") { return [topic.clone()] }
     let parts = w.care_parts(topic)
     parts.append_move(w.mission_parts(topic))
     parts

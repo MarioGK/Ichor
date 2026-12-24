@@ -1,0 +1,33 @@
+/* What a page says about its connection. It stands in the page and covers nothing. */
+#connection-strip { display: flex; align-items: center; gap: 10px; padding: 6px 16px; min-height: 46px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bad) 7%, var(--bg)); font-size: 13.5px; }
+#connection-strip b { font-weight: 600; }
+#connection-strip .connection-more { color: var(--muted); font-variant-numeric: tabular-nums; }
+.away-line { padding: 4px 6px 4px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; color: var(--soft); flex-wrap: nowrap; }
+.way { list-style: none; margin: 0 0 16px; padding: 0; display: grid; }
+.way-step { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.way-step:last-child { border-bottom: 0; }
+.way-step > .dot { margin-top: 7px; }
+.way-step b { font-weight: 600; }
+.way-step.idle b { color: var(--muted); }
+.way-step[data-first] { margin: 0 -10px; padding: 10px; border: 1px solid color-mix(in srgb, var(--bad) 34%, var(--bg)); border-radius: 10px; background: color-mix(in srgb, var(--bad) 7%, var(--bg)); }
+#connection-dialog .form-foot { flex-wrap: wrap; }
+.broken { max-width: 640px; width: 100%; margin: 0 auto; padding: 32px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow: auto; }
+.broken textarea { display: block; width: 100%; margin: 8px 0; }
+.broken .line { flex-wrap: wrap; }
+.broken-text { margin: 0; padding: 12px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--code-bg); color: var(--code-text); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.broken a { color: var(--link); text-decoration: underline; }
+@media (max-width: 860px) {
+  #connection-strip { flex-wrap: wrap; padding: 8px 14px; }
+  #connection-strip .grow { flex-basis: calc(100% - 20px); }
+}
+
+body:not([data-manages-servers]) :is([data-c="thread.update-agent"], [data-c="thread.machine"]) { display: none; }
+[data-agent-version] { flex-wrap: wrap; }
+[data-agent-version] .grow { flex-basis: 13rem; }
+/* Messages waiting in this browser */
+.outbox { display: grid; gap: 6px; margin-bottom: 6px; }
+.outbox-row { display: flex; align-items: flex-start; gap: 6px; padding: 8px 6px 8px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; }
+.outbox-row textarea { flex: 1; min-width: 0; }
+.outbox-text { max-height: 7.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cnote[data-note="connection"] { flex-wrap: wrap; }
+.cnote[data-note="connection"] .grow { flex-basis: 12rem; }

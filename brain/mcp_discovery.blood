@@ -1,0 +1,152 @@
+namespace brain
+
+pub fn World.mcp_commands(w: World, who: Asking, term: str) -> OfferGroup {
+    let t = who.thread ?? Thread { id: "", workspace: who.workspace.clone() }
+    let provider = if split_model(who.model) is .Some(m) { m.0.clone() } else { t.provider.clone() }
+    let out = OfferGroup { name: title_of(provider) }
+    let names: Vec<str> = []
+    if w.seen.get_view("mcp-commands:${t.id}:${provider.name()}") is .Some(answer) {
+        names = std.json.decode<Vec<str>>(answer.text) ?? []
+    }
+    let skip: Vec<str> = w.mcp_disabled(t, "skill", t.host)
+    for c in slash_commands() { skip.push(c.0.clone()) }
+    for row in w.mcp_provider_entries(t) {
+        if row.kind == "command" && row.provider == out.name { names.push(row.name.clone()) }
+        if row.kind == "skill" { skip.push(row.name.clone()) }
+    }
+    for name in names {
+        if name.is_empty() || name.len() > 128 || skip.contains(name) || fits_word(plain_text(name), term) == 0 { continue }
+        if !wire.is_plain_name(name.replace(":", "-").replace("_", "-"), 128) { continue }
+        skip.push(name.clone())
+        out.list.push(Offered { sign: "book/pink", name: "/$name", text: "/$name " })
+        if out.list.len() == 30 { break }
+    }
+    out
+}
+
+pub fn World.mcp_discover(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.may_use_servers(q.workspace) { return .Missing }
+    let thread = q.field("thread")
+    let key = "mcp-found:${q.workspace}"
+    if !thread.is_empty() {
+        let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
+        if t.workspace != q.workspace || t.host.is_empty() || t.project.is_empty() { return .Missing }
+        w.look(t.host, w.place_of(t, t.branch), .Agent(.DiscoverMcp), "$key:${t.host}:$thread")
+    } else {
+        for x in w.hosts_for(q.workspace) {
+            if w.reachable(x.id) { w.look(x.id, .Scratch { thread: "discovery" }, .Agent(.DiscoverMcp), "$key:${x.id}:home") }
+        }
+    }
+    w.touch("connectionlist:${q.workspace}")
+    .Done
+}
+
+pub fn World.mcp_provider_entries(w: World, t: Thread) -> Vec<wire.McpFound> {
+    let out: Vec<wire.McpFound> = []
+    if !w.may_use_servers(t.workspace) { return out }
+    for host in w.hosts.rows.values() {
+        if !t.host.is_empty() && t.host != host.id { continue }
+        let key = "mcp-found:${t.workspace}:${host.id}"
+        let known = if w.seen.contains("$key:${t.id}") { "$key:${t.id}" } else { "$key:home" }
+        if w.seen.get_view(known) is .Some(a) { out.append_move(std.json.decode<Vec<wire.McpFound>>(a.text) ?? []) }
+    }
+    out
+}
+
+pub fn World.mcp_disabled(w: World, t: Thread, kind: str, host: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for owner in [Whose.Host(host.clone()), Whose.Project(t.project.clone())] {
+        for v in w.prefs_from(owner, "mcp.hide.${t.workspace}.$kind.") { if !out.contains(v.value) { out.push(v.value.clone()) } }
+    }
+    out
+}
+
+pub fn World.mcp_hide(mut w: World, q: Req) -> Reply needs { Change } {
+    let host = q.at(3)
+    let thread = q.at(4)
+    let .Some(a) = w.seen.get_view("mcp-found:${q.workspace}:$host:$thread") else { return .Missing }
+    let rows = std.json.decode<Vec<wire.McpFound>>(a.text) ?? []
+    let .Some(row) = rows.get_cloned(std.num.parse_u64(q.at(5)) ?? 9999) else { return .Missing }
+    if row.name == "ichor" || (row.kind != "skill" && row.kind != "server") { return .Missing }
+    let owner = if thread == "home" { Whose.Host(host.clone()) } else {
+        let .Some(t) = w.threads.find(thread) else { return .Missing }
+        if t.workspace != q.workspace || t.project.is_empty() { return .Missing }
+        Whose.Project(t.project.clone())
+    }
+    let key = "mcp.hide.${q.workspace}.${row.kind}.${row.name}"
+    let value = if w.pref(owner, key).is_empty() { row.name.clone() } else { "" }
+    w.set_pref(owner, key, value)
+    w.touch("connectionlist:${q.workspace}")
+    w.touch("skilllist:${q.workspace}")
+    .Done
+}
+
+pub fn World.mcp_discovery_form(w: World, mut h: http.HtmlBuf, workspace: str) {
+    if !w.may_use_servers(workspace) { return }
+    kit.open(mut h, "details", [("class", "replace")])
+    kit.elem(mut h, "summary", [("data-c", "mcp.discover")], "Find servers, skills and rules in your agents")
+    post_form(mut h, "/settings/tools/discover")
+    let options: Vec<(str, str)> = [("", "All connected machines")]
+    for x in w.threads.rows.values() {
+        if x.workspace == workspace && !x.host.is_empty() && !x.project.is_empty() && !x.is_archived() {
+            if w.projects.find(x.project) is .Some(p) && !p.archived { options.push((x.id.clone(), "${p.name} · ${x.title}")) }
+        }
+    }
+    if options.len() > 1 { select(mut h, "mcp.location", "thread", "Look in", options, "") }
+    kit.button(mut h, "mcp.scan", "Find in agents", "search", .Plain, .Submit)
+    kit.close(mut h, "form")
+    kit.close(mut h, "details")
+}
+
+pub fn World.mcp_inventory(w: World, mut h: http.HtmlBuf, workspace: str, skills: bool) {
+    if !w.may_use_servers(workspace) { return }
+    for part in w.seen.keys() {
+        if !part.starts_with("mcp-found:$workspace:") { continue }
+        let bits = part.split(":")
+        if bits.len() != 4 { continue }
+        let .Some(host) = w.hosts.find(bits[2]) else { continue }
+        let t = w.threads.rows.get_cloned(bits[3]) ?? Thread { id: "home", workspace: workspace.clone() }
+        if t.id != bits[3] || t.workspace != workspace { continue }
+        let .Some(a) = w.seen.get_view(part) else { continue }
+        let rows = std.json.decode<Vec<wire.McpFound>>(a.text) ?? []
+        let scope = if t.id == "home" { host.name.clone() } else { "${host.name} · ${t.title}" }
+        kit.card(mut h, "Found in your agents · $scope", a.error)
+        let count: u64 = 0
+        for n in 0..rows.len() {
+            let row = rows[n].clone()
+            if skills != (row.kind != "server") { continue }
+            count += 1
+            kit.div(mut h, "line tool-row")
+            if row.kind == "server" {
+                let icon = ""
+                for c in w.connections.rows.values() {
+                    if c.workspace == workspace && !row.url.is_empty() && c.url == row.url && !c.icon.is_empty() { icon = c.icon.clone(); break }
+                }
+                if icon.starts_with("data:image/") { kit.open(mut h, "img", [("class", "mcp-icon"), ("width", "20"), ("height", "20"), ("src", icon), ("alt", "${row.name} icon")]) }
+                else { kit.icon(mut h, "tool/orange") }
+            }
+            kit.div(mut h, "grow wraps")
+            kit.elem(mut h, "strong", [], row.name)
+            kit.say(mut h, "small muted wraps", "${row.provider} · ${row.kind} · ${if row.project.is_empty() { "Machine" } else { row.project.clone() }} · ${row.file}")
+            if !row.about.is_empty() { kit.say(mut h, "small wraps", row.about) }
+            if row.disabled { kit.badge(mut h, .Idle, "Disabled in agent") }
+            if row.unsupported { kit.badge(mut h, .Ask, "SSE import unsupported") }
+            kit.end(mut h)
+            if (row.kind == "skill" || row.kind == "server") && row.name != "ichor" {
+                let key = "mcp.hide.$workspace.${row.kind}.${row.name}"
+                let machine = !w.pref(.Host(host.id.clone()), key).is_empty()
+                if t.id != "home" && machine { kit.badge(mut h, .Idle, "Disabled on machine") }
+                else {
+                    let hidden = machine || (t.id != "home" && !w.pref(.Project(t.project.clone()), key).is_empty())
+                    kit.button(mut h, "mcp.hide", "${if hidden { "Enable" } else { "Disable" }} ${row.name}", "", .Ghost, .Post("/settings/tools/hide/${host.id}/${t.id}/$n"))
+                }
+            }
+            if row.kind == "server" && !row.unsupported {
+                kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "mcp.import"), ("data-project", if row.project.is_empty() { "" } else { t.project.clone() }), ("data-found", std.json.encode(row)), ("data-on:click", "ichor.mcpImport(el)")], "Add")
+            }
+            kit.end(mut h)
+        }
+        if count == 0 && a.error.is_empty() { kit.say(mut h, "muted", if skills { "No skills or rules found." } else { "No servers found." }) }
+        kit.end(mut h)
+    }
+}

@@ -1,0 +1,73 @@
+/// Choosing where a task goes is subject to the same limits as the composer.
+namespace brain
+
+pub fn World.tool_checkout(w: World, by: Thread, project: str, checkout: str, base: str) -> Result<(str, str, str), str> {
+    if checkout.is_empty() || checkout == "new" { return .Ok(("", "", "")) }
+    if !base.is_empty() { return .Err("A shared checkout already has a base.") }
+    let id = if checkout == "shared" { by.id.clone() } else { checkout.clone() }
+    let .Some(t) = w.threads.find(id) else { return .Err("No such checkout.") }
+    if t.workspace != by.workspace || t.project != project || !t.bot.is_empty() || !t.room.is_empty() || t.is_archived() || t.host.is_empty() || !t.copy_from.is_empty() { return .Err("Choose a thread of the party in the same repository with a ready folder.") }
+    .Ok((if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }, t.host.clone(), t.branch.clone()))
+}
+
+pub fn World.tool_files(w: World, by: Thread, ids: Vec<str>, host: str) -> Result<Vec<str>, str> {
+    if ids.len() > 8 { return .Err("Send at most eight files.") }
+    for id in ids {
+        let .Some(f) = w.files.find(id) else { return .Err("Attachment not found.") }
+        if f.workspace != by.workspace || f.thread != by.id || !f.ready || (!f.sent && f.staged_by != by.turn) { return .Err("Only send files attached here or prepared in this turn.") }
+        if !f.host.is_empty() && (if host.is_empty() { by.host } else { host }) != f.host { return .Err("This file is on another server.") }
+    }
+    .Ok(ids.clone())
+}
+
+pub fn World.tool_worker(w: World, t: Thread, provider: wire.Provider, server: str) -> Result<str, str> needs { std.sys.Clock } {
+    if server.is_empty() { return .Ok("") }
+    for x in w.move_targets(Thread { provider: provider.clone(), ..t.clone() }) {
+        if server != x.0.id && std.text.lower(server) != std.text.lower(x.0.name) { continue }
+        if !x.1.is_empty() { return .Err(x.1.clone()) }
+        if !x.0.machine.is_empty() { return .Err("A machine on demand is assigned by Ichor.") }
+        return .Ok(x.0.id.clone())
+    }
+    .Err("Choose another server from list_servers.")
+}
+
+pub fn World.check_inherited_profile(w: World, t: Thread, model: str, project: str) -> Result<(), str> {
+    if !model.trim().is_empty() || project == t.project { return .Ok(()) }
+    let id = w.inherit_account(t.id, "")
+    if id.is_empty() { return .Ok(()) }
+    let why = w.profile_problem(t.workspace, "", project, "${t.provider.name()}@$id/${t.model}")
+    if why.is_empty() { .Ok(()) } else { .Err(why) }
+}
+
+pub fn World.tool_models(mut w: World, by: Caller, a: ListModels, server: str) -> str needs { Change } {
+    let here = by.thread.workspace.clone()
+    let s = ""
+    let servers: Vec<str> = []
+    for h in w.hosts.rows.values() {
+        if h.role != .Workers || !w.online(h.id) || (!server.is_empty() && server != h.id) { continue }
+        for o in w.offers_on(h, here) {
+            if !o.signed_in { continue }
+            let account = if w.goes_through(h.id, here, o.provider) { "workspace" } else { "server" }
+            s.push("${o.provider.title()} on ${h.name} ($account account)${if o.forks { ", fork" } else { "" }}${if w.agents_browse(by.thread, h.id) { ", browser" } else { "" }}\n")
+        }
+        servers.push(h.id.clone())
+    }
+    if a.refresh {
+        for id in servers { let _ = w.order(id, .RefreshOffers) }
+        s.push("Refresh requested. These are the last reported offers.\n")
+    }
+    s.push(w.models_as_text(here, a.search, server))
+    let rows = w.all_models(here)
+    let want = std.text.lower(a.search.trim())
+    for profile in w.account_profiles(here) {
+        let target = Thread { provider: profile.provider.clone(), ..by.thread.clone() }
+        if !w.hosts.rows.values().any({ h => servers.contains(h.id) && w.profile_available(h, target, profile.id) }) { continue }
+        for model in w.profile_models(profile, rows) {
+            let key = "${profile.provider.name()}@${profile.id}/$model"
+            if !std.text.lower("$key ${profile.label()}").contains(want) { continue }
+            let levels = w.efforts_of(here, key)
+            s.push("\n- $key (${profile.label()})${if levels.is_empty() { "" } else { ", effort: ${std.text.join(levels, ", ")}" }}")
+        }
+    }
+    s
+}

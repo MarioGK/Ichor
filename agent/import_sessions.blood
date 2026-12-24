@@ -1,0 +1,390 @@
+/// Scans and imports CLI conversations of Claude Code and Codex on the worker.
+/// Nothing runs inside the brain; every folder check and JSONL read stays here.
+namespace agent
+
+priv const SCAN_FILE_LIMIT: u64 = 5_000
+priv const IMPORT_DAYS_MS: u64 = 30 * 86_400_000
+priv const IMPORT_PASS_CONVS: u64 = 100
+priv const IMPORT_PASS_BYTES: u64 = 4_294_967_296
+priv const IMPORT_MSG_LIMIT: u64 = 200
+priv const IMPORT_FILE_MAX: u64 = 50_000_000
+
+priv struct SessionFile {
+    source: str,
+    path: str,
+    size: u64,
+    mtime: u64,
+}
+
+priv struct ParsedSession {
+    source: str,
+    session_id: str,
+    cwd: str,
+    title: str,
+    updated: u64,
+    messages: Vec<wire.ImportedMsg>,
+    broken: bool,
+}
+
+/// Scans `~/.claude/projects` and `~/.codex/sessions` (or an explicit root folder).
+pub fn scan_sessions(setup: Setup, root: str) -> wire.ScanReport needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let custom_root = !root.trim().is_empty()
+    let base = session_base(root)
+    if base.is_empty() { return wire.ScanReport {} }
+    let at = wall_ms()
+    let cutoff = if at > IMPORT_DAYS_MS { at - IMPORT_DAYS_MS } else { 0 }
+    let report = wire.ScanReport {}
+    let by_path: Map<str, wire.ScannedProject> = Map.new()
+    let resolved_cache: Map<str, (str, bool, str)> = Map.new()
+    let sources: Vec<(str, Vec<str>)> = [
+        ("claude", ["$base/.claude/projects"]),
+        ("codex", ["$base/.codex/sessions"]),
+    ]
+    for src in sources {
+        let files: Vec<SessionFile> = []
+        let hit_cap = false
+        for dir in src.1 {
+            collect_jsonl(dir, src.0, mut files, mut hit_cap)
+        }
+        if hit_cap { report.truncated = true }
+        for f in files {
+            report.files_scanned += 1
+            let parsed = parse_session_file(f, false)
+            if parsed.broken || parsed.cwd.is_empty() {
+                if parsed.broken { report.broken += 1 }
+                continue
+            }
+            let (canon, is_git, branch) = resolve_project_dir(setup, parsed.cwd, base, custom_root, mut resolved_cache)
+            if canon.is_empty() { continue }
+            let recent_inc: u64 = if parsed.updated >= cutoff { 1 } else { 0 }
+            let proj = by_path.remove(canon) ?? wire.ScannedProject {
+                path: canon.clone(),
+                name: folder_basename(canon),
+                branch: branch.clone(),
+                git: is_git,
+            }
+            proj.conversations += 1
+            proj.recent += recent_inc
+            proj.bytes += f.size
+            if !proj.sources.contains(f.source) { proj.sources.push(f.source.clone()) }
+            if parsed.updated > proj.last_at { proj.last_at = parsed.updated }
+            if is_git { proj.git = true }
+            if !branch.is_empty() { proj.branch = branch.clone() }
+            by_path.insert(canon, move proj)
+        }
+    }
+    let list: Vec<wire.ScannedProject> = []
+    by_path.for_each({ _, p =>
+        let item = p.clone()
+        item.preselected = item.git && item.recent >= 3
+        list.push(move item)
+    })
+    list.sort_by({ a, b =>
+        if a.preselected != b.preselected { return if a.preselected { .Less } else { .Greater } }
+        b.last_at.cmp(a.last_at)
+    })
+    report.projects = move list
+    report
+}
+
+/// Imports conversations of the last 30 days for the chosen projects, up to 100 conversations and 4 GB per project per pass.
+pub fn import_sessions(setup: Setup, root: str, projects: Vec<str>, already: Vec<str>) -> wire.ImportReport needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let custom_root = !root.trim().is_empty()
+    let base = session_base(root)
+    if base.is_empty() || projects.is_empty() { return wire.ImportReport {} }
+    let at = wall_ms()
+    let cutoff = if at > IMPORT_DAYS_MS { at - IMPORT_DAYS_MS } else { 0 }
+    let wanted: Set<str> = Set.new()
+    for p in projects { let _ = wanted.insert(trim_slash(p)) }
+    let done_keys: Set<str> = Set.new()
+    for a in already { let _ = done_keys.insert(a.clone()) }
+    let report = wire.ImportReport {}
+    let resolved_cache: Map<str, (str, bool, str)> = Map.new()
+    let per_proj_count: Map<str, u64> = Map.new()
+    let per_proj_bytes: Map<str, u64> = Map.new()
+    let all_files: Vec<SessionFile> = []
+    let sources: Vec<(str, Vec<str>)> = [
+        ("claude", ["$base/.claude/projects"]),
+        ("codex", ["$base/.codex/sessions"]),
+    ]
+    for src in sources {
+        let hit_cap = false
+        for dir in src.1 { collect_jsonl(dir, src.0, mut all_files, mut hit_cap) }
+    }
+    // Import newest conversations first so Pass 1 always brings in the freshest work.
+    all_files.sort_by({ a, b => b.mtime.cmp(a.mtime) })
+    for f in all_files {
+        let parsed = parse_session_file(f, true)
+        if parsed.broken {
+            report.broken += 1
+            continue
+        }
+        if parsed.cwd.is_empty() { continue }
+        let (canon, _, branch) = resolve_project_dir(setup, parsed.cwd, base, custom_root, mut resolved_cache)
+        if canon.is_empty() || !wanted.contains(canon) { continue }
+        if parsed.updated < cutoff { continue }
+        let dedup_key = "${parsed.source}:${parsed.session_id}"
+        if done_keys.contains(dedup_key) || done_keys.contains(parsed.session_id) {
+            report.skipped += 1
+            continue
+        }
+        if parsed.messages.is_empty() {
+            report.broken += 1
+            continue
+        }
+        let p_count = per_proj_count.get_cloned(canon) ?? 0
+        let p_bytes = per_proj_bytes.get_cloned(canon) ?? 0
+        if p_count >= IMPORT_PASS_CONVS || p_bytes + f.size > IMPORT_PASS_BYTES {
+            report.remaining += 1
+            continue
+        }
+        let _ = done_keys.insert(dedup_key)
+        per_proj_count.insert(canon.clone(), p_count + 1)
+        per_proj_bytes.insert(canon.clone(), p_bytes + f.size)
+        report.imported += 1
+        report.bytes += f.size
+        report.items.push(wire.ImportedConv {
+            source: parsed.source,
+            session_id: parsed.session_id,
+            project_path: canon.clone(),
+            project_name: folder_basename(canon),
+            branch: if branch.is_empty() { "main" } else { branch },
+            title: parsed.title,
+            messages: parsed.messages,
+            updated: parsed.updated,
+        })
+    }
+    report
+}
+
+priv fn session_base(root: str) -> str needs { std.sys.Env } {
+    let r = trim_slash(root.trim())
+    if !r.is_empty() { return r }
+    trim_slash((std.sys.Env.var("HOME") ?? "").trim())
+}
+
+priv fn trim_slash(path: str) -> str {
+    let out = path.clone()
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn folder_basename(path: str) -> str {
+    let clean = trim_slash(path)
+    let parts = clean.split("/")
+    let last = parts.get_cloned(parts.len() - 1) ?? clean
+    if last.is_empty() { clean } else { last }
+}
+
+/// Walks a CLI session folder recursively up to `SCAN_FILE_LIMIT` `.jsonl` files.
+priv fn collect_jsonl(dir: str, source: str, mut out: Vec<SessionFile>, mut hit_cap: bool) needs { std.sys.Fs } {
+    if out.len() >= SCAN_FILE_LIMIT { hit_cap = true; return }
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if out.len() >= SCAN_FILE_LIMIT { hit_cap = true; return }
+        let full = "$dir/${e.name}"
+        if e.kind == .Dir {
+            collect_jsonl(full, source, mut out, mut hit_cap)
+        } else if e.name.ends_with(".jsonl") {
+            let st = try { std.sys.Fs.stat(full)? } catch { _ => continue }
+            if st.kind != .File { continue }
+            let mtime = (st.modified.ns / 1_000_000).to_u64()
+            out.push(SessionFile { source: source.clone(), path: full, size: st.len, mtime })
+        }
+    }
+}
+
+/// Rejects home, temp and Downloads folders, and maps git worktrees back to their main checkout.
+priv fn resolve_project_dir(setup: Setup, raw_cwd: str, base: str, custom_root: bool, mut cache: Map<str, (str, bool, str)>) -> (str, bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let clean = trim_slash(raw_cwd.trim())
+    if clean.is_empty() { return ("", false, "") }
+    if cache.get_cloned(clean) is .Some(hit) { return hit }
+    let real = trim_slash(std.sys.Fs.resolve(clean) ?? clean)
+    let home = trim_slash((std.sys.Env.var("HOME") ?? "").trim())
+    if is_excluded_dir(real, base, home, custom_root) {
+        cache.insert(clean, ("", false, ""))
+        return ("", false, "")
+    }
+    let exists = try { std.sys.Fs.stat(real)?.kind == .Dir } catch { _ => false }
+    let canon = real.clone()
+    let is_git = false
+    let branch = "main"
+    if exists {
+        let common = git_raw(setup, real, ["rev-parse", "--path-format=absolute", "--git-common-dir"], "") catch { _ => std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" } }
+        if common.status is .Code { code: 0 } {
+            let gdir = trim_slash(common.stdout.trim())
+            if !gdir.is_empty() {
+                is_git = true
+                if gdir.ends_with("/.git") {
+                    let main_dir = trim_slash(gdir[0..gdir.len() - 5].clone())
+                    if !main_dir.is_empty() { canon = main_dir }
+                }
+                let br = git_raw(setup, canon, ["branch", "--show-current"], "") catch { _ => std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" } }
+                if br.status is .Code { code: 0 } && !br.stdout.trim().is_empty() { branch = br.stdout.trim().clone() }
+            }
+        }
+    }
+    if is_excluded_dir(canon, base, home, custom_root) {
+        cache.insert(clean, ("", false, ""))
+        return ("", false, "")
+    }
+    let res = (canon, is_git, branch)
+    cache.insert(clean, res.clone())
+    res
+}
+
+priv fn is_excluded_dir(path: str, base: str, home: str, custom_root: bool) -> bool {
+    let low = std.text.lower(path)
+    if path.is_empty() || path == "/" { return true }
+    if !base.is_empty() && path == base { return true }
+    if !home.is_empty() && path == home { return true }
+    if path == "/tmp" || path == "/var/tmp" { return true }
+    if !custom_root && (path.starts_with("/tmp/") || path.starts_with("/var/tmp/")) { return true }
+    if low.ends_with("/downloads") || low.contains("/downloads/") { return true }
+    false
+}
+
+/// Parses one JSONL session file from Claude Code or Codex.
+/// Keeps only visible text messages (first prompt + newest up to `IMPORT_MSG_LIMIT`), no tool calls or attachments.
+priv fn parse_session_file(f: SessionFile, keep_messages: bool) -> ParsedSession needs { std.sys.Fs } {
+    let out = ParsedSession {
+        source: f.source.clone(),
+        session_id: file_stem(f.path),
+        cwd: "",
+        title: "",
+        updated: f.mtime,
+        messages: [],
+        broken: false,
+    }
+    if f.size == 0 || f.size > IMPORT_FILE_MAX {
+        out.broken = true
+        return out
+    }
+    let text = try { std.sys.Fs.read_text(f.path)? } catch { _ => { out.broken = true; return out } }
+    let valid_lines: u64 = 0
+    let bad_lines: u64 = 0
+    let all_msgs: Vec<wire.ImportedMsg> = []
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        let .Some(v) = (try std.json.Value.parse(line)).ok() else {
+            bad_lines += 1
+            continue
+        }
+        valid_lines += 1
+        let rec_type = word(v, "type")
+        // Session metadata & cwd
+        let sid = first_non_empty([word(v, "sessionId"), word(v, "session_id"), word(v, "payload.id")])
+        if !sid.is_empty() { out.session_id = sid }
+        let cwd = first_non_empty([word(v, "cwd"), word(v, "payload.cwd"), word(v, "project")])
+        if !cwd.is_empty() && out.cwd.is_empty() { out.cwd = cwd }
+        // CLI title / summary
+        if rec_type == "summary" {
+            let s = first_non_empty([word(v, "summary"), word(v, "title")])
+            if !s.is_empty() { out.title = s }
+        } else {
+            let t = first_non_empty([word(v, "title"), word(v, "payload.title")])
+            if !t.is_empty() && out.title.is_empty() { out.title = t }
+        }
+        // Timestamp if numeric ms
+        let ts = json_u64(v, "timestamp_ms")
+        if ts > out.updated { out.updated = ts }
+        if !keep_messages { continue }
+        let (role, msg_text) = extract_visible_message(v, rec_type)
+        if !role.is_empty() && !msg_text.is_empty() {
+            all_msgs.push(wire.ImportedMsg { role, text: msg_text, at: if ts > 0 { ts } else { f.mtime } })
+        }
+    }
+    if valid_lines == 0 && bad_lines > 0 {
+        out.broken = true
+        return out
+    }
+    if keep_messages {
+        // Keep first user prompt + newest messages, up to IMPORT_MSG_LIMIT in all.
+        if all_msgs.len() <= IMPORT_MSG_LIMIT {
+            out.messages = move all_msgs
+        } else {
+            let kept: Vec<wire.ImportedMsg> = []
+            let first_user: Option<u64> = .None
+            for i in 0..all_msgs.len() {
+                if all_msgs[i].role == "user" { first_user = .Some(i); break }
+            }
+            let tail_count = if first_user.is_some() { IMPORT_MSG_LIMIT - 1 } else { IMPORT_MSG_LIMIT }
+            let start = all_msgs.len() - tail_count
+            if first_user is .Some(idx) && idx < start {
+                kept.push(all_msgs[idx].clone())
+            }
+            for i in start..all_msgs.len() { kept.push(all_msgs[i].clone()) }
+            out.messages = move kept
+        }
+        if out.title.is_empty() {
+            for m in out.messages {
+                if m.role == "user" {
+                    out.title = first_line_title(m.text)
+                    break
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts only visible user/assistant text, stripping tool calls, tool results and attachments.
+priv fn extract_visible_message(v: std.json.Value, rec_type: str) -> (str, str) {
+    // Skip tool events explicitly.
+    if rec_type == "tool_use" || rec_type == "tool_result" || rec_type == "function_call" || rec_type == "function_call_output" { return ("", "") }
+    let payload_type = word(v, "payload.type")
+    if payload_type == "function_call" || payload_type == "function_call_output" || payload_type == "tool_use" || payload_type == "tool_result" { return ("", "") }
+    // Determine role from Claude Code (`message.role` or `type`), Codex (`payload.role`), or `role`.
+    let raw_role = first_non_empty([word(v, "message.role"), word(v, "payload.role"), word(v, "role"), if rec_type == "user" || rec_type == "assistant" { rec_type.clone() } else { "" }])
+    let role = match std.text.lower(raw_role) {
+        "user" | "human" => "user"
+        "assistant" | "model" => "assistant"
+        _ => ""
+    }
+    if role.is_empty() { return ("", "") }
+    let content = field(v, "message.content")
+    if content is .Null { content = field(v, "payload.content") }
+    if content is .Null { content = field(v, "content") }
+    if content is .Null { content = field(v, "text") }
+    let text = visible_text_of(content)
+    (role, text.trim().clone())
+}
+
+priv fn visible_text_of(content: std.json.Value) -> str {
+    if content.as_str() is .Some(s) { return s.clone() }
+    if content.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..content.len() {
+            let item = content.at(i) ?? .Null
+            let btype = word(item, "type")
+            // Only visible text blocks; drop tool_use, tool_result, image, document, file, input_image, etc.
+            if btype == "text" || btype == "input_text" || btype == "output_text" || btype.is_empty() {
+                let t = first_non_empty([word(item, "text"), word(item, "content")])
+                if !t.trim().is_empty() { parts.push(t.trim().clone()) }
+            }
+        }
+        return std.text.join(parts, "\n")
+    }
+    ""
+}
+
+priv fn json_u64(v: std.json.Value, key: str) -> u64 {
+    field(v, key).as_u64() ?? 0
+}
+
+priv fn first_non_empty(list: Vec<str>) -> str {
+    for x in list { if !x.trim().is_empty() { return x.trim().clone() } }
+    ""
+}
+
+priv fn file_stem(path: str) -> str {
+    let base = folder_basename(path)
+    if base.ends_with(".jsonl") { base[0..base.len() - 6].clone() } else { base }
+}
+
+priv fn first_line_title(text: str) -> str {
+    let line = ""
+    for l in text.lines() { if !l.trim().is_empty() { line = l.trim().clone(); break } }
+    if line.len() <= 60 { line } else { "${line[0..line.floor_char_boundary(60)]}…" }
+}

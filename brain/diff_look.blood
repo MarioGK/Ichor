@@ -1,0 +1,101 @@
+/// How diffs look, chosen by each person: in the menu of the tab Changes and in Settings, Diffs. The page has the choices as
+/// words in `data-diff` of its body, and style sheets read them there. So one switch is for every patch on the page.
+namespace brain
+
+pub struct DiffLook {
+    /// `stacked`, `split`, or `auto` for side by side where there is room.
+    pub layout: str,
+    pub wrap: bool, pub blue: bool, pub tests: bool, pub calm: bool, pub fold: bool, pub whole: bool, pub open: bool,
+}
+
+/// The switches: the name, what is on at first, the words and what there is to know.
+priv fn diff_switches() -> Vec<(str, bool, str, str)> {
+    [
+        ("wrap", false, "Wrap long lines", ""),
+        ("calm", true, "Hide white space changes", "Lines where only white space is different count as the same."),
+        ("tests", false, "Hide test files", "By the usual names of files and folders with tests."),
+        ("fold", true, "Files start folded", "A single file is always open."),
+        ("whole", false, "Show whole files", "Otherwise lines that did not change are folded, and a click shows them."),
+        ("blue", false, "Blue and orange", "Instead of green and red, for people who cannot tell those apart."),
+        ("open", false, "Open the panel after a turn", "Show new party members first. Otherwise show changes if at least 3 files or 50 lines changed. Your choice to open or close a tab takes priority."),
+    ]
+}
+
+pub fn World.diff_look(w: World, user: str) -> DiffLook {
+    DiffLook {
+        layout: w.pref_or(.Person(user.clone()), "diff.layout", "stacked"), wrap: w.diff_is_on(user, "wrap"), blue: w.diff_is_on(user, "blue"), tests: w.diff_is_on(user, "tests"),
+        calm: w.diff_is_on(user, "calm"), fold: w.diff_is_on(user, "fold"), whole: w.diff_is_on(user, "whole"), open: w.diff_is_on(user, "open"),
+    }
+}
+
+priv fn World.diff_is_on(w: World, user: str, name: str) -> bool {
+    let usual = false
+    for s in diff_switches() { if s.0 == name { usual = s.1 } }
+    // Until somebody says something else for changes, they follow the choice for all long lines.
+    if name == "wrap" { usual = w.pref_or(.Person(user.clone()), "look.wrap", "on") == "on" }
+    w.pref_or(.Person(user.clone()), "diff.$name", if usual { "on" } else { "off" }) == "on"
+}
+
+/// The choices as words, for the page.
+pub fn World.diff_words(w: World, user: str) -> str {
+    let l = w.diff_look(user)
+    let out: Vec<str> = []
+    if l.layout != "stacked" { out.push(l.layout.clone()) }
+    for s in [("wrap", l.wrap), ("blue", l.blue), ("tests", l.tests), ("calm", l.calm), ("fold", l.fold), ("whole", l.whole), ("open", l.open)] { if s.1 { out.push(s.0.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// `POST /diffs/<name>/<value>`
+pub fn World.diff_act(mut w: World, q: Req) -> Reply needs { store.Db } {
+    let name = q.at(1)
+    let value = q.at(2)
+    if name == "layout" {
+        if value != "stacked" && value != "split" && value != "auto" { return .Missing }
+        w.set_pref(.Person(q.user.clone()), "diff.layout", if value == "stacked" { "" } else { value })
+        return .Done
+    }
+    if !diff_switches().any({ s => s.0 == name }) || (value != "on" && value != "off") { return .Missing }
+    w.set_pref(.Person(q.user.clone()), "diff.$name", value)
+    .Done
+}
+
+/// The choices as controls. `all` also explains them.
+pub fn World.diff_choices(w: World, mut h: http.HtmlBuf, user: str, all: bool) {
+    let l = w.diff_look(user)
+    kit.open(mut h, "label", [("class", "diff-choice")])
+    kit.elem(mut h, "span", [("class", "grow")], "Layout")
+    kit.open(mut h, "select", [("class", "quiet"), ("data-c", "diffs.layout"), ("aria-label", "Layout of changes"), ("data-on:change", "ichor.diffs.layout(el.value)")])
+    for o in [("stacked", "One below the other"), ("split", "Side by side"), ("auto", "Side by side with room")] {
+        let a: Vec<(str, str)> = [("value", o.0.clone())]
+        if o.0 == l.layout { a.push(("selected", "")) }
+        kit.elem(mut h, "option", a, o.1)
+    }
+    kit.close(mut h, "select")
+    kit.close(mut h, "label")
+    for s in diff_switches() {
+        // These two are no part of looking at one diff.
+        if !all && s.0 == "open" { continue }
+        kit.open(mut h, "label", [("class", "diff-choice")])
+        kit.open(mut h, "span", [("class", "grow")])
+        h.text(s.2)
+        if all && !s.3.is_empty() { kit.elem(mut h, "small", [("class", "muted")], s.3) }
+        kit.close(mut h, "span")
+        let a: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "diffs.${s.0}"), ("data-on:change", "ichor.diffs.turn('${s.0}', el.checked)")]
+        if w.diff_is_on(user, s.0) { a.push(("checked", "")) }
+        kit.open(mut h, "input", a)
+        kit.close(mut h, "label")
+    }
+}
+
+pub fn World.diff_settings(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diffs")
+    kit.card(mut h, "Changes", "How changes look, in the tab Changes and in conversations. These are only yours.")
+    w.diff_choices(mut h, q.user, true)
+    kit.end(mut h)
+    h.raw("</div></div>")
+    Page { title: "Diffs", main: h.finish() }
+}

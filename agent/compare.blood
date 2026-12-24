@@ -1,0 +1,155 @@
+/// Two states of a repository side by side, for the tab Changes: what is not committed, a branch, a commit, a turn or a
+/// whole thread.
+namespace agent
+
+priv const COMPARE_BYTES: u64 = 2_000_000
+priv const COMPARE_BASES: u64 = 200
+
+/// Two commits. What is in the folder is kept as a snapshot without a name first.
+priv struct Pair { from: str = "", to: str = "", only: Option<Set<str>> = Option.None, base: str = "", commit: Option<wire.Commit> = Option.None }
+
+pub fn compare(setup: Setup, place: wire.Place, f: Folder, ask: wire.Compare) -> wire.Compared needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let repos = repos_in(f)
+    if repos.is_empty() { fail Refused { text: "This folder is not a repository." } }
+    // A folder that only has repositories in it shows the first one.
+    let repo = if ask.repo.is_empty() && !repos.contains("") { repos[0].clone() } else { ask.repo.clone() }
+    let path = repo_path(f, repo)?
+    let out = wire.Compared { branch: git(setup, path, ["branch", "--show-current"])?.trim(), repos: repos.clone() }
+    let usual = if repo.is_empty() && !f.base.is_empty() { f.base.clone() } else { compare_base(setup, path) }
+    let pair = compare_pair(setup, place, path, snapshot_skip(repos, repo), usual, ask.sides)?
+    if ask.part is .Some(part) {
+        compare_lines(setup, path, pair.to, part, mut out)?
+        return out
+    }
+    if ask.commits > 0 && git_ok(setup, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) { out.commits = log(setup, Folder { path: path.clone() }, "", ask.commits)? }
+    out.base = pair.base.clone()
+    if ask.sides is .Branch { .. } { out.bases = compare_bases(setup, path) }
+    out.commit = pair.commit.clone()
+    out.files = changed_between(setup, path, pair.from, pair.to, pair.only, ask.calm)?
+    // White space alone is no change for somebody who does not want to see it.
+    if ask.calm { out.files = out.files.filter { x => x.status != "M" || x.binary || x.added + x.removed > 0 || is_link_or_mode(setup, path, pair.from, pair.to, x.path) } }
+    compare_order(setup, path, ask.sides, mut out.files)
+    let want: Vec<str> = []
+    for x in out.files {
+        let asked = !ask.files.is_empty()
+        if asked && !ask.files.contains(x.path) { continue }
+        // What there is to say about it is in the list already.
+        if x.binary { continue }
+        if !asked && (want.len() >= wire.DIFF_FILES || x.added + x.removed > wire.DIFF_LINES) { out.later.push(x.path.clone()) } else { want.push(x.path.clone()) }
+    }
+    if want.is_empty() { return out }
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    if ask.calm { args.push("-w") }
+    if ask.whole { args.push("--unified=1000000") }
+    for a in [pair.from.clone(), pair.to.clone(), "--"] { args.push(a.clone()) }
+    args.append_cloned(want)
+    let patch = git(setup, path, args)?
+    if patch.len() <= COMPARE_BYTES || want.len() == 1 {
+        out.patch = clip(patch, COMPARE_BYTES)
+        return out
+    }
+    // Whole files as far as they fit. The rest waits until somebody asks for it.
+    let cut = patch.floor_char_boundary(COMPARE_BYTES)
+    let end = patch[0..cut].rfind("\ndiff --git ") ?? 0
+    out.patch = if end == 0 { "" } else { patch[0..end + 1].clone() }
+    for i in 0..want.len() { if !out.patch.contains(" b/${want[i]}\n") { out.later.push(want[i].clone()) } }
+    out
+}
+
+/// At most this many lines come at once. The page asks again for the rest.
+priv const COMPARE_PART: u64 = 1000
+
+priv fn compare_lines(setup: Setup, path: str, commit: str, part: wire.FilePart, mut out: wire.Compared) needs { std.sys.Process } fails { Refused } {
+    let text = git(setup, path, ["show", "$commit:${part.file}"])?
+    let all = text.split("\n")
+    // The last line break ends a line and begins none.
+    if !all.is_empty() && all[all.len() - 1].is_empty() { let _ = all.try_pop() }
+    out.total = all.len()
+    let end = if part.to == 0 { all.len() } else { std.num.min(part.to, all.len()) }
+    let i = std.num.max(part.from, 1)
+    while i <= end && out.lines.len() < COMPARE_PART {
+        out.lines.push(clip(all[i - 1], 10_000))
+        i += 1
+    }
+}
+
+/// A changed mode or link has no lines, and is a change all the same.
+priv fn is_link_or_mode(setup: Setup, path: str, from: str, to: str, file: str) -> bool needs { std.sys.Process } {
+    let raw = git(setup, path, ["diff", "--raw", "--no-renames", from.clone(), to.clone(), "--", file.clone()]) ?? ""
+    let part = raw.split(" ")
+    part.len() > 1 && ":${part[1]}" != part[0]
+}
+
+/// The branch that a repository usually goes to.
+priv fn compare_base(setup: Setup, path: str) -> str needs { std.sys.Process } {
+    let named = (git(setup, path, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) ?? "").trim()
+    if !named.is_empty() { return named }
+    for b in ["origin/main", "origin/master", "main", "master"] { if git_ok(setup, path, ["rev-parse", "--verify", "--quiet", "$b^{commit}"]) { return b.clone() } }
+    ""
+}
+
+priv fn compare_bases(setup: Setup, path: str) -> Vec<str> needs { std.sys.Process } {
+    let out: Vec<str> = []
+    let all = git(setup, path, ["for-each-ref", "--sort=-committerdate", "--count=$COMPARE_BASES", "--format=%(refname:short)", "refs/heads", "refs/remotes"]) ?? ""
+    for b in all.lines() { if !b.trim().is_empty() && !b.ends_with("/HEAD") && b != "origin" { out.push(b.trim().clone()) } }
+    out
+}
+
+/// Files that Git knows already come first, and new ones after them.
+priv fn compare_order(setup: Setup, path: str, sides: wire.Sides, mut files: Vec<wire.Changed>) needs { std.sys.Process } {
+    if !(sides is .Working) && !(sides is .Branch { .. }) { return }
+    let fresh: Set<str> = Set.new()
+    for f in zero_list(git(setup, path, ["ls-files", "--others", "--exclude-standard", "-z"]) ?? "") { let _ = fresh.insert(f.clone()) }
+    if fresh.is_empty() { return }
+    let first: Vec<wire.Changed> = []
+    let last: Vec<wire.Changed> = []
+    for f in files { if fresh.contains(f.path) { last.push(f.clone()) } else { first.push(f.clone()) } }
+    first.append_move(move last)
+    files = move first
+}
+
+priv fn compare_pair(setup: Setup, place: wire.Place, path: str, skip: Vec<str>, usual: str, sides: wire.Sides) -> Pair needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    let thread = snapshot_thread(place)
+    match sides {
+        .Working => Pair { from: if git_ok(setup, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) { "HEAD" } else { empty }, to: files_now(setup, path, skip)? }
+        .Branch { base } => {
+            let name = if base.is_empty() { usual.clone() } else { base.clone() }
+            if name.is_empty() { fail Refused { text: "This repository has no other branch to compare with." } }
+            check_branch(name)?
+            let from = git(setup, path, ["merge-base", name.clone(), "HEAD"]) catch { _ => fail Refused { text: "This branch and $name have nothing in common." } }
+            Pair { from: from.trim(), to: files_now(setup, path, skip)?, base: name }
+        }
+        .Commit { id } => {
+            check_commit(id)?
+            let line = git(setup, path, ["show", "-s", "--format=%H%x1f%an%x1f%at%x1f%s%x1f%b%x1f%P", id.clone()]) catch { _ => fail Refused { text: "This repository does not have the commit $id." } }
+            let part = line.split("\x1f")
+            if part.len() < 6 { fail Refused { text: "This is not a commit." } }
+            let parent = part[5].trim().split(" ")[0].clone()
+            Pair {
+                from: if parent.is_empty() { empty } else { parent }, to: part[0].trim(),
+                commit: .Some(wire.Commit { id: part[0].trim(), author: part[1].clone(), at: std.num.parse_u64(part[2]) ?? 0, title: part[3].clone(), body: part[4].trim() }),
+            }
+        }
+        .Turn { turn } => {
+            let from = find_snapshot(setup, path, thread, "$turn-before")
+            let to = find_snapshot(setup, path, thread, "$turn-after")
+            if from.is_empty() || to.is_empty() { fail Refused { text: "The files were not kept for this turn." } }
+            Pair { from: from.clone(), to: to.clone(), only: own_paths(setup, path, from, to) }
+        }
+        .Turns { first, last } => {
+            let from = find_snapshot(setup, path, thread, "$first-before")
+            let to = find_snapshot(setup, path, thread, "$last-after")
+            if from.is_empty() || to.is_empty() { fail Refused { text: "The files were not kept for these turns." } }
+            Pair { from: from.clone(), to: to.clone(), only: own_paths(setup, path, from, to) }
+        }
+    }
+}
+
+/// The files of a worktree as a tree of Git that nothing points to.
+priv fn files_now(setup: Setup, path: str, skip: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let index = snapshot_index(setup, path)
+    let tree = try snapshot_tree(setup, path, skip, index, 0)
+    snapshot_clear(index)
+    match tree { .Ok(t) => t.clone(), .Err(e) => fail Refused { text: e.text.clone() } }
+}

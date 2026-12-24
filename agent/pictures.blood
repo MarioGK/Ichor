@@ -1,0 +1,189 @@
+/// Repository metadata is data only. Resolve references against the worker's own list of files;
+/// neither HTML, JavaScript, SVG nor a package script is opened as a program.
+namespace agent
+
+priv fn picture_skip(low: str) -> bool {
+    let path = "/$low"
+    for part in ["/node_modules/", "/vendor/", "/third-party/", "/third_party/", "/deps/", "/.git/", "/target/", "/dist/", "/build/", "/examples/", "/demo/", "/tenants/", "/fixtures/", "/libraries/", "/.cache/", "/.next/", "/skills/", "/badges/", "badge", "screenshot", "snapshot", "screen-shot", "shields.io", "cover-photo", "social-preview", "og-image", "wordmark", "sprite", "storybook"] {
+        if path.contains(part) { return true }
+    }
+    false
+}
+
+priv fn picture_reference(mut refs: Map<str, u64>, base: str, raw: str, score: u64) {
+    let link = raw.trim().split("?")[0].split("#")[0].clone()
+    if link.is_empty() || link.contains(":") || link.starts_with("//") || link.contains("\\") || link.len() > 512 { return }
+    let absolute = link.starts_with("/")
+    if absolute { link = link[1..link.len()].clone() }
+    let near = if absolute || base.is_empty() || base == "." { link.clone() } else { "$base/$link" }
+    for name in [near, "public/$link", link.clone()] {
+        let path = std.path.normalize(name)
+        if !path.starts_with("../") && score > (refs.lookup(path) ?? 0) { refs.insert(path, score) }
+    }
+}
+
+priv fn picture_manifest(mut refs: Map<str, u64>, base: str, v: std.json.Value) {
+    for name in ["icon", "logo", "favicon", "iconPath"] {
+        if v.get_view(name) is .Some(x) && x.is_str() { picture_reference(mut refs, base, x.as_str() ?? "", if name == "logo" { 580 } else { 410 }) }
+    }
+    if v.get_view("icons") is .Some(list) && list.is_array() {
+        for i in 0..std.num.min(list.len(), 40) {
+            if list.at_view(i) is .Some(entry) && entry.get_view("src") is .Some(src) { picture_reference(mut refs, base, src.as_str() ?? "", 400) }
+        }
+    }
+}
+
+priv fn picture_readme(mut refs: Map<str, u64>, base: str, text: str) {
+    for line in text.lines() {
+        if line.len() > 2048 || picture_skip(std.text.lower(line)) { continue }
+        let low = std.text.lower(line)
+        if low.contains("<img") { picture_reference(mut refs, base, quoted_after(line, "src"), if low.contains("logo") { 590 } else { 320 }) }
+        if (try line.find("![")) is .Ok(start) && (try line.find_from("](", start)) is .Ok(i) && (try line.find_from(")", i + 2)) is .Ok(end) {
+            let link = line[i + 2..end].clone()
+            picture_reference(mut refs, base, link.split(" ")[0], if low.contains("logo") { 590 } else { 320 })
+        }
+    }
+}
+
+priv fn picture_paths(setup: Setup, t: ProjectTree, named: str, project: str) -> Vec<(str, u64)> needs { std.sys.Fs, std.sys.Process } {
+    let refs: Map<str, u64> = Map.new()
+    let images: Vec<str> = []
+    let files = tree_paths(setup, t)
+    let count: u64 = 0
+    for path in files {
+        if path.len() > 512 { continue }
+        let low = std.text.lower(path)
+        if picture_skip(low) { continue }
+        if !icon_mime(low).is_empty() { images.push(path.clone()); continue }
+        if count >= 48 { continue }
+        let parts = low.split("/")
+        let leaf = parts[parts.len()-1].clone()
+        let readme = leaf == "readme.md" || leaf == "readme.mdx" || leaf == "readme"
+        let json = leaf.ends_with(".webmanifest") || leaf == "manifest.json" || leaf == "package.json" || leaf == "app.json" || leaf == "deno.json" || leaf == "tauri.conf.json"
+        if !readme && !json && leaf != "index.html" && leaf != "__root.tsx" && leaf != "root.tsx" { continue }
+        count += 1
+        let base = std.path.parent(path) ?? ""
+        let text = tree_text(setup, t, path, PROJECT_SOURCE_BYTES)
+        if readme { picture_readme(mut refs, base, text) }
+        else if json {
+            let v = std.json.Value.parse(wire.plain_json(text)) ?? .Null
+            picture_manifest(mut refs, base, v)
+            for key in ["expo", "build", "bundle"] { if v.get_view(key) is .Some(child) { picture_manifest(mut refs, base, child) } }
+        } else { for link in icon_links(text) { picture_reference(mut refs, base, link, 390) } }
+    }
+    if !named.is_empty() { picture_reference(mut refs, "", named, 1500) }
+    let out: Vec<(str, u64)> = []
+    let name = std.text.lower(project).replace(" ", "-")
+    for path in images {
+        let low = std.text.lower(path)
+        let pieces = low.split("/")
+        let file = pieces[pieces.len()-1].clone()
+        let base = file.split(".")[0].clone()
+        let brand = name.len() >= 3 && base.contains(name)
+        let logo = (base.starts_with("logo") || base.contains("-logo") || base.contains("_logo") || (brand && base.contains("logo"))) && !base.contains("logos")
+        let app = base == "icon" || base.starts_with("icon-") || base.starts_with("appicon") || base.starts_with("app-icon") || base.starts_with("apple-touch-icon") || base.starts_with("android-chrome")
+        let score = refs.lookup(path) ?? 0
+        if logo { score = std.num.max(score, 500) }
+        else if app { score = std.num.max(score, 310) }
+        else if base.starts_with("favicon") { score = std.num.max(score, 180) }
+        else if brand && (base == name || base.contains("icon") || base.contains("mark")) { score = std.num.max(score, 490) }
+        if score == 0 { continue }
+        if brand { score += if logo { 190 } else { 80 } }
+        if low.contains("brand/") { score += 90 }
+        if low.ends_with(".svg") { score += 70 }
+        if pieces.len() == 1 { score += 40 }
+        if low.contains("/icons/") && !app && !brand && !refs.contains(path) { continue }
+        out.push((path.clone(), score - std.num.min(100, pieces.len()*6)))
+    }
+    out.sort_by({ a, b => if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) } })
+    out.truncate(24)
+    out
+}
+
+priv fn picture_candidates(setup: Setup, t: ProjectTree, named: str, project: str, repo: str) -> Vec<wire.ProjectIcon> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<wire.ProjectIcon> = []
+    for (path, priority) in picture_paths(setup, t, named, project) {
+        let .Some(icon) = icon_at(setup, t, path) else { continue }
+        if out.any({ old => old.hash == icon.hash }) { continue }
+        let bytes = std.enc.base64_decode_vec(icon.data, .Standard) ?? []
+        let .Some((x,y)) = wire.picture_size(icon.mime, bytes) else { continue }
+        let small = std.num.min(x,y)
+        let large = std.num.max(x,y)
+        if (small < 12 && icon.mime != "image/svg+xml") || large > small * 6 { continue }
+        icon.repo = repo.clone()
+        icon.score = priority + (100 * small / large) + std.num.min(small,512)/8
+        let low = std.text.lower(path)
+        icon.on_dark = low.contains("white") || low.contains("on-dark")
+        if icon.mime == "image/svg+xml" {
+            let svg = std.text.ascii_lower_str(std.bytes.to_str(bytes) ?? "")
+            if svg.contains("#fff") || svg.contains("#ffd") || svg.contains("\"white\"") { icon.on_dark = true }
+        }
+        out.push(icon)
+    }
+    out.sort_by({ a, b => if a.score == b.score { a.path.cmp(b.path) } else { b.score.cmp(a.score) } })
+    out.truncate(8)
+    out
+}
+
+/// Keep the best of each checkout first. A large project cannot crowd out its neighbours.
+pub fn scan_pictures(setup: Setup, root: ProjectTree, project: str, named: str, repos: Vec<wire.ProjectRepo>) -> Vec<wire.ProjectIcon> needs { std.sys.Process, std.sys.Fs } {
+    let best: Vec<wire.ProjectIcon> = []
+    let more: Vec<wire.ProjectIcon> = []
+    let size: u64 = 0
+    for r in repos {
+        if r.state == "missing" || (!r.path.is_empty() && r.state != "git") { continue }
+        let tree = root.clone()
+        let explicit = named.clone()
+        let title = project.clone()
+        if !r.path.is_empty() {
+            let path = if r.added { project_path(setup, r.path) catch { _ => continue } } else { inside(root.folder, r.path) catch { _ => continue } }
+            tree = ProjectTree { folder: path.clone() }
+            title = path[(path.rfind("/") ?? 0)+1..path.len()].clone()
+            explicit = project_json(path).icon
+        } else if r.state == "plain" && repos.len() > 1 && named.is_empty() { continue }
+        let list = picture_candidates(setup, tree, explicit, title, r.path)
+        for i in 0..list.len() {
+            if i == 0 { best.push(list[i].clone()) }
+            else if more.len() < 24 && size + list[i].data.len() <= 600_000 { size += list[i].data.len(); more.push(list[i].clone()) }
+        }
+    }
+    best.sort_by({ a, b => if a.score == b.score { a.repo.cmp(b.repo) } else { b.score.cmp(a.score) } })
+    best.append_move(move more)
+    let out: Vec<wire.ProjectIcon> = []
+    size = 0
+    for icon in best {
+        if size + icon.data.len() > 1_200_000 { continue }
+        size += icon.data.len()
+        out.push(icon.clone())
+    }
+    out
+}
+
+/// No credentials, no user-provided URLs and no repository name in the request.
+pub fn organization_picture(owner: str) -> wire.ProjectIcon needs { http.Client } {
+    if owner.is_empty() || owner.len() > 39 { return wire.ProjectIcon {} }
+    for c in owner.chars() { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { return wire.ProjectIcon {} } }
+    let result = try {
+        let req = http.ClientRequest.get("https://api.github.com/orgs/$owner").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(64_000)
+        let res = http.Client.execute(req)?.filter_status_ok()?
+        let id = std.json.Cursor.new(res.bytes()).field("id")?.as_u64()?
+        let avatar = http.ClientRequest.get("https://avatars.githubusercontent.com/u/$id?s=192").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(wire.ICON_BYTES)
+        let image = http.Client.execute(avatar)?.filter_status_ok()?
+        std.enc.base64_str(image.bytes(), .Standard)
+    } catch { _ => return wire.ProjectIcon {} }
+    let bytes = std.enc.base64_decode_vec(result, .Standard) ?? []
+    for mime in ["image/png", "image/jpeg", "image/webp"] {
+        if wire.picture_size(mime, bytes).is_some() { return wire.ProjectIcon { mime: mime.clone(), path: "GitHub · $owner", data: result.clone(), hash: digest(result)[0..16].clone(), score: 1 } }
+    }
+    wire.ProjectIcon {}
+}
+
+pub fn picture_org(url: str) -> str {
+    for prefix in ["https://github.com/", "git@github.com:", "ssh://github.com/", "ssh://git@github.com/"] {
+        if url.starts_with(prefix) {
+            let parts = url[prefix.len()..url.len()].clone().split("/")
+            if parts.len() == 2 { return parts[0].clone() }
+        }
+    }
+    ""
+}

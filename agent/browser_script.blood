@@ -269,5 +269,10 @@ pub const BROWSER_SCRIPT: str = r#"
     return found
   }
   const has = text => tidy(document.body?.innerText).toLowerCase().includes(tidy(text).toLowerCase())
-  return { read, aim, field, focus, choose, scroll, box, files, has }
+  function matches(url, selector, ref) {
+    if (!location.href.includes(url)) return false
+    if (selector && ![...document.querySelectorAll(selector)].some(el => spot(el))) return false
+    try { return !ref || !!spot(get(ref)) } catch { return false }
+  }
+  return { read, aim, field, focus, choose, scroll, box, files, has, matches }
 })"#

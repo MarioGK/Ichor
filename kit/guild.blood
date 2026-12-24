@@ -1,0 +1,588 @@
+/// What people see of a god, its board, the quests and the team. These functions only draw plain data, so the samples and the
+/// real pages are the same. `brain/guild_*.blood` fills the data.
+///
+/// The one thing to remember is the way: a vein from the start of a quest to its delivery that fills with ichor. It is small on
+/// a card, thin on the board, and carries the tasks on the page of the quest.
+namespace kit
+
+@derive(Copy, std.Eq)
+pub enum QuestLook { Given, Forming, Running, Trial, Delivered, Stuck, Asks, Paused, Stopped }
+
+pub fn QuestLook.words(q: QuestLook) -> str {
+    match q {
+        .Given => "Given", .Forming => "The party forms", .Running => "Under way", .Trial => "On trial", .Delivered => "Delivered", .Stuck => "Stuck",
+        .Asks => "Waits for you", .Paused => "Paused", .Stopped => "Stopped"
+    }
+}
+pub fn QuestLook.key(q: QuestLook) -> str {
+    match q {
+        .Given => "given", .Forming => "forming", .Running => "running", .Trial => "trial", .Delivered => "delivered", .Stuck => "stuck", .Asks => "asks",
+        .Paused => "paused", .Stopped => "stopped"
+    }
+}
+
+pub struct GuildMember {
+    pub id: str = "",
+    pub name: str,
+    /// The address of the portrait. Without one the initial stands there.
+    pub picture: str = "",
+    pub role: str = "",
+    pub leader: bool = false,
+    pub doing: Doing = Doing.Rests,
+    /// What this one does this second, as a sentence without the name.
+    pub line: str = "",
+    pub model: str = "",
+    /// Why the leader chose this model.
+    pub why: str = "",
+    pub server: str = "",
+    pub task: str = "",
+    /// The conversation, only for reading.
+    pub page: str = "",
+    pub level: u64 = 1,
+    /// See `LeaderGrowth` in the brain.
+    pub title: str = "",
+    pub fill: u64 = 0,
+    pub missing: str = "",
+    pub knows: Vec<str> = [],
+    pub skills: Vec<str> = [],
+    pub history: Vec<GuildPast> = [],
+    pub delivered: u64 = 0,
+}
+pub struct GuildPast { pub title: str, pub page: str = "", pub when: str = "", pub good: bool = true }
+
+/// One task on the way.
+pub struct GuildStep {
+    pub title: str,
+    /// `done`, `now`, `trial`, `open` or `stuck`.
+    pub state: str = "open",
+    /// Tasks with the same number can go on at the same time.
+    pub wave: u64 = 0,
+    /// The names of the tasks that this one waits for.
+    pub after: Vec<str> = [],
+    pub who: str = "",
+    pub picture: str = "",
+    pub line: str = "",
+    /// Where the task has its details.
+    pub page: str = "",
+}
+
+pub struct GuildProof { pub kind: str, pub text: str, pub link: str = "", pub picture: str = "" }
+
+/// One file that the party changed. `patch` can be empty, when a command changed it.
+pub struct GuildChange { pub path: str, pub plus: u64 = 0, pub minus: u64 = 0, pub patch: str = "" }
+
+/// A trial by the judge.
+pub struct GuildTrial { pub task: str, pub passed: bool = true, pub over: bool = true, pub verdict: str = "", pub judge: str = "", pub when: str = "", pub proof: Vec<GuildProof> = [] }
+
+pub struct GuildQuest {
+    pub id: str,
+    pub title: str,
+    pub look: QuestLook = QuestLook.Given,
+    pub page: str = "",
+    /// From 0 to 100.
+    pub fill: u64 = 0,
+    pub done: u64 = 0,
+    pub total: u64 = 0,
+    pub leader: Option<GuildMember> = Option.None,
+    pub party: Vec<GuildMember> = [],
+    pub steps: Vec<GuildStep> = [],
+    /// One sentence about what happened last.
+    pub news: str = "",
+    pub age: str = "",
+    /// What a person has to do, when somebody waits for them.
+    pub ask: str = "",
+    /// What the owner wrote, one entry for each message.
+    pub words: Vec<(str, str)> = [],
+    pub done_when: str = "",
+    pub report: str = "",
+    pub proof: Vec<GuildProof> = [],
+    pub trials: Vec<GuildTrial> = [],
+    pub changes: Vec<GuildChange> = [],
+    pub commit: str = "",
+    /// Who asked for it, when it was not the owner in this chat.
+    pub asker: str = "",
+    /// The titles of the tasks, while the plan waits for a yes.
+    pub plan: Vec<str> = [],
+    /// What it is about, when the title does not say all of it.
+    pub goal: str = "",
+    /// A second leader, when two share the quest, and the part of each.
+    pub partner: Option<GuildMember> = Option.None,
+    pub shares: Vec<(str, str)> = [],
+    /// Who looked at the notice while it was open, and how somebody got it.
+    pub looked: Vec<GuildMember> = [],
+    pub claim: str = "",
+    /// Which model works as what, in one line.
+    pub models: str = "",
+}
+
+// --- The way ---
+
+/// The vein. `nodes` are the states of what lies on it, `lively` lets the ichor move.
+/// A node stands where its task ends, or with `starts` above the column where it begins.
+pub fn guild_way(mut h: http.HtmlBuf, nodes: Vec<str>, fill: u64, look: QuestLook, words: str, starts: bool = false) {
+    let n = std.num.clamp(nodes.len(), 1, 24)
+    let d = "M0 14"
+    for i in 0..n {
+        // Each piece rises and falls once, so the vein meets every node in its middle.
+        let a = i * 1000 / n
+        let b = (i + 1) * 1000 / n
+        let third = (b - a) / 3
+        let (up, down): (u64, u64) = if starts { (9, 19) } else { (5, 23) }
+        d.push("C${a + third} $up ${b - third} $down $b 14")
+    }
+    open(mut h, "div", [("class", "g-way"), ("data-look", look.key()), ("role", "img"), ("aria-label", words.clone()), ("style", "--fill:$fill")])
+    // One layer for the empty way, one that is cut off where the ichor ends, and one with the glint that runs along it.
+    way_layer(mut h, "gw", d)
+    way_layer(mut h, "gf", d)
+    if fill > 3 && (look == .Running || look == .Trial || look == .Forming) { way_layer(mut h, "gl", d) }
+    if nodes.len() <= 24 {
+        for i in 0..nodes.len() {
+            if !starts && i + 1 == n { break }
+            let at = if starts { "calc(${i * 100 / n}% + 15px)" } else { "${(i + 1) * 100 / n}%" }
+            h.raw("<i data-state=\"${nodes[i]}\" style=\"left:$at\"></i>")
+        }
+    }
+    guild_seal(mut h)
+    h.raw("</div>")
+}
+
+/// The seal at the end of the way, in the shape of the brand: two blades that hold a bloom. The bloom opens when the quest is
+/// delivered.
+pub fn guild_seal(mut h: http.HtmlBuf) {
+    h.raw("<b data-seal><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path class=\"blade\" d=\"M9.1 1.5C4.5 4.8 2.1 9.9 2.1 15C2.1 19.6 4.2 23.4 8 25.8C10.8 24.8 13.6 26.7 15.4 30.5L15.4 27C15.4 25.7 14.7 24.5 13.5 23.6C10.1 21.2 8.7 18.8 10 16.9C7.2 14.1 6.2 10.5 6.8 6.8C7.1 4.5 8 2.9 9.1 1.5Z\"/><path class=\"blade\" d=\"M22.9 1.5C27.5 4.8 29.9 9.9 29.9 15C29.9 19.6 27.8 23.4 24 25.8C21.2 24.8 18.4 26.7 16.6 30.5L16.6 27C16.6 25.7 17.3 24.5 18.5 23.6C21.9 21.2 23.3 18.8 22 16.9C24.8 14.1 25.8 10.5 25.2 6.8C24.9 4.5 24 2.9 22.9 1.5Z\"/><path class=\"bloom\" d=\"M16 3.6C18.1 8.1 19.4 11.1 19.4 14.3C20.6 13.2 21.9 11 22.6 8.9C23.1 13.8 20.9 18.2 16 22.3C11.1 18.2 8.9 13.8 9.4 8.9C10.1 11 11.4 13.2 12.6 14.3C12.6 11.1 13.9 8.1 16 3.6Z\"/></svg></b>")
+}
+
+priv fn way_layer(mut h: http.HtmlBuf, name: str, d: str) {
+    h.raw("<svg class=\"$name\" viewBox=\"0 0 1000 28\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"$d\"/></svg>")
+}
+
+priv fn way_words(q: GuildQuest) -> str {
+    if q.look == .Delivered { return "All ${q.total} tasks are done and the quest is delivered" }
+    if q.total == 0 { return "${q.look.words()}, no tasks yet" }
+    "${q.look.words()}, ${q.done} of ${q.total} tasks done"
+}
+priv fn way_nodes(q: GuildQuest) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in q.steps { out.push(s.state.clone()) }
+    out
+}
+
+/// The state in words, with its own small sign. The words also say it without the color.
+priv fn guild_state(mut h: http.HtmlBuf, q: GuildQuest, id: str) {
+    let state = if q.page.is_empty() && q.look == .Asks { "Waiting for approval" } else { q.look.words() }
+    elem(mut h, "span", [("class", "g-state"), ("id", id.clone()), ("data-look", q.look.key())], state)
+}
+
+/// Faces in a row, the leader first. More than `most` become a number.
+pub fn guild_party(mut h: http.HtmlBuf, q: GuildQuest, most: u64) {
+    if q.leader.is_none() && q.party.is_empty() { return }
+    open(mut h, "span", [("class", "g-party")])
+    if q.leader is .Some(l) { guild_person(mut h, l.name, l.picture, "${l.name}, leader, level ${l.level}. ${if l.line.is_empty() { l.doing.words() } else { l.line }}", l.doing, true) }
+    if q.partner is .Some(l) { guild_person(mut h, l.name, l.picture, "${l.name}, leader, level ${l.level}. ${if l.line.is_empty() { l.doing.words() } else { l.line }}", l.doing, true) }
+    // With more than fit, those who work right now are seen.
+    let shown = q.party.clone()
+    if shown.len() > most {
+        shown = q.party.filter { m => m.doing.works() }
+        for m in q.party { if !m.doing.works() { shown.push(m.clone()) } }
+    }
+    for i in 0..std.num.min(most, shown.len()) {
+        let m = shown[i].clone()
+        guild_person(mut h, m.name, m.picture, "${m.name}, ${m.role}. ${if m.line.is_empty() { m.doing.words() } else { m.line }}", m.doing)
+    }
+    if q.party.len() > most { elem(mut h, "span", [("class", "g-more")], "+${q.party.len() - most}") }
+    h.raw("</span>")
+}
+
+// --- The card in the chat ---
+
+pub fn guild_card(mut h: http.HtmlBuf, id: str, q: GuildQuest) {
+    let link = !q.page.is_empty()
+    let tag = if link { "a" } else { "article" }
+    let busy = q.party.filter { m => m.doing.works() }
+    let attrs: Vec<(str, str)> = [
+        ("class", "g-quest quest-card"), ("id", id.clone()), ("data-look", q.look.key()), ("data-quest", q.id.clone()), ("data-busy", "${busy.len()}"),
+        // The name of the card is short. Everything in it can still be read one by one.
+        ("aria-labelledby", "$id-title $id-state"),
+    ]
+    if link && q.leader is .Some(l) { attrs.push(("data-leader", l.id.clone())) }
+    if link { attrs.push(("href", q.page.clone())); attrs.push(("data-c", "quest.open")) }
+    open(mut h, tag, attrs)
+    div(mut h, "g-line")
+    guild_state(mut h, q, "$id-state")
+    if q.total > 0 && q.look != .Delivered { elem(mut h, "span", [("class", "g-count num")], "${q.done} of ${q.total}") }
+    if !q.age.is_empty() { elem(mut h, "span", [("class", "g-age num")], q.age) }
+    end(mut h)
+    elem(mut h, "strong", [("class", "g-title"), ("id", "$id-title")], q.title)
+    if !link && !q.words.is_empty() {
+        open(mut h, "details", [("class", "quest-request small"), ("data-preserve-attr", "open")])
+        elem(mut h, "summary", [("class", "g-asker"), ("data-c", "room.request")], if q.asker.is_empty() { "Original request" } else { "Asked by ${q.asker}" })
+        elem(mut h, "p", [], q.words[0].0)
+        close(mut h, "details")
+    } else if !q.asker.is_empty() { elem(mut h, "span", [("class", "g-asker")], "Asked by ${q.asker}") }
+    if !q.goal.is_empty() { elem(mut h, "p", [("class", "g-goal")], q.goal) }
+    guild_way(mut h, way_nodes(q), q.fill, q.look, way_words(q))
+    if q.look == .Delivered {
+        if !q.report.is_empty() { elem(mut h, "p", [("class", "g-report")], q.report) }
+        guild_proofs(mut h, q.proof, 3)
+    }
+    if !q.shares.is_empty() {
+        open(mut h, "ul", [("class", "g-shares")])
+        for x in q.shares {
+            h.raw("<li>")
+            elem(mut h, "b", [("translate", "no")], x.0)
+            elem(mut h, "span", [], x.1)
+            h.raw("</li>")
+        }
+        h.raw("</ul>")
+    }
+    if !q.plan.is_empty() {
+        open(mut h, "ol", [("class", "g-plan")])
+        for x in q.plan { elem(mut h, "li", [], x) }
+        h.raw("</ol>")
+    }
+    if !q.ask.is_empty() { elem(mut h, "p", [("class", "g-ask")], q.ask) }
+    if q.leader.is_some() || !q.party.is_empty() || !q.news.is_empty() {
+        div(mut h, "g-foot")
+        guild_party(mut h, q, 5)
+        if !q.news.is_empty() { elem(mut h, "span", [("class", "g-news")], q.news) }
+        end(mut h)
+    }
+    if !q.models.is_empty() { elem(mut h, "span", [("class", "g-models quest-models"), ("translate", "no")], q.models) }
+    close(mut h, tag)
+}
+
+/// The evidence: a picture as a picture, everything else as one line.
+pub fn guild_proofs(mut h: http.HtmlBuf, proof: Vec<GuildProof>, most: u64) {
+    if proof.is_empty() { return }
+    open(mut h, "ul", [("class", "g-proof")])
+    for i in 0..std.num.min(most, proof.len()) {
+        let p = proof[i].clone()
+        open(mut h, "li", [("class", "quest-proof"), ("data-kind", p.kind.clone())])
+        if !p.picture.is_empty() { open(mut h, "img", [("src", p.picture.clone()), ("alt", p.text.clone()), ("loading", "lazy")]) }
+        else {
+            icon(mut h, match p.kind { "commit" => "fork", "test" | "command" | "output" => "terminal", "link" => "globe", "file" => "file", _ => "check" })
+            elem(mut h, "span", [], p.text)
+        }
+        h.raw("</li>")
+    }
+    h.raw("</ul>")
+}
+
+// --- The god ---
+
+/// `listens`, `thinks`, `waits` for the owner, or `rests` when its server is away. What comes until `guild_god_close` is the
+/// picture of the workspace.
+pub fn guild_god_open(mut h: http.HtmlBuf, name: str, mood: str, size: str = "") {
+    let words = match mood { "thinks" => "$name thinks", "waits" => "$name waits for you", "rests" => "$name is away", _ => "$name listens" }
+    open(mut h, "span", [("class", "g-god $size"), ("data-mood", mood.clone()), ("role", "img"), ("title", words.clone()), ("aria-label", words)])
+}
+pub fn guild_god_close(mut h: http.HtmlBuf) { h.raw("</span>") }
+
+/// The same with a picture by its address, or the first letter.
+pub fn guild_god(mut h: http.HtmlBuf, name: str, picture: str, mood: str, size: str = "") {
+    guild_god_open(mut h, name, mood, size)
+    if picture.is_empty() { elem(mut h, "b", [("aria-hidden", "true")], name[0..name.floor_char_boundary(1)].clone()) }
+    else { open(mut h, "img", [("src", picture.clone()), ("alt", "")]) }
+    guild_god_close(mut h)
+}
+
+// --- The board ---
+
+pub struct GuildNote { pub words: str, pub age: str = "", pub why: str = "", pub waits: bool = false }
+
+pub fn guild_board(mut h: http.HtmlBuf, name: str, line: str, notes: Vec<GuildNote>, tasks: Vec<GuildNote>, quests: Vec<GuildQuest>) {
+    open(mut h, "section", [("class", "g-board"), ("aria-label", "Quests of $name")])
+    elem(mut h, "p", [("class", "g-line-now")], line)
+    div(mut h, "g-lanes")
+    if !notes.is_empty() || !tasks.is_empty() {
+        open(mut h, "section", [("class", "g-lane"), ("data-lane", "notes")])
+        elem(mut h, "h3", [], "On the mind of $name")
+        open(mut h, "ul", [])
+        for n in notes {
+            h.raw("<li class=\"g-note\" data-state=\"new\">")
+            elem(mut h, "q", [], n.words)
+            elem(mut h, "small", [], if n.why.is_empty() { n.age } else { n.why })
+            h.raw("</li>")
+        }
+        for n in tasks {
+            h.raw("<li class=\"g-note\" data-state=\"${if n.waits { "waits" } else { "ready" }}\">")
+            elem(mut h, "span", [], n.words)
+            if !n.why.is_empty() { elem(mut h, "small", [], n.why) }
+            h.raw("</li>")
+        }
+        h.raw("</ul></section>")
+    }
+    // What needs a person first, then what nobody has taken yet, and what is done last.
+    guild_lane(mut h, "Needs you", "asks", quests.filter { q => q.look == .Asks || q.look == .Stuck })
+    guild_lane(mut h, "Open for a leader", "open", quests.filter { q => q.look == .Given })
+    guild_lane(mut h, "Under way", "running", quests.filter { q => q.look == .Running || q.look == .Forming || q.look == .Paused })
+    guild_lane(mut h, "On trial", "trial", quests.filter { q => q.look == .Trial })
+    guild_lane(mut h, "Delivered", "delivered", quests.filter { q => q.look == .Delivered || q.look == .Stopped })
+    end(mut h)
+    h.raw("</section>")
+}
+
+/// More rows than this are one click away. Of what is over, only the newest few are there.
+priv const LANE_MOST: u64 = 6
+priv const LANE_OVER: u64 = 3
+priv fn guild_lane(mut h: http.HtmlBuf, title: str, key: str, quests: Vec<GuildQuest>) {
+    if quests.is_empty() { return }
+    let most = if key == "delivered" { LANE_OVER } else { LANE_MOST }
+    open(mut h, "section", [("class", "g-lane"), ("data-lane", key.clone())])
+    open(mut h, "h3", [])
+    h.text(title)
+    elem(mut h, "span", [("class", "num")], "${quests.len()}")
+    h.raw("</h3><ul>")
+    for i in 0..std.num.min(quests.len(), most) { guild_row(mut h, quests[i]) }
+    h.raw("</ul>")
+    if quests.len() > most {
+        open(mut h, "details", [("data-preserve-attr", "open")])
+        elem(mut h, "summary", [("data-c", "board.more")], "Show ${quests.len() - most} more")
+        h.raw("<ul>")
+        for i in most..quests.len() { guild_row(mut h, quests[i]) }
+        h.raw("</ul></details>")
+    }
+    h.raw("</section>")
+}
+
+/// A quest as one row. Nothing moves in it, so that fifty of them cost nothing.
+priv fn guild_row(mut h: http.HtmlBuf, q: GuildQuest) {
+    h.raw("<li>")
+    open(mut h, "a", [("class", "g-row"), ("data-look", q.look.key()), ("data-c", "board.quest"), ("href", q.page.clone())])
+    if q.leader is .Some(l) { guild_person(mut h, l.name, l.picture, "${l.name}, leader", l.doing, true) } else { h.raw("<span class=\"g-person none\"></span>") }
+    h.raw("<span>")
+    elem(mut h, "strong", [], q.title)
+    let line = if !q.ask.is_empty() { q.ask.clone() } else if !q.news.is_empty() { q.news.clone() } else { q.look.words() }
+    elem(mut h, "small", [], line)
+    h.raw("</span>")
+    if q.look == .Given {
+        elem(mut h, "span", [("class", "g-count num")], q.age)
+        if !q.looked.is_empty() {
+            h.raw("<span class=\"g-looked\">")
+            for m in q.looked { guild_person(mut h, m.name, m.picture, "${m.name} looks at it", .Reads, true) }
+            h.raw("</span>")
+        }
+    } else if q.look != .Delivered && q.look != .Stopped {
+        if q.total > 0 { elem(mut h, "span", [("class", "g-count num")], "${q.done}/${q.total}") }
+        open(mut h, "i", [("class", "g-thin"), ("style", "--fill:${q.fill}")])
+        h.raw("</i>")
+    } else { elem(mut h, "span", [("class", "g-count num")], q.age) }
+    h.raw("</a></li>")
+}
+
+// --- The page of a quest ---
+
+pub fn guild_page(mut h: http.HtmlBuf, q: GuildQuest) {
+    open(mut h, "article", [("class", "g-page"), ("data-look", q.look.key()), ("id", "guild-quest"), ("data-quest", q.id.clone())])
+    open(mut h, "header", [])
+    div(mut h, "g-line")
+    guild_state(mut h, q, "guild-state")
+    if !q.asker.is_empty() { elem(mut h, "span", [("class", "g-asker")], "Asked by ${q.asker}") }
+    end(mut h)
+    elem(mut h, "h1", [("translate", "no")], q.title)
+    if !q.goal.is_empty() { elem(mut h, "p", [("class", "g-goal")], q.goal) }
+    if !q.news.is_empty() { elem(mut h, "p", [("class", "g-news")], q.news) }
+    if !q.claim.is_empty() { elem(mut h, "p", [("class", "g-claim")], q.claim) }
+    if !q.ask.is_empty() { elem(mut h, "p", [("class", "g-ask")], q.ask) }
+    h.raw("</header>")
+
+    guild_map(mut h, q)
+
+    div(mut h, "g-columns")
+    div(mut h, "g-main")
+    if q.look == .Delivered && !q.report.is_empty() {
+        open(mut h, "section", [("class", "g-delivery")])
+        elem(mut h, "h2", [], "What came back")
+        div(mut h, "g-report")
+        markdown(mut h, q.report)
+        end(mut h)
+        guild_proofs(mut h, q.proof, 12)
+        if !q.commit.is_empty() { elem(mut h, "p", [("class", "g-commit")], "On the main branch as ${q.commit}") }
+        h.raw("</section>")
+    }
+    open(mut h, "section", [("class", "g-crew")])
+    elem(mut h, "h2", [], "The party")
+    h.raw("<ul>")
+    if q.leader is .Some(l) { crew_row(mut h, l) }
+    if q.partner is .Some(l) { crew_row(mut h, l) }
+    for m in q.party { crew_row(mut h, m) }
+    h.raw("</ul></section>")
+    if !q.trials.is_empty() {
+        open(mut h, "section", [("class", "g-trials")])
+        elem(mut h, "h2", [], "Trials")
+        for t in q.trials { trial_row(mut h, t) }
+        h.raw("</section>")
+    }
+    end(mut h)
+    div(mut h, "g-side")
+    open(mut h, "section", [("class", "g-words")])
+    elem(mut h, "h2", [], "What you asked for")
+    for w in q.words {
+        elem(mut h, "blockquote", [], w.0)
+        elem(mut h, "small", [], w.1)
+    }
+    if !q.done_when.is_empty() {
+        elem(mut h, "h3", [], "It is done when")
+        elem(mut h, "p", [], q.done_when)
+    }
+    h.raw("</section>")
+    if !q.changes.is_empty() {
+        open(mut h, "section", [("class", "g-changes")])
+        elem(mut h, "h2", [], "Changes")
+        for c in q.changes { change_row(mut h, c) }
+        h.raw("</section>")
+    }
+    end(mut h)
+    end(mut h)
+    h.raw("</article>")
+}
+
+/// A file with what changed in it, one click away.
+priv fn change_row(mut h: http.HtmlBuf, c: GuildChange) {
+    if c.patch.is_empty() {
+        elem(mut h, "div", [("class", "g-change path"), ("translate", "no")], c.path)
+        return
+    }
+    open(mut h, "details", [("class", "g-change"), ("data-preserve-attr", "open")])
+    open(mut h, "summary", [("data-c", "quest.changes")])
+    elem(mut h, "span", [("class", "path"), ("translate", "no")], c.path)
+    counts(mut h, c.plus, c.minus)
+    h.raw("</summary>")
+    patch(mut h, "", c.patch)
+    h.raw("</details>")
+}
+
+/// The vein with the tasks below it. What can go on at the same time stands in one column.
+priv fn guild_map(mut h: http.HtmlBuf, q: GuildQuest) {
+    let last: u64 = 0
+    for s in q.steps { last = std.num.max(last, s.wave) }
+    if q.steps.is_empty() {
+        guild_way(mut h, [], q.fill, q.look, way_words(q))
+        return
+    }
+    open(mut h, "div", [("class", "g-map"), ("tabindex", "0"), ("role", "group"), ("aria-label", "The way of the quest"), ("style", "--waves:${last + 1}")])
+    let nodes: Vec<str> = []
+    for k in 0..=last {
+        let here = q.steps.filter { s => s.wave == k }
+        nodes.push(if here.all({ s => s.state == "done" }) { "done" } else if here.any({ s => s.state == "stuck" }) { "stuck" } else if here.any({ s => s.state == "trial" }) { "trial" } else if here.any({ s => s.state == "now" }) { "now" } else { "open" })
+    }
+    // Here the ichor reaches the column that is being worked on, and goes on in it with every task that is done.
+    let fill: u64 = 0
+    for k in 0..=last {
+        let here = q.steps.filter { s => s.wave == k }
+        let done = here.filter { s => s.state == "done" }
+        fill += if here.is_empty() { 100 } else { done.len() * 100 / here.len() }
+        if done.len() < here.len() { if here.any({ s => s.state != "open" }) { fill += 50 / here.len() }; break }
+    }
+    guild_way(mut h, nodes, if q.look == .Delivered { 100 } else { fill / (last + 1) }, q.look, way_words(q), true)
+    h.raw("<ol>")
+    for k in 0..=last {
+        open(mut h, "li", [("data-state", nodes[k].clone())])
+        for s in q.steps {
+            if s.wave != k { continue }
+            open(mut h, "div", [("class", "g-step"), ("data-state", s.state.clone())])
+            if !s.who.is_empty() { guild_person(mut h, s.who, s.picture, s.who, match s.state { "done" => .Done, "now" => .Builds, "trial" => .Judges, "stuck" => .Stuck, _ => .Waits }, false) }
+            h.raw("<span>")
+            if s.page.is_empty() { elem(mut h, "strong", [], s.title) }
+            else {
+                open(mut h, "a", [("href", s.page.clone()), ("data-c", "quest.task")])
+                elem(mut h, "strong", [], s.title)
+                h.raw("</a>")
+            }
+            let line = if !s.line.is_empty() { s.line.clone() } else if !s.after.is_empty() && s.state == "open" { "Waits for ${std.text.join(s.after, " and ")}" } else { "" }
+            if !line.is_empty() { elem(mut h, "small", [], line) }
+            h.raw("</span>")
+            end(mut h)
+        }
+        h.raw("</li>")
+    }
+    h.raw("</ol>")
+    end(mut h)
+}
+
+priv fn crew_row(mut h: http.HtmlBuf, m: GuildMember) {
+    h.raw("<li>")
+    guild_person(mut h, m.name, m.picture, m.doing.words(), m.doing, m.leader, "large")
+    h.raw("<span class=\"g-who\">")
+    elem(mut h, "strong", [], m.name)
+    elem(mut h, "small", [], if m.leader { "Leader" } else { m.role })
+    h.raw("</span><span class=\"g-does\">")
+    elem(mut h, "span", [], if m.line.is_empty() { m.doing.words() } else { m.line })
+    if !m.model.is_empty() { elem(mut h, "small", [], if m.why.is_empty() { m.model } else { "${m.model}, ${m.why}" }) }
+    h.raw("</span>")
+    if !m.page.is_empty() {
+        open(mut h, "a", [("class", "btn ghost icon"), ("href", m.page.clone()), ("data-c", "quest.thread"), ("title", "Read along"), ("aria-label", "Read what ${m.name} does")])
+        icon(mut h, "right")
+        h.raw("</a>")
+    }
+    h.raw("</li>")
+}
+
+priv fn trial_row(mut h: http.HtmlBuf, t: GuildTrial) {
+    open(mut h, "div", [("class", "g-trial"), ("data-state", if !t.over { "now" } else if t.passed { "good" } else { "bad" })])
+    div(mut h, "g-line")
+    elem(mut h, "strong", [], t.task)
+    elem(mut h, "span", [("class", "g-verdict")], if !t.over { "Being tried" } else if t.passed { "Held" } else { "Sent back" })
+    end(mut h)
+    if !t.verdict.is_empty() { elem(mut h, "p", [], t.verdict) }
+    guild_proofs(mut h, t.proof, 12)
+    if !t.judge.is_empty() { elem(mut h, "small", [], "${t.judge}${if t.when.is_empty() { "" } else { ", ${t.when}" }}") }
+    end(mut h)
+}
+
+// --- The team ---
+
+/// `more` has what only the real page adds below each leader, such as the button to change somebody.
+pub fn guild_team(mut h: http.HtmlBuf, leaders: Vec<GuildMember>, more: Vec<http.SafeHtml>) {
+    open(mut h, "ul", [("class", "g-team")])
+    for n in 0..leaders.len() {
+        let m = leaders[n].clone()
+        open(mut h, "li", [("id", "leader-${m.id}"), ("data-leader", m.name.clone()), ("data-leader-id", m.id.clone()), ("data-level", "${m.level}")])
+        div(mut h, "g-portrait")
+        guild_person(mut h, m.name, m.picture, m.doing.words(), m.doing, true, "huge")
+        end(mut h)
+        div(mut h, "g-about")
+        div(mut h, "g-line")
+        elem(mut h, "h2", [], m.name)
+        elem(mut h, "span", [("class", "g-level num")], if m.title.is_empty() { "Level ${m.level}" } else { m.title })
+        end(mut h)
+        if !m.role.is_empty() { elem(mut h, "p", [("class", "g-role")], m.role) }
+        if !m.line.is_empty() { elem(mut h, "p", [("class", "g-news")], m.line) }
+        if !m.missing.is_empty() {
+            open(mut h, "div", [("class", "g-grows")])
+            open(mut h, "i", [("class", "g-thin"), ("role", "progressbar"), ("aria-label", "To level ${m.level + 1}"), ("aria-valuenow", "${m.fill}"), ("aria-valuemin", "0"), ("aria-valuemax", "100"), ("style", "--fill:${m.fill}")])
+            h.raw("</i>")
+            elem(mut h, "small", [], "To level ${m.level + 1}: ${m.missing}")
+            end(mut h)
+        }
+        if !m.knows.is_empty() {
+            open(mut h, "ul", [("class", "g-knows"), ("aria-label", "What ${m.name} knows")])
+            for x in m.knows { elem(mut h, "li", [], x) }
+            h.raw("</ul>")
+        }
+        if !m.skills.is_empty() {
+            open(mut h, "ul", [("class", "g-skills"), ("aria-label", "Skills")])
+            for s in m.skills { elem(mut h, "li", [], s) }
+            h.raw("</ul>")
+        }
+        if n < more.len() { h.safe(more[n]) }
+        end(mut h)
+        div(mut h, "g-past")
+        elem(mut h, "h3", [], match m.delivered { 0 => "No quest yet", 1 => "1 quest delivered", n => "$n quests delivered" })
+        if !m.history.is_empty() {
+            h.raw("<ol>")
+            for x in m.history {
+                open(mut h, "li", [("data-good", if x.good { "1" } else { "" })])
+                open(mut h, "a", [("href", x.page.clone()), ("data-c", "team.quest")])
+                h.text(x.title)
+                h.raw("</a>")
+                elem(mut h, "small", [("class", "num")], x.when)
+                h.raw("</li>")
+            }
+            h.raw("</ol>")
+        }
+        end(mut h)
+        h.raw("</li>")
+    }
+    h.raw("</ul>")
+}

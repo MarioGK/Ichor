@@ -1,0 +1,574 @@
+/// Links that sign somebody in once, at `/pair#c=<code>`. What stands behind `#` never reaches a server by itself, so no
+/// log has it: the page reads it, takes it out of the address and sends it when the person says so.
+///
+/// - **A device**: another browser of the same person, with the rights that they chose. Ten minutes.
+/// - **An invitation**: a new person, with a role in one workspace. 1 to 72 hours.
+/// - **A start link**: `ichor-brain link` on the machine of the brain prints one for the owner. It is a file in the data
+///   folder, because that program and the running brain share nothing else.
+///
+/// Ichor keeps only the SHA-256 of a code. A used or old link stays known for a day, so that the page can say what happened.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "pairings")
+pub struct Pairing {
+    /// SHA-256 of the code.
+    pub id: str,
+    /// `device` or `invite`.
+    pub kind: str = "",
+    /// Who made it. A device is signed in as this person.
+    pub user: str = "",
+    pub label: str = "",
+    pub limited: bool = true,
+    pub rights: Vec<str> = [],
+    pub within: Vec<str> = [],
+    pub only: str = "",
+    pub ends: u64 = 0,
+    /// For an invitation: the workspace as `workspace_key` writes it, the role, and the address that the owner wrote.
+    pub workspace: str = "",
+    pub rank: Rank = Rank.Viewer,
+    pub email: str = "",
+    pub made: u64 = 0,
+    pub until: u64 = 0,
+    pub used: u64 = 0,
+    pub gone: bool = false,
+}
+
+/// 32 signs that nobody mixes up, so each random byte gives one without a rest.
+priv const PAIR_SIGNS: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+priv const PAIR_LENGTH: u64 = 12
+pub const PAIR_MS: u64 = 600_000
+priv const PAIR_KNOWN_MS: u64 = 86_400_000
+/// Wrong codes from one address in a minute.
+priv const PAIR_TRIES: u64 = 10
+
+pub fn new_code() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(PAIR_LENGTH) ?? []
+    // Without random numbers every code could be guessed, so this stops the program with a bounds trap.
+    let _ = raw[PAIR_LENGTH - 1]
+    let out = std.bytes.Bytes.new()
+    for b in raw { out.push_byte(PAIR_SIGNS.byte((b & 31).to_u64())) }
+    out.to_str() ?? ""
+}
+
+/// A code as people type it: small letters, spaces and lines do not matter.
+priv fn clean_code(text: str) -> str { std.text.upper(text).replace(" ", "").replace("-", "").trim() }
+
+pub fn pair_link(origin: str, code: str) -> str { "$origin/pair#c=$code" }
+
+pub fn Pairing.is_open(p: Pairing, at: u64) -> bool { p.used == 0 && !p.gone && p.until > at }
+pub fn Pairing.key(p: Pairing) -> str { p.id[0..PAIR_KEY].clone() }
+priv const PAIR_KEY: u64 = 16
+
+pub fn World.add_pairing(mut w: World, move p: Pairing) -> str needs { Change } {
+    let at = now()
+    let old: Vec<str> = []
+    w.pairings.rows.for_each({ id, x => if x.until + PAIR_KNOWN_MS < at { old.push(id.clone()) } })
+    for id in old { w.pairings.drop(id) }
+    let code = new_code()
+    p.id = sha256(code)
+    p.made = at
+    w.touch("links:${person_key(p.user)}")
+    w.pairings.put(move p)
+    code
+}
+
+/// The open links of a person, or the open invitations of everybody.
+pub fn World.open_pairings(w: World, kind: str, user: str) -> Vec<Pairing> needs { std.sys.Clock } {
+    let at = now()
+    let out: Vec<Pairing> = []
+    w.pairings.rows.for_each({ _, p => if p.kind == kind && (user.is_empty() || p.user == user) && p.is_open(at) { out.push(p.clone()) } })
+    out
+}
+
+pub fn World.revoke_pairing(mut w: World, kind: str, user: str, key: str) -> Option<Pairing> needs { Change } {
+    for p in w.open_pairings(kind, user) {
+        if p.key() != key { continue }
+        let _ = w.pairings.edit(p.id, { mut x => x.gone = true })
+        w.touch("links:${person_key(p.user)}")
+        return .Some(p.clone())
+    }
+    .None
+}
+
+// The page of a link.
+
+/// What the page asks, and what it hears.
+@derive(std.Json)
+priv struct PairAsk { code: str = "", name: str = "" }
+@derive(std.Json)
+priv struct PairSaid {
+    /// Why it does not work, in a sentence. `again` says that another try can help.
+    error: str = "",
+    again: bool = false,
+    title: str = "",
+    facts: Vec<str> = [],
+    /// The person has to say how they are called.
+    ask_name: bool = false,
+    /// It goes on without a question, because only the machine of the brain can make such a link.
+    now: bool = false,
+    to: str = "",
+}
+
+pub fn pair_page(config: Config) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    page_head(mut h, "Sign in with a link", config.files)
+    h.raw("<body><main class=\"login pair\">")
+    brand_mark(mut h, config.files, 64, true)
+    kit.elem(mut h, "h1", [("id", "pair-title")], "Sign in with a link")
+    kit.elem(mut h, "p", [("class", "muted"), ("id", "pair-about")], "Paste the code that another device or an owner of this Ichor shows you.")
+    h.raw("<ul id=\"pair-facts\" class=\"pair-facts\" hidden></ul>")
+    h.raw("<form id=\"pair\" class=\"form\" autocomplete=\"off\">")
+    kit.open(mut h, "input", [("name", "code"), ("data-c", "pair.code"), ("aria-label", "Code"), ("placeholder", "ABCD EFGH JKLM"), ("autocapitalize", "characters"), ("spellcheck", "false"), ("maxlength", "40"), ("required", ""), ("class", "mono")])
+    kit.open(mut h, "input", [("name", "name"), ("data-c", "pair.name"), ("aria-label", "Your name"), ("placeholder", "Your name"), ("maxlength", "60"), ("hidden", "")])
+    kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert"), ("id", "pair-wrong"), ("hidden", "")], "")
+    kit.button(mut h, "pair.next", "Continue", "", .Main, .Submit)
+    kit.button(mut h, "pair.scan", "Scan QR code", "image", .Plain, .Show("qr-scanner"))
+    kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "pair.other"), ("id", "pair-other"), ("hidden", "")], "Use another code")
+    h.raw("</form>")
+    kit.dialog(mut h, "qr-scanner", "Scan pairing QR code")
+    h.raw("<div class=\"stack\"><video id=\"qr-video\" class=\"qr-video\" playsinline muted hidden></video><p id=\"qr-status\" class=\"muted small\">Point the camera at an Ichor pairing QR code, or paste the pairing address below.</p>")
+    kit.open(mut h, "input", [("type", "text"), ("id", "qr-paste"), ("name", "code"), ("data-c", "pair.paste-url"), ("placeholder", "Paste https://…/pair#c=… or code"), ("autocomplete", "off")])
+    kit.div(mut h, "line")
+    kit.button(mut h, "pair.scan-start", "Start camera", "eye", .Plain, .Here("ichorPhone.startQrScan()"))
+    kit.button(mut h, "pair.scan-use", "Use pasted link", "check", .Main, .Here("ichorPhone.useQrPaste()"))
+    kit.end(mut h)
+    h.raw("</div>")
+    kit.end(mut h)
+    kit.button(mut h, "pair.login", "Sign in with TerraScale instead", "", .Ghost, .Go("/auth/login"))
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("phone.js", config.files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("pair.js", config.files))], "")
+    h.raw("</main></body></html>")
+    h.finish()
+}
+
+priv fn pair_error(text: str, again: bool = false) -> PairSaid { PairSaid { error: text.clone(), again } }
+
+/// `POST /pair/look` says what a code is for, and `POST /pair/use` signs this browser in. Nobody is signed in here, so the
+/// web layer has checked the size and where the page is from. `old` is the session that this browser had.
+pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str, body: str, sender: str, agent: str, old: str) -> http.Response needs { Change, std.sys.Fs } {
+    let ask = std.json.decode<PairAsk>(body) catch { _ => return http.Response.status(400) }
+    let code = clean_code(ask.code)
+    let allowed = true
+    world.with_mutex { mut w => allowed = w.may_pair(sender) }
+    if !allowed { return http.Response.json(429, pair_error("Too many wrong codes. Wait a minute and try again.", true)) }
+    let use = what == "use"
+    // A start link is a file. Whoever removes it first has it, so two browsers cannot both use one.
+    let start = false
+    if code.len() == PAIR_LENGTH {
+        let file = "${config.data}/links/${sha256(code)}"
+        let until = std.num.parse_u64((std.sys.Fs.read_text(file) ?? "").trim()) ?? 0
+        if until > 0 {
+            if until < now() {
+                std.sys.Fs.remove(file) ?? ()
+                return http.Response.json(401, pair_error("This link is too old. Make a new one with ichor-brain link."))
+            }
+            start = !use || (try std.sys.Fs.remove(file)).is_ok()
+        }
+    }
+    let said = PairSaid {}
+    let word = ""
+    world.with_mutex { mut w =>
+        if start {
+            said = PairSaid { title: "Sign in as the owner", now: true, to: "/" }
+            if use { word = w.start_owner(config, agent, sender) }
+        } else {
+            said = w.pair_look(code, old)
+            if said.error.is_empty() && use { word = w.pair_use(code, ask.name, agent, sender, old, mut said) }
+            if !said.error.is_empty() && !said.again { w.pair_failed(sender) }
+        }
+        // The browser has a new session now, so the one before is nobody's any more.
+        if !word.is_empty() && !old.is_empty() { w.close_session(old) }
+    }
+    let answer = http.Response.json(if said.error.is_empty() || said.again { 200 } else { 401 }, said)
+    if word.is_empty() { answer } else { answer.with_header("Set-Cookie", session_cookie(config, word)) }
+}
+
+pub fn World.may_pair(mut w: World, sender: str) -> bool needs { std.sys.Clock } {
+    let minute = now() / 60_000
+    if w.pair_minute != minute {
+        w.pair_minute = minute
+        w.pair_tries = Map.new()
+    }
+    (w.pair_tries.get_cloned(sender) ?? 0) < PAIR_TRIES
+}
+pub fn World.pair_failed(mut w: World, sender: str) {
+    let n = w.pair_tries.get_cloned(sender) ?? 0
+    w.pair_tries.insert(sender.clone(), n + 1)
+}
+
+/// What a code is for, or why it is worth nothing.
+priv fn World.pair_look(w: World, code: str, old: str) -> PairSaid needs { std.sys.Clock } {
+    let at = now()
+    let .Some(p) = w.pairings.rows.get_cloned(sha256(code)) else { return pair_error("This code is not right. Compare it with the one that is shown, or ask for a new one.") }
+    if p.used > 0 { return pair_error("This link was used already, and each one works once. Ask for a new one.") }
+    if p.gone { return pair_error("This link was taken back. Ask for a new one.") }
+    if p.until <= at { return pair_error("This link is too old. Ask for a new one.") }
+    // The person can have left since then.
+    let .Some(u) = w.users.rows.get_cloned(p.user) else { return pair_error("The person who made this link is no longer here.") }
+    if !u.owner && !w.setting().allowed.contains(u.email) { return pair_error("The person who made this link is no longer here.") }
+    let who = if u.name.is_empty() { u.email.clone() } else { u.name.clone() }
+    if p.kind == "room" && p.email.is_empty() && w.room_offer(p) {
+        let user = w.room_identity(old)
+        let title = w.name_from(p.only)
+        return PairSaid { title: "Join $title", ask_name: user.is_empty(), facts: ["$who invited you to this room. You can read its history and send messages.", if user.is_empty() { "Choose a name for this browser. No workspace access is included." } else { "Join as ${w.name_from(user)}." }] }
+    }
+    if p.kind != "device" && p.kind != "invite" { return pair_error("This link cannot sign you in here.") }
+    if p.kind == "invite" {
+        let place = workspace_id(p.workspace)
+        if !w.is_open(place) { return pair_error("The workspace of this invitation is gone. Ask for a new one.") }
+        return PairSaid {
+            title: "Join $who in Ichor", ask_name: true
+            facts: ["$who invites you as ${std.text.lower(p.rank.label())} to the workspace ${w.workspace_name(place)}.", "You need no account and no password. This browser stays signed in while you use it."]
+        }
+    }
+    let facts: Vec<str> = ["This browser is signed in as $who (${u.email}).", if p.rights.len() == reading_rights().len() { "It can read and not change anything." } else { "It gets ${p.rights.len()} of ${RIGHTS.len()} rights." }]
+    if !p.within.is_empty() {
+        let names: Vec<str> = []
+        for x in p.within { names.push(w.workspace_name(workspace_id(x))) }
+        facts.push("Only in ${std.text.join(names, ", ")}.")
+    }
+    facts.push("Go on only if you or somebody you trust made this link.")
+    PairSaid { title: "Sign this browser in to Ichor", facts }
+}
+
+/// Uses a code that `pair_look` found good. Returns the cookie, or puts the reason into `said`.
+priv fn World.pair_use(mut w: World, code: str, name: str, agent: str, ip: str, old: str, mut said: PairSaid) -> str needs { Change } {
+    let .Some(p) = w.pairings.rows.get_cloned(sha256(code)) else { return "" }
+    let at = now()
+    let user = p.user.clone()
+    if p.kind == "room" {
+        user = w.room_identity(old)
+        let fresh = user.is_empty()
+        if fresh {
+            let called = short(one_line(name).trim(), 48)
+            if !w.room_name_free(p.only, called) { said = pair_error("Choose a name that nobody else in this room uses.", true); return "" }
+            user = new_id("us")
+            w.users.put(User { id: user.clone(), email: "$user.invited", name: called, since: at })
+        }
+        w.accept_room(p, user)
+        said.to = "/t/${p.only}"
+        if !fresh { return "" }
+        return w.open_session(NewSession { kind: "room", user, limited: true, agent: agent.clone(), ip: ip.clone() })
+    }
+    if p.kind == "invite" {
+        let called = short(one_line(name), 60)
+        if called.trim().is_empty() {
+            said = pair_error("Write your name, so that the others know who you are.", true)
+            return ""
+        }
+        user = w.join(p, called.trim())
+    }
+    let _ = w.pairings.edit(p.id, { mut x => x.used = at })
+    said.to = "/"
+    let word = w.open_session(NewSession {
+        user: user.clone(), label: p.label.clone(), limited: p.kind == "device", rights: p.rights.clone(), within: p.within.clone(), only: p.only.clone(), ends: p.ends, agent: agent.clone(), ip: ip.clone(), proved: p.kind == "invite",
+    })
+    w.greet_device(sha256(word))
+    w.touch("links:${person_key(p.user)}")
+    let q = Req { user, session: sha256(word), workspace: workspace_id(p.workspace), path: [], query: [], sent: [] }
+    w.audit_note(q, if p.kind == "invite" { "Accepted an invitation" } else { "Signed in with a link" }, if p.label.is_empty() { device_name(agent) } else { p.label }, "Done", false)
+    word
+}
+
+/// The new person of an invitation. Without an address from the owner nobody has proved one, so they get a name that is no
+/// address and never can be the one of somebody else.
+priv fn World.join(mut w: World, p: Pairing, name: str) -> str needs { Change } {
+    let id = "us_${random_hex(8)}"
+    let email = if p.email.is_empty() { "$id.invited" } else { p.email.clone() }
+    let s = w.setting()
+    let known = s.allowed.contains(email)
+    if !known {
+        s.allowed.push(email.clone())
+        if w.workspace_ids().len() > 1 { s.limits.push(Limit { email: email.clone(), workspaces: [workspace_id(p.workspace)] }) }
+        w.settings.put(move s)
+    }
+    w.set_rank(email, workspace_id(p.workspace), p.rank, p.user)
+    w.users.put(User { id: id.clone(), email, name: name.clone(), since: now() })
+    id
+}
+
+/// Whether an address belongs to somebody who came with an invitation and proved none.
+pub fn is_invited(email: str) -> bool { email.ends_with(".invited") && !email.contains("@") }
+
+/// Signs the owner in on the word of the machine of the brain.
+priv fn World.start_owner(mut w: World, config: Config, agent: str, ip: str) -> str needs { Change } {
+    let owner = ""
+    w.users.rows.for_each({ id, u => if u.owner { owner = id.clone() } })
+    if owner.is_empty() {
+        owner = "us_owner"
+        w.users.put(User { id: owner.clone(), email: email_key(config.owner), name: "", owner: true, since: now() })
+    }
+    let word = w.open_session(NewSession { user: owner.clone(), agent: agent.clone(), ip: ip.clone(), proved: true })
+    w.audit_note(Req { user: owner, session: sha256(word), path: [], query: [], sent: [] }, "Signed in with a start link", device_name(agent), "Done", false)
+    word
+}
+
+/// `ichor-brain link`: prints a link that signs the owner in on one browser.
+pub fn print_start_link(data: str, origin: str, owner: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    if !owner.contains("@") {
+        std.sys.Stdio.eprintln("ICHOR_OWNER is not an email address, so this Ichor has no owner to sign in.")
+        return 1
+    }
+    let code = new_code()
+    try {
+        std.sys.Fs.make_dir_all("$data/links")?
+        std.sys.Fs.write_atomic("$data/links/${sha256(code)}", std.bytes.of_str("${now() + PAIR_MS}"))?
+        std.sys.Stdio.write_out("Open this on the device that you want to sign in. It works once and for ten minutes:\n${pair_link(origin, code)}\n")?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("The link cannot be written to $data/links: $kind. Set ICHOR_DATA to the folder of the brain.")
+            1
+        }
+    }
+}
+
+// Where people reach this Ichor.
+
+/// Another address than `ICHOR_ORIGIN` for the same Ichor, for example in a private network.
+@derive(std.Json)
+pub struct Address { pub url: str, pub hidden: bool = false }
+
+priv const ADDRESSES: str = "addresses"
+priv const ADDRESS_USUAL: str = "address.usual"
+
+/// All addresses, the one of `ICHOR_ORIGIN` first.
+pub fn World.addresses(w: World) -> Vec<Address> {
+    let out: Vec<Address> = [Address { url: w.origin.clone(), hidden: w.pref(.Host("ichor"), "address.hidden") == "1" }]
+    let tail = w.tail_address()
+    if !tail.is_empty() { out.push(Address { url: tail.clone() }) }
+    for a in std.json.decode<Vec<Address>>(w.pref_or(.Host("ichor"), ADDRESSES, "[]")) ?? [] { if a.url != w.origin { out.push(a.clone()) } }
+    out
+}
+
+pub fn World.usual_address(w: World) -> str {
+    let usual = w.pref(.Host("ichor"), ADDRESS_USUAL)
+    for a in w.addresses() { if a.url == usual && !a.hidden { return usual } }
+    w.origin.clone()
+}
+
+/// Whether a page at this address may press buttons.
+pub fn World.knows_origin(w: World, origin: str) -> bool { !origin.is_empty() && ((w.network.bind != http.LOOPBACK && origin == w.network.address) || w.addresses().any({ a => a.url == origin })) }
+
+/// An address without a path, or why it cannot be one.
+pub fn World.read_address(w: World, text: str) -> Result<str, str> {
+    let url = std.text.ascii_lower_str(text.trim())
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { return .Err("Write the whole address, such as https://ichor.example.com.") }
+    // The cookie of an Ichor with HTTPS is refused by browsers elsewhere.
+    if w.origin.starts_with("https://") && !secure { return .Err("This Ichor uses HTTPS, so its other addresses need it too.") }
+    let host = url[if secure { 8 } else { 7 }..url.len()].clone()
+    if host.is_empty() || host.len() > 200 { return .Err("The address has no name of a machine.") }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']') { return .Err("An address has no path and no spaces: only https, the name and maybe a port.") }
+    }
+    .Ok(url)
+}
+
+/// Whether only the same machine can open an address.
+pub fn is_loopback(url: str) -> bool {
+    let host = url.replace("https://", "").replace("http://", "")
+    let name = host.split(":")[0].clone()
+    host.starts_with("127.") || host.starts_with("[::1]") || name == "localhost" || name.ends_with(".localhost")
+}
+
+pub fn World.address_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let list: Vec<Address> = []
+    for a in w.addresses() { if a.url != w.origin && a.url != w.tail_address() { list.push(a.clone()) } }
+    let url = q.field("url")
+    match q.at(3) {
+        "add" => {
+            url = match w.read_address(url) { .Ok(u) => u.clone(), .Err(why) => return .Wrong { form: "address", message: why.clone() } }
+            if w.knows_origin(url) { return .Wrong { form: "address", message: "This address is in the list already." } }
+            if list.len() >= 20 { return .Wrong { form: "address", message: "There are 20 addresses already." } }
+            list.push(Address { url: url.clone() })
+        }
+        "remove" => { list = list.filter { a => a.url != url } }
+        "hide" => {
+            if url == w.origin { w.set_pref(.Host("ichor"), "address.hidden", if w.pref(.Host("ichor"), "address.hidden") == "1" { "" } else { "1" }) }
+            for a in mut list { if a.url == url { a.hidden = !a.hidden } }
+        }
+        "usual" => {
+            if !w.knows_origin(url) { return .Missing }
+            w.set_pref(.Host("ichor"), ADDRESS_USUAL, url)
+        }
+        _ => return .Missing
+    }
+    w.set_pref(.Host("ichor"), ADDRESSES, if list.is_empty() { "" } else { std.json.encode(list) })
+    .Go("/settings/devices")
+}
+
+// Forms.
+
+/// `POST /settings/devices/link`.
+pub fn World.make_link(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
+    let g = match w.grant_from(q) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "link", message: why.clone() } }
+    let address = q.field("address")
+    if !w.knows_origin(address) { address = w.usual_address() }
+    let label = short(one_line(q.field("label").trim()), 80)
+    let code = w.add_pairing(Pairing { id: "", kind: "device", user: q.user.clone(), label: label.clone(), rights: g.rights, within: g.within, only: g.only, ends: g.ends, until: now() + PAIR_MS })
+    w.audit_note(q, "Made a link for a device", if label.is_empty() { "Without a name" } else { label }, "Done", false)
+    let h = http.HtmlBuf.new()
+    shown_link(mut h, "link", "Open this on the other device", "It works once and for ten minutes.", address, code)
+    .Draw(h.finish().into_str())
+}
+
+/// `POST /settings/people/invite`.
+pub fn World.make_invite(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
+    let hours = std.num.parse_u64(q.field("hours")) ?? 0
+    if hours < 1 || hours > 72 { return .Wrong { form: "invite", message: "Enter a number of hours from 1 to 72." } }
+    let .Some(rank) = rank_named(q.field("role")) else { return .Wrong { form: "invite", message: "Choose a role." } }
+    let place = if q.field("workspace").is_empty() { "" } else { workspace_id(q.field("workspace")) }
+    if !w.is_open(place) { return .Wrong { form: "invite", message: "There is no workspace like that." } }
+    let email = email_key(q.field("email"))
+    if !email.is_empty() {
+        if !email.contains("@") || email.contains(" ") { return .Wrong { form: "invite", message: "This is no email address." } }
+        if w.owner_email(email) || w.setting().allowed.contains(email) { return .Wrong { form: "invite", message: "This person is here already." } }
+    }
+    let code = w.add_pairing(Pairing { id: "", kind: "invite", user: q.user.clone(), email: email.clone(), workspace: workspace_key(place), rank, until: now() + hours * 3_600_000 })
+    w.audit_note(q, "Invited a person", if email.is_empty() { "With a link" } else { email }, "${rank.label()} in ${w.workspace_name(place)}", false)
+    let h = http.HtmlBuf.new()
+    shown_link(mut h, "invite", "Send this link", "It works once and for $hours ${if hours == 1 { "hour" } else { "hours" }}. Whoever has it can come in, so send it to one person only.", w.usual_address(), code)
+    .Draw(h.finish().into_str())
+}
+
+/// The link, its code and its picture, shown only now.
+priv fn shown_link(mut h: http.HtmlBuf, control: str, title: str, hint: str, address: str, code: str) {
+    let link = pair_link(address, code)
+    kit.open(mut h, "div", [("id", "form-$control"), ("class", "form shown-link")])
+    kit.elem(mut h, "b", [], title)
+    kit.say(mut h, "muted", hint)
+    if is_loopback(address) {
+        kit.say(mut h, "muted small no-picture", "There is no picture to scan: $address works only on the machine of this Ichor. Add another address below the list of devices.")
+    } else { kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "The link as a picture to scan"), ("data-qr", link.clone())]); kit.end(mut h) }
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("readonly", ""), ("class", "grow mono"), ("aria-label", "Link"), ("data-c", "$control.shown"), ("value", link.clone())])
+    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("ichor.copy(el)"))
+    kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "$control.share"), ("data-share", ""), ("hidden", ""), ("data-on:click", "ichor.share(el)")], "Share")
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "muted small")], "Or type this code at $address/pair")
+    kit.elem(mut h, "b", [("class", "mono pair-code")], "${code[0..4]} ${code[4..8]} ${code[8..12]}")
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+pub fn World.draw_links(w: World, user: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    kit.open(mut h, "div", [("id", "links")])
+    let open = w.open_pairings("device", user)
+    if !open.is_empty() {
+        kit.elem(mut h, "h3", [], "Links that nobody has used yet")
+        kit.div(mut h, "list")
+        for p in open {
+            kit.open(mut h, "article", [("class", "session")])
+            kit.icon(mut h, "out/blue")
+            kit.div(mut h, "grow session-about")
+            kit.elem(mut h, "b", [], if p.label.is_empty() { "A link without a name" } else { p.label })
+            kit.say(mut h, "muted small", "Made ${ago(p.made, at)} · works for ${(p.until - at) / 60_000 + 1} more minutes · ${rights_words(p.rights)}")
+            kit.end(mut h)
+            kit.button(mut h, "links.revoke", "Take back", "", .Plain, .Post("/settings/devices/unlink/${p.key()}"))
+            kit.close(mut h, "article")
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The addresses, for people who may change them.
+pub fn World.address_card(w: World, mut h: http.HtmlBuf, q: Req) {
+    let all = w.addresses()
+    let usual = w.usual_address()
+    kit.open(mut h, "details", [("class", "card")])
+    kit.elem(mut h, "summary", [("data-c", "address.more")], "Addresses for links")
+    kit.say(mut h, "muted", "Links use the usual address, and you can choose another one when you make a link. An address that you add must lead to this Ichor already, for example through Tailscale Serve.")
+    for a in all {
+        kit.open(mut h, "form", [("class", "line address")])
+        hidden(mut h, "url", a.url)
+        kit.elem(mut h, "span", [("class", "grow mono${if a.hidden { " muted" } else { "" }}")], a.url)
+        if a.url == usual { kit.badge(mut h, .Good, "Usual") } else if !a.hidden { address_button(mut h, "address.usual", "Make usual", "usual") }
+        if a.url != w.tail_address() {
+            if a.url != usual { address_button(mut h, "address.hide", if a.hidden { "Show" } else { "Hide" }, "hide") }
+            if a.url != w.origin { address_button(mut h, "address.remove", "Remove", "remove") }
+        }
+        h.raw("</form>")
+    }
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/devices/address/add', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("name", "url"), ("data-c", "address.url"), ("aria-label", "Another address of this Ichor"), ("placeholder", "https://ichor.tail1234.ts.net"), ("required", ""), ("class", "grow")])
+    kit.button(mut h, "address.add", "Add", "plus", .Plain, .Submit)
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("address"))], "")
+    h.raw("</form>")
+    kit.close(mut h, "details")
+}
+
+priv fn address_button(mut h: http.HtmlBuf, control: str, label: str, what: str) {
+    kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", control.clone()), ("data-on:click", "@post('/settings/devices/address/$what', {contentType: 'form'})")], label)
+}
+
+/// The form for a link, and the choice of an address when there is more than one.
+pub fn World.link_dialog(w: World, mut h: http.HtmlBuf, q: Req, me: Session) {
+    kit.dialog(mut h, "new-link", "Sign in another device")
+    kit.form_open(mut h, "link", "/settings/devices/link")
+    kit.input(mut h, "link", kit.Field { name: "label", label: "Name of the device", value: "", hint: "Without one it is called by its browser" })
+    w.rights_choice(mut h, "link", me)
+    w.within_choice(mut h, "link", q)
+    let options: Vec<(str, str)> = []
+    let usual = w.usual_address()
+    for a in w.addresses() { if !a.hidden { options.push((a.url.clone(), a.url.clone())) } }
+    if options.len() > 1 {
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Reach this Ichor at")
+        select(mut h, "link.address", "address", "Reach this Ichor at", options, usual)
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "link", "Make link")
+    kit.end(mut h)
+}
+
+/// The open invitations and the form for a new one, on the page of people.
+pub fn World.invites_card(w: World, mut h: http.HtmlBuf, term: str) needs { std.sys.Clock } {
+    let at = now()
+    for p in w.open_pairings("invite", "") {
+        let who = if p.email.is_empty() { "Invited with a link" } else { p.email.clone() }
+        let by = w.name_from(p.user)
+        if !std.text.lower("$who $by ${p.rank.label()} invitation").contains(term) { continue }
+        kit.div(mut h, "person")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("class", "grow")], who)
+        kit.badge(mut h, .Wait, "Invited as ${std.text.lower(p.rank.label())}")
+        kit.button(mut h, "invites.revoke", "Take back", "", .Plain, .Post("/settings/people/uninvite/${p.key()}"))
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "By $by ${ago(p.made, at)} · ${w.workspace_name(workspace_id(p.workspace))} · works for ${(p.until - at) / 3_600_000 + 1} more hours")
+        kit.end(mut h)
+    }
+}
+
+pub fn World.invite_dialog(w: World, mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "new-invite", "Invite with a link")
+    kit.form_open(mut h, "invite", "/settings/people/invite")
+    kit.say(mut h, "muted", "The person needs no account: they open the link and write their name.")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Role")
+    select(mut h, "invite.role", "role", "Role", rank_options(), Rank.Viewer.word())
+    kit.close(mut h, "label")
+    let ids = w.workspace_ids()
+    if ids.len() > 1 {
+        let options: Vec<(str, str)> = []
+        for id in ids { options.push((workspace_key(id), w.workspace_name(id))) }
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Workspace")
+        select(mut h, "invite.workspace", "workspace", "Workspace", options, FIRST)
+        kit.close(mut h, "label")
+    }
+    kit.input(mut h, "invite", kit.Field { name: "hours", label: "Works for hours", value: "24", kind: "number", hint: "From 1 to 72", required: true })
+    kit.input(mut h, "invite", kit.Field { name: "email", label: "Email address", value: "", hint: "Only when the person will also sign in with TerraScale" })
+    kit.form_end(mut h, "invite", "Make link")
+    kit.end(mut h)
+}

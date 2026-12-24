@@ -1,0 +1,58 @@
+/// Settings, Terminal: how terminals look for one person, and which shell each server uses.
+namespace brain
+
+@derive(kit.Form)
+pub struct TerminalForm {
+    @kit.Form(label: "Size of the letters", hint: "From 8 to 20 pixels") pub size: u64 = 13,
+    @kit.Form(label: "Font", hint: "A font of this device with a fixed width. Empty is the one of Ichor") pub font: str = "",
+    @kit.Form(label: "Ask before closing a terminal in which something runs") pub confirm: bool = true,
+}
+
+pub fn World.terminal_settings(w: World, q: Req) -> Page {
+    let whose: Whose = .Person(q.user.clone())
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Terminal")
+    kit.card(mut h, "Terminal", "Only for you, on all your devices.")
+    kit.form(mut h, "terminal-look", "/settings/terminal", TerminalForm {
+        size: std.num.parse_u64(w.pref_or(whose, "terminal.size", "13")) ?? 13, font: w.pref(whose, "terminal.font"), confirm: w.pref(whose, "terminal.confirm") != "off",
+    }, "Save")
+    kit.end(mut h)
+    if w.is_owner(q.user) {
+        kit.card(mut h, "Shell of each server", "The name of a program or its path, such as fish or /usr/bin/zsh. New terminals use it. Empty is the shell of the user on that server.")
+        for x in w.hosts.rows.values() {
+            post_form(mut h, "/settings/terminal/shell/${x.id}")
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow")], x.name)
+            kit.open(mut h, "input", [("name", "shell"), ("data-c", "terminal-shell.name"), ("aria-label", "Shell of ${x.name}"), ("placeholder", "Usual shell"), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("value", w.pref(.Host(x.id.clone()), "terminal.shell"))])
+            kit.button(mut h, "terminal-shell.save", "Save", "", .Plain, .Submit)
+            h.raw("</div></form>")
+        }
+        kit.end(mut h)
+    }
+    h.raw("</div></div>")
+    Page { title: "Terminal", main: h.finish() }
+}
+
+pub fn World.terminal_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "shell" {
+        if !w.is_owner(q.user) || !w.hosts.has(q.at(3)) { return .Missing }
+        let shell = q.field("shell").trim()
+        for c in [" ", "\"", "'", "\t"] { if shell.contains(c) { return .Say("Only the name of a program or its path, without quotes and arguments.") } }
+        w.set_pref(.Host(q.at(3)), "terminal.shell", shell)
+        return .Say("Saved. New terminals use it.")
+    }
+    let f = try { TerminalForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "terminal-look", message } }
+    if f.size < 8 || f.size > 20 { return .Wrong { form: "terminal-look", message: "The size goes from 8 to 20." } }
+    // It becomes a part of a style.
+    let odd = false
+    for c in [";", "'", "\"", "\\", "{", "}", "(", ")", "<", ">"] { if f.font.contains(c) { odd = true } }
+    if odd || f.font.len() > 80 { return .Wrong { form: "terminal-look", message: "This is not the name of a font." } }
+    let whose: Whose = .Person(q.user.clone())
+    w.set_pref(whose, "terminal.size", if f.size == 13 { "" } else { "${f.size}" })
+    w.set_pref(whose, "terminal.font", f.font)
+    w.set_pref(whose, "terminal.confirm", if f.confirm { "" } else { "off" })
+    .Say("Saved.")
+}

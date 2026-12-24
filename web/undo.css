@@ -1,0 +1,15 @@
+/* Going back with files, turns that were cut off, and the notice with Undo. */
+.turn-cut { padding: 4px 4px 4px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.go-on-switch { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 28px; cursor: pointer; }
+#edit-box .card { min-width: 0; }
+#edit-box .card.line { flex-wrap: nowrap; }
+#edit-box .card .grow { min-width: 0; overflow-wrap: anywhere; }
+.go-on-switch input { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+/* Undo is there for five seconds. */
+.toast.offer { animation-delay: 5s; }
+.toast.offer:is(:hover, :focus-within) { animation-play-state: paused; }
+.fork-row { padding: 4px 4px 4px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; }
+.fork-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lineage h3 { margin: 10px 0 4px; }
+#lineage [data-c="lineage.open"] { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border-radius: 7px; }
+#lineage [data-c="lineage.open"]:hover { background: var(--raised); }

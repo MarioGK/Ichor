@@ -1,0 +1,686 @@
+/// Sessions, roles and vault: who gets in, with which device, and what each of them may do. A second person and other
+/// devices are written into the database. Nobody signs in through TerraScale here.
+namespace journey
+
+priv const VERA: str = "vera@example.com"
+priv const PHONE: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+priv const DAY: u64 = 86_400_000
+/// The code of a link that is half an hour too old.
+priv const OLD_CODE: str = "HARBRLAMP234"
+
+pub fn access_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Another person and other devices")?
+    let words: Vec<str> = []
+    for _ in 0..6 { words.push(brain.random_hex(32)) }
+    let at = brain.now()
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_vera", email: VERA, name: "Vera Lind", since: at }], [
+        (words[0].clone(), brain.Session { id: "", user: "us_vera", until: at + DAY }),
+        (words[1].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, agent: PHONE, ip: "100.64.0.7", seen: at - 3 * 3_600_000, made: at - 9 * DAY }),
+        (words[2].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, agent: PHONE, ip: "100.64.0.8", seen: at - 5 * 3_600_000, made: at - 9 * DAY }),
+        // Not used for 31 days.
+        (words[3].clone(), brain.Session { id: "", user: PERSON, until: at - DAY, seen: at - 31 * DAY, made: at - 60 * DAY }),
+        // From before the audit log had a right of its own.
+        (words[4].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, limited: true, rights: ["threads.read", "access.read"], knows: brain.all_rights().filter { r => r != "audit.read" } }),
+    ], [(OLD_CODE, brain.Pairing { id: "", kind: "device", user: PERSON, made: at - DAY / 24, until: at - DAY / 48, rights: ["threads.read"] })])?
+    w.start_brain()?
+    b.enter(w)?
+    // Nothing may run: the servers take no work.
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    b.end_feature(.Ok(()))
+
+    b.feature("Devices and tokens")
+    let devices = try device_steps(mut b, w, words)
+    b.end_feature(move devices)
+
+    b.feature("Links and invitations")
+    let links = try link_steps(mut b, mut w)
+    b.end_feature(move links)
+
+    b.feature("Roles")
+    let roles = try role_steps(mut b, mut w, words[0])
+    b.end_feature(move roles)
+
+    b.feature("The vault")
+    let vault = try vault_steps(mut b, mut w)
+    b.end_feature(move vault)
+
+    b.feature("The audit log")
+    let audit = try audit_steps(mut b, w)
+    b.end_feature(move audit)
+
+    b.feature("Direct access on a local installation")
+    let network = try access_network_steps(mut b, w)
+    b.end_feature(move network)
+
+    b.feature("Owner sign-in and recovery")
+    b.end_feature(try owner_sign_in(mut b, mut w))
+}
+
+priv fn network_answers(origin: str) -> bool needs { Drive } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            let req = http.ClientRequest.new(.Get, "$origin/_ichor/livez").with_timeout(http.ClientTimeout { total_ms: 1500 })
+            let answer = http.Client.execute(req) catch { _ => return false }
+            answer.status == 200
+        }
+    }
+}
+
+priv fn access_network_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A local installation listens only here until the owner confirms a restart")?
+    if on_stage() { fail Fault.Missing("Direct access needs a local installation.") }
+    let address = brain.network_address((std.num.parse_u64(w.origin[17..]) ?? 0).to_u16())
+    if address.is_empty() { fail Fault.Missing("There is no local network address.") }
+    if network_answers(address) { fail Fault.Wrong("The local installation is already on the network") }
+    fresh_owner(mut b, w)?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("network.more", .Text("only listens on this computer"))?
+    b.click_and_answer("network.toggle", false, .Any)?
+    if network_answers(address) { fail Fault.Wrong("The cancelled change took effect") }
+    b.click_and_answer("network.toggle", true, .Sends("/network/on"))?
+    b.open("about:blank")?
+    let end = ticks() + 30_000
+    while !network_answers(address) { if ticks() > end { fail Fault.Wrong("The network listener did not start") }; nap(150) }
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("network.more", .Text(address.clone()))?
+    b.look("network-access")?
+    b.click_and_answer("network.toggle", true, .Sends("/network/off"))?
+    b.open("about:blank")?
+    end = ticks() + 30_000
+    while network_answers(address) || !network_answers(w.origin) { if ticks() > end { fail Fault.Wrong("Ichor did not return to local access") }; nap(150) }
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("network.more", .Text("only listens on this computer"))?
+    b.proves("t3.access.network-exposure")
+    b.step("Tailscale checks the port before changing a route")?
+    if b.value("tail.port")? != "443" { fail Fault.Wrong("The default HTTPS port was not 443") }
+    b.fill("tail.port", "65536")?
+    b.click_for("tail.save", .Text("Choose an HTTPS port from 1 to 65535."))?
+    b.step("Tailscale Serve creates and removes a private MagicDNS address")?
+    if std.sys.Env.var_non_empty("ICHOR_JOURNEY_TAILSCALE_SOCKET").is_none() { fail Fault.Missing("No isolated signed-in Tailscale instance for the journey.") }
+    b.fill("tail.port", "8443")?
+    b.click_for("tail.save", .Page("/settings/devices"))?
+    b.click_for("network.more", .Text(".ts.net:8443"))?
+    b.click_and_answer("tail.stop", true, .Page("/settings/devices"))?
+    b.click_for("network.more", .Text("Enable Tailscale HTTPS"))?
+    b.gone(".ts.net:8443")?
+    b.proves("t3.access.tailscale-https")
+}
+
+priv fn access_status(w: World, pass: Pass, method: http.Method, path: str, form: str, want: u64) -> str needs { Drive } fails { Fault } {
+    let got = w.direct(pass, method, path, form)?
+    if got.status != want { fail Fault.Wrong("$path answered ${got.status} and not $want: ${brain.short(got.text, 200)}") }
+    got.text.clone()
+}
+
+/// Opens Ichor as somebody else, with a menu and a page of their own.
+priv fn become(mut b: Browser, w: World, word: str, path: str) needs { Drive } fails { Fault } {
+    b.cookie(w.origin, "ichor_session", word)?
+    b.open("${w.origin}$path")?
+}
+
+priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } fails { Fault } {
+    b.step("Every signed-in device with what it is and where it was")?
+    b.click_for("settings.devices", .Page("/settings/devices"))?
+    b.wait_for("three devices, and not the one that was left alone for 31 days", "document.querySelectorAll('#sessions .session').length === 4")?
+    b.wait_for("this device says so, and only this one", "[...document.querySelectorAll('.session-me')].filter(e => e.checkVisibility()).map(e => e.closest('.session').innerText).filter(t => /Chrome on Linux[^]*This device[^]*Connected now[^]*Computer/.test(t)).length === 1")?
+    b.wait_for("two phones that look the same stay two", "[...document.querySelectorAll('#sessions .session')].filter(e => /Safari on iOS[^]*Phone[^]*100[.]64[.]0[.][78][^]*Last used [35] h ago/.test(e.innerText)).length === 2")?
+    b.see("Every right of the person", "#sessions")?
+    b.see("2 of ${brain.RIGHTS.len()} rights", "#sessions")?
+    b.wait_for("every right is granted here", "document.querySelectorAll('.right.on').length === ${brain.RIGHTS.len()}")?
+    b.look("devices")?
+    let _ = access_status(w, by_cookie(words[3]), .Get, "/", "", 401)?
+
+    b.step("A device that is used stays signed in for 30 days from then")?
+    b.wait_for("its end is tomorrow", "[...document.querySelectorAll('#sessions .session')].some(e => e.innerText.includes('100.64.0.7') && e.innerText.includes('until ' + new Date(Date.now() + 864e5).toISOString().slice(0, 10)))")?
+    let _ = access_status(w, by_cookie(words[1]), .Get, "/settings/devices", "", 200)?
+    b.wait_for("it was used just now, and its end has moved", "[...document.querySelectorAll('#sessions .session')].some(e => /100[.]64[.]0[.]7[^]*Last used just now/.test(e.innerText) && e.innerText.includes('until ' + new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)))")?
+    b.proves("t3.access.session-lifetime")
+
+    b.step("Sign one phone out while it is open")?
+    become(mut b, w, words[2], "/settings/people")?
+    b.see("Who may sign in")?
+    let phone = brain.sha256(words[2])[0..16].clone()
+    b.allow_status(401)
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/$phone/revoke", "", 204)?
+    b.see("Sign in with TerraScale")?
+    let _ = access_status(w, by_cookie(words[2]), .Get, "/", "", 401)?
+
+    b.step("The list says so at once, and a question comes first")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.wait_for("one phone is gone", "document.querySelectorAll('#sessions .session').length === 3 && !document.querySelector('#sessions').innerText.includes('100.64.0.8')")?
+    b.click_and_answer("devices.revoke", false, .Any, "100.64.0.7")?
+    b.wait_for("a no changes nothing", "document.querySelectorAll('#sessions .session').length === 3")?
+    b.proves("t3.access.sessions-list")
+    b.proves("t3.access.sessions-revoke")
+    b.proves("old.access.sessions")
+
+    b.step("An update brought a new right")?
+    become(mut b, w, words[4], "/settings/devices")?
+    b.see("Permissions have changed")?
+    b.see("See the audit log", ".rights-changed")?
+    b.wait_for("two rights are granted", "document.querySelectorAll('.right.on').length === 2")?
+    b.wait_for("what it may not do is off, with the reason", "[...document.querySelectorAll('[data-c=\"devices.revoke\"], [data-c=\"devices.others\"], [data-c=\"devices.token\"]')].every(e => e.disabled && e.title.startsWith('This device does not have the right'))")?
+    b.look("devices-limited")?
+    b.click_for("devices.again", .Page("/pair"))?
+    b.proves("t3.access.scopes-denied")
+    let _ = access_status(w, by_cookie(words[4]), .Post, "/settings/devices/others", "", 403)?
+
+    b.step("A token that only reads")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.look("new-token")?
+    b.click_for("new-token.close", .Gone("What it is for"))?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.fill("token.label", "Night report")?
+    b.fill("token.days", "0")?
+    b.choose("token.preset", "read")?
+    b.click_for("token.save", .Text("Enter a number of days from 1 to 365."))?
+    b.fill("token.days", "7")?
+    b.click_for("token.save", .Text("Copy it now."))?
+    let reads = b.value("token.shown")?
+    b.click_for("token.copy", .Text("Copied"))?
+    b.look("token-shown")?
+    if !reads.starts_with("ichor_") { fail Fault.Wrong("The token looks wrong") }
+    b.see("Night report", "#sessions")?
+    b.see("Read only", "#sessions")?
+    let _ = access_status(w, by_token(reads), .Get, "/t", "", 200)?
+    let _ = access_status(w, by_token(reads), .Post, "/t", "text=Hello", 403)?
+    let _ = access_status(w, by_token(reads), .Post, "/settings", "hour=4&zone=UTC", 403)?
+    let _ = access_status(w, by_token(reads), .Get, "/settings/accounts", "", 403)?
+    let _ = access_status(w, by_cookie(reads), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_token(w.cookie), .Get, "/t", "", 401)?
+
+    b.step("A token with chosen rights, which cannot give away more than it has")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.fill("token.label", "Settings script")?
+    b.choose("token.preset", "chosen")?
+    b.see("Change Git", "#new-token")?
+    b.wait_for("everything but the addresses is chosen at first", "[...document.querySelectorAll('[data-c=\"token.right\"]')].filter(e => !e.checked).map(e => e.value).join() === 'addresses.change'")?
+    b.look("token-rights")?
+    b.pick("token.right", "terminals.use", .Any)?
+    b.click_for("token.save", .Text("Copy it now."))?
+    let chosen = b.value("token.shown")?
+    let _ = access_status(w, by_token(chosen), .Post, "/terminal/th_none/open", "", 403)?
+    let _ = access_status(w, by_token(chosen), .Post, "/settings/something-new", "", 403)?
+    let made = access_status(w, by_token(chosen), .Post, "/settings/devices/token", "label=Child&days=5&preset=chosen&right=threads.read&right=terminals.use", 200)?
+    if !made.contains("ichor_") { fail Fault.Wrong("A token with the right for it could not make another one") }
+    b.see("1 of ${brain.RIGHTS.len()} rights", "#sessions")?
+    b.proves("t3.access.scopes")
+
+    b.step("Revoke a token, then everything else")?
+    b.click_and_answer("devices.revoke", true, .Gone("Night report"), "Night report")?
+    let _ = access_status(w, by_token(reads), .Get, "/t", "", 401)?
+    b.proves("t3.access.token-issue")
+    b.click_and_answer("devices.others", false, .Any)?
+    b.see("Settings script", "#sessions")?
+    b.click_and_answer("devices.others", true, .Text("Signed out"))?
+    b.wait_for("only this device is left", "document.querySelectorAll('#sessions .session').length === 1")?
+    let _ = access_status(w, by_token(chosen), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_cookie(words[1]), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_cookie(w.cookie), .Get, "/t", "", 200)?
+    b.proves("t3.access.sessions-revoke-others")
+    b.proves("t3.access.clients-everywhere")
+}
+
+/// Opens a link as a browser that nobody is signed in with.
+priv fn open_link(mut b: Browser, link: str) needs { Drive } fails { Fault } {
+    let at = if link.contains("/pair") { link[0..link.find("/pair") ?? 0].clone() } else { link.clone() }
+    b.open("about:blank")?
+    b.cookie(at, "ichor_session", "")?
+    b.open(link)?
+    b.wait_for("the code has left the address", "location.hash === '' && location.pathname === '/pair'")?
+}
+
+/// Reads a drawn QR code back into its text, as a camera does after it has found the corners: the mask from the sign beside
+/// the first corner, then the data in columns of two from the right.
+priv const READ_QR: str = """
+    (() => {
+      const path = document.querySelector('[data-qr] path').getAttribute('d'), side = document.querySelector('[data-qr] svg').viewBox.baseVal.width - 8
+      const g = Array.from({ length: side }, () => Array(side).fill(0))
+      for (const [, c, r] of path.matchAll(/M([0-9]+) ([0-9]+)h1v1h-1z/g)) g[r - 4][c - 4] = 1
+      const bits = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4]].map(([r, c]) => g[r][c]).map((b, i) => b ^ [1, 0, 1, 0, 1][i])
+      if (bits[0] !== 0 || bits[1] !== 1) return 'another correction level'
+      const mask = bits[2] * 4 + bits[3] * 2 + bits[4]
+      const turned = (r, c) => [(r + c) % 2, r % 2, c % 3, (r + c) % 3, (Math.floor(r / 2) + Math.floor(c / 3)) % 2, r * c % 2 + r * c % 3, (r * c % 2 + r * c % 3) % 2, ((r + c) % 2 + r * c % 3) % 2][mask] === 0
+      const taken = (r, c) => (r < 9 && c < 9) || (r < 9 && c > side - 9) || (r > side - 9 && c < 9) || r === 6 || c === 6 || (side > 21 && Math.abs(r - side + 7) < 3 && Math.abs(c - side + 7) < 3)
+      const out = []
+      for (let x = side - 1, up = true; x > 0; x -= 2, up = !up) {
+        if (x === 6) x = 5
+        for (let k = 0; k < side; k++) for (const c of [x, x - 1]) { const r = up ? side - 1 - k : k; if (!taken(r, c)) out.push(g[r][c] ^ (turned(r, c) ? 1 : 0)) }
+      }
+      const number = (from, n) => parseInt(out.slice(from, from + n).join(''), 2)
+      return new TextDecoder().decode(Uint8Array.from({ length: number(4, 8) }, (_, i) => number(12 + i * 8, 8)))
+    })()
+    """
+
+priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let near = w.open_near()?
+
+    b.step("Another address of this Ichor")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.click_for("address.more", .Text("Links use the usual address"))?
+    b.fill("address.url", "https://ichor.example/path")?
+    b.click_for("address.add", .Text("An address has no path"))?
+    b.fill("address.url", near)?
+    b.click_for("address.add", .Sends("/address/add"))?
+    b.click_for("address.more", .Text(near.clone()))?
+    b.look("addresses")?
+    b.pick("address.usual", near, .Sends("/address/usual"))?
+    b.click_for("address.more", .Text("Links use the usual address"))?
+    b.wait_for("it is the usual one", "[...document.querySelectorAll('.address')].some(e => e.innerText.includes(${std.json.encode(near)}) && e.innerText.includes('Usual'))")?
+    b.pick("address.hide", w.origin, .Sends("/address/hide"))?
+    b.click_for("address.more", .Text("Links use the usual address"))?
+    b.wait_for("a hidden address is no choice", "!document.querySelector('[data-c=\"link.address\"]')")?
+    b.click_for("address.hide", .Sends("/address/hide"))?
+
+    b.step("A link that shows no picture, because only this machine can open it")?
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.look("new-link")?
+    b.choose("link.address", w.origin)?
+    b.click_for("link.save", .Text("Or type this code"))?
+    b.see("There is no picture to scan", "#form-link")?
+    b.wait_for("no picture", "!document.querySelector('[data-qr]')")?
+    b.click_for("new-link.close", .Gone("Or type this code"))?
+    b.see("A link without a name", "#links")?
+
+    b.step("A link for another device, with its picture")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.fill("link.label", "Kitchen tablet")?
+    b.choose("link.preset", "read")?
+    b.click_for("link.save", .Text("Or type this code"))?
+    let link = b.value("link.shown")?
+    b.wait_for("the link is at the usual address, with 12 clear signs", "/^http:[/][/][0-9.]+:[0-9]+[/]pair#c=[2-9A-HJ-NP-Z]{12}$/.test(document.querySelector('[data-c=\"link.shown\"]').value)")?
+    let read = b.read(READ_QR)?
+    if read != link { fail Fault.Wrong("The picture says \"$read\" and not \"$link\"") }
+    b.wait_for("only a browser that can share offers it", "document.querySelector('[data-c=\"link.share\"]').hidden === !navigator.share")?
+    b.click_for("link.copy", .Text("Copied"))?
+    b.look("link-shown")?
+    b.click_for("new-link.close", .Gone("Or type this code"))?
+    b.see("Kitchen tablet", "#links")?
+    b.see("Read only", "#links")?
+    b.proves("t3.access.pairing-endpoint")
+
+    b.step("The other device signs in with it, at the other address")?
+    open_link(mut b, link)?
+    b.see("This browser is signed in as Journey (journey@example.com).")?
+    b.see("It can read and not change anything.")?
+    b.look("pair")?
+    b.click_for("pair.next", .Page("/"))?
+    b.wait_for("it is Ichor at the other address", "location.origin === ${std.json.encode(near)} && document.querySelector('#side')")?
+    b.open("$near/settings/devices")?
+    b.see("Kitchen tablet", "#sessions")?
+    b.wait_for("it may read and nothing else", "document.querySelectorAll('.right.on').length === 4 && document.querySelector('[data-c=\"devices.link\"]').disabled")?
+    b.gone("Kitchen tablet", "#links")?
+
+    b.step("Without a clipboard the text is chosen for copying by hand")?
+    b.cookie(near, "ichor_session", w.cookie)?
+    b.open("$near/settings/devices")?
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.click_for("link.save", .Text("Or type this code"))?
+    b.click_for("link.copy", .Text("Press Ctrl+C"))?
+    b.wait_for("the whole link is chosen", "(e => e.value.length > 20 && e.selectionStart === 0 && e.selectionEnd === e.value.length)(document.querySelector('[data-c=\"link.shown\"]'))")?
+    let taken = b.value("link.shown")?
+    b.proves("t3.access.pairing-link")
+
+    b.step("Used, taken back, too old and wrong codes, and one typed by hand")?
+    b.allow_status(401)
+    b.click_for("new-link.close", .Gone("Or type this code"))?
+    b.wait_for("two links without a use", "document.querySelectorAll('#links article').length === 2")?
+    b.click_for("links.revoke", .Sends("/unlink/"))?
+    // The list is drawn again a moment after the answer. Before that a click would take back the same link.
+    b.wait_for("one link is left", "document.querySelectorAll('#links article').length === 1")?
+    b.click_for("links.revoke", .Sends("/unlink/"))?
+    b.gone("Links that nobody has used yet")?
+    open_link(mut b, taken)?
+    b.see("This link was taken back.")?
+    b.proves("t3.access.pairing-revoke")
+    open_link(mut b, link)?
+    b.see("This link was used already")?
+    b.fill("pair.code", OLD_CODE)?
+    b.click_for("pair.next", .Text("This link is too old."))?
+    b.fill("pair.code", "wrong")?
+    b.click_for("pair.next", .Text("This code is not right."))?
+    b.look("pair-wrong")?
+    let made = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/link", "label=Typed&preset=read", 200)?
+    let at = made.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
+    let code = std.text.lower(made[at + 3..at + 15])
+    b.fill("pair.code", "${code[0..4]} ${code[4..8]}-${code[8..12]}")?
+    b.click_for("pair.next", .Text("Sign this browser in"))?
+    b.click_for("pair.other", .Gone("Sign this browser in"))?
+    b.fill("pair.code", "${code[0..4]} ${code[4..8]}-${code[8..12]}")?
+    b.click_for("pair.next", .Text("Sign this browser in"))?
+    b.click_for("pair.next", .Page("/"))?
+    b.proves("t3.access.pairing-page")
+
+    invite_steps(mut b, w, near)?
+
+    b.step("A start link from the machine of the brain")?
+    b.allow_status(401)
+    let printed = w.start_link()?
+    let from = printed.find("http://") ?? fail Fault.Wrong("ichor-brain link printed no link: $printed")
+    let start = printed[from..].trim()
+    open_start(mut b, w, start)?
+    b.wait_for("the owner is signed in without another question", "document.querySelector('#side') && location.pathname === '/'")?
+    b.open("${w.origin}/settings/people")?
+    b.see("Journey")?
+    open_start(mut b, w, start)?
+    b.see("This code is not right.")?
+    b.proves("old.access.bootstrap-link")
+    b.proves("t3.access.no-auth-loopback")
+
+    b.step("A sign-in leads to the page that was asked for")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", "")?
+    b.allow_status(401)
+    b.open("${w.origin}/settings/people?q=journey")?
+    b.see("Sign in with TerraScale")?
+    b.click_for("login.link", .Page("/pair?to="))?
+    b.fill("pair.code", "AAAA BBBB CCCC")?
+    b.click_for("pair.next", .Text("This code is not right."))?
+    let made = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/link", "label=Back+again&preset=usual", 200)?
+    let at = made.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
+    b.fill("pair.code", made[at + 3..at + 15].clone())?
+    b.click_for("pair.next", .Text("Sign this browser in"))?
+    b.click_for("pair.next", .Page("/settings/people?q=journey"))?
+    b.see("Journey", ".person")?
+
+    b.step("Signing out ends the session, and the cookie is only for the browser")?
+    b.allow_status(401)
+    b.click_for("settings.logout", .Text("Sign in with TerraScale"))?
+    let again = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/link", "label=Direct&preset=usual", 200)?
+    let from = again.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
+    let used = w.direct(.Nobody, .Post, "/pair/use", "{\"code\":\"${again[from + 3..from + 15]}\"}")?
+    if used.status != 200 || !used.cookie.contains("HttpOnly") || !used.cookie.contains("SameSite=") { fail Fault.Wrong("The cookie of a sign-in is ${used.status} ${used.cookie.replace("=", " ")[0..12]}") }
+    let rest = used.cookie[(used.cookie.find("ichor_session=") ?? 0) + "ichor_session=".len()..used.cookie.len()].clone()
+    let word = rest[0..rest.find(";") ?? rest.len()].clone()
+    let _ = access_status(w, by_cookie(word), .Get, "/t", "", 200)?
+    let _ = access_status(w, by_cookie(word), .Post, "/auth/logout", "", 200)?
+    let _ = access_status(w, by_cookie(word), .Get, "/t", "", 401)?
+
+    b.step("From the page of a link to the usual sign-in")?
+    b.open("${w.origin}/pair")?
+    b.allow_status(503)
+    b.click_for("pair.login", .Text("Signing in is not set up yet."))?
+
+    b.step("Nobody can try many codes")?
+    b.allow_status(429)
+    for _ in 0..12 { let _ = w.direct(.Nobody, .Post, "/pair/look", "{\"code\":\"AAAAAAAAAAAA\"}")? }
+    let late = w.direct(.Nobody, .Post, "/pair/look", "{\"code\":\"AAAAAAAAAAAA\"}")?
+    if late.status != 429 { fail Fault.Wrong("After twelve wrong codes the answer was still ${late.status}") }
+    b.proves("old.access.login")
+
+    b.step("The first owner of an empty Ichor")?
+    b.open("about:blank")?
+    let before = w.new_brain()?
+    if !w.documents("users")?.is_empty() { fail Fault.Wrong("The new database has people in it") }
+    let first = w.start_link()?
+    open_start(mut b, w, first[first.find("http://") ?? 0..].trim())?
+    b.wait_for("the owner is in", "document.querySelector('#side') && location.pathname === '/'")?
+    b.open("${w.origin}/settings/people")?
+    b.see("journey@example.com", ".person")?
+    b.see("Owner", ".person")?
+    b.open("${w.origin}/settings/workspaces/${b.read("document.body.dataset.workspace")?}")?
+    b.see("1 person may come in.")?
+    b.see("You are an owner")?
+    for kind in ["bots", "projects"] { if !w.documents(kind)?.is_empty() { fail Fault.Wrong("The new Ichor has $kind already") } }
+    open_start_again(mut b, w, first)?
+    b.proves("old.access.first-owner")
+    b.open("about:blank")?
+    w.old_brain(before)?
+    become(mut b, w, w.cookie, "/settings/people")?
+}
+
+/// A start link does nothing the second time.
+priv fn open_start_again(mut b: Browser, w: World, printed: str) needs { Drive } fails { Fault } {
+    b.allow_status(401)
+    open_start(mut b, w, printed[printed.find("http://") ?? 0..].trim())?
+    b.see("This code is not right.")?
+}
+
+pub fn fresh_owner(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let printed = w.start_link()?
+    open_start(mut b, w, printed[printed.find("http://") ?? 0..].trim())?
+    b.wait_for("the owner is in", "document.querySelector('#side') && location.pathname === '/'")?
+}
+
+priv fn open_start(mut b: Browser, w: World, link: str) needs { Drive } fails { Fault } {
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", "")?
+    b.open(link)?
+}
+
+priv fn invite_steps(mut b: Browser, w: World, near: str) needs { Drive } fails { Fault } {
+    b.step("Invite a person as a viewer")?
+    b.open("${w.origin}/settings/people")?
+    b.click_for("people.invite", .Text("The person needs no account"))?
+    b.look("invite")?
+    b.wait_for("a day at first", "document.querySelector('[data-c=\"invite.hours\"]').value === '24'")?
+    b.fill("invite.hours", "73")?
+    b.fill("invite.email", "journey@example.com")?
+    b.choose("invite.role", "collaborator")?
+    b.click_for("invite.save", .Text("Enter a number of hours from 1 to 72."))?
+    b.fill("invite.hours", "2")?
+    b.click_for("invite.save", .Text("This person is here already."))?
+    b.fill("invite.email", "")?
+    b.choose("invite.role", "viewer")?
+    b.click_for("invite.save", .Text("Send this link"))?
+    let first = b.value("invite.shown")?
+    b.click_for("invite.copy", .Text("Copied"))?
+    b.look("invite-shown")?
+    b.click_for("new-invite.close", .Gone("Send this link"))?
+    b.open("${w.origin}/settings/people?q=invitation")?
+    b.see("Invited as viewer")?
+    b.see("By Journey just now")?
+    b.look("people-invited")?
+
+    b.step("Take the invitation back before it is used")?
+    b.allow_status(401)
+    b.click_for("invites.revoke", .Gone("Invited as viewer"))?
+    open_link(mut b, first)?
+    b.see("This link was taken back.")?
+    b.proves("old.access.revoke-invite")
+
+    b.step("Another person joins with an invitation, without an account")?
+    b.allow_status(401)
+    let made = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/invite", "role=viewer&hours=1&workspace=first", 200)?
+    let at = made.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
+    let link = "$near/pair${made[at..at + 15]}"
+    open_link(mut b, link)?
+    b.see("Join Journey in Ichor")?
+    b.see("invites you as viewer to the workspace Main")?
+    b.look("pair-invited")?
+    b.fill("pair.name", " ")?
+    b.click_for("pair.next", .Text("Write your name"))?
+    b.fill("pair.name", "Ole Berg")?
+    b.click_for("pair.next", .Page("/"))?
+    b.open("$near/settings/people?q=ole")?
+    b.see("Ole Berg")?
+    b.see("Viewer")?
+    b.wait_for("a viewer cannot invite", "!document.querySelector('[data-c=\"people.invite\"]')")?
+    open_link(mut b, link)?
+    b.see("This link was used already")?
+    b.proves("old.access.invite")
+    b.proves("old.access.accept-invite")
+
+    b.step("The new person is in the list with name and role")?
+    become(mut b, w, w.cookie, "/settings/people?q=ole")?
+    b.see("Came with an invitation")?
+    b.click_for("settings.remove", .Gone("Ole Berg"))?
+}
+
+/// Every address for a change that this role may not use, tried directly. Returns how many there were.
+priv fn refused_everywhere(w: World, word: str, thread: str, rights: Vec<str>) -> u64 needs { Drive } fails { Fault } {
+    let n: u64 = 0
+    for r in brain.access_rules() {
+        if r.right == brain.OWN || rights.contains(r.right) { continue }
+        let path = ""
+        for p in r.path {
+            // The first free part is a thread that exists, where a thread belongs.
+            path.push("/${if p == "**" { "x" } else if p == "*" { thread } else { p }}")
+        }
+        let got = if !r.post { w.direct(by_cookie(word), .Get, path)? }
+        else if path.ends_with("/mcp") && path.starts_with("/api/threads/") {
+            w.command(by_cookie(word), path, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "")?
+        } else { w.direct(by_cookie(word), .Post, path, "text=Changed by a viewer&title=Changed by a viewer&name=Changed&value=changed-value")? }
+        // An address of something that does not exist, in a workspace that may be entered, is refused in the same way.
+        if got.status != 403 { fail Fault.Wrong("${if r.post { "POST" } else { "GET" }} $path answered ${got.status} to somebody without the right ${r.right}") }
+        n += 1
+    }
+    for path in ["/something-new", "/t2/$thread/say", "/settings/not-yet-there/save"] {
+        let _ = access_status(w, by_cookie(word), .Post, path, "", 403)?
+        n += 1
+    }
+    n
+}
+
+priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fails { Fault } {
+    b.step("A thread, and a person who may only read")?
+    let said = access_status(w, by_cookie(w.cookie), .Post, "/t", "text=The tide table of the harbor", 200)?
+    let start = said.find("/t/th_") ?? fail Fault.Wrong("The thread was not made: $said")
+    let end = start + 6
+    while end < said.len() && ((said.byte(end) >= '0' && said.byte(end) <= '9') || (said.byte(end) >= 'a' && said.byte(end) <= 'f')) { end += 1 }
+    let page = said[start..end].clone()
+    let thread = page[3..].clone()
+    let _ = access_status(w, by_cookie(vera), .Get, page, "", 401)?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", VERA)?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Vera Lind"))?
+    b.wait_for("the role is written down", "document.querySelector('[data-c=\"people.role\"]')?.value === 'viewer'")?
+    b.fill("people.term", "viewer")?
+    b.click_for("people.find", .Page("q=viewer"))?
+    b.see("Vera Lind")?
+    b.gone("journey@example.com", "#main")?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/invite", "role=collaborator&hours=3&workspace=first", 200)?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("the owner, a member with name and address, and an invitation with who made it", "(t => ['Journey', 'Owner', 'Vera Lind', 'vera@example.com', 'Invited as collaborator', 'By Journey'].every(x => t.includes(x)))(document.querySelector('#main').innerText)")?
+    b.look("people-roles")?
+    b.proves("old.access.members-list")
+
+    b.step("The role is still there after a restart")?
+    b.open("about:blank")?
+    // The journal goes to the database a moment later. A stop sends the rest of it.
+    w.restart_brain()?
+    if !w.documents("members")?.any({ d => d.contains(VERA) && d.contains("Viewer") }) { fail Fault.Wrong("The database does not have the role") }
+    let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Changed", 403)?
+
+    b.step("The viewer reads, and everything else is off with the reason")?
+    let before = w.documents("threads")?
+    become(mut b, w, vera, page)?
+    b.see("The tide table of the harbor")?
+    b.see("You are a viewer here", "#read-only")?
+    b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
+    b.look("viewer-thread")?
+    // A thread on another Ichor is read only in the part "ichors", an archived one in "agents", and a subagent in "helpers".
+    b.proves("t3.card.read-only")
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("no way to change people", "!document.querySelector('[data-c=\"settings.add\"], [data-c=\"settings.remove\"], select[data-c=\"people.role\"]')")?
+    b.wait_for("no pages of Settings that a viewer may not open", "[...document.querySelectorAll('.settings-nav a')].filter(e => e.checkVisibility()).map(e => e.dataset.c).every(c => !['settings.secrets', 'settings.accounts', 'settings.audit-log', 'settings.servers'].includes(c))")?
+
+    b.step("No direct request of a viewer changes anything")?
+    // Even the installation owner needs a matching rule.
+    for path in ["/something-new", "/settings/not-yet-there", "/settings/secrets/not-yet-there", "/settings/people/unknown", "/api/threads/$thread/unknown", "/api/list_threads/unknown", "/settings/apps/unknown", "/settings/import/unknown", "/reports/unknown/unknown", "/settings/providers/unknown", "/terminal/$thread/unknown", "/settings/events/rule/new/unknown", "/t/$thread/unknown", "/t/$thread/tools/unknown", "/auth/login/unknown"] {
+        // A page that has no rule opens for nobody. A person reads that nothing is there, and a program gets a refusal.
+        for word in [w.cookie.clone(), vera.clone()] {
+            let got = w.direct(by_cookie(word), .Get, path)?
+            let nothing = got.status == 404 && got.text.contains("There is nothing at this address.")
+            if !nothing && got.status != 403 { fail Fault.Wrong("GET $path has no rule and answered ${got.status}: ${brain.short(got.text, 200)}") }
+            let _ = access_status(w, by_cookie(word), .Post, path, "", 403)?
+        }
+    }
+    let tried = refused_everywhere(w, vera, thread, ["threads.read", "files.read", "terminals.read", "access.read", "access.write"])?
+    if tried < 60 { fail Fault.Wrong("Only $tried addresses were tried") }
+    let after = w.documents("threads")?
+    if before != after { fail Fault.Wrong("A viewer has changed a thread") }
+    b.allow_status(403)
+    b.open("${w.origin}/settings/secrets")?
+    b.see("You are a viewer in this workspace")?
+    b.look("viewer-refused")?
+    b.click_for("login.home", .Page("/"))?
+    for path in ["/settings/secrets", "/settings/accounts", "/settings/audit", "/export/audit", "/fleet"] { let _ = access_status(w, by_cookie(vera), .Get, path, "", 403)? }
+    // A token of a viewer that asks for more is a token of a viewer.
+    let token = access_status(w, by_cookie(vera), .Post, "/settings/devices/token", "label=More&days=5&preset=usual", 200)?
+    let from = token.find("ichor_") ?? fail Fault.Wrong("There is no token in the answer")
+    let _ = access_status(w, by_token(token[from..from + "ichor_".len() + 64].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
+    let _ = access_status(w, by_token(token[from..from + "ichor_".len() + 64].clone()), .Get, page, "", 200)?
+
+    b.step("A new role counts at once, also on an open page")?
+    b.open("${w.origin}$page")?
+    b.see("You are a viewer here", "#read-only")?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=$VERA&workspace=first&role=collaborator", 200)?
+    b.gone("You are a viewer here")?
+    b.wait_for("the composer is open", "document.querySelector('#composer [contenteditable=true][data-c=\"composer.text\"], #composer textarea[data-c=\"composer.text\"]:not(:disabled)')")?
+    let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Tides", 204)?
+    let _ = access_status(w, by_cookie(vera), .Post, "/api/threads/$thread/tools", "{\"servers\":{\"example\":true}}", 403)?
+    b.see("Tides", "#head")?
+    let _ = refused_everywhere(w, vera, thread, [
+        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "files.read", "files.write", "access.read", "access.write",
+    ])?
+    let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 403)?
+
+    b.step("Making an owner asks who is there, and a link from an open browser is no proof")?
+    let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=$VERA&workspace=first&role=owner")?
+    let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 403)?
+    let made = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/link", "label=Borrowed&preset=usual", 200)?
+    open_link(mut b, "${w.origin}/pair${made[made.find("#c=") ?? 0..(made.find("#c=") ?? 0) + 15]}")?
+    b.see("Sign this browser in")?
+    b.click_for("pair.next", .Page("/"))?
+    b.open("${w.origin}/settings/people")?
+    b.choose("people.role", "owner")?
+    b.see("This change needs somebody who signed in less than ten minutes ago")?
+    b.look("proof-sign-in")?
+    b.click_for("proof.close", .Gone("Is it you?"))?
+    b.open("${w.origin}/settings/people")?
+    b.choose("people.role", "owner")?
+    b.see("Is it you?")?
+    b.allow_status(503)
+    b.click_for("proof.login", .Text("Signing in is not set up yet."))?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/invite", "role=owner&hours=1&workspace=first", 200)?
+    b.open("${w.origin}/settings/people")?
+    b.gone("Invited as owner")?
+
+    b.step("An owner of a workspace manages its secrets, and not the people")?
+    let printed = w.start_link()?
+    open_start(mut b, w, printed[printed.find("http://") ?? 0..].trim())?
+    b.open("${w.origin}/settings/people")?
+    b.choose("people.role", "owner")?
+    b.see("is an owner in Main now.")?
+    let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 200)?
+    let _ = access_status(w, by_cookie(vera), .Post, "/settings/secrets/save", "name=small&value=abcd", 200)?
+    b.proves("old.access.change-role")
+    b.proves("old.access.roles")
+
+    b.step("Removing a person ends their access at once")?
+    become(mut b, w, vera, page)?
+    b.see("Tides", "#head")?
+    b.allow_status(401)
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/remove", "email=$VERA", 200)?
+    b.see("Sign in with TerraScale")?
+    let _ = access_status(w, by_cookie(vera), .Get, page, "", 401)?
+    b.proves("old.access.remove-member")
+}
+
+priv fn audit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Who changed what, and what was refused")?
+    become(mut b, w, w.cookie, "/settings/people")?
+    b.click_for("settings.audit-log", .Page("/settings/audit"))?
+    b.wait_for("the person, the change, the thing, the result and the time", "[...document.querySelectorAll('.audit > div')].some(e => /Vera Lind renamed a thread The tide table of the harbor[^]*Done/.test(e.innerText) && e.querySelector('time').title.startsWith(new Date().getUTCFullYear()))")?
+    b.wait_for("a refusal", "[...document.querySelectorAll('.audit > div')].some(e => e.innerText.includes('Vera Lind') && e.innerText.includes('Refused: You are a viewer'))")?
+    b.look("audit")?
+    b.fill("audit.term", "journey role")?
+    b.click_for("audit.find", .Page("q=journey"))?
+    b.see("Collaborator in Main")?
+    b.gone("Vera Lind renamed")?
+
+    b.step("Download the log")?
+    b.click("audit.export")?
+    let lines = access_status(w, by_cookie(w.cookie), .Get, "/export/audit", "", 200)?.trim().lines()
+    if lines.len() < 60 { fail Fault.Wrong("The download has only ${lines.len()} lines") }
+    if !lines.all({ l => l.starts_with("{\"at\":\"20") && l.contains("\"person\":") && l.ends_with("}") }) { fail Fault.Wrong("The download has a line that is no JSON") }
+    b.proves("old.audit.export")
+}

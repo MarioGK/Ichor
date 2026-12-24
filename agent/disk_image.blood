@@ -1,0 +1,273 @@
+/// Reading a disk image of macOS: the pieces of the image, the HFS+ volume in it, its names and its files. Every number in
+/// it can be wrong, so each one is checked before it is used, and nothing here can read or write beside the file.
+namespace agent
+
+priv const SECTOR: u64 = 512
+/// The largest numbers that make sense: 1 TB for places, 64 MB for one piece, 128 MB for the list of names.
+priv const DISK_MOST: u64 = 1_099_511_627_776
+priv const PIECE_MOST: u64 = 67_108_864
+priv const NAMES_MOST: u64 = 134_217_728
+
+priv enum Press { Empty, Plain, Deflate }
+/// A stretch of the volume and where its bytes are in the file.
+priv struct DiskPiece { press: Press, start: u64, len: u64, at: u64, packed: u64 }
+/// Where a file is on the volume: its size, and stretches as start and length in blocks.
+priv struct Fork { size: u64, runs: Vec<(u64, u64)> }
+
+pub struct Disk {
+    priv path: str,
+    priv pieces: Vec<DiskPiece>,
+    priv block: u64 = 0,
+    priv list: Fork = Fork { size: 0, runs: [] },
+    /// The piece that was unpacked last.
+    priv held: std.sync.Mutex<(u64, Vec<u8>)>,
+}
+
+priv struct DiskName { id: u64, above: u64, name: str, folder: bool, at: u64, fork: Fork }
+
+priv fn damaged_disk() -> Refused { Refused { text: "This disk image is damaged or of a kind that Ichor cannot read." } }
+
+/// A number of 1 to 8 bytes, the highest first.
+priv fn disk_number(data: [u8], at: u64, bytes: u64) -> u64 fails { Refused } {
+    if at > data.len() || data.len() - at < bytes { fail damaged_disk() }
+    let out: u64 = 0
+    for i in 0..bytes {
+        if out > 0x7F_FFFF_FFFF_FFFF { fail damaged_disk() }
+        out = out * 256 + data[at + i].to_u64()
+    }
+    out
+}
+/// The same for a place or a size.
+priv fn place_number(data: [u8], at: u64) -> u64 fails { Refused } {
+    let n = disk_number(data, at, 8)?
+    if n > DISK_MOST { fail damaged_disk() }
+    n
+}
+
+pub fn Disk.open(path: str, size: u64) -> Disk needs { std.sys.Fs } fails { Refused } {
+    let tail = bytes_at(path, size - SECTOR, SECTOR)?
+    let volumes: Vec<Vec<DiskPiece>> = []
+    if starts(tail, [0x6B, 0x6F, 0x6C, 0x79]) {
+        let data = place_number(tail, 24)?
+        let list_at = place_number(tail, 216)?
+        let list_len = place_number(tail, 224)?
+        if list_len > 16_777_216 || list_at + list_len > size { fail damaged_disk() }
+        let list = std.text.from_utf8_lossy(bytes_at(path, list_at, list_len)?)
+        volumes = pieces_of(list, data)?
+    } else { volumes = [[DiskPiece { press: .Plain, start: 0, len: size, at: 0, packed: size }]] }
+    for v in volumes {
+        let d = Disk { path: path.clone(), pieces: v.clone(), held: std.sync.Mutex.new<(u64, Vec<u8>)>((std.u64.MAX, [])) }
+        let good = try d.read_head()
+        if good is .Ok(true) { return d }
+        d.close()
+    }
+    fail Refused { text: "There is no HFS+ volume in this disk image. Ichor can only look into those." }
+}
+
+pub fn Disk.close(move d: Disk) {
+    let Disk { held, .. } = move d
+    let _ = std.sync.Mutex.into_inner(move held)
+}
+
+/// The tables of pieces are base64 text in a property list.
+priv fn pieces_of(list: str, data: u64) -> Vec<Vec<DiskPiece>> fails { Refused } {
+    let out: Vec<Vec<DiskPiece>> = []
+    let from = list.find("<key>blkx</key>") catch { _ => fail damaged_disk() }
+    let end = list.find_from("</array>", from) catch { _ => fail damaged_disk() }
+    let at = from
+    loop {
+        let start = list.find_from("<data>", at) catch { _ => break }
+        if start > end { break }
+        let stop = list.find_from("</data>", start) catch { _ => break }
+        let packed = ""
+        for line in list[start + 6..stop].clone().lines() { packed.push(line.trim()) }
+        out.push(piece_table(std.enc.base64_decode_vec(packed, .Standard) catch { _ => fail damaged_disk() }, data)?)
+        at = stop
+        continue
+    }
+    out
+}
+
+priv fn piece_table(table: Vec<u8>, data: u64) -> Vec<DiskPiece> fails { Refused } {
+    if !starts(table, [0x6D, 0x69, 0x73, 0x68]) { fail damaged_disk() }
+    let base = place_number(table, 24)?
+    let count = disk_number(table, 200, 4)?
+    if count > 1_000_000 { fail damaged_disk() }
+    let out: Vec<DiskPiece> = []
+    for i in 0..count {
+        let at = 204 + i * 40
+        let kind = disk_number(table, at, 4)?
+        // A note, and the end.
+        if kind == 0x7FFF_FFFE { continue }
+        if kind == 0xFFFF_FFFF { break }
+        let press: Press = match kind {
+            0 | 2 => .Empty
+            1 => .Plain
+            0x8000_0005 => .Deflate
+            _ => fail Refused { text: "This disk image is packed in a way that Ichor cannot read." }
+        }
+        let start = place_number(table, at + 8)?
+        let len = place_number(table, at + 16)?
+        if start > DISK_MOST / SECTOR || len > DISK_MOST / SECTOR { fail damaged_disk() }
+        if len * SECTOR > PIECE_MOST && press is .Deflate { fail damaged_disk() }
+        let packed = place_number(table, at + 32)?
+        if packed > PIECE_MOST && press is .Deflate { fail damaged_disk() }
+        if len > 0 { out.push(DiskPiece { press, start: start * SECTOR, len: len * SECTOR, at: data + base + place_number(table, at + 24)?, packed }) }
+    }
+    out.sort_by({ a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } })
+    out
+}
+
+/// Bytes of the volume.
+priv fn Disk.read(d: Disk, from: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<u8> = []
+    if size > wire.PART_BYTES { fail damaged_disk() }
+    while out.len() < size {
+        let at = from + out.len()
+        let i = d.pieces.find_index({ p => at >= p.start && at < p.start + p.len }) ?? fail damaged_disk()
+        let (start, len, place, packed) = (d.pieces[i].start, d.pieces[i].len, d.pieces[i].at, d.pieces[i].packed)
+        let inner = at - start
+        let take = std.num.min(len - inner, size - out.len())
+        let part: Vec<u8> = []
+        match d.pieces[i].press {
+            .Empty => for _ in 0..take { part.push(0) }
+            .Plain => part = bytes_at(d.path, place + inner, take)?
+            .Deflate => {
+                let had = false
+                d.held.with { mut h => if h.0 == i && h.1.len() >= inner + take {
+                    part.push_bytes(h.1.view_of()[inner..inner + take])
+                    had = true
+                } }
+                if !had {
+                    let all = std.compress.deflate.inflate_zlib(bytes_at(d.path, place, packed)?, std.compress.deflate.Options { max_out: len }) catch { _ => fail damaged_disk() }
+                    if all.len() < inner + take { fail damaged_disk() }
+                    part.push_bytes(all.view_of()[inner..inner + take])
+                    d.held.with { mut h => h = (i, all.clone()) }
+                }
+            }
+        }
+        if part.len() != take { fail damaged_disk() }
+        out.push_bytes(part)
+    }
+    out
+}
+
+/// The head of an HFS+ volume. False when this is another kind of volume.
+priv fn Disk.read_head(mut d: Disk) -> bool needs { std.sys.Fs } fails { Refused } {
+    let head = d.read(1024, 512)?
+    if !starts(head, [0x48, 0x2B]) && !starts(head, [0x48, 0x58]) { return false }
+    d.block = disk_number(head, 40, 4)?
+    if d.block < 512 || d.block > 1_048_576 { fail damaged_disk() }
+    d.list = fork_at(head, 272)?
+    true
+}
+
+priv fn fork_at(data: [u8], at: u64) -> Fork fails { Refused } {
+    let runs: Vec<(u64, u64)> = []
+    for i in 0..8 {
+        let count = disk_number(data, at + 20 + i * 8, 4)?
+        if count > 0 { runs.push((disk_number(data, at + 16 + i * 8, 4)?, count)) }
+    }
+    Fork { size: place_number(data, at)?, runs }
+}
+
+priv fn Disk.fork_bytes(d: Disk, f: Fork, from: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<u8> = []
+    let begin: u64 = 0
+    for run in f.runs {
+        let len = run.1 * d.block
+        while out.len() < size && from + out.len() >= begin && from + out.len() < begin + len {
+            let inner = from + out.len() - begin
+            out.push_bytes(d.read(run.0 * d.block + inner, std.num.min(len - inner, size - out.len()))?)
+        }
+        begin += len
+    }
+    // A file in more than eight stretches has the rest elsewhere.
+    if out.len() < size { fail Refused { text: "This file is in too many pieces on the disk image." } }
+    out
+}
+
+/// Everything in the list of names, which is a tree whose leaves are linked.
+priv fn Disk.all(d: Disk) -> Vec<DiskName> needs { std.sys.Fs } fails { Refused } {
+    if d.list.size > NAMES_MOST { fail damaged_disk() }
+    let out: Vec<DiskName> = []
+    let head = d.fork_bytes(d.list, 0, 512)?
+    let size = disk_number(head, 32, 2)?
+    if size < 512 || size > 32_768 { fail damaged_disk() }
+    let node = disk_number(head, 24, 4)?
+    let steps: u64 = 0
+    while node != 0 {
+        steps += 1
+        if steps > d.list.size / size + 1 { fail damaged_disk() }
+        let data = d.fork_bytes(d.list, node * size, size)?
+        for i in 0..disk_number(data, 10, 2)? {
+            if (i + 1) * 2 > size { fail damaged_disk() }
+            if out.len() >= 100_000 { fail Refused { text: "There are too many files in this disk image." } }
+            if name_at(data, disk_number(data, size - (i + 1) * 2, 2)?)? is .Some(n) { out.push(n) }
+        }
+        node = disk_number(data, 0, 4)?
+    }
+    out
+}
+
+priv fn name_at(data: [u8], at: u64) -> Option<DiskName> fails { Refused } {
+    let key = disk_number(data, at, 2)?
+    let above = disk_number(data, at + 2, 4)?
+    let letters = disk_number(data, at + 6, 2)?
+    if letters > 255 { fail damaged_disk() }
+    let units: Vec<u16> = []
+    for i in 0..letters { units.push(disk_number(data, at + 8 + i * 2, 2)?.to_u16()) }
+    let body = at + 2 + key
+    let kind = disk_number(data, body, 2)?
+    if kind != 1 && kind != 2 { return .None }
+    let time = disk_number(data, body + 16, 4)?
+    let name = std.sys.utf16_to_utf8(units) catch { _ => "?" }
+    .Some(DiskName {
+        id: disk_number(data, body + 8, 4)?, above, name, folder: kind == 1,
+        // These seconds begin in 1904.
+        at: if time > 2_082_844_800 { time - 2_082_844_800 } else { 0 },
+        fork: if kind == 2 { fork_at(data, body + 88)? } else { Fork { size: 0, runs: [] } },
+    })
+}
+
+/// The path of each name, without what the system keeps for itself. The volume itself has the number 2.
+priv fn paths_in(all: Vec<DiskName>) -> Vec<str> {
+    let folders: Map<u64, u64> = Map.new()
+    for i in 0..all.len() { if all[i].folder { folders.insert(all[i].id, i) } }
+    let out: Vec<str> = []
+    for n in all {
+        let path = n.name.clone()
+        let up = n.above
+        let good = n.id != 2 && !n.name.contains("\0")
+        let depth: u64 = 0
+        while up != 2 && good {
+            depth += 1
+            if folders.get_cloned(up) is .Some(i) {
+                if depth > 100 || path.len() > 4096 || all[i].name.contains("\0") { good = false } else {
+                    path = "${all[i].name}/$path"
+                    up = all[i].above
+                }
+            } else { good = false }
+        }
+        out.push(if good { path } else { "" })
+    }
+    out
+}
+
+pub fn Disk.names(d: Disk) -> Vec<wire.Packed> needs { std.sys.Fs } fails { Refused } {
+    let all = d.all()?
+    let paths = paths_in(all)
+    let out: Vec<wire.Packed> = []
+    for i in 0..all.len() {
+        if !paths[i].is_empty() && out.len() < wire.ARCHIVE_NAMES { out.push(wire.Packed { name: paths[i].clone(), folder: all[i].folder, size: all[i].fork.size, at: all[i].at }) }
+    }
+    out
+}
+
+pub fn Disk.one(d: Disk, name: str, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    let all = d.all()?
+    let i = paths_in(all).find_index({ p => p == name }) ?? fail Refused { text: "This file is not in the disk image." }
+    if all[i].folder { fail Refused { text: "This is a folder." } }
+    if all[i].fork.size > most { fail Refused { text: "This file is too large to open here." } }
+    d.fork_bytes(all[i].fork, 0, all[i].fork.size)?
+}

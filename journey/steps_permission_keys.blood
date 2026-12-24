@@ -1,0 +1,82 @@
+/// Keys in pasted text, and `/secret`. A group of the part `permission`.
+namespace journey
+
+/// Pastes a text into the message, as the keys for it do.
+priv fn paste_words(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the text is pasted", "((area, data) => { data.setData('text/plain', ${std.json.encode(text)}); area.focus(); area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true })(document.querySelector('#composer [name=text]'), new DataTransfer())")?
+}
+
+/// A condition about the text of the message.
+priv fn message_has(text: str) -> str { "document.querySelector('#composer [name=text]').value.includes('$text')" }
+
+/// It only looks like a key, and is made here so that no scanner takes it for a real one.
+priv fn like_a_key(of: str) -> str { "ghp_${brain.sha256(of)[0..36]}" }
+
+pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Pasted keys wait for a decision before anything is sent")?
+    w.vault()?
+    let model = "claude/${w.model(.Claude)?}"
+    let first = like_a_key("first of the journey")
+    let second = like_a_key("second of the journey")
+    let third = like_a_key("third of the journey")
+    begin_ready(mut b, w, "-", model)?
+    paste_words(mut b, "LIGHT_KEY=$first\n$second\n$third\nVITE_PUBLIC=$first")?
+    b.see("There are 3 keys in your text.", "#composer")?
+    b.wait_for("only the public line still has its value", "${message_has("LIGHT_KEY=[LIGHT_KEY]")} && ${message_has("VITE_PUBLIC=$first")} && document.querySelector('#composer [name=text]').value.split('ghp_').length === 2")?
+    b.look("pasted-keys")?
+    b.click_for("pasted.view", .Text("Hide"))?
+    b.wait_for("the selected key is visible", "document.querySelector('.pasted-keys code').textContent === '$first'")?
+    b.click_for("pasted.view", .Any)?
+    b.wait_for("the value is gone from the chip", "document.querySelector('.pasted-keys code').hidden && !document.querySelector('.pasted-keys').textContent.includes('$first')")?
+    b.click_for("composer.send", .Text("Decide about each key first."))?
+    b.wait_for("two keys get one name", "((a, z) => { z.value = a.value; z.dispatchEvent(new Event('input', { bubbles: true })); return true })(...document.querySelectorAll('[data-c=\"pasted.name\"]'))")?
+    b.click_for("pasted.secure-all", .Text("Two keys have the name"))?
+    b.fill("pasted.name", "TIDE_KEY")?
+    b.click("pasted.secure")?
+    b.see("There are 2 keys in your text.", "#composer")?
+    b.wait_for("the message has the new name", message_has("[TIDE_KEY]"))?
+    b.click("pasted.remove")?
+    b.see("There is a key in your text.", "#composer")?
+    b.click_and_answer("pasted.plain", true, .Any)?
+    b.wait_for("nothing waits any more, and this one is in the text", "!document.querySelector('.pasted-keys') && ${message_has("ghp_")}")?
+    b.fill("composer.text", "")?
+    b.wait_for("a key on the clipboard, and the message has the focus", "(async () => { await navigator.clipboard.writeText('$third'); document.querySelector('#composer [name=text]').focus(); return true })()")?
+    b.press("Control+Shift+v")?
+    b.wait_for("plain paste skips the chips", "${message_has(third)} && !document.querySelector('.pasted-keys')")?
+    b.fill("composer.text", "")?
+    paste_words(mut b, "NEW_KEY=$second\nLAST_KEY=$third")?
+    b.click_for("pasted.secure-all", .Gone("There is a key in your text."))?
+    b.wait_for("the two names remain", "${message_has("[NEW_KEY]")} && ${message_has("[LAST_KEY]")} && !document.querySelector('.pasted-keys')")?
+    b.proves("t3.secrets.paste-detect")
+
+    b.step("Add one by hand, and the model only gets the names")?
+    b.fill("composer.text", "")?
+    paste_words(mut b, "$first ")?
+    b.wait_for("a key that the vault knows has its name", "${message_has("[TIDE_KEY]")} && !document.querySelector('.pasted-keys')")?
+    b.fill("composer.text", "/secret")?
+    b.pick("composer.command", "/secret", .Text("The message only has this."))?
+    b.look("add-key")?
+    b.fill("add-key.name", "TIDE_KEY")?
+    b.fill("add-key.value", "another-value-9")?
+    b.click_for("add-key.save", .Text("The vault has another value with the name TIDE_KEY."))?
+    b.fill("add-key.name", "MOON_KEY")?
+    b.click("add-key.save")?
+    b.wait_for("the message has its name", message_has("[MOON_KEY]"))?
+    b.proves("t3.secrets.slash-secret")
+    b.fill("composer.text", "Look at ")?
+    b.click_for("composer.more", .Text("Secret"))?
+    b.click_for("attach.secret", .Text("MOON_KEY"))?
+    b.click_for("attach.secret-new", .Text("The message only has this."))?
+    b.fill("add-key.name", "STAR_KEY")?
+    b.fill("add-key.value", "another-value-10")?
+    b.click("add-key.save")?
+    b.wait_for("the menu puts only the name into the message, too", "${message_has("[STAR_KEY]")} && !document.querySelector('#composer [name=text]').value.includes('another-value')")?
+    b.fill("composer.text", "Use the Bash tool to run exactly this command: printenv TIDE_KEY MOON_KEY | wc -c\nThen reply only with the number that it printed. The names [TIDE_KEY] and [MOON_KEY] are environment variables.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    // 40 and 15 letters, and two ends of lines.
+    asked_long(mut b, "the turn has both values", model_says("/\\b57\\b/"))?
+    let places = w.places_with("another-value-9")?
+    if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }
+    b.proves("t3.secret.pasted-key")
+    b.proves("t3.secret.add")
+}

@@ -2,7 +2,7 @@
 // changed anything, and what looks wrong. The test calls it through `__journey`; `__seen` is a DevTools binding.
 (() => {
   if (window.top !== window || window.__journey) return
-  // Links inside written text (Markdown) belong to the text and not to Noe.
+  // Links inside written text (Markdown) belong to the text and not to Ichor.
   const CONTROL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [data-c]'
   const CONTENT = '.md'
 
@@ -111,7 +111,14 @@
     return el.id ? '#' + el.id : el.dataset?.c || el.localName + (el.classList[0] ? '.' + el.classList[0] : '')
   }
   // Opening a popover or dialog changes no attribute, but it sends this event.
-  document.addEventListener('toggle', e => { changed(e.target, `${e.newState} ${where(e.target)}`); plan() }, true)
+  document.addEventListener('toggle', e => {
+    const what = `${e.newState} ${where(e.target)}`
+    // The list of the button itself is an effect, also when something in it has changed just before the click.
+    // So is the end of the window that holds the button, however short it was open.
+    if (armed && (armed.el.popoverTargetElement === e.target || (e.newState === 'closed' && e.target.contains(armed.el)))) armed.effects.push(what)
+    else changed(e.target, what)
+    plan()
+  }, true)
   for (const e of ['load', 'resize', 'transitionend', 'animationend', 'scroll']) addEventListener(e, plan, true)
   document.addEventListener('DOMContentLoaded', plan)
 
@@ -121,9 +128,9 @@
   // Where to click on a control, or why that is not possible yet.
   function aim(c, text) {
     const candidates = all(c)
-    let list = candidates.filter(el => !text || short(el.innerText).includes(text) || el.value === text)
+    let list = candidates.filter(el => !text || short(el.innerText).includes(text) || el.value === text || el.getAttribute('aria-label') === text)
     // An icon button can be identified by its row, for example the server being removed.
-    if (!list.length && text) list = candidates.filter(el => (el.closest('.line') ?? el.closest('article'))?.innerText.includes(text))
+    if (!list.length && text) list = candidates.filter(el => (el.closest('.line, .tree-row') ?? el.closest('article'))?.innerText.includes(text))
     const no = why => { last = null; return { ok: false, why } }
     if (!list.length) {
       const hidden = document.querySelector(`[data-c="${CSS.escape(c)}"]`)
@@ -188,6 +195,11 @@
     const at = open.findIndex(o => o.value === wanted || short(o.text) === wanted)
     return at < 0 ? null : at - open.indexOf(el.selectedOptions[0])
   }
+
+  // The controls that a button opens to choose from, when it stands for a field: it names them in `data-rows`.
+  const rowsOf = c => all(c)[0]?.dataset.rows ?? ''
+  // Which of them has this value or text.
+  const rowWith = (names, wanted) => names.split(' ').find(n => all(n).some(el => el.value === wanted || short(el.dataset.name || el.innerText) === wanted)) ?? ''
 
   function text(within) {
     if (!within) return words(document.body)
@@ -294,6 +306,21 @@
         if (c.right - c.left > 2 && c.bottom - c.top > 2) out.add(`${name(a.el)} and ${name(b.el)} overlap`)
       }
     }
+    // A short message may stand anywhere, but not over something that a person can use.
+    for (const note of document.querySelectorAll('#toasts > *')) {
+      if (!drawn(note)) continue
+      const r = note.getBoundingClientRect()
+      for (const s of spots) {
+        if (note.contains(s.el) || area(s.r) > innerWidth * innerHeight / 5) continue
+        const c = cross(r, s.r)
+        if (c.right - c.left <= 2 || c.bottom - c.top <= 2) continue
+        // What lies below a viewer or a panel cannot be used anyway.
+        const stack = document.elementsFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2), box = note.closest('#toasts')
+        if (stack.some(e => box.contains(e)) && !box.contains(stack[0])) continue
+        const under = stack.find(e => !box.contains(e))
+        if (under && s.el.contains(under)) out.add(`the message "${short(note.innerText)}" covers ${name(s.el)}`)
+      }
+    }
     return [...out]
   }
 
@@ -321,7 +348,8 @@
   }
 
   function pale(el, css, label, out) {
-    if (isOff(el)) return
+    // The words over a page of a PDF have no color: they are there to be marked and copied.
+    if (isOff(el) || el.closest('.textLayer')) return
     const s = style(el)
     const size = parseFloat(s.fontSize)
     const need = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700) ? 3 : 4.5
@@ -330,7 +358,7 @@
   }
 
   window.__journey = {
-    aim, arm, disarm, field, focus, distance, text, calm, looks,
+    aim, arm, disarm, field, focus, distance, rowsOf, rowWith, text, calm, looks,
     effects: () => armed?.effects.length ?? 0,
     quiet: () => performance.now() - lastChange,
     controls: () => { tell(); return [...new Set(controls().map(name))] },

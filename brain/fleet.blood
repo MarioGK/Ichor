@@ -4,53 +4,135 @@ namespace brain
 @derive(kit.Form)
 pub struct NewHost {
     @kit.Form(required: true, hint: "For example delta") pub name: str = "",
-    @kit.Form(label: "Runs", choices: "workers|bots", hint: "A server runs either bots or workers, never both.") pub role: str = "workers",
+    @kit.Form(label: "Runs", choices: "workers=The work of quests|bots=Gods", hint: "A server runs either Gods or the work of quests, never both.") pub role: str = "workers",
 }
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
-    kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host"))
+    if q.can("servers.manage") { kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host")) }
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     settings_tabs(mut h, "Servers")
-    h.safe(w.draw_fleet())
+    let map = q.asked("view") == "map"
+    kit.tabs(mut h, "fleet.view", [("List", "/settings/servers"), ("Map", "/settings/servers?view=map")], if map { "Map" } else { "List" })
+    let topics: Vec<str> = ["fleet"]
+    if map { w.map_card(mut h, q) } else {
+        if q.can("servers.manage") {
+            topics.push("joins:${person_key(q.user)}")
+            h.safe(w.draw_joins(q.user))
+        }
+        h.safe(w.draw_fleet())
+        h.safe(w.draw_ways())
+    }
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "add-host", "Add server")
-    kit.form(mut h, "host", "/fleet/add", NewHost {}, "Create token")
+    kit.say(mut h, "hint", "The agent connects out to this brain. No inbound port is needed. Use HTTPS or a private network. Create a separate token for each machine and remove the server here to revoke it.")
+    kit.form_open(mut h, "host", "/fleet/add")
+    for f in NewHost.fields(NewHost {}) { kit.input(mut h, "host", f) }
+    if w.workspace_ids().len() > 1 {
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Works for")
+        let places: Vec<(str, str)> = [("", "All workspaces")]
+        for id in w.workspace_ids() { places.push((workspace_key(id), "Only ${w.workspace_name(id)}")) }
+        select(mut h, "host.workspace-only", "workspace", "Works for", places, "")
+        kit.elem(mut h, "span", [("class", "hint")], "Work of several workspaces on one server is not separated.")
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "host", "Create token")
     h.raw("<div id=\"new-token\"></div>")
+    let mail = match w.users.find(q.user) { .Some(u) => u.email.clone(), .None => "" }
+    if is_plain_email(mail) {
+        h.raw("<details class=\"add-other\"><summary data-c=\"host.ask\">Let the machine ask instead</summary><div class=\"stack\">")
+        kit.elem(mut h, "p", [("class", "muted small")], "Run this there. It shows a code, and the same code appears here. Nothing secret is in the command.")
+        host_command_row(mut h, "Ask to join", w.install_command("--for $mail"))
+        kit.open(mut h, "label", [("class", "field switch")])
+        kit.elem(mut h, "span", [("class", "label")], "Tell me when a machine asks")
+        let lever: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "host.notices"), ("data-on:change", "@post('/fleet/join/notices')")]
+        if w.pref(.Person(q.user.clone()), "fleet.join-notices") != "off" { lever.push(("checked", "")) }
+        kit.open(mut h, "input", lever)
+        kit.close(mut h, "label")
+        h.raw("</div></details>")
+    }
     kit.end(mut h)
-    Page { title: "Servers", on: ["fleet"], main: h.finish() }
+    Page { title: "Servers", on: topics, main: h.finish() }
 }
 
 pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "fleet"), ("class", "stack")])
-    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for bots and one for workers.") }
-    for x in w.hosts.rows.values() {
+    let worker_count: u64 = 0
+    for x in w.hosts.rows.values() { if x.role == .Workers { worker_count += 1 } }
+    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for Gods and one for work.") } else { w.fleet_totals(mut h) }
+    let some = w.hosts_in_order()
+    let pins = some.any({ x => w.is_pinned_host(x.id) })
+    let above = false
+    for x in some {
         let on = w.online(x.id)
+        let pinned = w.is_pinned_host(x.id)
+        if pins && pinned != above { kit.elem(mut h, "h2", [("class", "fleet-title")], if pinned { "Pinned" } else { "Other servers" }) }
+        above = pinned
+        let state = w.host_state(x)
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
-        kit.dot(mut h, if !on { .Bad } else if x.paused { .Idle } else { .Good }, if on { "Connected" } else { "Not connected" })
-        kit.chip(mut h, kit.sign_of("Servers"))
-        kit.elem(mut h, "h3", [("class", "grow")], x.name)
-        kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+        kit.dot(mut h, state.tone(), if state == .Off && on { "Connected, and switched off" } else { state.word() })
+        kit.chip(mut h, w.host_sign(x))
+        kit.open(mut h, "a", [("class", "grow host-name"), ("href", "/fleet/${x.id}"), ("data-c", "fleet.open")])
+        kit.elem(mut h, "h3", [("translate", "no")], x.name)
+        kit.close(mut h, "a")
+        if state != .Connected { kit.badge(mut h, state.tone(), state.word()) }
+        kit.badge(mut h, .Idle, if x.role == .Bots { "Gods" } else { "Workers" })
         if w.machine_of(x.id) is .Some(m) { kit.badge(mut h, .Idle, machine_word(m).1) }
         kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))
         kit.button(mut h, "fleet.remove", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/remove", question: "Remove ${x.name}? Its agent can no longer connect." })
         kit.end(mut h)
-        let about = if x.system.is_empty() { "Never connected" } else { "${x.system}, version ${x.version}" }
-        if w.loads.get_view(x.id) is .Some(l) {
-            if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
+        if x.role == .Workers && worker_count >= 2 {
+            let weight = w.host_weight_str(x.id)
+            kit.open(mut h, "form", [("class", "line small"), ("data-on:change", "@post('/fleet/${x.id}/weight', {contentType: 'form'})")])
+            kit.elem(mut h, "label", [("class", "muted")], "Load balancing")
+            select(mut h, "fleet.weight", "weight", "Load balancing for ${x.name}", [("100", "Prefer"), ("50", "Normal"), ("25", "Less often"), ("0", "Manual only")], weight)
+            kit.close(mut h, "form")
         }
-        kit.say(mut h, "muted small num", about)
+        let about = if x.system.is_empty() { "Never connected" } else { "${x.system}, version ${short_version(x.version)}" }
+        if on {
+            let work = w.host_work(x.id)
+            about = "$about. ${work.0} running, ${work.1} waiting"
+            if w.loads.get_view(x.id) is .Some(l) { if l.strain.up > 0 { about = "$about. Up for ${up_words(l.strain.up)}" } }
+        } else if !x.system.is_empty() { about = "$about. ${w.state_words(x, state).0}" }
+        kit.say(mut h, "muted small num", "$about.")
+        let (late, wrong) = w.version_words(x)
+        if !late.is_empty() && x.version != w.version { kit.say(mut h, if wrong { "wrong small" } else { "muted small" }, late) }
+        if on { w.load_bars(mut h, x.id, false) }
         if on { w.draw_disk(mut h, x.id) }
         draw_offers(mut h, x, on)
+        w.draw_go_on(mut h, x.id)
         kit.end(mut h)
     }
     kit.end(mut h)
     h.finish()
+}
+
+/// All servers in one line, with what they cost.
+priv fn World.fleet_totals(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    let on: u64 = 0
+    let cpu: u64 = 0
+    let running: u64 = 0
+    for x in w.hosts.rows.values() {
+        running += w.host_work(x.id).0
+        if !w.online(x.id) { continue }
+        on += 1
+        cpu += match w.loads.get_view(x.id) { .Some(l) => l.cpu, .None => 0 }
+    }
+    let (today, month) = (w.fleet.spent_today, w.fleet.spent_month)
+    kit.div(mut h, "fleet-totals num")
+    for f in [("Online", "$on of ${w.hosts.len()}"), ("Running threads", "$running"), ("Processors in use", "${cpu / std.num.max(1, on)}%"), ("Spent today", money(today)), ("In 30 days", money(month))] {
+        kit.div(mut h, "")
+        kit.elem(mut h, "span", [("class", "muted small")], f.0)
+        kit.elem(mut h, "b", [], f.1)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
 }
 
 pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
@@ -58,27 +140,39 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     if q.at(1) == "add" {
         let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
-        let token = "noe_${random_hex(24)}"
-        w.hosts.put(Host { id: new_id("ho"), name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
+        let only = q.field("workspace")
+        if !only.is_empty() && !w.workspace_ids().any({ x => workspace_key(x) == only }) { return .Missing }
+        let token = "ichor_${random_hex(24)}"
+        let id = new_id("ho")
+        w.limit_host(id, if only.is_empty() { [] } else { [only] })
+        w.hosts.put(Host { id, name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
         w.touch("fleet")
         let h = http.HtmlBuf.new()
         kit.open(mut h, "div", [("id", "new-token"), ("class", "stack")])
-        kit.elem(mut h, "p", [], "Copy this token now. Noe does not show it again.")
+        kit.elem(mut h, "p", [], "Copy this token now. Ichor does not show it again.")
         kit.elem(mut h, "pre", [("class", "token")], token)
+        kit.elem(mut h, "p", [], "Copy this private line to the Linux machine once. It installs the agent, starts it in the background and connects it:")
+        host_command_row(mut h, "The whole command", w.install_command("--token $token"))
         kit.end(mut h)
         return .Draw(h.finish().into_str())
     }
+    if q.at(1) == "join" { return w.joins_act(q) }
+    if q.at(1) == "ways" { return w.ways_act(q) }
     let id = q.at(1)
     if !w.hosts.has(id) { return .Missing }
     if q.at(2) == "login" { return w.login_act(q) }
+    if w.host_act(q, id) is .Some(r) { return r }
     match q.at(2) {
-        "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
-        "remove" => {
-            if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else {
-                w.leave_server(id)
-                w.drop_host(id)
-            }
+        "go-on" => w.switch_go_on(id)
+        "weight" => {
+            let v = q.field("weight")
+            let clean = match v { "100" | "50" | "25" | "0" => v, _ => "50" }
+            w.set_pref(.Host(id.clone()), "fleet.weight", clean)
+            w.touch("fleet")
+            return .Say("Load balancing updated.")
         }
+        "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
+        "remove" => w.remove_server(id)
         _ => return .Missing
     }
     w.touch("fleet")
@@ -113,26 +207,46 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
         match w.mask_said(e.body.clone()) {
             .Hello { hello } => w.on_hello(host, hello)
             .Load { load } => {
+                let was_blocked = w.capacity_blocked(host)
+                let quotas = bounded_quotas(load.quotas)
+                let credits = bounded_credits(load.credits)
+                let changed = match w.loads.get_view(host) {
+                    .Some(old) => old.quotas != quotas || old.credits != credits
+                    .None => !quotas.is_empty() || !credits.is_empty()
+                }
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas, credits, strain: bounded_strain(load.strain),
+                    cpu_pressure: short(load.cpu_pressure, 12), memory_pressure: short(load.memory_pressure, 12), io_pressure: short(load.io_pressure, 12),
                 })
+                w.judge_strain(host)
+                if was_blocked && !w.capacity_blocked(host) { w.dispatch() }
+                w.touch_machines(host)
+                if changed { for id in w.workspace_ids() { if w.lends(host, id) { w.touch("limits:$id") } } }
                 w.touch("fleet")
             }
+            .Charges { file, lines } => w.take_charges(host, file, lines)
+            .Bye { why } => { w.fleet.left.insert(host.clone(), why.clone()) }
             .Confirmed { order } => {
                 let left: Vec<wire.Order> = []
                 for o in w.orders.remove(host) ?? [] { if o.id != order { left.push(o.clone()) } }
                 w.orders.insert(host.clone(), move left)
             }
-            .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
+            .Login { terminal, url, code, ready } => w.login_found(host, terminal, url, code, ready)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
+            .Progress { order, steps } => w.git_progress(host, order, steps)
             .Browser { view } => w.browser_seen(host, view, mut frames)
+            .Shell { view } => w.shell_seen(host, view, mut frames)
+            .Ports { view } => w.ports_seen(host, view)
+            .Opens { thread, url } => w.shell_opens(host, thread, url)
             .Picture { turn, title, picture } => w.browser_picture(host, turn, title, picture)
             .Answer { order, text, error } => {
+                w.update_declined(host, order)
                 // A server only answers what it was asked itself.
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {
                     let _ = w.looks.remove(order)
                     let part = look.part.clone()
+                    if error == wire.UNKNOWN_OUTCOME || error == "The server restarted. Try again." { w.record_unknown(host, order, part) }
                     let answer = Answer { text: text.clone(), error: error.clone(), at: now() }
                     w.seen.insert(part.clone(), answer.clone())
                     w.touch(part)
@@ -149,21 +263,29 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
 /// Asks idle servers to install the version of this brain. The program for it can still be building, so it asks again
 /// after ten minutes.
 pub fn World.update_fleet(mut w: World) needs { Change } {
+    if !w.policy.updates { return }
     if w.version.len() != 64 { return }
     let at = now()
     let behind: Vec<str> = []
+    w.send_queued_updates(at)
     for h in w.hosts.rows.values() {
+        if w.release_queue.contains(h.id) { continue }
         if h.version == w.version || h.version.len() != 64 || !w.online(h.id) { continue }
         if (w.asked_update.get_cloned(h.id) ?? 0) + 600_000 > at { continue }
         behind.push(h.id.clone())
     }
     for id in behind {
-        let busy = false
-        w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
-        if busy { continue }
-        w.asked_update.insert(id.clone(), at)
-        let _ = w.order(id, .Update { version: w.version.clone() })
+        if w.prepares.contains(id) && !w.track.switched {
+            if (w.asked_prepare.get_cloned(id) ?? 0) + 21_600_000 <= at { w.prepare_release(id, true) }
+            continue
+        }
+        if w.runs_on(id) {
+            if w.drains(id) && w.hosts.rows.get_cloned(id) is .Some(h) { w.stage_worker(h) }
+            continue
+        }
+        w.release_queue.insert(id.clone(), at)
     }
+    w.send_queued_updates(at)
 }
 
 /// The servers that the deployment names, so that nobody has to add them by hand: one per line, as role, name and token.
@@ -187,3 +309,11 @@ pub fn World.know_servers(mut w: World, list: str) needs { Change } {
         w.hosts.put(host)
     }
 }
+
+/// The command that installs an agent. Only this Ichor is named in it, so it works for every Ichor.
+pub fn World.install_command(w: World, with: str) -> str {
+    "curl -fsSL ${w.origin}/web/agent.sh | bash -s -- --brain ${w.origin} $with"
+}
+
+/// An address that needs no quotes in a shell.
+pub fn is_plain_email(text: str) -> bool { text.contains("@") && plain_host_address(text) }

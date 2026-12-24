@@ -1,17 +1,77 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <title>Noe</title>
+  <title>Ichor</title>
   <defs>
-    <linearGradient id="noe-w" x1="47.62" y1="51.76" x2="268.42" y2="460.24" gradientUnits="userSpaceOnUse">
+    <!-- Forged titanium-silver gradients for dark surfaces -->
+    <linearGradient id="ichor-wing-l" x1="72" y1="64" x2="248" y2="452" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="72%" stop-color="#ededed"/>
-      <stop offset="100%" stop-color="#d2d2d2"/>
+      <stop offset="32%" stop-color="#dde2eb"/>
+      <stop offset="68%" stop-color="#9aa3b2"/>
+      <stop offset="100%" stop-color="#606978"/>
     </linearGradient>
-    <linearGradient id="noe-b" x1="233.92" y1="244.96" x2="464.38" y2="460.24" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4ee2ff"/>
-      <stop offset="44%" stop-color="#3d9cff"/>
-      <stop offset="100%" stop-color="#1966e6"/>
+    <linearGradient id="ichor-wing-r" x1="440" y1="64" x2="264" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="32%" stop-color="#dde2eb"/>
+      <stop offset="68%" stop-color="#9aa3b2"/>
+      <stop offset="100%" stop-color="#606978"/>
     </linearGradient>
+    <linearGradient id="ichor-bevel-l" x1="114" y1="126" x2="244" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#6c7687" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#2c323d" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="ichor-bevel-r" x1="398" y1="126" x2="268" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#6c7687" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#2c323d" stop-opacity="0.88"/>
+    </linearGradient>
+
+    <!-- Liquid arterial-crimson bloom gradients -->
+    <radialGradient id="ichor-core-drop" cx="50%" cy="68%" r="60%" fx="50%" fy="78%">
+      <stop offset="0%" stop-color="#ff3b4e"/>
+      <stop offset="44%" stop-color="#d41328"/>
+      <stop offset="82%" stop-color="#690512"/>
+      <stop offset="100%" stop-color="#380208"/>
+    </radialGradient>
+    <linearGradient id="ichor-petal-l" x1="142" y1="150" x2="256" y2="364" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7a0715"/>
+      <stop offset="44%" stop-color="#c41125"/>
+      <stop offset="82%" stop-color="#ff2b40"/>
+      <stop offset="100%" stop-color="#ff6675"/>
+    </linearGradient>
+    <linearGradient id="ichor-petal-r" x1="370" y1="150" x2="256" y2="364" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7a0715"/>
+      <stop offset="44%" stop-color="#c41125"/>
+      <stop offset="82%" stop-color="#ff2b40"/>
+      <stop offset="100%" stop-color="#ff6675"/>
+    </linearGradient>
+    <radialGradient id="ichor-heart-glow" cx="50%" cy="76%" r="48%">
+      <stop offset="0%" stop-color="#ff8591" stop-opacity="0.95"/>
+      <stop offset="48%" stop-color="#ff2438" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#ff2438" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <path d="M 47.62 440.92 V 71.08 Q 47.62 51.76 66.94 51.76 H 149.74 Q 159.4 51.76 164.92 60.04 L 279.74 214.05 L 209.08 267.04 L 135.94 169.52 V 440.92 Q 135.94 460.24 116.62 460.24 H 66.94 Q 47.62 460.24 47.62 440.92 Z" fill="url(#noe-w)"/>
-  <path d="M 464.38 71.08 V 440.92 Q 464.38 460.24 445.06 460.24 H 362.26 Q 352.6 460.24 347.08 451.96 L 232.26 297.95 L 302.92 244.96 L 376.06 342.48 V 71.08 Q 376.06 51.76 395.38 51.76 H 445.06 Q 464.38 51.76 464.38 71.08 Z" fill="url(#noe-b)"/>
+
+  <!-- Central liquid-crimson blood bloom -->
+  <g id="bloom">
+    <path d="M 256 76 C 284 146 314 194 314 248 C 314 300 288 338 256 364 C 224 338 198 300 198 248 C 198 194 228 146 256 76 Z" fill="url(#ichor-core-drop)"/>
+    <path d="M 244 126 C 225 168 213 206 215 244 C 218 220 229 182 246 140 Z" fill="#ffc2c9" fill-opacity="0.48"/>
+    <path d="M 144 150 C 138 218 164 288 220 334 C 234 346 246 356 256 364 C 244 302 222 240 184 190 C 169 170 156 158 144 150 Z" fill="url(#ichor-petal-l)"/>
+    <path d="M 368 150 C 374 218 348 288 292 334 C 278 346 266 356 256 364 C 268 302 290 240 328 190 C 343 170 356 158 368 150 Z" fill="url(#ichor-petal-r)"/>
+    <path d="M 256 256 C 272 290 274 328 256 364 C 238 328 240 290 256 256 Z" fill="url(#ichor-heart-glow)"/>
+    <path d="M 256 364 C 235 330 218 286 198 244 C 220 276 239 310 256 344 C 273 310 292 276 314 244 C 294 286 277 330 256 364 Z" fill="#ff5466" fill-opacity="0.58"/>
+  </g>
+
+  <!-- Left forged-silver blade wing -->
+  <g id="wing-left">
+    <path d="M 164 64 C 102 108 70 176 70 244 C 70 306 98 358 148 390 C 186 376 224 402 249 452 L 249 406 C 249 388 240 372 224 360 C 178 328 158 296 176 270 C 138 232 124 184 132 134 C 137 104 148 82 164 64 Z" fill="url(#ichor-wing-l)"/>
+    <path d="M 148 92 C 110 136 94 188 96 244 C 98 292 118 334 152 362 C 186 352 218 374 242 424 L 242 404 C 242 388 234 374 220 364 C 174 330 154 296 170 270 C 134 232 120 184 128 134 C 133 114 140 102 148 92 Z" fill="url(#ichor-bevel-l)" fill-opacity="0.52"/>
+    <path d="M 176 270 C 158 296 178 328 224 360 C 234 367 241 376 245 385 C 239 374 231 365 220 357 C 176 325 157 296 173 271 Z" fill="#ff3b4e" fill-opacity="0.45"/>
+  </g>
+
+  <!-- Right forged-silver blade wing -->
+  <g id="wing-right">
+    <path d="M 348 64 C 410 108 442 176 442 244 C 442 306 414 358 364 390 C 326 376 288 402 263 452 L 263 406 C 263 388 272 372 288 360 C 334 328 354 296 336 270 C 374 232 388 184 380 134 C 375 104 364 82 348 64 Z" fill="url(#ichor-wing-r)"/>
+    <path d="M 364 92 C 402 136 418 188 416 244 C 414 292 394 334 360 362 C 326 352 294 374 270 424 L 270 404 C 270 388 278 374 292 364 C 338 330 358 296 342 270 C 378 232 392 184 384 134 C 379 114 372 102 364 92 Z" fill="url(#ichor-bevel-r)" fill-opacity="0.52"/>
+    <path d="M 336 270 C 354 296 334 328 288 360 C 278 367 271 376 267 385 C 273 374 281 365 292 357 C 336 325 355 296 339 271 Z" fill="#ff3b4e" fill-opacity="0.45"/>
+  </g>
 </svg>

@@ -1,0 +1,102 @@
+/// Subagents of Antigravity. Its protocol tells only that one was started. What each one does is in the files that
+/// Antigravity keeps beside a conversation, so these are read while the turn runs:
+///
+/// - `brain/<conversation>/.system_generated/subagents/<id>.json` names each subagent.
+/// - `brain/<id>/.system_generated/messages/*.json` has its order, with the call that gave it.
+/// - `brain/<id>/.system_generated/logs/transcript_full.jsonl` has one line for each step that is over.
+namespace agent
+
+/// How far the steps of one subagent were read. `waiting` are its calls without a result, in their order; one that nobody
+/// has to see is empty.
+struct Tale { call: str, size: u64 = 0, lines: u64 = 0, waiting: Vec<str> = [], answer: str = "" }
+
+priv const TALE_NS: u64 = 1_000_000_000
+
+fn Live.agy_helpers(mut l: Live, job: Job, now: bool = false) needs { Report, std.sys.Clock, std.sys.Fs } {
+    if l.beside.helpers.is_empty() || l.end.session == "" { return }
+    let at = std.sys.Clock.now()
+    if !now && at < l.beside.told_at + TALE_NS { return }
+    l.beside.told_at = at
+    let root = job.google.clone()
+    if root == "" { for e in job.env { if e.starts_with("HOME=") { root = "${clip_head(e, 5)}/.gemini" } } }
+    let base = "$root/antigravity-cli/brain"
+    for f in std.sys.Fs.list("$base/${l.end.session}/.system_generated/subagents") ?? [] {
+        if !f.name.ends_with(".json") { continue }
+        let id = f.name[0..f.name.len() - 5].clone()
+        let tale = match l.beside.tales.remove(id) {
+            .Some(t) => t
+            .None => {
+                let call = l.agy_order("$base/$id/.system_generated/messages")
+                if call == "" { continue }
+                Tale { call }
+            }
+        }
+        l.agy_tale("$base/$id/.system_generated/logs/transcript_full.jsonl", id, mut tale)
+        l.beside.tales.insert(id, move tale)
+    }
+}
+
+/// The call of this turn that started a subagent.
+priv fn Live.agy_order(l: Live, folder: str) -> str needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(folder) ?? [] {
+        if !f.name.ends_with(".json") { continue }
+        let m = std.json.Value.parse(std.sys.Fs.read_text("$folder/${f.name}") ?? "") ?? .Null
+        let call = word(m, "sourceMetadata.tool.toolCall.id")
+        if call != "" && l.beside.helpers.contains(call) { return call }
+    }
+    ""
+}
+
+priv fn Live.agy_tale(mut l: Live, file: str, id: str, mut t: Tale) needs { Report, std.sys.Clock, std.sys.Fs } {
+    let size = try { std.sys.Fs.stat(file)?.len } catch { _ => 0 }
+    if size == t.size { return }
+    let text = std.sys.Fs.read_text(file) ?? ""
+    // The last line can still be on its way.
+    let whole = text.rfind("\n") ?? return
+    t.size = size
+    let lines = text[0..whole].clone().split("\n")
+    l.helper = t.call.clone()
+    for i in t.lines..lines.len() { l.agy_step(id, std.json.Value.parse(lines[i]) ?? .Null, mut t) }
+    l.helper = ""
+    t.lines = lines.len()
+}
+
+priv fn Live.agy_step(mut l: Live, id: str, v: std.json.Value, mut t: Tale) needs { Report, std.sys.Clock, std.sys.Fs } {
+    if word(v, "source") != "MODEL" { return }
+    let step = "$id-${count(v, "step_index")}"
+    let said = word(v, "content")
+    if word(v, "type") != "PLANNER_RESPONSE" {
+        if t.waiting.is_empty() { return }
+        let call = (try t.waiting.remove(0)).ok() ?? ""
+        let head = "Command output:\n"
+        let at = said.find(head) ?? said.len()
+        let out = if at < said.len() { said[at + head.len()..said.len()].trim().clone() } else { without_times(said) }
+        if call != "" { l.complete(call, out, word(v, "status") != "DONE", field(v, "exit_code").as_i64()) }
+        return
+    }
+    if word(v, "thinking") != "" { l.text("$step-thought", .Thinking, word(v, "thinking")) }
+    if said != "" && said != t.answer { l.text(step, .Text, said) }
+    let calls = field(v, "tool_calls")
+    for i in 0..calls.len() {
+        let c = calls.at(i) ?? .Null
+        let name = word(c, "name")
+        // Its way to answer the thread that it works for.
+        if name == "send_message" {
+            t.answer = word(c, "args.Message")
+            if t.answer != "" { l.text("$step-answer", .Text, t.answer) }
+            t.waiting.push("")
+            continue
+        }
+        let call = "$step-$i"
+        l.begin(call, name, field(c, "args"), if name == "run_command" { word(c, "args.CommandLine") } else { "" }, false)
+        t.waiting.push(call)
+    }
+    if calls.len() == 0 && said != "" { l.helper_ends(t.call, .Done, if t.answer == "" { said } else { t.answer }) }
+}
+
+/// A result begins with two lines about when it was made.
+priv fn without_times(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.lines() { if !line.starts_with("Created At: ") && !line.starts_with("Completed At: ") { out.push(line.clone()) } }
+    std.text.join(out, "\n").trim().clone()
+}

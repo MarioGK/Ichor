@@ -1,0 +1,65 @@
+/// A scan reads ordinary files only. No scripts from a skill are run during import.
+namespace agent
+
+pub fn repository_instructions(root: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for e in std.sys.Fs.list(root) ?? [] {
+        if e.kind != .File || (e.name != "AGENTS.md" && e.name != "CLAUDE.md") { continue }
+        let path = "$root/${e.name}"
+        let st = std.sys.Fs.stat(path) catch { _ => continue }
+        if st.len > 64_000 { out.push("\n\nRead ${e.name} in the repository before working."); continue }
+        let text = std.sys.Fs.read_text(path) ?? ""
+        if !text.is_empty() { out.push("\n\nRepository ${e.name}:\n${wire.hide_keys(text, []).text}") }
+    }
+    out
+}
+
+pub fn scan_library(setup: Setup, source: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if source.starts_with("https://") { return fetch_skill(setup, source, "", "", true)? }
+    if !source.starts_with("/") || source == "/" { fail Refused { text: "Choose an absolute folder on the worker or an HTTPS Git address." } }
+    let root = std.sys.Fs.resolve(source) catch { e => fail refused(e) }
+    library_folder(root, [])?
+}
+
+pub fn library_folder(root: str, links: Vec<str>) -> str needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<wire.LibraryFile> = []
+    let spots: Vec<str> = []
+    let size: u64 = 0
+    for e in (std.sys.Fs.list(root) catch { x => fail refused(x) }) {
+        if e.kind != .File || links.contains(e.name) { continue }
+        if e.name == "SKILL.md" { spots.push(root.clone()); continue }
+        let kind = match e.name {
+            "AGENTS.md" | "CLAUDE.md" => "instructions"
+            ".mcp.json" | "mcp.json" | "opencode.json" => "server"
+            _ => continue
+        }
+        let path = "$root/${e.name}"
+        let st = std.sys.Fs.stat(path) catch { x => fail refused(x) }
+        let f = wire.LibraryFile { kind, path: e.name.clone() }
+        if st.len > 100_000 { f.problem = "File exceeds 100 KB." } else {
+            let text = std.sys.Fs.read_text(path) ?? ""
+            if text.is_empty() || wire.hide_keys(text, []).text != text { f.problem = "Empty file or possible credentials. Use vault references." }
+            else { f.text = text.clone() }
+        }
+        out.push(move f)
+    }
+    if spots.is_empty() { find_skills(root, 0, mut spots) }
+    spots.sort_by({ a, b => a.cmp(b) })
+    for s in spots {
+        let path = if s == root { "SKILL.md" } else { s[root.len() + 1..s.len()].clone() }
+        let f = wire.LibraryFile { kind: "skill", path }
+        if size > 5_000_000 { f.problem = "Preview exceeds 5 MB. Choose the skill folder directly." }
+        else {
+            match (try skill_files(s, root, links)) {
+                .Err(e) => f.problem = e.text.clone()
+                .Ok(files) => {
+                    for file in files { size += file.data.len() }
+                    f.files = files.clone()
+                }
+            }
+        }
+        out.push(move f)
+    }
+    if out.is_empty() { fail Refused { text: "No skills, AGENTS.md, CLAUDE.md or MCP configuration found here." } }
+    std.json.encode(out)
+}

@@ -1,0 +1,148 @@
+/// Bot tools read only the caller's workspace. No account file, process environment or vault value is part of a reply.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "workspace_info", about: "Read this workspace's settings and tools, last 30 days of usage, audit (owner only), enabled models or your God's saved model. Refresh asks connected accounts for models.")
+pub struct McpWorkspace {
+    @kit.Args(choices: "settings|usage|audit|models|model|refresh", required: true) pub section: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_skill", about: "Read an enabled skill's SKILL.md in parts of up to 20,000 characters. List names with list_tools_and_skills.")
+pub struct McpReadSkill {
+    @kit.Args(required: true) pub name: str = "",
+    pub offset: u64 = 0,
+    @kit.Args(about: "Characters to read, at most 20,000.") pub limit: u64 = 20_000,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "save_skill", about: "Propose a new workspace skill for approval. Give a lowercase name, description and up to 32,000 characters of instructions.")
+pub struct McpSaveSkill {
+    @kit.Args(required: true) pub name: str = "",
+    @kit.Args(required: true) pub description: str = "",
+    pub instructions: str = "",
+    @kit.Args(about: "Instead of retyping instructions, use this numbered fenced code block from the person's current message, starting at 1.") pub source_block: u64 = 0,
+}
+
+/// Let a model quote a long task or document exactly, without generating it a second time.
+pub fn World.mcp_words(w: World, by: Caller, text: str, block: u64) -> Result<str, str> {
+    if block == 0 { return .Ok(text.clone()) }
+    if !text.is_empty() { return .Err("Give either text or a source block.") }
+    let no: Result<str, str> = .Err("Choose a complete fenced code block from the person's current message.")
+    let .Some(turn) = w.turns.find(by.turn) else { return no }
+    let .Some(i) = w.items.find(turn.prompt) else { return no }
+    if i.thread != by.thread.id || i.author != .Person { return no }
+    let n: u64 = 0
+    let inside = false
+    let lines: Vec<str> = []
+    for line in i.text.lines() {
+        if !inside && line.starts_with("```") { n += 1; inside = true; continue }
+        if inside && line.trim() == "```" {
+            if n == block { return .Ok(w.mask(std.text.join(lines, "\n"))) }
+            inside = false
+        } else if inside && n == block { lines.push(line.clone()) }
+    }
+    no
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_bot_rule", about: "Save a standing instruction for your God and its Leaders when the person asks. To read or change your own guidance use read_file and write_file on SOUL.md.")
+pub struct McpBotRule { @kit.Args(required: true) pub text: str = "" }
+
+pub fn World.mcp_rule(mut w: World, by: Caller, a: McpBotRule) -> Result<str, str> needs { Change } {
+    let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
+    if !w.personal_tool(turn, by.thread) { return .Err("Only a person can ask for a standing rule.") }
+    let text = one_line(a.text).trim()
+    if text.len() > RULE_MOST { return .Err("A rule has at most $RULE_MOST characters.") }
+    let .Some(f) = rule_made("", text) else { return .Err("Write a whole sentence.") }
+    let (_, fresh) = w.add_rule(by.thread.bot, f, "bot", by.thread.id)
+    .Ok(if fresh { "Saved a standing rule: ${f.text}" } else { "This rule is there already." })
+}
+
+pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str, str> {
+    if a.limit == 0 || a.limit > 20_000 { return .Err("Read 1 to 20,000 characters at a time.") }
+    for s in w.skills_for(by.thread) {
+        if s.name != a.name { continue }
+        for f in w.files_of(s.id) {
+            if f.path != "SKILL.md" { continue }
+            let text = w.mask(skill_text(f) ?? "")
+            let at: u64 = 0
+            let count: u64 = 0
+            let from: u64 = 0
+            while at < text.len() {
+                if count == a.offset { from = at }
+                if count >= a.offset && count - a.offset == a.limit { break }
+                at += std.text.decode_char(text, at).len
+                count += 1
+            }
+            if a.offset >= count { return .Ok("End of skill.") }
+            return .Ok(text[from..at].clone())
+        }
+    }
+    .Err("There is no enabled skill with that name.")
+}
+
+pub fn World.mcp_save_skill(mut w: World, by: Caller, a: McpSaveSkill) -> Result<str, str> needs { Change } {
+    let instructions = w.mcp_words(by, a.instructions, a.source_block)?
+    if !wire.is_plain_name(a.name, 64) || a.description.trim().is_empty() || instructions.trim().is_empty() { return .Err("Give a skill name, description and instructions.") }
+    let n: u64 = 0
+    for _ in instructions.chars() { n += 1 }
+    if n > 32_000 { return .Err("Use at most 32,000 characters.") }
+    if w.too_many_proposals(by.thread.bot) { return .Err("A person has to decide about the open proposals first.") }
+    let f = SkillFetch { workspace: by.thread.workspace.clone(), thread: by.thread.id.clone(), why: short(one_line(a.description), 500) }
+    let text = "---\nname: ${a.name}\ndescription: ${std.json.encode(one_line(a.description))}\n---\n\n$instructions"
+    w.take_skill(f, wire.SkillPack { files: [text_file("SKILL.md", text, false)] })?
+    .Ok("Saved $n characters for a person to review. It will be available after approval.")
+}
+
+pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<str, str> needs { Change } {
+    let space = by.thread.workspace.clone()
+    let out = ""
+    match a.section {
+        "settings" => {
+            let (provider, model) = w.default_model(space)
+            out = "Default model: ${model_key(provider, model)}\n${w.tools_as_text(by)}"
+        }
+        "model" => {
+            let .Some(b) = w.bots.find(by.thread.bot) else { return .Err("The God is gone.") }
+            out = "Saved model: ${model_key(b.provider, b.model)}."
+        }
+        "usage" => {
+            let sum = CostSum {}
+            let at = now()
+            w.turns.rows.for_each({ _, x => if x.ended + 2_592_000_000 >= at && w.workspace_of_thread(x.thread) == .Some(space.clone()) { sum.add(w.tally_turn(x)) } })
+            out = "Last 30 days: ${sum.tokens()} tokens. ${cost_words(sum)}"
+        }
+        "audit" => {
+            let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
+            let .Some(i) = w.items.find(turn.prompt) else { return .Err("No current message.") }
+            let rights = w.turn_rights(turn, by.thread)
+            if !w.personal_tool(turn, by.thread) || w.rank_in(i.from, space) != .Some(Rank.Owner) || !rights.contains("audit.read") { return .Err("Only an owner may request the audit log.") }
+            for entry in w.audit_list(space, "", 50) { out.push("${entry.at} ${entry.what} ${entry.target} ${entry.result}\n") }
+        }
+        "models" | "refresh" => {
+            if a.section == "refresh" { w.ask_models(space) }
+            for m in w.menu_models(space) { out.push("${m.key}: ${std.text.join(m.efforts, ", ")}\n") }
+        }
+        _ => return .Err("Choose settings, usage, audit, model, models or refresh.")
+    }
+    .Ok(short(w.mask(out), 40_000))
+}
+
+/// Only completed, visible words of the parent count. No thoughts, files, tool results or other projects.
+pub fn World.mcp_handoff(w: World, parent: Thread, project: str, task: str) -> str {
+    if parent.project != project { return task.clone() }
+    let shown = w.shown_items(parent.id)
+    let n = shown.len()
+    let lines: Vec<str> = []
+    while n > 0 && lines.len() < 4 {
+        n -= 1
+        let .Some(i) = w.items.find(shown[n]) else { continue }
+        if i.kind != .Text || !i.done || (i.author != .Person && i.author != .Model) { continue }
+        lines.push("${if i.author == .Person { "Person" } else { "Bot" }}: ${short(w.mask(i.text), 1500)}")
+    }
+    if lines.is_empty() { return task.clone() }
+    let out = "Recent conversation from the parent thread, for background only:\n"
+    while !lines.is_empty() { out.push("${std.json.encode(lines.pop() ?? "")}\n") }
+    "$out\nAssignment:\n$task"
+}

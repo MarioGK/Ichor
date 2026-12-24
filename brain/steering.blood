@@ -9,10 +9,15 @@ namespace brain
 /// `part` is "steer:<thread>:<item>".
 pub fn World.steer_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     let _ = w.seen.remove(part)
-    if answer.error.is_empty() { return }
     let (_, item) = split_part(part[6..part.len()].clone())
     let .Some(i) = w.items.rows.get_cloned(item) else { return }
+    if answer.error.is_empty() {
+        i.steer = .Read
+        w.add_item(move i)
+        return
+    }
     i.failed = true
+    i.steer = .Missed
     let turn = i.turn.clone()
     w.add_item(move i)
     // Usually the end of the turn follows, and `follow_missed` runs then. This is for an answer that comes after it.
@@ -36,14 +41,22 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
     for id in w.by_thread.get_cloned(t.id) ?? [] {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.turn != turn || !is_missed(i) { continue }
-        missed.push(Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone() })
+        let waiting = Waiting { id: new_id("wa"), board_note: i.board_note.clone(), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone(), tool_session: i.tool_session.clone() }
+        if i.from.starts_with("ro_") {
+            let _ = w.routines.edit(i.from, { mut r =>
+                for run in mut r.runs { if run.turn == turn && run.steered == i.id { run.turn = ""; run.steered = ""; run.waiting = waiting.id.clone() } }
+            })
+            w.touch_routine(i.from)
+        }
+        missed.push(move waiting)
         // The message appears again where it is read. A note keeps its place, because a number is never used twice.
-        i.author = .Noe
+        i.author = .Ichor
         i.from = ""
         i.kind = .Notice
         i.text = "The turn ended before the model read a message. It follows below."
         i.files = []
         i.failed = false
+        i.steer = .No
         w.add_item(move i)
     }
     if missed.is_empty() { return }
@@ -56,7 +69,29 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
     })
     w.touch("queue:${t.id}")
     // Not `say`, because a room would show the message once more.
-    if first is .Some(q) { w.start_turn(t.id, q.author, q.from, q.text, q.files) }
+    if first is .Some(q) { w.start_waiting(t.id, q) }
+}
+
+/// The turn is over, and nobody said whether its model has read these.
+pub fn World.steers_unsure(mut w: World, thread: str, turn: str) needs { store.Db } {
+    for id in w.by_thread.get_cloned(thread) ?? [] {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.turn != turn || i.steer != .Waits { continue }
+        i.steer = .Unsure
+        w.add_item(move i)
+    }
+}
+
+/// Below a message that was sent into a running turn.
+pub fn draw_steer(mut h: http.HtmlBuf, i: Item) {
+    let words = match i.steer {
+        .No => return
+        .Waits => "Sent into the running turn · waits to be read"
+        .Read => "Read in the running turn"
+        .Missed => "Not read. It goes along with your next message"
+        .Unsure => "The turn was stopped before the model confirmed that it read this. It may not have arrived"
+    }
+    kit.elem(mut h, "div", [("class", if i.steer == .Waits || i.steer == .Read { "steer-state" } else { "steer-state bad" })], words)
 }
 
 /// A message to a running turn that its model never read.

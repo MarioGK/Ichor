@@ -1,41 +1,47 @@
 #!/bin/bash
-# Follows main and builds each new commit into /releases/<commit>, then names it in /releases/current. The containers of
-# the brain and the bots look at that file. Both programs keep their own store beside the source, so a build takes seconds.
+# Follows main and brings each finished release to /releases/<commit>, then names it in /releases/current. The containers of
+# the brain and the bots look at that file. GitHub builds the release (job `brain` in .github/workflows/ci.yml): the brain
+# needs 8 GB of memory for that, which the machine that runs Ichor does not have.
 set -u
-repo="${NOE_REPO:-https://github.com/MarioGK/Noe}"
-src=/work/noe
+repo=${ICHOR_REPO:-https://github.com/MarioGK/Ichor}
+branch=${ICHOR_BRANCH:-main}
+file=ichor-linux-arm64.tar.gz
 say() { echo "$(date '+%F %T') $*"; }
+get() { curl -fsSL --retry 2 --connect-timeout 10 --speed-limit 10000 --speed-time 20 "$@"; }
 
-build() {
+take() {
     local commit=$1 began=$SECONDS out=/releases/$1.new
-    cd "$src" && git fetch -q --depth 1 origin "$commit" && git reset -q --hard "$commit" || return 1
-    [ -z "$(git status --porcelain package.lock)" ] || return 1
-    blood pkg fetch >/work/fetch.log 2>&1 || { tail -20 /work/fetch.log; return 1; }
-    mkdir -p out
-    blood --db .blood/store-brain build brain.main -o out/noe-brain >/work/brain.log 2>&1 & local brain=$!
-    blood --db .blood/store-agent build agent.main -o out/noe-agent >/work/agent.log 2>&1 & local agent=$!
-    local bad=0
-    wait $brain || { bad=1; tail -40 /work/brain.log; }
-    wait $agent || { bad=1; tail -40 /work/agent.log; }
-    # A store of another folder makes Blood build the source over there, without an error.
-    if grep -h 'belongs to workspace' /work/brain.log /work/agent.log; then bad=1; fi
-    [ $bad = 0 ] || return 1
-    rm -rf -- "$out" "/releases/$commit"
-    mkdir -p "$out" && cp out/noe-brain out/noe-agent "$out/" && cp -R web "$out/web" && mv "$out" "/releases/$commit" || return 1
+    rm -rf -- "$out"
+    mkdir -p "$out" && get "$repo/releases/download/brain-$commit/$file" -o "$out/$file" || return 1
+    (cd "$out" && get "$repo/releases/download/brain-$commit/$file.sha256" | sha256sum -c --quiet - && tar xzf "$file" && rm "$file") || return 1
+    [[ -x $out/ichor-brain && -x $out/ichor-agent && -d $out/web && -s $out/data-format ]] || return 1
+    rm -rf -- "/releases/$commit"
+    mv "$out" "/releases/$commit" || return 1
     echo "$commit" >/releases/current.new && mv /releases/current.new /releases/current
-    say "built $commit in $((SECONDS - began)) s"
+    say "took $commit in $((SECONDS - began)) s"
     # The containers copy what they run, so old releases are only for going back.
-    ls -1dt /releases/*/ | tail -n +6 | grep -E '^/releases/[0-9a-f]{64}(\.new)?/$' | xargs -r rm -rf --
+    local nightly old
+    nightly=$(cat /releases/nightly 2>/dev/null)
+    while read -r old; do
+        [[ $old == "/releases/$nightly/" ]] || rm -rf -- "$old"
+    done < <(ls -1dt /releases/*/ | tail -n +6 | grep -E '^/releases/[0-9a-f]{64}(\.new)?/$')
 }
 
-[ -d "$src/.git" ] || git clone -q --depth 1 --branch main "$repo" "$src" || exit 1
-tried=$(cat /releases/current 2>/dev/null)
+# The newest first. A commit whose release is not there yet stays in the list, so that many pushes in a row cannot keep an
+# older finished one away, and one that does not compile changes nothing.
+waiting=()
+seen=$(cat /releases/current 2>/dev/null)
 while :; do
-    head=$(git -C "$src" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
-    if [ -n "$head" ] && [ "$head" != "$tried" ]; then
-        tried=$head
-        say "building $head"
-        build "$head" || say "FAILED $head. The running version stays."
+    head=$(git ls-remote "$repo" "refs/heads/$branch" 2>/dev/null | cut -f1)
+    if [[ $head =~ ^[0-9a-f]{64}$ && $head != "$seen" ]]; then
+        seen=$head
+        waiting=("$head" "${waiting[@]:0:19}")
+        say "waits for the release of $head"
     fi
-    sleep 4
+    for i in "${!waiting[@]}"; do
+        curl -fsSLI -m 15 -o /dev/null "$repo/releases/download/brain-${waiting[i]}/$file.sha256" 2>/dev/null || continue
+        if take "${waiting[i]}"; then waiting=("${waiting[@]:0:i}"); else say "FAILED to take ${waiting[i]}. The running version stays."; sleep 20; fi
+        break
+    done
+    sleep 5
 done

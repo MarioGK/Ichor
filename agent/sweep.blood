@@ -1,0 +1,251 @@
+/// Removing worktrees and folders of threads that nobody needs any more. Nothing may get lost: whatever exists only here
+/// keeps the folder, or is saved in the clone first, from where `trees.blood` brings it back.
+///
+///     Commits         They stay on their branch in the clone, which is never deleted here.
+///     Changed files   They keep the folder. With the rule "tracked", new files are saved as a commit under `refs/ichor/kept`.
+///     Ignored files   Settings such as `.env` are saved in `kept/<thread>`. With the rule "any" every ignored file keeps the
+///                     folder, except in `node_modules`.
+namespace agent
+
+/// Entries of one report.
+priv const SWEPT_MOST: u64 = 200
+priv const SWEEP_DAY_MS: u64 = 86_400_000
+/// A folder without a thread can belong to one that begins right now.
+priv const ORPHAN_MS: u64 = 3_600_000
+
+pub fn sweep(setup: Setup, trees: Vec<wire.SweepTree>, known: Vec<str>, keep: str, dry: bool, captures: u64, logs: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
+    let out = wire.Swept {}
+    let i: u64 = 0
+    for t in trees {
+        i += 1
+        if Steps.stopped() { fail Refused { text: CANCELLED } }
+        Steps.step("Worktrees", "run", "$i of ${trees.len()}")
+        note_swept(mut out, sweep_tree(setup, t, keep, dry))
+    }
+    if keep.is_empty() { for o in orphans(setup, known) { note_swept(mut out, o) } }
+    if captures > 0 { for o in old_files(setup, "browser/threads", "captures", captures, dry) { note_swept(mut out, o) } }
+    if logs > 0 { for o in old_files(setup, "tmp", "logs", logs, dry) { note_swept(mut out, o) } }
+    std.json.encode(out)
+}
+
+priv fn note_swept(mut out: wire.Swept, s: wire.SweptTree) {
+    if s.outcome != "gone" && out.trees.len() < SWEPT_MOST { out.trees.push(s.clone()); return }
+    if s.kind == "tree" && (s.outcome == "gone" || s.outcome == "removed") { out.gone.push(s.thread.clone()) }
+    if s.outcome != "gone" { out.more += 1 }
+}
+
+priv fn sweep_tree(setup: Setup, t: wire.SweepTree, keep: str, dry: bool) -> wire.SweptTree needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let s = wire.SweptTree { thread: t.thread.clone(), why: t.why.clone() }
+    if t.place is .Scratch { thread } {
+        s.kind = "scratch"
+        s.path = "${setup.data}/scratch/$thread"
+    }
+    if t.place is .Project { thread, url, .. } {
+        let home = project_home(setup, url) catch { e => { s.outcome = "failed"; s.why = e.text.clone(); return s } }
+        s.path = tree_path(home, thread)
+    }
+    if s.path.is_empty() || !has(s.path) {
+        s.outcome = "gone"
+        return s
+    }
+    s.bytes = bytes_of(setup, s.path)
+    try {
+        let why = if s.kind == "scratch" { sweep_scratch(setup, t.place, dry)?; "" } else { sweep_project(setup, t, keep, dry)? }
+        if !why.is_empty() { s.why = why }
+        s.outcome = "removed"
+        if !dry { forget_place(setup, t.place) }
+    } catch {
+        Refused { text } => {
+            s.outcome = if text.starts_with("!") { "failed" } else { "kept" }
+            s.why = if text.starts_with("!") { text[1..text.len()].clone() } else { text.clone() }
+        }
+    }
+    s
+}
+
+/// The files of a folder without a project are nowhere else, so only the rule of a person removes them. A repository in it
+/// can be anything, and stays.
+priv fn sweep_scratch(setup: Setup, place: wire.Place, dry: bool) needs { std.sys.Fs } fails { Refused } {
+    let .Scratch { thread } = place else { return }
+    check_id(thread)?
+    let path = "${setup.data}/scratch/$thread"
+    if has_repo(path, 0) { fail Refused { text: "There is a Git repository in it." } }
+    if dry { return }
+    std.sys.Fs.remove_tree(path) catch { e => fail Refused { text: "!$e" } }
+}
+
+priv fn has_repo(folder: str, deep: u64) -> bool needs { std.sys.Fs } {
+    if deep > 6 { return true }
+    for e in (std.sys.Fs.list(folder) catch { _ => return true }) {
+        if e.name == ".git" { return true }
+        if e.kind == .Dir && e.name != "node_modules" { if has_repo("$folder/${e.name}", deep + 1) { return true } }
+    }
+    false
+}
+
+/// Returns why it went when it was one of the rules that only Git can answer.
+priv fn sweep_project(setup: Setup, t: wire.SweepTree, keep: str, dry: bool) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let .Project { thread, url, base, branch, .. } = t.place else { return "" }
+    check_id(thread)?
+    check_branch(branch)?
+    check_url(url)?
+    if !base.is_empty() { check_branch(base)? }
+    let home = project_home(setup, url)?
+    let repo = "$home/repo.git"
+    let path = tree_path(home, thread)
+    let held = hold(setup, url_key(url))?
+    defer std.sys.Fs.close_quiet(move held)
+    let note = tree_note(home, thread)
+    if note.making { fail Refused { text: "It is being made right now." } }
+    if !has("$path/.git") { fail Refused { text: "It is no worktree any more, and there can be files in it." } }
+    let why = ""
+    if !t.when.is_empty() {
+        fetch(setup, repo)?
+        let onto = base_of(setup, repo, "")
+        if t.when.contains("merged") && is_merged(setup, path, onto, note.start)? { why = "Its work is in ${onto.replace("origin/", "")}." }
+        if why.is_empty() && t.when.contains("unchanged") && is_unchanged(setup, path, onto)? { why = "It has no commits of its own." }
+        if why.is_empty() { fail Refused { text: "Its work is not merged." } }
+    }
+    save_rest(setup, home, repo, path, thread, branch, keep, dry)?
+    if dry { return why }
+    // Submodules need the force. Everything that counts was looked at above.
+    let _ = git(setup, repo, ["worktree", "remove", "--force", path.clone()]) catch { e => fail Refused { text: "!${e.text}" } }
+    why
+}
+
+/// Refuses when something exists only in this folder. Else it saves what the rule lets go.
+priv fn save_rest(setup: Setup, home: str, repo: str, path: str, thread: str, branch: str, keep: str, dry: bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    for state in ["MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        if git_ok(setup, path, ["rev-parse", "--verify", "--quiet", state.clone()]) { fail Refused { text: "A merge or rebase is not finished in it." } }
+    }
+    let tracked: u64 = 0
+    let fresh: u64 = 0
+    for line in zero_list(git(setup, path, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none"])?) {
+        if line.starts_with("?? ") {
+            if line.ends_with("/") { fail Refused { text: "There is a repository inside this folder." } }
+            fresh += 1
+        } else { tracked += 1 }
+    }
+    if tracked > 0 { fail Refused { text: "There are changes that are not committed." } }
+    // Git can be told to look away from a file.
+    for line in zero_list(git(setup, path, ["ls-files", "-v", "-z"])?) {
+        if line.byte(0) >= 'a' && line.byte(0) <= 'z' { fail Refused { text: "Git was told to ignore changes in ${clip(line[2..line.len()].clone(), 200)}." } }
+    }
+    if fresh > 0 && keep != "tracked" { fail Refused { text: if fresh == 1 { "There is a new file that is not committed." } else { "There are $fresh new files that are not committed." } } }
+    let hidden: Vec<str> = []
+    for f in zero_list(git(setup, path, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?) {
+        if f.split("/").contains("node_modules") { continue }
+        if keep == "any" { fail Refused { text: "There are ignored files in it, such as $f." } }
+        let st = std.sys.Fs.lstat("$path/$f") catch { e => fail refused(e) }
+        if st.kind != .File || f.ends_with("/") || has("$home/kept/$thread/$f") { fail Refused { text: "Cannot safely save $f. The worktree stays." } }
+        hidden.push(f.clone())
+    }
+    sweep_modules(setup, path)?
+    // Commits stay on their branch in the clone. Without a branch nothing would hold them.
+    let on = git(setup, path, ["branch", "--show-current"])?.trim()
+    if on.is_empty() { fail Refused { text: "The worktree is not on a branch." } }
+    if on != branch { fail Refused { text: "The branch changed to $on. Review it in Changes first." } }
+    if fresh > 0 && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", kept_ref(thread)]) { fail Refused { text: "A previous copy of new files is still waiting to be restored." } }
+    if dry { return }
+    if fresh > 0 { save_fresh(setup, repo, path, thread)? }
+    for f in hidden {
+        let to = "$home/kept/$thread/$f"
+        make_folder(std.path.parent(to) ?? home)?
+        let _ = std.sys.Fs.copy_file("$path/$f", to) catch { e => fail refused(e) }
+    }
+}
+
+priv fn save_fresh(setup: Setup, repo: str, path: str, thread: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let real = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    make_folder("${setup.data}/tmp")?
+    let index = "${setup.data}/tmp/kept-$thread-${std.sys.Clock.now()}"
+    let _ = std.sys.Fs.copy_file(real, index) catch { e => fail refused(e) }
+    let tree = try tree_of(setup, path, index)
+    let _ = try std.sys.Fs.remove(index)
+    let _ = try std.sys.Fs.remove("$index.lock")
+    let made = match tree { .Ok(x) => x.clone(), .Err(e) => fail e.clone() }
+    let commit = git(setup, path, ["commit-tree", made, "-p", head(setup, path)?, "-m", "Ichor: new files of thread $thread"])?.trim()
+    let _ = git(setup, repo, ["update-ref", kept_ref(thread), commit])?
+}
+
+/// Commits and files in submodules are not in the clone of the project.
+priv fn sweep_modules(setup: Setup, path: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !has("$path/.gitmodules") { return }
+    let said = git(setup, path, ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain --ignored --untracked-files=all && git rev-list --max-count=1 HEAD --all --not --remotes"]) catch { _ => fail Refused { text: "Its submodules cannot be looked at." } }
+    if !said.trim().is_empty() { fail Refused { text: "A submodule has files or commits that are nowhere else." } }
+}
+
+/// Explicit removal has no thread left to restore local files to. Refuse anything that cannot be recovered.
+pub fn check_removal(setup: Setup, path: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !git(setup, path, ["status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none"])?.is_empty() { fail Refused { text: "The folder still contains local files or uncommitted changes." } }
+    if !middle_of(setup, path).is_empty() { fail Refused { text: "A Git operation is not finished." } }
+    if !git(setup, path, ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--remotes"])?.trim().is_empty() { fail Refused { text: "There are commits on no branch." } }
+    sweep_modules(setup, path)?
+}
+
+/// Whether the branch has nothing that the base branch does not have, and never had.
+priv fn is_unchanged(setup: Setup, path: str, onto: str) -> bool needs { std.sys.Process } fails { Refused } {
+    git(setup, path, ["rev-list", "--max-count=1", "HEAD", "--not", onto.clone()])?.trim().is_empty()
+}
+
+/// Whether the work is in the base branch: by a merge, by a rebase of each commit, or as one squashed commit.
+priv fn is_merged(setup: Setup, path: str, onto: str, start: str) -> bool needs { std.sys.Process } fails { Refused } {
+    let top = head(setup, path)?
+    if git_ok(setup, path, ["merge-base", "--is-ancestor", "HEAD", onto.clone()]) { return !start.is_empty() && top != start }
+    let fork = git(setup, path, ["merge-base", "HEAD", onto.clone()])?.trim()
+    let each = git(setup, path, ["cherry", onto.clone(), "HEAD"])?.trim()
+    if !each.is_empty() && !each.lines().any({ l => l.starts_with("+") }) { return true }
+    let tree = git(setup, path, ["rev-parse", "HEAD^{tree}"])?.trim()
+    let one = git(setup, path, ["commit-tree", tree, "-p", fork, "-m", "squash"])?.trim()
+    git(setup, path, ["cherry", onto.clone(), one])?.trim().starts_with("-")
+}
+
+/// Folders of threads that Ichor does not know. They are named and never removed.
+priv fn orphans(setup: Setup, known: Vec<str>) -> Vec<wire.SweptTree> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let mine: Set<str> = Set.new()
+    for k in known { let _ = mine.insert(k.clone()) }
+    let out: Vec<wire.SweptTree> = []
+    let roots: Vec<(str, str)> = [("${setup.data}/scratch", "scratch")]
+    for p in (std.sys.Fs.list("${setup.data}/projects") ?? []) { roots.push(("${setup.data}/projects/${p.name}/trees", "tree")) }
+    let now = wall_ms()
+    for r in roots {
+        for e in (std.sys.Fs.list(r.0) ?? []) {
+            if e.kind != .Dir || mine.contains(e.name) || e.name.ends_with(".part") { continue }
+            let path = "${r.0}/${e.name}"
+            let at = try { (std.sys.Fs.stat(path)?.modified.ns / 1_000_000).to_u64() } catch { _ => now }
+            if at + ORPHAN_MS > now { continue }
+            out.push(wire.SweptTree { kind: r.1.clone(), path: path.clone(), outcome: "orphan", why: "No thread belongs to this folder.", bytes: bytes_of(setup, path) })
+        }
+    }
+    out
+}
+
+/// Files below a folder of the agent that nobody changed for so many days. Cookies are no captures.
+priv fn old_files(setup: Setup, below: str, kind: str, days: u64, dry: bool) -> Vec<wire.SweptTree> needs { std.sys.Fs, std.sys.Clock } {
+    let root = "${setup.data}/$below"
+    let count: u64 = 0
+    let s = wire.SweptTree { kind: kind.clone(), path: root.clone(), outcome: "removed" }
+    let limit = wall_ms() - std.num.min(wall_ms(), days * SWEEP_DAY_MS)
+    for f in files_below(root, "") {
+        if kind == "captures" && !f.contains("/pictures/") { continue }
+        // What programs wrote that a thread started, see `servers.blood`. One that still runs writes a new line now and then.
+        if kind == "logs" && !f.ends_with(".log") { continue }
+        let st = std.sys.Fs.stat("$root/$f") catch { _ => continue }
+        if (st.modified.ns / 1_000_000).to_u64() > limit { continue }
+        if !dry && (try std.sys.Fs.remove("$root/$f")) is .Err(_) { continue }
+        count += 1
+        s.bytes += st.len
+    }
+    s.why = if count == 1 { "1 file older than $days days" } else { "$count files older than $days days" }
+    if count == 0 { [] } else { [s] }
+}
+
+priv fn bytes_of(setup: Setup, path: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command("du")
+    cmd.args = ["-sk", "--", path.clone()]
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 60_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { _ => return 0 }
+    let words = out.stdout.trim().split("\t")
+    (std.num.parse_u64(words[0]) ?? 0) * 1024
+}

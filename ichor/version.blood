@@ -1,0 +1,4 @@
+namespace ichor
+
+/// The version of the format between `ichor` and the brain. A release is named after its commit, see `install/ichor.sh`.
+pub const VERSION: str = "0.1.0"

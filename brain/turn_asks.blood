@@ -1,0 +1,182 @@
+/// Turns that only plan, and what a model asks while its turn runs. A turn that asks goes on waiting: the question becomes an
+/// `Ask` with `request` in it, and the answer goes back to the same turn. Nobody is asked for permission: every turn of every
+/// thread may do everything. Older threads can still have a mode in `permission.mode`, which means nothing any more.
+namespace brain
+
+const PLAN_PREF: str = "permission.plan"
+
+/// Threads of people and of agents can plan first. A bot itself only talks.
+pub fn World.plans(w: World, t: Thread) -> bool { (t.bot.is_empty() || !t.agent.is_empty()) && w.pref(.Thread(t.id.clone()), PLAN_PREF) == "on" }
+
+pub fn World.let_plan(mut w: World, thread: str, plan: bool) needs { store.Db } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if t.bot.is_empty() || !t.agent.is_empty() { w.set_pref(.Thread(thread.clone()), PLAN_PREF, if plan { "on" } else { "" }) }
+}
+
+/// Why a thread may not write to another one: what only plans must not work through one that does more.
+pub fn World.works_beyond(w: World, by: Thread, other: Thread) -> Option<str> {
+    if !w.plans(by) || w.plans(other) { return .None }
+    .Some("This conversation only plans, and that one works. Tell the person what you wanted to say there.")
+}
+
+/// The switch in the composer. Not as a form: the message may be empty, and then the browser would go to it and send nothing.
+pub fn World.plan_switch(w: World, mut h: http.HtmlBuf, thread: str) {
+    let plan = false
+    if w.threads.rows.get_cloned(thread) is .Some(t) {
+        if !t.bot.is_empty() { return }
+        plan = w.plans(t)
+    }
+    kit.open(mut h, "label", [("class", "plan-choice"), ("title", "The model only plans and changes nothing")])
+    let box: Vec<(str, str)> = [("type", "checkbox"), ("name", "plan"), ("value", "on"), ("data-c", "composer.plan")]
+    if plan { box.push(("checked", "")) }
+    // A choice in an open thread holds at once, for the next turn.
+    if !thread.is_empty() { box.push(("data-on:change", "@post('/t/$thread/mode?plan=' + (el.checked ? 'on' : ''))")) }
+    kit.open(mut h, "input", box)
+    h.text("Plan")
+    kit.close(mut h, "label")
+}
+
+// Requests of running turns.
+
+/// A turn asks. The question is kept, so it is still there after a restart of the brain while the turn goes on waiting.
+pub fn World.request_came(mut w: World, turn: Turn, request: wire.Request) needs { Change } {
+    let there = false
+    w.asks.rows.for_each({ _, a => if a.turn == turn.id { if a.request is .Some(r) { if r.id == request.id { there = true } } } })
+    if there { return }
+    // An agent from before asks for permission. It has it.
+    if is_old_request(request) {
+        w.reply_to(Ask { id: new_id("as"), thread: turn.thread.clone(), turn: turn.id.clone(), question: "", request: .Some(request.clone()) }, wire.Reply { yes: true })
+        return
+    }
+    let id = new_id("as")
+    w.asks.put(Ask { id: id.clone(), thread: turn.thread.clone(), turn: turn.id.clone(), question: request_title(request), request: .Some(request.clone()), at: now() })
+    w.show_asking(turn.thread)
+    w.touch_asks(turn.thread)
+    w.activity_asked(id)
+    if w.asks.rows.get_cloned(id) is .Some(a) { w.milestone_ask(a, "") }
+}
+
+/// A request for permission, from the time when there were some.
+fn is_old_request(r: wire.Request) -> bool { r.kind != .Question && r.despite != wire.MCP_ASKS }
+
+/// What waited for a yes when everything got full permission goes on. Called once after the start.
+pub fn World.end_old_requests(mut w: World) needs { Change } {
+    for a in w.open_asks("") {
+        if a.request is .Some(r) { if is_old_request(r) {
+            w.reply_to(a, wire.Reply { yes: true })
+            w.close_request(a.clone(), "", "Everything has full permission now.")
+        } }
+        if a.gate {
+            for t in w.tasks.rows.values() { if t.ask == a.id { let _ = w.tasks.edit(t.id, { mut x => x.ask = ""; x.wait_note = ""; x.state = .Planned }) } }
+            let _ = w.asks.edit(a.id, { mut x => x.answer = "Everything has full permission now."; x.answered = now() })
+        }
+    }
+}
+
+/// The words for the feed, a notification and the list of questions.
+fn request_title(r: wire.Request) -> str {
+    if r.kind == .Question { return if r.questions.is_empty() { "A question" } else { r.questions[0].text.clone() } }
+    "${if r.by.is_empty() { "A server" } else { r.by }}: ${short(one_line(r.detail), 200)}"
+}
+
+/// Closes a request that nobody can answer any more.
+pub fn World.request_gone(mut w: World, turn: str, request: str, why: str) needs { Change } {
+    let gone: Vec<Ask> = []
+    w.asks.rows.for_each({ _, a => if a.turn == turn && a.answered == 0 { if a.request is .Some(r) { if request.is_empty() || r.id == request { gone.push(a.clone()) } } } })
+    for a in gone { w.close_request(a.clone(), "", why) }
+}
+
+/// Keeps the answer, and leaves a card with the request in the thread.
+fn World.close_request(mut w: World, move a: Ask, user: str, answer: str) needs { Change } {
+    w.milestone_ask(a, if user.is_empty() { "dismissed" } else { "answered" })
+    a.answer = answer.clone()
+    a.by = user.clone()
+    a.answered = now()
+    let thread = a.thread.clone()
+    w.asks.put(a.clone())
+    w.add_item(Item {
+        id: new_id("it"), thread: thread.clone(), turn: a.turn.clone(), n: w.next_n(thread), author: .Ichor, from: user.clone(), kind: .Notice,
+        text: "${a.question}\n\n$answer", tool: ASKED_TOOL, input: a.id.clone(), at: now(),
+    })
+    w.show_asking(thread)
+    w.touch_asks(thread)
+}
+/// An item with this tool is drawn as the card of its request.
+pub const ASKED_TOOL: str = "ichor.asked"
+
+fn World.reply_to(mut w: World, a: Ask, reply: wire.Reply) needs { Change } {
+    let .Some(r) = a.request else { return }
+    if r.id.starts_with("el_") && w.connecting.open.get_cloned(r.id) == .Some(a.turn.clone()) {
+        let _ = w.connecting.open.remove(r.id)
+        w.connecting.results.insert(r.id.clone(), ConnectionResult { turn: a.turn.clone(), at: now(), called: wire.Called { text: std.json.encode(reply) } })
+        return
+    }
+    let host = match w.turns.find(a.turn) { .Some(t) => t.host.clone(), .None => "" }
+    if host.is_empty() { return }
+    let order = w.order(host, .Reply { turn: a.turn.clone(), request: r.id.clone(), reply: reply.clone() })
+    w.looks.insert(order, Look { part: "reply:${a.id}", host })
+}
+
+/// The agent says whether the turn took the answer.
+pub fn World.reply_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    if answer.error.is_empty() { return }
+    let .Some(a) = w.asks.rows.get_cloned(part[6..part.len()].clone()) else { return }
+    let _ = w.asks.edit(a.id, { mut x => x.answer = "${x.answer} It did not arrive: ${answer.error}" })
+    w.touch("turn:${a.turn}")
+}
+
+/// `POST /asks/<id>/...` for a question of a running turn.
+pub fn World.request_act(mut w: World, q: Req, a: Ask) -> Reply needs { Change } {
+    let .Some(r) = a.request else { return .Missing }
+    if r.kind == .Question { return w.questions_act(q, a, r) }
+    let yes = q.at(2) == "accept"
+    if !yes && q.at(2) != "decline" { return .Missing }
+    w.reply_to(a, wire.Reply { yes })
+    w.close_request(a.clone(), q.user, if yes { "Accepted." } else { "Declined." })
+    .Done
+}
+
+/// A question above the composer or on the page with all questions.
+pub fn World.draw_request(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request) {
+    if r.despite == wire.MCP_ASKS {
+        kit.say(mut h, "small muted", "${r.by} asks for input. Never enter a password or key here.")
+        if r.link.starts_with("https://") && check_address(r.link).is_ok() { kit.elem(mut h, "a", [("href", r.link.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("class", "link"), ("data-c", "mcp.question-link")], "Open ${host_of_url(r.link)}") }
+    }
+    if !r.by.is_empty() {
+        kit.div(mut h, "line")
+        kit.icon(mut h, "party/ichor")
+        kit.elem(mut h, "b", [], r.by)
+        kit.elem(mut h, "span", [("class", "muted small")], "works for this thread")
+        if !r.by_item.is_empty() { kit.elem(mut h, "a", [("class", "link small"), ("data-c", "question.helper"), ("href", "/t/${a.thread}#i-${item_key(a.turn, r.by_item)}")], "Its work") }
+        kit.end(mut h)
+    }
+    if r.kind == .Question { w.draw_questions(mut h, a, r); return }
+    kit.say(mut h, "plain", r.detail)
+    kit.div(mut h, "line")
+    kit.button(mut h, "mcp.accept", "Accept", "check", .Main, .Post("/asks/${a.id}/accept"))
+    kit.button(mut h, "mcp.decline", "Decline", "x", .Plain, .Post("/asks/${a.id}/decline"))
+    kit.end(mut h)
+}
+
+/// An answered question in the thread, or an old request for permission. It opens to all of it.
+pub fn World.draw_asked(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
+    if i.tool != ASKED_TOOL { return false }
+    let .Some(a) = w.asks.rows.get_cloned(i.input) else { return false }
+    let .Some(r) = a.request else { return false }
+    let who = if a.by.is_empty() { "" } else { w.name_from(a.by) }
+    kit.open(mut h, "details", [("class", "step asked"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "asked.open")])
+    kit.icon(mut h, if r.kind == .Question { "chat/amber" } else { "key/amber" })
+    kit.elem(mut h, "span", [("class", "name")], short(one_line(a.question), 120))
+    kit.close(mut h, "summary")
+    kit.div(mut h, "asked-body stack")
+    if r.kind == .Question { draw_answered(mut h, r, a.answer) } else {
+        kit.elem(mut h, "pre", [("class", "ask-detail"), ("tabindex", "0")], r.detail)
+        kit.say(mut h, "plain", a.answer)
+    }
+    if !who.is_empty() { kit.say(mut h, "muted small", who) }
+    kit.end(mut h)
+    kit.close(mut h, "details")
+    true
+}

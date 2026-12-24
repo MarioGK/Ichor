@@ -1,0 +1,28 @@
+/// The mark of the brand, in one place. The files are the ones of the brand: `web/icon.svg` with silver wings for a dark
+/// ground and `web/icon-light.svg` for a light one (tab, menu, sign-in, start page), `web/app-192.png`, `web/app-512.png`
+/// and `web/app-maskable-512.png` (installed app, notifications), `web/app-touch-180.png` (iPhone and iPad) and
+/// `web/badge-96.png` (the small white shape that Android shows), `web/icon-mono.svg` (one color, for pinned tabs of Safari)
+/// and `web/wordmark.svg` with `web/wordmark-light.svg` (mark and name, at the sign-in and on the start page). A new drawing replaces these files and nothing else.
+namespace brain
+
+/// `lit` puts its light around it: at the sign-in and on the start page, not in the menu. The styles show the one of the two
+/// that fits the mode.
+pub fn brand_mark(mut h: http.HtmlBuf, files: str, size: u64, lit: bool = false) {
+    for (file, ground) in [("icon.svg", "on-dark"), ("icon-light.svg", "on-light")] {
+        kit.open(mut h, "img", [("class", "brand-mark $ground${if lit { " lit" } else { "" }}"), ("src", file_address(file, files)), ("width", "$size"), ("height", "$size"), ("alt", "")])
+    }
+}
+
+/// The mark with the name beside it.
+pub fn brand_word(mut h: http.HtmlBuf, files: str) {
+    for (file, ground) in [("wordmark.svg", "on-dark"), ("wordmark-light.svg", "on-light")] {
+        kit.open(mut h, "img", [("class", "brand-mark brand-word $ground lit"), ("src", file_address(file, files)), ("width", "280"), ("height", "80"), ("alt", "Ichor")])
+    }
+}
+
+/// The signs of the tab: a tab strip is dark or light as the device says, whatever the mode of the page is.
+pub fn brand_tab(mut h: http.HtmlBuf, files: str) {
+    kit.open(mut h, "link", [("rel", "icon"), ("type", "image/svg+xml"), ("media", "(prefers-color-scheme: dark)"), ("href", file_address("icon.svg", files))])
+    kit.open(mut h, "link", [("rel", "icon"), ("type", "image/svg+xml"), ("media", "(prefers-color-scheme: light)"), ("href", file_address("icon-light.svg", files))])
+    kit.open(mut h, "link", [("rel", "mask-icon"), ("color", "#d41328"), ("href", file_address("icon-mono.svg", files))])
+}

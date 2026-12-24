@@ -1,0 +1,449 @@
+/// The folder of a thread whose project is a folder of this server. The thread works in that folder itself, or it gets a
+/// folder of its own with the same layout: a worktree for each chosen repository, all on the branch of the thread, and
+/// links to the files beside them.
+///
+///     suites/<project>/<thread>        the folder, and
+///     suites/<project>/<thread>.json   what is in it
+///
+/// When folders from elsewhere belong to the project, the folder begins at the deepest one that holds all of them.
+namespace agent
+
+/// What a thread has, written down when its folder is complete.
+@derive(std.Json)
+pub struct SuiteNote {
+    pub folder: str = "",
+    pub branch: str = "",
+    pub base: str = "",
+    /// Where the project is, from the folder of the thread. Empty when it is that folder.
+    pub inner: str = "",
+    pub repos: Vec<SuiteTree> = [],
+    /// The command that made it, and the one that takes it down.
+    pub create: str = "",
+    pub remove: str = "",
+}
+/// `path` is the one in the project, `from` the repository of the person, and `to` the worktree, both as whole paths.
+@derive(std.Json)
+pub struct SuiteTree { pub path: str = "", pub from: str = "", pub to: str = "", pub at: str = "" }
+
+/// A layout command may take this long.
+priv const LAYOUT_SECONDS: u64 = 600
+
+priv struct SuitePlace { thread: str, base: str, branch: str, suite: wire.Suite, root: str, folder: str, lock: str }
+
+priv fn suite_place(setup: Setup, place: wire.Place) -> SuitePlace needs { std.sys.Fs } fails { Refused } {
+    let .Project { thread, base, branch, suite, .. } = place else { fail Refused { text: "This is no project." } }
+    check_id(thread)?
+    if !branch.is_empty() { check_branch(branch)? }
+    if !base.is_empty() { check_branch(base)? }
+    let folder = registered_folder(setup, suite.folder) catch { _ => fail Refused { text: "The folder of the project is gone: ${suite.folder}" } }
+    if !is_folder(folder) { fail Refused { text: "The folder of the project is gone: ${suite.folder}" } }
+    let key = url_key(folder)
+    SuitePlace { thread: thread.clone(), base: base.clone(), branch: branch.clone(), suite: suite.clone(), root: "${setup.data}/suites/$key/$thread", folder, lock: "folder-$key" }
+}
+
+pub fn suite_folder(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let p = suite_place(setup, place)?
+    let f = Folder { path: p.folder.clone(), lock: p.lock.clone() }
+    if !p.suite.here {
+        let note = suite_ready(setup, p)?
+        f.path = suite_path(p.root, note.inner)
+        if p.suite.one {
+            f.path = suite_target(note.repos, p.suite.repo)?
+        } else {
+            for r in note.repos { f.repos.push(r.at.clone()) }
+            f.repos.append_move(modules_in(note))
+        }
+    } else {
+        let trees: Vec<SuiteTree> = []
+        for r in suite_sources(setup, p) {
+            let from = source_path(p, r)
+            let at = if r.added { up_to(p.folder, from) } else { r.path.clone() }
+            trees.push(SuiteTree { path: r.path.clone(), at: at.clone(), to: from.clone() })
+            if !p.suite.one {
+                f.repos.push(at.clone())
+                for m in module_paths(from) { f.repos.push(suite_path(at, m)) }
+            }
+        }
+        if p.suite.one { f.path = suite_target(trees, p.suite.repo)? }
+    }
+    if has("${f.path}/.git") && git_ok(setup, f.path, ["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        f.base = here_base(setup, f.path, p.base)
+        f.branch = (git(setup, f.path, ["branch", "--show-current"]) ?? "").trim()
+    }
+    f
+}
+
+priv fn suite_path(a: str, b: str) -> str { if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a/$b" } }
+
+priv fn suite_target(trees: Vec<SuiteTree>, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    for t in trees {
+        if t.path == path { return t.to.clone() }
+        for m in module_paths(t.to) { if suite_path(t.path, m) == path { return suite_path(t.to, m) } }
+    }
+    fail Refused { text: "This thread does not have the repository $path." }
+}
+
+/// What the work in a repository of a person is compared with: the branch of the remote, the branch here, its main branch, or
+/// the last commit.
+pub fn here_base(setup: Setup, repo: str, base: str) -> str needs { std.sys.Process } {
+    if !base.is_empty() {
+        if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/$base"]) { return "origin/$base" }
+        if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$base"]) { return base.clone() }
+    }
+    let main = (git(setup, repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) ?? "").trim()
+    if !main.is_empty() { return main }
+    for name in ["main", "master"] { if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$name"]) { return name.clone() } }
+    "HEAD"
+}
+
+// --- What is in it ---
+
+/// Every repository of the project that can have a worktree.
+priv fn suite_sources(setup: Setup, p: SuitePlace) -> Vec<wire.ProjectRepo> needs { std.sys.Process, std.sys.Fs } {
+    let ignore = file_ignores(p.folder)
+    project_repos(setup, p.folder, p.suite.more, ignore).filter { r => r.state == "git" && !r.empty && !r.module }
+}
+
+priv fn source_path(p: SuitePlace, r: wire.ProjectRepo) -> str { if r.added { r.path.clone() } else { suite_path(p.folder, r.path) } }
+
+/// The file with settings of a folder, as JSON.
+priv fn project_json(folder: str) -> wire.ProjectFile needs { std.sys.Fs } {
+    for name in wire.PROJECT_FILES {
+        if !has("$folder/$name") { continue }
+        let path = inside(folder, name) catch { _ => return wire.ProjectFile {} }
+        let st = std.sys.Fs.stat(path) catch { _ => return wire.ProjectFile {} }
+        if st.kind != .File || st.len > wire.PROJECT_FILE_BYTES { return wire.ProjectFile {} }
+        return wire.read_project_file(name, std.sys.Fs.read_text(path) ?? "")
+    }
+    wire.ProjectFile {}
+}
+pub fn file_ignores(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    project_json(folder).ignore.map { p => ignored_path(p) }
+}
+
+/// The repositories for a new folder: those that a person chose, or all when they are few. The project itself always comes
+/// along when it is a repository.
+priv fn suite_choice(setup: Setup, p: SuitePlace) -> Vec<wire.ProjectRepo> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let all = suite_sources(setup, p)
+    let others = all.filter { r => !r.path.is_empty() }
+    let out = all.filter { r => r.path.is_empty() }
+    if p.suite.chosen {
+        for want in p.suite.repos {
+            if want.is_empty() { continue }
+            let .Some(i) = others.find_index({ r => r.path == want }) else { fail Refused { text: "The project does not have the repository $want any more." } }
+            out.push(others[i].clone())
+        }
+    } else if others.len() <= wire.SUITE_USUAL { out.append_cloned(others) }
+    out
+}
+
+/// The deepest folder that holds both.
+priv fn shared_folder(a: str, b: str) -> str {
+    let out = ""
+    let (x, y) = (a.split("/"), b.split("/"))
+    for i in 1..std.num.min(x.len(), y.len()) { if x[i] != y[i] { break }; out = "$out/${x[i]}" }
+    if out.is_empty() { "/" } else { out }
+}
+
+/// The path of `full` from the folder `root` that holds it. Empty for the folder itself.
+priv fn suite_below(root: str, full: str) -> str { if full == root { "" } else { full[if root == "/" { 1 } else { root.len() + 1 }..full.len()].clone() } }
+
+priv fn suite_note(root: str) -> Option<SuiteNote> needs { std.sys.Fs } { (try std.json.decode<SuiteNote>(std.sys.Fs.read_text("$root.json") ?? "")).ok() }
+priv fn keep_suite_note(root: str, n: SuiteNote) needs { std.sys.Fs } fails { Refused } { std.sys.Fs.write_atomic("$root.json", std.json.encode(n)) catch { e => fail refused(e) } }
+
+/// The folder of a thread, made when it is missing or when a part of it is gone.
+priv fn suite_ready(setup: Setup, p: SuitePlace) -> SuiteNote needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if suite_note(p.root) is .Some(n) { if is_folder(suite_path(p.root, n.inner)) && !n.repos.any({ r => !has("${r.to}/.git") }) { return n } }
+    let held = hold(setup, p.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    make_suite(setup, p)?
+}
+
+/// Lays the folder out. Whatever goes wrong, nothing of it stays.
+pub fn make_suite(setup: Setup, p: SuitePlace) -> SuiteNote needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let old = suite_note(p.root)
+    let trees: Vec<SuiteTree> = []
+    let inner = ""
+    if old is .Some(n) {
+        // The same repositories in the same places as before.
+        inner = n.inner.clone()
+        for r in n.repos { trees.push(SuiteTree { path: r.path.clone(), from: r.from.clone(), to: r.to.clone(), at: r.at.clone() }) }
+    } else {
+        let repos = suite_choice(setup, p)?
+        let anchor = p.folder.clone()
+        for r in repos { anchor = shared_folder(anchor, source_path(p, r)) }
+        if anchor == "/" { fail Refused { text: "The repositories of this project share no folder, so they cannot be laid out together." } }
+        inner = suite_below(anchor, p.folder)
+        for r in repos {
+            let from = source_path(p, r)
+            let to = suite_path(p.root, suite_below(anchor, from))
+            trees.push(SuiteTree { path: r.path.clone(), at: if r.added { up_to(suite_path(p.root, inner), to) } else { r.path.clone() }, from, to })
+        }
+    }
+    trees.sort_by({ a, b => a.to.len().cmp(b.to.len()) })
+    let note = SuiteNote { folder: p.folder.clone(), branch: p.branch.clone(), base: p.base.clone(), inner, repos: trees }
+    if !p.suite.bare { let (create, remove) = layout_of(p.folder); note.create = create; note.remove = remove }
+    let fresh = !is_folder(p.root)
+    let made: Vec<SuiteTree> = []
+    let tried = try {
+        make_folder(p.root)?
+        if note.create.is_empty() { lay_out(setup, p, note, mut made)? } else { lay_out_by_command(setup, p, note, mut made)? }
+        link_files(p, note)?
+        keep_suite_note(p.root, note)?
+    }
+    if tried is .Err(e) {
+        for m in made { let _ = git_ok(setup, m.from, ["worktree", "remove", "--force", m.to.clone()]) }
+        if fresh { let _ = try std.sys.Fs.remove_tree(p.root) }
+        for m in made { let _ = git_ok(setup, m.from, ["worktree", "prune"]) }
+        fail e.clone()
+    }
+    note
+}
+
+/// From one folder to another, such as `../lib`.
+priv fn up_to(from: str, to: str) -> str {
+    let shared = shared_folder(from, to)
+    let up = suite_below(shared, from)
+    let out = ""
+    if !up.is_empty() { for _ in up.split("/") { out.push("../") } }
+    "$out${suite_below(shared, to)}"
+}
+
+priv fn lay_out(setup: Setup, p: SuitePlace, n: SuiteNote, mut made: Vec<SuiteTree>) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    for t in n.repos {
+        if has("${t.to}/.git") { continue }
+        make_folder(std.path.parent(t.to) ?? p.root)?
+        let _ = git(setup, t.from, ["worktree", "prune"])?
+        add_worktree(setup, p, t)?
+        made.push(SuiteTree { from: t.from.clone(), to: t.to.clone() })
+        fill_suite_modules(setup, t.to, p.suite.modules)?
+    }
+}
+
+/// A worktree on the branch of the thread. It starts from the base branch where the repository has it, and else from the
+/// main branch of the repository.
+priv fn add_worktree(setup: Setup, p: SuitePlace, t: SuiteTree) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let name = p.branch.clone()
+    let args: Vec<str> = ["worktree", "add", "--quiet"]
+    if !p.suite.sparse.is_empty() { args.push("--no-checkout") }
+    if git_ok(setup, t.from, ["show-ref", "--verify", "--quiet", "refs/heads/$name"]) { for a in [t.to.clone(), name] { args.push(a.clone()) } } else {
+        for a in ["--no-track", "-b", name, t.to.clone(), here_base(setup, t.from, p.base)] { args.push(a.clone()) }
+    }
+    let _ = git(setup, t.from, args)?
+    if p.suite.sparse.is_empty() { return }
+    if (try sparse_files(setup, p, t)) is .Err(e) {
+        let _ = git_ok(setup, t.from, ["worktree", "remove", "--force", t.to.clone()])
+        fail e.clone()
+    }
+}
+
+/// Checks out only what the patterns of the file name. The project itself has to have the file. In the other repositories
+/// everything is checked out when it is missing.
+priv fn sparse_files(setup: Setup, p: SuitePlace, t: SuiteTree) needs { std.sys.Process } fails { Refused } {
+    let file = p.suite.sparse.clone()
+    if file.starts_with("/") || file.starts_with("-") || file.split("/").any({ x => x == ".." }) { fail Refused { text: "The file with the patterns must be in the project." } }
+    let list: Vec<str> = ["sparse-checkout", "set", "--no-cone"]
+    for line in (git(setup, t.to, ["show", "HEAD:$file"]) ?? "").lines() { let l = line.trim(); if !l.is_empty() && !l.starts_with("#") && !l.starts_with("-") { list.push(l.clone()) } }
+    if list.len() == 3 {
+        if t.path.is_empty() { fail Refused { text: "The project has no file $file with patterns for a sparse checkout." } }
+    } else { let _ = git(setup, t.to, list)? }
+    let _ = git(setup, t.to, ["read-tree", "-m", "-u", "HEAD"])?
+}
+
+/// Git takes submodules from folders of this machine only when it is told so. The repository is one of the person, so its
+/// submodules may be too. Most of the work goes on without them, so a failure is no reason to stop.
+priv fn fill_suite_modules(setup: Setup, path: str, which: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if which == "off" || !has("$path/.gitmodules") { return }
+    let args: Vec<str> = ["-c", "protocol.file.allow=always", "submodule", "update", "--init"]
+    if which != "top" { args.push("--recursive") }
+    let _ = git_ok(setup, path, args)
+}
+
+/// Everything of a plain folder that is no repository is a link, so threads share it. A repository that the thread does not
+/// have is left out.
+priv fn link_files(p: SuitePlace, n: SuiteNote) needs { std.sys.Fs } fails { Refused } {
+    let project = suite_path(p.root, n.inner)
+    if has("$project/.git") { return }
+    make_folder(project)?
+    link_level(p, n, "", 3)?
+}
+
+priv fn link_level(p: SuitePlace, n: SuiteNote, folder: str, deep: u64) needs { std.sys.Fs } fails { Refused } {
+    let to = suite_path(suite_path(p.root, n.inner), folder)
+    make_folder(to)?
+    for e in (std.sys.Fs.list(suite_path(p.folder, folder)) catch { e => fail refused(e) }) {
+        let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        let from = "${p.folder}/$path"
+        if (try std.sys.Fs.lstat("$to/${e.name}")) is .Ok(_) || has("$from/.git") { continue }
+        if e.kind == .Dir && deep > 1 && holds_repo(from, deep - 1) { link_level(p, n, path, deep - 1)?; continue }
+        std.sys.Fs.symlink(from, "$to/${e.name}") catch { e => fail refused(e) }
+    }
+}
+
+priv fn holds_repo(path: str, deep: u64) -> bool needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(path) ?? []) { if e.kind == .Dir && (has("$path/${e.name}/.git") || (deep > 1 && holds_repo("$path/${e.name}", deep - 1))) { return true } }
+    false
+}
+
+// --- The commands of the project ---
+
+pub fn layout_of(folder: str) -> (str, str) needs { std.sys.Fs } {
+    let v = project_json(folder)
+    (v.create, v.remove)
+}
+
+priv fn layout_env(setup: Setup, p: SuitePlace, n: SuiteNote) -> Vec<str> {
+    let list: Vec<str> = []
+    for r in n.repos { list.push(r.from.clone()) }
+    let env = setup.env.clone()
+    for x in [("PROJECT_ROOT", p.folder.clone()), ("WORKTREE_ROOT", p.root.clone()), ("WORKTREE_PROJECT_PATH", suite_path(p.root, n.inner)), ("WORKTREE_BRANCH", p.branch.clone()), ("WORKTREE_BASE", p.base.clone()), ("WORKTREE_REPOSITORIES", std.text.join(list, "\n"))] {
+        env = with_env(with_env(env, "T3_${x.0}", x.1), "ICHOR_${x.0}", x.1)
+    }
+    env
+}
+
+priv fn run_layout(setup: Setup, p: SuitePlace, n: SuiteNote, command: str) needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", command.clone()]
+    cmd.cwd = p.folder.clone()
+    cmd.env = .Some(layout_env(setup, p, n))
+    cmd.timeout_ns = LAYOUT_SECONDS * 1_000_000_000
+    cmd.stderr = .MergeStdout
+    let out = std.sys.Process.run_status(cmd) catch { e => fail Refused { text: if e.kind is .TimedOut { "The layout command took longer than ${LAYOUT_SECONDS / 60} minutes." } else { "The layout command did not start: $e" } } }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: "The layout command failed.\n${clip(out.stdout.trim(), 4000)}" } }
+}
+
+/// The command fills the folder. What it checked out has to be a worktree of the right repository on the right branch.
+priv fn lay_out_by_command(setup: Setup, p: SuitePlace, n: SuiteNote, mut made: Vec<SuiteTree>) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    for t in n.repos { let _ = git(setup, t.from, ["worktree", "prune"])? }
+    let missing: Vec<SuiteTree> = []
+    for t in n.repos { if !has("${t.to}/.git") { missing.push(t.clone()) } }
+    let ran = try run_layout(setup, p, n, n.create)
+    for t in missing { if has("${t.to}/.git") { made.push(SuiteTree { from: t.from.clone(), to: t.to.clone() }) } }
+    if ran is .Err(e) { fail e.clone() }
+    for t in n.repos {
+        let name = if t.path.is_empty() { "the project" } else { t.path.clone() }
+        if !has("${t.to}/.git") { fail Refused { text: "The layout command did not check out $name at ${t.to}." } }
+        let common = (git(setup, t.to, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) ?? "").trim()
+        let mine = (git(setup, t.from, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) ?? "-").trim()
+        if common != mine { fail Refused { text: "The layout command made something else than a worktree of $name." } }
+        let on = (git(setup, t.to, ["branch", "--show-current"]) ?? "").trim()
+        if on != p.branch { fail Refused { text: "The layout command left $name on the branch $on and not on ${p.branch}." } }
+    }
+}
+
+// --- Its state ---
+
+/// Submodules that are checked out in the worktrees, from the folder in which the thread works.
+priv fn modules_in(n: SuiteNote) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for r in n.repos { for m in module_paths(r.to) { out.push(suite_path(r.at, m)) } }
+    out
+}
+
+/// The paths in `.gitmodules` that are checked out.
+priv fn module_paths(repo: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for line in (std.sys.Fs.read_text("$repo/.gitmodules") ?? "").lines() {
+        let l = line.trim()
+        if !l.starts_with("path") { continue }
+        let at = l.find("=") catch { _ => continue }
+        let path = l[at + 1..l.len()].trim().clone()
+        if !path.is_empty() && !path.starts_with("/") && !path.split("/").any({ x => x == ".." }) && has("$repo/$path/.git") { out.push(path) }
+    }
+    out
+}
+
+pub fn suite_state(setup: Setup, place: wire.Place) -> wire.SuiteState needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let p = suite_place(setup, place)?
+    let s = wire.SuiteState { path: p.folder.clone() }
+    let trees: Vec<SuiteTree> = []
+    if p.suite.here { for r in suite_sources(setup, p) { trees.push(SuiteTree { path: r.path.clone(), at: if r.added { up_to(p.folder, source_path(p, r)) } else { r.path.clone() }, to: source_path(p, r) }) } } else {
+        let n = suite_ready(setup, p)?
+        s.path = suite_path(p.root, n.inner)
+        for r in n.repos { trees.push(SuiteTree { path: r.path.clone(), at: r.at.clone(), to: r.to.clone() }) }
+        for r in suite_sources(setup, p) { if !n.repos.any({ x => x.path == r.path }) { s.others.push(r.path.clone()) } }
+    }
+    for t in trees {
+        s.repos.push(repo_state(setup, p, t, false))
+        for m in module_paths(t.to) { s.repos.push(repo_state(setup, p, SuiteTree { path: suite_path(t.path, m), at: suite_path(t.at, m), to: "${t.to}/$m" }, true)) }
+    }
+    s
+}
+
+priv fn repo_state(setup: Setup, p: SuitePlace, t: SuiteTree, module: bool) -> wire.SuiteRepo needs { std.sys.Process, std.sys.Fs } {
+    let r = wire.SuiteRepo { path: t.path.clone(), at: t.at.clone(), module, remote: remote_of(setup, t.to), branch: (git(setup, t.to, ["branch", "--show-current"]) ?? "").trim() }
+    r.base = here_base(setup, t.to, if module { "" } else { p.base })
+    let two = (git(setup, t.to, ["rev-list", "--left-right", "--count", "${r.base}...HEAD"]) ?? "").trim().split("\t")
+    if two.len() == 2 { r.behind = std.num.parse_u64(two[0]) ?? 0; r.ahead = std.num.parse_u64(two[1]) ?? 0 }
+    r.files = zero_list(git(setup, t.to, ["status", "--porcelain", "-z", "--no-renames"]) ?? "").len()
+    for line in zero_list(git(setup, t.to, ["diff", "HEAD", "--numstat", "--no-renames", "-z"]) ?? "") {
+        let part = line.split("\t")
+        if part.len() >= 3 { r.added += std.num.parse_u64(part[0]) ?? 0; r.removed += std.num.parse_u64(part[1]) ?? 0 }
+    }
+    if !r.branch.is_empty() { r.pushed = (git(setup, t.to, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/${r.branch}"]) ?? "x").trim() == (git(setup, t.to, ["rev-parse", "HEAD"]) ?? "y").trim() }
+    r
+}
+
+/// Adds a repository to the folder of a thread that exists already.
+pub fn suite_join(setup: Setup, place: wire.Place, path: str) -> wire.SuiteState needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let p = suite_place(setup, place)?
+    if p.suite.here { fail Refused { text: "This thread works in the folder of the project, which has every repository." } }
+    let n = suite_ready(setup, p)?
+    let held = hold(setup, p.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let all = suite_sources(setup, p)
+    let .Some(i) = all.find_index({ r => r.path == path }) else { fail Refused { text: "The project does not have the repository $path." } }
+    if n.repos.any({ r => r.path == path }) { return suite_state(setup, place)? }
+    let from = source_path(p, all[i])
+    // The folder of the thread begins at some folder of the server, and only what is below it has a place.
+    let anchor = if n.inner.is_empty() { p.folder.clone() } else { p.folder[0..p.folder.len() - n.inner.len() - 1].clone() }
+    if from != anchor && !from.starts_with("$anchor/") { fail Refused { text: "$path lies outside of $anchor, so it has no place in the folder of this thread. A new thread can have it." } }
+    let to = suite_path(p.root, suite_below(anchor, from))
+    let t = SuiteTree { path: path.clone(), at: if all[i].added { up_to(suite_path(p.root, n.inner), to) } else { path.clone() }, from, to }
+    make_folder(std.path.parent(t.to) ?? p.root)?
+    add_worktree(setup, p, t)?
+    fill_suite_modules(setup, t.to, p.suite.modules)?
+    n.repos.push(t)
+    keep_suite_note(p.root, n)?
+    suite_state(setup, place)?
+}
+
+/// Takes a repository out of the folder of a thread. The branch stays, and work that is not committed keeps it here.
+pub fn suite_part(setup: Setup, place: wire.Place, path: str) -> wire.SuiteState needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let p = suite_place(setup, place)?
+    if p.suite.here { fail Refused { text: "This thread works in the folder of the project." } }
+    let n = suite_ready(setup, p)?
+    let held = hold(setup, p.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let .Some(i) = n.repos.find_index({ r => r.path == path }) else { return suite_state(setup, place)? }
+    if path.is_empty() { fail Refused { text: "The project itself stays." } }
+    check_removal(setup, n.repos[i].to)?
+    if !git(setup, n.repos[i].to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in $path that are not committed." } }
+    let _ = git(setup, n.repos[i].from, ["worktree", "remove", "--force", n.repos[i].to.clone()])?
+    n.repos = n.repos.filter { r => r.path != path }
+    keep_suite_note(p.root, n)?
+    suite_state(setup, place)?
+}
+
+/// Removes the folder of a finished thread. Work that is not committed stays, and the branches stay in any case.
+pub fn forget_suite(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let p = suite_place(setup, place)?
+    if p.suite.here { return }
+    let .Some(n) = suite_note(p.root) else { return }
+    let held = hold(setup, p.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    for r in n.repos { if has("${r.to}/.git") { if !git(setup, r.to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in ${if r.path.is_empty() { "the project" } else { r.path }} that are not committed." } } } }
+    for r in n.repos { if has("${r.to}/.git") { check_removal(setup, r.to)? } }
+    // The command goes first, while everything is still there. It belongs to the one that laid the folder out.
+    if !n.remove.is_empty() && !p.suite.bare { run_layout(setup, p, n, n.remove)? }
+    let i = n.repos.len()
+    while i > 0 {
+        i -= 1
+        if has(n.repos[i].to) { let _ = git(setup, n.repos[i].from, ["worktree", "remove", "--force", n.repos[i].to.clone()])? }
+        let _ = git_ok(setup, n.repos[i].from, ["worktree", "prune"])
+    }
+    // Links are taken away as links, so the files of the project stay.
+    std.sys.Fs.remove_tree(p.root) catch { e => fail refused(e) }
+    std.sys.Fs.remove("${p.root}.json") catch { e => fail refused(e) }
+}

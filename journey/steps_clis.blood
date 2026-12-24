@@ -1,0 +1,296 @@
+/// The programs of the providers: installing the official releases, and updating them. The agents of these steps
+/// find only copies in the folder of the journey, so no program of this machine is ever changed.
+namespace journey
+
+pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    if std.sys.Env.var_non_empty("ICHOR_SKIP_MODELS").is_some() || std.sys.Env.var_non_empty("ICHOR_JOURNEY_ONLY_AGY").is_some() {
+        b.step("Install older official programs in the isolated agent homes without starting a model")?
+        cli_ground(mut w)?
+        b.open("${w.origin}/settings/providers")?
+        cli_old(mut b)?
+        cli_update(mut b, w)?
+        cli_service(mut b, w)?
+        cli_alone(mut b, mut w)?
+        ops_update_all(mut b, mut w)?
+        b.step("Claude answers after installation")?
+        fail Fault.Missing("Claude calls are disabled for this run")
+    }
+    b.step("Servers start with old programs, or without any")?
+    cli_ground(mut w)?
+    b.open("${w.origin}/settings/providers")?
+    cli_old(mut b)?
+    cli_install(mut b, w)?
+    cli_update(mut b, w)?
+    cli_service(mut b, w)?
+    cli_alone(mut b, mut w)?
+    cli_first(mut b, mut w)?
+    ops_update_all(mut b, mut w)?
+}
+
+/// The worker shows the old OpenCode that it has.
+priv fn cli_old(mut b: Browser) needs { Drive } fails { Fault } {
+    provider_wait(mut b, "the old OpenCode", "${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent === '2.6.5'", 90)?
+}
+
+/// Runs a shell command for the ground of a step. `env` is for values that nobody may read in the list of processes.
+fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "set -euo pipefail; $command"]
+    if !env.is_empty() {
+        let all: Vec<str> = []
+        for v in std.sys.Env.vars() { if !env.any({ e => e.starts_with("${v.0}=") }) { all.push("${v.0}=${v.1}") } }
+        all.append_cloned(env)
+        c.env = .Some(all)
+    }
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("$what: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
+}
+
+/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Ichor installed and an old
+/// Codex from npm. The server for bots has a Codex that is too old, in the folder of Bun, which is not there.
+priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
+    w.stop_agents()?
+    let bin = "${w.folder}/plain-bin"
+    // A folder with none but programs of providers makes grep fail, and that is fine.
+    cli_run("""
+        mkdir -p '$bin'; tools='${here("out/journey/tools")?}'
+        for n in node npm npx; do ln -s "$$(readlink -f "$$tools/$$n")" '$bin'/$$n; done
+        own='claude|codex|agy|opencode|bun'; IFS=:
+        for d in $$PATH; do
+            case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
+            find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x | grep -vE "/($$own)$$" | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done || true
+        done
+        """, "the folder of plain programs cannot be made")?
+    cli_run("""
+        export PATH='$bin'; t='${w.folder}/workers/data/tools'; mkdir -p "$$t/opencode/2.6.5" "$$t/bin"
+        curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.6.5/opencode-linux-x64.tar.gz | tar xz -C "$$t/opencode/2.6.5"; ln -s "$$t/opencode/2.6.5/opencode" "$$t/bin/opencode"
+        export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @openai/codex@0.178.0 &
+        b='${w.folder}/bots/.bun/install/global'; mkdir -p "$$b" '${w.folder}/bots/.bun/bin'
+        HOME='${w.folder}/bots' npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$$b" @openai/codex@0.150.0; wait
+        ln -s "$$b/node_modules/.bin/codex" '${w.folder}/bots/.bun/bin/codex'
+        """, "old programs cannot be fetched")?
+    // `World.start_agent` puts the folder with the real programs in front of PATH, and this replaces it.
+    w.agent_env = ["PATH=$$ROLE/npm/bin:$$ROLE/.bun/bin:$bin", "NPM_CONFIG_PREFIX=$$ROLE/npm"]
+    w.start_agents_again()?
+}
+
+/// Keeps every text about progress that the page shows, because a fast line leaves one there only for a moment.
+priv fn cli_follow(mut b: Browser) needs { Drive } fails { Fault } {
+    let _ = b.read("""
+        (() => {
+          window.progress = ''
+          const look = () => { const m = document.querySelector('#provider')?.innerText.match(/Installing, \\d+ of \\d+ MB/); if (m) window.progress = m[0] }
+          new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true })
+          return 'ok'
+        })()
+        """)?
+}
+
+priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("What is not installed is in a list of its own")?
+    b.wait_for("the programs that are not there", "document.querySelector('.provider-missing summary')?.innerText.startsWith('Not installed')")?
+    b.click("providers.missing")?
+    b.see("Not installed", ".provider-missing[open]")?
+    b.step("A damaged download is refused, and nothing of it is installed or started")?
+    // The real curl gets the real release, and then one byte more is in the file.
+    let curl = "${w.folder}/plain-bin/curl"
+    let whole = std.sys.Fs.resolve(curl) catch { _ => fail Fault.Missing("curl is not installed") }
+    make_folder("${w.folder}/damage")?
+    w.write("damage/curl", """
+        #!/usr/bin/env bash
+        to=''; last=''
+        for word in "$$@"; do if [[ $$last == -o ]]; then to=$$word; fi; last=$$word; done
+        '$whole' "$$@" || exit
+        if [[ $$to == */archive ]]; then printf x >> "$$to"; fi
+        """)?
+    cli_run("chmod 700 '${w.folder}/damage/curl'; ln -sfn '${w.folder}/damage/curl' '$curl'", "the download cannot be damaged")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
+    b.click_for("provider.install", .Text("Installing"))?
+    let refused = try provider_wait(mut b, "the refusal with the checksum", "/The download is not the file that was announced, so it was not installed\\. Its checksum is [0-9a-f]{64}/.test(document.querySelector('#provider').innerText)", 240)
+    cli_run("ln -sfn '$whole' '$curl'", "curl cannot come back")?
+    refused?
+    b.look("provider-damaged")?
+    cli_run("cd '${w.folder}/workers/data/tools'; [ ! -L bin/agy ]; [ -z \"$$(find . -path '*antigravity*' -type f)\" ]; [ -z \"$$(pgrep -f '^${w.folder}/workers/data/tools/antigravity/')\" ]", "something of the damaged program is there")?
+    b.open("${w.origin}/settings/providers")?
+    b.click("providers.missing")?
+
+    // The largest one, so that there is time to stop it.
+    b.step("Install Antigravity from the page, stop it, and install it again")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
+    b.see("Ichor can install the official program on Work server", "#provider")?
+    b.see("Antigravity needs 1.25 GB of free space.", "#provider")?
+    b.look("provider-install")?
+    cli_follow(mut b)?
+    b.click_for("provider.install", .Text("Installing"))?
+    b.click_for("provider.cancel", .Text("The installation was stopped."))?
+    b.click_for("provider.install", .Text("Installing"))?
+    provider_wait(mut b, "the progress in bytes", "window.progress", 180)?
+    provider_wait(mut b, "Antigravity with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 240)?
+    b.look("provider-installed")?
+
+    b.step("Install Claude Code, and let the new one answer")?
+    provider_open(mut b, w, "Work server", "Claude")?
+    b.click_for("provider.install", .Text("Installing"))?
+    provider_wait(mut b, "Claude with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
+    provider_answer(mut b, w, "claude/${w.model(.Claude)?}", "Amethyst")?
+
+    b.step("Remove a program that Ichor installed")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
+    b.click_and_answer("provider.uninstall", true, .Text("The program is not on this server."))?
+    if std.sys.Fs.exists("${w.folder}/workers/data/tools/antigravity") ?? true { fail Fault.Wrong("The program is still in the folder of the server") }
+    b.proves("t3.providers.install-cli")
+}
+
+priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A version that is too old is named, with the command to copy")?
+    provider_open(mut b, w, "Bot server", "Codex")?
+    provider_wait(mut b, "the reason and the command", "(t => t.includes('Ichor does not support version 0.150.0.') && t.includes('Ichor cannot run its updater here') && t.includes('bun add -g @openai/codex@latest'))(document.querySelector('#provider').innerText)", 60)?
+    b.look("provider-too-old")?
+
+    b.step("Update a program with what installed it")?
+    provider_open(mut b, w, "Work server", "Codex")?
+    provider_wait(mut b, "the old and the new version", "/Version \\d+\\.\\d+\\.\\d+ is out\\. This server has 0\\.178\\.0\\./.test(document.querySelector('#provider').innerText)", 60)?
+    b.see("Turns that run now keep the version that they have.", "#provider")?
+    b.step("The notice names the outdated programs and stays dismissed until the versions change")?
+    let notice = "document.querySelector('#side [data-c=\"side.updates\"]')"
+    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Codex') && $notice?.title.includes('OpenCode')", 60)?
+    b.click_for("side.updates", .Page("/settings/providers/updates"))?
+    b.click_for("updates.dismiss", .Sends("/side/dismiss-updates/"))?
+    b.wait_for("notice hidden", "!$notice")?
+    provider_open(mut b, w, "Work server", "Codex")?
+    b.wait_for("same list still dismissed after reloading", "!$notice")?
+    b.click_for("provider.update", .Text("Updating"))?
+    provider_wait(mut b, "Codex in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.') && !document.querySelector('#provider').innerText.includes('0.178.0')", 120)?
+    b.proves("t3.providers.update-cli")
+
+    b.step("Update everything that is old with one button")?
+    b.open(w.origin)?
+    b.wait_for("a changed list brings back the notice", "$notice?.title.includes('OpenCode')")?
+    b.proves("t3.update.provider-checks")
+    b.click_for("side.updates", .Page("/settings/providers/updates"))?
+    b.see("2.6.5", "#updates")?
+    b.see("No thread works on these servers, so nothing pauses.", "#updates")?
+    b.look("updates")?
+    b.click_and_answer("updates.all", false, .Any)?
+    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("OpenCode") && question.contains("nothing pauses") && question.contains("reloads last") }) { fail Fault.Wrong("The update preview did not account for each machine") }
+    b.see("2.6.5", "#updates")?
+    let old_folder = "${w.folder}/workers/data/tools/opencode"
+    cli_run("chmod 500 '$old_folder'", "the folder of OpenCode cannot be closed")?
+    let failed = try cli_failed(mut b)
+    cli_run("chmod 700 '$old_folder'", "the folder of OpenCode cannot be opened")?
+    failed?
+    b.pick("updates.one", "Retry", .Sends("/updates/one/ho_workers/opencode"))?
+    provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 400)?
+    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
+    if !real.starts_with("${w.folder}/workers/data/tools/opencode/") || real.contains("/2.6.5/") { fail Fault.Wrong("The update did not switch the worker's executable") }
+    b.see("0.150.0", "#updates")?
+    b.pick("updates.look", "Look", .Page("/codex"))?
+    b.open("${w.origin}/settings/providers/updates")?
+    b.click_for("updates.back", .Page("/settings/providers"))?
+    b.proves("t3.providers.update-all")
+}
+
+/// The service of OpenCode on the worker runs in the old version, and turns would use it.
+priv fn cli_service(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An update of OpenCode also renews its service on the server")?
+    let port = free_port()?
+    let home = "${w.folder}/workers"
+    let program = "$home/data/tools/bin/opencode"
+    cli_run("ln -sfn '$home/data/tools/opencode/2.6.5/opencode' '$program'; '$program' service set port $port; '$program' service start", "the old OpenCode service does not start", bare_env(home))?
+    let done = try cli_service_steps(mut b, w, port.to_u64())
+    cli_run("'$program' service stop", "the OpenCode service does not stop", bare_env(home))?
+    done?
+}
+
+priv fn cli_service_steps(mut b: Browser, w: World, port: u64) needs { Drive } fails { Fault } {
+    let before = cli_listener(port)?
+    if !before.contains("/2.6.5/") { fail Fault.Wrong("The service does not run in the old version: $before") }
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "http://127.0.0.1:$port")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "the button for the service", "document.querySelector('[data-c=\"provider.restart\"]')", 60)?
+    provider_wait(mut b, "the words about the service", "document.querySelector('#provider').innerText.includes('The OpenCode service on this server starts again with the new version')", 60)?
+    b.click_for("provider.update", .Sends("/update"))?
+    provider_wait(mut b, "OpenCode in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.')", 400)?
+    let after = cli_listener(port)?
+    if after.contains("/2.6.5/") || !after.starts_with("${w.folder}/workers/data/tools/opencode/") { fail Fault.Wrong("The service still runs in the old version: $after") }
+    b.look("provider-service-updated")?
+    b.fill("opencode.url", "")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    b.gone("Turns use the server at", "#provider")?
+    b.proves("t3.providers.opencode-external")
+}
+
+/// The program that listens at a port.
+priv fn cli_listener(port: u64) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "readlink -f /proc/$$(ss -ltnpH 'sport = :$port' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)/exe"]
+    let out = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("ss cannot be started: $e") }
+    (std.bytes.to_str(out.stdout) ?? "").trim().clone()
+}
+
+/// The new version has no place, so the update fails, says why and can be tried again.
+priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
+    // Without a place for the new version this is over at once.
+    b.click_and_answer("updates.all", true, .Sends("/updates/all"))?
+    provider_wait(mut b, "OpenCode failed with a reason", "(r => r?.querySelector('.wrong')?.innerText.trim() && r.innerText.includes('Retry'))([...document.querySelectorAll('#updates .update-row')].find(r => r.innerText.includes('OpenCode')))", 90)?
+    b.look("updates-failed")?
+}
+
+/// A release that rested for long enough, while nothing runs.
+priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A server updates its programs by itself after the release has rested")?
+    b.open("about:blank")?
+    w.stop_agents()?
+    // The link leads to the old OpenCode again.
+    let tools = "${w.folder}/workers/data/tools"
+    cli_run("cd '$tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode; chmod 500 bin", "the old OpenCode cannot come back")?
+    defer { let _ = try move_shell(w, tools, "chmod 700 bin") }
+    w.brain_env = ["ICHOR_RELEASE_REST_SECONDS=5"]
+    b.open("about:blank")?
+    w.restart_brain()?
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_wait(mut b, "the old OpenCode", "${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent === '2.6.5'", 60)?
+    let off = b.read("document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')")?
+    if off != "false" { fail Fault.Wrong("Updates by itself are on without a choice") }
+    b.pick("providers.auto", "Work server", .Sends("/auto"))?
+    b.wait_for("the switch of the worker is on", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
+    let began = ticks()
+    b.open("${w.origin}/settings/providers/updates")?
+    provider_wait(mut b, "the automatic installer could not replace a read-only link", "[...document.querySelectorAll('#updates .update-row')].some(e=>e.innerText.includes('OpenCode') && e.innerText.includes('Retry') && e.querySelector('[role=status]'))", 100)?
+    if ticks() < began + 5_000 || !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").contains("/2.6.5/") { fail Fault.Wrong("The release did not rest, or the failed update replaced the existing program") }
+    let retry = ticks()
+    let _ = move_shell(w, tools, "chmod 700 bin")?
+    b.open("${w.origin}/settings/providers")?
+    provider_wait(mut b, "the new OpenCode without a click", "(v => v && v !== '2.6.5')(${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent)", 150)?
+    let path = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
+    if ticks() < retry + 5_000 || !path.starts_with("$tools/opencode/") || path.contains("/2.6.5/") { fail Fault.Wrong("The delayed automatic retry did not change the worker's executable") }
+    b.proves("t3.providers.auto-update")
+    b.proves("t3.update.provider-auto")
+}
+
+/// Somebody who only wants to sign in gets the program on the way. Antigravity was removed in a step before.
+priv fn cli_first(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The first sign-in fetches the official program")?
+    b.open("about:blank")?
+    w.stop_agents()?
+    // Nobody is signed in there now.
+    cli_run("cd '${w.folder}/workers/.gemini/antigravity-cli'; if [ -e antigravity-oauth-token ]; then mv antigravity-oauth-token kept-by-the-journey; fi", "the sign-in cannot be put aside")?
+    w.start_agents_again()?
+    b.open("${w.origin}/welcome")?
+    let row = "document.querySelector('[data-agent=antigravity]')"
+    provider_wait(mut b, "servers without Antigravity", "$row?.innerText.includes('Not installed')", 60)?
+    if b.read("String($row.open)")? != "true" { b.pick("welcome.agent-toggle", "Antigravity", .Any)? }
+    b.click_for("welcome.setup", .Sends("/setup/antigravity"))?
+    provider_wait(mut b, "the program is there and wants a sign-in", "$row.innerText.includes('Not signed in')", 240)?
+    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/agy") ?? ""
+    if !real.starts_with("${w.folder}/workers/data/tools/antigravity/") { fail Fault.Wrong("The program does not come from the installation of Ichor") }
+    if b.read("String($row.open)")? != "true" { b.pick("welcome.agent-toggle", "Antigravity", .Any)? }
+    b.click_for("welcome.setup", .Any)?
+    // The link is real, and nobody uses it. It is on the page of the sign-in or right here.
+    provider_wait(mut b, "the page of Google", "[...document.querySelectorAll('[data-c=\"login.open\"], [data-c=\"welcome.signin-link\"]')].some(e => e.href.startsWith('https://accounts.google.com/'))", 60)?
+    b.proves("old.providers.install")
+}

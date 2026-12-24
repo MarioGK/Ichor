@@ -6,55 +6,75 @@ namespace kit
 priv const OUTPUT_LINES: u64 = 400
 priv const OUTPUT_BYTES: u64 = 60000
 
-/// A command. Without `exit` it is still running.
-pub fn command(mut h: http.HtmlBuf, control: str, command: str, output: str, exit: Option<i64>) {
-    row_open(mut h, "$control.command", "terminal/slate")
-    elem(mut h, "code", [("class", "what")], first_line(command))
-    match exit {
-        .None => dot(mut h, .Busy, "Running"),
-        .Some(code) => if code != 0 { badge(mut h, .Bad, "exit $code") },
-    }
-    row_body(mut h)
-    elem(mut h, "pre", [("class", "cmdline")], "$ $command")
-    if output.is_empty() { say(mut h, "diff-note", if exit is .None { "No output yet." } else { "No output." }) }
-    else { output_of(mut h, output) }
-    row_close(mut h)
-}
-
 /// What the model thought. It keeps writing until `done`.
-pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
-    row_open(mut h, "$control.thought", "brain/pink")
+pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool, later: str = "") {
+    row_open(mut h, "$control.thought", "brain/pink", later)
     elem(mut h, "span", [("class", "what")], if done { "Thought" } else { "Thinking" })
     elem(mut h, "span", [("class", "more")], first_line(text).replace("**", "").replace("`", "").replace("#", ""))
     if !done { dot(mut h, .Busy, "Thinking") }
     row_body(mut h)
     div(mut h, "thought")
-    if done { markdown(mut h, text) } else { markdown_live(mut h, text) }
+    if !later.is_empty() {} else if done { markdown(mut h, text) } else { markdown_live(mut h, text) }
     end(mut h)
     row_close(mut h)
 }
 
 /// A call of a tool. `title` says what it does, `name` is the tool.
-pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool) {
-    row_open(mut h, "$control.tool", tool_sign(name))
-    // The tools of Noe come to a model with the name of their server in front.
-    let own = if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() }
-    let bare = title.is_empty() || title == name
-    elem(mut h, "span", [("class", "what")], if bare { as_words(own) } else { title.clone() })
-    elem(mut h, "span", [("class", "more")], if bare { gist(input) } else { as_words(own) })
-    if failed { badge(mut h, .Bad, "failed") } else if !done { dot(mut h, .Busy, "Running") }
+pub struct ToolRow {
+    pub title: str,
+    pub name: str,
+    pub input: str = "",
+    pub output: str = "",
+    pub done: bool = true,
+    pub failed: bool = false,
+    /// Where the files of its thread open.
+    pub links: FileLinks = FileLinks {},
+    /// A whole sentence about it with the page that it is about, for the tools of Ichor itself.
+    /// The picture of the server that the tool belongs to.
+    pub logo: str = "",
+    pub sentence: str = "",
+    pub page: str = "",
+    /// Where the details come from when somebody opens the row. Empty when they are in it.
+    pub later: str = "",
+    /// Another page that it led to, as a button in the details, with its words.
+    pub target: str = "",
+    pub label: str = "",
+    /// The folder of the thread on its server. A path in it is shown from there.
+    pub root: str = "",
+}
+
+pub fn tool(mut h: http.HtmlBuf, control: str, t: ToolRow) {
+    row_open(mut h, "$control.tool", tool_sign(t.name), t.later, server_of(t.name), t.logo)
+    let bare = t.title.is_empty() || t.title == t.name
+    if !t.sentence.is_empty() {
+        elem(mut h, "span", [("class", "what")], t.sentence)
+        if !t.page.is_empty() {
+            open(mut h, "a", [("href", t.page.clone()), ("data-c", "$control.page"), ("class", "step-link"), ("title", "Open it"), ("aria-label", "Open it")])
+            icon(mut h, "out")
+            close(mut h, "a")
+        }
+    } else { elem(mut h, "span", [("class", "what")], if bare { tool_words(t.name) } else { t.title.clone() })
+    elem(mut h, "span", [("class", "more")], if bare { gist(t.input, t.root) } else { tool_words(t.name) }) }
+    if t.failed { badge(mut h, .Bad, "failed") } else if !t.done { dot(mut h, .Busy, "Running") }
     row_body(mut h)
-    if !input.is_empty() {
-        say(mut h, "part", "Input")
-        output_of(mut h, input)
+    if t.later.is_empty() && !t.target.is_empty() { button(mut h, "$control.destination", t.label, "", .Ghost, .Go(t.target.clone())) }
+    if t.later.is_empty() && !known_details(mut h, control, t) {
+        if !t.input.is_empty() {
+            say(mut h, "part", "Input")
+            output_of(mut h, t.input)
+        }
+        if !t.output.is_empty() {
+            say(mut h, "part", "Output")
+            output_of(mut h, t.output)
+        }
+        if t.input.is_empty() && t.output.is_empty() { say(mut h, "diff-note", "Nothing to show.") }
     }
-    if !output.is_empty() {
-        say(mut h, "part", "Output")
-        output_of(mut h, output)
-    }
-    if input.is_empty() && output.is_empty() { say(mut h, "diff-note", "Nothing to show.") }
     row_close(mut h)
 }
+
+/// The name of a tool in words. The tools of Ichor come to a model with the name of their server in front.
+pub fn tool_words(name: str) -> str { as_words(own_name(name)) }
+priv fn own_name(name: str) -> str { if name.starts_with("mcp__ichor__") { name["mcp__ichor__".len()..name.len()].clone() } else { name.clone() } }
 
 /// "search_threads" as "Search threads".
 priv fn as_words(name: str) -> str {
@@ -65,11 +85,35 @@ priv fn as_words(name: str) -> str {
     "${std.text.upper(words[0..1].clone())}${words[1..words.len()]}"
 }
 
+@derive(Copy, std.Eq)
+pub enum ToolKind { Read, Edit, Search, Web, Browser, Other }
+
+/// What a tool does, by the names that the programs of the providers give their own ones.
+pub fn tool_kind(name: str) -> ToolKind {
+    match std.text.lower(name) {
+        "read" | "read_file" | "view_file" | "view" | "imageview" | "notebookread" => .Read
+        "edit" | "write" | "multiedit" | "write_file" | "replace_file_content" | "apply_patch" | "filechange" | "notebookedit" => .Edit
+        "grep" | "glob" | "ls" | "list" | "list_dir" | "grep_search" | "find_by_name" | "codebase_search" => .Search
+        "websearch" | "webfetch" | "web_search" | "search_web" | "read_url_content" => .Web
+        other => if other.starts_with("mcp__ichor__browser") || other.starts_with("browser_") { .Browser } else { .Other }
+    }
+}
+
+/// The file that a call is about, or `other` when its input names none.
+pub fn path_in(input: str, other: str) -> str {
+    for name in ["file_path", "path", "filePath", "AbsolutePath", "TargetFile", "notebook_path", "Path"] {
+        let found: Option<str> = try { std.json.Cursor.new(input).opt_str(name)? } catch { _ => .None }
+        if found is .Some(value) { if !value.trim().is_empty() { return value } }
+    }
+    other.clone()
+}
+
 /// The one value of the input that says most, such as the address or the file.
-priv fn gist(input: str) -> str {
-    for name in ["command", "file_path", "path", "url", "query", "pattern", "title", "name", "goal", "text", "prompt", "question"] {
+priv fn gist(input: str, root: str = "") -> str {
+    for name in ["command", "file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath", "url", "query", "Query", "pattern", "title", "label", "name", "goal", "action", "text", "task", "prompt", "question", "thread", "message"] {
         let found: Option<str> = try { std.json.Cursor.new(input).opt_str(name)? } catch { _ => .None }
         if found is .Some(value) {
+            if !root.is_empty() && value.starts_with("$root/") { return value[root.len() + 1..value.len()].clone() }
             // The end of a long path is what people know it by.
             if value.starts_with("/") {
                 let parts = value.split("/")
@@ -84,19 +128,41 @@ priv fn gist(input: str) -> str {
 /// What a tool works with, by its name.
 priv fn tool_sign(name: str) -> str {
     let low = std.text.lower(name)
+    if low.contains("delegate_task") || low.contains("launch_threads") { return "users/blue" }
+    if low.contains("thread") || low.contains("send_to_user") { return "chat/blue" }
+    if low.contains("html_preview") || low.contains("show_page") { return "eye/sky" }
     let words: [(str, str); 16] = [
         ("browser", "globe/blue"), ("web", "globe/blue"), ("edit", "edit/teal"), ("write", "edit/teal"), ("patch", "edit/teal"), ("search", "search/blue"), ("grep", "search/blue"),
-        ("glob", "search/blue"), ("mission", "flag/orange"), ("task", "flag/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "bot/violet"), ("read", "file/sky"),
+        ("glob", "search/blue"), ("mission", "quest/orange"), ("task", "quest/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "god/ichor"), ("read", "file/sky"),
     ]
     for w in words { if low.contains(w.0) { return w.1.clone() } }
     "tool/orange"
 }
 
-priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str) {
+/// With `later` the body is empty, and the script of the page fetches it from there when the row opens.
+priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str, later: str = "", server: str = "", logo: str = "") {
     // A live update must not close what a person has opened.
-    open(mut h, "details", [("class", "step"), ("data-preserve-attr", "open")])
+    let attrs: Vec<(str, str)> = [("class", "step"), ("data-preserve-attr", "open")]
+    if !later.is_empty() { attrs.push(("data-load", later.clone())) }
+    open(mut h, "details", attrs)
     open(mut h, "summary", [("data-c", control.clone())])
-    icon(mut h, icon_name)
+    // A tool of an MCP server has the first letters of the server in a color of its own, so that one knows them apart.
+    if server.is_empty() { icon(mut h, icon_name) } else if !logo.is_empty() {
+        open(mut h, "img", [("class", "server-logo mcp-icon"), ("src", logo.clone()), ("alt", server.clone()), ("title", server.clone()), ("width", "16"), ("height", "16"), ("referrerpolicy", "no-referrer")])
+    } else { elem(mut h, "span", [("class", "server-sign ${server_color(server)}"), ("data-server", server.clone()), ("title", server.clone())], std.text.upper(server[0..server.floor_char_boundary(1)].clone())) }
+}
+
+/// `mcp__ichor__github__list_repositories` is a tool of `github`, which Ichor passes on.
+pub fn server_of(name: str) -> str {
+    let own = own_name(name)
+    let rest = if own.starts_with("mcp__") { own[5..own.len()].clone() } else { own }
+    let cut = rest.find("__") catch { NotFound => return "" }
+    if cut == 0 || rest.starts_with("ichor__") { "" } else { rest[0..cut].clone() }
+}
+priv fn server_color(name: str) -> str {
+    let n: u64 = 0
+    for i in 0..name.len() { n = (n * 31 + name.byte(i).to_u64()) % 9973 }
+    ["h-blue", "h-violet", "h-teal", "h-pink", "h-orange", "h-green", "h-sky"][n % 7].clone()
 }
 
 priv fn row_body(mut h: http.HtmlBuf) {
@@ -117,16 +183,18 @@ priv fn first_line(text: str) -> str {
     if cut.len() < t.len() { "$cut …" } else { cut }
 }
 
+priv fn is_cut_output(output: str) -> bool { output.len() > OUTPUT_BYTES || output.split("\n").len() > OUTPUT_LINES + 1 }
+
 /// Program output, with its terminal colors.
-priv fn output_of(mut h: http.HtmlBuf, output: str) {
+priv fn output_of(mut h: http.HtmlBuf, output: str, most: u64 = OUTPUT_LINES, tell: bool = true) {
     let from: u64 = 0
     if output.len() > OUTPUT_BYTES { from = output.floor_char_boundary(output.len() - OUTPUT_BYTES) }
     let lines = output[from..output.len()].clone().split("\n")
-    let skip: u64 = if lines.len() > OUTPUT_LINES { lines.len() - OUTPUT_LINES } else { 0 }
+    let skip: u64 = if lines.len() > most { lines.len() - most } else { 0 }
     // A newline at the end would draw an empty line.
     let to = lines.len()
     if to > 0 && (lines.get_cloned(to - 1) ?? "").is_empty() { to -= 1 }
-    if from > 0 || skip > 0 { say(mut h, "diff-note", "Earlier output is not shown.") }
+    if tell && (from > 0 || skip > 0) { say(mut h, "diff-note", "Earlier output is not shown.") }
     h.raw("<pre class=\"out\">")
     let color = Sgr {}
     for i in skip..to {

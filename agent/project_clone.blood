@@ -1,0 +1,197 @@
+/// Clones of whole repositories into a folder of a person. Git runs by itself and writes how far it is into a file, so a
+/// large clone holds up nothing and goes on when the agent restarts:
+///
+///     clones/<id>/log, pid, exit
+///
+/// It works in a hidden folder beside the final one, which gets its name when everything is there.
+namespace agent
+
+priv const IGNORED_MOST: u64 = 200
+priv const COPIED_BYTES: u64 = 1_000_000
+
+/// `$1` the notes, `$2` the address, `$3` the hidden folder. Only the worker that
+/// checks the result can install the checkout, so a cancelled child cannot overwrite a retry.
+priv const CLONE_SCRIPT: str = "echo $$$$ > \"$$1/pid\"; git clone --progress -- \"$$2\" \"$$3\" 2> \"$$1/log\"; echo $$? > \"$$1/exit\""
+
+priv fn clone_notes(setup: Setup, id: str) -> str fails { Refused } { check_id(id)?; "${setup.data}/clones/$id" }
+
+/// Begins. The folder may be there when it is empty. Returns its whole path.
+pub fn start_clone(setup: Setup, id: str, url: str, to: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let notes = clone_notes(setup, id)?
+    check_url(url)?
+    let target = to.trim().clone()
+    let user = ""
+    for e in setup.env { if e.starts_with("HOME=") { user = e[5..e.len()].clone() } }
+    if target.starts_with("~/") { target = "$user/${target[2..target.len()]}" }
+    target = std.path.normalize(target)
+    if !target.starts_with("/") || target == "/" { fail Refused { text: "Enter a whole path such as ~/projects/app." } }
+    if (try std.sys.Fs.lstat(target)) is .Ok(s) {
+        if s.kind != .Dir { fail Refused { text: "The destination is not a folder." } }
+        if !(std.sys.Fs.list(target) catch { e => fail refused(e) }).is_empty() { fail Refused { text: "The folder $target is not empty." } }
+    }
+    let above = std.path.parent(target) ?? "/"
+    make_folder(above)?
+    let real = project_path(setup, above)?
+    let name = target[(target.rfind("/") ?? 0) + 1..target.len()].clone()
+    let whole = if real == "/" { "/$name" } else { "$real/$name" }
+    make_folder(notes)?
+    write_file("$notes/to", whole)?
+    write_file("$notes/log", "")?
+    // Linux shells without a controlling terminal can ignore `set -m`.
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", "if command -v setsid >/dev/null; then setsid sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & else set -m; sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & fi", CLONE_SCRIPT, notes.clone(), url.clone(), clone_part(whole, id)]
+    let env = with_env(with_env(git_environment(setup.env, setup.git_logins), "GIT_TERMINAL_PROMPT", "0"), "LC_ALL", "C")
+    artifact_env(setup, mut env, url, false)?
+    // Without this a new host makes SSH ask a question that nobody hears.
+    cmd.env = .Some(if env.any({ e => e.starts_with("GIT_SSH_COMMAND=") }) { env.clone() } else { with_env(env, "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new") })
+    let ran = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    if !(ran.status is .Code { code: 0 }) { fail Refused { text: "Git did not start. ${ran.stderr.trim()}" } }
+    whole
+}
+
+priv fn clone_part(whole: str, id: str) -> str { "${std.path.parent(whole) ?? ""}/.ichor-$id" }
+
+/// How far it is.
+pub fn look_at_clone(setup: Setup, id: str, sub: str = "") -> wire.Cloning needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let notes = clone_notes(setup, id)?
+    let c = wire.Cloning {}
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read("$notes/log") ?? []).replace("\r", "\n")
+    for line in text.lines() {
+        let previous = c.stage.clone()
+        let progress = clone_progress(c)
+        read_clone_line(line, mut c)
+        if c.stage != previous && c.phases.len() < 8 { c.phases.push(progress) }
+    }
+    let exit = (std.sys.Fs.read_text("$notes/exit") ?? "").trim().clone()
+    if !exit.is_empty() {
+        c.over = true
+        if exit != "0" { c.wrong = clone_fault(text); return c }
+        c.phases.push(clone_progress(c))
+        // A small checkout often finishes before Git starts its progress meter.
+        if c.stage != "checkout" { c.phases.push("checkout 100%") }
+        let target = std.sys.Fs.read_text("$notes/to") ?? ""
+        if target.is_empty() { return c }
+        let part = clone_part(target, id)
+        // An unanswered look can be delivered again after the rename.
+        if !has(part) && has("$target/.git") { return c }
+        if !sub.is_empty() && !((try inside(part, sub)) is .Ok(path) && is_folder(path)) { c.wrong = "The selected folder is missing from the repository."; return c }
+        // rename replaces an empty directory atomically. A file or a populated folder survives.
+        std.sys.Fs.rename(part, target) catch { _ => c.wrong = "The checkout could not be moved into $target. Check the folder and try again." }
+        return c
+    }
+    let moved = try { std.sys.Fs.stat("$notes/log")?.modified.ns } catch { _ => return wire.Cloning { over: true, wrong: "The clone was stopped." } }
+    let quiet = (std.sys.Clock.wall().ns - moved) / 1_000_000_000
+    if quiet > 0 { c.quiet = quiet.to_u64() }
+    c
+}
+
+priv fn clone_progress(c: wire.Cloning) -> str {
+    if c.percent > 100 { return c.stage.clone() }
+    if c.detail.is_empty() { "${c.stage} ${c.percent}%" } else { "${c.stage} ${c.percent}% ${c.detail}" }
+}
+
+/// `Receiving objects:  45% (450/1000), 2.1 MiB | 1 MiB/s`
+priv fn read_clone_line(line: str, mut c: wire.Cloning) {
+    let l = line.replace("remote: ", "").trim()
+    let stages: [(str, str); 8] = [("Enumerating objects", "counting"), ("Counting objects", "counting"), ("Compressing objects", "counting"), ("Receiving objects", "receiving"), ("Resolving deltas", "resolving"), ("Updating files", "checkout"), ("Checking out files", "checkout"), ("Filtering content", "checkout")]
+    for s in stages {
+        if !l.starts_with(s.0) { continue }
+        c.stage = s.1.clone()
+        c.percent = 101
+        c.detail = ""
+        let at = l.find("% (") catch { _ => return }
+        let from = at
+        while from > 0 && is_digit(l.byte(from - 1)) { from -= 1 }
+        c.percent = std.num.min(std.num.parse_u64(l[from..at]) ?? 101, 101)
+        c.detail = clip(l[at + 2..l.len()].clone().replace(", done.", "").trim(), 150)
+        return
+    }
+}
+
+/// What Git complained about, without the lines that only count, and without a sign-in in an address.
+priv fn clone_fault(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.lines() { if line.starts_with("fatal:") || line.starts_with("error:") || line.contains("Permission denied") || line.contains("Host key") || line.starts_with("ssh:") || line.starts_with("mv:") { out.push(line.clone()) } }
+    if out.is_empty() { "Git stopped without a reason." } else { clip(std.text.join(out, "\n"), 2000) }
+}
+
+/// Ends it and takes away what is not finished. A finished clone stays.
+pub fn stop_clone(setup: Setup, id: str, to: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let notes = clone_notes(setup, id)?
+    let pid = std.num.parse_u64((std.sys.Fs.read_text("$notes/pid") ?? "").trim()) ?? 0
+    // It is the first of its group, so everything that it started ends too.
+    if pid > 1 && !has("$notes/exit") {
+        let cmd = std.sys.command("kill")
+        cmd.args = ["-TERM", "--", "-$pid"]
+        cmd.env = .Some(setup.env.clone())
+        let _ = try std.sys.Process.run_status(cmd)
+    }
+    let target = std.sys.Fs.read_text("$notes/to") ?? to
+    if target.starts_with("/") { std.sys.Fs.remove_tree(clone_part(target, id)) catch { e => fail refused(e) } }
+    std.sys.Fs.remove_tree(notes) catch { e => fail refused(e) }
+}
+
+/// The agent tool waits for its clone, including the same optional second protocol as the web form.
+pub fn project_tool_clone(setup: Setup, id: str, url: str, other: str, to: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let folder = start_clone(setup, id, url, to)?
+    let until = std.sys.Clock.now() + 600_000_000_000
+    loop {
+        std.sys.Clock.sleep(std.time.millis(200))
+        let c = look_at_clone(setup, id)?
+        if c.over {
+            let _ = try stop_clone(setup, id, if c.wrong.is_empty() { "" } else { folder.clone() })
+            if c.wrong.is_empty() { return folder }
+            if !other.is_empty() && wire.clone_needs_login(c.wrong) { return project_tool_clone(setup, "$id-retry", other, "", to)? }
+            fail Refused { text: c.wrong.clone() }
+        }
+        if std.sys.Clock.now() >= until {
+            let _ = try stop_clone(setup, id, folder)
+            fail Refused { text: "Git took more than ten minutes to clone the repository." }
+        }
+    }
+}
+
+// --- Files that Git ignores ---
+
+/// Such as `.env`. A folder that is ignored as a whole is left out: it is made again by some command.
+pub fn ignored_files(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let root = project_path(setup, folder)?
+    let out: Vec<str> = []
+    for p in zero_list(git(setup, root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?) {
+        if p.ends_with("/") || out.len() >= IGNORED_MOST { continue }
+        if (try std.sys.Fs.lstat("$root/$p")) is .Ok(s) { if s.kind == .File && s.len <= COPIED_BYTES { out.push(p.clone()) } }
+    }
+    out
+}
+
+pub fn read_ignored(setup: Setup, folder: str, paths: Vec<str>) -> Vec<wire.CopiedFile> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let root = project_path(setup, folder)?
+    let may = ignored_files(setup, folder)?
+    let out: Vec<wire.CopiedFile> = []
+    for p in paths {
+        if !may.contains(p) { continue }
+        let full = inside(root, p)?
+        if full != "$root/$p" { continue }
+        if (try std.sys.Fs.read(full)) is .Ok(b) && b.len() <= COPIED_BYTES { out.push(wire.CopiedFile { path: p.clone(), data: std.enc.base64_str(b, .Standard) }) }
+    }
+    out
+}
+
+/// A file that is there already stays as it is.
+pub fn write_ignored(setup: Setup, folder: str, files: Vec<wire.CopiedFile>) -> u64 needs { std.sys.Fs } fails { Refused } {
+    let root = project_path(setup, folder)?
+    let n: u64 = 0
+    for f in files {
+        let to = inside(root, f.path)?
+        if to == root || to != "$root/${f.path}" { fail Refused { text: "The destination of the ignored file has changed." } }
+        make_folder(std.path.parent(to) ?? root)?
+        let bytes = std.enc.base64_decode_vec(f.data, .Standard) ?? fail Refused { text: "Invalid file data." }
+        if bytes.len() > COPIED_BYTES { fail Refused { text: "The ignored file is too large." } }
+        let fd = std.sys.Fs.open(to, .CreateNew) catch { e => { if has(to) { continue }; fail refused(e) } }
+        defer std.sys.Fs.close_quiet(move fd)
+        errdefer { let _ = try std.sys.Fs.remove(to) }
+        std.sys.Fs.write_all(fd, bytes) catch { e => fail refused(e) }
+        n += 1
+    }
+    n
+}

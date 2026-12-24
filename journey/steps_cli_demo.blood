@@ -1,0 +1,27 @@
+namespace journey
+
+pub fn cli_demo(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A local demo refuses public addresses and shows sample data without a database")?
+    let wrong = w.ichor_ends(1, ["up", "--demo", "--bind", "0.0.0.0"])?
+    if !wrong.contains("localhost") { fail Fault.Wrong("The client accepted a public demo address") }
+    let port = free_port()?
+    let env = w.env("demo")?
+    env.push("ICHOR_WEB=${here("web")?}")
+    env.push("ICHOR_DATA=${w.folder}/demo/data")
+    let server = Program.start("Sample Ichor", here("out/journey/bin/ichor-brain")?, ["up", "--demo", "--port", "$port", "--json"], move env, w.folder, "${w.folder}/demo.log")?
+    defer Program.stop(move server)
+    server.wait_for_port(port, 15_000)?
+    let url = "http://127.0.0.1:$port/"
+    b.open(url)?
+    must_be("Demo address", json_at(std.sys.Fs.read_text("${w.folder}/demo.log") ?? "", "address")?, url)?
+    b.see("Sample, read only")?
+    b.see("North pier", ".showcase")?
+    b.click_for("showcase.page.source", .Text("<h2 style="))?
+    let curl = std.sys.command("curl")
+    curl.args = ["-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "${url}api/list_threads"]
+    let res = std.sys.Process.run_status(curl) catch { _ => fail Fault.Wrong("Could not check demo isolation") }
+    must_be("No private routes", res.stdout, "404")?
+    if std.sys.Fs.exists("${w.folder}/demo/data") ?? true { fail Fault.Wrong("The demo opened a data folder") }
+    b.open(w.origin)?
+    b.proves("old.cli.demo")
+}

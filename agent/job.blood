@@ -6,21 +6,29 @@ pub struct Job {
     pub turn: wire.Turn,
     /// Absolute path of the working folder.
     pub folder: str,
-    /// The whole environment as `KEY=VALUE`: the one of the agent, the secrets of the turn and `NOE_BRAIN`, `NOE_TOKEN`.
+    /// The whole environment as `KEY=VALUE`: the one of the agent, the secrets of the turn and `ICHOR_BRAIN`, `ICHOR_TOKEN`.
     pub env: Vec<str>,
     /// Images of the message as files, outside the folder.
     pub images: Vec<str> = [],
-    /// Command that starts the MCP server with the tools of Noe over stdin and stdout.
+    /// Command that starts the MCP server with the tools of Ichor over stdin and stdout.
     pub tools: Vec<str> = [],
     /// Folder with the skills of the turn in `skill_place(provider)`, outside of every repository. Empty without any.
     pub skills: str = "",
-    /// Where requests to models go when the turn uses the accounts of Noe, and the folder of Antigravity for them.
+    /// Where requests to models go when the turn uses the accounts of Ichor, and the folder of Antigravity for them.
     pub models: str = "",
     pub google: str = "",
+    /// Folder of the agent, for files that come with an answer.
+    pub data: str = "",
+    /// Where long output of the thread is kept, and where Claude Code writes the output of a command that runs.
+    pub logs: str = "",
+    /// Files of the message that the provider takes as themselves. See `providers/media.blood`.
+    pub media: Vec<Medium> = [],
+    /// What a person chose for this server.
+    pub choices: Vec<wire.Pair> = [],
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.
-pub enum Note { Steer { order: str, text: str }, Stop }
+pub enum Note { Steer { order: str, text: str }, Stop, StopWork { work: str }, Reply { order: str, request: str, reply: wire.Reply } }
 
 /// Where a turn reports what happens. `say` numbers the event and keeps it until the brain has it. `show` may be lost
 /// and is limited to a few per second for each item.

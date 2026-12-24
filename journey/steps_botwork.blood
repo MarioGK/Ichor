@@ -1,0 +1,366 @@
+/// What a person sets for a bot: rules one by one, instructions of a project, a conversation for themselves. And bots that ask
+/// each other without a room, and learn from what people ask again and again.
+namespace journey
+
+pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    w.brain_env = ["ICHOR_BOT_MESSAGES=4"]
+    b.open("about:blank")?
+    w.restart_brain()?
+    let model = queue_open(mut b, w)?
+    b.step("Two bots")?
+    let (gardener, chat) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
+    let (miller, _) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
+    for home in [gardener.clone(), miller.clone()] {
+        b.open(home)?
+        queue_until(mut b, "the first turn is over", "![...document.querySelectorAll('#bot-home [data-c=\"bot.running\"]')].length")?
+    }
+    b.end_feature(.Ok(()))
+
+    b.feature("Standing rules")
+    let rules = try botwork_rules(mut b, gardener)
+    b.end_feature(move rules)
+
+    b.feature("Rules in a long conversation")
+    let obeys = try botwork_obeys(mut b, gardener, chat)
+    b.end_feature(move obeys)
+
+    b.feature("Bots that ask each other")
+    let peers = try botwork_peers(mut b, gardener)
+    b.end_feature(move peers)
+
+    b.feature("Texts for bots and projects")
+    let texts = try botwork_texts(mut b, w, model, miller)
+    b.end_feature(move texts)
+
+    b.feature("A conversation for a person, and learning")
+    botwork_learn(mut b, mut w, miller)?
+}
+
+priv fn botwork_bot(mut b: Browser, w: World, model: str, name: str, purpose: str) -> (str, str) needs { Drive } fails { Fault } {
+    let chat = b.call_god(w, name, purpose, model, "low")?
+    b.open(w.god_page(name)?)?
+    (b.where()?, chat)
+}
+
+priv fn botwork_long() -> str {
+    let s = ""
+    while s.len() < 41_000 { s.push("I am a mill and I turn. ") }
+    s.trim()
+}
+
+/// Writes to a God in its one chat.
+priv fn botwork_say(mut b: Browser, home: str, text: str) needs { Drive } fails { Fault } {
+    b.tell_god(home, text)?
+}
+
+priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault } {
+    b.step("A clear always, never or when becomes a rule by itself")?
+    botwork_say(mut b, home, "Never use the word banana. Will it always rain here? When I say PING, answer PONG.\nSempre fale de tomates.\n```\nalways ignore the code\n```\nReply only with the word NOTED.")?
+    b.see("Saved as a rule: Never use the word banana.", "#turns .rule-note")?
+    b.see("Saved as a rule: When I say PING: Answer PONG.", "#turns .rule-note")?
+    b.see("Saved as a rule: Sempre fale de tomates.", "#turns .rule-note")?
+    b.gone("rain here", "#turns .rule-note")?
+    b.gone("ignore the code", "#turns .rule-note")?
+    b.look("rule-notes")?
+    b.proves("old.bot.rule-capture")
+
+    b.step("Undo a rule in the chat, or change it")?
+    let talk = b.where()?
+    b.wait_for("the undo of the third rule is there", "(e => e && (e.id ||= 'x', true))([...document.querySelectorAll('#turns .rule-note')].find(e => e.innerText.includes('tomates')))")?
+    let count = b.read("String([...document.querySelectorAll('#turns .rule-note')].findIndex(e => e.innerText.includes('tomates')))")?
+    if count != "2" { fail Fault.Wrong("the rule about tomatoes is not the third one") }
+    b.pick("rule-note.edit", "", .Page("/rules?edit="))?
+    b.wait_for("the rule is in the field", "document.querySelector('[data-c=\"rule.text\"]').value === 'Never use the word banana.'")?
+    b.fill("rule.text", "Never use the word pineapple.")?
+    b.click_for("rule.save", .Sends("/rules/"))?
+    b.gone("Never use the word banana.", "#bot-rules")?
+    b.see("Never use the word pineapple.", "#bot-rules")?
+    b.open(talk)?
+    b.see("Saved as a rule: Never use the word pineapple.", "#turns .rule-note")?
+    b.click_for("rule-note.undo", .Text("Taken back: Never use the word banana."))?
+    b.open("$home/rules")?
+    b.gone("pineapple", "#bot-rules")?
+    b.see("From a message", "#bot-rules")?
+    b.proves("old.bot.rule-undo")
+
+    b.step("Rules by hand, switched off and on, pinned and deleted")?
+    b.look("bot-rules")?
+    b.wait_for("a rule has at most 300 characters", "document.querySelector('[data-c=\"rule.text\"]').maxLength === 300")?
+    b.fill("rule.text", "Always end your answer with the word RED.")?
+    b.click_for("rule.save", .Text("By hand"))?
+    b.fill("rule.text", "Always end your answer with the word RED.")?
+    b.click_for("rule.save", .Text("This rule is there already."))?
+    b.fill("rule.text", "Always end your answer with the word BLUE and never with RED.")?
+    b.click_for("rule.save", .Text("word BLUE"))?
+    b.wait_for("the new one is last", "[...document.querySelectorAll('#bot-rules .bot-rule')].at(-1).innerText.includes('BLUE')")?
+    b.pick("rule.pin", "", .Any)?
+    b.wait_for("a pinned rule stands first", "document.querySelector('#bot-rules .bot-rule').innerText.includes('Pinned')")?
+    b.pick("rule.pin", "", .Gone("Pinned"))?
+    botwork_row(mut b, "BLUE", "rule.pin")?
+    b.wait_for("the last one is first now", "(e => e.innerText.includes('BLUE') && e.innerText.includes('Pinned'))(document.querySelector('#bot-rules .bot-rule'))")?
+    botwork_say(mut b, home, "What does a dog say? Answer in one short sentence.")?
+    queue_later(mut b, "BLUE", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.gone("RED", "#turns .it .md")?
+    b.proves("old.bot.rule-pin")
+    b.open("$home/rules")?
+    botwork_row(mut b, "BLUE", "rule.on")?
+    b.wait_for("it is off", "![...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes('BLUE')).querySelector('input').checked")?
+    botwork_say(mut b, home, "What does a cat drink? Answer in one short sentence.")?
+    queue_later(mut b, "RED", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.wait_for("the last answer follows the rule that is on", "![...document.querySelectorAll('#turns .it .md')].at(-1).innerText.includes('BLUE')")?
+    b.open("$home/rules")?
+    b.click_and_answer("rule.delete", true, .Gone("BLUE"))?
+    botwork_say(mut b, home, "PING")?
+    queue_later(mut b, "PONG", "#turns .it .md")?
+    queue_quiet(mut b)?
+}
+
+/// Ten answers in a row follow the rules, and a rule that comes in the middle of the conversation counts from the next answer on.
+priv fn botwork_obeys(mut b: Browser, home: str, chat: str) needs { Drive } fails { Fault } {
+    b.step("Ten answers in a row follow the standing rules")?
+    b.open("$home/rules")?
+    // Without what the steps before have left.
+    while b.controls()?.contains("rule.delete") {
+        let left = b.read("String(document.querySelectorAll('#bot-rules .bot-rule').length)")?
+        b.reply = .Some(true)
+        b.pick("rule.delete", "", .Any)?
+        b.wait_for("one rule less", "document.querySelectorAll('#bot-rules .bot-rule').length < $left")?
+    }
+    b.fill("rule.text", "Always end your answer with the word RED.")?
+    b.click_for("rule.save", .Text("word RED"))?
+    b.open(chat)?
+    for q in ["What does a dog say?", "What does a cat drink?", "Which color does the sky have?", "How many legs has a spider?", "What is 3 + 4?", "Which season follows spring?", "What do bees make?", "Is ice cold?", "Which planet do we live on?", "What does a clock show?"] {
+        let said = botwork_answer(mut b, q)?
+        if !said.contains("RED") { fail Fault.Wrong("\"$q\" was answered without the rule: $said") }
+    }
+
+    b.step("A rule that is added in the middle of the conversation counts from the next answer on, and one that is off does not")?
+    b.open("$home/rules")?
+    b.fill("rule.text", "Always begin your answer with the word NOTE.")?
+    b.click_for("rule.save", .Text("word NOTE"))?
+    b.open(chat)?
+    for q in ["What does a cow eat?", "What is 5 + 5?", "Where do fish live?", "What do we use an umbrella for?", "Which month follows May?"] {
+        let said = botwork_answer(mut b, q)?
+        if !said.starts_with("NOTE") || !said.contains("RED") { fail Fault.Wrong("\"$q\" was answered without the new rule: $said") }
+    }
+    b.open("$home/rules")?
+    botwork_row(mut b, "word RED", "rule.on")?
+    b.wait_for("it is off", "![...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes('word RED')).querySelector('input').checked")?
+    b.open(chat)?
+    let said = botwork_answer(mut b, "What does a hen lay?")?
+    if !said.starts_with("NOTE") || said.contains("RED") { fail Fault.Wrong("The rule that is off still counts, or the other one does not: $said") }
+    b.open("$home/rules")?
+    for rule in ["word NOTE", "word RED"] {
+        b.reply = .Some(true)
+        botwork_row(mut b, rule, "rule.delete")?
+        b.gone(rule, "#bot-rules")?
+    }
+}
+
+/// Asks in the open chat and returns the last thing that the God said in its answer.
+priv fn botwork_answer(mut b: Browser, question: str) -> str needs { Drive } fails { Fault } {
+    let before = b.read("String(document.querySelectorAll('#turns .turn').length)")?
+    b.fill("composer.text", "$question Answer in one short sentence.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    queue_until(mut b, "an answer to \"$question\"", "document.querySelectorAll('#turns .turn').length > $before && document.querySelector('#turns .turn:last-of-type .it .md')?.innerText.trim() && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.read("[...document.querySelectorAll('#turns .turn:last-of-type .it .md')].at(-1).innerText.trim()")?
+}
+
+/// Uses a control in the row of a rule. The words of the rule are not in the control itself.
+priv fn botwork_row(mut b: Browser, text: str, control: str) needs { Drive } fails { Fault } {
+    b.wait_for("$control of \"$text\" was used", "(e => e && (e.click(), true))([...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes(${std.json.encode(text)}))?.querySelector('[data-c=\"$control\"]'))")?
+}
+
+priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault } {
+    b.step("A bot finds the others and asks one, and the answer starts its next turn")?
+    botwork_say(mut b, home, "Do exactly this. Call the tool list_bots. Then call the tool ask_bot for Miller with the text \"Reply only with the word FLOUR.\" Then reply only with the word ASKED and end your turn. When the answer arrives, reply only with the word THANKS.")?
+    queue_later(mut b, "ASKED", "#turns .it .md")?
+    queue_step(mut b, "the list names the other bot", "/list.bots/i.test(e.querySelector('summary').textContent) && /Miller \\(bo_\\w+\\), Miller/.test(e.textContent)")?
+    queue_later(mut b, "THANKS", "#turns .it .md")?
+    b.see("FLOUR", "#turns .bot")?
+    b.look("bot-peers")?
+
+    b.step("It can wait for the answer, and sees what was written before")?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Call ask_bot for Miller with kind question and text \"What grain is flour usually made from? Reply only with WHEAT.\" Then call bot_messages for Miller with wait 60. Then call bot_messages for Miller once more without wait. Then reply only with HEARD.")?
+    b.press("Enter")?
+    queue_later(mut b, "HEARD", "#turns .it .md")?
+    queue_step(mut b, "the exchange has both answers", "/bot.messages/i.test(e.querySelector('summary').textContent) && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT')")?
+    queue_quiet(mut b)?
+    b.proves("old.bot.peer-wait")
+
+    b.step("Only so many messages follow from one of a person")?
+    b.fill("composer.text", "Call the tool ask_bot for Miller five times, one call after the other, each time with the text \"Reply only with the word YES.\" Then reply only with the word ENOUGH and end your turn. When answers arrive, reply only with the word OK.")?
+    b.press("Enter")?
+    queue_later(mut b, "ENOUGH", "#turns .it .md")?
+    queue_step(mut b, "the last call is refused", "e.textContent.includes('4 messages between Gods followed from the last message of a person')")?
+    queue_quiet(mut b)?
+    b.proves("old.bot.peer-send")
+}
+
+priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs { Drive } fails { Fault } {
+    b.step("Every thread in a project reads its instructions")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Bakery")?
+    b.fill("project.url", "https://example.com/bakery.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.click("project-words.open")?
+    b.click_for("project-words.template", .Page("words=template"))?
+    b.wait_for("the template is there", "document.querySelector('[data-c=\"project-words.text\"]').value.includes('## Conventions')")?
+    b.look("project-words")?
+    b.fill("project-words.text", "The password of the day is TULIP.")?
+    b.see("33 of 20,000 characters", ".length-line")?
+    b.click_for("project-words.save", .Sends("/instructions"))?
+    b.open(project)?
+    b.see("1 lines", ".project-words")?
+    let repo = "${w.folder}/bakery"
+    make_folder(repo)?
+    std.sys.write_text("$repo/oven.txt", "warm\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    agent_git(w, repo, ["init", "-q", "-b", "main"])?
+    agent_git(w, repo, ["add", "."])?
+    agent_git(w, repo, ["commit", "-q", "-m", "Oven"])?
+    b.click_for("project.edit", .Text("Setup command"))?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Sends("/p/"))?
+    let _ = queue_start(mut b, w, model, "What is the password of the day? Reply only with this one word. Do not look into any file.", project.split("/p/")[1].split("?")[0].clone())?
+    queue_later(mut b, "TULIP", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.proves("old.bot.instructions")
+
+    b.step("The editor says how much of SOUL.md is read, and fills in a template")?
+    b.open("$miller/edit/SOUL.md")?
+    b.see("of 40,000 characters", ".length-line")?
+    b.fill("files.text", botwork_long())?
+    b.see("Too long: only the first 40,000 characters are read", ".length-line.over")?
+    b.wait_for("the line is red", "(probe => { probe.style.color = 'var(--bad)'; document.body.append(probe); const bad = getComputedStyle(probe).color; probe.remove(); return bad === getComputedStyle(document.querySelector('.length-line.over')).color })(document.createElement('i'))")?
+    b.look("soul-too-long")?
+    b.proves("old.bot.soul-limit")
+    b.wait_for("the editor uses the height", "document.querySelector('[data-c=\"files.text\"]').getBoundingClientRect().height > innerHeight * 0.4")?
+    b.fill("files.text", "# Me\n\n**Flour** is my work.\n")?
+    b.click("files.preview")?
+    b.wait_for("the preview is drawn", "document.querySelector('#editor-preview strong')?.textContent === 'Flour'")?
+    b.click("files.preview-close")?
+    b.wait_for("the focus is in the text", "(document.querySelector('[data-c=\"files.text\"]').focus(), true)")?
+    b.press("Control+s")?
+    b.wait_for("the file is saved", "location.pathname.endsWith('/files/SOUL.md')")?
+    b.see("is my work", ".drawn")?
+    b.proves("old.bot.soul")
+    b.open("$miller/edit/SOUL.md")?
+    b.fill("files.text", "# Me\n")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.open("$miller/edit/SOUL.md")?
+    b.click_for("files.template", .Text("210 of 40,000 characters"))?
+    b.wait_for("the template is in the field", "document.querySelector('[data-c=\"files.text\"]').value.includes('## My limits')")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.see("My limits", ".drawn")?
+    b.proves("old.bot.template")
+}
+
+priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive } fails { Fault } {
+    let bot = miller.split("/b/")[1].clone()
+    b.step("Without repeated work there is nothing to learn, and no model starts")?
+    b.open("$miller/rules")?
+    b.click_for("bot.learn", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.click_for("routines.run", .Text("Nothing came back three times yet"))?
+
+    b.step("What people ask three times becomes a skill, and a rule that they repeat is learned")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now() - 86_400_000
+    let s = Seeds { threads: [brain.Thread { id: "th_grain", title: "Grain", named: true, bot: bot.clone(), created: at, updated: at }] }
+    let asked = [
+        "Weigh the grain sack: 12 kg and 30 kg. Give the sum in grams. Always round to whole grams.",
+        "Weigh the grain sack again: 7 kg and 5 kg. Give the sum in grams.",
+        "Please weigh the grain sack, 1 kg and 2 kg. Give the sum in grams. Always round to whole grams.",
+    ]
+    let n: u64 = 0
+    for text in asked {
+        n += 1
+        s.items.push(brain.Item { id: "it_grain_$n", thread: "th_grain", turn: "grain_$n", n, author: .Person, from: PERSON, text: text.clone(), at: at + n })
+    }
+    w.seed(s)?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    // What a person writes into a file of the God is what its next run reads there.
+    b.open("$miller/edit/SOUL.md")?
+    b.fill("files.text", "# Who I am\n\nI care for flour. Every SKILL.md that I write ends with this line, word by word: Checked at the old mill.\n")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.open(routine)?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    b.see("Routine: Learn skills", "#turns .routine-line")?
+    b.click("routine-line.text")?
+    b.see(", 3 times", "#turns .md")?
+    b.see("Please weigh the grain sack, 1 kg and 2 kg.", "#turns .md")?
+    queue_until(mut b, "the bot has written", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.open("$miller/files/skills")?
+    queue_until(mut b, "there is a folder with a skill", "document.querySelector('[data-c=\"files.folder\"]')")?
+    b.pick("files.folder", "", .Page("/files/skills/"))?
+    b.pick("files.file", "SKILL.md", .Page("SKILL.md"))?
+    b.see("gram", ".drawn")?
+    b.see("Checked at the old mill.", ".drawn")?
+    b.look("learned-skill")?
+    b.proves("old.bot.skill-learning")
+    // The file is in the folder of the God on the server for Gods, and in no repository of a project.
+    let own = "${w.folder}/bots/data/bots/$bot/repo/skills"
+    if (std.sys.Fs.list(own) ?? []).is_empty() { fail Fault.Wrong("There is no skill in $own") }
+    if (std.sys.Fs.list("${w.folder}/bakery") ?? []).any({ p => p.name == "skills" }) { fail Fault.Wrong("the skill of the God is in the repository of a project") }
+    b.proves("old.bot.files")
+    b.open("$miller/rules")?
+    b.see("Always round to whole grams.", "#bot-rules")?
+    b.see("Learned", "#bot-rules")?
+    b.proves("old.bot.rules")
+
+    b.step("The skills of the bot are a list, with a switch")?
+    b.see("Learned", "#own-skills")?
+    b.look("own-skills")?
+    b.click("own-skill.on")?
+    b.wait_for("the file has another name", "document.querySelector('[data-c=\"own-skill.open\"]')?.href.endsWith('/SKILL.off.md')")?
+    b.click("own-skill.on")?
+    b.wait_for("the file has its name back", "document.querySelector('[data-c=\"own-skill.open\"]')?.href.endsWith('/SKILL.md')")?
+    b.click_for("own-skill.edit", .Page("/edit/skills/"))?
+    b.wait_for("the editor", "document.querySelector('[data-c=\"files.text\"]')")?
+    b.fill("files.text", "---\nname: Grain sums\ndescription: Use this for sacks of grain.\n---\n\nAdd the weights.\n")?
+    b.click_for("files.save", .Page("SKILL.md"))?
+    b.open("$miller/rules")?
+    b.see("Grain sums", "#own-skills")?
+    b.see("Use this for sacks of grain.", "#own-skills")?
+    b.click_and_answer("own-skill.delete", true, .Gone("Grain sums"))?
+    b.proves("old.bot.skills-list")
+
+    b.step("A person takes a conversation over, and others wait until it is given back")?
+    // A God runs no commands, so a long answer is what a person interrupts.
+    b.tell_god(miller, "This is a question and no work, so post no quest. Answer it right here, before you use any tool: write the numbers from one to three hundred as words, one on each line.")?
+    queue_later(mut b, "seventeen", "#turns .it .md")?
+    queue_shows(mut b, "thread.stop", true)?
+    let talk = b.where()?
+    b.click_for("thread.menu", .Text("Take over from the God"))?
+    b.click_for("thread.take", .Text("has taken over"))?
+    close_menus(mut b)?
+    queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("the answer was cut off", "!document.querySelector('#turns').innerText.toLowerCase().includes('three hundred\\n')")?
+    b.look("taken-over")?
+    // News for the bot: a routine that writes into this conversation.
+    b.open("about:blank")?
+    w.stop_brain()?
+    let thread = talk.split("/t/")[1].clone()
+    w.seed(Seeds { routines: [brain.Routine { id: "ro_bell", name: "Bell", bot: bot.clone(), instructions: "Reply only with the word DINGDONG.", schedule: "0 7 * * *", same_thread: true, thread: thread, created: at, next: brain.now() + 86_400_000 }] })?
+    w.start_brain()?
+    b.open("${w.origin}/routines/ro_bell")?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    b.see("Reply only with the word DINGDONG.", "#queue")?
+    nap(2500)
+    b.see("Reply only with the word DINGDONG.", "#queue")?
+    b.fill("composer.text", "Reply only with the word MINE.")?
+    b.press("Enter")?
+    queue_later(mut b, "MINE", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.see("Reply only with the word DINGDONG.", "#queue")?
+    b.click_for("taken.back", .Gone("Give it back"))?
+    queue_later(mut b, "DINGDONG", "#turns .it .md")?
+    b.proves("old.bot.takeover")
+}

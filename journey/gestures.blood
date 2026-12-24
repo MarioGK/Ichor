@@ -1,0 +1,127 @@
+/// What people do besides a plain click: a right click, a long press, a swipe, holding a key while they click, resting on
+/// something and dragging it to another place.
+namespace journey
+
+/// Opens the context menu of a control with the right button of the mouse. `text` names the row, as in `pick`.
+pub fn Browser.right_click(mut b: Browser, control: str, text: str = "") needs { Drive } fails { Fault } {
+    let spot = b.reach(control, text)?
+    b.begin(control, text)?
+    let place = "\"x\":${spot.x},\"y\":${spot.y}"
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"right\",\"buttons\":2,\"clickCount\":1,$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"right\",\"clickCount\":1,$place}")?
+    b.wait_for("the context menu of $control opens", "document.querySelector('#context-menu:popover-open form')")?
+    b.settle()?
+    b.check()?
+}
+
+/// Clicks while a key such as "Control" or "Shift" is held.
+pub fn Browser.click_with(mut b: Browser, key: str, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
+    let held: u64 = match key { "Alt" => 1, "Control" => 2, "Meta" => 4, "Shift" => 8, _ => fail Fault.Wrong("there is no key $key to hold") }
+    let spot = b.reach(control, text)?
+    b.begin(control, text)?
+    let place = "\"modifiers\":$held,\"x\":${spot.x},\"y\":${spot.y}"
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,$place}")?
+    b.wait_effect(control, effect)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+/// Rests with the mouse on a control, without a click.
+pub fn Browser.rest_on(mut b: Browser, control: str, text: str = "") needs { Drive } fails { Fault } {
+    let spot = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${spot.x},\"y\":${spot.y}}")?
+}
+
+/// Moves the mouse to a point of the window, for example away from everything.
+pub fn Browser.point_at(mut b: Browser, x: u64, y: u64) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":$x,\"y\":$y}")?
+}
+
+@derive(std.Json)
+priv struct Middle { x: f64 = 0.0, y: f64 = 0.0, found: bool = false }
+
+/// The point of an element that a CSS selector finds. `part` goes from 0, the top, to 1, the bottom.
+priv fn Browser.spot_of(mut b: Browser, css: str, text: str, part: f64) -> Middle needs { Drive } fails { Fault } {
+    let css = if css.starts_with("#") || css.starts_with(".") || css.starts_with("[") { css.clone() } else { "[data-c=\"$css\"]" }
+    let found: Middle = decoded(b.ask("""
+        (e => { if (!e) return {}; e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height * $part, found: true } })([...document.querySelectorAll(${quoted(css)})].find(e => e.getClientRects().length && e.innerText.includes(${quoted(text)})))
+        """)?)?
+    if !found.found { fail Fault.Wrong("$css with \"$text\" is not on the page") }
+    found
+}
+
+/// Drags with the mouse from the element of one CSS selector and text to another one, and lets go there. `part` says where on
+/// the target: 0.1 is near its top and 0.9 near its bottom. With `drop` false it ends with Escape.
+pub fn Browser.drag_to(mut b: Browser, from: (str, str), to: (str, str), part: f64 = 0.5, drop: bool = true) needs { Drive } fails { Fault } {
+    b.drain()?
+    let start = b.spot_of(from.0, from.1, 0.5)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${start.x},\"y\":${start.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${start.x},\"y\":${start.y}}")?
+    // The list can move when the drag begins, so the target is measured after the first steps.
+    for i in 1..=3 { let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${start.x + i.to_f64() * 3.0},\"y\":${start.y + i.to_f64() * 3.0}}")? }
+    let end = b.spot_of(to.0, to.1, part)?
+    for i in 1..=8 {
+        let share = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${start.x + (end.x - start.x) * share},\"y\":${start.y + (end.y - start.y) * share}}")?
+    }
+    if !drop { b.key("Escape")? }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${end.x},\"y\":${end.y}}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Holds a finger on a control until its context menu opens.
+pub fn Browser.long_press(mut b: Browser, control: str, text: str = "") needs { Drive } fails { Fault } {
+    let spot = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":${spot.x},\"y\":${spot.y}}]}")?
+    b.wait_for("the context menu of $control opens", "document.querySelector('#context-menu:popover-open form')")?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Swipes with a finger over a control. A `way` below 0 goes to the left.
+pub fn Browser.swipe(mut b: Browser, control: str, text: str, way: f64) needs { Drive } fails { Fault } {
+    let spot = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":${spot.x},\"y\":${spot.y}}]}")?
+    for i in 1..=8 { let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":${spot.x + way * i.to_f64() / 8.0},\"y\":${spot.y}}]}")? }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Drops files of the computer on an element, as somebody who drags them from a folder.
+pub fn Browser.drop_files(mut b: Browser, onto: (str, str), files: Vec<str>) needs { Drive } fails { Fault } {
+    b.drain()?
+    let at = b.spot_of(onto.0, onto.1, 0.5)?
+    for kind in ["dragEnter", "dragOver", "drop"] {
+        let _ = b.call("Input.dispatchDragEvent", "{\"type\":\"$kind\",\"x\":${at.x},\"y\":${at.y},\"data\":{\"items\":[],\"files\":${std.json.encode(files)},\"dragOperationsMask\":1}}")?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Goes to an address of the brain that this page is from.
+pub fn Browser.go(mut b: Browser, path: str) needs { Drive } fails { Fault } {
+    let origin = b.read("location.origin")?
+    b.open("$origin$path")?
+}
+
+/// Opens a thread by its title. The menu has no threads, so this uses the page with all of them.
+pub fn Browser.open_thread(mut b: Browser, title: str) needs { Drive } fails { Fault } {
+    b.go("/t")?
+    b.pick("threads.open", title, .Page("/t/th_"))?
+}
+
+/// Opens a repository by its name, from the page with all of them.
+pub fn Browser.open_project(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.go("/p")?
+    b.pick("project.open", name, .Page("/p/pr_"))?
+}

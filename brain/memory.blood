@@ -25,14 +25,8 @@ pub struct Source {
 }
 
 /// How the next turn gets its memory: a conversation to go on with, one to copy, and what stands before the message.
-pub struct Recall { pub session: str = "", pub fork: str = "", pub mark: str = "", pub before: str = "" }
-
-/// Bytes of an earlier conversation that go into a message. OpenCode takes the message as an argument, which Linux
-/// limits to 128 kB.
-priv const TELL_ALL: u64 = 100_000
-priv const TELL_OPENCODE: u64 = 40_000
-/// After a fresh start only the beginning and the end go along, so that there is room for new work.
-priv const TELL_FRESH: u64 = 12_000
+/// `history` is the conversation for a provider that takes it as messages.
+pub struct Recall { pub session: str = "", pub fork: str = "", pub mark: str = "", pub before: str = "", pub history: Vec<wire.Told> = [] }
 
 // --- What is shown ---
 
@@ -125,7 +119,7 @@ pub fn World.put_away(w: World, t: Thread) -> Vec<Away> {
 /// Begins a new strand after the item `after`. What came later stays, and the model goes back to the same place.
 pub fn World.branch_off(mut w: World, thread: str, after: u64, aside: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    // Turns from before Noe kept this for each of them.
+    // Turns from before Ichor kept this for each of them.
     if w.last_turn(thread) is .Some(old) {
         if old.session.is_empty() && old.provider == t.provider && !t.session.is_empty() {
             let _ = w.turns.edit(old.id, { mut x => x.session = t.session.clone() })
@@ -174,8 +168,8 @@ pub fn first_turn(turn: str) -> str {
     name
 }
 
-/// Something that belongs to the conversation, and not a note of Noe about it.
-priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure }
+/// Something that belongs to the conversation, and not a note of Ichor about it.
+priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure && !i.aside }
 
 /// Where the provider knows exactly the conversation up to the item `n`. Empty when there is no such place, for example
 /// in the middle of a turn.
@@ -186,11 +180,12 @@ pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
         i -= 1
         let .Some(x) = w.items.rows.get_cloned(ids[i]) else { continue }
         let name = first_turn(x.turn)
-        if name.starts_with("fresh-") { return Source {} }
+        if name.starts_with("fresh-") || name.starts_with("clear-") { return Source {} }
         if !is_said(x) { continue }
         if x.author != .Model { return Source {} }
         let .Some(turn) = w.turns.rows.get_cloned(name) else { return Source {} }
-        if turn.state == .Queued || turn.state == .Sent || turn.state == .Running { return Source {} }
+        // A provider can leave a partial tool exchange behind when a turn is cut off.
+        if turn.state != .Finished { return Source {} }
         if !w.ends_turn(turn, x) { return Source {} }
         let session = turn.session.clone()
         if session.is_empty() {
@@ -199,7 +194,7 @@ pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
             }
         }
         if session.is_empty() { return Source {} }
-        return Source { host: turn.host.clone(), provider: turn.provider, session, mark: turn.mark.clone(), turn: turn.id.clone(), n }
+        return Source { host: turn.host.clone(), provider: turn.provider.clone(), session, mark: turn.mark.clone(), turn: turn.id.clone(), n }
     }
     Source {}
 }
@@ -236,41 +231,51 @@ pub fn World.can_fork(w: World, host: str) -> bool {
     false
 }
 
-pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Item) -> Recall {
+/// `instructions` is the size of what the provider gets beside the conversation.
+pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Item, instructions: u64) -> Recall {
     let out = Recall {}
-    let note = if t.aside.is_empty() { "" } else { "<note_from_noe>\n${t.aside}\n</note_from_noe>\n\n" }
+    if message.author == .Ichor && message.from.starts_with("ro_") {
+        if w.routines.find(message.from) is .Some(r) { if r.options.fresh { return out } }
+    }
+    let note = if t.aside.is_empty() { "" } else { "<note_from_ichor>\n${t.aside}\n</note_from_ichor>\n\n" }
     if !t.session.is_empty() {
         out.session = t.session.clone()
         out.before = "${w.not_heard(t, message.n)}$note"
         return out
     }
+    let budget = w.handover_budget(t, message, instructions)
     let s = t.source.clone()
     let usable = !s.session.is_empty() && s.host == host && s.provider == t.provider && w.can_fork(host)
-    if usable {
-        // Something was said since then that the provider never got.
-        for id in w.items_to(t, message.n) {
-            if w.items.find(id) is .Some(x) { if x.n > s.n && x.n < message.n && is_said(x) { usable = false } }
-        }
-    }
+    // Something was said since then that the provider never got.
+    let since = false
+    if usable { for id in w.items_to(t, message.n) { if w.items.find(id) is .Some(x) { if x.n > s.n && x.n < message.n && is_said(x) { since = true } } } }
     if usable {
         let whole = w.ends_session(s, turn.id)
         let same_place = false
+        let own = false
         if w.turns.find(s.turn) is .Some(old) {
             if w.threads.rows.get_cloned(old.thread) is .Some(home) {
                 if home.workspace != t.workspace { usable = false }
-                same_place = w.place_of(home, home.branch) == w.place_of(t, t.branch) || home.id == t.id
+                own = home.id == t.id
+                same_place = w.place_of(home, home.branch) == w.place_of(t, t.branch) || own
             }
         }
         // OpenCode copies only whole conversations, and the copy stays in the folder of the old one.
         if t.provider == .OpenCode { usable = usable && whole && same_place } else { usable = usable && (whole || !s.mark.is_empty()) }
         if usable {
-            out.fork = s.session.clone()
+            // The provider answered here before. Its conversation goes on, and it hears what others said meanwhile.
+            if own && whole && since { out.session = s.session.clone() } else { out.fork = s.session.clone() }
             if !whole { out.mark = s.mark.clone() }
-            out.before = note
+            out.before = "${if since { w.told_meanwhile(t, s.n, message.n, budget) } else { "" }}$note"
             return out
         }
     }
-    out.before = "${w.told(t, message.n)}$note"
+    if t.provider == .Codex && (match w.hosts.find(host) { .Some(h) => h.moves, .None => false }) {
+        out.history = w.told_history(t, message.n, budget)
+        out.before = note
+        return out
+    }
+    out.before = "${w.told(t, message.n, budget)}$note"
     out
 }
 
@@ -285,18 +290,18 @@ priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
     while i > 0 {
         i -= 1
         let .Some(x) = w.items.find(ids[i]) else { continue }
-        if x.n >= n || x.kind == .Notice || x.kind == .Failure { continue }
+        if x.n >= n || x.kind == .Notice || x.kind == .Failure || x.aside { continue }
         // The rest of the last turn can only have messages to it.
         if !last.is_empty() && x.turn != last { break }
         if is_missed(x) {
-            lost.push(x.text.clone())
+            lost.push(if x.author == .Person { w.spell(t, x.text) } else { x.text.clone() })
             continue
         }
         if x.author == .Model { last = x.turn.clone() }
         if !last.is_empty() { continue }
         let started = match w.turns.find(first_turn(x.turn)) { .Some(y) => y.started > 0 || (y.state != .Stopped && y.state != .Failed), .None => true }
         if started { break }
-        lost.push(x.text.clone())
+        lost.push(if x.author == .Person { w.spell(t, x.text) } else { x.text.clone() })
     }
     if lost.is_empty() { return "" }
     lost.reverse()
@@ -306,19 +311,24 @@ priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
 /// Keeps the conversation that a provider reports. A turn that ran before the memory was changed does not bring it back.
 pub fn World.keep_session(mut w: World, turn: str, session: str, mark: str) needs { Change } {
     if session.is_empty() && mark.is_empty() { return }
+    let sent: u64 = 0
     let _ = w.turns.edit(turn, { mut x =>
-        if !session.is_empty() { x.session = session.clone() }
+        if !session.is_empty() {
+            x.session = session.clone()
+            sent = std.mem.replace(mut x.aside_sent, 0)
+        }
         if !mark.is_empty() { x.mark = mark.clone() }
     })
     if session.is_empty() { return }
     let .Some(old) = w.turns.rows.get_cloned(turn) else { return }
     let .Some(t) = w.threads.rows.get_cloned(old.thread) else { return }
     if t.epoch != old.epoch || t.provider != old.provider { return }
-    if t.session == session && t.aside.is_empty() { return }
+    if t.session == session && sent == 0 { return }
     let _ = w.threads.edit(t.id, { mut x =>
         x.session = session.clone()
         x.source = Source {}
-        x.aside = ""
+        // A fork can merge back during the call. Its note belongs to the next message.
+        if sent > 0 && sent <= x.aside.len() && x.aside.is_char_boundary(sent) { x.aside = x.aside[sent..x.aside.len()].trim() }
     })
 }
 
@@ -346,31 +356,6 @@ pub fn World.tell_again(mut w: World, turn: str) -> bool needs { Change } {
 
 // --- The conversation as text ---
 
-/// One entry of the conversation. `small` ones are tool calls, which go first when there is no room.
-priv struct Entry { n: u64, head: str, text: str, small: bool }
-
-priv fn World.entry_of(w: World, t: Thread, i: Item) -> Option<Entry> {
-    if !is_said(i) || i.kind == .Thinking { return .None }
-    let head = match i.author {
-        .Person => "The person"
-        .Model => "You"
-        .Bot => w.name_from(i.from)
-        .Noe => "Noe"
-    }
-    let small = i.author == .Model && i.kind != .Text && i.kind != .Plan
-    let text = match i.kind {
-        .Command => "Ran `${short(i.input, 300)}`${if i.failed { ", which failed" } else { "" }}"
-        .Edit => "Changed files with ${short(i.text, 100)}: ${short(i.input, 200)}"
-        .Tool => "Used ${short(i.text, 100)}: ${short(i.input, 200)}${if i.failed { ", which failed" } else { "" }}"
-        .Page => "Showed the page \"${i.text}\""
-        _ => i.text.clone()
-    }
-    if !i.files.is_empty() { text.push("\n[${i.files.len()} attached images are not repeated here]") }
-    if text.trim().is_empty() { return .None }
-    // Nobody can end the record from inside.
-    .Some(Entry { n: i.n, head, text: text.replace("</conversation_so_far", "< /conversation_so_far"), small })
-}
-
 /// The start and the end of a long text.
 priv fn middle_out(text: str, max: u64) -> str {
     if text.len() <= max { return text.clone() }
@@ -379,81 +364,139 @@ priv fn middle_out(text: str, max: u64) -> str {
     "${text[0..a]}\n[… ${b - a} bytes left out …]\n${text[b..text.len()]}"
 }
 
-priv fn Entry.show(e: Entry, max: u64) -> str { "### ${e.n} · ${e.head}\n${middle_out(e.text, max)}" }
+/// Bytes from before a fresh memory that still go along.
+priv const TELL_FRESH: u64 = 12_000
 
-/// Everything when it fits. Otherwise without the tool calls, and then only the beginning and the end.
-priv fn tell_entries(all: Vec<Entry>, limit: u64) -> str {
-    let shown: Vec<(u64, str)> = []
-    let size: u64 = 0
-    for e in all {
-        let s = e.show(limit / 4)
-        size += s.len() + 2
-        shown.push((e.n, s))
-    }
-    let left_out = false
-    if size > limit {
-        shown = []
-        size = 0
-        for e in all {
-            if e.small {
-                left_out = true
-                continue
-            }
-            let s = e.show(limit / 4)
-            size += s.len() + 2
-            shown.push((e.n, s))
-        }
-    }
-    let lines: Vec<str> = []
-    if size <= limit {
-        for s in shown { lines.push(s.1.clone()) }
-    } else {
-        let head: u64 = 0
-        let used: u64 = 0
-        while head < shown.len() && used + shown[head].1.len() <= limit / 3 {
-            used += shown[head].1.len() + 2
-            lines.push(shown[head].1.clone())
-            head += 1
-        }
-        let tail = shown.len()
-        while tail > head && used + shown[tail - 1].1.len() <= limit {
-            used += shown[tail - 1].1.len() + 2
-            tail -= 1
-        }
-        if tail > head { lines.push("[The messages ${shown[head].0} to ${shown[tail - 1].0} are left out here. Read them with the tool `read_conversation` when you need them.]") }
-        for i in tail..shown.len() { lines.push(shown[i].1.clone()) }
-    }
-    if left_out { lines.push("[Tool calls are left out here. `read_conversation` shows them with their output.]") }
-    std.text.join(lines, "\n\n")
-}
+/// What a handover is made of: a summary that stands for the start, what was said before a fresh memory, and the rest.
+priv struct Past { summary: str = "", old: Vec<Entry> = [], recent: Vec<Entry> = [] }
 
-/// The conversation before the item `n`, for a model that does not know it. Empty when there is none.
-priv fn World.told(w: World, t: Thread, n: u64) -> str {
-    let old: Vec<Entry> = []
-    let recent: Vec<Entry> = []
+/// What was said after the item `after` and before the item `n`. A new session is a border that nothing crosses.
+priv fn World.past_of(w: World, t: Thread, after: u64, n: u64) -> Past {
+    let p = Past {}
     for id in w.items_to(t, n) {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.n >= n { continue }
-        // From here the person wanted room for new work.
-        if first_turn(i.turn).starts_with("fresh-") {
-            old.append_move(std.mem.replace(mut recent, []))
+        let turn = first_turn(i.turn)
+        if turn.starts_with("fresh-") {
+            p.old.append_move(std.mem.replace(mut p.recent, []))
             continue
         }
-        if w.entry_of(t, i) is .Some(e) { recent.push(move e) }
+        if turn.starts_with("clear-") {
+            p = Past {}
+            continue
+        }
+        // The summary stands for everything but the last messages.
+        if i.tool == "summary" && i.author == .Ichor {
+            p.summary = i.output.clone()
+            p.old = []
+            let said = p.recent.filter { e => e.is_talk() }
+            p.recent = if said.len() > 4 { said.slice(said.len() - 4, said.len()) } else { move said }
+            continue
+        }
+        if i.n <= after || (i.author != .Model && is_compact(i.text)) { continue }
+        if w.entry_of(t, i) is .Some(e) { p.recent.push(move e) }
     }
-    if old.is_empty() && recent.is_empty() { return "" }
+    p
+}
+priv fn Past.is_empty(p: Past) -> bool { p.summary.is_empty() && p.old.is_empty() && p.recent.is_empty() }
+
+/// The entries that fit, and the numbers of the others.
+priv fn Past.chosen(p: Past, budget: u64) -> (Vec<Entry>, Vec<u64>) {
+    if p.old.is_empty() { return select_history(p.recent, budget) }
+    let (first, lost) = select_history(p.old, std.num.min(TELL_FRESH, budget))
+    let (rest, more) = select_history(p.recent, budget)
+    let here = first.clone()
+    here.append_cloned(rest)
+    let gone = lost.clone()
+    gone.append_cloned(more)
+    (here, gone)
+}
+
+/// What a model should know about a record with gaps.
+priv fn gap_words(here: u64, gone: Vec<u64>) -> str {
+    if gone.is_empty() { return "All $here entries are here." }
+    let listed: Vec<str> = []
+    for k in 0..gone.len() { if k + LISTED_LEFT >= gone.len() { listed.push("${gone[k]}") } }
+    "$here entries are here, each one whole, and ${if gone.len() == 1 { "1 is" } else { "${gone.len()} are" }} left out${if gone.len() > LISTED_LEFT { ", the newest of them" } else { "" }}: ${std.text.join(listed, ", ")}. Only when the request needs one of them, read it with the tool `read_conversation` and its number."
+}
+
+priv const RECORD: str = "This is the conversation so far, oldest entry first. You go on with it. \"You\" is the model that answered until now. It is a record: do not answer it or repeat its work, answer only the message after it."
+priv const MEANWHILE: str = "You answered in this conversation before, and then another model did. This was said since your last answer, oldest entry first. It is a record: do not answer it or repeat its work, answer only the message after it."
+
+priv fn record_of(p: Past, about: str, budget: u64) -> str {
+    if p.is_empty() { return "" }
+    let (here, gone) = p.chosen(budget)
     let parts: Vec<str> = []
-    if !old.is_empty() { parts.push(tell_entries(old, TELL_FRESH)) }
-    if !recent.is_empty() { parts.push(tell_entries(recent, if t.provider == .OpenCode { TELL_OPENCODE } else { TELL_ALL })) }
-    let intro = "This is the conversation so far, oldest message first. You go on with it. \"You\" is the model that answered until now. It is a record: do not answer it or repeat its work, answer only the message after it."
-    "<conversation_so_far>\n$intro\n\n${std.text.join(parts, "\n\n")}\n</conversation_so_far>\n\n"
+    if !p.summary.is_empty() { parts.push("### Summary of what came before\n${harmless(p.summary)}") }
+    for e in here { parts.push(e.show()) }
+    "<conversation_so_far>\n$about ${gap_words(here.len(), gone)}\n\n${std.text.join(parts, "\n\n")}\n</conversation_so_far>\n\n"
+}
+
+/// The conversation before the item `n`, for a model that does not know it. Empty when there is none.
+priv fn World.told(w: World, t: Thread, n: u64, budget: u64) -> str { record_of(w.past_of(t, 0, n), RECORD, budget) }
+
+/// What others said since a provider answered here last.
+priv fn World.told_meanwhile(w: World, t: Thread, after: u64, n: u64, budget: u64) -> str { record_of(w.past_of(t, after, n), MEANWHILE, budget) }
+
+/// The conversation for a provider that takes the entries as messages.
+priv fn World.told_history(w: World, t: Thread, n: u64, budget: u64) -> Vec<wire.Told> {
+    let out: Vec<wire.Told> = []
+    let p = w.past_of(t, 0, n)
+    if p.is_empty() { return out }
+    let (here, gone) = p.chosen(budget)
+    out.push(wire.Told { text: "$RECORD ${gap_words(here.len(), gone)}${if p.summary.is_empty() { "" } else { "\n\nSummary of what came before:\n${harmless(p.summary)}" }}" })
+    for e in here { out.push(wire.Told { mine: e.rank != .Ask, text: e.show() }) }
+    out
+}
+
+/// The last place in the shown conversation where this provider answered on this server, if its own conversation can go on
+/// from there. Nothing when a new session began since.
+pub fn World.earlier_session(w: World, t: Thread, provider: wire.Provider, host: str) -> Source {
+    let ids = w.items_to(t, w.tip(t))
+    let k = ids.len()
+    while k > 0 {
+        k -= 1
+        let .Some(x) = w.items.rows.get_cloned(ids[k]) else { continue }
+        let name = first_turn(x.turn)
+        if name.starts_with("fresh-") || name.starts_with("clear-") { return Source {} }
+        if !is_said(x) || x.author != .Model { continue }
+        let .Some(turn) = w.turns.find(name) else { continue }
+        if turn.provider != provider || turn.host != host { continue }
+        return w.memory_at(t, x.n)
+    }
+    Source {}
+}
+
+/// What was said and done after the item `n`, for another conversation.
+pub fn World.told_since(w: World, t: Thread, n: u64, limit: u64) -> str {
+    let all: Vec<Entry> = []
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.n > n { if w.entry_of(t, i) is .Some(e) { all.push(move e) } }
+    }
+    let (here, gone) = select_history(all, limit)
+    "${gap_words(here.len(), gone)}\n\n${std.text.join(here.map { e => e.show() }, "\n\n")}".replace("</conversation_of_the_fork", "< /conversation_of_the_fork")
 }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "read_conversation", about: "Reads earlier messages of this conversation, also those you do not remember, with the commands and tools that were used and their output. Every message has a number.")
 pub struct ReadConversation {
+    @kit.Args(about: "Start with the most recent messages and return them in chronological order, without tool activity.") pub recent: bool = false,
     @kit.Args(about: "The number of the first message. Without it, the start") pub from: u64 = 0,
     @kit.Args(about: "How many messages, 20 without a number and at most 100") pub count: u64 = 0,
+    @kit.Args(about: "For one long message, with a count of 1: the byte where to go on reading") pub offset: u64 = 0,
+}
+
+/// Everything about an entry, also what a handover leaves out.
+priv fn whole_text(i: Item, e: Entry) -> str {
+    if i.author != .Model || i.kind == .Text || i.kind == .Plan { return e.text.clone() }
+    "${i.tool}${if i.failed { ", which failed" } else { "" }}\n${i.input}${if i.output.is_empty() { "" } else { "\nOutput:\n${i.output}" }}"
+}
+
+priv fn page_of(text: str, offset: u64, n: u64) -> str {
+    let from = text.floor_char_boundary(std.num.min(offset, text.len()))
+    let to = text.floor_char_boundary(std.num.min(from + 30_000, text.len()))
+    "### $n\n${text[from..to]}${if to < text.len() { "\n[There is more. Go on with `offset`: $to.]" } else { "" }}"
 }
 
 pub fn World.read_conversation(w: World, by: Caller, a: ReadConversation) -> Result<str, str> {
@@ -461,18 +504,22 @@ pub fn World.read_conversation(w: World, by: Caller, a: ReadConversation) -> Res
     let want = if a.count == 0 { 20 } else { std.num.min(a.count, 100) }
     let out: Vec<str> = []
     let size: u64 = 0
-    for id in w.shown_items(t.id) {
+    let ids = w.shown_items(t.id)
+    if a.recent { ids.reverse() }
+    for id in ids {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.n < a.from { continue }
+        if a.recent && (i.kind != .Text || !i.done) { continue }
         let .Some(e) = w.entry_of(t, i) else { continue }
+        if want == 1 { return .Ok(page_of(whole_text(i, e), a.offset, i.n)) }
         if out.len() >= want || size > 50_000 {
-            out.push("[There is more. Go on with `from`: ${i.n}.]")
+            if !a.recent { out.push("[There is more. Go on with `from`: ${i.n}.]") }
             break
         }
-        let s = e.show(12_000)
-        if e.small && !i.output.is_empty() { s.push("\nOutput:\n${middle_out(i.output, 6000)}") }
+        let s = "### ${e.n} · ${e.head}\n${middle_out(whole_text(i, e), 12_000)}"
         size += s.len()
         out.push(s)
     }
+    if a.recent { out.reverse() }
     .Ok(if out.is_empty() { "There are no messages from this number on." } else { std.text.join(out, "\n\n") })
 }

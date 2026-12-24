@@ -1,4 +1,4 @@
-/// The accounts of Noe: Claude, Codex and Antigravity, signed in once and used by every server. `noe-accounts` keeps them,
+/// The accounts of Ichor: Claude, Codex and Antigravity, signed in once and used by every server. `ichor-accounts` keeps them,
 /// with one CLIProxyAPI for each workspace, see `deploy/accounts.sh`. This file is everything that talks to it. The world
 /// only says what it wants and hears what came of it, so nothing waits while it is locked.
 ///
@@ -8,12 +8,14 @@ namespace brain
 
 /// The program of one workspace, as it was heard last. Only in memory.
 pub struct Pool {
+    pub problem: str = "",
     pub up: bool = false,
     pub accounts: Vec<PoolAccount> = [],
     pub sign_in: Option<PoolSignIn> = Option.None,
     pub looked: u64 = 0,
     /// When a server was asked for models last.
     pub models_at: u64 = 0,
+    pub google_models: Vec<str> = [],
 }
 
 @derive(std.Eq)
@@ -30,13 +32,21 @@ pub struct PoolAccount {
     /// What is left of its plan, from what the provider said with its last answer.
     pub limits: Vec<wire.Quota> = [],
     pub models: Vec<str> = [],
+    /// Requests that worked and that failed since the accounts started, its rank and its weight. See `account_share.blood`.
+    pub worked: u64 = 0,
+    pub failed: u64 = 0,
+    pub rank: i64 = 0,
+    pub weight: u64 = 1,
     /// For Antigravity, a `wire.SignIn`. It never reaches a page, a log or the database.
     pub sign_in: str = "",
 }
 
 /// A sign-in that somebody has begun.
 pub struct PoolSignIn {
+    pub profile: str = "",
     pub user: str,
+    pub attempt: str,
+    pub expires: u64,
     pub provider: wire.Provider,
     /// The account that is signed in again, or empty for a new one.
     pub name: str = "",
@@ -51,13 +61,15 @@ pub struct PoolSignIn {
 
 pub enum PoolWish {
     Look,
-    Start { provider: wire.Provider, name: str },
-    Finish { address: str },
+    Start { provider: wire.Provider, name: str, attempt: str },
+    Finish { state: str, code: str, denied: bool },
     /// Asks how a sign-in goes.
     Follow { state: str },
     Cancel { state: str },
     Switch { name: str, off: bool },
     Remove { name: str },
+    /// Its rank and weight, see `account_share.blood`.
+    Tune { name: str, rank: u64, weight: u64 },
 }
 
 pub enum PoolNews {
@@ -72,25 +84,23 @@ pub struct PoolJob { pub workspace: str, pub port: u64, pub wish: PoolWish }
 
 priv const LOOK_MS: u64 = 10_000
 
-pub fn pool_provider(p: wire.Provider) -> str { match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "" } }
+pub fn pool_provider(p: wire.Provider) -> str { match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "", .Other { .. } => "" } }
 
 /// Gives every workspace the number of its program.
 pub fn World.give_pools(mut w: World) needs { store.Db } {
     if !w.pools_on { return }
     for id in w.workspace_ids() {
         if w.workspace_doc(id).pool > 0 { continue }
-        let last: u64 = 0
-        w.workspaces.rows.for_each({ _, x => last = std.num.max(last, x.pool) })
-        w.edit_workspace(id, { mut x => x.pool = last + 1 })
+        let next = w.next_account_pool()
+        w.edit_workspace(id, { mut x => x.pool = next })
     }
 }
 
 /// What `accounts.sh` asks for: a port and a name for each program.
 priv fn World.pool_list(w: World) -> str {
     let out = ""
-    for id in w.workspace_ids() {
-        let n = w.workspace_doc(id).pool
-        if n > 0 { out.push("${w.pool_base + n} ${workspace_key(id)}\n") }
+    for p in w.account_pools() {
+        if p.number > 0 { out.push("${w.pool_base + p.number} ${workspace_key(p.key)}${w.account_strategy(p.key)}\n") }
     }
     out
 }
@@ -109,16 +119,15 @@ pub fn accounts_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
         return http.Response.text(200, list)
     }
     // Only Caddy knows this word. Without it a turn could ask for the key itself.
-    if config.door.is_empty() || sha256(req.header("x-noe-door") ?? "") != sha256(config.door) { return http.Response.status(404) }
+    if config.door.is_empty() || sha256(req.header("x-ichor-door") ?? "") != sha256(config.door) { return http.Response.status(404) }
     let found: Option<(str, u64)> = .None
     world.with_mutex { mut w =>
         if w.pool_guest(token) is .Some(workspace) {
-            let n = w.workspace_doc(workspace).pool
-            if n > 0 { found = .Some((workspace_key(workspace), w.pool_base + n)) }
+            for p in w.account_pools() { if p.key == workspace && p.number > 0 { found = .Some((workspace_key(workspace), w.pool_base + p.number)); break } }
         }
     }
     let .Some((id, port)) = found else { return http.Response.status(401) }
-    http.Response.no_content().with_header("X-Noe-Key", pool_key(config, "models")).with_header("X-Noe-Port", "$port").with_header("X-Noe-Token", pool_key(config, id))
+    http.Response.no_content().with_header("X-Ichor-Key", pool_key(config, "models")).with_header("X-Ichor-Port", "$port").with_header("X-Ichor-Token", pool_key(config, id))
 }
 
 /// Carries out what the world wants from the accounts, one after the other.
@@ -141,14 +150,20 @@ priv fn World.pool_jobs(mut w: World) -> Vec<PoolJob> needs { std.sys.Clock } {
     let out: Vec<PoolJob> = []
     let at = now()
     let wishes = std.mem.replace(mut w.pool_wishes, [])
-    for id in w.workspace_ids() {
-        let n = w.workspace_doc(id).pool
+    for target in w.account_pools() {
+        let id = target.key.clone()
+        let n = target.number
         if n == 0 { continue }
         let port = w.pool_base + n
         for x in wishes { if x.0 == id { out.push(PoolJob { workspace: id.clone(), port, wish: x.1.clone() }) } }
         let pool = w.pools.remove(id) ?? Pool {}
         if pool.sign_in is .Some(s) {
-            if s.sent && !s.done && s.error.is_empty() && at > s.asked + 1000 {
+            if !s.done && s.error.is_empty() && at >= s.expires {
+                if !s.state.is_empty() { out.push(PoolJob { workspace: id.clone(), port, wish: .Cancel { state: s.state.clone() } }) }
+                s.error = "The link expired. Start again for a new link."
+                pool.sign_in = .Some(s.clone())
+                w.touch("signin:$id")
+            } else if !s.state.is_empty() && !s.done && s.error.is_empty() && at > s.asked + (if s.sent { 1000 } else { 3000 }) {
                 s.asked = at
                 out.push(PoolJob { workspace: id.clone(), port, wish: .Follow { state: s.state.clone() } })
                 pool.sign_in = .Some(s.clone())
@@ -166,7 +181,7 @@ priv fn World.pool_jobs(mut w: World) -> Vec<PoolJob> needs { std.sys.Clock } {
 priv fn pool_work(config: Config, job: PoolJob) -> PoolNews needs { http.Client, std.sys.Clock } {
     let done: Result<std.json.Value, str> = match job.wish {
         .Look => return pool_accounts(config, job)
-        .Start { provider, name } => {
+        .Start { provider, name, .. } => {
             let path = "/oauth/auth-url?provider=${pool_provider(provider)}"
             if !name.is_empty() {
                 path.push("&name=")
@@ -176,13 +191,23 @@ priv fn pool_work(config: Config, job: PoolJob) -> PoolNews needs { http.Client,
             let (url, state) = (pool_word(v, "url"), pool_word(v, "state"))
             return if url.starts_with("https://") && !state.is_empty() { .Link { url, state } } else { .Failed("The provider gave no link.") }
         }
-        .Finish { address } => pool_call(config, job, .Post, "/oauth/callback", "{\"redirect_url\":${std.json.encode(address)}}")
+        .Finish { state, code, denied } => {
+            let error = if denied { "access_denied" } else { "" }
+            pool_call(config, job, .Post, "/oauth/callback", "{\"state\":${std.json.encode(state)},\"code\":${std.json.encode(code)},\"error\":\"$error\"}")
+        }
         .Follow { state } => {
             let v = match pool_call(config, job, .Get, "/oauth/status?state=$state", "") { .Ok(v) => v.clone(), .Err(why) => return .Failed(why.clone()) }
-            return match pool_word(v, "status") { "ok" => .Done, "wait" => .Waiting, _ => .Failed(pool_word(v, "error")) }
+            let refused = pool_field(v, "requires_sign_in").as_bool() ?? false
+            let adopted = pool_field(v, "adopted").as_bool() ?? true
+            return match pool_word(v, "status") {
+                "ok" if refused => .Failed("Sign in again")
+                "ok" if !adopted => .Waiting
+                "ok" => .Done, "wait" => .Waiting, _ => .Failed(pool_word(v, "error"))
+            }
         }
         .Cancel { state } => pool_call(config, job, .Delete, "/oauth/session?state=$state", "")
         .Switch { name, off } => pool_call(config, job, .Patch, "/credentials/status", "{\"name\":${std.json.encode(name)},\"disabled\":$off}")
+        .Tune { name, rank, weight } => pool_call(config, job, .Patch, "/credentials/fields", "{\"name\":${std.json.encode(name)},\"priority\":$rank,\"weight\":$weight}")
         .Remove { name } => {
             let path = "/credentials?name="
             std.url.encode_component(mut path, name)
@@ -195,8 +220,8 @@ priv fn pool_work(config: Config, job: PoolJob) -> PoolNews needs { http.Client,
 /// One request to the program of a workspace. `Err` is its message.
 priv fn pool_call(config: Config, job: PoolJob, method: http.Method, path: str, body: str) -> Result<std.json.Value, str> needs { http.Client } {
     try {
-        let ask = http.ClientRequest.new(method, "http://${config.accounts}/v8/management$path").with_header("X-Noe-Key", config.accounts_key)?
-            .with_header("X-Noe-Port", "${job.port}")?.with_header("X-Management-Key", pool_key(config, "${workspace_key(job.workspace)}:manage"))?
+        let ask = http.ClientRequest.new(method, "http://${config.accounts}/v8/management$path").with_header("X-Ichor-Key", config.accounts_key)?
+            .with_header("X-Ichor-Port", "${job.port}")?.with_header("X-Management-Key", pool_key(config, "${workspace_key(job.workspace)}:manage"))?
             .with_timeout(http.ClientTimeout { total_ms: 15_000 })
         if !body.is_empty() { ask = (move ask).with_json_body(body) }
         let answer = http.Client.execute(ask)?
@@ -223,11 +248,17 @@ priv fn pool_accounts(config: Config, job: PoolJob) -> PoolNews needs { http.Cli
         let f = files.at(i) ?? .Null
         let provider: wire.Provider = match pool_word(f, "provider") { "claude" => .Claude, "codex" => .Codex, "antigravity" => .Antigravity, _ => continue }
         let name = pool_word(f, "name")
-        let a = PoolAccount { name: name.clone(), provider, email: pool_word(f, "email"), off: pool_field(f, "disabled").as_bool() ?? false, limits: quota_limits(provider, pool_field(pool_field(f, "quota"), "signals")) }
+        let a = PoolAccount { name: name.clone(), provider: provider.clone(), email: pool_word(f, "email"), off: pool_field(f, "disabled").as_bool() ?? false, limits: quota_limits(provider, pool_field(pool_field(f, "quota"), "signals")) }
         if a.email.is_empty() { a.email = name.replace(".json", "") }
-        if !a.off && (pool_field(f, "unavailable").as_bool() ?? false) {
+        a.worked = pool_field(f, "success").as_u64() ?? 0
+        a.failed = pool_field(f, "failed").as_u64() ?? 0
+        a.rank = pool_field(f, "priority").as_i64() ?? 0
+        a.weight = pool_field(f, "weight").as_u64() ?? 1
+        if pool_field(f, "requires_sign_in").as_bool() ?? false {
+            a.broken = "Access expired or was revoked."
+        } else if !a.off && (pool_field(f, "unavailable").as_bool() ?? false) {
             let back = pool_time(pool_word(f, "next_retry_after"))
-            if back > now() { a.until = back } else { a.broken = short(one_line(pool_word(f, "status_message")), 200) }
+            if back > now() { a.until = back }
             if a.until == 0 && a.broken.is_empty() { a.broken = "The provider does not accept it." }
         }
         let query = "?name="
@@ -236,8 +267,9 @@ priv fn pool_accounts(config: Config, job: PoolJob) -> PoolNews needs { http.Cli
             if !a.off && pool_call(config, job, .Get, "/credentials/download$query", "") is .Ok(t) {
                 // `agy` can renew only what its own Google client has signed in. The access token alone lasts an hour.
                 let renews = pool_word(t, "oauth_client") == "unified"
-                a.sign_in = std.json.encode(wire.SignIn { email: a.email.clone(), access: pool_word(t, "access_token"), refresh: if renews { pool_word(t, "refresh_token") } else { "" }, until: pool_word(t, "expired") })
+                if !pool_word(t, "access_token").is_empty() { a.sign_in = std.json.encode(wire.SignIn { email: a.email.clone(), access: pool_word(t, "access_token"), refresh: if renews { pool_word(t, "refresh_token") } else { "" }, until: pool_word(t, "expired") }) }
             }
+            if !a.off && a.sign_in.is_empty() { a.broken = "Google did not return a usable sign-in." }
         } else if pool_call(config, job, .Get, "/credentials/models$query", "") is .Ok(m) {
             let list = pool_field(m, "models")
             for j in 0..list.len() { let id = pool_word(list.at(j) ?? .Null, "id"); if !id.is_empty() { a.models.push(id) } }
@@ -257,7 +289,7 @@ priv fn quota_limits(provider: wire.Provider, signals: std.json.Value) -> Vec<wi
         let n = std.num.parse_f64(signal_word(signals, k.0)) catch { _ => continue }
         // Claude sends a share, Codex a percentage.
         let percent = std.num.clamp(if provider == .Claude { n * 100.0 } else { n }, 0.0, 100.0)
-        out.push(wire.Quota { provider, name: k.2.clone(), used: percent.to_u64(), until: bounded(std.num.parse_u64(signal_word(signals, k.1)) ?? 0) })
+        out.push(wire.Quota { provider: provider.clone(), name: k.2.clone(), used: percent.to_u64(), until: bounded(std.num.parse_u64(signal_word(signals, k.1)) ?? 0) })
     }
     out
 }

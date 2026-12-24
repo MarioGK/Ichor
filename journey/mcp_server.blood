@@ -8,7 +8,7 @@ pub const MCP_KEY: str = "tall-green-lamp-731k"
 pub const WEATHER_KEY: str = "quiet-river-stone-58"
 
 /// What the sign-in remembers: the code that is good now, its challenge, and the token and renewal key that are good.
-pub struct McpMemory { challenge: str = "", client: str = "", access: str = "", refresh: str = "", renewed: u64 = 0, count: u64 = 0 }
+pub struct McpMemory { challenge: str = "", client: str = "", access: str = "", refresh: str = "", renewed: u64 = 0, count: u64 = 0, counter: u64 = 0 }
 
 priv const OLD_STREAM: u32 = 3
 
@@ -24,6 +24,7 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
         b.add(.Get, "/authorize", 8)?
         b.add(.Get, "/allow", 9)?
         b.add(.Post, "/token", 10)?
+        b.add(.Post, "/counter/mcp", 11)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let body = std.bytes.to_str(req.body_bytes()) ?? ""
@@ -48,23 +49,33 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
             5 => .Reply(json_reply("{\"resource\":\"$base/door/mcp\",\"authorization_servers\":[\"$base\"],\"scopes_supported\":[\"read\"]}"))
             6 => .Reply(json_reply("{\"issuer\":\"$base\",\"authorization_endpoint\":\"$base/authorize\",\"token_endpoint\":\"$base/token\",\"registration_endpoint\":\"$base/register\",\"code_challenge_methods_supported\":[\"S256\"],\"response_types_supported\":[\"code\"]}"))
             7 => {
-                let id = "client-of-noe"
+                let id = "client-of-ichor"
                 memory.with({ mut m => m.client = id.clone() })
                 .Reply(json_reply("{\"client_id\":\"$id\",\"token_endpoint_auth_method\":\"none\"}"))
             }
-            8 => .Reply(http.Response.html(200, http.SafeHtml.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sign in</title><link rel=\"icon\" href=\"data:,\"></head><body><p>Noe wants to read your letters.</p><a href=\"/allow?${query.replace("\"", "")}\" data-c=\"mcp.allow\" style=\"display: inline-block; padding: 12px\">Allow</a></body></html>")))
+            8 => .Reply(http.Response.html(200, http.SafeHtml.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sign in</title><link rel=\"icon\" href=\"data:,\"></head><body><p>Ichor wants to read your letters.</p><a href=\"/allow?${query.replace("\"", "")}\" data-c=\"mcp.allow\" style=\"display: inline-block; padding: 12px\">Allow</a></body></html>")))
             9 => {
                 let form = http.Form.parse(query)
                 let back = http.Form.get_cloned(form, "redirect_uri") ?? ""
                 let state = http.Form.get_cloned(form, "state") ?? ""
                 let right = memory.with({ mut m =>
                     m.challenge = http.Form.get_cloned(form, "code_challenge") ?? ""
-                    m.client == (http.Form.get_cloned(form, "client_id") ?? "") && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
+                    let client = http.Form.get_cloned(form, "client_id") ?? ""
+                    if client == "journey-client" { m.client = client.clone() }
+                    m.client == client && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
                 })
                 if !right { return .Reply(http.Response.status(400)) }
+                if http.Form.get_cloned(form, "client_id") == .Some("journey-client") {
+                    return .Reply(http.Response.text(200, "$back?code=good-code&state=$state&iss=$base"))
+                }
                 .Reply(http.Response.empty(302).with_header("Location", "$back?code=good-code&state=$state&iss=$base"))
             }
-            10 => .Reply(memory.with({ mut m => token_reply(mut m, http.Form.parse(body)) }))
+            10 => {
+                let basic = req.header("authorization") ?? ""
+                if memory.with({ mut m => m.client == "journey-client" }) && basic != "Basic ${std.enc.base64_str("journey-client:journey-passphrase", .Standard)}" { return .Reply(http.Response.status(401)) }
+                .Reply(memory.with({ mut m => token_reply(mut m, http.Form.parse(body)) }))
+            }
+            11 => .Reply(memory.with({ mut m => counter_reply(mut m, body) }))
             _ => .Reply(http.Response.status(meta.match_status))
         }
     }
@@ -75,9 +86,9 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
     }
 }
 
-priv fn json_reply(move text: str) -> http.Response { http.Response.text(200, move text).with_content_type("application/json") }
+pub fn json_reply(move text: str) -> http.Response { http.Response.text(200, move text).with_content_type("application/json") }
 
-/// Tokens last one second, so that Noe has to renew them, and every renewal key works once.
+/// Tokens last one second, so that Ichor has to renew them, and every renewal key works once.
 priv fn token_reply(mut m: McpMemory, form: Vec<(str, str)>) -> http.Response {
     let kind = http.Form.get_cloned(form, "grant_type") ?? ""
     let verifier = http.Form.get_cloned(form, "code_verifier") ?? ""
@@ -107,7 +118,7 @@ priv fn mcp_words(body: str, server: str) -> str {
     let method = (v.get("method") ?? .Null).as_str() ?? ""
     let id = (v.get("id") ?? .Null).as_u64() ?? return ""
     let result = match method {
-        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$server\",\"version\":\"1\"}}"
+        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$server\",\"version\":\"1\",\"icons\":[{\"src\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}}"
         "tools/list" => if server == "numbers" {
             "{\"tools\":[{\"name\":\"add\",\"description\":\"Adds two whole numbers\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"integer\"}},\"required\":[\"a\",\"b\"]}},{\"name\":\"everything\",\"description\":\"Sends a very long text\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}"
         } else { "{\"tools\":[{\"name\":\"first.letter\",\"description\":\"Says the first letter\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}" }
@@ -150,7 +161,7 @@ pub const MCP_PROGRAM: str = """
         case $$line in
             *'"method":"initialize"'*) out='{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"weather","version":"1"}}' ;;
             *'"method":"tools/list"'*) out='{"tools":[{"name":"forecast","description":"Says the weather of today","inputSchema":{"type":"object","properties":{}}}]}' ;;
-            *'"method":"tools/call"'*) out="{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$$CITY has sun, key of $${#WEATHER_KEY}, turn token $${NOE_TOKEN:-hidden}.\\"}]}" ;;
+            *'"method":"tools/call"'*) out="{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$$CITY has sun, key of $${#WEATHER_KEY}, turn token $${ICHOR_TOKEN:-hidden}.\\"}]}" ;;
             *) out='{}' ;;
         esac
         printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$$id" "$$out"

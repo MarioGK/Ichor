@@ -1,0 +1,58 @@
+namespace journey
+
+pub fn ops_ingress_steps(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
+    b.step("Send a signed event to the dedicated public listener and read a frozen copy there")?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let exe = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy"]) ?? fail Fault.Missing("Caddy is required")
+    let dir = "${w.folder}/ingress"
+    make_folder("$dir/tmp")?
+    let origin = "http://127.0.0.1:$port"
+    let routes = here("deploy/ingress.caddy")?
+    let config = """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        import $routes
+        $origin {
+            bind 127.0.0.1
+            import ichor-ingress ${w.origin.split("://")[1]}
+        }
+        """
+    std.sys.write_text("$dir/Caddyfile", config) catch { _ => fail Fault.Wrong("Cannot set up the public listener") }
+    let server = Program.start("Public listener", exe, ["run", "--config", "$dir/Caddyfile"], bare_env(dir), dir, "$dir/caddy.log")?
+    defer Program.stop(move server)
+    server.wait_for_port(port, 10_000)?
+    b.open("${w.origin}/settings/events")?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Public listener")?
+    let secret = brain.random_hex(20)
+    b.fill("hook.value", secret)?
+    b.click_for("hook.save", .Text("Ichor does not show the secret again."))?
+    let url = b.read("document.querySelector('#new-hook .address').textContent")?
+    if !url.starts_with("$origin/hook/hk_") { fail Fault.Wrong("The webhook did not use the public address") }
+    let hook = Sender { url, secret }
+    if hook.send("ping", "public-ping", "{\"zen\":\"Welcome\"}")? != 202 { fail Fault.Wrong("No signed event on the public listener") }
+    b.click_for("add-hook.close", .Gone("Copy both now"))?
+    b.open("${w.origin}/t/$SHELL_THREAD")?
+    b.click_for("thread.menu", .Text("Share frozen copy"))?
+    b.click_for("thread.share", .Text("Expires in days"))?
+    b.click_for("share.create", .Text("Expires in 14 days"))?
+    let copy = b.read("document.getElementById('share-url').textContent.trim()")?
+    if !copy.starts_with("$origin/s/s_") { fail Fault.Wrong("The share did not use the public address") }
+    b.open(copy)?
+    b.see("Monitor shell")?
+    b.wait_for("no application or scripts on the public listener", "!document.querySelector('script,#side,#composer')")?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            for path in ["/", "/settings", "/api/doctor", "/t/$SHELL_THREAD", "/_ichor/version"] {
+                let result = http.Client.execute(http.ClientRequest.new(.Get, "$origin$path")) catch { _ => fail Fault.Wrong("No response from the public listener") }
+                if result.status.to_u64() != 404 { fail Fault.Wrong("Public listener served a private route") }
+            }
+        }
+    }
+    b.open("${w.origin}/settings")?
+    b.see("Tidy hour")?
+    b.proves("old.ops.two-listeners")
+}

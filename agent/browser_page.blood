@@ -84,14 +84,22 @@ fn Browsers.make_space(b: Browsers, setup: Setup, thread: str) needs { std.sys.F
 }
 
 fn Browsers.open_tab(b: Browsers, thread: str) needs { std.sys.Clock } fails { Refused } {
+    let _ = b.make_tab(thread, "")?
+}
+
+/// When asked for a background tab, keep the old one selected in the thread viewer.
+pub fn Browsers.make_tab(b: Browsers, thread: str, keep: str) -> str needs { std.sys.Clock } fails { Refused } {
     let (context, tabs) = b.state.with({ mut s => match s.space_at(thread) { .Some(i) => (s.spaces[i].context.clone(), s.spaces[i].tabs.len()), .None => ("", 0u64) } })
     if context.is_empty() { fail Refused { text: "The browser of this thread is closed." } }
     if tabs >= BROWSER_TABS { fail Refused { text: "There are $BROWSER_TABS tabs already. Close one first." } }
-    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)}}")?, "targetId")?
+    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)},\"background\":${!keep.is_empty()}}")?, "targetId")?
     b.state.with { mut s =>
         s.new_tab(context, target, false)
-        if s.space_at(thread) is .Some(i) { s.spaces[i].front = target.clone() }
+        if s.space_at(thread) is .Some(i) {
+            s.spaces[i].front = if !keep.is_empty() && s.spaces[i].tabs.any({ t => t.target == keep }) { keep.clone() } else { target.clone() }
+        }
     }
+    target
 }
 
 /// Joins the tabs that are new, so that their events arrive.
@@ -160,6 +168,7 @@ pub fn Browsers.close_space(b: Browsers, setup: Setup, thread: str) needs { std.
 }
 
 fn BrowserState.drop_space(mut s: BrowserState, thread: str) -> str needs { std.sys.Clock } {
+    s.discard_recording(thread)
     let .Some(i) = s.space_at(thread) else { return "" }
     let context = s.spaces[i].context.clone()
     s.spaces.retain({ x => x.thread != thread })
@@ -188,9 +197,9 @@ pub fn Browsers.within(b: Browsers, thread: str, code: str, by_value: bool = tru
     loop {
         let f = b.front(thread)?
         let (value, wrong) = try {
-            let world = b.call(f.session, "Page.createIsolatedWorld", "{\"frameId\":${std.json.encode(f.target)},\"worldName\":\"noe\"}")?
+            let world = b.call(f.session, "Page.createIsolatedWorld", "{\"frameId\":${std.json.encode(f.target)},\"worldName\":\"ichor\"}")?
             let context = try { std.json.Cursor.new(world).field("executionContextId")?.as_u64()? } catch { _ => 0 }
-            let script = "(globalThis.__noe ??= $BROWSER_SCRIPT(${f.loads})).$code"
+            let script = "(globalThis.__ichor ??= $BROWSER_SCRIPT(${f.loads})).$code"
             let json = b.call(f.session, "Runtime.evaluate", "{\"contextId\":$context,\"returnByValue\":$by_value,\"awaitPromise\":true,\"userGesture\":true,\"expression\":${std.json.encode(script)}}")?
             browser_value(json, by_value)
         } catch { Refused { text } => ("", text) }
@@ -227,12 +236,15 @@ pub fn Browsers.read_page(b: Browsers, thread: str, element: str, find: str, mos
 }
 
 /// Waits until the page in front is loaded and its requests have their answers, but not for ever.
-pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
+pub fn Browsers.settle(b: Browsers, thread: str, target: str = "") needs { std.sys.Clock } {
     std.sys.Clock.sleep(ms(80))
     let begin = browser_now()
     let calm: u64 = 0
     loop {
-        let (loading, open) = b.state.with({ mut s => match s.front_at(thread) { .Some((i, k)) => (s.spaces[i].tabs[k].loading, s.spaces[i].tabs[k].open.len()), .None => (false, 0u64) } })
+        let (loading, open) = b.state.with({ mut s =>
+            let at = if target.is_empty() { s.front_at(thread) } else { s.target_at(target) }
+            match at { .Some((i, k)) => (s.spaces[i].tabs[k].loading, s.spaces[i].tabs[k].open.len()), .None => (false, 0u64) }
+        })
         let now = browser_now()
         if loading || open > 0 { calm = 0 } else if calm == 0 { calm = now }
         if calm > 0 && now >= calm + 150 { break }
@@ -243,16 +255,20 @@ pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
     }
     // A click can have opened a tab.
     let _ = try b.adopt(thread)
-    b.learn_title(thread)
+    if target.is_empty() { b.learn_title(thread) } else { b.learn_tab_title(target) }
 }
 
 /// Chromium does not always say that a page changed its title.
 pub fn Browsers.learn_title(b: Browsers, thread: str) needs { std.sys.Clock } {
     let .Some(f) = b.state.with({ mut s => s.front_of(thread) }) else { return }
     if f.session.is_empty() { return }
-    let json = b.call("", "Target.getTargetInfo", "{\"targetId\":${std.json.encode(f.target)}}") catch { _ => return }
+    b.learn_tab_title(f.target)
+}
+
+priv fn Browsers.learn_tab_title(b: Browsers, target: str) needs { std.sys.Clock } {
+    let json = b.call("", "Target.getTargetInfo", "{\"targetId\":${std.json.encode(target)}}") catch { _ => return }
     let title = try { std.json.Cursor.new(json).field("targetInfo")?.str_or("title", "")? } catch { _ => return }
-    b.state.with { mut s => s.name_tab(f.target, title.clone()) }
+    b.state.with { mut s => s.name_tab(target, title.clone()) }
 }
 
 fn BrowserState.name_tab(mut s: BrowserState, target: str, move title: str) {
@@ -280,7 +296,7 @@ pub fn browser_address(b: Browsers, text: str) -> str fails { Refused } {
     if !low.starts_with("http://") && !low.starts_with("https://") { fail Refused { text: "Only addresses with http and https can be opened. Serve files with a small web server." } }
     let host = browser_host(url)
     let sites = b.state.with({ mut s => s.sites.clone() })
-    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Noe itself." } } }
+    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Ichor itself." } } }
     url
 }
 
@@ -363,5 +379,10 @@ pub fn Browsers.picture(b: Browsers, session: str, quality: u64, area: str, limi
 }
 
 // These change lists inside the lock. The compiler does not take a callback inside of the callback of a lock.
-pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) { s.seats.retain({ x => x.turn != turn }) }
+pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) {
+    for thread in s.recordings.keys() {
+        if s.recordings.get_view(thread) is .Some(r) && r.turn == turn { s.discard_recording(thread) }
+    }
+    s.seats.retain({ x => x.turn != turn })
+}
 pub fn BrowserState.leave_space(mut s: BrowserState, thread: str) { s.spaces.retain({ x => x.thread != thread }) }

@@ -4,7 +4,7 @@
 namespace brain
 
 /// A form that waits for a person. The key in it is only in memory.
-pub struct HeldForm { pub q: Req, pub at: u64 }
+pub struct HeldForm { pub q: Req, pub at: u64, pub proof: bool = false }
 
 priv const HELD_MS: u64 = 600_000
 
@@ -19,21 +19,14 @@ priv fn holds_words(q: Req) -> bool {
 }
 
 /// Files travel in the same form as text that looks drawn by chance.
-priv fn is_words(name: str) -> bool { !name.contains("/") && !name.starts_with("file") }
+priv fn is_words(name: str) -> bool { name != "as-is" && !name.contains("/") && !name.starts_with("file") }
 
 /// The values of the vault that are long enough to be recognized in what a person writes. The names of the others count
 /// too, so that no new key gets one of them.
-priv fn World.known_values(w: World) -> Vec<wire.Pair> {
+pub fn World.known_values(w: World) -> Vec<wire.Pair> {
     let out: Vec<wire.Pair> = []
     for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: if m.0.len() >= 8 { m.0.clone() } else { "" } }) }
     for s in w.secrets.rows.values() { out.push(wire.Pair { name: s.name.clone(), value: "" }) }
-    out
-}
-
-/// Every value of the vault with its name, for the agent that commits.
-pub fn World.vault_pairs(w: World) -> Vec<wire.Pair> {
-    let out: Vec<wire.Pair> = []
-    for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: m.0.clone() }) }
     out
 }
 
@@ -62,9 +55,12 @@ pub fn World.hold_keys(mut w: World, mut q: Req) -> Option<(str, Vec<str>)> need
 priv fn World.keys_of(w: World, q: Req) -> Vec<wire.Found> {
     let known = w.known_values()
     let out: Vec<wire.Found> = []
+    // A person pasted these on purpose, after they were asked.
+    let meant = q.field("as-is").split("\n")
     for p in q.sent {
         if !is_words(p.0) { continue }
         for f in wire.hide_keys(p.1, known).found {
+            if meant.contains(f.value) { continue }
             known.push(wire.Pair { name: f.name.clone(), value: f.value.clone() })
             out.push(f.clone())
         }
@@ -101,10 +97,11 @@ pub fn keys_card(word: str, names: Vec<str>) -> http.Response {
 /// Goes on with a held form, `/keys/<word>/keep` or `drop`. Encrypting runs a program, so it happens outside the lock.
 pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q: Req) -> Reply needs { Change, std.sys.Process } {
     let word = q.at(1)
+    if word == "look" || word == "save" { return pasted_call(world, key_file, q) }
     let held: Option<HeldForm> = .None
     let keys: Vec<wire.Found> = []
     world.with_mutex { mut w =>
-        if w.held_forms.get_cloned(word) is .Some(f) && f.q.user == q.user {
+        if w.held_forms.get_cloned(word) is .Some(f) && !f.proof && f.q.session == q.session && f.q.workspace == q.workspace && f.at + HELD_MS > now() {
             keys = w.keys_of(f.q)
             held = .Some(f)
         }
@@ -121,10 +118,58 @@ pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q
     }
     let reply: Reply = .Done
     world.with_mutex { mut w =>
-        let _ = w.held_forms.remove(word)
+        if w.held_forms.remove(word).is_none() || w.refusal(form.q, true).is_some() { reply = .Missing; return }
         reply = w.go_on_without(form.q, keys, keep)
     }
     reply
+}
+
+/// What `/keys/look` found in pasted text, and what went wrong with `/keys/save`.
+@derive(std.Json)
+priv struct Pasted { error: str = "", text: str = "", found: Vec<wire.Pair> = [] }
+
+/// `POST /keys/look` names the keys in a text, and `POST /keys/save` puts one into the vault. The script of the composer
+/// calls them, before a message is sent.
+priv fn pasted_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q: Req) -> Reply needs { Change, std.sys.Process } {
+    let out = Pasted {}
+    if q.at(1) == "look" {
+        world.with_mutex { mut w =>
+            let hidden = wire.hide_keys(q.field("text"), w.known_values())
+            out.text = hidden.text.clone()
+            for f in hidden.found { out.found.push(wire.Pair { name: f.name.clone(), value: f.value.clone() }) }
+        }
+        return .Data(std.json.encode(out))
+    }
+    let value = q.field("value").trim().clone()
+    let name = match secret_name(q.field("name")) { .Ok(n) => n.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
+    if value.len() < 4 { return .Data(std.json.encode(Pasted { error: "The value needs at least 4 characters." })) }
+    if value.len() > 16_384 { return .Data(std.json.encode(Pasted { error: "The value is too long." })) }
+    let sealed = match seal(key_file, value) { .Ok(s) => s.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
+    world.with_mutex { mut w =>
+        if w.refusal(q, true) is .Some(why) { out.error = why.clone(); return }
+        let bot = q.field("bot")
+        if !q.field("thread").is_empty() {
+            let .Some(t) = w.threads.find(q.field("thread")) else { out.error = "This conversation is unavailable."; return }
+            if t.workspace != q.workspace { out.error = "This conversation is unavailable."; return }
+            bot = t.bot.clone()
+        }
+        if !w.fits(q, bot, "") { out.error = "This God is unavailable."; return }
+        if w.other_value(name, bot, q.workspace, value) || w.other_value(name, "", q.workspace, value) { out.error = "The vault has another value with the name $name. Choose another name." }
+        else { w.keep_secret(name, bot, "From a message", value, sealed, q.workspace) }
+    }
+    .Data(std.json.encode(out))
+}
+
+/// The dialog of `/secret`, beside the composer.
+pub fn add_key_dialog(mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "add-key", "Add a secret")
+    kit.open(mut h, "form", [("class", "form"), ("autocomplete", "off"), ("data-on:submit__prevent", "ichor.addKey(el)")])
+    kit.input(mut h, "add-key", kit.Field { name: "name", label: "Name", value: "", hint: "For example GITHUB_TOKEN. The message only has this.", required: true })
+    kit.input(mut h, "add-key", kit.Field { name: "value", label: "Value", value: "", kind: "secret", hint: "The vault keeps it encrypted. The model gets it as an environment variable.", required: true })
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert")], "")
+    kit.button(mut h, "add-key.save", "Add", "key", .Main, .Submit)
+    kit.close(mut h, "form")
+    kit.end(mut h)
 }
 
 priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, keep: bool) -> Reply needs { Change } {
@@ -137,6 +182,7 @@ priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, ke
     let sent: Vec<(str, str)> = []
     for p in q.sent { sent.push((p.0.clone(), if is_words(p.0) { wire.hide_known(p.1, known) } else { p.1.clone() })) }
     q.sent = move sent
+    q.rights = w.rights_in(q.session, q.workspace)
     w.act(q)
 }
 
@@ -212,31 +258,19 @@ pub fn World.open_found(mut w: World, key_file: str) needs { std.sys.Process } {
 
 /// Draws a question that offers something. Returns false when it is another kind of question.
 pub fn World.draw_offer(w: World, mut h: http.HtmlBuf, a: Ask) -> bool {
-    if !a.found.is_empty() {
-        kit.say(mut h, "plain", a.question)
-        kit.div(mut h, "line")
-        kit.button(mut h, "asks.keep", "Keep in the vault", "key", .Main, .Post("/asks/${a.id}/keep"))
-        kit.end(mut h)
-        return true
-    }
-    if a.bot_name.is_empty() { return false }
+    if a.found.is_empty() { return false }
     kit.say(mut h, "plain", a.question)
-    kit.div(mut h, "suggested")
-    kit.elem(mut h, "b", [], a.bot_name)
-    kit.say(mut h, "muted", a.bot_purpose)
-    kit.end(mut h)
     kit.div(mut h, "line")
-    kit.button(mut h, "asks.create", "Create ${short(a.bot_name, 40)}", "bot", .Main, .Post("/asks/${a.id}/create"))
+    kit.button(mut h, "asks.keep", "Keep in the vault", "key", .Main, .Post("/asks/${a.id}/keep"))
     kit.end(mut h)
     true
 }
 
 /// Accepts an offer. `.None` means that this is another kind of answer.
 pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs { Change } {
-    if q.at(2) == "create" && !a.bot_name.is_empty() { return .Some(w.create_suggested(a)) }
     if q.at(2) != "keep" || a.found.is_empty() { return .None }
-    let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Noe restarted and cannot read this key any more. Add it to the vault yourself.")) }
-    if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set NOE_AGE_KEY_FILE to a key made with age-keygen, then restart Noe.")) }
+    let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Ichor restarted and cannot read this key any more. Add it to the vault yourself.")) }
+    if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set ICHOR_AGE_KEY_FILE to a key made with age-keygen, then restart Ichor.")) }
     let (bot, workspace): (str, str) = match w.threads.find(a.thread) { .Some(t) => (t.bot.clone(), t.workspace.clone()), .None => ("", q.workspace.clone()) }
     // Somebody may have used the name since then.
     let name = a.secret.clone()
@@ -245,7 +279,7 @@ pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs
         name = "${a.secret}_$n"
         n += 1
     }
-    w.keep_secret(name, bot, "A bot had it in a file", value, a.found, workspace)
+    w.keep_secret(name, bot, "A God had it in a file", value, a.found, workspace)
     let _ = w.found_keys.remove(a.id)
     let thread = a.thread.clone()
     a.answer = "kept"

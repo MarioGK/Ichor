@@ -2,27 +2,30 @@
 namespace journey
 
 pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe and find the servers on a phone")?
+    b.step("Open Ichor and find the servers on a phone")?
     b.enter(w)?
     b.look("home")?
     b.size(390, 844)?
-    b.click("side.open")?
-    b.wait_for("the side list opens", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
+    let menu = "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())"
+    b.wait_for("the menu is the first page", menu)?
     b.look("side-list")?
     open_settings(mut b, "servers", "/settings/servers")?
     b.look("settings-list")?
+    b.click_for("side.open", .Page("/"))?
+    b.wait_for("the way back shows the menu", menu)?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.size(1280, 800)?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.look("servers")?
     b.click_for("fleet.add", .Text("Create token"))?
     b.look("add-server")?
     b.fill("host.name", "Spare server")?
-    b.choose("host.role", "bots")?
+    b.choose("host.role", "Gods")?
     b.click_for("host.save", .Text("Copy this token now"))?
-    b.see("noe_", "#new-token")?
+    b.see("ichor_", "#new-token")?
     b.click_for("add-host.close", .Gone("Create token"))?
     b.see("Spare server", "#fleet")?
-    b.wait_for("the new server runs bots", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Spare server') && e.innerText.includes('Bots'))")?
+    b.wait_for("the new server runs Gods", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Spare server') && e.innerText.includes('Gods'))")?
     b.click_and_answer("fleet.remove", true, .Gone("Spare server"), "Spare server")?
     b.wait_for("both original servers remain", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
 
@@ -46,6 +49,8 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("login.screen")?
     b.look("sign-in-antigravity")?
     b.click_for("login.back", .Page("/fleet"))?
+    // A sign-in that was there before stays when nobody finishes the new one.
+    let had = b.read("String([...document.querySelectorAll('#fleet .card')].find(e => e.innerText.includes('Bot server')).querySelectorAll('.offer').values().some(e => e.innerText.includes('OpenCode') && !!e.querySelector('.dot.good')))")? == "true"
     login_on(mut b, "OpenCode")?
     // OpenCode asks its own service for this list first.
     b.patience_ms = 60_000
@@ -56,21 +61,22 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the focus is elsewhere", "(document.activeElement.blur(), true)")?
     b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
-    b.see("The program ended before the sign-in was complete.", ".signin")?
-    b.click_for("login.again", .Page("/login/pty_"))?
+    b.see(if had { "OpenCode is ready on this server." } else { "The program ended before the sign-in was complete." }, ".signin")?
+    b.wait_for("the end fits on the page", "document.querySelector('.signin').getBoundingClientRect().right <= document.querySelector('.login-page').getBoundingClientRect().right")?
+    b.proves("t3.accounts.sign-in-terminal")
+    if had { b.click_and_answer("login.again", false, .Any)? } else { b.click_for("login.again", .Page("/login/pty_"))? }
     b.click_for("login.back", .Page("/fleet"))?
 
     b.step("Pause the worker and find a project by name")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.wait_for("the worker is paused", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Work server') && e.innerText.includes('Resume'))")?
-    b.click_for("side.settings", .Page("/settings"))?
-    b.click_for("project.list", .Page("/p"))?
+    b.open("${w.origin}/p")?
     b.fill("project.name", "Thread book")?
     b.fill("project.url", w.folder)?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.where()?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.pick("side.project", "Thread book", .Page(project.clone()))?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Thread book", .Page(project.clone()))?
     open_missions(mut b)?
     b.fill("missions.goal", "Catalogue pages")?
     b.click_for("missions.start", .Page("/m/mi_"))?
@@ -90,16 +96,23 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
 
     b.step("Attach a picture, remove one copy and send the other into a waiting thread")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.project", "Thread book")?
-    b.choose("composer.effort", "low")?
+    let model = "claude/${w.model(.Claude)?}"
+    let _ = b.start_thread(w, "Thread book", "Prepare the notebook.", model)?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.turn_over()?
     attach_pictures(mut b)?
     b.click("composer.remove")?
     b.wait_for("one picture remains", "document.querySelectorAll('#images img').length === 1")?
     b.fill("composer.text", "First page\n\n```text\npage one\n```")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Waiting for a server", "#head")?
     let original = b.where()?
+    if b.sees("Nobody has signed in", "#head")? {
+        b.click_for("accounts.go", .Page("/settings/accounts"))?
+        b.see("Sign in once.")?
+        b.open(original)?
+        b.see("Waiting for a server", "#head")?
+    }
     b.wait_for("the uploaded picture is in the message", """
         document.querySelectorAll('.mine .attachment').length === 1 &&
         [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src.includes('/raw/f/fi_'))
@@ -110,9 +123,9 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("code.copy", .Text("Copied"))?
     b.look("waiting-thread")?
     queue_message(mut b, "Discard this line")?
-    b.click_for("queue.drop", .Gone("Discard this line"))?
+    b.click_and_answer("queue.drop", true, .Gone("Discard this line"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("Rename, settle, reopen and fork with the original history")?
     thread_menu(mut b)?
@@ -125,16 +138,16 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.fill("rename.title", "Blue notebook")?
     b.click_for("rename.save", .Text("Blue notebook"))?
     b.see("Blue notebook", "#head .title")?
-    b.see("Blue notebook", "side.thread")?
     thread_menu(mut b)?
     b.click_for("thread.settle", .Sends("/settle"))?
-    b.gone("Blue notebook", "side.thread")?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
+    b.gone("Blue notebook", "threads.open")?
     find_result(mut b, "Blue notebook")?
-    b.pick("palette.thread", "Blue notebook", .Page(original))?
+    b.pick("palette.thread", "Blue notebook", .Page(original.clone()))?
     thread_menu(mut b)?
     b.pick("thread.settle", "Open again", .Sends("/settle"))?
-    b.see("Blue notebook", "side.thread")?
+    b.open("${w.origin}/t")?
+    b.pick("threads.open", "Blue notebook", .Page(original.clone()))?
     thread_menu(mut b)?
     b.click_for("thread.fork", .Sends("/fork"))?
     b.see("Blue notebook (fork)", "#head .title")?
@@ -148,47 +161,49 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     }
     b.see("The model starts with a fresh memory here.", "#turns")?
     b.gone("page one", "#turns")?
-    b.click_for("thread.older", .Page("?all=1"))?
+    b.click_for("thread.older", .Text("page one"))?
     b.see("page one", "#scroll")?
     b.gone("Show 1 older", "#scroll")?
     b.look("older-messages")?
     b.see("page one", "#scroll")?
 
-    b.step("Filter by title and project, settle the fork in bulk and open it again")?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.step("Filter by title and project, settle the fork and open it again")?
+    b.open("${w.origin}/t")?
     b.look("threads")?
     b.choose("threads.project", "Thread book")?
     b.fill("threads.search", "FORK")?
     b.click_for("threads.filter", .Page("q=FORK"))?
     b.see("Blue notebook (fork)", "threads.open")?
-    b.wait_for("only the fork matches", "document.querySelectorAll('[data-c=\"threads.select\"]').length === 1")?
-    b.click("threads.select")?
-    b.click_for("threads.apply", .Sends("/threads/settle"))?
+    b.wait_for("only the fork matches", "document.querySelectorAll('[data-c=\"threads.open\"]').length === 1")?
+    b.pick("threads.open", "(fork)", .Page(copy.clone()))?
+    thread_menu(mut b)?
+    b.click_for("thread.settle", .Sends("/settle"))?
+    b.open("${w.origin}/t")?
     b.gone("(fork)", "threads.open")?
     b.see("Blue notebook", "threads.open")?
     b.choose("threads.state", "settled")?
     b.click_for("threads.filter", .Page("state=settled"))?
     b.see("(fork)", "threads.open")?
-    b.click("threads.select")?
-    b.click_for("threads.apply", .Sends("/threads/open"))?
+    b.pick("threads.open", "(fork)", .Page(copy.clone()))?
+    thread_menu(mut b)?
+    b.pick("thread.settle", "Open again", .Sends("/settle"))?
+    b.open("${w.origin}/t?state=settled")?
     b.see("No threads here.")?
-    b.pick("side.thread", "(fork)", .Page(copy.clone()))?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     b.pick("threads.open", "(fork)", .Page(copy))?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
-    b.step("Send a message to a bot, steer the running command and stop it")?
-    let model = "claude/${w.model(.Claude)?}"
+    b.step("Find the workspace God, steer a worker’s command and stop it")?
     let patience = b.patience_ms
     b.patience_ms = 60_000
     defer restore_patience(mut b, patience)
-    bot_turn(mut b, model)?
+    bot_turn(mut b, w, model)?
     restart_turn(mut b, mut w, model)?
     b.step("A short Codex answer")?
-    short_answer(mut b, "codex/${w.model(.Codex)?}", "Cobalt")?
+    short_answer(mut b, w, "codex/${w.model(.Codex)?}", "Cobalt")?
     b.step("A short Antigravity answer")?
-    short_answer(mut b, "antigravity/${w.model(.Antigravity)?}", "Amber")?
+    short_answer(mut b, w, "antigravity/${w.model(.Antigravity)?}", "Amber")?
 }
 
 /// Starts the sign-in of a provider on the first server and waits for its page.
@@ -202,7 +217,7 @@ priv fn restore_patience(mut b: Browser, patience: u64) { b.patience_ms = patien
 priv fn find_result(mut b: Browser, query: str) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", query)?
-    b.gone("New thread", "#matches")?
+    b.wait_for("the search has replaced the default command", "![...document.querySelectorAll('#matches .name')].some(x=>x.textContent.trim()==='New thread')")?
     b.see(query, "#matches")?
 }
 
@@ -226,31 +241,20 @@ priv fn attach_pictures(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("two image previews", "document.querySelectorAll('#images img').length === 2")?
 }
 
-priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    b.click_for("side.bots", .Page("/b"))?
-    b.click_for("bots.new", .Text("Create bot"))?
-    b.look("threads-new-bot")?
-    b.fill("bot-new.name", "Page keeper")?
-    b.fill("bot-new.purpose", "Keep notes. Use one sentence.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.gone("Stop", "#head")?
+priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let _ = b.call_god(w, "Page keeper", "Keep notes. Use one sentence.", model)?
+    b.turn_over()?
     inspect_thought(mut b)?
-    b.see("Getting started", "side.thread")?
-    b.pick("side.bot", "Page keeper", .Page("/b/bo_"))?
+    b.open(w.god_page("Page keeper")?)?
     let bot = b.where()?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     b.choose("threads.bot", "Page keeper")?
     b.click_for("threads.filter", .Page("bot=bo_"))?
-    b.see("Getting started", "threads.open")?
+    b.see("Page keeper", "threads.open")?
     b.gone("Blue notebook", "threads.open")?
     find_result(mut b, "Page keeper")?
     b.pick("palette.bot", "Page keeper", .Page(bot))?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.bot", "Page keeper")?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Run the command sleep 20 now. Do nothing else.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run exactly this command in the foreground: echo notebook > notebook.md; sleep 20. Do nothing else.", model)?
     b.wait_for("before the command streams in", "(window.threadStart = performance.timeOrigin) > 0")?
     b.see("sleep 20", "item.command")?
     b.wait_for("the command arrived without reloading", "window.threadStart === performance.timeOrigin && document.querySelector('.step .dot[title=Running]')")?
@@ -260,10 +264,10 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.click_for("queue.steer", .Gone("Send now"))?
     b.see("Afterwards say finished.", "#turns .mine")?
     b.click_for("thread.stop", .Sends("/stop"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.gone("Working", "#turns")?
     open_panel(mut b, "files")?
-    b.see("BOT.md", "files.open")?
+    b.see("notebook.md", "files.open")?
     b.look("thread-files")?
     open_panel(mut b, "terminal")?
     b.see("Open terminal", "#panel")?
@@ -273,29 +277,26 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.look("thread-changes")?
     // Home has no folder of its own, so it offers the threads that have one.
     let thread = b.where()?.split("?")[0].clone()
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.open("${w.origin}/p")?
     open_panel(mut b, "files")?
     b.look("home-files")?
     b.click_for("panel.thread", .Page("/t/th_"))?
-    b.see("BOT.md", "files.open")?
+    b.see("notebook.md", "files.open")?
     close_panel(mut b)?
     b.open(thread)?
-    b.fill("composer.text", "Look at @BOT")?
-    b.see("BOT.md", "composer.file")?
+    b.fill("composer.text", "Look at @note")?
+    b.see("notebook.md", "composer.file")?
     b.look("file-mentions")?
-    b.pick("composer.file", "BOT.md", .Any)?
-    b.gone("BOT.md", "#mentions")?
-    if b.value("composer.text")? != "Look at @BOT.md " { fail Fault.Wrong("The file was not inserted into the draft") }
+    b.pick("composer.file", "notebook.md", .Any)?
+    b.gone("notebook.md", "#suggest")?
+    if b.value("composer.text")? != "Look at [notebook.md](ichor:file/notebook.md) " { fail Fault.Wrong("The file was not inserted into the draft") }
     b.fill("composer.text", "")?
     inspect_thought(mut b)?
 }
 
 priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Restart the brain during a command and see the answer on the same thread")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Noe show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Ichor show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.", model)?
     b.see("sleep 10", "item.command")?
     b.see("Working", "#head")?
     let thread = b.where()?
@@ -316,12 +317,13 @@ priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } f
         })()
         """)?
     b.see("Painted", "#turns .it .md")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("text streamed before the final answer, without a reload", "window.streamedReply")?
     if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn failed after restart") }
+    open_work(mut b)?
     b.look("thread-items")?
-    b.pick("item.tool", "Read", .Text("Input"))?
-    b.see("tint.txt", ".step[open] .out")?
+    b.pick("item.tool", "Read", .Text("red"))?
+    b.see("tint.txt", ".step[open] .hit-head")?
     b.click("item.patch.file")?
     b.wait_for("patch folded", "!document.querySelector('.patch .file').open")?
     b.click("item.patch.file")?
@@ -346,12 +348,9 @@ priv fn inspect_thought(mut b: Browser) needs { Drive } fails { Fault } {
     }
 }
 
-priv fn short_answer(mut b: Browser, model: str, answer: str) needs { Drive } fails { Fault } {
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Reply with only the word $answer.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+priv fn short_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, "-", "Reply with only the word $answer.", model)?
     b.see(answer, "#turns .it .md")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     inspect_thought(mut b)?
 }

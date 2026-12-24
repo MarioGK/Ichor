@@ -1,0 +1,558 @@
+/// What GitHub, Claude and Codex write into Markdown beyond the `md` package: footnotes, notes, insights, a little HTML,
+/// formulas and the header of a document.
+///
+/// `lift` takes these out of the text before `md` reads it and leaves a mark with a number in their place. `render` puts the
+/// finished HTML there afterwards. The marks are two characters without a meaning, which are taken out of every text first,
+/// so no text can bring a mark of its own. All HTML here is written by this file, and what comes from the text is escaped.
+namespace kit
+
+priv const MARK_FROM: str = ""
+priv const MARK_TO: str = ""
+
+/// How a text is drawn.
+pub struct Writing {
+    pub links: FileLinks = FileLinks {},
+    /// A single line break stays one. For what people write.
+    pub breaks: bool = false,
+    pub math: bool = true,
+    /// Something that no other text on the page has, for the places that links inside of the text go to.
+    pub key: str = "",
+    /// It is still being written.
+    pub live: bool = false,
+    /// Where the blocks of the text send what a person wants of them, such as `/t/<thread>`. Empty leaves those buttons out.
+    pub act: str = "",
+    /// How deep this text is inside of others.
+    pub depth: u64 = 0,
+}
+
+/// `raw` is what stood in the text, for a mark that ended up inside of code. A `block` is no part of a paragraph.
+priv struct Piece { html: str, raw: str, block: bool = false }
+
+priv struct Lifted { text: str = "", pieces: Vec<Piece> = [], notes: Vec<(str, str)> = [], used: Vec<str> = [], key: str = "", math: bool = true, folds: u64 = 0 }
+
+priv fn Lifted.mark(mut l: Lifted, html: str, raw: str, block: bool = false) -> str {
+    l.pieces.push(Piece { html: html.clone(), raw: raw.clone(), block })
+    "$MARK_FROM${l.pieces.len() - 1}$MARK_TO"
+}
+
+/// A short name for a text, for ids. It only has to differ from the others on the page.
+priv fn text_key(text: str) -> str {
+    let n: u64 = 7
+    for i in 0..text.len() { n = (n * 131 + text.byte(i).to_u64()) % 1_000_000_007 }
+    "$n"
+}
+
+priv fn lift(source: str, ways: Writing) -> Lifted {
+    let l = Lifted { key: if ways.key.is_empty() { text_key(source) } else { ways.key.clone() }, math: ways.math }
+    let text = source.replace("\r\n", "\n")
+    if text.contains(MARK_FROM) { text = text.replace(MARK_FROM, "") }
+    if text.contains(MARK_TO) { text = text.replace(MARK_TO, "") }
+    let lines = text.split("\n")
+    let from = header_end(lines)
+    take_notes(mut l, lines)
+    let out: Vec<str> = []
+    let fence = ""
+    let insight = false
+    let i = from
+    while i < lines.len() {
+        let line = lines[i].clone()
+        i += 1
+        let bare = unquoted(line)
+        if !fence.is_empty() {
+            if bare.starts_with(fence) && only(bare, fence.byte(0), 1000) { fence = "" }
+            out.push(if insight { "> $line" } else { line })
+            continue
+        }
+        let run = fence_of(bare)
+        if !run.is_empty() {
+            let word = std.text.lower(bare[run.len()..bare.len()].trim().clone())
+            if l.math && word == "math" {
+                if gather(lines, i, { x => unquoted(x).starts_with(run) }) is .Some(end) {
+                    let tex = std.text.join(lines[i..end].to_vec(), "\n")
+                    out.push(formula(mut l, tex, "$line\n$tex\n${lines[end]}", true))
+                    i = end + 1
+                    continue
+                }
+            }
+            fence = run.clone()
+            let info = bare[run.len()..bare.len()].trim().clone()
+            if info.contains(" ") || info.contains(".") || info.contains(":") {
+                // The mark brings the words through `md` in one piece.
+                line = "${line[0..line.find(run) ?? 0]}$run${l.mark("", fence_info(info))}"
+            }
+            out.push(if insight { "> $line" } else { line })
+            continue
+        }
+        if is_note(line) {
+            // Everything of a note stands at the end of the text.
+            while i < lines.len() && !lines[i].trim().is_empty() && lines[i].starts_with("  ") { i += 1 }
+            continue
+        }
+        if !insight && is_insight(bare) {
+            insight = true
+            out.push("")
+            out.push("> [!INSIGHT]")
+            continue
+        }
+        if insight && is_rule_of_insight(bare) {
+            insight = false
+            out.push("")
+            continue
+        }
+        if l.math {
+            let block: Option<(str, str)> = if bare.starts_with("$$$$") { .Some(("$$$$", "$$$$")) } else if bare.starts_with("\\[") { .Some(("\\[", "\\]")) } else { .None }
+            if block is .Some(b) {
+                let rest = bare[2..bare.len()].trim().clone()
+                if rest.ends_with(b.1) && rest.len() > 2 {
+                    out.push(formula(mut l, rest[0..rest.len() - 2].clone(), bare, true))
+                    continue
+                }
+                if !rest.contains(b.1) {
+                    if gather(lines, i, { x => unquoted(x).ends_with(b.1) }) is .Some(end) {
+                        let last = unquoted(lines[end])
+                        let tex = "$rest\n${std.text.join(lines[i..end].to_vec(), "\n")}\n${last[0..last.len() - 2]}"
+                        out.push(formula(mut l, tex, "$line\n${std.text.join(lines[i..end + 1].to_vec(), "\n")}", true))
+                        i = end + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if line.contains("<!--") && !line.contains("-->") {
+            // A remark over several lines.
+            if gather(lines, i, { x => x.contains("-->") }) is .Some(end) {
+                let at = line.find("<!--") ?? line.len()
+                let last = lines[end].clone()
+                let after = (last.find("-->") ?? last.len()) + 3
+                line = "${line[0..at]}${if after < last.len() { last[after..last.len()].clone() } else { "" }}"
+                i = end + 1
+            }
+        }
+        let done = lift_line(mut l, line)
+        if insight { done = "> $done" }
+        // Two spaces at the end of a line are a break in Markdown.
+        out.push(if ways.breaks && !done.trim().is_empty() { "$done  " } else { done })
+    }
+    // What was opened and never closed ends with the text, and not with the page.
+    for _ in 0..l.folds { out.push("\n${l.mark("</details>", "", true)}\n") }
+    l.text = std.text.join(out, "\n")
+    l
+}
+
+/// The first line from `from` on that fits, not too far away.
+priv fn gather(lines: Vec<str>, from: u64, fits: |str| -> bool) -> Option<u64> {
+    for i in from..std.num.min(lines.len(), from + 400) { if fits(lines[i]) { return .Some(i) } }
+    .None
+}
+
+/// Where the text begins after a header between two lines of `---`.
+priv fn header_end(lines: Vec<str>) -> u64 {
+    if lines.is_empty() || lines[0].trim() != "---" { return 0 }
+    // A line of its own and then text is a rule. A header has names with a colon.
+    let named = false
+    for i in 1..std.num.min(lines.len(), 200) {
+        let t = lines[i].trim().clone()
+        if t == "---" || t == "..." { return if named || i == 1 { i + 1 } else { 0 } }
+        if t.contains(":") { named = true } else if !(t.starts_with("-") || t.starts_with("#") || t.is_empty() || lines[i].starts_with(" ")) { return 0 }
+    }
+    0
+}
+
+/// Three or more signs of a fence at the start of a line.
+priv fn fence_of(bare: str) -> str {
+    if !(bare.starts_with("```") || bare.starts_with("~~~")) { return "" }
+    let c = bare.byte(0)
+    let n: u64 = 0
+    while n < bare.len() && bare.byte(n) == c { n += 1 }
+    // A line such as ```code``` is code inside of a line.
+    if c == '`' && bare[n..bare.len()].contains("`") { return "" }
+    bare[0..n].clone()
+}
+
+// --- Insights of Claude ---
+
+priv fn without_ticks(bare: str) -> str { if bare.len() > 2 && bare.starts_with("`") && bare.ends_with("`") { bare[1..bare.len() - 1].trim().clone() } else { bare.clone() } }
+priv fn is_insight(bare: str) -> bool {
+    let t = without_ticks(bare)
+    t.starts_with("★ Insight") && t.ends_with("───")
+}
+priv fn is_rule_of_insight(bare: str) -> bool {
+    let t = without_ticks(bare)
+    t.starts_with("───") && t.replace("─", "").is_empty()
+}
+
+// --- Footnotes ---
+
+priv fn is_note(line: str) -> bool {
+    if !line.starts_with("[^") { return false }
+    let end = line.find("]:") ?? 0
+    end > 2 && !line[2..end].contains(" ")
+}
+
+priv fn take_notes(mut l: Lifted, lines: Vec<str>) {
+    let fence = ""
+    for i in 0..lines.len() {
+        let bare = unquoted(lines[i])
+        if !fence.is_empty() { if bare.starts_with(fence) { fence = "" }; continue }
+        fence = fence_of(bare)
+        if !fence.is_empty() || !is_note(lines[i]) || l.notes.len() >= 500 { continue }
+        let end = lines[i].find("]:") ?? 0
+        let text = lines[i][end + 2..lines[i].len()].trim().clone()
+        for j in i + 1..lines.len() {
+            if lines[j].trim().is_empty() || !lines[j].starts_with("  ") { break }
+            text.push(" ")
+            text.push(lines[j].trim())
+        }
+        l.notes.push((lines[i][2..end].clone(), text))
+    }
+}
+
+/// The notes that the text names, in the order in which it names them.
+priv fn draw_notes(mut h: http.HtmlBuf, l: Lifted, ways: Writing) {
+    if l.used.is_empty() { return }
+    h.raw("<section class=\"footnotes\"><ol>")
+    for i in 0..l.used.len() {
+        for n in l.notes {
+            if n.0 != l.used[i] { continue }
+            open(mut h, "li", [("id", "fn-${l.key}-${i + 1}")])
+            render(mut h, n.1, Writing { links: ways.links.clone(), math: ways.math, key: "${l.key}-$i" })
+            elem(mut h, "a", [("href", "#fnref-${l.key}-${i + 1}"), ("class", "back"), ("aria-label", "Back to the text")], "↩")
+            close(mut h, "li")
+            break
+        }
+    }
+    h.raw("</ol></section>")
+}
+
+// --- Inside of a line ---
+
+priv fn formula(mut l: Lifted, tex: str, raw: str, display: bool) -> str {
+    let source = tex.trim().clone()
+    let .Some(drawn) = math_markup(source, display) else { return if display { "\n${l.mark(tex_source(raw, true), raw, true)}\n" } else { l.mark(tex_source(raw, false), raw) } }
+    let h = http.HtmlBuf.new()
+    open(mut h, if display { "div" } else { "span" }, [("class", if display { "math block" } else { "math" }), ("data-tex", raw.trim().clone())])
+    h.raw(drawn)
+    elem(mut h, "span", [("class", "tex")], raw.trim())
+    close(mut h, if display { "div" } else { "span" })
+    let html = h.finish().into_str()
+    if display { "\n${l.mark(html, raw, true)}\n" } else { l.mark(html, raw) }
+}
+
+priv fn tex_source(raw: str, display: bool) -> str {
+    let h = http.HtmlBuf.new()
+    elem(mut h, if display { "div" } else { "span" }, [("class", "tex-only")], raw.trim())
+    h.finish().into_str()
+}
+
+/// Tags that a text may use inside of a line, always in pairs.
+priv fn is_inline_tag(name: str) -> bool {
+    match name { "kbd" | "sub" | "sup" | "ins" | "del" | "s" | "b" | "strong" | "i" | "em" | "u" | "mark" | "small" | "q" | "var" | "samp" | "abbr" | "cite" | "dfn" => true, _ => false }
+}
+/// Tags of HTML that are left out. A name that is none of HTML, such as `<T>`, is text.
+priv fn is_dropped_tag(name: str) -> bool {
+    match name {
+        "a" | "address" | "area" | "article" | "aside" | "audio" | "base" | "bdi" | "bdo" | "blockquote" | "body" | "button" | "canvas" | "caption" | "center" | "code" | "col" | "colgroup" | "data" | "datalist" | "dd" | "dialog" | "div" | "dl" | "dt" | "embed" | "fieldset" | "figcaption" | "figure" | "font" | "footer" | "form" | "frame" | "frameset" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head" | "header" | "hgroup" | "html" | "iframe" | "input" | "label" | "legend" | "li" | "link" | "main" | "map" | "marquee" | "math" | "menu" | "meta" | "meter" | "nav" | "noembed" | "noframes" | "noscript" | "object" | "ol" | "optgroup" | "option" | "output" | "p" | "param" | "picture" | "plaintext" | "pre" | "progress" | "rp" | "rt" | "ruby" | "script" | "section" | "select" | "slot" | "source" | "span" | "strike" | "style" | "svg" | "table" | "tbody" | "td" | "template" | "textarea" | "tfoot" | "th" | "thead" | "time" | "title" | "tr" | "track" | "ul" | "video" | "xmp" => true
+        _ => false
+    }
+}
+/// What stands in these is no text for people.
+priv fn is_silent_tag(name: str) -> bool { match name { "script" | "style" | "iframe" | "template" | "noscript" | "object" | "svg" | "title" | "textarea" | "select" => true, _ => false } }
+
+/// A tag at `at`: its name in small letters, whether it closes, its attributes, and where it ends.
+priv fn tag_at(line: str, at: u64) -> Option<(str, bool, str, u64)> {
+    let i = at + 1
+    let closing = i < line.len() && line.byte(i) == '/'
+    if closing { i += 1 }
+    let from = i
+    while i < line.len() && (is_tex_letter(line.byte(i)) || (i > from && line.byte(i) >= '0' && line.byte(i) <= '9')) { i += 1 }
+    if i == from || i >= line.len() { return .None }
+    let c = line.byte(i)
+    if c != '>' && c != ' ' && c != '/' { return .None }
+    let name_end = i
+    let quote: u8 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if quote != 0 { if b == quote { quote = 0 } } else if b == '"' || b == '\'' { quote = b } else if b == '>' { break }
+        i += 1
+    }
+    if i >= line.len() { return .None }
+    .Some((std.text.lower(line[from..name_end].clone()), closing, line[name_end..i].clone(), i + 1))
+}
+
+/// The value of `href="..."`.
+priv fn attr_of(attrs: str, name: str) -> str {
+    for q in ["\"", "'"] {
+        let start = "$name=$q"
+        let at = attrs.find(start) catch { NotFound => continue }
+        let from = at + start.len()
+        let end = attrs.find_from(q, from) catch { NotFound => continue }
+        return unescape(attrs[from..end].clone())
+    }
+    ""
+}
+
+priv fn lift_line(mut l: Lifted, line: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(line.len() + 32)
+    let open_tags: Vec<str> = []
+    let summary = false
+    let at: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '`' {
+            let n: u64 = 1
+            while at + n < line.len() && line.byte(at + n) == '`' { n += 1 }
+            let run = line[at..at + n].clone()
+            let end = at + n
+            // The end is a run of the same length.
+            loop {
+                end = find(line, run, end)
+                if end >= line.len() { break }
+                let k = end
+                while k < line.len() && line.byte(k) == '`' { k += 1 }
+                if k - end == n { break }
+                end = k
+            }
+            let to = if end >= line.len() { at + n } else { end + n }
+            out.push_str(line[at..to].clone())
+            at = to
+            continue
+        }
+        if c == '\\' && at + 1 < line.len() {
+            let next = line.byte(at + 1)
+            if l.math && (next == '(' || next == '[') {
+                let end = find(line, if next == '(' { "\\)" } else { "\\]" }, at + 2)
+                if end < line.len() {
+                    out.push_str(formula(mut l, line[at + 2..end].clone(), line[at..end + 2].clone(), next == '['))
+                    at = end + 2
+                    continue
+                }
+            }
+            let to = line.floor_char_boundary(at + 2)
+            if to <= at + 1 { to = at + 1 }
+            out.push_str(line[at..to].clone())
+            at = to
+            continue
+        }
+        if c == '$' && l.math {
+            let twice = at + 1 < line.len() && line.byte(at + 1) == '$'
+            let end = if twice { find(line, "$$$$", at + 2) } else { dollar_end(line, at) }
+            if end < line.len() && end > at + 1 {
+                let from = at + if twice { 2 } else { 1 }
+                let to = end + if twice { 2 } else { 1 }
+                if from < end {
+                    // Two signs inside of a sentence are a formula in the line.
+                    out.push_str(formula(mut l, line[from..end].clone(), line[at..to].clone(), false))
+                    at = to
+                    continue
+                }
+            }
+        }
+        if c == ':' && (starts(line, at, ":codex-file-citation") || starts(line, at, ":codex-followup") || starts(line, at, "::artifact-template{")) {
+            if codex_mark(mut l, line, at) is .Some(m) {
+                out.push_str(m.0)
+                at = m.1
+                continue
+            }
+        }
+        if c == '[' && starts(line, at, "[^") {
+            let end = find(line, "]", at)
+            if end < line.len() {
+                let id = line[at + 2..end].clone()
+                if l.notes.any({ n => n.0 == id }) {
+                    let known = l.used.find_index({ u => u == id })
+                    let n = known ?? l.used.len()
+                    if known is .None { l.used.push(id.clone()) }
+                    let h = http.HtmlBuf.new()
+                    h.raw("<sup class=\"fnref\">")
+                    let attrs: Vec<(str, str)> = [("href", "#fn-${l.key}-${n + 1}")]
+                    if known is .None { attrs.push(("id", "fnref-${l.key}-${n + 1}")) }
+                    elem(mut h, "a", attrs, "${n + 1}")
+                    h.raw("</sup>")
+                    out.push_str(l.mark(h.finish().into_str(), line[at..end + 1].clone()))
+                    at = end + 1
+                    continue
+                }
+            }
+        }
+        // An address is not looked into.
+        if c == ']' && starts(line, at, "](") {
+            let end = lower_of(find(line, ")", at) + 1, line.len())
+            out.push_str(line[at..end].clone())
+            at = end
+            continue
+        }
+        if c == 'h' && (starts(line, at, "https://") || starts(line, at, "http://")) {
+            let end = at
+            while end < line.len() && line.byte(end) != ' ' && line.byte(end) != '<' && line.byte(end) != ')' { end += 1 }
+            out.push_str(line[at..end].clone())
+            at = end
+            continue
+        }
+        if c == '<' {
+            if starts(line, at, "<!--") {
+                let end = find(line, "-->", at)
+                at = lower_of(end + 3, line.len())
+                continue
+            }
+            if tag_at(line, at) is .Some(t) {
+                let (name, closing, attrs, end) = t
+                let raw = line[at..end].clone()
+                if name == "br" || name == "wbr" || name == "hr" {
+                    out.push_str(if name == "hr" { "\n\n${l.mark("<hr>", raw, true)}\n\n" } else { l.mark("<$name>", raw) })
+                    at = end
+                    continue
+                }
+                if name == "details" || name == "summary" {
+                    if name == "summary" {
+                        if summary == closing { out.push_str(l.mark(if closing { "</summary>" } else { "<summary>" }, raw, !closing)) }
+                        if closing && summary { out.push_str("\n\n") }
+                        summary = !closing
+                    } else if !closing {
+                        l.folds += 1
+                        out.push_str("\n\n${l.mark(if attrs.contains("open") { "<details open data-preserve-attr=\"open\">" } else { "<details data-preserve-attr=\"open\">" }, raw, true)}")
+                    } else if l.folds > 0 {
+                        l.folds -= 1
+                        out.push_str("\n\n${l.mark("</details>", raw, true)}\n\n")
+                    }
+                    at = end
+                    continue
+                }
+                if name == "a" || is_inline_tag(name) {
+                    if closing {
+                        // Everything that was opened after it ends with it.
+                        if open_tags.contains(name) {
+                            loop {
+                                let last = open_tags.pop() catch { NotFound => break }
+                                out.push_str(l.mark("</$last>", if last == name { raw.clone() } else { "" }))
+                                if last == name { break }
+                            }
+                        }
+                    } else {
+                        let h = http.HtmlBuf.new()
+                        if name == "a" {
+                            let url = attr_of(attrs, "href")
+                            if !safe_url(url) || open_tags.contains("a") {
+                                at = end
+                                continue
+                            }
+                            let all: Vec<(str, str)> = [("href", url.clone())]
+                            if leaves(url) {
+                                all.push(("target", "_blank"))
+                                all.push(("rel", "noopener noreferrer"))
+                            }
+                            open(mut h, "a", all)
+                        } else { h.raw("<$name>") }
+                        // Without its end it would go on through the page.
+                        if std.text.lower(line[end..line.len()].clone()).contains("</$name") {
+                            out.push_str(l.mark(h.finish().into_str(), raw))
+                            open_tags.push(name)
+                        }
+                    }
+                    at = end
+                    continue
+                }
+                if name == "img" {
+                    let url = attr_of(attrs, "src")
+                    if url.starts_with("https://") {
+                        let h = http.HtmlBuf.new()
+                        open(mut h, "img", [("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("src", url), ("alt", attr_of(attrs, "alt"))])
+                        out.push_str(l.mark(h.finish().into_str(), raw))
+                    }
+                    at = end
+                    continue
+                }
+                if is_dropped_tag(name) {
+                    at = end
+                    if !closing && is_silent_tag(name) {
+                        let to = find(std.text.lower(line), "</$name", end)
+                        at = if to < line.len() { lower_of(find(line, ">", to) + 1, line.len()) } else { line.len() }
+                    }
+                    continue
+                }
+            }
+        }
+        out.push_byte(c)
+        at += 1
+    }
+    loop {
+        let last = open_tags.pop() catch { NotFound => break }
+        out.push_str(l.mark("</$last>", ""))
+    }
+    if summary { out.push_str(l.mark("</summary>", "")) }
+    out.to_str() catch { std.Malformed => line.clone() }
+}
+
+/// Marks that Codex writes for its own window: a file that it cites, a next question, and a template that it made. Returns
+/// what stands in its place and where the mark ends.
+priv fn codex_mark(mut l: Lifted, line: str, at: u64) -> Option<(str, u64)> {
+    let from = at
+    while from < line.len() && line.byte(from) != '{' && line.byte(from) != '[' { from += 1 }
+    let label = ""
+    if from < line.len() && line.byte(from) == '[' {
+        let end = find(line, "]", from)
+        if end >= line.len() { return .None }
+        label = line[from + 1..end].clone()
+        from = end + 1
+    }
+    if from >= line.len() || line.byte(from) != '{' { return .None }
+    let end = find(line, "}", from)
+    if end >= line.len() { return .None }
+    let attrs = line[from + 1..end].clone()
+    let raw = line[at..end + 1].clone()
+    if starts(line, at, ":codex-followup") { return .Some((label, end + 1)) }
+    if starts(line, at, "::artifact-template") {
+        let (name, skill, kind) = (attr_of(attrs, "display_name"), attr_of(attrs, "skill_name"), attr_of(attrs, "artifact_kind"))
+        let (what, prompt) = template_words(kind)
+        if name.trim().is_empty() || what.is_empty() || !skill.starts_with("artifact-template-") { return .None }
+        let h = http.HtmlBuf.new()
+        div(mut h, "template-card")
+        icon(mut h, "layers/violet")
+        div(mut h, "grow")
+        elem(mut h, "b", [], name)
+        elem(mut h, "div", [("class", "muted small")], what)
+        end_div(mut h)
+        open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "template.use"), ("data-idea", prompt.replace("SKILL", "$$$skill"))])
+        h.raw("<span>Use template</span></button></div>")
+        return .Some(("\n\n${l.mark(h.finish().into_str(), raw, true)}\n\n", end + 1))
+    }
+    let path = attr_of(attrs, "path").replace("sandbox:", "").replace("file://", "")
+    if path.trim().is_empty() { return .None }
+    let first = attr_of(attrs, "line_range_start")
+    let last = attr_of(attrs, "line_range_end")
+    let name = path[match (try path.rfind("/")).ok() { .Some(x) => x + 1, .None => 0 }..path.len()].clone()
+    let place = if path.starts_with("/") || path.starts_with("./") { path } else { "./$path" }
+    let words = if first.is_empty() { name } else if last.is_empty() || last == first { "$name:$first" } else { "$name:$first-$last" }
+    .Some(("[${words.replace("[", "").replace("]", "")}](<${place.replace("#", "%23")}${if first.is_empty() { "" } else { "#L$first" }}>)", end + 1))
+}
+
+priv fn template_words(kind: str) -> (str, str) {
+    match kind {
+        "document" => ("Document template", "Create a document using this SKILL about…"), "presentation" => ("Presentation template", "Create a presentation using the SKILL template about…"), "spreadsheet" => ("Spreadsheet template", "Create a spreadsheet using this SKILL about…"), "site" => ("Site template", "Create a site using this SKILL about…")
+        "google-docs" => ("Google Doc template", "Create a Google Doc using this SKILL about…"), "google-slides" => ("Google Slides template", "Create a Google Slides presentation using this SKILL about…"), "google-sheets" => ("Google Sheet template", "Create a Google Sheet using this SKILL about…")
+        "image" => ("Image template", "Create an image using this SKILL of…"), "email" => ("Email template", "Draft an email using this SKILL about…"), "slack" => ("Slack template", "Draft a Slack message using this SKILL about…")
+        _ => ("", "")
+    }
+}
+
+/// Where a formula between single dollars ends. Prices such as "$5 and $10" are none: a formula does not begin or end with
+/// a space, and no digit follows it.
+priv fn dollar_end(line: str, at: u64) -> u64 {
+    if at + 1 >= line.len() || line.byte(at + 1) == ' ' { return line.len() }
+    // In a word such as US$ it is money.
+    if at > 0 && is_tex_letter(line.byte(at - 1)) { return line.len() }
+    let i = at + 1
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '`' { return line.len() }
+        if c == '$' {
+            let digit = i + 1 < line.len() && line.byte(i + 1) >= '0' && line.byte(i + 1) <= '9'
+            return if line.byte(i - 1) == ' ' || digit { line.len() } else { i }
+        }
+        i += 1
+    }
+    line.len()
+}

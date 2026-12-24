@@ -1,0 +1,122 @@
+/// Follow children from known roots instead of scanning unrelated programs. Detached
+/// terminal holders have a second identity check: executable and exact terminal folder.
+namespace agent
+
+priv fn ops_number(text: str, key: str) -> u64 {
+    for line in text.lines() { if line.starts_with(key) { return std.num.parse_u64(words(line).get_cloned(1) ?? "") ?? 0 } }
+    0
+}
+
+priv fn ops_field(stat: Vec<str>, field: u64) -> u64 { std.num.parse_u64(stat.get_cloned(field - 3) ?? "") ?? 0 }
+
+priv fn ops_stat(pid: u64) -> Vec<str> needs { std.sys.Fs } {
+    let stat = read_proc("/proc/$pid/stat")
+    let end = stat.rfind(")") catch { _ => return [] }
+    words(stat[end + 1..].trim())
+}
+
+priv fn ops_tree(mut sample: wire.Diagnosis, root: u64, parent: u64, category: str, uptime: u64, depth: u64) needs { std.sys.Fs } {
+    if root == 0 || depth > 48 || sample.processes.len() >= 512 || sample.processes.any({ p => p.pid == root }) { return }
+    let stat = ops_stat(root)
+    if stat.len() < 22 || (parent != 0 && ops_field(stat, 4) != parent) { return }
+    let start = ops_field(stat, 22)
+    let path = "/proc/$root"
+    let name = read_proc("$path/comm").trim()
+    // Arguments can contain prompts, authorization headers or vault values.
+    let exe = std.sys.Fs.read_link("$path/exe") ?? name.clone()
+    let program = std.path.file_name(exe) ?? name.clone()
+    let group = if parent == 0 || category == "Terminal" { category.clone() }
+        else if name == "claude" || name == "codex" || name == "agy" || name == "opencode" || name == "language_server" { "Provider" }
+        else if name.contains("chrom") { "Browser" } else if category == "Server" { "Other" } else { category.clone() }
+    let io = read_proc("$path/io")
+    let mem = ops_number(read_proc("$path/status"), "VmRSS:") * 1024
+    if ops_field(ops_stat(root), 22) != start { return }
+    // Linux exposes /proc times in USER_HZ (100 ticks per second).
+    sample.processes.push(wire.ProcessSample {
+        pid: root, parent, started: start, age: uptime - std.num.min(uptime, start / 100),
+        name: clip(name, 48), command: clip(program, 80), group: group.clone(), protected: parent == 0,
+        cpu_ms: (ops_field(stat, 14) + ops_field(stat, 15)) * 10, memory: mem,
+        read_bytes: ops_number(io, "read_bytes:"), written_bytes: ops_number(io, "write_bytes:"),
+        logical_read: ops_number(io, "rchar:"), logical_write: ops_number(io, "wchar:"), reads: ops_number(io, "syscr:"), writes: ops_number(io, "syscw:"),
+    })
+    for task in std.sys.Fs.list("$path/task") ?? [] {
+        let children = read_proc("$path/task/${task.name}/children").trim()
+        for child in words(children) { ops_tree(mut sample, std.num.parse_u64(child) ?? 0, root, group, uptime, depth + 1) }
+    }
+}
+
+priv fn ops_power_value(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 400_000_000
+    let result = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    if result.status is .Code(0) { result.stdout.trim() } else { "" }
+}
+
+priv fn ops_power(mut d: wire.Diagnosis) needs { std.sys.Fs, std.sys.Process } {
+    if std.sys.Fs.exists("/run/systemd/system") ?? false {
+        let session = ops_power_value("loginctl", ["show-session", "auto", "-p", "LockedHint", "-p", "IdleHint"])
+        for line in session.lines() {
+            match line {
+                "IdleHint=yes" => d.idle = "yes"
+                "IdleHint=no" => d.idle = "no"
+                "LockedHint=yes" => d.locked = "yes"
+                "LockedHint=no" => d.locked = "no"
+                _ => ()
+            }
+        }
+        let sleeping = ops_power_value("busctl", ["--system", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PreparingForSleep"])
+        d.suspend = match sleeping { "b true" => "suspending", "b false" => "awake", _ => "unknown" }
+    }
+    let profile = read_proc("/sys/firmware/acpi/platform_profile").trim()
+    d.low_power = match profile { "low-power" | "quiet" => "yes", "balanced" | "performance" | "balanced-performance" => "no", _ => "unknown" }
+    let cpu = "/sys/devices/system/cpu/cpu0/cpufreq"
+    d.governor = read_proc("$cpu/scaling_governor").trim()
+    let max = std.num.parse_u64(read_proc("$cpu/cpuinfo_max_freq").trim()) ?? 0
+    let cap = std.num.parse_u64(read_proc("$cpu/scaling_max_freq").trim()) ?? 0
+    if max > 0 && cap > 0 && cap < 100_000_000 { d.limit = "${100 * cap / max}%" }
+    for e in std.sys.Fs.list("/sys/class/power_supply") ?? [] {
+        let supply = "/sys/class/power_supply/${e.name}"
+        if read_proc("$supply/online").trim() == "1" { d.power = "Plugged in"; break }
+        if read_proc("$supply/status").trim() == "Discharging" { d.power = "Battery" }
+    }
+    let high: u64 = 0
+    for e in std.sys.Fs.list("/sys/class/thermal") ?? [] {
+        if !e.name.starts_with("thermal_zone") { continue }
+        let temp = std.num.parse_u64(read_proc("/sys/class/thermal/${e.name}/temp").trim()) ?? 0
+        if temp < 200000 { high = std.num.max(high, temp) }
+    }
+    if high > 0 { d.heat = "${high / 1000} °C" }
+}
+
+pub fn diagnose(setup: Setup, pid: u64, started: u64, signal: str) -> wire.Diagnosis needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let begin = std.sys.Clock.now()
+    let d = wire.Diagnosis { at: (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+    let own = std.num.parse_u64(std.sys.Fs.read_link("/proc/self") ?? "") ?? 0
+    if own == 0 { d.status = "The process monitor needs Linux with /proc mounted."; return d }
+    let uptime = std.num.parse_u64(read_proc("/proc/uptime").split(".")[0]) ?? 0
+    ops_tree(mut d, own, 0, "Server", uptime, 0)
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    for e in std.sys.Fs.list("${setup.data}/terminals") ?? [] {
+        let dir = "${setup.data}/terminals/${e.name}"
+        let holder = std.num.parse_u64(std.sys.Fs.read_text("$dir/holder") ?? "") ?? 0
+        if holder <= 1 || exe.is_empty() || (std.sys.Fs.read_link("/proc/$holder/exe") ?? "") != exe { continue }
+        if !read_proc("/proc/$holder/cmdline").ends_with("\0hold\0--folder\0$dir\0") { continue }
+        ops_tree(mut d, holder, 0, "Terminal", uptime, 0)
+    }
+    if !signal.is_empty() {
+        d.signal = "This process is already gone or outside this agent."
+        for p in d.processes {
+            if p.pid != pid || pid <= 1 || p.protected || p.started != started || started == 0 { continue }
+            let sig: i32 = match signal { "INT" => 2, "KILL" => 9, _ => break }
+            let fresh = ops_stat(pid)
+            if ops_field(fresh, 22) != started || ops_field(fresh, 4) != p.parent { break }
+            d.signal = if (try std.sys.Process.kill(pid, sig)).is_ok() { "Sent SIG$signal to $pid." } else { "Could not signal $pid." }
+            break
+        }
+    }
+    ops_power(mut d)
+    d.status = if d.processes.is_empty() { "No process counters available." } else if d.processes.len() == 512 { "First 512 processes" } else { "Collecting" }
+    d.duration_us = (std.sys.Clock.now() - begin) / 1000
+    d
+}

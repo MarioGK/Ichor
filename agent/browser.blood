@@ -48,16 +48,17 @@ pub struct BrowserState {
     pub replies: Vec<str> = [],
     pub spaces: Vec<Space> = [],
     pub seats: Vec<BrowserSeat> = [],
+    pub recordings: Map<str, BrowserRecording> = Map.new(),
     /// Threads that a person looks at.
     pub watches: Map<str, BrowserWatch> = Map.new(),
-    /// Names under which Noe itself can be reached.
+    /// Names under which Ichor itself can be reached.
     pub sites: Vec<str> = [],
     /// When the last thread left.
     pub empty_since: u64 = 0,
 }
 
 /// A running turn that may use the browser of its thread. The token is the one of the turn.
-pub struct BrowserSeat { pub token: str, pub turn: str, pub thread: str, pub folder: str }
+pub struct BrowserSeat { pub token: str, pub turn: str, pub thread: str, pub folder: str, pub local_documents: bool = false }
 
 /// The browser of one thread.
 pub struct Space {
@@ -73,6 +74,7 @@ pub struct Space {
     pub busy: u64 = 0,
     /// Whether the running tool says yes to the questions of a page.
     pub agrees: bool = false,
+    pub prompt: str = "",
     /// A person has taken over.
     pub held: bool = false,
     /// What the model should hear with the next answer: dialogs, new tabs, downloads.
@@ -104,6 +106,8 @@ pub struct BrowserPage {
 }
 
 pub struct BrowserWatch {
+    pub prepared: str = "",
+    pub setup_error: str = "",
     pub until: u64 = 0,
     pub next: u64 = 0,
     /// Pictures come faster for a moment after something happened.
@@ -163,10 +167,18 @@ fn BrowserState.target_at(s: BrowserState, target: str) -> Option<(u64, u64)> {
     .None
 }
 
-/// Keeps an address of Noe itself, as a name that Chromium will not find.
+/// Keeps an address of Ichor itself, as a name that Chromium will not find.
 pub fn BrowserState.keep_site(mut s: BrowserState, url: str) {
     let host = browser_host(url)
-    if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host) }
+    if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host.clone()) }
+    // A local installation has several spellings, all on the same port.
+    for local in ["localhost", "127.0.0.1", "[::1]"] {
+        if host != local && !host.starts_with("$local:") { continue }
+        for other in ["localhost", "127.0.0.1", "[::1]"] {
+            let alias = "$other${host[local.len()..]}"
+            if !s.sites.contains(alias) { s.sites.push(alias.clone()) }
+        }
+    }
 }
 
 /// The host of an address, with the port when it is written there.
@@ -256,8 +268,8 @@ pub fn browser_word(json: str, name: str) -> str fails { Refused } {
 // --- Start and end ---
 
 /// Waits until Chromium runs, and starts it when it does not.
-pub fn Browsers.ready(b: Browsers) needs { std.sys.Clock } fails { Refused } {
-    let end = browser_now() + BROWSER_PATIENCE_MS
+pub fn Browsers.ready(b: Browsers, patience: u64 = BROWSER_PATIENCE_MS) needs { std.sys.Clock } fails { Refused } {
+    let end = browser_now() + patience
     b.state.with { mut s =>
         s.wanted = true
         s.empty_since = browser_now()
@@ -304,6 +316,7 @@ fn BrowserState.ended(mut s: BrowserState, why: str) {
     s.waiting = Set.new()
     s.answers = Map.new()
     s.replies = []
+    s.recordings = Map.new()
     s.spaces = []
 }
 
@@ -320,7 +333,7 @@ fn clear_browser_runs(home: str) needs { std.sys.Fs } {
 /// One run of Chromium, from its start to its end.
 fn run_browser(crew: Crew, home: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
     let program = browser_program(crew, home)?
-    let optional = (std.sys.Env.var("NOE_BROWSER_SANDBOX") ?? "") == "optional"
+    let optional = (std.sys.Env.var("ICHOR_BROWSER_SANDBOX") ?? "") == "optional"
     let words = try_browser(crew, home, program, true)?
     if words.is_empty() { return }
     let sandbox = std.text.ascii_lower_str(words).contains("sandbox")
@@ -328,7 +341,7 @@ fn run_browser(crew: Crew, home: str) needs { std.sys.Process, std.sys.Fs, std.s
         words = try_browser(crew, home, program, false)?
         if words.is_empty() { return }
     } else if sandbox {
-        fail Refused { text: "This server does not allow the sandbox of Chromium. Allow user namespaces, or set NOE_BROWSER_SANDBOX=optional where the machine itself is the border." }
+        fail Refused { text: "This server does not allow the sandbox of Chromium. Allow user namespaces, or set ICHOR_BROWSER_SANDBOX=optional where the machine itself is the border." }
     }
     fail Refused { text: "$program ended: ${clip(words, 600)}" }
 }
@@ -357,7 +370,7 @@ fn try_browser(crew: Crew, home: str, program: str, sandbox: bool) -> str needs 
     if !rules.is_empty() { cmd.args.push("--host-resolver-rules=${std.text.join(rules, ", ")}") }
     cmd.args.push("about:blank")
     cmd.cwd = run.clone()
-    cmd.env = .Some(browser_env(crew.setup, run))
+    cmd.env = .Some(if std.os.target() is .Linux { browser_runtime(crew.setup, run) } else { browser_env(crew.setup, run) })
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .File { path: "$run/log" }
     let child = std.sys.spawn_io(cmd, options) catch { e => fail refused(e) }
@@ -496,6 +509,7 @@ fn BrowserState.hear(mut s: BrowserState, method: str, session: str, p: std.json
     }
     let .Some((i, k)) = s.session_at(session) else { return }
     match method {
+        "Page.screencastFrame" => s.record_frame(s.spaces[i].thread.clone(), session, p)?
         "Page.frameStartedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = true }
         "Page.frameStoppedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = false }
         "Page.frameNavigated" => {
@@ -602,7 +616,8 @@ fn BrowserState.dialog(mut s: BrowserState, i: u64, k: u64, kind: str, text: str
     }
     let yes = !question || s.spaces[i].agrees
     let session = s.spaces[i].tabs[k].session.clone()
-    s.replies.push(browser_line(s.new_id(), session, "Page.handleJavaScriptDialog", "{\"accept\":$yes}"))
+    let prompt = if kind == "prompt" && yes { ",\"promptText\":${std.json.encode(s.spaces[i].prompt)}" } else { "" }
+    s.replies.push(browser_line(s.new_id(), session, "Page.handleJavaScriptDialog", "{\"accept\":$yes$prompt}"))
     if kind == "beforeunload" { return }
     s.spaces[i].news.push(if question {
         "The page asked: \"${clip(text, 1000)}\". The answer was ${if yes { "yes" } else { "no. Do the action again with agree: true to say yes" }}."

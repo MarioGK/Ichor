@@ -107,7 +107,7 @@ priv fn copy_skill(from: str, to: str, deep: u64) needs { std.sys.Fs } fails { R
 
 /// A skill from a Git repository. Without a folder it looks for skills in the whole repository, and when there are
 /// several it answers with the list.
-pub fn fetch_skill(setup: Setup, url: str, branch: str, folder: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn fetch_skill(setup: Setup, url: str, branch: str, folder: str, library: bool = false) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     check_url(url)?
     if !branch.is_empty() { check_branch(branch)? }
     let part = "${setup.data}/tmp/skill-${std.sys.Clock.now()}"
@@ -122,6 +122,7 @@ pub fn fetch_skill(setup: Setup, url: str, branch: str, folder: str) -> str need
     let root = inside(part, folder.trim())?
     if !has(root) { fail Refused { text: "The repository has no folder $folder." } }
     let base = std.sys.Fs.resolve(part) catch { e => fail refused(e) }
+    if library { return library_folder(base, links)? }
     let spots: Vec<str> = []
     if has("$root/SKILL.md") { spots.push(root.clone()) } else { find_skills(root, 0, mut spots) }
     if spots.is_empty() { fail Refused { text: "There is no SKILL.md in this place." } }
@@ -158,7 +159,7 @@ priv fn linked_files(tree: str) -> Vec<str> {
     out
 }
 
-priv fn find_skills(folder: str, deep: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+pub fn find_skills(folder: str, deep: u64, mut out: Vec<str>) needs { std.sys.Fs } {
     if deep > 5 || out.len() >= 100 { return }
     for e in std.sys.Fs.list(folder) ?? [] {
         if e.kind != .Dir || is_skill_rest(e.name) { continue }
@@ -167,7 +168,7 @@ priv fn find_skills(folder: str, deep: u64, mut out: Vec<str>) needs { std.sys.F
     }
 }
 
-priv fn skill_files(root: str, base: str, links: Vec<str>) -> Vec<wire.SkillFile> needs { std.sys.Fs } fails { Refused } {
+pub fn skill_files(root: str, base: str, links: Vec<str>) -> Vec<wire.SkillFile> needs { std.sys.Fs } fails { Refused } {
     let out: Vec<wire.SkillFile> = []
     let size: u64 = 0
     take_skill_files(root, "", base, links, mut out, mut size)?

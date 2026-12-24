@@ -1,7 +1,7 @@
 /* The browser of a thread in the panel. */
 .browser { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
 .browser-page { position: relative; min-height: 120px; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--card); cursor: default; touch-action: none; user-select: none; -webkit-user-select: none; }
-.browser-page:focus-visible { outline: 2px solid #737373; outline-offset: 2px; }
+.browser-page:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
 .browser-page img { display: block; width: 100%; height: auto; pointer-events: none; }
 .browser-page img[hidden] { display: none; }
 .browser .btn { max-width: 100%; }

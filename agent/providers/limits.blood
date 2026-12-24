@@ -1,0 +1,89 @@
+/// A turn that goes nowhere ends by itself, and what went wrong is said in plain words.
+namespace agent
+
+/// Steps of a turn, and steps in a row that change no file. A step is one tool call.
+priv const STEPS_MOST: u64 = 2000
+priv const STEPS_IDLE: u64 = 200
+
+/// How far a turn came.
+struct Walk { steps: u64 = 0, idle: u64 = 0, state: str = "", most: u64 = STEPS_MOST, least: u64 = STEPS_IDLE }
+
+priv fn env_count(env: Vec<str>, name: str, usual: u64) -> u64 {
+    for e in env { if e.starts_with("$name=") { let n = std.num.parse_u64(clip_head(e, name.len() + 1)) ?? 0; if n > 0 { return n } } }
+    usual
+}
+
+/// `ICHOR_STEPS` and `ICHOR_IDLE_STEPS` give a server other limits.
+fn walk_of(job: Job) -> Walk { Walk { most: env_count(job.env, "ICHOR_STEPS", STEPS_MOST), least: env_count(job.env, "ICHOR_IDLE_STEPS", STEPS_IDLE) } }
+
+/// Counts a tool call. An edit starts the count of idle steps again.
+fn Live.step(mut l: Live, edit: bool) {
+    l.walk.steps += 1
+    l.walk.idle = if edit { 0 } else { l.walk.idle + 1 }
+}
+
+/// Ends the turn at a limit. A command can change files too, so the folder itself says whether something changed.
+fn Live.check_steps(mut l: Live, job: Job) -> bool needs { std.sys.Process } {
+    if l.walk.steps >= l.walk.most {
+        l.end_at_limit("It made ${l.walk.steps} steps, which is the limit for one turn.")
+        return true
+    }
+    if l.walk.idle < l.walk.least { return false }
+    l.walk.idle = 0
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", job.folder.clone(), "status", "--porcelain=v2", "--branch", "-uall"]
+    cmd.env = .Some(job.env.clone())
+    cmd.timeout_ns = 10_000_000_000
+    let now = try { std.crypto.sha256(std.sys.Process.run_status(cmd)?.stdout) } catch { _ => return false }
+    let word = std.bytes.Bytes.new()
+    for b in now { word.push_hex(b.to_u64(), 2, .Lower) }
+    let state = word.to_str() ?? ""
+    if state != l.walk.state { l.walk.state = state; return false }
+    l.end_at_limit("It made ${l.walk.least} steps in a row that changed nothing.")
+    true
+}
+
+priv fn Live.end_at_limit(mut l: Live, why: str) {
+    l.done = true
+    l.end.result = .Stopped
+    l.end.error = "Ichor stopped this turn. $why Write a message to go on with the same conversation."
+}
+
+/// What a person reads when a provider fails, with the next step. Nothing when the words are not known.
+fn plain_error(provider: wire.Provider, reason: str) -> str {
+    let m = std.text.ascii_lower_str(reason)
+    let name = provider.title()
+    if m.contains("subscription_required") || m.contains("subscription required") || m.contains("requires a subscription") || m.contains("no active subscription") {
+        return "This account of $name has no plan that covers this. [Choose a plan](${plan_page(provider)}) and send the message again, or [use another account](/settings/accounts)."
+    }
+    if m.contains("sandbox") && (m.contains("could not") || m.contains("failed") || m.contains("cannot") || m.contains("not permitted") || m.contains("unavailable") || m.contains("landlock") || m.contains("bwrap")) {
+        return "$name could not start its sandbox on this server. Ichor starts it without one, so a setting of $name on this server asks for it. Take it out there, or [use another server](/settings/servers)."
+    }
+    if m.contains("model_not_found") || m.contains("model not found") || m.contains("unknown model") || m.contains("does not exist or you do not have access") || m.contains("not_found_error") {
+        return "$name does not have this model for this account. [Choose another one](/settings/models)."
+    }
+    if m.contains("context_length") || m.contains("prompt is too long") || m.contains("context window") && m.contains("exceed") {
+        return "The conversation is longer than the model can read. Start with a fresh memory in the menu of the thread, or choose a model with more context."
+    }
+    if m.contains("invalid api key") || m.contains("invalid x-api-key") || m.contains("api key is invalid") || m.contains("401") && (m.contains("key") || m.contains("unauthorized")) || m.contains("revoked") {
+        return "$name did not accept the key or sign-in of this server. [Sign in again](/settings/accounts)."
+    }
+    if m.contains("authentication") || m.contains("not logged in") || m.contains("login") || m.contains("sign in") || m.contains("logged in") || m.contains("unauthorized") {
+        return "$name is not signed in on this server. [Sign in](/settings/accounts)."
+    }
+    if m.contains("overloaded") || m.contains("529") || m.contains("503") || m.contains("service unavailable") {
+        return "$name has too much to do right now. Send the message again in a few minutes."
+    }
+    if m.contains("enotfound") || m.contains("econnrefused") || m.contains("fetch failed") || m.contains("could not resolve") || m.contains("connection error") || m.contains("network") && m.contains("error") {
+        return "This server does not reach $name. [Look at its connection](/settings/servers), then send the message again."
+    }
+    if m.contains("enospc") || m.contains("no space left") { return "The disk of this server is full. [Make room](/settings/servers), then send the message again." }
+    ""
+}
+
+priv fn plan_page(p: wire.Provider) -> str {
+    match p {
+        .Claude => "https://claude.ai/upgrade", .Codex => "https://chatgpt.com/pricing", .Antigravity => "https://antigravity.google/pricing", .OpenCode => "https://opencode.ai/zen"
+        .Other { .. } => "/settings/providers"
+    }
+}

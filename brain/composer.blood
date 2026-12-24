@@ -18,33 +18,41 @@ pub fn World.attach_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Change } {
     let list = std.json.decode<Vec<Announced>>(q.field("files")) catch { std.json.Bad { .. } => return .Err("These files cannot be read. Attach them again.") }
-    if list.is_empty() || list.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
-    for f in list { if f.size > wire.ATTACH_BYTES { return .Err("${f.name} is larger than 50 MB.") } }
+    let names: Vec<str> = []
+    let mimes: Vec<str> = []
+    let sizes: Vec<u64> = []
+    for f in list { names.push(f.name.clone()); mimes.push(f.mime.clone()); sizes.push(f.size) }
+    let limit_err = media_check_limits(names, mimes, sizes, q.direct, 0, 0)
+    if !limit_err.is_empty() { return .Err(limit_err) }
     w.forget_abandoned()
     let thread = q.at(1)
     let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), workspace: q.workspace.clone(), provider: w.default_model(q.workspace).0 }
-    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a bot and a project of this workspace.") }
+    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a god and a repository of this workspace.") }
     if thread == "new" {
         thread = q.field("thread")
         // The rest of files whose sending was interrupted go to the same place.
         if !w.reserved(thread) { thread = new_id("th") }
         if w.bots.find(wanted.bot) is .Some(b) {
             wanted.host = b.host.clone()
-            if !b.model.is_empty() { wanted.provider = b.provider }
+            if !b.model.is_empty() { wanted.provider = b.provider.clone() }
         }
-        if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0 }
+        if w.hosts.has(q.field("host")) && wanted.bot.is_empty() {
+            if !w.serves(q.field("host"), q.workspace) { return .Err(NOT_FOR.clone()) }
+            wanted.host = q.field("host")
+        }
     } else {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
         wanted = t
     }
-    let .Some(host) = w.host_for_files(wanted, thread) else { return .Err("No server can take files right now. Look at Servers.") }
+    let .Some(host) = w.host_for_files(wanted, thread, if q.at(1) == "new" { w.pref(.Workspace(q.workspace.clone()), "account.for.default") } else { "" }) else { return .Err("No server can take files right now. Look at Servers.") }
     if !w.reachable(host) { return .Err(w.why_away(host, "The server of this thread is not connected. Try again when it is back.")) }
     // The folder of the thread will be where its files are.
     if w.threads.has(thread) { let _ = w.threads.edit(thread, { mut t => if t.host.is_empty() { t.host = host.clone() } }) }
     let out = Welcome { thread: thread.clone() }
     for f in list {
         let id = new_id("fi")
-        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
+        let uploader = if w.is_room(thread) { q.session.clone() } else { "" }
+        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), uploader, name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
         out.ids.push(id)
     }
     .Ok(out)
@@ -59,19 +67,19 @@ priv fn World.reserved(w: World, thread: str) -> bool {
 }
 
 /// The server for the files of a thread. A server that is paused can still keep files: the message waits there.
-priv fn World.host_for_files(w: World, t: Thread, thread: str) -> Option<str> needs { std.sys.Clock } {
+pub fn World.host_for_files(w: World, t: Thread, thread: str, profile: str) -> Option<str> needs { std.sys.Clock } {
     let same = ""
     w.files.rows.for_each({ _, f => if f.thread == thread && !f.host.is_empty() { same = f.host.clone() } })
-    if !same.is_empty() && (t.host.is_empty() || t.host == same) { return .Some(same) }
-    if !t.host.is_empty() { return .Some(t.host.clone()) }
-    if w.pick_host(t) is .Some(h) { return .Some(h) }
+    if !same.is_empty() && w.serves(same, t.workspace) && (t.host.is_empty() || t.host == same) { return .Some(same) }
+    if !t.host.is_empty() { return if w.serves(t.host, t.workspace) { .Some(t.host.clone()) } else { .None } }
+    if w.pick_host(t, profile) is .Some(h) { return .Some(h) }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
-    for h in w.hosts.rows.values() { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
+    for h in w.hosts_for(t.workspace) { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
     .None
 }
 
 /// A name that is safe as a file name everywhere and still reads like the one of the person.
-priv fn clean_name(name: str) -> str {
+pub fn clean_name(name: str) -> str {
     let out = std.bytes.Bytes.new()
     for i in 0..name.len() {
         let b = name.byte(i)
@@ -87,7 +95,7 @@ priv fn clean_name(name: str) -> str {
     if text.is_empty() || text == "." || text == ".." || std.text.lower(text) == ".git" { "file" } else { text }
 }
 
-priv fn World.forget_abandoned(mut w: World) needs { Change } {
+pub fn World.forget_abandoned(mut w: World) needs { Change } {
     let old = now() - ABANDONED_MS
     let gone: Vec<File> = []
     w.files.rows.for_each({ _, f => if !f.host.is_empty() && !f.sent && f.at < old { gone.push(f.clone()) } })
@@ -103,10 +111,16 @@ pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str>
     for p in q.sent {
         if p.0 != "file" { continue }
         let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
+        if (!f.uploader.is_empty() || (q.is_guest && w.is_room(thread))) && f.uploader != q.session { return .Err("Attach your own file before sending.") }
         if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
+        for frame in f.frames {
+            let .Some(pic) = w.files.find(frame) else { return .Err("Attach ${f.name} again. Its preview expired.") }
+            if pic.uploader != f.uploader || !pic.ready || pic.sent || pic.thread != f.thread || pic.workspace != f.workspace || !pic.frames.is_empty() { return .Err("Attach ${f.name} again to refresh its preview.") }
+        }
         out.push(f)
     }
-    if out.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
+    let limit_err = media_check_taken(out, q.direct)
+    if !limit_err.is_empty() { return .Err(limit_err) }
     .Ok(out)
 }
 
@@ -120,7 +134,8 @@ pub fn World.thread_for_files(w: World, mut n: NewThread, files: Vec<File>) -> O
         .Some(b) => b.host == host
         .None => match w.hosts.find(host) { .Some(h) => h.role == .Workers, .None => false }
     }
-    if !fits { return .Some("The bot or server changed. Attach the files again.") }
+    if !w.serves(host, n.workspace) { return .Some(NOT_FOR.clone()) }
+    if !fits { return .Some("The god or server changed. Attach the files again.") }
     n.id = files[0].thread.clone()
     n.host = files[0].host.clone()
     .None
@@ -131,7 +146,8 @@ pub fn World.keep_files(mut w: World, files: Vec<File>) -> Vec<str> needs { stor
     let ids: Vec<str> = []
     for f in files {
         ids.push(f.id.clone())
-        let _ = w.files.edit(f.id, { mut x => x.sent = true })
+        let _ = w.files.edit(f.id, { mut x => x.sent = true; x.uploader = "" })
+        for key in f.frames { let _ = w.files.edit(key, { mut x => x.sent = true; x.uploader = "" }) }
     }
     ids
 }
@@ -143,7 +159,10 @@ pub fn World.files_for(w: World, ids: Vec<str>, host: str) -> (Vec<wire.Attachme
     for id in ids {
         let .Some(f) = w.files.rows.get_cloned(id) else { continue }
         if f.host.is_empty() { images.push(wire.Attachment { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() }) }
-        else { files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere: f.host != host }) }
+        else {
+            let elsewhere = f.host != host && (w.media_copies.get_cloned("media:$host:${f.id}") ?? "pending") != ""
+            files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere })
+        }
     }
     (images, files)
 }
@@ -154,45 +173,27 @@ pub fn image_response(file: File) -> http.Response {
     http.Response.bytes(200, move bytes).with_content_type(file.mime).with_header("Content-Security-Policy", QUIET_RULES)
 }
 
-/// The part of the composer with files, and the list of names after `@`. `web/files.js` fills it.
-pub fn image_controls(mut h: http.HtmlBuf, thread: str) {
-    h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div><div id=\"mentions\"></div>")
-    if !thread.is_empty() {
-        kit.open(mut h, "div", [("data-on:mention", "@post('/files/$thread?mode=mention&path=' + encodeURIComponent(evt.detail))"), ("id", "mention")])
-        kit.end(mut h)
-    }
+/// The part of the composer with files. `web/files.js` fills it.
+pub fn image_controls(mut h: http.HtmlBuf) {
+    h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div>")
     kit.dialog(mut h, "pasted", "Pasted text")
     kit.open(mut h, "textarea", [("id", "pasted-text"), ("class", "code"), ("data-c", "composer.pasted"), ("aria-label", "Pasted text"), ("rows", "16"), ("spellcheck", "false")])
     kit.close(mut h, "textarea")
     kit.end(mut h)
     kit.div(mut h, "composer-foot")
     h.raw("<input hidden type=\"file\" id=\"attach\" multiple>")
-    kit.button(mut h, "composer.attach", "Attach files", "plus", .Icon, .Here("document.getElementById('attach').click()"))
+    h.raw("<input hidden type=\"file\" id=\"camera-attach\" accept=\"image/*\" capture=\"environment\">")
+    media_attach_controls(mut h)
 }
 
 /// The files of a message, as pictures or names. Each one opens its preview.
-pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) {
-    if i.files.is_empty() { return }
-    kit.div(mut h, "line sent-files")
-    for id in i.files {
-        let .Some(f) = w.files.find(id) else { continue }
-        if f.host.is_empty() {
-            kit.open(mut h, "a", [("data-c", "composer.image"), ("href", "/image/$id"), ("target", "_blank"), ("rel", "noopener")])
-            kit.open(mut h, "img", [("src", "/image/$id"), ("class", "attachment"), ("alt", "Attached image"), ("loading", "lazy")])
-            kit.close(mut h, "a")
-            continue
-        }
-        let kind = kind_of_file(f.name)
-        file_chip(mut h, if kind == .Image { "composer.image" } else { "composer.sent" }, "/t/${i.thread}?panel=files&file=$id", Shelf { kind: "f", id: id.clone() }.raw(""), f.name, bytes_text(f.size))
-    }
-    kit.end(mut h)
-}
+pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) { w.draw_media_attachments(mut h, i) }
 
 /// The names of files that wait in the queue with their message.
 pub fn World.waiting_files(w: World, mut h: http.HtmlBuf, ids: Vec<str>) {
     if ids.is_empty() { return }
     let names: Vec<str> = []
-    for id in ids { names.push(match w.files.find(id) { .Some(f) => f.name.clone(), .None => "a file" }) }
+    for id in ids { names.push(match w.files.find(id) { .Some(f) => if f.name.starts_with("Voice message ") { "Voice message" } else { f.name.clone() }, .None => "a file" }) }
     kit.open(mut h, "span", [("class", "queued-files small"), ("title", std.text.join(names, ", "))])
     kit.icon(mut h, "file")
     h.text(if names.len() == 1 { names[0].clone() } else { "${names.len()} files" })
@@ -218,7 +219,7 @@ priv const MADE_FIRST: u64 = 8
 
 /// What a turn made or changed, at its end.
 pub fn World.draw_made(w: World, mut h: http.HtmlBuf, t: Turn) {
-    if t.files.is_empty() || t.ended == 0 { return }
+    if t.ended == 0 || w.draw_changed(mut h, t) || t.files.is_empty() { return }
     let s = Shelf { kind: "t", id: t.thread.clone() }
     kit.open(mut h, "div", [("class", "made"), ("id", "made-${t.id}")])
     kit.say(mut h, "muted small", if t.files.len() == 1 { "1 file made or changed" } else { "${t.files.len()} files made or changed" })
@@ -243,4 +244,25 @@ pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
     if !url.is_empty() { code.push("; ${visit_code(url)}") }
     kit.elem(mut h, "div", [("id", "sent"), ("data-init", "$code /* ${random_hex(5)} */")], "")
     .Draw(h.finish().into_str())
+}
+
+/// What is used rarely: a menu at the composer, which also has the signs for keyboards of phones. `sending.js` and
+/// `drafts.js` do the work.
+pub fn World.composer_more(w: World, mut h: http.HtmlBuf, q: Req, thread: str, project: str, room: bool) {
+    kit.button(mut h, "composer.stashed", "Drafts that you put aside", "layers", .Ghost, .Show("stash"))
+    kit.button(mut h, "composer.more", "More for this message", "more", .Icon, .Show("composer-menu"))
+    kit.menu(mut h, "composer-menu")
+    attach_items(mut h)
+    for x in [("composer.insert-mention", "Mention a file, thread or project", "chat/blue", "@"), ("composer.insert-command", "Commands", "bolt/orange", "/"), ("composer.insert-skill", "Skills", "book/pink", "$")] {
+        kit.button(mut h, x.0, x.1, x.2, .Item, .Here("ichor.insert('${x.3.replace("$", "\\u0024").replace("@", "\\u0040")}')"))
+    }
+    if !thread.is_empty() && !room { kit.button(mut h, "composer.aside", "Write only to people", "users/pink", .Item, .Here("ichor.slash.aside()")) }
+    kit.button(mut h, "composer.stash", "Put the draft aside", "layers/slate", .Item, .Here("ichor.stash()"))
+    if !room { w.draw_prompt_link_controls(mut h, thread, project) }
+    kit.button(mut h, "composer.expand", "Large composer", "frame/slate", .Item, .Here("ichor.expand()"))
+    if !room { w.god_items(mut h, q, thread) }
+    kit.end(mut h)
+    kit.dialog(mut h, "stash", "Drafts that you put aside")
+    h.raw("<div id=\"stash-list\" class=\"list\"></div>")
+    kit.end(mut h)
 }

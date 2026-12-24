@@ -1,0 +1,64 @@
+namespace brain
+
+/// Older manifests did not contain the size of the documents. Never copy
+/// arbitrary fields from an encrypted upload to the public index.
+@derive(std.Json)
+priv struct OldIndex { id: str, at: u64, count: u64, bytes: u64, hashes: Vec<str>, version: str }
+
+pub fn ops_backup_manifest(c: Backup, index: str) -> bool {
+    if std.json.encode(c) == index { return true }
+    c.document_bytes == 0 && std.json.encode(OldIndex { id: c.id.clone(), at: c.at, count: c.count, bytes: c.bytes, hashes: c.hashes.clone(), version: c.version.clone() }) == index
+}
+
+pub fn ops_brain_memory() -> http.Response needs { std.sys.Fs } {
+    let kib: u64 = 0
+    for line in (std.sys.Fs.read_text("/proc/self/status") ?? "").lines() {
+        if line.starts_with("VmRSS:") { kib = std.num.parse_u64(line[6..].trim().split(" ")[0]) ?? 0 }
+    }
+    http.Response.text(200, "$kib").with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+pub fn Backups.can_prune(b: Backups, id: str) -> bool {
+    backup_id(id) && b.copies.len() > 2 && b.copies[0].id != id && b.copies[1].id != id && b.copies.any({ c => c.id == id })
+}
+
+/// TerraScale manages its own physical pages. The locally reclaimable bytes
+/// are encrypted generations; never include the journal or quarantined DBs.
+@derive(std.Json)
+pub struct OpsStorage {
+    pub generations: u64 = 0, pub documents: u64 = 0, pub encrypted_bytes: u64 = 0,
+    pub reclaimable_bytes: u64 = 0, pub snapshot_at: u64 = 0,
+    pub document_bytes: u64 = 0,
+}
+
+pub fn Backups.storage(b: Backups) -> OpsStorage {
+    let s = OpsStorage { generations: b.copies.len() }
+    for i in 0..b.copies.len() {
+        let c = b.copies[i]
+        if i == 0 { s.documents = c.count; s.snapshot_at = c.at; s.document_bytes = c.document_bytes }
+        if c.bytes > std.u64.MAX - s.encrypted_bytes { continue }
+        s.encrypted_bytes += c.bytes
+        if i > 1 { s.reclaimable_bytes += c.bytes }
+    }
+    s
+}
+
+pub fn World.ops_database_card(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    let s = w.backups.storage()
+    kit.card(mut h, "Database storage", "TerraScale handles database compaction. Removing an older backup verifies the newest generation first. The journal and the two newest backups stay in place.")
+    if s.generations > 0 { kit.say(mut h, "hint", "${s.documents} documents at ${w.stamp("UTC", s.snapshot_at)} UTC") }
+    if s.document_bytes > 0 { kit.say(mut h, "hint", "TerraScale · ${s.document_bytes} bytes of JSON at the latest backup, excluding indexes and replicas.") }
+    h.raw("<p class=\"hint\" id=\"brain-memory\"></p>")
+    kit.say(mut h, "ops-wrap", "Brain · ${s.generations} backups · ${s.encrypted_bytes} encrypted bytes · ${s.reclaimable_bytes} bytes in older copies")
+    if s.reclaimable_bytes >= 1_073_741_824 { kit.say(mut h, "notice", "At least 1 GiB is available in older backups. Review the dates before removing any.") }
+    let elapsed: u64 = 0
+    let failed = ""
+    for span in w.traces.recent {
+        if span.operation == "backup.verify" && span.level == "info" { elapsed = span.ms }
+        if span.operation == "backup.prune" && span.level == "error" { failed = span.cause.clone() }
+    }
+    if elapsed > 0 && s.reclaimable_bytes > 0 { kit.say(mut h, "hint", "Allow about ${1 + (elapsed - 1) / 60_000} min per removal based on the last verification. No restart is needed.") }
+    if !failed.is_empty() { kit.say(mut h, "notice", "Last cleanup failure: $failed") }
+    kit.button(mut h, "storage.backups", "Review backups", "", .Plain, .Go("/settings/backups"))
+    kit.end(mut h)
+}

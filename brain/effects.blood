@@ -1,0 +1,75 @@
+/// Effects and their sound. The browser draws them, see `web/effects.js`. Ichor only remembers for each person which deliveries
+/// they have seen bloom, so that one delivery blooms once: also with two windows, and also when no page was open.
+namespace brain
+
+/// A quest that was delivered since the person looked last.
+@derive(std.Json)
+pub struct EffectQuest { pub id: str, pub title: str, pub leader: str = "", pub face: str = "" }
+@derive(std.Json)
+priv struct EffectsDue { quests: Vec<EffectQuest> }
+
+/// More than these become a number.
+priv const DUE_MOST: u64 = 40
+/// Somebody without a mark sees a delivery bloom only when it has just happened.
+priv const JUST_NOW_MS: u64 = 600_000
+
+/// The deliveries that did not bloom for this person yet, the newest first. Asking takes them, so no other window gets them
+/// again. The first time counts from now on: nobody gets a bloom for the quests of last week.
+priv fn World.effects_due(mut w: World, q: Req) -> EffectsDue needs { Change } {
+    let of: Whose = .Person(q.user.clone())
+    let name = "effects.seen.${workspace_key(q.workspace)}"
+    let at = now()
+    let kept = w.pref(of, name)
+    let seen = std.num.parse_u64(kept) ?? at
+    let live = q.field("quest")
+    let new: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m =>
+        if m.state == .Done && !m.bot.is_empty() && m.workspace == q.workspace {
+            if m.ended > seen || (kept.is_empty() && m.id == live && m.ended + JUST_NOW_MS > at) { new.push(m.clone()) }
+        }
+    })
+    new.sort_by({ a, b => b.ended.cmp(a.ended) })
+    let mark = if new.is_empty() { seen } else { std.num.max(seen, new[0].ended) }
+    if "$mark" != kept { w.set_pref(of, name, "$mark") }
+    new.truncate(DUE_MOST)
+    let out = EffectsDue { quests: [] }
+    for m in new {
+        let x = EffectQuest { id: m.id.clone(), title: m.card_title() }
+        if w.agents.find(m.leader) is .Some(a) { x.leader = a.name.clone(); x.face = w.portrait_url(a.face) }
+        out.quests.push(move x)
+    }
+    out
+}
+
+pub fn World.effects_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "due" { .Data(std.json.encode(w.effects_due(q))) } else { .Missing }
+}
+
+/// The part of Appearance. The strength goes with the person like every choice of the look. Sound belongs to this device, so
+/// the browser keeps it and fills in these two.
+pub fn World.effects_card(w: World, mut h: http.HtmlBuf, q: Req) {
+    kit.open(mut h, "div", [("class", "card"), ("id", "effects")])
+    kit.elem(mut h, "h3", [], "Effects and sound")
+    for c in look_choices() { if c.part == "Effects" { w.look_row(mut h, q, c, w.look_value(q, c.name)) } }
+    effects_row(mut h, "sound", "Sound", "Deep, with bass. Off until you turn it on, and then on for this device", [("type", "checkbox"), ("class", "look-switch")])
+    effects_row(mut h, "volume", "Loudness", "", [("type", "range"), ("min", "10"), ("max", "100"), ("step", "5"), ("value", "70")])
+    kit.div(mut h, "line")
+    kit.button(mut h, "effects.try", "Show me the bloom", "", .Plain, .Here("ichor.effects.sample(el.closest('.card'))"))
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+priv fn effects_row(mut h: http.HtmlBuf, name: str, label: str, hint: str, more: Vec<(str, str)>) {
+    kit.div(mut h, "look-row line")
+    kit.open(mut h, "label", [("for", "in-effects-$name")])
+    kit.elem(mut h, "span", [("class", "label")], label)
+    if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
+    kit.close(mut h, "label")
+    kit.div(mut h, "look-control")
+    let attrs: Vec<(str, str)> = [("id", "in-effects-$name"), ("data-c", "effects.$name"), ("data-effects-set", name.clone())]
+    attrs.append_cloned(more)
+    kit.open(mut h, "input", attrs)
+    if name == "volume" { kit.elem(mut h, "output", [("class", "num")], "70%") }
+    kit.end(mut h)
+    kit.end(mut h)
+}

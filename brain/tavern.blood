@@ -1,0 +1,95 @@
+/// One feed per workspace. Posts are Quest events, never conversation turns or notifications.
+namespace brain
+
+@derive(std.Json)
+pub struct TavernPost {
+    pub id: str,
+    pub workspace: str,
+    pub seq: u64 = 0,
+    pub at: u64 = 0,
+    /// Stable author id and display name at the time of writing.
+    pub by: str,
+    pub name: str,
+    /// Source Quest and addressed Quest. An owner can write with neither.
+    pub quest: str = "",
+    pub to: str = "",
+    pub recipient: str = "",
+    pub reply: str = "",
+    pub kind: str = "note",
+    pub text: str,
+    pub files: Vec<str> = [],
+}
+
+/// For the Quest board, God and Leaders. Pass the last seen seq to read only newer events.
+pub fn World.tavern_feed(w: World, workspace: str, after: u64 = 0) -> Vec<TavernPost> {
+    let posts: Vec<TavernPost> = []
+    w.task_events.rows.for_each({ _, e =>
+        if e.tavern is .Some(p) && p.workspace == workspace && p.seq > after { posts.push(p.clone()) }
+    })
+    posts.sort_by({ a, b => a.seq.cmp(b.seq) })
+    posts
+}
+
+/// Use one ordered event for both sides of an exchange. No activity, milestone or notification.
+pub fn World.keep_tavern(mut w: World, move p: TavernPost) needs { Change } {
+    let feed = w.tavern_feed(p.workspace)
+    p.seq = if feed.is_empty() { 1 } else { feed[feed.len() - 1].seq + 1 }
+    p.at = now()
+    let mission = if p.quest.is_empty() { p.to.clone() } else { p.quest.clone() }
+    let sequence: u64 = 0
+    if !mission.is_empty() {
+        let _ = w.missions.edit(mission, { mut m => m.sequence += 1; sequence = m.sequence })
+        w.touch("mtime:$mission")
+    }
+    w.touch("tavern:${workspace_key(p.workspace)}")
+    w.improve_tavern_post(p)
+    w.task_events.put(TaskEvent { id: p.id.clone(), mission, sequence, at: p.at, kind: "tavern", by: p.by.clone(), text: p.text.clone(), tavern: .Some(move p) })
+}
+
+pub fn tavern_paths(paths: Vec<str>) -> Result<Vec<str>,str> {
+    let out: Vec<str> = []
+    for raw in paths {
+        let path = std.path.normalize(raw.trim())
+        if path.is_empty() || path == "." || path.starts_with("/") || path == ".." || path.starts_with("../") || path.len() > 256 || one_line(path) != path { return .Err("Use a project-relative file path.") }
+        if !out.contains(path) { out.push(path.clone()) }
+    }
+    if out.len() > 32 { return .Err("Name at most 32 paths.") }
+    .Ok(out)
+}
+
+priv fn World.tavern_digest(w: World, m: Mission, leader: str, feed: Vec<TavernPost>) -> (str, u64) {
+    let lines: Vec<str> = []
+    let last: u64 = 0
+    for p in feed {
+        // Never mark a message past the page boundary as read.
+        if lines.len() == 6 { lines.push("More: tavern kind=read."); break }
+        last = p.seq
+        if p.by == leader { continue }
+        if p.to == m.id && !p.recipient.is_empty() && p.recipient != leader { continue }
+        if p.to != m.id && p.quest != m.id {
+            if !p.to.is_empty() { continue }
+            if !p.quest.is_empty() {
+                let .Some(other) = w.missions.find(p.quest) else { continue }
+                if m.project.is_empty() || other.project != m.project || !other.in_tavern() { continue }
+            } else if p.at + 86_400_000 < m.created { continue }
+        }
+        let reply = if p.reply.is_empty() { "" } else { " re ${p.reply}" }
+        lines.push("${p.id} ${p.name} ${p.quest} ${p.kind}$reply: ${short(one_line(p.text), 240)}")
+    }
+    if lines.is_empty() { return ("", last) }
+    ("\nTavern (context only):\n${std.text.join(lines, "\n")}", last)
+}
+
+/// Stage the cursor on this turn. A failed or interrupted turn leaves its messages unread.
+pub fn World.tavern_new(mut w: World, t: Thread, turn: str) -> str needs { Change } {
+    if t.agent.is_empty() || !t.task.is_empty() || t.checks { return "" }
+    let .Some(m) = w.mission_of(t) else { return "" }
+    if !m.in_tavern() || (m.thread != t.id && m.partner_thread != t.id) { return "" }
+    let .Some(x) = w.turns.find(turn) else { return "" }
+    let cursor = std.num.max(if m.thread == t.id { m.tavern_seen } else { m.partner_seen }, x.tavern_seen)
+    let feed = w.tavern_feed(t.workspace, cursor)
+    if feed.is_empty() { return "" }
+    let (digest, last) = w.tavern_digest(m, t.agent, feed)
+    let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last; row.tavern_bytes += digest.len() })
+    digest
+}

@@ -14,7 +14,7 @@ pub const PRICES_READ: str = "23 December 2026"
 
 /// Model, input, input from the cache, and output: millionths of a dollar for a million tokens, for prompts of the usual
 /// length. `haiku`, `sonnet` and `opus` are what Claude Code runs under these names on that day.
-priv const LIST: [(str, u64, u64, u64); 42] = [
+pub const LIST: [(str, u64, u64, u64); 42] = [
     ("claude-fable-5-2", 8_000_000, 200_000, 40_000_000)
     ("claude-fable-5-1", 10_000_000, 250_000, 50_000_000)
     ("claude-fable-5", 10_000_000, 1_000_000, 50_000_000)
@@ -61,11 +61,30 @@ priv const LIST: [(str, u64, u64, u64); 42] = [
 
 /// A price that a person wrote, in the same unit as in `LIST`.
 @derive(std.Json, std.Eq)
-pub struct Price { pub model: str = "", pub input: u64 = 0, pub cached: u64 = 0, pub output: u64 = 0 }
+pub struct Price {
+    pub model: str = "",
+    pub host: str = "",
+    pub input: u64 = 0,
+    pub cached: u64 = 0,
+    pub output: u64 = 0,
+    /// An explicit zero is free; old prices without a value use the provider's usual rate.
+    pub written: u64 = 0,
+    pub free_write: bool = false,
+}
 
 /// What one model costs. `own` is a price that a person wrote.
 @derive(Copy)
-pub struct Rate { pub input: u64 = 0, pub cached: u64 = 0, pub output: u64 = 0, pub own: bool = false }
+pub struct Rate {
+    pub input: u64 = 0,
+    pub cached: u64 = 0,
+    pub output: u64 = 0,
+    pub own: bool = false,
+    pub written: u64 = 0,
+    pub free_write: bool = false,
+    /// The price of the faster speeds in percent of the usual one. 0 is unknown.
+    pub fast: u64 = 0,
+    pub ultrafast: u64 = 0,
+}
 
 /// Tokens as in `wire.Used`, and what they come to.
 @derive(Copy)
@@ -80,6 +99,13 @@ pub struct CostSum {
     /// Tokens of models without a price. They are not in `micros`.
     pub unpriced: u64 = 0,
     pub ms: u64 = 0,
+    /// The part of `micros` that a faster speed cost, and what the cache saved.
+    pub premium: u64 = 0,
+    pub saved: u64 = 0,
+    /// Tokens from the cache of models without a price, so nobody knows what they saved.
+    pub unsaved: u64 = 0,
+    /// Turns that have tokens without a price.
+    pub blind: u64 = 0,
 }
 
 pub fn CostSum.tokens(t: CostSum) -> u64 { t.input + t.cached + t.output }
@@ -93,12 +119,16 @@ pub fn CostSum.add(mut t: CostSum, o: CostSum) {
     t.micros += o.micros
     t.unpriced += o.unpriced
     t.ms += o.ms
+    t.premium += o.premium
+    t.saved += o.saved
+    t.unsaved += o.unsaved
+    t.blind += o.blind
 }
 
 // Prices
 
 /// The name under which a model has its price: without the service in front, the effort and the date behind.
-priv fn price_name(model: str) -> str {
+pub fn price_name(model: str) -> str {
     let parts = std.text.lower(model.trim()).split("/")
     let name = parts[parts.len() - 1].replace("[1m]", "")
     for effort in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"] {
@@ -117,8 +147,15 @@ priv fn price_name(model: str) -> str {
     name
 }
 
-priv fn World.rate_of(w: World, model: str) -> Option<Rate> {
+priv fn rate_key(model: str, host: str) -> str { if host.is_empty() { model.clone() } else { "$host\n$model" } }
+
+pub fn World.rate_of(w: World, model: str, host: str = "") -> Option<Rate> {
     if model.is_empty() { return .None }
+    if !host.is_empty() {
+        for name in [std.text.lower(model.trim()), price_name(model)] {
+            if w.rates.get_cloned(rate_key(name, host)) is .Some(r) { return .Some(r) }
+        }
+    }
     // A price for exactly this name goes first.
     if w.rates.get_cloned(std.text.lower(model.trim())) is .Some(r) { return .Some(r) }
     w.rates.get_cloned(price_name(model))
@@ -128,13 +165,15 @@ priv fn World.rate_of(w: World, model: str) -> Option<Rate> {
 priv fn times(tokens: u64, rate: u64) -> u64 { std.num.min(tokens, 10_000_000_000) * std.num.min(rate, 1_000_000_000) / 1_000_000 }
 
 /// What these tokens cost. `.None` when nobody knows the price of the model.
-priv fn World.cost_of(w: World, u: wire.Used) -> Option<u64> {
-    let r = w.rate_of(u.model)?
+priv fn World.cost_of(w: World, u: wire.Used, host: str) -> Option<u64> {
+    let r = w.rate_of(u.model, host)?
     // Claude Code and OpenCode count with the higher prices of long prompts too, which a sum of tokens does not show.
     if !r.own && u.micros > 0 { return .Some(u.micros) }
     // Claude and GPT take a quarter more for what they put into the cache.
     let name = price_name(u.model)
-    let extra = if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { times(u.written, r.input) / 4 } else { 0 }
+    let written = std.num.min(u.input, u.written)
+    if r.written > 0 || r.free_write { return .Some(times(u.input - written, r.input) + times(written, r.written) + times(u.cached, r.cached) + times(u.output, r.output)) }
+    let extra = if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { times(written, r.input) / 4 } else { 0 }
     .Some(times(u.input, r.input) + extra + times(u.cached, r.cached) + times(u.output, r.output))
 }
 
@@ -188,29 +227,62 @@ pub fn bounded_used(list: Vec<wire.Used>) -> Vec<wire.Used> {
 
 pub fn bounded_quotas(list: Vec<wire.Quota>) -> Vec<wire.Quota> {
     let out: Vec<wire.Quota> = []
-    for q in list { if out.len() < 30 { out.push(wire.Quota { provider: q.provider, name: short(q.name, 80), used: std.num.min(q.used, 100), until: std.num.min(q.until, 100_000_000_000) }) } }
+    for q in list { if out.len() < 30 { out.push(wire.Quota { provider: q.provider.clone(), name: short(q.name, 80), used: std.num.min(q.used, 100), until: std.num.min(q.until, 100_000_000_000), period: std.num.min(q.period, 100_000_000), plan: short(q.plan, 40) }) } }
     out
 }
 
-/// The tokens of a turn by model. Turns from before Noe kept them by model have only sums, and Codex counted what came
+pub fn bounded_credits(list: Vec<wire.Credit>) -> Vec<wire.Credit> {
+    let out: Vec<wire.Credit> = []
+    for c in list { if out.len() < 20 { out.push(wire.Credit { provider: c.provider.clone(), kind: short(c.kind, 20), text: short(c.text, 200), id: short(c.id, 200), count: std.num.min(c.count, 1000), until: std.num.min(c.until, 100_000_000_000) }) } }
+    out
+}
+
+/// The tokens of a turn by model. Turns from before Ichor kept them by model have only sums, and Codex counted what came
 /// from the cache as input too.
-priv fn used_in(t: Turn) -> Vec<wire.Used> {
+pub fn used_in(t: Turn) -> Vec<wire.Used> {
     if !t.used.is_empty() { return t.used.clone() }
     if t.input_tokens + t.output_tokens + t.cached_tokens == 0 { return [] }
     let input = if t.provider == .Codex { t.input_tokens - std.num.min(t.input_tokens, t.cached_tokens) } else { t.input_tokens }
     [wire.Used { model: t.model.clone(), input, cached: t.cached_tokens, output: t.output_tokens }]
 }
 
-priv fn World.tally_used(w: World, u: wire.Used) -> CostSum {
+/// The tokens of a turn as they count: without the models that somebody left out, and with those that stand for another.
+pub fn World.counted_in(w: World, turn: Turn) -> Vec<wire.Used> {
+    let all = used_in(turn)
+    if w.usage_rules.is_empty() { return all }
+    let out: Vec<wire.Used> = []
+    for u in all { if w.count_rule(turn.provider, u.model) is .Some(name) { out.push(wire.Used { model: name.clone(), ..u.clone() }) } }
+    out
+}
+
+/// `speed` is the one that the turn had. A program that counts dollars itself has the surcharge in its sum already.
+pub fn World.tally_used(w: World, u: wire.Used, speed: str = "", host: str = "") -> CostSum {
     let t = CostSum { input: u.input, cached: u.cached, output: u.output, thinking: u.thinking }
-    match w.cost_of(u) { .Some(m) => { t.micros = m }, .None => { t.unpriced = t.tokens() } }
+    let Option.Some(m) = w.cost_of(u, host) else {
+        t.unpriced = t.tokens()
+        t.unsaved = u.cached
+        return t
+    }
+    t.micros = m
+    let r = w.rate_of(u.model, host) ?? Rate {}
+    let more = match speed { "fast" | "priority" => r.fast, "ultrafast" => r.ultrafast, _ => 0 }
+    if more > 100 && !r.own {
+        // A sum in dollars is only trusted when it is higher than the usual price.
+        let usual = w.cost_of(wire.Used { micros: 0, ..u.clone() }, host) ?? m
+        if u.micros > usual { t.premium = u.micros - usual } else {
+            t.premium = usual * (more - 100) / 100
+            t.micros = usual + t.premium
+        }
+    }
+    if r.input > r.cached { t.saved = times(u.cached, r.input - r.cached) } else if r.input == 0 { t.unsaved = u.cached }
     t
 }
 
 pub fn World.tally_turn(w: World, turn: Turn) -> CostSum {
     let t = CostSum {}
-    for u in used_in(turn) { t.add(w.tally_used(u)) }
+    for u in w.counted_in(turn) { t.add(w.tally_used(u, turn.speed, turn.host)) }
     t.turns = 1
+    if t.unpriced > 0 { t.blind = 1 }
     if turn.started > 0 && turn.ended > turn.started { t.ms = turn.ended - turn.started }
     t
 }
@@ -219,7 +291,13 @@ pub fn World.tally_turn(w: World, turn: Turn) -> CostSum {
 pub fn World.count_costs(mut w: World) {
     w.rates = Map.new()
     for p in LIST { w.rates.insert(p.0.clone(), Rate { input: p.1, cached: p.2, output: p.3 }) }
-    for p in w.setting().prices { w.rates.insert(p.model.clone(), Rate { input: p.input, cached: p.cached, output: p.output, own: true }) }
+    // The public list is newer than the one in Ichor. What it does not know stays.
+    w.public_models = Map.new()
+    for p in w.public_list() { w.public_models.insert(p.model.clone(), p.clone()) }
+    for p in w.public_list() { w.rates.insert(p.model.clone(), Rate { input: p.input, cached: if p.cached == 0 { p.input } else { p.cached }, output: p.output, written: p.written, fast: p.fast, ultrafast: p.ultrafast }) }
+    for (short_name, long) in [("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")] { if w.rates.get_cloned(long) is .Some(r) { w.rates.insert(short_name.clone(), r) } }
+    for p in w.setting().prices { w.rates.insert(rate_key(p.model, p.host), Rate { input: p.input, cached: p.cached, output: p.output, written: p.written, free_write: p.free_write, own: true }) }
+    w.usage_rules = w.read_usage_rules()
     let sums: Map<str, CostSum> = Map.new()
     w.turns.rows.for_each({ _, turn =>
         if turn.ended > 0 {
@@ -250,15 +328,29 @@ pub fn World.cost_sum(w: World, bot: str, agent: str, project: str) -> CostSum {
     sum
 }
 
-/// The lead, the work and the checks of a mission, or only one of its tasks.
+/// Whether `t` belongs to `mission` (and to `task`, when non-empty), including any child/subagent threads it spawned.
+priv fn World.thread_in_mission(w: World, t: Thread, mission: str, task: str, lead: str, partner: str) -> bool {
+    let cur = t.clone()
+    for _ in 0..16 {
+        if !task.is_empty() {
+            if cur.task == task { return true }
+        } else {
+            if cur.id == lead || cur.id == partner { return true }
+            if !cur.task.is_empty() && (match w.tasks.find(cur.task) { .Some(k) => k.mission == mission, .None => false }) { return true }
+        }
+        if cur.parent.is_empty() { return false }
+        let .Some(parent) = w.threads.rows.get_cloned(cur.parent) else { return false }
+        cur = parent
+    }
+    false
+}
+
+/// The lead, the work, the checks and any subagents of a mission, or only one of its tasks.
 pub fn World.mission_cost(w: World, mission: str, task: str) -> CostSum {
     let sum = CostSum {}
-    let lead = match w.missions.find(mission) { .Some(m) => m.thread.clone(), .None => "" }
+    let (lead, partner) = match w.missions.find(mission) { .Some(m) => (m.thread.clone(), m.partner_thread.clone()), .None => ("", "") }
     w.threads.rows.for_each({ id, t =>
-        let mine = if !task.is_empty() { t.task == task } else if id == lead { true } else {
-            !t.task.is_empty() && (match w.tasks.find(t.task) { .Some(k) => k.mission == mission, .None => false })
-        }
-        if mine { sum.add(w.thread_cost(id)) }
+        if w.thread_in_mission(t, mission, task, lead, partner) { sum.add(w.thread_cost(id)) }
     })
     sum
 }
@@ -290,8 +382,9 @@ pub fn cost_words(t: CostSum) -> str {
 }
 
 priv fn kinds_of(t: CostSum) -> str {
-    let s = "${kit.tokens(t.input)} input, ${kit.tokens(t.cached)} from the cache, ${kit.tokens(t.output)} output"
-    if t.thinking > 0 { s.push(", of which ${kit.tokens(t.thinking)} thinking") }
+    let s = "${t.input} input, ${t.cached} from the cache, ${t.output} output"
+    if t.thinking > 0 { s.push(", of which ${t.thinking} thinking") }
+    if t.micros > 0 { s.push(" · $$${plain_dollars(t.micros)}") }
     s
 }
 
@@ -300,7 +393,14 @@ pub fn World.draw_turn_cost(w: World, mut h: http.HtmlBuf, turn: Turn) {
     if turn.ended == 0 { return }
     let t = w.tally_turn(turn)
     if t.tokens() == 0 { return }
-    kit.elem(mut h, "div", [("class", "turn-cost num"), ("title", kinds_of(t))], cost_words(t))
+    // The model that did most of it, as its provider names it.
+    let used = used_in(turn)
+    let most: u64 = 0
+    let ran = ""
+    for u in used { if u.input + u.cached + u.output >= most && !u.model.is_empty() { most = u.input + u.cached + u.output; ran = u.model.clone() } }
+    let words = cost_words(t)
+    if !ran.is_empty() { words = "$ran · $words" }
+    kit.elem(mut h, "div", [("class", "turn-cost num"), ("title", "${if turn.model.is_empty() || turn.model == ran { "" } else { "Chosen: ${turn.model}. " }}${kinds_of(t)}")], words)
 }
 
 /// One line for a bot, an agent or a project. Nothing before the first turn.
@@ -319,20 +419,68 @@ pub fn World.head_cost(w: World, mut h: http.HtmlBuf, t: Thread) {
     kit.elem(mut h, "span", [("class", "muted small num"), ("title", "How much of the model's memory is used, and what the tokens would have cost")], std.text.join(parts, " · "))
 }
 
-/// The dialog of a thread with its memory and its tokens.
-pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) {
+/// The dialog of a thread with its memory, the limits of its account and its tokens. A person can hide the parts and put
+/// them in another order. The head of a thread is the same for everybody, so `usage.js` fetches this when it opens.
+pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
     kit.dialog(mut h, "thread-usage", "Usage")
-    kit.div(mut h, "stack")
-    let sum = w.thread_cost(t.id)
-    if t.context > 0 {
-        let of = if t.context_limit > 0 { "${kit.tokens(t.context)} of ${kit.tokens(t.context_limit)} tokens" } else { "${kit.tokens(t.context)} tokens" }
-        cost_row(mut h, "Memory of the model", of)
-        if t.context_limit > 0 { meter(mut h, "Memory of the model", t.context * 1000 / t.context_limit, t.context * 5 >= t.context_limit * 4) }
+    // The head is drawn again while somebody reads this, and that must not empty it.
+    kit.open(mut h, "div", [("id", "thread-usage-parts"), ("data-of", t.id.clone()), ("data-ignore-morph", "")])
+    kit.end(mut h)
+    h.safe(w.draw_thread_machine(t))
+    kit.end(mut h)
+}
+
+pub fn World.draw_usage_parts(w: World, q: Req, t: Thread) -> Reply needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "thread-usage-parts"), ("data-of", t.id.clone()), ("data-ignore-morph", ""), ("class", "stack shows-left")])
+    let (shown, away) = w.usage_parts(q.user)
+    for i in 0..shown.len() {
+        let name = shown[i].clone()
+        kit.open(mut h, "section", [("class", "limit-part"), ("data-part", name.clone())])
+        kit.div(mut h, "line")
+        kit.elem(mut h, "h4", [("class", "grow")], part_word(name))
+        let up: Vec<str> = shown.clone()
+        if i > 0 {
+            up[i] = shown[i - 1].clone()
+            up[i - 1] = name.clone()
+            kit.button(mut h, "usage.part-up", "Move ${std.text.lower(part_word(name))} up", "up", .Icon, .Here(parts_code(up, away)))
+        }
+        let less = away.clone()
+        less.push(name.clone())
+        kit.button(mut h, "usage.part-hide", "Hide ${std.text.lower(part_word(name))}", "x", .Icon, .Here(parts_code(shown.filter { x => x != name }, less)))
+        kit.end(mut h)
+        let sum = w.thread_cost(t.id)
+        match name {
+            "memory" => if t.context > 0 {
+                let of = if t.context_limit > 0 { "${kit.tokens(t.context)} of ${kit.tokens(t.context_limit)} tokens" } else { "${kit.tokens(t.context)} tokens" }
+                cost_row(mut h, "Memory of the model", of)
+                if t.context_limit > 0 { meter(mut h, "Memory of the model", t.context * 1000 / t.context_limit, t.context * 5 >= t.context_limit * 4) }
+                if t.provider == .Claude && w.compact_limit(t.workspace) > 0 { kit.say(mut h, "muted small", "Claude shortens its memory by itself at ${kit.tokens(w.compact_limit(t.workspace))} tokens.") }
+            } else { kit.say(mut h, "muted small", "The model has read nothing yet.") }
+            "limits" => w.draw_thread_limits(mut h, t.workspace, t.provider, t.model)
+            _ => {
+                cost_table(mut h, sum)
+                if sum.tokens() > 0 { kit.say(mut h, "muted small", SUBSCRIPTION) }
+            }
+        }
+        kit.close(mut h, "section")
     }
-    cost_table(mut h, sum)
-    if sum.tokens() > 0 { kit.say(mut h, "muted small", SUBSCRIPTION) }
+    for name in away {
+        let all = shown.clone()
+        all.push(name.clone())
+        kit.button(mut h, "usage.part-show", "Show ${std.text.lower(part_word(name))}", "plus", .Ghost, .Here(parts_code(all, away.filter { x => x != name })))
+    }
     kit.end(mut h)
-    kit.end(mut h)
+    .Data(h.finish().into_str())
+}
+
+priv fn part_word(name: str) -> str { match name { "memory" => "Memory", "limits" => "Limits", _ => "Tokens and cost" } }
+
+/// Keeps the parts in this order and draws them again.
+priv fn parts_code(shown: Vec<str>, away: Vec<str>) -> str {
+    let all = shown.clone()
+    for a in away { all.push("-$a") }
+    "ichor.usageParts(${std.json.encode(std.text.join(all, ","))})"
 }
 
 pub const SUBSCRIPTION: str = "With a subscription you do not pay this. It is what the same tokens would have cost at list prices."
@@ -362,40 +510,12 @@ priv fn cost_table(mut h: http.HtmlBuf, t: CostSum) {
 // Charts. They are plain SVG, so they work without scripts.
 
 /// A bar from 0 to 1000.
-priv fn meter(mut h: http.HtmlBuf, name: str, share: u64, high: bool) {
+pub fn meter(mut h: http.HtmlBuf, name: str, share: u64, high: bool) {
     let long = std.num.min(share, 1000)
     kit.open(mut h, "svg", [("class", if high { "meter high" } else { "meter" }), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("role", "img"), ("aria-label", "$name: ${long / 10}%")])
     h.raw("<rect class=\"rail\" width=\"1000\" height=\"8\"/>")
     if long > 0 { h.raw("<rect class=\"fill\" width=\"${std.num.max(long, 4)}\" height=\"8\"/>") }
     kit.close(mut h, "svg")
-}
-
-/// 30 days from left to right. Each bar says its day and value when somebody points at it.
-priv fn day_chart(mut h: http.HtmlBuf, name: str, bars: Vec<(str, u64, str)>) {
-    let peak: u64 = 0
-    let top = ""
-    for b in bars {
-        if b.1 > peak {
-            peak = b.1
-            top = "Most: ${b.2}, ${std.text.lower(b.0)}"
-        }
-    }
-    kit.open(mut h, "svg", [("class", "chart"), ("viewBox", "0 0 600 120"), ("role", "img"), ("aria-label", if peak == 0 { "$name: nothing yet" } else { "$name. $top" })])
-    h.raw("<path class=\"ground\" d=\"M0 119.5H600\"/>")
-    for i in 0..bars.len() {
-        let high = if bars[i].1 == 0 { 0 } else { std.num.max(3, std.num.min(bars[i].1, 100_000_000_000_000) * 112 / peak) }
-        h.raw("<g><title>")
-        h.text("${bars[i].0}: ${bars[i].2}")
-        h.raw("</title><rect class=\"touch\" x=\"${i * 20}\" width=\"20\" height=\"120\"/>")
-        if high > 0 { h.raw("<rect class=\"day\" x=\"${i * 20 + 2}\" y=\"${119 - high}\" width=\"16\" height=\"$high\" rx=\"2\"/>") }
-        h.raw("</g>")
-    }
-    kit.close(mut h, "svg")
-    kit.div(mut h, "line muted small")
-    kit.elem(mut h, "span", [("class", "grow")], "29 days ago")
-    if !top.is_empty() { kit.elem(mut h, "span", [("class", "grow center num")], top) }
-    kit.elem(mut h, "span", [], "Today")
-    kit.end(mut h)
 }
 
 priv fn put_tally(mut map: Map<str, CostSum>, key: str, t: CostSum) {
@@ -443,171 +563,16 @@ pub struct PriceForm {
     @kit.Form(required: true, hint: "As in the list by model, for example glm-5.3") pub model: str = "",
     @kit.Form(label: "Input", required: true, hint: "US dollars for a million tokens") pub input: str = "",
     @kit.Form(label: "Input from the cache", hint: "Empty is the same as input") pub cached: str = "",
+    @kit.Form(label: "Input that the cache keeps", hint: "Empty is what the provider usually takes") pub written: str = "",
     @kit.Form(label: "Output", required: true, hint: "US dollars for a million tokens") pub output: str = "",
 }
 
-pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let everything = q.asked("all") == "1"
-    kit.tabs(mut h, "usage", [("This workspace", "/settings/usage"), ("All workspaces", "/settings/usage?all=1")], if everything { "All workspaces" } else { "This workspace" })
-
-    // Sums of all time come from the threads, the last 30 days from the turns.
-    let threads: Set<str> = Set.new()
-    let total = CostSum {}
-    w.threads.rows.for_each({ id, t =>
-        if if everything { w.may_enter(q.user, t.workspace) } else { t.workspace == q.workspace } {
-            let _ = threads.insert(id.clone())
-            total.add(w.thread_cost(id))
-        }
-    })
-    let today = now() / 86_400_000
-    let days: Vec<CostSum> = []
-    for _ in 0..30 { days.push(CostSum {}) }
-    let by_thread: Map<str, CostSum> = Map.new()
-    let models: Map<str, CostSum> = Map.new()
-    let providers: Map<str, CostSum> = Map.new()
-    let month = CostSum {}
-    let nameless: Set<str> = Set.new()
-    w.turns.rows.for_each({ _, turn =>
-        let day = turn.ended / 86_400_000
-        if turn.ended > 0 && day <= today && today - day < 30 && threads.contains(turn.thread) {
-            let whole = CostSum { turns: 1 }
-            for u in used_in(turn) {
-                let t = w.tally_used(u)
-                whole.add(t)
-                let name = if u.model.is_empty() { "Default model of ${title_of(turn.provider)}" } else { u.model.clone() }
-                if t.unpriced > 0 { let _ = nameless.insert(name.clone()) }
-                put_tally(mut models, name, t)
-            }
-            if turn.started > 0 && turn.ended > turn.started { whole.ms = turn.ended - turn.started }
-            put_tally(mut providers, title_of(turn.provider), whole)
-            put_tally(mut by_thread, turn.thread, whole)
-            days[29 - (today - day)].add(whole)
-            month.add(whole)
-        }
-    })
-    let bots: Map<str, CostSum> = Map.new()
-    let projects: Map<str, CostSum> = Map.new()
-    by_thread.for_each({ id, t =>
-        if w.threads.find(id) is .Some(x) {
-            put_tally(mut bots, match w.bots.find(x.bot) { .Some(b) => b.name.clone(), .None => "No bot" }, t)
-            put_tally(mut projects, match w.projects.find(x.project) { .Some(p) => p.name.clone(), .None => "No project" }, t)
-        }
-    })
-    let week = CostSum {}
-    for i in 23..30 { week.add(days[i]) }
-
-    kit.div(mut h, "tiles")
-    for x in [("Today", days[29]), ("Last 7 days", week), ("Last 30 days", month), ("In total", total)] {
-        kit.div(mut h, "tile")
-        kit.say(mut h, "muted small", x.0)
-        kit.elem(mut h, "b", [("class", "num")], if x.1.micros > 0 { money(x.1.micros) } else { kit.tokens(x.1.tokens()) })
-        kit.say(mut h, "muted small num", if x.1.micros > 0 { "${kit.tokens(x.1.tokens())} tokens" } else { "tokens" })
-        kit.end(mut h)
-    }
-    kit.end(mut h)
-    kit.say(mut h, "muted small", SUBSCRIPTION)
-
-    let tokens: Vec<(str, u64, str)> = []
-    let costs: Vec<(str, u64, str)> = []
-    for i in 0..30 {
-        let ago = 29 - i
-        let label = if ago == 0 { "Today" } else if ago == 1 { "Yesterday" } else { "$ago days ago" }
-        tokens.push((label.clone(), days[i].tokens(), "${kit.tokens(days[i].tokens())} tokens"))
-        costs.push((label, days[i].micros, money(days[i].micros)))
-    }
-    kit.card(mut h, "Cost in the last 30 days", "At list prices, by day in UTC")
-    day_chart(mut h, "Cost in the last 30 days", costs)
-    kit.end(mut h)
-    kit.card(mut h, "Tokens in the last 30 days", if month.tokens() > 0 { "${kinds_of(month)}." } else { "Input, input from the cache and output" })
-    day_chart(mut h, "Tokens in the last 30 days", tokens)
-    if month.tokens() > 0 {
-        h.raw("<details class=\"day-table\"><summary data-c=\"usage.days\">Days as a table</summary><table><thead><tr><th>Day</th><th>Input</th><th>Cache</th><th>Output</th><th>Cost</th></tr></thead><tbody>")
-        for i in 0..30 {
-            let d = days[29 - i]
-            if d.tokens() == 0 { continue }
-            h.raw("<tr>")
-            for cell in [tokens[29 - i].0.clone(), kit.tokens(d.input), kit.tokens(d.cached), kit.tokens(d.output), if d.micros > 0 { money(d.micros) } else { "" }] { kit.elem(mut h, "td", [], cell) }
-            h.raw("</tr>")
-        }
-        h.raw("</tbody></table></details>")
-    }
-    kit.end(mut h)
-    cost_bars(mut h, "Models", models)
-    cost_bars(mut h, "Providers", providers)
-    cost_bars(mut h, "Bots", bots)
-    cost_bars(mut h, "Projects", projects)
-    w.draw_quotas(mut h, q.workspace)
-    w.draw_prices(mut h, nameless.items())
-}
-
-/// What is left of the plans of a workspace: its accounts, and the sign-ins of the servers when it may use them.
-priv fn World.draw_quotas(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
-    kit.card(mut h, "What is left of the plans", "Claude and Codex say it with each answer to an account. A server asks its own programs every ten minutes.")
-    let some = false
-    if w.pools.get_view(workspace) is .Some(p) {
-        for a in p.accounts {
-            if a.limits.is_empty() { continue }
-            some = true
-            kit.elem(mut h, "h4", [], a.email)
-            draw_limits(mut h, a.limits)
-        }
-    }
-    for x in w.hosts.rows.values() {
-        if !w.may_use_servers(workspace) { break }
-        let .Some(load) = w.loads.get_view(x.id) else { continue }
-        if load.quotas.is_empty() || !w.online(x.id) { continue }
-        some = true
-        kit.elem(mut h, "h4", [], x.name)
-        draw_limits(mut h, load.quotas)
-    }
-    if !some { kit.say(mut h, "muted", "Nobody has told it yet.") }
-    kit.end(mut h)
-}
-
-priv fn draw_limits(mut h: http.HtmlBuf, limits: Vec<wire.Quota>) needs { std.sys.Clock } {
-    let at = now() / 1000
-    for q in limits {
-        kit.div(mut h, "cost-bar")
-        kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow")], "${title_of(q.provider)} · ${q.name}")
-        let back = if q.until > at { " · starts again in ${kit.duration((q.until - at) / 60 * 60_000 + 60_000)}" } else { "" }
-        kit.elem(mut h, "span", [("class", "num muted small")], "${100 - q.used}% left$back")
-        kit.end(mut h)
-        meter(mut h, "Used of ${title_of(q.provider)}, ${q.name}", q.used * 10, q.used >= 80)
-        kit.end(mut h)
-    }
-}
-
-priv fn price_words(p: Rate) -> str { "${money(p.input)} · ${money(p.cached)} · ${money(p.output)}" }
-
-priv fn World.draw_prices(w: World, mut h: http.HtmlBuf, nameless: Vec<str>) {
-    kit.card(mut h, "Prices", "US dollars for a million tokens: input, input from the cache and output. Read on $PRICES_READ from the pages of Anthropic, OpenAI, Google and Z.ai.")
-    if !nameless.is_empty() { kit.say(mut h, "muted", "Without a price, so only their tokens count: ${std.text.join(nameless, ", ")}.") }
-    for p in w.setting().prices {
-        let away = "/settings/usage/unprice?model="
-        std.url.encode_component(mut away, p.model)
-        kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow")], p.model)
-        kit.elem(mut h, "span", [("class", "num")], price_words(Rate { input: p.input, cached: p.cached, output: p.output }))
-        kit.button(mut h, "price.remove", if LIST.any({ x => x.0 == p.model }) { "Use the list price" } else { "Remove" }, "", .Ghost, .Post(away))
-        kit.end(mut h)
-    }
-    kit.button(mut h, "price.open", "Set a price", "edit", .Plain, .Show("price-form"))
-    h.raw("<details class=\"day-table\"><summary data-c=\"price.list\">List prices</summary><table><thead><tr><th>Model</th><th>Input</th><th>Cache</th><th>Output</th></tr></thead><tbody>")
-    for p in LIST {
-        h.raw("<tr>")
-        for cell in [p.0.clone(), money(p.1), money(p.2), money(p.3)] { kit.elem(mut h, "td", [], cell) }
-        h.raw("</tr>")
-    }
-    h.raw("</tbody></table></details>")
-    kit.say(mut h, "muted small", "Claude and GPT take a quarter more for input that they put into the cache. Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.")
-    kit.end(mut h)
-    kit.dialog(mut h, "price-form", "Set a price")
-    kit.form(mut h, "price", "/settings/usage/price", PriceForm {}, "Save price")
-    kit.end(mut h)
-}
+pub fn price_words(p: Rate) -> str { "${money(p.input)} · ${money(p.cached)} · ${money(p.output)}" }
 
 pub fn World.prices_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "view" { return w.keep_usage_view(q) }
+    if w.limits_act(q) is .Some(r) { return r }
+    if q.at(2) == "charge" { return w.charge_act(q) }
     if !w.in_all(q.user) { return .Say("Prices count for all workspaces, so only people who may enter all of them can change them.") }
     let s = w.setting()
     match q.at(2) {
@@ -620,17 +585,25 @@ pub fn World.prices_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(a) = input else { return .Wrong { form: "price", message: "Write the input as a number, for example 1.40." } }
             let .Some(b) = cached else { return .Wrong { form: "price", message: "Write the input from the cache as a number, for example 0.26." } }
             let .Some(c) = output else { return .Wrong { form: "price", message: "Write the output as a number, for example 4.40." } }
-            if std.num.max(a, std.num.max(b, c)) > 1_000_000_000 { return .Wrong { form: "price", message: "A price can be at most 1000 dollars." } }
-            s.prices.retain({ p => p.model != model })
-            s.prices.push(Price { model, input: a, cached: b, output: c })
+            let .Some(d) = dollars(f.written) else { return .Wrong { form: "price", message: "Write the input that the cache keeps as a number, for example 1.75." } }
+            if std.num.max(std.num.max(a, d), std.num.max(b, c)) > 1_000_000_000 { return .Wrong { form: "price", message: "A price can be at most 1000 dollars." } }
+            let host = q.field("host")
+            if model.contains("\n") || model.is_empty() { return .Wrong { form: "price", message: "Write one model name." } }
+            if !host.is_empty() && !w.hosts.has(host) { return .Wrong { form: "price", message: "That server is gone. Choose another and save again." } }
+            s.prices.retain({ p => p.model != model || p.host != host })
+            s.prices.push(Price { model, host, input: a, cached: b, output: c, written: d, free_write: d == 0 && !f.written.trim().is_empty() })
         }
         "unprice" => {
             let model = q.asked("model")
-            s.prices.retain({ p => p.model != model })
+            s.prices.retain({ p => p.model != model || p.host != q.asked("host") })
         }
+        "rule" => return w.save_usage_rule(q)
+        "unrule" => return w.drop_usage_rule(q)
+        "outside" | "outside-none" | "outside-read" => return w.outside_act(q)
+        "fetch" => return w.fetch_prices()
         _ => return .Missing
     }
     w.settings.put(move s)
     w.count_costs()
-    .Go("/settings/usage")
+    .Go("/settings/usage?view=prices")
 }

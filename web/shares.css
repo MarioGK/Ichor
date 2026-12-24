@@ -1,0 +1,42 @@
+/* Shared frozen links and guest links */
+.share-made {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.share-row {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.share-addr {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-request, .guest-prop {
+  border-left: 3px solid var(--ask);
+}
+.guest-req-text {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.guest-shell {
+  grid-template-columns: 1fr;
+}
+.guest-shell #main {
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto;
+}
+.from-guest {
+  margin-bottom: 4px;
+}
+.guest-asks {
+  margin-bottom: 8px;
+}

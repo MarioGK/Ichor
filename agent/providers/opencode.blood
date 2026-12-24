@@ -10,11 +10,22 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = file.stdout.trim()
     let server = ""
     if job.tools.len() > 0 {
-        server = "\"noe\":{\"type\":\"local\",\"command\":${std.json.encode(job.tools)},\"enabled\":true}"
+        server = "\"ichor\":{\"type\":\"local\",\"command\":${std.json.encode(job.tools)},\"enabled\":true}"
     }
     let skills = if job.skills.is_empty() { "" } else { ",\"skills\":{\"paths\":[${std.json.encode("${job.skills}/${skill_place(.OpenCode)}")}]}" }
     // A tool of an MCP server can take minutes.
-    std.sys.write_text(path, "{\"permission\":\"allow\",\"experimental\":{\"mcp_timeout\":600000},\"mcp\":{$server}$skills}") catch {
+    for name in job.turn.hidden_servers {
+        if !server.is_empty() { server.push(",") }
+        server.push("${quoted(name)}:{\"enabled\":false}")
+    }
+    let permission = open_rules(job.turn)
+    if !job.turn.hidden_skills.is_empty() {
+        let rules = "\"*\":\"allow\""
+        for name in job.turn.hidden_skills { rules.push(",${quoted(name)}:\"deny\"") }
+        let base = if permission.starts_with("{") { permission[1..permission.len()].clone() } else { "\"*\":\"allow\"}" }
+        permission = "{\"skill\":{$rules},$base"
+    }
+    std.sys.write_text(path, "{\"permission\":$permission,\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills${endpoint_settings(job.turn.endpoints)}}") catch {
         std.sys.IoError { .. } => { let _ = try std.sys.Fs.remove(path); return "" },
     }
     path
@@ -33,8 +44,22 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
     let env: Vec<str> = []
     for e in job.env { if !e.starts_with("OPENCODE_CONFIG=") && !e.starts_with("OPENCODE_CONFIG_CONTENT=") && !e.starts_with("OPENCODE_PASSWORD=") && !e.starts_with("OPENCODE_SERVER_PASSWORD=") { env.push(e.clone()) } }
     env.push("OPENCODE_CONFIG=$config")
-    let cmd = std.sys.command("opencode")
+    // A server that a person named runs already, with settings of its own.
+    let at = opencode_place(job.choices)
+    if at.0 != "" {
+        env.push("OPENCODE_PASSWORD=${at.1}")
+        l.server = at.0
+        l.server_env = move env
+        if l.open_ask(job, ["GET", "/api/health"]) is .None { l.end.error = "The OpenCode server at ${l.server} does not answer. Look at its address in Settings, Providers."; return }
+        if l.open_knows(job) {
+            l.play(job, notes, l.open_command(job), name)
+            l.open_look_back(job)
+        } else { l.forgot() }
+        return
+    }
+    let cmd = provider_command(job, "opencode")
     cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+    cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
     cmd.cwd = job.folder.clone()
     cmd.env = .Some(env.clone())
     let server = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
@@ -48,7 +73,10 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
         l.server = at.0.clone()
         l.server_env = move env
         if l.open_knows(job) {
-            l.play(job, notes, l.open_command(job), name)
+            if open_is_direct(job.turn) {
+                if l.open_direct_begin(job) { l.play(job, notes, l.open_direct_command(), name) }
+                else { l.end.error = "OpenCode could not open the conversation." }
+            } else { l.play(job, notes, l.open_command(job), name) }
             l.open_look_back(job)
         } else { l.forgot() }
     }
@@ -56,7 +84,7 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
 }
 
 /// The address and the password that the server writes when it is ready.
-fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sys.IoChild) -> Option<(str, str)> needs { std.sys.Clock } {
+fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sys.IoChild) -> Option<(str, str)> needs { Report, std.sys.Clock } {
     let all = std.bytes.Bytes.new()
     let end = std.sys.Clock.now() + OPEN_START_NS
     while std.sys.Clock.now() < end {
@@ -68,6 +96,8 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
                     return .None
                 }
                 .Steer { order, text } => l.steers.push(Steered { order, text }),
+                .StopWork { .. } => (),
+                .Reply { order, .. } => Report.say(.Answer { order: order.clone(), error: "The model does not wait for this any more." }),
             }
         }
         let n = server.read_stdout_within(mut all, 100_000_000) catch {
@@ -90,20 +120,20 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
 
 /// Whether the conversation to go on with or to copy is there. `opencode run` would begin an empty one with the same id
 /// and say nothing. Any other answer than a clear no lets the turn try.
-fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process } {
+fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process, std.sys.Fs } {
     let id = if job.turn.session != "" { job.turn.session.clone() } else { job.turn.fork.clone() }
     if id == "" { return true }
     match l.open_ask(job, ["GET", "/api/session/$id"]) { .Some(out) => !out.stdout.contains("SessionNotFoundError"), .None => true }
 }
 
 /// Asks the server something. Empty means that it did not work.
-fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process } {
+fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } {
     let .Some(out) = l.open_ask(job, args) else { return "" }
     if out.status is .Code { code: 0 } { if out.stdout.is_empty() { "ok" } else { out.stdout.clone() } } else { "" }
 }
 
-fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
-    let cmd = std.sys.command("opencode")
+fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = provider_command(job, "opencode")
     cmd.args = ["--server", l.server.clone(), "api"]
     cmd.args.append_cloned(args)
     cmd.cwd = job.folder.clone()
@@ -113,7 +143,7 @@ fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> ne
 }
 
 /// Hands a message to the running turn. Returns the id of the message, or nothing.
-fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process } {
+fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process, std.sys.Fs } {
     // One argument of a program can have 128 kB. A longer message waits for the next turn.
     if text.len() > 60_000 { return "" }
     let said = l.open_api(job, ["POST", "/api/session/${l.end.session}/prompt", "--data", "{\"text\":${quoted(text)},\"delivery\":\"steer\"}"])
@@ -121,7 +151,7 @@ fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process 
 }
 
 /// After the turn: which messages did the model answer? The others are taken back, so that they do not come twice.
-fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process } {
+fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process, std.sys.Fs } {
     if !l.steers.any({ s => s.way == .Sent }) { return }
     let base = "/api/session/${l.end.session}"
     let list = field(std.json.Value.parse(l.open_api(job, ["GET", "$base/message?order=desc&limit=50"])) ?? .Null, "data")
@@ -137,8 +167,8 @@ fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process } 
     for s in l.steers { if s.way == .Sent { let _ = l.open_api(job, ["DELETE", "$base/inbox/${s.id}"]) } }
 }
 
-fn Live.open_command(l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("opencode")
+fn Live.open_command(l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = provider_command(job, "opencode")
     cmd.env = .Some(l.server_env.clone())
     let t = job.turn
     cmd.args = ["run", "--server", l.server.clone(), "--format", "json", "--auto", "--thinking"]
@@ -153,7 +183,7 @@ fn Live.open_command(l: Live, job: Job) -> std.sys.Command {
     cmd
 }
 
-fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock } {
+fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     l.started(word(v, "sessionID"))
     let p = field(v, "part")
     let id = word(p, "id")
@@ -170,15 +200,23 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
             let name = word(p, "tool")
             let input = field(p, "state.input")
             let state = field(p, "state")
+            if name == "todowrite" {
+                l.steps(field(input, "todos"), "content")
+                return
+            }
             let edit = name == "edit" || name == "write" || name == "apply_patch"
             l.begin(id, name, input, word(input, "command"), edit)
             let status = word(state, "status")
+            if name == "task" { l.helper_begins(wire.Subagent { id: id.clone(), title: word(input, "description"), task: word(input, "prompt") }) }
             if status == "completed" || status == "error" {
                 let output = word(state, "metadata.diff")
                 if output == "" { output = word(input, "patchText") }
                 if output == "" { output = word(state, "output") }
                 if status == "error" { output = word(state, "error") }
-                l.complete(id, output, status == "error")
+                l.helper_ends(id, if status == "error" { .Failed } else { .Done }, output)
+                let exit = field(state, "metadata.metadata.exit").as_i64()
+                if exit is .None { exit = field(state, "metadata.exit").as_i64() }
+                l.complete(id, output, status == "error", exit)
             }
         }
         "step_finish" => {
@@ -195,4 +233,14 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
         "error" => l.problem(v.encode()),
         _ => (),
     }
+}
+
+/// The address and the password of an OpenCode server that runs somewhere else. Empty means a private one for each turn.
+pub fn opencode_place(choices: Vec<wire.Pair>) -> (str, str) {
+    let (url, password) = ("", "")
+    for c in choices {
+        if c.name == "opencode-url" { url = c.value.clone() }
+        if c.name == "opencode-password" { password = c.value.clone() }
+    }
+    (url, password)
 }

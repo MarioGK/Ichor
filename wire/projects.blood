@@ -1,0 +1,255 @@
+/// What a server knows and does about a project beside the folders of its threads. `AgentTask.Projects` carries it, and no
+/// thread is needed: the project may be a Git address that the server has cloned, or a folder of the server.
+namespace wire
+
+/// Whether Git was refused for want of a sign-in.
+pub fn clone_needs_login(why: str) -> bool {
+    let low = std.text.lower(why)
+    ["permission denied", "authentication failed", "could not read username", "could not read password", "terminal prompts disabled", "publickey", "access denied", "403", "401"].any({ x => low.contains(x) })
+}
+
+/// Files with settings that a project can have. The first one that is there counts, and both mean the same.
+pub const PROJECT_FILES: [str; 2] = ["ichor.json", "t3.json"]
+pub const PROJECT_FILE_BYTES: u64 = 262_144
+/// A repository more than this deep is not looked for, and a list never gets longer.
+pub const PROJECT_REPOS_MOST: u64 = 128
+/// An icon is kept in the database, so it has to be small.
+pub const ICON_BYTES: u64 = 262_144
+
+/// The folder of a thread when its project is a folder of the server. Empty for a project from an address.
+@derive(std.Json, std.Eq)
+pub struct Suite {
+    /// The folder that a person added.
+    pub folder: str = "",
+    /// The thread works in that folder itself, like every other one that shares it.
+    pub here: bool = false,
+    /// Folders from elsewhere that belong to the project, and repositories that do not.
+    pub more: Vec<str> = [],
+    /// The repositories that a person chose, as `ProjectRepo.path`. Without a choice it is all of them, or none when there
+    /// are more than `SUITE_USUAL`.
+    pub chosen: bool = false,
+    pub repos: Vec<str> = [],
+    /// The organization does not want the commands of the project that lay out and remove the folder.
+    pub bare: bool = false,
+    /// Only one repository of it, for its state and what is done with it. `on` says that this is meant, because the path
+    /// of the project itself is empty.
+    pub one: bool = false,
+    pub repo: str = "",
+    /// As in `TreePlan`: which submodules a new worktree gets, "" for all, "top" or "off", and the file with patterns for a
+    /// sparse checkout.
+    pub modules: str = "",
+    pub sparse: str = "",
+}
+
+pub const SUITE_USUAL: u64 = 8
+
+/// A repository in the folder of a thread.
+@derive(std.Json, std.Eq)
+pub struct SuiteRepo {
+    /// As `ProjectRepo.path`.
+    pub path: str = "",
+    /// Where it is, from the folder in which the thread works. The same as `path` for one inside of the project.
+    pub at: str = "",
+    pub branch: str = "",
+    /// What it is compared with.
+    pub base: str = "",
+    pub ahead: u64 = 0,
+    pub behind: u64 = 0,
+    /// Files that are changed and not committed, and their lines.
+    pub files: u64 = 0,
+    pub added: u64 = 0,
+    pub removed: u64 = 0,
+    pub remote: str = "",
+    /// Pushed as it is now.
+    pub pushed: bool = false,
+    pub module: bool = false,
+}
+
+/// The folder of a thread: its repositories, and those of the project that it does not have.
+@derive(std.Json, std.Eq)
+pub struct SuiteState { pub path: str = "", pub repos: Vec<SuiteRepo> = [], pub others: Vec<str> = [] }
+
+/// Where a project is on a server.
+@derive(std.Json, std.Eq)
+pub struct ProjectAt {
+    /// The address, for a project that the server clones into its data folder.
+    pub url: str = "",
+    pub base: str = "",
+    /// The folder of the server that a person added.
+    pub folder: str = "",
+    /// Folders from elsewhere that belong to it too.
+    pub more: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub enum ProjectWork {
+    Status { revision: str, wait: bool, github: str },
+    PublishNow { thread: str, token: str, target: str },
+    Repositories(RepositoryPlan),
+    Publishing { project: str, target: str },
+    ToolClone { id: str, url: str, other: str, to: str },
+    /// The folders in a folder of the server. `~` is the home of its user, and empty begins there. The answer is `Browsed`.
+    Browse { path: str = "", create: bool = false },
+    /// The answer is `ProjectFacts`. `icon` is the file that a person chose, and `have` the hash of the icon that is known.
+    Facts { at: ProjectAt, icon: str = "", have: str = "", known: Vec<str> = [], org: str = "" },
+    /// Files that can be an icon and have `search` in their path. The answer is `Vec<str>`.
+    Images { at: ProjectAt, search: str = "" },
+    /// The answer is `SuiteState`. The place says which folder.
+    Suite,
+    /// Adds a repository of the project to the folder of a thread, or takes one out when nothing in it gets lost. The answer
+    /// is `SuiteState`.
+    Join { path: str },
+    Part { path: str },
+    /// Makes a repository in the folder. The answer is empty.
+    Init { folder: str },
+    /// A new folder with a repository, a README and an icon. `home` is the folder for new projects. The answer is `Made`.
+    Make { name: str, home: str = "" },
+    /// Names the server of a repository and pushes the current branch. The answer is `Sent`.
+    Send { folder: str, remote: str = "origin", url: str },
+    /// Asks the remotes of a folder for news. With `pull` a repository on its main branch goes forward too, when nothing in it
+    /// is changed. The answer is `Fetched`.
+    Fetch { at: ProjectAt, pull: bool = false },
+    /// Clones into a folder that is empty or not there. It goes on by itself. The answer is the whole path of the folder.
+    Clone { id: str, url: str, to: str },
+    /// The answer is `Cloning`.
+    CloneLook { id: str, sub: str = "" },
+    CloneStop { id: str, to: str },
+    /// Files that Git ignores, up to 200, without folders that are ignored as a whole. The answers are `Vec<str>`,
+    /// `Vec<CopiedFile>` and the number of files that were written.
+    Ignored { folder: str },
+    ReadIgnored { folder: str, paths: Vec<str> },
+    WriteIgnored { folder: str, files: Vec<CopiedFile> },
+    /// The folder of the thread in the place of this question. The answer is `Browsed`.
+    Here,
+}
+
+/// A managed collection has one checkout per alias, in the project folder.
+@derive(std.Json, std.Eq)
+pub struct RepositorySource { pub alias: str, pub address: str, pub branch: str = "main" }
+
+@derive(std.Json, std.Eq)
+pub struct RepositoryPlan {
+    pub id: str, pub root: str, pub slug: str = "", pub sources: Vec<RepositorySource> = [], pub detach: str = "",
+}
+
+/// How far a clone is.
+@derive(std.Json, std.Eq)
+pub struct Cloning {
+    /// `connecting`, `counting`, `receiving`, `resolving` or `checkout`.
+    pub stage: str = "connecting",
+    /// 101 when there is no number.
+    pub percent: u64 = 101,
+    pub detail: str = "",
+    /// Last progress of each Git phase, including phases shorter than one poll.
+    pub phases: Vec<str> = [],
+    /// Seconds without a word of Git.
+    pub quiet: u64 = 0,
+    pub over: bool = false,
+    pub wrong: str = "",
+}
+
+/// A small file as base64.
+@derive(std.Json, std.Eq)
+pub struct CopiedFile { pub path: str = "", pub data: str = "" }
+
+/// Repositories by their path. `pulled` went forward, and `kept` says why another one stayed where it was.
+@derive(std.Json, std.Eq)
+pub struct Fetched { pub news: bool = false, pub pulled: Vec<str> = [], pub kept: Vec<str> = [], pub wrong: str = "" }
+
+/// `wrong` says why the first commit was not made. The project exists all the same.
+@derive(std.Json, std.Eq)
+pub struct Made { pub folder: Browsed = Browsed {}, pub wrong: str = "" }
+
+/// The remote is there in any case. `wrong` says why nothing was pushed.
+@derive(std.Json, std.Eq)
+pub struct Sent { pub branch: str = "", pub pushed: bool = false, pub wrong: str = "" }
+
+@derive(std.Json, std.Eq)
+pub struct BrowsedFolder { pub name: str = "", pub repo: bool = false }
+
+@derive(std.Json, std.Eq)
+pub struct Browsed {
+    /// The whole path, without `~` and links.
+    pub path: str = "",
+    /// Empty at the top.
+    pub parent: str = "",
+    pub repo: bool = false,
+    pub branch: str = "",
+    /// The address of `origin`, without a name and password.
+    pub remote: str = "",
+    pub folders: Vec<BrowsedFolder> = [],
+    pub more: u64 = 0,
+    /// The file of VS Code that was read, and the folders that it names, as whole paths.
+    pub code_file: str = "",
+    pub code_folders: Vec<str> = [],
+}
+
+/// A repository or folder of a project.
+@derive(std.Json, std.Eq)
+pub struct ProjectRepo {
+    /// The path in the project, or the whole path for a folder from elsewhere. Empty is the folder of the project itself.
+    pub path: str = "",
+    /// `git`, `plain` or `missing`.
+    pub state: str = "git",
+    /// A person added it. The others were found.
+    pub added: bool = false,
+    /// Without a commit there is nothing for a worktree.
+    pub empty: bool = false,
+    /// It is a submodule of the repository around it.
+    pub module: bool = false,
+    pub branch: str = "",
+    pub remote: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct ProjectIcon {
+    pub repo: str = "",
+    pub score: u64 = 0,
+    pub on_dark: bool = false,
+    /// The file in the project. Empty when there is none.
+    pub path: str = "",
+    pub mime: str = "",
+    pub hash: str = "",
+    /// Base64. Empty when the brain has it already.
+    pub data: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct ProjectFacts {
+    /// False while the folder is gone, or the address was never cloned here.
+    pub there: bool = false,
+    pub repo: bool = false,
+    pub branch: str = "",
+    pub remote: str = "",
+    /// The file with settings, and its text or why it cannot be read.
+    pub file: str = "",
+    pub text: str = "",
+    pub wrong: str = "",
+    pub icon: ProjectIcon = ProjectIcon {},
+    pub pictures: Vec<ProjectIcon> = [],
+    pub org: str = "",
+    pub repos: Vec<ProjectRepo> = [],
+}
+
+/// JSON without comments and without commas before a closing bracket.
+pub fn plain_json(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let quoted = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if quoted {
+            out.push_byte(c)
+            if c == '\\' && i + 1 < text.len() { i += 1; out.push_byte(text.byte(i)) } else if c == '"' { quoted = false }
+        } else if c == '"' { quoted = true; out.push_byte(c) }
+        else if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '/' { while i + 1 < text.len() && text.byte(i + 1) != '\n' { i += 1 } }
+        else if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '*' { i = (text.find_from("*/", i + 2) ?? text.len()) + 1 }
+        else if c == ',' {
+            let j = i + 1
+            while j < text.len() && text.byte(j) <= ' ' { j += 1 }
+            if j >= text.len() || (text.byte(j) != ']' && text.byte(j) != '}') { out.push_byte(c) }
+        } else { out.push_byte(c) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}

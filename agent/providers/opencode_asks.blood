@@ -1,0 +1,160 @@
+/// OpenCode in threads that plan. `opencode run` closes every question by itself, so here the agent talks to the private
+/// server of the turn: it opens the conversation, listens to the events, sends the message, and hands questions to the
+/// person. All other threads use `opencode run`.
+namespace agent
+
+fn open_is_direct(t: wire.Turn) -> bool { t.plan }
+
+fn open_model(t: wire.Turn) -> str {
+    let at = t.model.find("/") ?? 0
+    if at == 0 { return "" }
+    let variant = if t.effort == "" { "" } else { ",\"variant\":${quoted(t.effort)}" }
+    "{\"providerID\":${quoted(t.model[0..at])},\"id\":${quoted(t.model[at + 1..t.model.len()])}$variant}"
+}
+
+/// Opens, goes on with or copies the conversation. Returns false when there is none.
+fn Live.open_direct_begin(mut l: Live, job: Job) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
+    let t = job.turn
+    let way = if t.plan { "plan" } else { "build" }
+    let model = open_model(t)
+    let id = t.session.clone()
+    if id == "" && t.fork != "" { id = word(std.json.Value.parse(l.open_api(job, ["POST", "/api/session/${t.fork}/fork", "--data", "{}"])) ?? .Null, "data.id") }
+    if id == "" && t.fork == "" {
+        let body = "{\"agent\":\"$way\"${if model == "" { "" } else { ",\"model\":$model" }}}"
+        id = word(std.json.Value.parse(l.open_api(job, ["POST", "/api/session", "--data", body])) ?? .Null, "data.id")
+    } else if id != "" {
+        // The agent and the model can be others than in the last turn.
+        let _ = l.open_api(job, ["POST", "/api/session/$id/agent", "--data", "{\"agent\":\"$way\"}"])
+        if model != "" { let _ = l.open_api(job, ["POST", "/api/session/$id/model", "--data", "{\"model\":$model}"]) }
+    }
+    if id == "" { return false }
+    l.started(id)
+    true
+}
+
+fn Live.open_direct_command(l: Live) -> std.sys.Command {
+    let cmd = std.sys.command("opencode")
+    cmd.env = .Some(l.server_env.clone())
+    cmd.args = ["--server", l.server.clone(), "api", "GET", "/api/event"]
+    cmd
+}
+
+fn Live.open_direct_send(mut l: Live, job: Job) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let t = job.turn
+    let files: Vec<str> = []
+    for f in job.images { files.push("{\"uri\":${quoted("file://$f")}}") }
+    let text = if t.system != "" { "${t.system}\n\n${t.prompt}" } else { t.prompt.clone() }
+    let said = l.open_api(job, ["POST", "/api/session/${l.end.session}/prompt", "--data", "{\"text\":${quoted(text)},\"files\":[${std.text.join(files, ",")}]}"])
+    if said == "" { l.problem("OpenCode did not take the message.") }
+}
+
+/// One event of the server. Those of helpers only count when they ask something.
+fn Live.open_direct_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let ty = word(v, "type")
+    let d = field(v, "data")
+    if ty == "server.connected" {
+        // From now on nothing is missed.
+        l.open_direct_send(job)
+        return
+    }
+    if ty == "permission.asked" {
+        l.open_permission(job, d)
+        return
+    }
+    if ty == "form.created" {
+        l.open_form(job, field(d, "form"))
+        return
+    }
+    if word(d, "sessionID") != l.end.session { return }
+    let part = "${word(d, "assistantMessageID")}-${count(d, "ordinal")}"
+    match ty {
+        "session.text.delta" => l.partial("t$part", .Text, word(d, "delta")),
+        "session.text.ended" => l.text("t$part", .Text, word(d, "text")),
+        "session.reasoning.delta" => l.partial("r$part", .Thinking, word(d, "delta")),
+        "session.reasoning.ended" => l.text("r$part", .Thinking, word(d, "text")),
+        "session.tool.input.started" => l.drafts.insert("tool-${word(d, "id")}", word(d, "name")),
+        "session.tool.called" => {
+            let name = l.drafts.remove("tool-${word(d, "id")}") ?? "tool"
+            let input = field(d, "input")
+            if name == "todowrite" { l.steps(field(input, "todos"), "content") }
+            else if name != "question" { l.begin(word(d, "id"), name, input, word(input, "command"), name == "edit" || name == "write" || name == "apply_patch") }
+        }
+        "session.tool.success" | "session.tool.failed" => {
+            let failed = ty == "session.tool.failed"
+            let output = word(d, "metadata.diff")
+            if output == "" {
+                let content = field(d, "content")
+                for i in 0..content.len() { output.push(word(content.at(i) ?? .Null, "text")) }
+            }
+            if failed && output == "" { output = word(d, "error.message") }
+            l.complete(word(d, "id"), output, failed)
+        }
+        "session.step.ended" | "session.step.failed" => {
+            let u = field(d, "tokens")
+            if u.is_null() { return }
+            let used = wire.Used {
+                model: l.model.clone(), input: count(u, "input") + count(u, "cache.write"), written: count(u, "cache.write"), cached: count(u, "cache.read"),
+                output: count(u, "output") + count(u, "reasoning"), thinking: count(u, "reasoning"), micros: micros(field(d, "cost")),
+            }
+            l.end.context_tokens = used.input + used.cached + used.output
+            l.use_tokens(used)
+        }
+        "session.execution.succeeded" => l.finish(),
+        "session.execution.failed" => l.problem(rendered(field(d, "error"))),
+        // Somebody else ended it, or a message for the running turn takes its place.
+        "session.execution.interrupted" => if word(d, "reason") != "superseded" { l.problem("OpenCode stopped this turn.") },
+        _ => (),
+    }
+}
+
+/// Nobody is asked for permission. The settings of the server can still want it for something.
+fn Live.open_permission(l: Live, job: Job, d: std.json.Value) needs { std.sys.Process, std.sys.Fs } {
+    let action = word(d, "action")
+    let yes = !job.turn.plan || (action != "edit" && action != "write")
+    let _ = l.open_api(job, ["POST", "/api/session/${word(d, "sessionID")}/permission/${word(d, "id")}/reply", "--data", if yes { "{\"decision\":\"once\"}" } else { "{\"decision\":\"reject\",\"message\":${quoted(ONLY_PLANS)}}" }])
+}
+
+fn Live.open_form(mut l: Live, job: Job, form: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
+    let request = wire.Request { id: word(form, "id"), kind: .Question }
+    let fields = field(form, "fields")
+    for i in 0..fields.len() {
+        let f = fields.at(i) ?? .Null
+        let ty = word(f, "type")
+        // A person cannot answer the other kinds here, so OpenCode hears that nobody did.
+        if ty != "string" && ty != "multiselect" {
+            let _ = l.open_api(job, ["DELETE", "/api/session/${word(form, "sessionID")}/form/${request.id}"])
+            return
+        }
+        let given = field(f, "options")
+        let options: Vec<wire.Choice> = []
+        for j in 0..given.len() { options.push(wire.Choice { label: word(given.at(j) ?? .Null, "label"), about: word(given.at(j) ?? .Null, "description") }) }
+        let text = word(f, "description")
+        request.questions.push(wire.Query {
+            id: word(f, "key"), header: if text == "" { "" } else { word(f, "title") }, text: if text == "" { word(f, "title") } else { text },
+            own: options.is_empty() || (field(f, "custom").as_bool() ?? false), options, many: ty == "multiselect",
+        })
+    }
+    l.ask(request, form)
+}
+
+fn Live.open_answer(l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process, std.sys.Fs } {
+    let session = word(a.native, "sessionID")
+    let base = "/api/session/$session/form/${a.request.id}"
+    if !reply.yes {
+        let _ = l.open_api(job, ["DELETE", base])
+        return
+    }
+    let fields = field(a.native, "fields")
+    let parts: Vec<str> = []
+    for i in 0..a.request.questions.len() {
+        let q = a.request.questions[i]
+        let given = field(fields.at(i) ?? .Null, "options")
+        let said = Reply_for(q, reply)
+        let values: Vec<str> = []
+        // OpenCode wants the values of the options, and people see their labels.
+        for j in 0..q.options.len() { if said.picked.contains(q.options[j].label) { values.push(word(given.at(j) ?? .Null, "value")) } }
+        if said.text != "" { values.push(said.text.clone()) }
+        parts.push("${quoted(q.id)}:${if q.many { std.json.encode(values) } else { quoted(std.text.join(values, ", ")) }}")
+    }
+    let _ = l.open_api(job, ["POST", "$base/reply", "--data", "{\"answer\":{${std.text.join(parts, ",")}}}"])
+}

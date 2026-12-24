@@ -6,10 +6,21 @@ priv const ROOM_PAGE_MS: u64 = 15_000
 priv const ROOM_MODEL_MS: u64 = 150_000
 priv const ROOM_PURPOSE: str = "Plays a word game for a test. It answers with exactly the text that it is asked for, also when another bot asks, and runs the commands that people ask for."
 
-pub fn rooms_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+priv fn rooms_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
-    rooms_empty(mut b)?
+    let empty = try rooms_empty(mut b)
+    b.end_feature(move empty)
+    b.feature("People in a shared room")
+    let people = try multiplayer(mut b, w)
+    b.end_feature(move people)
+    b.feature("Invite a person by email address")
+    let mail = try room_email(mut b, mut w)
+    b.end_feature(move mail)
+    b.feature("A guest asks another workspace for a Quest")
+    let wish = try room_wish(mut b, w)
+    b.end_feature(move wish)
+    b.feature("Gods in conversation")
     let model = w.model(.Claude)?
     rooms_bots(mut b, w, model)?
     let room = rooms_make(mut b, w)?
@@ -17,7 +28,7 @@ pub fn rooms_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     rooms_relay(mut b)?
     rooms_stop(mut b)?
     rooms_find(mut b, w, room)?
-    rooms_guest(mut b, model)?
+    rooms_guest(mut b, w, model)?
 }
 
 priv fn rooms_empty(mut b: Browser) needs { Drive } fails { Fault } {
@@ -47,19 +58,14 @@ priv fn rooms_empty(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Their first turns run beside the next steps.
 priv fn rooms_bots(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("Create two bots")?
+    b.step("Create two workspaces with their Gods")?
     b.open("${w.origin}/fleet")?
     b.patience_ms = 60_000
     let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good'))))([...document.querySelectorAll('#fleet .card')])")
     b.patience_ms = ROOM_PAGE_MS
     ready?
     for name in ["Ping", "Pong"] {
-        b.open("${w.origin}/b?new=1")?
-        b.fill("bot-new.name", name)?
-        b.fill("bot-new.purpose", ROOM_PURPOSE)?
-        b.choose("bot-new.model", "claude/$model")?
-        b.choose("bot-new.effort", "low")?
-        b.click_for("bot-new.save", .Page("/t/th_"))?
+        let _ = b.call_god(w, name, ROOM_PURPOSE, "claude/$model")?
     }
 }
 
@@ -71,23 +77,23 @@ priv fn rooms_make(mut b: Browser, w: World) -> str needs { Drive } fails { Faul
     b.pick("room-new.bot", "Ping", .Any)?
     b.look("rooms-new")?
     b.click_for("room-new.save", .Page("/t/th_"))?
-    b.see("Ping", "#room")?
+    b.see("Ping", "#room-here")?
 
     b.step("Add and remove a bot, choose the host and the limit")?
     b.click_for("room.open", .Text("Make host"))?
     b.choose("room.bot", "Pong")?
     b.click_for("room.add", .Sends("/add"))?
     b.see("Journey added Pong.", "#turns")?
-    b.see("Pong", "#room")?
+    b.see("Pong", "#room-here")?
     b.look("rooms-bots")?
     b.pick("room.remove", "Pong", .Sends("/remove/"))?
     b.see("Journey removed Pong.", "#turns")?
-    b.gone("Pong", "#room")?
+    b.gone("Pong", "#room-here")?
     b.choose("room.bot", "Pong")?
     b.click_for("room.add", .Sends("/add"))?
-    b.see("Pong", "#room")?
+    b.see("Pong", "#room-here")?
     b.pick("room.host", "Ping", .Sends("/host/"))?
-    b.see("Host", "#room")?
+    b.see("Host", "#room-here")?
     b.choose("room.limit", "1")?
     b.click_for("room.limit-save", .Sends("/limit"))?
     b.click_for("room-set.close", .Gone("Make host"))?
@@ -120,11 +126,11 @@ priv fn rooms_answers(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A bot wakes another one by its name, until the limit")?
     // Code names nobody, so only Ping gets this message.
-    b.fill("composer.text", "@Ping This is a game of catch with the other bot in this room. Your whole answer is this line, starting with the at sign: `@Pong your turn, answer me with a line that starts with @Ping`")?
+    b.fill("composer.text", "@Ping New round of our word game. Both players must ask the other player a question, starting with the other player's @name. Ping, say exactly: `@Pong what question would you like to ask @Ping? Start your reply with @Ping.`")?
     b.click_for("composer.send", .Sends("/say"))?
     rooms_later(mut b, "the limit is reached", "document.querySelector('[data-c=\"room.on\"]')")?
-    b.see("The bots have answered each other once, so they stop here. Ping would be next.", "#turns")?
-    b.wait_for("the waiting bot is marked", "document.querySelector('#room [title=\"Waits for you\"]')")?
+    b.see("The Gods have answered each other once, so they stop here. Ping would be next.", "#turns")?
+    b.see("Waits for you", "#room-here [data-call=Ping]")?
     b.look("rooms-limit")?
 
     b.step("A person lets them go on")?
@@ -137,12 +143,11 @@ priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn rooms_stop(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A message without a name goes to the host, and a person stops the room")?
-    b.fill("composer.text", "Run the command sleep 60 now. Do nothing else.")?
+    b.fill("composer.text", "What are the names of the first 100 elements in the periodic table? Answer in chat, one per line.")?
     b.click_for("composer.send", .Sends("/say"))?
-    rooms_later(mut b, "the host runs the command", "[...document.querySelectorAll('.turn:last-child .guest')].some(g => g.querySelector('.from > :last-child').innerText === 'Ping' && g.innerText.includes('sleep 60'))")?
-    b.look("rooms-working")?
+    rooms_later(mut b, "the host starts the answer", "[...document.querySelectorAll('.turn:last-child .guest')].some(g => g.querySelector('.from > :last-child').innerText === 'Ping' && g.querySelector('.working'))")?
     b.click_for("room.stop", .Sends("/stop"))?
-    b.see("Journey stopped the bots.", "#turns")?
+    b.see("Journey stopped the Gods.", "#turns")?
     rooms_rest(mut b)?
     b.gone("Stop all", "#room")?
     inspect_thought(mut b)?
@@ -151,7 +156,7 @@ priv fn rooms_stop(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { Fault } {
     b.step("The room is in the side list, on its page and in the palette, and its hidden conversations are nowhere")?
     b.pick("side.room", "Word game", .Page(room.clone()))?
-    b.click_for("side.rooms", .Text("Quiet room"))?
+    b.click_for("side.rooms", .Text("Word game"))?
     b.see("Ping, Pong", "rooms.open")?
     b.look("rooms-list")?
     b.pick("rooms.open", "Word game", .Page(room.clone()))?
@@ -159,18 +164,15 @@ priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { 
     b.fill("palette.search", "word game")?
     b.wait_for("only the room is found", "document.querySelectorAll('#matches [data-c=\"palette.room\"]').length === 1 && !document.querySelector('#matches [data-c=\"palette.thread\"]')")?
     b.pick("palette.room", "Word game", .Page(room.clone()))?
-    b.open("${w.origin}/t")?
-    b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"threads.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
+    b.open("${w.origin}/rooms")?
+    b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"rooms.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
 }
 
-priv fn rooms_guest(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A thread of an agent, without a bot")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
-    b.fill("composer.text", "The code word is Walnut. Answer with only: noted")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "The code word is Walnut. Answer with only: noted", "claude/$model", ["--workspace", "Pong"])?
     rooms_later(mut b, "the agent answers", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.toLowerCase().includes('noted'))")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("A called bot reads the thread, answers in it, and writes to its agent because the person asks for it")?
     b.fill("composer.text", "@Pong Read this conversation with read_room and find the code word. Then write to the agent with write_to_thread: it should answer with only the code word in capital letters. Then tell me the code word.")?
@@ -181,7 +183,7 @@ priv fn rooms_guest(mut b: Browser, model: str) needs { Drive } fails { Fault } 
     b.see("Pong", ".mine.bot .from")?
     rooms_later(mut b, "the agent answers the bot", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.includes('WALNUT'))")?
     rooms_rest(mut b)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.gone("Pong", "#room")?
     inspect_thought(mut b)?
     b.look("rooms-guest")?

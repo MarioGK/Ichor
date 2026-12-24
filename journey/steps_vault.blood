@@ -1,0 +1,166 @@
+/// The vault: secrets with a scope and a version, a new key, and the question who is there.
+namespace journey
+
+/// Values of this run. No page, no log and no document may ever show one.
+priv const PLAIN: str = "copper-lantern-77-q"
+priv const STEP_WORD: str = "nine tall ships"
+
+pub fn vault_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    w.vault()?
+    b.step("Choose a password for sensitive actions")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.click_for("password.more", .Text("Without one you have to sign in again."))?
+    b.fill("password.new", STEP_WORD)?
+    b.click_for("password.show", .Any)?
+    b.wait_for("the button shows what was typed", "document.querySelector('[data-c=\"password.new\"]').type === 'text'")?
+    b.click_for("password.show", .Any)?
+    b.wait_for("and hides it again", "document.querySelector('[data-c=\"password.new\"]').type === 'password'")?
+    b.proves("old.access.show-password")
+    b.click_for("password.save", .Text("Sign in again first."))?
+    let printed = w.start_link()?
+    open_start(mut b, w, printed[printed.find("http://") ?? 0..].trim())?
+    b.wait_for("the start link opened the workspace", "document.querySelector('#side') && location.pathname === '/'")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("password.more", .Text("Without one you have to sign in again."))?
+    b.fill("password.new", "short")?
+    b.click_for("password.save", .Text("The password needs at least 9 characters."))?
+    b.fill("password.new", STEP_WORD)?
+    b.click_for("password.save", .Page("/settings/devices"))?
+    b.click_for("password.more", .Text("You have one."))?
+    b.look("step-password")?
+
+    b.step("Limits of a secret, and a new version")?
+    become(mut b, w, w.cookie, "/settings/secrets")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", brain.random_hex(80))?
+    b.fill("secrets.value", PLAIN)?
+    b.click_for("secrets.save", .Text("The name needs 1 to 128 characters."))?
+    let long = "LANTERN_${std.text.repeat("A", 120)}"
+    let rejected = access_status(w, by_cookie(w.cookie), .Post, "/settings/secrets/save", "name=$long&value=${std.text.repeat("v", 16385)}", 200)?
+    if !rejected.contains("The value is too long.") { fail Fault.Wrong("A value above 16 KB was not refused") }
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/secrets/save", "name=$long&value=${std.text.repeat("v", 16384)}", 200)?
+    b.see(long, "#secretlist")?
+    let made = secret_named(w, long)?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/secrets/${made.id}/delete", "", 204)?
+    b.gone(long, "#secretlist")?
+    b.fill("secrets.name", "LANTERN")?
+    b.fill("secrets.value", "first-lantern-1")?
+    b.click_for("secrets.save", .Text("Version 1"))?
+    b.click("secrets.replace")?
+    b.fill("secrets.new-value", PLAIN)?
+    b.click_for("secrets.replace-save", .Text("LANTERN has its new value."))?
+    b.see("Version 2 · changed just now", "#secretlist")?
+    b.wait_for("no page has a value", "!/lantern-1|copper-lantern/.test(document.documentElement.outerHTML)")?
+    b.proves("old.vault.secrets")
+    b.proves("old.vault.delete")
+
+    rotate_steps(mut b, mut w)?
+    scope_steps(mut b, mut w)?
+}
+
+priv fn rotate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Change the key of the vault")?
+    // The database hears of a change a little after the page. An older version would come back with `write_secret`.
+    let before = secret_named(w, "LANTERN", "", 2)?
+    b.click_for("vault.more", .Text("Ichor encrypts every value with one key"))?
+    b.click_and_answer("vault.rotate", true, .Text("Is it you?"))?
+    b.look("proof")?
+    b.fill("proof.password", "wrong password")?
+    b.click_for("proof.save", .Text("This password is not right."))?
+    b.fill("proof.password", STEP_WORD)?
+    b.click_for("proof.save", .Page("/settings/secrets"))?
+    b.open("${w.origin}/settings/secrets")?
+    b.click_for("vault.more", .Text("Both keys work until"))?
+    b.look("vault-key")?
+    let after = secret_named(w, "LANTERN", before.value)?
+    if after.value == before.value { fail Fault.Wrong("The secret was not encrypted again") }
+    if !w.unseals(after.value, false)? || w.unseals(after.value, true)? { fail Fault.Wrong("The new text does not belong to the new key alone") }
+    if !w.unseals(before.value, true)? || w.unseals(before.value, false)? { fail Fault.Wrong("The old text does not belong to the old key alone") }
+
+    b.step("Both keys work after a restart")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_secret(before)?
+    w.start_brain()?
+    b.open("${w.origin}/settings/secrets")?
+    b.see("LANTERN", "#secretlist")?
+    b.gone("Cannot be read", "#secretlist")?
+    b.proves("old.vault.rotate")
+    b.proves("old.access.step-up")
+}
+
+priv fn secret_named(w: World, name: str, before: str = "", version: u64 = 1) -> brain.Secret needs { Drive } fails { Fault } {
+    let end = ticks() + 30_000
+    while ticks() < end {
+        for d in w.documents("secrets")? {
+            let s = std.json.decode<brain.Secret>(d) catch { std.json.Bad { .. } => fail Fault.Wrong("The saved secret could not be read.") }
+            if s.name == name && s.value != before && s.version >= version { return s }
+        }
+        nap(250)
+    }
+    fail Fault.Wrong("The database has no secret $name")
+}
+
+priv fn scope_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A secret for the threads of one project")?
+    let repo = "${w.folder}/origin"
+    make_folder("$repo/docs")?
+    std.sys.write_text("$repo/docs/lights.md", "# Lights\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    let _ = project_git(w, ["init", "-b", "main"])?
+    let _ = project_git(w, ["add", "."])?
+    let _ = project_git(w, ["commit", "-m", "Lights"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor lights")?
+    b.fill("project.url", repo)?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.open("${w.origin}/settings/secrets")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", "ONLY_LIGHTS")?
+    b.fill("secrets.value", "inside-the-project-9")?
+    b.choose("secrets.bot", "Threads of Harbor lights")?
+    b.click_for("secrets.save", .Text("ONLY_LIGHTS"))?
+    b.see("Threads of Harbor lights", "#secretlist")?
+
+    b.step("A turn gets the secrets of its project, and nobody reads them")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Any)?
+    // The lengths say which ones are there, and the last word would be a value.
+    let _ = b.start_thread(w, project.split("/p/")[1], "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"here $${#LANTERN} $${#ONLY_LIGHTS} $$LANTERN\"", model)?
+    let inside = b.where()?
+    let usual = b.patience_ms
+    b.patience_ms = 180_000
+    b.see("here ${PLAIN.len()} 20 [LANTERN]", "#turns .it")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let _ = b.start_thread(w, "-", "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"there $${#LANTERN} $${#ONLY_LIGHTS} end\"", model)?
+    b.see("there ${PLAIN.len()} 0 end", "#turns .it")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+    for value in [PLAIN, "inside-the-project-9"] {
+        let places = w.places_with(value)?
+        if !places.is_empty() { fail Fault.Wrong("A value can be read in ${std.text.join(places, ", ")}") }
+    }
+    b.proves("old.vault.scope")
+    b.proves("old.vault.mask")
+
+    b.step("Where a secret was used, and the command in the thread and in the log")?
+    b.open("${w.origin}/settings/secrets")?
+    b.wait_for("the last use and the threads", "[...document.querySelectorAll('#secretlist .card')].some(e => e.innerText.includes('LANTERN') && /last used (just now|[0-9]+ min ago)/.test(e.innerText) && e.querySelector('[data-c=\"secrets.used\"]'))")?
+    b.look("secrets-used")?
+    b.proves("old.vault.used-by")
+    b.open(inside)?
+    open_work(mut b)?
+    b.pick("item.command", "LANTERN", .Text("Exit code 0"))?
+    b.wait_for("the command with what it printed", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('LANTERN') && e.textContent.includes('here ${PLAIN.len()}') && !e.textContent.includes('$PLAIN'))")?
+    b.open("${w.origin}/settings/audit?q=ran+a+command")?
+    b.wait_for("the command in the log", "[...document.querySelectorAll('.audit > div')].some(e => /A model ran a command .*LANTERN[^]*Done/.test(e.innerText))")?
+    b.proves("old.audit.commands")
+    for (term, said) in [("set a secret", "ONLY_LIGHTS"), ("changed a server", "Work server"), ("changed the key", "values")] {
+        b.fill("audit.term", term)?
+        b.click_for("audit.find", .Page("q=${term.replace(" ", "+")}"))?
+        b.see(said, ".audit")?
+    }
+    b.proves("old.audit.log")
+}

@@ -8,16 +8,19 @@ priv const BROWSER_IMAGE: u64 = 4_000_000
 pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
     let url = "/browser/${t.id}"
     kit.open(mut h, "section", [
-        ("class", "browser"), ("data-browser", url.clone()), ("data-init", "@post('$url/look')"),
+        ("class", "browser"), ("data-browser", url.clone()), ("data-thread", t.id.clone()), ("data-init", "@post('$url/look?first=1')"),
         // The server sends pictures only while a page says that somebody looks.
         ("data-on-interval__duration.10s", "document.hidden || @post('$url/look')"),
     ])
     let v = w.browsers.get_cloned(t.id) ?? wire.BrowserView { thread: t.id.clone() }
     browser_bar(mut h, v)
+    if w.policy.denies("browserCookieImport") { kit.say(mut h, "hint", "${w.policy.organization} has disabled importing browser cookies. Sign in directly in this browser.") }
     browser_state(mut h, v)
     kit.open(mut h, "div", [("class", "browser-page"), ("tabindex", "0"), ("data-c", "browser.page"), ("aria-label", "The page. Click, scroll and type in it.")])
     browser_image(mut h, v.image)
+    h.raw("<svg class=\"annotate-layer\" aria-hidden=\"true\" hidden></svg>")
     kit.end(mut h)
+    h.raw("<div id=\"browser-annotate\" class=\"browser-annotate\" hidden data-ignore-morph></div>")
     // A phone only shows its keyboard for a field.
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url/type', {contentType: 'form'}); evt.target.reset()")])
     kit.open(mut h, "input", [("name", "text"), ("data-c", "browser.text"), ("aria-label", "Text for the page"), ("placeholder", "Text for the field in the page"), ("autocomplete", "off"), ("autocapitalize", "off"), ("required", "")])
@@ -36,6 +39,8 @@ priv fn browser_bar(mut h: http.HtmlBuf, v: wire.BrowserView) {
     let address = if v.url == "about:blank" { "" } else { v.url.clone() }
     kit.open(mut h, "input", [("name", "url"), ("data-c", "browser.url"), ("aria-label", "Address"), ("placeholder", "Address or port"), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("inputmode", "url"), ("required", ""), ("value", address)])
     kit.button(mut h, "browser.open", "Open", "", .Plain, .Submit)
+    kit.button(mut h, "browser.annotate", "Annotate page", "edit", .Icon, .Here("window.ichorMedia?.toggleBrowserAnnotate(el)"))
+    kit.button(mut h, "browser.snapshot", "Capture snapshot", "image", .Icon, .Here("window.ichorMedia?.captureBrowserSnapshot(el)"))
     kit.close(mut h, "form")
 }
 
@@ -80,6 +85,7 @@ priv fn browser_state(mut h: http.HtmlBuf, v: wire.BrowserView) {
         kit.button(mut h, "browser.take", "Take over", "", .Plain, .Post("$url/take"))
     } else {
         kit.elem(mut h, "span", [("class", "muted")], "No page is open. The model opens one when it needs it, or you do.")
+        kit.button(mut h, "browser.setup", "Prepare browser", "", .Plain, .Post("$url/setup"))
     }
     kit.end(mut h)
     kit.end(mut h)
@@ -111,6 +117,7 @@ pub fn World.browser_seen(mut w: World, host: str, view: wire.BrowserView, mut f
     v.url = w.mask(v.url)
     v.question = w.mask(v.question)
     v.note = w.mask(v.note)
+    v.setup_error = w.mask(v.setup_error)
     for x in mut v.tabs { x.title = w.mask(x.title) }
     let topic = "browser:$id"
     let before = old ?? wire.BrowserView { thread: id.clone() }
@@ -153,9 +160,18 @@ pub fn World.browser_picture(mut w: World, host: str, turn: str, title: str, pic
 pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if q.at(2) == "import-cookies" && w.policy.denies("browserCookieImport") { return .Say("${w.policy.organization} has disabled importing browser cookies.") }
     let looks = q.at(2) == "look"
     if t.host.is_empty() || !w.reachable(t.host) { return if looks { .Done } else { .Say(w.why_away(t.host, "The server is offline.")) } }
+    if q.at(2) == "prepared" {
+        if w.browsers.get_view(id) is .Some(v) && !v.prepared.is_empty() && v.prepared == q.field("request") {
+            return .Data("{\"finished\":true,\"error\":${std.json.encode(v.setup_error)}}")
+        }
+        return .Data("{\"finished\":false}")
+    }
+    let request = if q.at(2) == "setup" { new_id("prep") } else { "" }
     let what: wire.BrowserHand = match q.at(2) {
+        "setup" => .Prepare { request: request.clone() }
         "look" => .Look { all: !w.browsers.contains(id) }
         "open" => .Open { url: short(q.field("url").trim(), 4000) }
         "app" => .Open { url: "http://localhost:${std.num.parse_u64(q.asked("port")) ?? 80}" }
@@ -172,7 +188,11 @@ pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
         _ => return .Missing
     }
     if looks { w.forget_looks(t.host, id) }
+    // A terminal link can finish between drawing the panel and subscribing
+    // to its frames. Send the cached state once for the new viewer.
+    if looks && q.asked("first") == "1" && w.browsers.contains(id) { w.touch("browser:$id") }
     let _ = w.order(t.host, .Browser { thread: id, place: w.place_of(t, t.branch), site: w.origin.clone(), what })
+    if !request.is_empty() && q.field("wait") == "on" { return .Data(std.json.encode(request)) }
     .Done
 }
 

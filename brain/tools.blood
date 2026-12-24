@@ -1,4 +1,4 @@
-/// The tools that models get from Noe. `GET /agent/tools` lists them and `POST /agent/tool` calls one. The token belongs
+/// The tools that models get from Ichor. `GET /agent/tools` lists them and `POST /agent/tool` calls one. The token belongs
 /// to one turn, so a tool always knows who is asking.
 ///
 /// A tool is a struct with `@derive(std.Json, kit.Args)` and a function `fn World.<tool>(mut w: World, by: Caller, a: <Struct>) -> Result<str, str>`.
@@ -10,40 +10,111 @@ namespace brain
 pub struct Caller { pub thread: Thread, pub turn: str }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "rename_thread", about: "Gives this conversation a short title, at most six words. Use it once, when the subject is clear.")
-pub struct RenameThread { @kit.Args(about: "The new title", required: true) pub title: str = "" }
+@kit.Args(tool: "rename_thread", about: "Set a short title or ask for a new one. A person's title stays.")
+pub struct RenameThread {
+    pub thread: str = "",
+    pub title: str = "",
+    @kit.Args(about: "Ask a model to choose the title instead") pub generate: bool = false,
+}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "show_page", about: "Shows an HTML page inside this conversation: a chart, a comparison, a mock-up or a small interactive demo. Everything must be inline; the page cannot load scripts or read Noe. Use a black background (#0a0a0a) and light text. For plain text use Markdown in your answer.")
+@kit.Args(tool: "show_page", about: "Show a self-contained HTML page in this conversation. Use inline scripts and styles and respect prefers-color-scheme. Local images must be inside your folder.")
 pub struct ShowPage {
-    @kit.Args(about: "A few words above the page", required: true) pub title: str = "",
-    @kit.Args(about: "The HTML with inline styles and scripts", required: true) pub html: str = "",
+    @kit.Args(about: "Up to 200 characters", required: true) pub title: str = "",
+    @kit.Args(about: "HTML, up to 512000 characters") pub html: str = "",
+    @kit.Args(about: "HTML file instead of text") pub path: str = "",
+    @kit.Args(about: "Initial height from 80 to 2000 CSS pixels") pub height: u64 = 240,
 }
 
 /// The tools for this caller.
-pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
-    if is_tidy(by.thread) { return [] }
-    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry(), ReadConversation.entry()]
+pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
+    if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
+    if !by.thread.room.is_empty() && w.is_room(by.thread.room) && is_at_home(by.thread) {
+        let .Some(s) = w.seat_of(by.thread.room, by.thread.bot) else { return [] }
+        if s.gone || s.thread != by.thread.id { return [] }
+        let room: Vec<str> = if w.shared_seat(by.thread) { [ReadRoom.entry()] } else { w.room_tools(by) }
+        if w.quest_request(by) is .Some(i) && i.author == .Person { room.push(StartMission.entry()) }
+        return w.allowed_tools(by, room)
+    }
+    if w.mission_of(by.thread).is_some() {
+        let quest = w.mission_tools(by)
+        if by.thread.task.is_empty() && !w.quest_read_only(by.thread) { quest.push(AskUser.entry()) }
+        return w.allowed_tools(by, quest)
+    }
+    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ShowPage.entry().replace("show_page", "html_render"), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
     list.append_move(w.care_tools(by))
     list.append_move(w.room_tools(by))
     list.append_move(event_tools(by))
+    list.append_move(move_tools())
+    if !by.thread.bot.is_empty() && w.may_use_servers(by.thread.workspace) { list.push(ListMachines.entry()) }
+    list.append_move(ichor_tools())
+    list.append_move(host_tools())
+    list.append_move(w.organize_tools(by))
+    list.append_move(project_tools())
+    if !by.thread.project.is_empty() {
+        list.push(RepoStatus.entry())
+        if w.turns.find(by.turn) is .Some(turn) && !w.publish_to(by.thread, turn, turn.host).is_empty() { list.push(RepoPublish.entry()) }
+    }
     list.append_move(w.connection_tools(by))
-    list
+    if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
+    list.append_move(w.delegate_tools(by))
+    list.append_move(w.report_tools(by))
+    list.append_move(w.git_tools(by))
+    if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
+    if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
+    list.append_move(w.thread_tool_entries(by))
+    list.append_move(look_tools())
+    list.append_move(w.widget_tools(by))
+    if w.at_board(by.thread) {
+        let relay = match w.quest_request(by) { .Some(i) => i.author == .Bot && i.way == "bot-command", .None => false }
+        list = list.filter { e => !among(["start_thread", "start_mission", "delegate_task", "launch_threads", "run_command", "edit_file", "write_file", "delete_file"], tool_name(e)) && (relay || tool_name(e) != "start_quest") }
+        list.append_move([ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), Tavern.entry()])
+    }
+    w.allowed_tools(by, list)
 }
 
-pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
-    if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
+priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if name == "tavern" { return w.tavern_tool(by, read_args<Tavern>(args)?) }
+    if is_tidy(by.thread) || w.at_board(by.thread) {
+        if name == "read_board" { return w.read_board(by.thread.bot, read_args<ReadBoard>(args)?) }
+        if name == "edit_board" { return w.edit_board(by, read_args<EditBoard>(args)?) }
+        if is_tidy(by.thread) { return .Err("Only board maintenance is available.") }
+        if name == "post_quest" { return w.post_quest(by, read_args<PostQuest>(args)?) }
+    }
+    if w.mission_of(by.thread).is_some() {
+        if name == "ask_user" && by.thread.task.is_empty() && w.care_tool(by, name, args) is .Some(answer) { return answer }
+        if w.use_mission_tool(by, name, args) is .Some(done) { return done }
+        return .Err("Use the tools for your role in this Quest.")
+    }
+    if w.extra_tools(by).any({ entry => tool_name(entry) == name }) { return w.extra_tool(by, name, args) }
+    if w.thread_tool(by, name, args) is .Some(done) { return done }
     if w.care_tool(by, name, args) is .Some(done) { return done }
     if w.room_tool(by, name, args) is .Some(done) { return done }
     if w.event_tool(by, name, args) is .Some(done) { return done }
+    if w.organize_tool(by, name, args) is .Some(done) { return done }
+    if w.move_tool(by, name, args) is .Some(done) { return done }
+    if w.ichor_tool(by, name, args) is .Some(done) { return done }
+    if w.host_tool(by, name, args) is .Some(done) { return done }
     if w.connection_tool(by, name, args) is .Some(done) { return done }
+    if w.delegate_tool(by, name, args) is .Some(done) { return done }
+    if w.look_tool(by, name, args) is .Some(done) { return done }
+    if w.report_tool(by, name, args) is .Some(done) { return done }
+    if w.git_tool(by, name, args) is .Some(done) { return done }
+    if w.widget_tool(by, name, args) is .Some(done) { return done }
     match name {
+        "t3_tool_search" => match read_args<McpSearch>(args) { .Ok(a) => w.mcp_search(by, a.query), .Err(e) => .Err(e.clone()) }
+        "run_command" | "command_status" | "command_stop" => w.mcp_command(by, name, args)
+        "list_files" | "read_file" | "search" | "edit_file" | "write_file" | "delete_file" => w.mcp_files(by, name, args)
         "list_projects" => w.list_projects(by, args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "read_conversation" => match read_args<ReadConversation>(args) { .Ok(a) => w.read_conversation(by, a), .Err(e) => .Err(e.clone()) }
-        "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
+        "read_mentioned" => match read_args<ReadMentioned>(args) { .Ok(a) => w.read_mentioned(by, a), .Err(e) => .Err(e.clone()) }
+        "t3_thread_search" => match read_args<SearchThreadsTool>(args) { .Ok(a) => w.t3_thread_search(by, a), .Err(e) => .Err(e.clone()) }
+        "thread_transfer" => match read_args<ThreadTransfer>(args) { .Ok(a) => w.thread_transfer(by, a), .Err(e) => .Err(e.clone()) }
+        "list_machines" if !by.thread.bot.is_empty() && w.may_use_servers(by.thread.workspace) => .Ok(w.list_machines())
+        "show_page" | "html_render" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => {
             if w.use_mission_tool(by, name, args) is .Some(done) { return done }
             w.use_bot_tool(by, name, args)
@@ -52,22 +123,29 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
 }
 
 priv fn World.rename_thread(mut w: World, by: Caller, a: RenameThread) -> Result<str, str> needs { Change } {
-    if by.thread.named { return .Ok("The user chose the title of this conversation. It stays.") }
+    let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
+    if t.named { return .Ok("The user chose the title of this conversation. It stays.") }
+    if a.generate {
+        let why = w.title_again(t)
+        return if why.is_empty() { .Ok("A model is choosing a new title.") } else { .Err(why) }
+    }
     if a.title.trim().is_empty() { return .Err("The title is empty.") }
     let title = short(a.title.trim(), 80)
-    let _ = w.threads.edit(by.thread.id, { mut t =>
+    let _ = w.threads.edit(t.id, { mut t =>
         t.title = title.clone()
         t.titled = true
     })
-    w.touch("head:${by.thread.id}")
+    w.touch("head:${t.id}")
     w.touch("side")
     .Ok("Done.")
 }
 
 priv fn World.show_page(mut w: World, by: Caller, a: ShowPage) -> Result<str, str> needs { Change } {
     if a.html.trim().is_empty() { return .Err("The page is empty.") }
-    if a.html.len() > 500_000 { return .Err("The page is larger than 500 kB. Make it smaller.") }
-    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, kind: .Page, text: a.title.trim(), output: a.html.clone(), at: now() })
+    if !a.path.is_empty() { return .Err("The work server could not open the file. Send inline HTML.") }
+    if a.height < 80 || a.height > 2000 { return .Err("Height must be between 80 and 2000.") }
+    if too_many_chars(a.html, 512_000) || too_many_chars(a.title, 200) { return .Err("Use up to 512000 characters for HTML and 200 for the title.") }
+    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, kind: .Page, text: a.title.trim(), input: "${a.height}", output: a.html.clone(), at: now() })
     w.touch("turn:${by.turn}")
     .Ok("The page is visible in the conversation.")
 }
@@ -88,19 +166,111 @@ pub fn read_args<T: std.Json>(args: str) -> Result<T, str> {
 
 pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -> http.Response needs { Change } {
     let .Some(by) = w.caller(token) else { return http.Response.status(401) }
+    let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
+    let rights = w.turn_rights(turn, by.thread)
+    if w.shared_seat(by.thread) && !among(["tools", "call", "tool"], what) { return http.Response.status(403) }
+    if !rights.contains("threads.write") || !rights.contains("threads.read") { return http.Response.status(403) }
+    if what == "publish-check" { return w.check_publication(turn, by.thread, req) }
+    if what == "eager" { return w.mcp_startup(by) }
+    if what == "mcp-failure" {
+        let issue = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+        for c in w.connections_for(by.thread) {
+            if c.kind == .Command && issue.name == "${c.id}/${c.revision}" {
+                w.mcp_failure(c, by.thread, "Failed to start in ${by.thread.provider.title()}: ${issue.args}")
+                return http.Response.text(200, "OK")
+            }
+        }
+        return http.Response.status(404)
+    }
+    if what == "app" {
+        let app = try { req.json<wire.LocalApp>()? } catch { _ => return http.Response.status(400) }
+        return w.mcp_local_app(by, app)
+    }
+    if what == "elicitation" {
+        let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+        for c in w.connections_for(by.thread) {
+            if c.name != call.name || c.kind != .Command { continue }
+            let id = new_id("el")
+            let .Some(r) = wire.mcp_question(id, c.name, std.json.Value.parse(w.mask(call.args)) ?? .Null) else { break }
+            let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { break }
+            w.connecting.open.insert(id.clone(), by.turn.clone())
+            w.request_came(turn, r)
+            return http.Response.json(200, wire.Called { text: "", wait: id })
+        }
+        return http.Response.status(400)
+    }
     if what == "tools" {
-        let list = w.tools_for(by)
+        let list = if w.at_board(by.thread) || is_tidy(by.thread) {
+            if is_tidy(by.thread) { w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
+            else {
+                let board: Vec<str> = [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), SteerQuest.entry(), ReviewQuest.entry(), ListBots.entry(), AskBot.entry(), ListAgents.entry(), CreateAgent.entry()]
+                board.push(ModelRules.entry())
+                board.push(LibraryTool.entry())
+                if w.quest_request(by) is .Some(i) && i.author == .Bot && i.way == "bot-command" { board.push(StartMission.entry()) }
+                board.push(AskUser.entry())
+                board.append_move(w.widget_tools(by))
+                mcp_short_list(w.allowed_tools(by, board))
+            }
+        } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
     let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+    if what == "call" && (http.Form.get_cloned(query, "id") ?? "").starts_with("command_") { return http.Response.json(200, w.mcp_command_result(by, http.Form.get_cloned(query, "id") ?? "")) }
+    if what == "call" && (http.Form.get_cloned(query, "id") ?? "").starts_with("as_") { return http.Response.json(200, w.secret_call(by, http.Form.get_cloned(query, "id") ?? "")) }
+    if what == "call" { if w.wait_result(by, http.Form.get_cloned(query, "id") ?? "") is .Some(done) { return http.Response.json(200, done) } }
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+    if w.wants_few(by.thread.workspace) && !w.at_board(by.thread) && !is_tidy(by.thread) {
+        match few_call(w.tools_for(by), call.name, call.args) {
+            .Say(c) => return http.Response.json(200, c)
+            .Run(name, args) => { call.name = name.clone(); call.args = args.clone() }
+        }
+    }
+    if call.name == "tool_call" {
+        // Some ACP clients decode the JSON argument string before handing the request to MCP.
+        let wrapper = std.json.Value.parse(call.args) ?? .Null
+        let args = wrapper.get("arguments") ?? (std.json.Value.parse("{}") ?? .Null)
+        let parsed = if args.is_object() { args.clone() } else { std.json.Value.parse(args.as_str() ?? "") ?? .Null }
+        call.name = jtext(wrapper, "name")
+        if call.name.is_empty() || !parsed.is_object() { return http.Response.json(200, wire.Called { text: "Give name and arguments, e.g. {\"name\":\"list_projects\",\"arguments\":\"{}\"}.", failed: true }) }
+        call.args = parsed.encode()
+    }
+    // Old conversations can still have the former name in their tool catalog.
+    if call.name == "start_mission" { call.name = "start_quest" }
+    // Check the actual tool after unwrapping a search result, including stale lists and guessed names.
+    let available = if call.name == "t3_tool_search" {
+        !w.tools_for(by).is_empty() && !w.allowed_tools(by, [McpSearch.entry()]).is_empty()
+    } else {
+        w.tools_for(by).any({ entry => tool_name(entry) == call.name }) || w.extra_tools(by).any({ entry => tool_name(entry) == call.name })
+    }
+    if !available {
+        return http.Response.json(200, wire.Called { text: "This tool is unavailable in this turn.", failed: true })
+    }
+    if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }
+    if call.name == "mcp_catalog" { return http.Response.json(200, w.mcp_catalog(by, w.mask(call.args))) }
+    if call.name == "repo_status" || call.name == "repo_publish" { return http.Response.json(200, w.repository_call(by, turn, token, call.name, w.mask(call.args))) }
+    http.Response.json(200, w.any_tool(by, call.name, call.args, turn.tool_session))
+}
+
+/// One call, whichever feature or MCP server the tool belongs to.
+pub fn World.any_tool(mut w: World, by: Caller, name: str, args: str, session: str) -> wire.Called needs { Change } {
+    if name == "request_secret" && !is_tidy(by.thread) {
+        let asked: Result<str, str> = match read_args<RequestSecret>(args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }
+        return match asked { .Ok(id) => wire.Called { text: "", wait: id.clone() }, .Err(e) => wire.Called { text: e.clone(), failed: true } }
+    }
     // Only tools of MCP servers have this in their names.
-    if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
-    match w.use_tool(by, call.name, w.mask(call.args)) {
-        .Ok(text) => http.Response.json(200, wire.Called { text: text.clone() })
-        .Err(text) => http.Response.json(200, wire.Called { text: text.clone(), failed: true })
+    if name.contains("__") { return w.call_connection(by, name, w.mask(args)) }
+    if w.project_call(by, name, w.mask(args)) is .Some(done) { return done }
+    w.tool_wait = ""
+    let previous = std.mem.replace(mut w.tool_session, session.clone())
+    let done = w.use_tool(by, name, w.mask(args))
+    w.tool_session = previous
+    // The tool has begun to wait for something, and the agent asks for its answer.
+    if done is .Ok(_) && !w.tool_wait.is_empty() { return wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") } }
+    match done {
+        .Ok(text) => wire.Called { text: if name == "tavern" { text.clone() } else { "$text${w.tavern_new(by.thread, by.turn)}" } }
+        .Err(text) => wire.Called { text: text.clone(), failed: true }
     }
 }
 
@@ -115,4 +285,15 @@ pub fn World.caller(w: World, token: str) -> Option<Caller> {
         }
     })
     found
+}
+
+pub fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
+    let id = new_id("ca")
+    w.connecting.open.insert(id.clone(), by.turn.clone())
+    id
+}
+
+pub fn World.finish_worker_call(mut w: World, call: str, turn: str, good: bool, text: str) needs { std.sys.Clock } {
+    let _ = w.connecting.open.remove(call)
+    w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(text), failed: !good }, turn: turn.clone(), at: now() })
 }

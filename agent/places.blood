@@ -1,11 +1,12 @@
 /// Folders. A `wire.Place` becomes a folder below the data directory, and is made when it is missing:
 ///
 ///     projects/<url>/repo.git      one clone per address
-///     projects/<url>/trees/<thread>
+///     projects/<url>/trees/<thread>, how/<thread>, kept/<thread>   see `trees.blood`
 ///     bots/<bot>/repo              the branch `main` of a bot
 ///     bots/<bot>/forks/<branch>    a fork of it
 ///     scratch/<thread>
 ///     attachments/<thread>         what people sent, one folder for each file
+///     logs/<thread>                long output of commands, and the temporary files of Claude Code
 ///     packs                        archives for downloads
 ///
 /// Everything in a place comes over the wire, so each part is checked before it becomes a path or an argument.
@@ -18,18 +19,24 @@ pub struct Folder {
     pub branch: str = "",
     /// Name of the lock for changes in this repository.
     pub lock: str = "",
+    /// Its repositories, when they are known and not looked for.
+    pub repos: Vec<str> = [],
 }
 
 /// The folder of a place. A new worktree starts from the newest state of its base.
-pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    // A look at a thread must not hide that its files are lost. Only a turn makes the folder again, when a person said so.
+    if is_gone(setup, place) { fail Refused { text: "The folder of this thread is gone." } }
     match place {
-        .Project { project: _, thread, url, base, branch } => project_folder(setup, thread, url, base, branch)?
+        .Project { suite, .. } if !suite.folder.is_empty() => suite_folder(setup, place)?
+        .Project { thread, url, base, branch, local_base, submodules, .. } => project_folder(setup, thread, url, base, branch, local_base, submodules)?
         .Bot { bot, branch } => bot_folder(setup, bot, branch)?
         .Scratch { thread } => {
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
             make_folder(path)?
-            Folder { path }
+            let branch = if has("$path/.git") { (git(setup, path, ["branch", "--show-current"]) ?? "").trim() } else { "" }
+            Folder { path, lock: "scratch-$thread", branch }
         }
         .Login { .. } => fail Refused { text: "A sign-in has no folder." }
         .Beside { thread } => {
@@ -41,6 +48,10 @@ pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Proc
         .Packs => {
             make_folder("${setup.data}/packs")?
             Folder { path: "${setup.data}/packs" }
+        }
+        .Safe => {
+            make_folder("${setup.data}/safe")?
+            Folder { path: "${setup.data}/safe" }
         }
     }
 }
@@ -58,35 +69,26 @@ pub fn hold(setup: Setup, name: str) -> std.os.Fd needs { std.sys.Fs } fails { R
     fd
 }
 
-priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: str) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: str, local_base: bool, submodules: bool) -> Folder needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     check_id(thread)?
     check_branch(branch)?
     if !base.is_empty() { check_branch(base)? }
     check_url(url)?
     let key = url_key(url)
-    let home = "${setup.data}/projects/$key"
-    let repo = "$home/repo.git"
-    let path = "$home/trees/$thread"
-    if !has(path) {
+    let home = project_home(setup, url, true)?
+    let path = tree_path(home, thread)
+    if !tree_ready(home, thread, path) {
         let held = hold(setup, key)?
         defer std.sys.Fs.close_quiet(move held)
-        if has(repo) { fetch(setup, repo)? } else { clone(setup, url, home, repo)? }
-        make_folder("$home/trees")?
-        let start = base_of(setup, repo, base)
-        // A folder that somebody deleted by hand must not block its branch.
-        let _ = git(setup, repo, ["worktree", "prune"])?
-        if unpark(setup, repo, path, thread, branch)? {
-            // The work came from a machine that is gone.
-        } else if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) {
-            let _ = git(setup, repo, ["worktree", "add", path.clone(), branch.clone()])?
-        } else {
-            // A branch that was pushed before continues where it was.
-            let pushed = "origin/$branch"
-            let from = if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/$pushed"]) { pushed } else { start }
-            let _ = git(setup, repo, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), from])?
+        let plan = tree_note(home, thread).plan.clone()
+        if local_base { plan.local = true }
+        if submodules && plan.modules.is_empty() { plan.modules = "all" }
+        provide { NoSteps } {
+            path = make_tree(setup, TreeWish { thread: thread.clone(), url: url.clone(), base: base.clone(), branch: branch.clone() }, plan)?
+            let _ = fill_modules(setup, path, plan, url)?
         }
     }
-    Folder { path, base: base_of(setup, repo, base), branch: branch.clone(), lock: key }
+    Folder { path, base: base_of(setup, "$home/repo.git", base), branch: branch.clone(), lock: key }
 }
 
 pub fn fetch(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
@@ -96,30 +98,34 @@ pub fn fetch(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused 
 }
 
 /// Clones beside the final name, so that a broken download is never taken for a clone.
-priv fn clone(setup: Setup, url: str, home: str, repo: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+pub fn clone(setup: Setup, url: str, home: str, repo: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Steps } fails { Refused } {
     let part = "$repo.part"
     std.sys.Fs.remove_tree(part) catch { e => fail refused(e) }
     make_folder(home)?
     let _ = git(setup, home, ["init", "--quiet", "--bare", part.clone()])?
     let _ = git(setup, part, ["remote", "add", "origin", url.clone()])?
-    let _ = git(setup, part, fetch_args([]))?
+    let _ = git_live(setup, part, fetch_args(["--progress"]))?
     let _ = git_ok(setup, part, ["remote", "set-head", "origin", "--auto"])
     name_author(setup, part)?
     std.sys.Fs.rename(part, repo) catch { e => fail refused(e) }
 }
 
-/// The base branch as Git knows it in a clone. Without a name it is the main branch of the server.
-priv fn base_of(setup: Setup, repo: str, base: str) -> str needs { std.sys.Process } {
-    if !base.is_empty() { return "origin/$base" }
+/// The base branch as Git knows it in a clone. Without a name it is the main branch of the server. A branch that only
+/// this server has can be a base too.
+pub fn base_of(setup: Setup, repo: str, base: str) -> str needs { std.sys.Process } {
+    if !base.is_empty() {
+        let only_here = !git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/$base"]) && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$base"])
+        return if only_here { base.clone() } else { "origin/$base" }
+    }
     let name = git(setup, repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) ?? "origin/main"
     name.trim()
 }
 
 /// Commits need a name. The one of this machine is used when there is one.
-priv fn name_author(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
+pub fn name_author(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
     if git_ok(setup, repo, ["config", "user.email"]) { return }
-    let _ = git(setup, repo, ["config", "user.name", "Noe"])?
-    let _ = git(setup, repo, ["config", "user.email", "noe@localhost"])?
+    let _ = git(setup, repo, ["config", "user.name", "Ichor"])?
+    let _ = git(setup, repo, ["config", "user.email", "ichor@localhost"])?
 }
 
 priv fn bot_folder(setup: Setup, bot: str, branch: str) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
@@ -161,21 +167,23 @@ priv fn new_bot(setup: Setup, bot: str, repo: str) needs { std.sys.Process, std.
         // Git does not keep empty folders.
         write_file("$part/$f/.gitkeep", "")?
     }
-    let _ = git(setup, part, ["config", "user.name", "Noe"])?
-    let _ = git(setup, part, ["config", "user.email", "noe@localhost"])?
+    let _ = git(setup, part, ["config", "user.name", "Ichor"])?
+    let _ = git(setup, part, ["config", "user.email", "ichor@localhost"])?
     let _ = git(setup, part, ["config", "commit.gpgsign", "false"])?
     let _ = git(setup, part, ["add", "-A"])?
-    let _ = git(setup, part, ["commit", "--quiet", "--message=Create the bot"])?
+    let _ = git(setup, part, ["commit", "--quiet", "--message=Create the God"])?
     std.sys.Fs.rename(part, repo) catch { e => fail refused(e) }
 }
 
 /// Removes the folder of a finished thread. Work that exists nowhere else stays, and the reason is returned.
 pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     match place {
-        .Login { .. } | .Beside { .. } | .Packs => {}
+        .Login { .. } | .Beside { .. } | .Packs | .Safe => {}
         .Scratch { thread } => {
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
+            let _ = try std.sys.Fs.remove_tree("${setup.data}/logs/$thread")
+            forget_used(setup, thread)
             if !has(path) { return }
             // `remove` only takes an empty folder.
             std.sys.Fs.remove(path) catch { _ => fail Refused { text: "The folder still has files in it." } }
@@ -183,23 +191,27 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
         .Bot { bot, branch } => {
             check_id(bot)?
             check_branch(branch)?
-            if branch == "main" { fail Refused { text: "The files of a bot are never removed." } }
+            if branch == "main" { fail Refused { text: "The files of a God are never removed." } }
             let repo = "${setup.data}/bots/$bot/repo"
             remove_tree(setup, "bot-$bot", repo, "${setup.data}/bots/$bot/forks/${branch.replace("/", "~")}", branch, "main")?
         }
-        .Project { project: _, thread, url, base: _, branch } => {
+        .Project { suite, .. } if !suite.folder.is_empty() => forget_suite(setup, place)?
+        .Project { project: _, thread, url, base: _, branch, .. } => {
             check_id(thread)?
             check_branch(branch)?
             check_url(url)?
             let key = url_key(url)
-            let home = "${setup.data}/projects/$key"
-            remove_tree(setup, key, "$home/repo.git", "$home/trees/$thread", branch, "--remotes=origin")?
+            let home = project_home(setup, url)?
+            remove_tree(setup, key, "$home/repo.git", tree_path(home, thread), branch, "--remotes=origin")?
+            drop_tree_note(home, thread)
+            let _ = try std.sys.Fs.remove_tree("${setup.data}/logs/$thread")
         }
     }
 }
 
 /// `kept` names where every commit must be before the worktree may go.
 priv fn remove_tree(setup: Setup, lock: str, repo: str, path: str, branch: str, kept: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    forget_used(setup, std.path.file_name(path) ?? "")
     if !has(path) { return }
     let held = hold(setup, lock)?
     defer std.sys.Fs.close_quiet(move held)
@@ -211,8 +223,9 @@ priv fn remove_tree(setup: Setup, lock: str, repo: str, path: str, branch: str, 
             fail Refused { text: "There are commits that were not pushed." }
         }
     }
-    // Without `--force` Git checks once more that nothing is lost.
-    let _ = git(setup, repo, ["worktree", "remove", path.clone()])?
+    // Without `--force` Git checks once more that nothing is lost. It never removes submodules without it.
+    if kept == "--remotes=origin" { check_removal(setup, path)? } else { sweep_modules(setup, path)? }
+    let _ = git(setup, repo, if has("$path/.gitmodules") { ["worktree", "remove", "--force", path.clone()] } else { ["worktree", "remove", path.clone()] })?
     let _ = git_ok(setup, repo, ["branch", "-D", branch.clone()])
 }
 

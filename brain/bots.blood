@@ -2,30 +2,7 @@
 namespace brain
 
 /// The first message to a new bot. The person should have a result after their first answer.
-priv const FIRST_WORDS: str = "You are new here. This is what happens in your first conversation:\n\n1. Now: write into SOUL.md who you are and how you want to work, and start memory/INDEX.md with what you know so far. Then say in one sentence who you are, and ask for one real task that the person has right now. Suggest two that fit your purpose, so that a short answer is enough. Ask nothing else, and end your turn.\n2. When the task arrives: do a first part of it in that same turn, even if something is still unclear, and show the result. Only then say what comes next and what you still need to know.\n3. Write down what you learned about the person and the task."
-
-/// Makes a bot on a bot server and starts its first conversation.
-pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<str, str> needs { Change } {
-    let model = w.model_named(workspace, form.model)?
-    let provider = if model.1.is_empty() { w.default_model(workspace).0 } else { model.0 }
-    let id = new_id("bo")
-    // Servers need some seconds to connect again after an update of Noe. The bot waits for its own then.
-    let .Some(host) = w.host_for_bot(id, workspace, provider) else {
-        return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
-    }
-    let bot = Bot {
-        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
-        effort: w.fit_effort(workspace, form.model, form.effort), host, created: now(),
-    }
-    w.bots.put(bot.clone())
-    // Before the first turn, because Noe never writes while a turn works there.
-    w.keep_bot(bot)
-    let thread = w.create_thread(NewThread { title: "Getting started", bot: id.clone() })
-    let _ = w.bots.edit(id, { mut b => b.main = thread.clone() })
-    w.say(thread, .Noe, "", FIRST_WORDS, [])
-    w.touch("bots")
-    .Ok(thread)
-}
+priv const FIRST_WORDS: str = "Briefly welcome the owner and ask what needs doing. Handle any incoming notes immediately."
 
 /// The repository of a bot. A copy is a branch in the repository of the original.
 pub fn home_place(b: Bot) -> wire.Place {
@@ -45,7 +22,13 @@ priv fn World.fork_bot(mut w: World, from: Bot, name: str) -> Result<str, str> n
     })
     let team: Vec<Agent> = []
     for a in w.agents.rows.values() { if a.bot == from.id && !a.archived { team.push(a.clone()) } }
-    for a in team { w.agents.put(Agent { id: new_id("ag"), bot: id.clone(), created: now(), ..a.clone() }) }
+    let scope = Whose.Workspace(from.workspace.clone())
+    w.set_pref(scope, "account.for.$id", w.pref(scope, "account.for.${from.id}"))
+    for a in team {
+        let agent = new_id("ag")
+        w.set_pref(scope, "account.for.$agent", w.pref(scope, "account.for.${a.id}"))
+        w.agents.put(Agent { id: agent, bot: id.clone(), created: now(), ..a.clone() })
+    }
     w.touch("side")
     w.touch("bots")
     .Ok(id)
@@ -57,6 +40,11 @@ pub fn World.main_thread(mut w: World, bot: str) -> str needs { Change } {
     let id = w.create_thread(NewThread { bot: bot.clone() })
     let _ = w.bots.edit(bot, { mut b => b.main = id.clone() })
     id
+}
+
+/// Why nobody starts another thread with this God, or empty: it has one endless chat. A copy for a trial has none yet.
+pub fn World.one_chat_only(w: World, bot: str) -> str {
+    match w.bots.find(bot) { .Some(b) => if b.fork_of.is_empty() { "${b.name} has one chat, and a second one cannot be started. Write there: /t/${b.main}" } else { "" }, .None => "" }
 }
 
 /// Where news of an agent's thread goes: the conversation that started it, or the main one of its bot.
@@ -72,6 +60,7 @@ pub fn World.bot_after_turn(mut w: World, thread: str, turn: str) needs { Change
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
     let hush = t.hush
+    if !t.bot.is_empty() && t.agent.is_empty() { w.artifact_bot(t.bot) }
     if hush != .No { let _ = w.threads.edit(thread, { mut x => x.hush = .No }) }
     if t.bot.is_empty() || t.agent.is_empty() || t.parent.is_empty() || !t.task.is_empty() { return }
     if hush == .Stopped { return }
@@ -90,7 +79,7 @@ pub fn World.bot_after_turn(mut w: World, thread: str, turn: str) needs { Change
     if w.projects.find(t.project) is .Some(p) { text.push("\n\nBranch `${t.branch}` in ${p.name}.") }
     let answer = w.last_answer(thread, turn)
     if !answer.is_empty() { text.push("\n\n${quoted(short(answer, 6000))}") }
-    w.say(home, .Noe, t.agent, text, [])
+    w.say(home, .Ichor, t.agent, text, [])
 }
 
 /// The last text that the model wrote in a turn.
@@ -108,7 +97,7 @@ pub fn World.last_answer(w: World, thread: str, turn: str) -> str {
 /// Markdown for a link to a thread. The id is in the link, so a model can use it.
 pub fn link_to(t: Thread) -> str { "[${t.title.replace("[", "(").replace("]", ")")}](/t/${t.id})" }
 
-/// Marks text of somebody else, so that nobody takes it for a message of Noe.
+/// Marks text of somebody else, so that nobody takes it for a message of Ichor.
 pub fn quoted(text: str) -> str { "> ${text.replace("\n", "\n> ")}" }
 
 /// A short message on the pages of a bot. Pages that open later than 15 seconds do not show it.
@@ -124,13 +113,16 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
     let kind = part[0..cut].clone()
     let (id, path) = split_part(part[cut + 1..part.len()].clone())
     let .Some(b) = w.bots.rows.get_cloned(id) else { return }
+    if answer.error.is_empty() && among(["bot-keep", "bot-kept", "bot-undo", "bot-shelf", "bot-take"], kind) {
+        w.artifact_bot(if kind == "bot-take" { b.fork_of.clone() } else { id.clone() })
+    }
     match kind {
         "bot-save" => {
             // The editor stays open and says why. See `draw_files_part`.
             if !answer.error.is_empty() { return }
             let (_, file) = split_part(path)
             w.bot_note(id, "Saving $file.", "")
-            w.look(b.host, home_place(b), .Commit { message: "Edit $file in Noe" }, "bot-kept:$id:$file")
+            w.look(b.host, home_place(b), .Commit { message: "Edit $file in Ichor" }, "bot-kept:$id:$file")
         }
         "bot-keep" => w.bot_wrote(id, answer)
         "bot-kept" => {
@@ -160,8 +152,8 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
 
 /// Git explains a conflict to somebody at a terminal. People here can only edit a file or ask the bot.
 priv fn in_words(error: str) -> str {
-    if error.contains("could not revert") || error.contains("CONFLICT") { return "Other commits changed the same lines. Edit the file, or ask the bot to do it." }
-    if error.contains("would be overwritten") { return "The bot is changing the same files right now. Try again when its turn is over." }
+    if error.contains("could not revert") || error.contains("CONFLICT") { return "Other commits changed the same lines. Edit the file, or ask the God to do it." }
+    if error.contains("would be overwritten") { return "The God is changing the same files right now. Try again when its turn is over." }
     short(error, 400)
 }
 
@@ -173,31 +165,22 @@ pub fn split_part(text: str) -> (str, str) {
 }
 
 pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if q.at(1) == "new" {
-        let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-new", message } }
-        return match w.create_bot(q.workspace, form) { .Ok(thread) => .Go("/t/$thread"), .Err(message) => .Wrong { form: "bot-new", message: message.clone() } }
-    }
     let id = q.at(1)
     let .Some(b) = w.bots.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
         "say" => {
             if q.field("text").trim().is_empty() { return .Say("Write something first.") }
-            let thread = if q.field("where") == "new" { w.create_thread(NewThread { bot: id.clone() }) } else { w.main_thread(id) }
+            let thread = w.main_thread(id)
             w.speak(thread, q.user, q.field("text"), [])
             .Go("/t/$thread")
         }
         "settings" => {
             let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-settings", message } }
-            let model = match w.model_or_same(b.workspace, form.model, b.provider, b.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-settings", message: message.clone() } }
-            let effort = w.fit_effort(b.workspace, form.model, form.effort)
             let projects: Vec<str> = []
             for f in q.sent { if f.0 == "project" && w.fits(q, "", f.1) { projects.push(f.1.clone()) } }
             let _ = w.bots.edit(id, { mut x =>
                 x.name = form.name.clone()
                 x.purpose = form.purpose.clone()
-                x.provider = model.0
-                x.model = model.1.clone()
-                x.effort = effort.clone()
                 x.projects = projects.clone()
             })
             w.note_bot(id)
@@ -229,6 +212,8 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
         "picture" => w.picture_act(q, b)
         "trial" => w.trial_act(q, b)
         "agents" => w.agent_act(q, b)
+        "rules" => w.rules_change(q, b)
+        "preview" => .Draw(preview_of(short(q.field("text"), 200_000)))
         "look" => {
             w.bot_look(q, b)
             .Done
@@ -259,21 +244,24 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
 /// Changes of a person to an agent.
 priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
     let id = q.at(3)
+    if id == "promote" { return w.promote_member(q, b) }
     let adding = id == "new"
     let old = if adding { Agent { id: "", bot: b.id.clone() } } else { w.agents.rows.get_cloned(id) ?? Agent { id: "" } }
     if old.bot != b.id { return .Missing }
+    if !adding && among(["correct", "forget"], q.at(4)) { return w.change_lesson(q, b, old) }
+    if q.at(4) == "portrait" { return w.choose_portrait(old, q.at(5)) }
     if q.at(4) == "archive" {
         let _ = w.agents.edit(id, { mut x => x.archived = !x.archived })
     } else {
         let name = if adding { "agent-new" } else { "agent-edit" }
         let form = try { AgentForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: name, message } }
-        if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already an agent with this name." } } }
-        let model = match w.model_or_same(b.workspace, form.model, old.provider, old.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: name, message: message.clone() } }
-        let effort = w.fit_effort(b.workspace, if form.model.is_empty() { model_key(b.provider, b.model) } else { form.model }, form.effort)
+        if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already a Leader with this name." } } }
+        let target = if adding { new_id("ag") } else { old.id.clone() }
         w.agents.put(Agent {
-            id: if adding { new_id("ag") } else { old.id.clone() }, name: form.name.clone(), instructions: form.instructions.clone(),
-            provider: model.0, model: model.1.clone(), effort, created: if adding { now() } else { old.created }, ..old.clone()
+            id: target, name: form.name.clone(), instructions: form.instructions.clone(),
+            created: if adding { now() } else { old.created }, ..old.clone()
         })
+        w.give_portraits()
     }
     w.touch("bot-agents:${b.id}")
     w.touch("side")

@@ -1,0 +1,131 @@
+/// Publishing an owner's edits is confined to an individual thread worktree. Both approvals
+/// bind the same project and exact remote. HTTPS uses the project's selected account.
+namespace agent
+
+priv struct Publication { thread: str, place: wire.Place, token: str, publish_to: str }
+
+priv fn publishing_note(setup: Setup, project: str) -> str fails { Refused } {
+    check_id(project)?
+    "${setup.data}/publish/$project.json"
+}
+
+pub fn allow_publishing(setup: Setup, project: str, target: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let path = publishing_note(setup, project)?
+    make_folder("${setup.data}/publish")?
+    write_file(path, target)?
+    if (std.sys.Fs.read_text(path) ?? "?") != target { fail Refused { text: "The publishing choice could not be saved." } }
+    target.clone()
+}
+
+priv fn publishing_allowed(setup: Setup, turn: Publication, folder: str, project: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let path = publishing_note(setup, project)?
+    let permitted = std.sys.Fs.read_text(path) ?? ""
+    if permitted.is_empty() || permitted != turn.publish_to { fail Refused { text: "Publishing has not been approved for this project on this server." } }
+    let remote = (git(setup, folder, ["remote", "get-url", "--push", "--all", "origin"]) ?? "").trim()
+    if remote != permitted || (git(setup, folder, ["remote", "get-url", "origin"]) ?? "").trim() != permitted { fail Refused { text: "The remote differs from the one approved for publishing." } }
+    if (git(setup, folder, ["branch", "--show-current"]) ?? "").trim() == "ichor/${turn.thread}" { return }
+    // Rebase detaches HEAD. Only resume one that this publisher left for this thread.
+    let state = publishing_rebase(setup, folder)?
+    if (std.sys.Fs.read_text("$state/ichor-publisher") ?? "") != turn.thread || (std.sys.Fs.read_text("$state/head-name") ?? "").trim() != "refs/heads/ichor/${turn.thread}" {
+        fail Refused { text: "Publishing requires the thread's own branch." }
+    }
+}
+
+/// The vault lives on the coordinator. It only checks for secrets and rechecks the owner.
+priv fn publishing_check(setup: Setup, turn: Publication, text: str) needs { http.Client } fails { Refused } {
+    let bridge = Bridge { brain: setup.brain.clone(), token: turn.token.clone() }
+    let check = wire.Call { name: turn.publish_to.clone(), args: text.clone() }
+    let answer = ask_brain(bridge, http.ClientRequest.post("${setup.brain}/agent/publish-check").with_json(check))
+    if !(answer is .Ok("allowed")) { fail Refused { text: "Publishing was refused. Check the choice for the project and the server, and look for secrets in the files." } }
+}
+
+/// Scan every outgoing object, including commits a provider made itself and files later removed.
+priv fn check_outgoing(setup: Setup, turn: Publication, folder: str, range: str) needs { http.Client, std.sys.Process } fails { Refused } {
+    for object in git(setup, folder, ["rev-list", "--objects", "--no-object-names", range.clone()])?.lines() {
+        if object.is_empty() { continue }
+        check_publish_object(setup, turn, folder, object)?
+    }
+}
+
+priv fn publishing_rebase(setup: Setup, folder: str) -> str needs { std.sys.Process } fails { Refused } {
+    git(setup, folder, ["rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"])?.trim()
+}
+
+/// Check the staged changes before committing, including files the model already staged.
+/// A refusal leaves the edits in the worktree so the next turn can correct them.
+priv fn publishing_stage(setup: Setup, turn: Publication, folder: str) needs { http.Client, std.sys.Process } fails { Refused } {
+    let _ = git(setup, folder, ["add", "-A"])?
+    if !git_ok(setup, folder, ["diff", "--cached", "--check"]) { fail Refused { text: "Resolve the conflicts and check the changes before publishing." } }
+    let files = zero_list(git(setup, folder, ["diff", "--cached", "--no-renames", "--name-only", "-z"])?)
+    let with_key = files_with_key(setup, folder, "")?
+    for file in files {
+        if with_key.contains(file) { fail Refused { text: "A changed file contains a key. Nothing was pushed." } }
+        if !git_ok(setup, folder, ["cat-file", "-e", ":$file"]) { continue }
+        check_publish_object(setup, turn, folder, ":$file")?
+    }
+}
+
+priv fn check_publish_object(setup: Setup, turn: Publication, folder: str, object: str) needs { http.Client, std.sys.Process } fails { Refused } {
+    let size = std.num.parse_u64(git(setup, folder, ["cat-file", "-s", object.clone()])?.trim()) ?? std.u64.MAX
+    if size > 1_000_000 { fail Refused { text: "An outgoing Git object is too large to check for secrets." } }
+    let content = git(setup, folder, ["cat-file", "-p", object.clone()])?
+    if content.contains("�") { fail Refused { text: "A binary change could not be checked for secrets." } }
+    publishing_check(setup, turn, content)?
+}
+
+priv fn publish_edits(setup: Setup, turn: Publication, f: Folder) -> str needs { http.Client, std.sys.Process, std.sys.Fs } fails { Refused } {
+    let .Project { project, thread, suite, .. } = turn.place else { fail Refused { text: "Only project worktrees can publish." } }
+    if suite.here || thread != turn.thread || turn.publish_to.is_empty() { fail Refused { text: "Publishing requires an approved private worktree." } }
+    let held = hold(setup, f.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let folder = f.path.clone()
+    publishing_allowed(setup, turn, folder, project)?
+    publishing_check(setup, turn, "")?
+    name_author(setup, folder)?
+    let state = publishing_rebase(setup, folder)?
+    let continuing = (std.sys.Fs.read_text("$state/ichor-publisher") ?? "") == turn.thread
+    if !continuing && (has(state) || !git(setup, folder, ["ls-files", "-u"])?.is_empty()) { fail Refused { text: "Finish the merge or rebase first." } }
+    publishing_stage(setup, turn, folder)?
+    if continuing {
+        if !git_ok(setup, folder, ["rebase", "--continue"]) { fail Refused { text: "Resolve the remaining conflicts in Changes. Nothing was pushed." } }
+    } else if !git_ok(setup, folder, ["diff", "--cached", "--quiet"]) {
+        let _ = git(setup, folder, ["commit", "-q", "--message=Update project from ${turn.thread}"])?
+    }
+    for _ in 0..4 {
+        publishing_allowed(setup, turn, folder, project)?
+        let _ = git(setup, folder, ["fetch", "--quiet", "origin", "refs/heads/main"])?
+        let main = git(setup, folder, ["rev-parse", "FETCH_HEAD"])?.trim()
+        if git_ok(setup, folder, ["merge-base", "--is-ancestor", "HEAD", main.clone()]) {
+            let _ = git(setup, folder, ["merge", "--quiet", "--ff-only", main.clone()])?
+            return ""
+        }
+        if !git_ok(setup, folder, ["rebase", "--merge", main.clone()]) {
+            if has(state) && !git(setup, folder, ["ls-files", "-u"])?.is_empty() { write_file("$state/ichor-publisher", turn.thread)? }
+            fail Refused { text: "Could not rebase onto main. Resolve the conflicts in Changes and send another message to continue. Nothing was pushed." }
+        }
+        let next = head(setup, folder)?
+        check_outgoing(setup, turn, folder, "$main..$next")?
+        publishing_allowed(setup, turn, folder, project)?
+        publishing_check(setup, turn, "")?
+        let out = git_raw(setup, folder, ["push", "--quiet", "--no-follow-tags", "origin", "$next:refs/heads/main"], "")?
+        if out.status is .Code(0) { return next }
+        if !out.stderr.contains("non-fast-forward") && !out.stderr.contains("fetch first") && !out.stderr.contains("cannot lock ref") { fail Refused { text: "The remote refused the push. The worktree and commits are still here." } }
+    }
+    fail Refused { text: "Main moved four times. The commits are here for the next turn." }
+}
+
+pub fn publish_now(setup: Setup, place: wire.Place, id: str, token: str, target: str) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let turn = Publication { thread: id.clone(), place: place.clone(), token: token.clone(), publish_to: target.clone() }
+    let sha = publish_edits(setup, turn, folder_of(setup, place)?)?
+    if sha.is_empty() { "There are no unpublished changes." } else { "Published $sha to main." }
+}
+
+pub fn publish_finished(setup: Setup, turn: wire.Turn, f: Folder, mut end: wire.End) needs { http.Client, std.sys.Process, std.sys.Fs, Report } {
+    if end.result != .Finished || turn.publish_to.is_empty() || turn.plan { return }
+    let request = Publication { thread: turn.thread.clone(), place: turn.place.clone(), token: turn.token.clone(), publish_to: turn.publish_to.clone() }
+    let note = match (try publish_edits(setup, request, f)) {
+        .Ok(sha) => { if sha.is_empty() { return }; end.commit = sha.clone(); "Published $sha to main." }
+        .Err(e) => "Not published. ${wire.hide_known(wire.hide_known(e.text, turn.git), turn.secrets)}"
+    }
+    Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "publish", kind: .Notice, text: note } })
+}

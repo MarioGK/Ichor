@@ -1,0 +1,213 @@
+/// Model options, small texts and usage.
+namespace journey
+
+pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Ichor")?
+    b.enter(w)?
+    let picker = try picker_steps(mut b, w)
+    b.end_feature(move picker)
+    b.feature("Suggestions for the next message")
+    b.end_feature(try next_steps(mut b, w))
+    b.feature("Instructions in the workspace chat")
+    model_chat(mut b, w)?
+}
+
+/// Choose the approved model before starting any conversation. Read the saved setting back from a fresh page.
+pub fn workspace_model(mut b: Browser, w: World, key: str) needs { Drive } fails { Fault } {
+    choose_workspace_model(mut b, w.origin, key)?
+}
+
+pub fn prepare_model(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let page = b.where()?
+    let origin = b.read("location.origin")?
+    choose_workspace_model(mut b, origin, key)?
+    b.open(page)?
+}
+
+priv fn choose_workspace_model(mut b: Browser, origin: str, key: str) needs { Drive } fails { Fault } {
+    b.open("$origin/settings/workspaces")?
+    modelx_ready(mut b, key)?
+    if b.value("workspace-model.model")? != key {
+        b.choose("workspace-model.model", key)?
+        b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+        b.open("$origin/settings/workspaces")?
+    }
+    if b.value("workspace-model.model")? != key { fail Fault.Wrong("The workspace did not keep $key") }
+}
+
+priv fn model_chat(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The workspace god reads and changes the routing instructions in chat")?
+    let key = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, key)?
+    let chat = b.call_god(w, "Orchard", "Maintain the orchard. Follow the owner's instructions.", key)?
+    workspace_model(mut b, w, key)?
+    let before = b.value("workspace-model.rules")?
+    let previous = if before.is_empty() { "Automatic" } else { before.clone() }
+    let after = "Haiku for code and benchmarks."
+    b.open(chat)?
+    b.wait_for("the approved model is selected", "document.querySelector('.god-controls .picker-model')?.value === '$key'")?
+    mcp_bot_say(mut b, "Call model_rules to read the instructions and limits. Replace all routing instructions by calling model_rules with change=true and text exactly ${quoted(after)}. Answer the note with edit_board.", "SAVED")?
+    b.see("Which model for what changed.", "#turns")?
+    b.see("Before: $previous", "#turns")?
+    b.see("Now: $after", "#turns")?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.rules")? != after { fail Fault.Wrong("The instructions in chat did not reach workspace settings") }
+    b.proves("ichor.models.chat")
+}
+
+fn modelx_over(mut b: Browser) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let over = try b.wait_for("the turn is over", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")
+    b.patience_ms = usual
+    over?
+}
+
+/// The predicted next message.
+priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The next message is suggested, and Tab takes it")?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    let _ = b.start_thread(w, "-", "I want to bake bread this weekend. Name two kinds of flour in one short sentence, and ask me which one I have. Use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let said = try b.wait_for("a suggestion in the empty message", "document.querySelector('#next-prompt')?.dataset.words && document.querySelector('[data-c=\"composer.text\"]').placeholder === document.querySelector('#next-prompt').dataset.words")
+    b.patience_ms = usual
+    said?
+    let text = b.read("document.querySelector('#next-prompt').dataset.words")?
+    b.look("next-prompt")?
+    b.wait_for("the message has the focus", "(e => { e.focus(); return document.activeElement === e || e.contains(document.activeElement) })(document.querySelector('[data-c=\"composer.text\"]'))")?
+    b.press("Tab")?
+    b.wait_for("the message has the words", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
+    b.fill("composer.text", "")?
+
+    b.step("A setting turns the suggestions off")?
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.next", "off")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    let _ = b.start_thread(w, "-", "Reply only with the word Cedar. Use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    nap(8000)
+    if b.read("String(!!document.querySelector('#next-prompt')?.dataset.turn || !!document.querySelector('#next-prompt')?.dataset.words)")? == "true" { fail Fault.Wrong("A message was suggested although that is off") }
+    b.proves("t3.models.prompt-suggestion")
+}
+
+/// The picker with its search, keys and options, and what a thread keeps of them.
+priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The picker opens with a key and finds a model")?
+    let model = w.model(.Claude)?
+    b.open("${w.origin}/settings/workspaces")?
+    modelx_ready(mut b, "claude/$model")?
+    b.press("Control+Shift+M")?
+    b.wait_for("the picker is open", "document.querySelector('#model-picker:popover-open')")?
+    b.look("model-picker")?
+    b.fill("picker.find", "haiku lat")?
+    b.wait_for("the best match is first", "${picker_first()} === 'Latest Haiku'")?
+    b.fill("picker.find", "no such model")?
+    b.see("No model matches.", "#picker-list")?
+    b.fill("picker.find", "haiku")?
+    let rows = b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).length)")?
+    if rows == "0" || !b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => e.dataset.find.includes('haiku')))")?.contains("true") { fail Fault.Wrong("The search shows other models too") }
+    b.press("ArrowDown")?
+    b.wait_for("the second one is marked", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).indexOf(document.querySelector('.picker-row .active')) === 1")?
+    b.press("ArrowUp")?
+    b.press("Enter")?
+    b.wait_for("the picker closed with a Haiku", "!document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"workspace-model.model\"]').value.includes('haiku')")?
+    b.choose("workspace-model.model", "claude/$model")?
+
+    b.step("Keys change the provider and take a row")?
+    b.press("Control+Shift+M")?
+    b.press("Shift+ArrowDown")?
+    b.wait_for("the favorites", "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value === 'favorites'")?
+    b.press("Shift+ArrowDown")?
+    b.wait_for("only Claude", "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value === 'claude/' && [...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => e.dataset.side === 'claude/')")?
+    b.wait_for("picker rows show model descriptions", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => /context|effort|Choose|provider/i.test(e.innerText))")?
+    let first_row = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())[0].value")?
+    let second = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())[1].value")?
+    let third = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())[2].value")?
+    b.press("Control+2")?
+    b.wait_for("the second row is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === ${std.json.encode(second)}")?
+    b.press("Control+Shift+M")?
+    b.press("Shift+ArrowDown")?
+    b.press("Shift+ArrowDown")?
+    b.press("Control+1")?
+    b.wait_for("the first row is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === ${std.json.encode(first_row)}")?
+    b.press("Control+Shift+M")?
+    b.press("Shift+ArrowDown")?
+    b.press("Shift+ArrowDown")?
+    b.press("Control+3")?
+    b.wait_for("the third row is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === ${std.json.encode(third)}")?
+    b.proves("t3.model.picker")
+    b.choose("workspace-model.model", "claude/$model")?
+    b.see("Which model for what")?
+    let rules = "Haiku for benchmarks. Haiku for code."
+    b.fill("workspace-model.rules", rules)?
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.model")? != "claude/$model" || b.value("workspace-model.rules")? != rules { fail Fault.Wrong("The saved model or instructions changed") }
+    b.look("workspace-model")?
+    let id = b.start_thread(w, "-", "Reply only pear. Use no tools.", "claude/$model")?
+    b.wait_for("the composer has no model, effort or comparison controls", "document.querySelector('#composer') && !document.querySelector('#composer [name=model], #composer [name=effort], #composer [name=several], #model-picker')")?
+    b.proves("ichor.models.workspace")
+    b.step("Older names resolve to the same canonical ids across supported providers")?
+    modelx_over(mut b)?
+    if (try w.model(.Codex)).is_ok() {
+        for name in ["codex/6-luna", "codex/gpt-6-luna-20261007"] {
+            let chosen = w.ichor_ends(0, ["thread", "configure", id.clone(), "--model", name.clone(), "--json"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+            if !chosen.contains("codex/gpt-6-luna") { fail Fault.Wrong("$name did not resolve to codex/gpt-6-luna") }
+        }
+    }
+    if (try w.model(.Antigravity)).is_ok() {
+        let chosen = w.ichor_ends(0, ["thread", "configure", id.clone(), "--model", "antigravity/Gemini Helium (Low)", "--json"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+        if !chosen.contains("antigravity/gemini-helium-low") { fail Fault.Wrong("Antigravity display alias did not resolve to antigravity/gemini-helium-low") }
+    }
+    for name in ["claude/haiku-5.5", "claude/claude-haiku-5.5", "haiku-5.5", "claude/Claude-Haiku-5-5-20261007"] {
+        let chosen = w.ichor_ends(0, ["thread", "configure", id.clone(), "--model", name.clone(), "--json"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+        if !chosen.contains("claude/claude-haiku-5-5") { fail Fault.Wrong("$name did not resolve to Haiku 5.5") }
+    }
+    b.open("${w.origin}/t/$id")?
+    b.wait_for("the resolved id was saved", "document.querySelector('#head')?.dataset.model === 'claude/claude-haiku-5-5'")?
+    b.proves("t3.models.aliases")
+}
+
+/// Waits until the workspace offers a model. The agents say what they have a moment after the start.
+priv fn modelx_ready(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 60_000
+    while b.read("String(!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]'))")? != "true" {
+        if ticks() > end { fail Fault.Wrong("The workspace never offered $key") }
+        nap(500)
+        b.open(b.where()?)?
+    }
+}
+
+/// The name of the first row that the picker shows, as JavaScript.
+priv fn picker_first() -> str { "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(e => e.checkVisibility())?.dataset.name" }
+
+/// Waits for a title that begins with this word.
+priv fn modelx_title(mut b: Browser, word: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let named = try b.wait_for("a title that begins with $word", "document.querySelector('#head .title')?.innerText.toLowerCase().startsWith(${std.json.encode(std.text.lower(word))})")
+    b.patience_ms = usual
+    named?
+}
+
+priv fn modelx_menu_has(mut b: Browser, control: str, value: str) needs { Drive } fails { Fault } {
+    let end = ticks() + b.patience_ms
+    while !b.read("String([...document.querySelectorAll('[data-c=\"$control\"] option')].some(o => o.value === ${std.json.encode(value)}))")?.contains("true") {
+        if ticks() > end { fail Fault.Wrong("$control never offered $value") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+}
+
+priv fn modelx_git(w: World, repo: str, args: Vec<str>) needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.cwd = repo.clone()
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    for a in args { c.args.push(a.clone()) }
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
+}

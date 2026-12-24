@@ -1,0 +1,208 @@
+/// GitHub App device flow. Only the browser that started a sign-in can see its user code. The device code stays in
+/// memory. A single request per job lets the other forges work while GitHub waits for the person.
+namespace brain
+
+pub struct HubDevice {
+    pub id: str, pub topic: str, pub workspace: str, pub user: str, pub client: str, pub slug: str,
+    pub code: str = "", pub device: str = "", pub interval: u64 = 5000, pub next: u64 = 0, pub end: u64 = 0,
+    pub token: str = "", pub sealed: str = "", pub refresh: str = "", pub until: u64 = 0,
+    pub who: ForgePerson = ForgePerson {}, pub installed: Vec<str> = [], pub login: str = "",
+}
+
+pub fn hub_device_place() -> ForgePlace {
+    ForgePlace { kind: .GitHub, web: "https://github.com", host: "github.com", api: "https://api.github.com" }
+}
+
+/// Public values of the app, never a client secret.
+priv fn hub_app_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 { return false }
+    for c in s.chars() { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false } }
+    true
+}
+
+pub fn World.hub_device_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let topic = "forge-device:${q.workspace}:${sha256(q.session)}"
+    if q.at(3) == "cancel" {
+        let _ = w.forging.devices.remove(topic)
+        w.touch(topic)
+        return .Say("Sign-in cancelled.")
+    }
+    let client = q.field("client").trim()
+    let slug = q.field("slug").trim()
+    if !hub_app_name(client) || !hub_app_name(slug) { return .Wrong { form: "github-app", message: "Enter the public client ID and the app name from its GitHub address." } }
+    let d = HubDevice { id: new_id("device"), topic: topic.clone(), workspace: q.workspace.clone(), user: q.user.clone(), client, slug, end: now() + 60_000 }
+    w.forging.devices.insert(topic.clone(), d.clone())
+    w.touch(topic)
+    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), work: .Device(d) })
+    .Done
+}
+
+pub fn World.poll_hub_devices(mut w: World) needs { std.sys.Clock } {
+    let time = now()
+    let waiting: Vec<HubDevice> = []
+    for d in w.forging.devices.values() { if d.end <= time || d.next > 0 && d.next <= time { waiting.push(d.clone()) } }
+    for d in waiting {
+        if d.end <= time {
+            let _ = w.forging.devices.remove(d.topic)
+            w.touch(d.topic)
+            w.forge_say(d.user, "", false, "The GitHub code expired. Sign in again.")
+        } else { let _ = w.forge_want(ForgeJob { workspace: d.workspace.clone(), user: d.user.clone(), work: .Device(d.clone()) }) }
+    }
+    // A refresh token returned by device flow belongs to a public client. It can only be opened by this Ichor.
+    let renewing: Vec<HubDevice> = []
+    for l in w.forge_logins.rows.values() {
+        if l.from != "app" || l.until == 0 || l.until > time + 300_000 || l.renew.is_empty() || !l.problem.is_empty() { continue }
+        if (w.forging.renewed.get_cloned(l.id) ?? 0) + 60_000 > time { continue }
+        let of = Whose.Workspace(l.workspace.clone())
+        renewing.push(HubDevice { id: "refresh-${l.id}", topic: "", workspace: l.workspace.clone(), user: "", login: l.id.clone(), refresh: l.renew.clone(), client: w.pref(of, "github.client.${l.id}"), slug: w.pref(of, "github.slug.${l.id}") })
+    }
+    for d in renewing {
+        w.forging.renewed.insert(d.login.clone(), time)
+        let _ = w.forge_want(ForgeJob { workspace: d.workspace.clone(), work: .Device(d.clone()) })
+    }
+}
+
+pub fn hub_device_request(config: Config, d: HubDevice) -> Result<HubDevice, ForgeFault> needs { Outside } {
+    let path = "oauth/access_token"
+    let body = "client_id=${url_part(d.client)}"
+    if !d.refresh.is_empty() {
+        let key = match unseal(config.age_key, d.refresh) { .Ok(x) => x.clone(), .Err(_) => return .Err(.Locked("Sign in with the GitHub app again.")) }
+        body.push("&grant_type=refresh_token&refresh_token=${url_part(key)}")
+    } else if d.device.is_empty() { path = "device/code" }
+    else { body.push("&device_code=${url_part(d.device)}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code") }
+    let answer = match curl(CurlAsk { url: "https://github.com/login/$path", headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")], body }) {
+        .Ok(a) => a.clone()
+        .Err(_) => if !d.device.is_empty() { return .Ok(HubDevice { next: now() + d.interval, ..d.clone() }) } else { return .Err(.Away("GitHub did not answer. Try again.")) }
+    }
+    let v = std.json.Value.parse(answer.body) ?? .Null
+    let error = jtext(v, "error")
+    if !d.device.is_empty() && (error == "authorization_pending" || error == "slow_down" || answer.status >= 500) {
+        let interval = d.interval + if error == "slow_down" { 5000 } else { 0 }
+        return .Ok(HubDevice { next: now() + interval, interval, ..d.clone() })
+    }
+    if !error.is_empty() || answer.status != 200 {
+        return .Err(.Locked(match error {
+            "access_denied" => "The sign-in was declined at GitHub."
+            "expired_token" => "The GitHub code expired. Sign in again."
+            _ => "GitHub refused this sign-in. Check the client ID and enable Device Flow in the GitHub App settings."
+        }))
+    }
+    if path == "device/code" {
+        let code = jtext(v, "user_code")
+        let device = jtext(v, "device_code")
+        if code.is_empty() || device.is_empty() { return .Err(.Broken("GitHub did not send a sign-in code.")) }
+        let interval = std.num.clamp(jnumber(v, "interval"), 5, 900) * 1000
+        return .Ok(HubDevice { code, device, interval, next: now() + interval, end: now() + std.num.min(jnumber(v, "expires_in"), 1800) * 1000, ..d.clone() })
+    }
+    let token = jtext(v, "access_token")
+    if token.is_empty() { return .Err(.Broken("GitHub did not complete sign-in.")) }
+    let p = ForgePlace { token: token.clone(), ..hub_device_place() }
+    let who = github_me(p)?
+    if who.login.is_empty() { return .Err(.Locked("GitHub did not identify this account.")) }
+    let sealed = match seal(config.age_key, token) { .Ok(x) => x.clone(), .Err(why) => return .Err(.Broken(why)) }
+    let key = jtext(v, "refresh_token")
+    let refresh = if key.is_empty() { "" } else { match seal(config.age_key, key) { .Ok(x) => x.clone(), .Err(why) => return .Err(.Broken(why)) } }
+    let seconds = std.num.min(jnumber(v, "expires_in"), 31_536_000)
+    let installed: Vec<str> = []
+    if forge_get(p, "/user/installations?per_page=100") is .Ok(info) {
+        installed = jeach(jpart(info, "installations"), { i => std.text.lower(jtext(jpart(i, "account"), "login")) })
+    }
+    .Ok(HubDevice { token, who, sealed, refresh, installed, until: if seconds == 0 { 0 } else { now() + seconds * 1000 }, ..d.clone() })
+}
+
+pub fn World.hub_device_answer(mut w: World, old: HubDevice, answer: Result<ForgeNews, ForgeFault>) needs { Change } {
+    if old.login.is_empty() {
+        let .Some(current) = w.forging.devices.get_view(old.topic) else { return }
+        if current.id != old.id || now() >= current.end { return }
+    } else {
+        let .Some(current) = w.forge_logins.find(old.login) else { return }
+        if current.renew != old.refresh { return }
+    }
+    if answer is .Err(f) {
+        if old.login.is_empty() {
+            let _ = w.forging.devices.remove(old.topic)
+            w.touch(old.topic)
+            w.forge_say(old.user, "", false, f.text())
+        } else if f is .Locked(_) {
+            let _ = w.forge_logins.edit(old.login, { mut l => l.problem = "Sign in with the GitHub app again." })
+            w.touch("forges:${old.workspace}")
+        }
+        return
+    }
+    let .Ok(.Device(d)) = answer else { return }
+    if d.token.is_empty() {
+        w.forging.devices.insert(d.topic.clone(), d.clone())
+        if old.code.is_empty() { w.touch(d.topic) }
+        return
+    }
+    let p = hub_device_place()
+    let l = ForgeLogin { id: "", workspace: d.workspace.clone(), host: p.host.clone(), web: p.web.clone(), api: p.api.clone(), from: "app", sealed: d.sealed.clone(), renew: d.refresh.clone(), until: d.until }
+    let id = w.keep_forge_login(move l, d.who, d.token)
+    let of = Whose.Workspace(d.workspace.clone())
+    w.set_pref(of, "github.client.$id", d.client)
+    w.set_pref(of, "github.slug.$id", d.slug)
+    w.set_pref(of, "github.installed.$id", std.text.join(d.installed, ","))
+    if d.login.is_empty() {
+        let _ = w.forging.devices.remove(d.topic)
+        w.touch(d.topic)
+        w.forge_say(d.user, "", true, "Signed in to github.com as ${d.who.login}.")
+    }
+}
+
+priv fn time_text(ms: u64) -> str {
+    if ms == 0 { return "never" }
+    let t = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1_000_000 })
+    "${t[0..10]} ${t[11..16]} UTC"
+}
+
+pub fn World.draw_hub_device(w: World, topic: str, workspace: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "github-device")])
+    if w.forging.devices.get_view(topic) is .Some(d) {
+        kit.card(mut h, "Sign in with the GitHub App", "")
+        if d.code.is_empty() { kit.say(mut h, "muted", "Asking GitHub for a code…") } else {
+            kit.say(mut h, "muted", "Copy this code and approve the app on GitHub before ${time_text(d.end)}. Ichor will finish here.")
+            kit.div(mut h, "line")
+            kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "github-app.copy"), ("data-copy", d.code.clone())], "Copy ${d.code}")
+            hub_app_link(mut h, "approve", "Open GitHub", "https://github.com/login/device")
+            kit.end(mut h)
+        }
+        kit.button(mut h, "github-app.cancel", "Cancel", "", .Ghost, .Post("/settings/source/device/cancel"))
+        kit.end(mut h)
+    } else if !w.forge_off(workspace, "github.com") {
+        let id = ""
+        for l in w.forge_logins_in(workspace) { if l.from == "app" { id = l.id.clone() } }
+        let of = Whose.Workspace(workspace.clone())
+        kit.open(mut h, "details", [("class", "card")])
+        kit.elem(mut h, "summary", [("data-c", "github-app.open")], "Sign in with a GitHub App")
+        kit.say(mut h, "muted small", "Use a GitHub App with Device Flow enabled. Only repositories where the app is installed will be available.")
+        hub_app_link(mut h, "settings", "GitHub App settings", "https://github.com/settings/apps")
+        kit.form_open(mut h, "github-app", "/settings/source/device")
+        kit.input(mut h, "github-app", kit.Field { name: "client", label: "Client ID", value: w.pref(of, "github.client.$id"), required: true, hint: "Use the public ID. Keep the client secret private." })
+        kit.input(mut h, "github-app", kit.Field { name: "slug", label: "App name in the address", value: w.pref(of, "github.slug.$id"), required: true, hint: "The part after github.com/apps/" })
+        kit.form_end(mut h, "github-app", "Get a code")
+        kit.close(mut h, "details")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn hub_app_link(mut h: http.HtmlBuf, key: str, word: str, url: str) {
+    kit.elem(mut h, "a", [("target", "_blank"), ("rel", "noopener noreferrer"), ("class", "btn ghost"), ("data-c", "github-app.$key"), ("href", url.clone())], word)
+}
+
+pub fn World.hub_installations(w: World, mut h: http.HtmlBuf, l: ForgeLogin) {
+    let of = Whose.Workspace(l.workspace.clone())
+    let slug = w.pref(of, "github.slug.${l.id}")
+    if !hub_app_name(slug) { return }
+    hub_app_link(mut h, "manage", "Manage on GitHub", "https://github.com/settings/installations")
+    let seen = w.pref(of, "github.installed.${l.id}").split(",")
+    let owners: Vec<str> = [l.name.clone()]
+    for r in w.forge_repos_in(l.workspace) { if r.host == l.host { owners.push(r.repo.split("/")[0].clone()) } }
+    for owner in owners {
+        let name = std.text.lower(owner)
+        if seen.contains(name) { continue }
+        seen.push(name)
+        hub_app_link(mut h, "install", "Install on $owner", "https://github.com/apps/$slug/installations/new")
+    }
+}

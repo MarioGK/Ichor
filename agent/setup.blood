@@ -18,6 +18,8 @@ pub struct Setup {
     pub update_file: str,
     /// The environment of the agent as `KEY=VALUE`.
     pub env: Vec<str>,
+    /// HTTPS credentials for Git in one order. Never export them to unrelated commands.
+    pub git_logins: Vec<wire.Pair> = [],
 }
 
 /// Why something was not done, in words for a person.

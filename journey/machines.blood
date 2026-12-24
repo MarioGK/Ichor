@@ -1,0 +1,138 @@
+namespace journey
+
+/// Serves a folder over HTTP, as GitHub serves the releases. Returns its address.
+pub fn World.serve_folder(mut w: World, folder: str) -> str needs { Drive } fails { Fault } {
+    let port = free_port()?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let server = Program.start("The mirror", file, ["file-server", "--root", folder.clone(), "--listen", "127.0.0.1:$port"], w.env("mirror")?, w.folder, "${w.folder}/mirror.log")?
+    let ready = try server.wait_for_port(port, 30_000)
+    stop(std.mem.replace(mut w.files, .Some(move server)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+    w.mirror = "http://127.0.0.1:$port"
+    w.mirror.clone()
+}
+
+/// Stops the second server for some seconds, as a machine that sleeps, and lets it go on.
+pub fn World.freeze_spare(w: World, seconds: u64) needs { Drive } fails { Fault } {
+    let find = "pid=$$(pgrep -f -- '--data ${w.folder}/quay/data' | while read p; do [ \"$$(cat /proc/$$p/comm)\" != bash ] && [ \"$$(cat /proc/$$p/comm)\" != sh ] && echo $$p; done | head -n 1)"
+    let _ = move_shell(w, w.folder, "$find; [ -n \"$$pid\" ]; kill -STOP $$pid; sleep $seconds; kill -CONT $$pid")?
+}
+
+/// Runs a line that Ichor shows and that goes on for a while.
+pub fn World.start_line(mut w: World, line: str) needs { Drive } fails { Fault } {
+    w.stop_line()?
+    let shell = find_program("", ["bash"], []) ?? fail Fault.Missing("bash is not installed")
+    let p = Program.start("The line", shell, ["-c", line.clone()], w.env("line")?, w.folder, "${w.folder}/line.log")?
+    stop(std.mem.replace(mut w.line, .Some(move p)))
+}
+pub fn World.stop_line(mut w: World) needs { Drive } fails { Fault } { stop(std.mem.replace(mut w.line, .None)) }
+
+/// What it writes after these words, once it does.
+pub fn World.line_says(w: World, words: str) -> str needs { Drive } fails { Fault } {
+    let end = ticks() + 60_000
+    while ticks() < end {
+        let log = std.sys.Fs.read_text("${w.folder}/line.log") ?? ""
+        for each in log.lines() { if (try each.find(words)).ok() is .Some(at) { return each[at + words.len()..each.len()].clone() } }
+        nap(200)
+    }
+    fail Fault.Wrong("the line did not say \"$words\": ${std.sys.Fs.read_text("${w.folder}/line.log") ?? ""}")
+}
+pub fn World.line_over(w: World, words: str) needs { Drive } fails { Fault } { let _ = w.line_says(words)? }
+
+/// Where Caddy is, so that the installer does not load another one.
+pub fn caddy_here() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"]) ?? ""
+}
+
+/// The program of the installed or the second server, without the shells around it.
+pub fn World.agent_pid(w: World, data: str) -> str needs { Drive } fails { Fault } {
+    let pid = move_shell(w, w.folder, "pgrep -f -- '--data $data' | while read p; do case \"$$(cat /proc/$$p/comm)\" in bash|sh|unshare) ;; *) echo $$p ;; esac; done | head -n 1")?
+    if pid.is_empty() { fail Fault.Wrong("no agent runs with the folder $data") }
+    pid
+}
+
+/// The second server with its folder on a disk of 300 MB: a file system in memory that only this agent sees.
+pub fn World.start_spare_on_small_disk(mut w: World, data: str) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("a rehearsal has only its own servers") }
+    let unshare = find_program("", ["unshare"], []) ?? fail Fault.Missing("unshare is not installed")
+    let program = here("out/journey/bin/ichor-agent")?
+    // The numbers of its events go on, so the small files of the journal come along.
+    let script = "set -e; mkdir -p '$data.few'; find '$data' -maxdepth 1 -type f -exec cp -p {} '$data.few/' ';'; mount -t tmpfs -o size=300m tmpfs '$data'; cp -p '$data.few/'* '$data/'; exec '$program' run --brain '${w.origin}' --token-file '${w.folder}/spare/token' --data '$data'"
+    let spare = Program.start("The server with a small disk", unshare, ["--map-current-user", "--mount", "--pid", "--keep-caps", "--fork", "--kill-child", "--mount-proc", "bash", "-c", script], w.env("spare")?, w.folder, "${w.folder}/spare.log")?
+    nap(1500)
+    if spare.ended() is .Some(how) {
+        let said = spare.last_words()
+        stop(.Some(move spare))
+        fail Fault.Missing("this machine allows no file system of a user: $how $said")
+    }
+    stop(std.mem.replace(mut w.spare, .Some(move spare)))
+}
+
+/// Makes the one large file on the small disk this many MB long.
+pub fn World.fill_small_disk(w: World, megabytes: u64) needs { Drive } fails { Fault } {
+    let data = "${w.folder}/spare/data"
+    let pid = w.agent_pid(data)?
+    let _ = move_shell(w, w.folder, "head -c ${megabytes}M /dev/zero > '/proc/$pid/root$data/fill'")?
+}
+
+/// The id of a server by its name, from the database.
+pub fn World.host_id(w: World, name: str) -> str needs { Drive } fails { Fault } {
+    for d in w.documents("hosts")? {
+        let x = std.json.decode<brain.Host>(d) catch { _ => fail Fault.Wrong("A server record could not be read") }
+        if x.name == name { return x.id }
+    }
+    fail Fault.Wrong("there is no server named $name in the database")
+}
+
+/// Writes choices into the database, for what would take days. The brain must not run meanwhile.
+pub fn World.write_prefs(w: World, list: Vec<brain.Prefs>) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let table: store.Table<brain.Prefs> = store.Table.new()
+                    for p in list { table.put(p.clone()) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
+/// A request of a browser that says to be `agent`, and that nobody is signed in with.
+pub fn World.direct_as(w: World, agent: str, method: http.Method, path: str, body: str, cookie: str = "") -> Answered needs { Drive } fails { Fault } {
+    // The Blood client puts its own User-Agent before custom headers. Send exactly one here.
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-si", "--noproxy", "*", "--max-time", "20", "-A", agent.clone(), "-H", "Origin: ${w.origin}"]
+    if !cookie.is_empty() { c.args.append_move(["-b", "ichor_session=$cookie"]) }
+    if method == .Post { c.args.append_move(["-H", "Content-Type: application/json", "--data-binary", body.clone()]) }
+    c.args.push("${w.origin}$path")
+    let response = std.sys.Process.run_status(c) catch { _ => fail Fault.Wrong("The other device did not reach Ichor") }
+    let halves = response.stdout.replace("\r", "").split("\n\n")
+    if halves.len() < 2 { fail Fault.Wrong("The other device had no response") }
+    let status = std.num.parse_u64(halves[0].split(" ").get_cloned(1) ?? "") ?? fail Fault.Wrong("The other browser received no HTTP status")
+    let answer = Answered { status, text: std.text.join(halves.slice(1, halves.len()), "\n\n") }
+    for line in halves[0].lines() {
+        if std.text.lower(line).starts_with("set-cookie:") && line[11..line.len()].trim().starts_with("ichor_session=") { answer.cookie = line[11..line.len()].trim() }
+    }
+    answer
+}
+
+/// Makes a link for another device on the page of devices, and returns its code.
+pub fn watch_link(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.click_for("link.save", .Text("Or type this code"))?
+    let link = b.value("link.shown")?
+    b.click_for("new-link.close", .Gone("Or type this code"))?
+    link.split("#c=")[1].clone()
+}
+
+/// Ends Caddy for the network, and starts it again at the same address.
+pub fn World.stop_near(mut w: World) needs { Drive } fails { Fault } { stop(std.mem.replace(mut w.near, .None)) }
+pub fn World.start_near_again(mut w: World) needs { Drive } fails { Fault } {
+    let near = Program.start("Caddy for the network", caddy_here(), ["run", "--config", "${w.folder}/near.Caddyfile", "--adapter", "caddyfile"], w.env("near")?, w.folder, "${w.folder}/near.log")?
+    stop(std.mem.replace(mut w.near, .Some(move near)))
+}

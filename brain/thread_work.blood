@@ -1,0 +1,382 @@
+/// What a model did between a message and its answer. While a turn runs, its steps are there one by one, and neighbours that
+/// are over become one line. When it is over, all of it folds to "Worked for 2 min", and the answer stays.
+///
+/// A fold is empty until somebody opens it. That keeps the page of a long thread small: it has the messages and the answers,
+/// and the brain sends the steps of a turn when a person wants to see them.
+namespace brain
+
+/// Input and output of a step up to this size are in the page. Longer ones come when the step is opened.
+priv const STEP_INLINE: u64 = 4_000
+
+/// Something that the model did, and not something that it said.
+pub fn is_step(i: Item) -> bool {
+    if i.tool == "t3_widget_set" && i.output.starts_with("widget:") { return false }
+    // The list of its own steps stays in sight, see `draw_steps`.
+    i.author == .Model && i.shows.is_empty() && i.tool != wire.STEPS && match i.kind { .Thinking | .Tool | .Command | .Edit => true, _ => false }
+}
+/// What goes into the fold: steps, and what the model said on the way.
+priv fn folds(i: Item) -> bool { is_step(i) || (i.author == .Model && i.kind == .Text && i.shows.is_empty() && !is_told(i)) }
+/// What the model wants people to read while it goes on, see `World.send_to_user`.
+pub fn is_told(i: Item) -> bool { i.tool == "send_to_user" && i.kind == .Text }
+
+priv fn is_over(t: Turn) -> bool { t.ended > 0 }
+
+/// The items of a turn, cut where a person said something while it ran. Each piece has its own answer.
+priv fn pieces_of(items: Vec<Item>) -> Vec<Vec<Item>> {
+    let out: Vec<Vec<Item>> = [[]]
+    for i in items {
+        let last = out.len() - 1
+        if i.author != .Model && i.kind == .Text && out[last].any({ x => x.author == .Model }) {
+            out.push([i.clone()])
+            continue
+        }
+        out[last].push(i.clone())
+    }
+    out
+}
+
+/// The last thing that the model said is its answer. Nothing when it only worked.
+priv fn answer_in(piece: Vec<Item>) -> str {
+    let id = ""
+    for i in piece { if i.author == .Model && i.kind == .Text && i.shows.is_empty() && !is_told(i) { id = i.id.clone() } }
+    id
+}
+
+/// Everything of a turn, in the order in which people read it.
+pub fn World.draw_items(w: World, mut h: http.HtmlBuf, turn: str, items: Vec<Item>) needs { std.sys.Clock } {
+    let of = w.turns.rows.get_cloned(turn)
+    let over = match of { .Some(t) => is_over(t), .None => true }
+    if !over {
+        w.draw_running(mut h, items)
+        return
+    }
+    let pieces = pieces_of(items)
+    for k in 0..pieces.len() {
+        let answer = answer_in(pieces[k])
+        let hidden = pieces[k].filter { i => folds(i) && i.id != answer }
+        let drawn = false
+        for i in pieces[k] {
+            if folds(i) && i.id != answer {
+                if !drawn { w.draw_fold(mut h, turn, of, k, pieces[k], hidden) }
+                drawn = true
+                continue
+            }
+            // An answer that was cut off says so.
+            let mark = if i.id != answer { "" } else if of is .Some(t) { match t.state { .Stopped => "Stopped", .Failed => "Not finished", .Quota => "Limit reached", _ => "" } } else { "" }
+            w.draw_item_with(mut h, i, mark)
+        }
+    }
+}
+
+/// While a turn runs the newest step stays by itself, and so does every step that is not over.
+pub fn World.draw_running(w: World, mut h: http.HtmlBuf, items: Vec<Item>) needs { std.sys.Clock } {
+    let last = ""
+    for i in items { last = i.id.clone() }
+    let run: Vec<Item> = []
+    for i in items {
+        if is_step(i) && i.done && i.id != last {
+            run.push(i.clone())
+            continue
+        }
+        w.draw_group(mut h, run)
+        run = []
+        w.draw_item(mut h, i)
+    }
+    w.draw_group(mut h, run)
+}
+
+/// Two or more steps in a row are one line that opens to all of them.
+priv fn World.draw_group(w: World, mut h: http.HtmlBuf, run: Vec<Item>) needs { std.sys.Clock } {
+    if run.is_empty() { return }
+    if run.len() == 1 {
+        w.draw_item(mut h, run[0])
+        return
+    }
+    let failed = run.count { i => i.failed }
+    kit.open(mut h, "details", [("class", if failed > 0 { "turn-group" } else { "turn-group fine" }), ("id", "g-${run[0].id}"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "turn.group")])
+    kit.icon(mut h, "layers/slate")
+    kit.elem(mut h, "span", [("class", "what")], steps_in_words(run))
+    let took: u64 = 0
+    for i in run { took += i.took }
+    if took >= 1000 { kit.elem(mut h, "span", [("class", "more num")], kit.duration(took)) }
+    if failed > 0 { kit.badge(mut h, .Bad, "$failed failed") }
+    kit.close(mut h, "summary")
+    kit.div(mut h, "turn-group-body")
+    for i in run { w.draw_item(mut h, i) }
+    kit.end(mut h)
+    kit.close(mut h, "details")
+}
+
+/// "Ran 3 commands, read 2 files, changed 1 file".
+pub fn steps_in_words(run: Vec<Item>) -> str {
+    let commands: u64 = 0
+    let reads: Set<str> = Set.new()
+    let edits: Set<str> = Set.new()
+    let searches: u64 = 0
+    let web: u64 = 0
+    let browser: u64 = 0
+    let tools: u64 = 0
+    let thoughts: u64 = 0
+    for i in run {
+        match i.kind {
+            .Command => commands += 1
+            .Thinking => thoughts += 1
+            .Edit => { let _ = edits.insert(kit.path_in(i.input, i.id)) }
+            _ => match kit.tool_kind(i.tool) {
+                .Read => { let _ = reads.insert(kit.path_in(i.input, i.id)) }
+                .Edit => { let _ = edits.insert(kit.path_in(i.input, i.id)) }
+                .Search => searches += 1
+                .Web => web += 1
+                .Browser => browser += 1
+                .Other => tools += 1
+            }
+        }
+    }
+    let parts: Vec<str> = []
+    if commands > 0 { parts.push("ran ${counted(commands, "command")}") }
+    if reads.len() > 0 { parts.push("read ${counted(reads.len(), "file")}") }
+    if edits.len() > 0 { parts.push("changed ${counted(edits.len(), "file")}") }
+    if searches > 0 { parts.push(if searches == 1 { "searched once" } else { "searched $searches times" }) }
+    if web > 0 { parts.push(if web == 1 { "used the web once" } else { "used the web $web times" }) }
+    if browser > 0 { parts.push(if browser == 1 { "used the browser once" } else { "used the browser $browser times" }) }
+    if tools > 0 { parts.push("used ${counted(tools, "tool")}") }
+    if parts.is_empty() { return if thoughts == 1 { "Thought" } else { "Thought $thoughts times" } }
+    let all = std.text.join(parts, ", ")
+    "${std.text.upper(all[0..1].clone())}${all[1..all.len()]}"
+}
+priv fn counted(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+
+/// The line of a turn that is over. What is in it comes from `/t/<thread>/work/<turn>/<piece>`.
+pub fn World.draw_fold(w: World, mut h: http.HtmlBuf, turn: str, of: Option<Turn>, k: u64, piece: Vec<Item>, hidden: Vec<Item>) {
+    if hidden.is_empty() { return }
+    let failed = hidden.count { i => i.failed && is_step(i) }
+    let thread = hidden[0].thread.clone()
+    kit.open(mut h, "details", [
+        ("class", if failed > 0 { "turn-work" } else { "turn-work fine" }), ("id", "w-$turn-$k"), ("data-preserve-attr", "open"),
+        ("data-load", "/t/$thread/work/$turn/$k"),
+    ])
+    kit.open(mut h, "summary", [("data-c", "turn.work")])
+    kit.elem(mut h, "span", [("class", "what")], fold_words(of, k, piece))
+    let steps = hidden.filter { i => is_step(i) && i.kind != .Thinking }
+    if !steps.is_empty() { kit.elem(mut h, "span", [("class", "more")], steps_in_words(steps)) }
+    if failed > 0 { kit.badge(mut h, .Bad, "$failed failed") }
+    kit.close(mut h, "summary")
+    kit.open(mut h, "div", [("class", "turn-work-body"), ("data-ignore-morph", "")])
+    kit.end(mut h)
+    kit.close(mut h, "details")
+    for i in hidden {
+        if !i.files.is_empty() { w.draw_viewed_images(mut h, i) }
+    }
+}
+
+/// How long the turn worked, or a piece of it after somebody said something.
+priv fn fold_words(of: Option<Turn>, k: u64, piece: Vec<Item>) -> str {
+    let .Some(t) = of else { return "Worked" }
+    let from = t.started
+    let to = t.ended
+    if k > 0 && !piece.is_empty() {
+        from = piece[0].at
+        to = piece[piece.len() - 1].at
+    }
+    let took = if from > 0 && to > from { to - from } else { 0 }
+    let long = if took < 1000 { "" } else { " ${kit.duration(took / 1000 * 1000)}" }
+    if t.state == .Stopped && k == 0 { return if long.is_empty() { "You stopped this answer" } else { "You stopped after$long" } }
+    if long.is_empty() { return "Worked" }
+    if k > 0 { "Went on for$long" } else { "Worked for$long" }
+}
+
+/// The items of one turn that are shown now.
+pub fn World.items_of(w: World, thread: str, turn: str) -> Vec<Item> {
+    let ids: Vec<str> = []
+    for id in w.shown_items(thread) { if w.items.find(id) is .Some(x) { if x.turn == turn { ids.push(id.clone()) } } }
+    w.items_named(ids)
+}
+priv fn World.items_named(w: World, ids: Vec<str>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for id in ids { if w.items.rows.get_cloned(id) is .Some(i) { out.push(w.with_output(i)) } }
+    out
+}
+
+/// A command that runs has the newest part of its output beside it, which no document keeps.
+pub fn World.with_output(w: World, i: Item) -> Item {
+    if i.kind != .Command || i.done || !w.ops_streams(i.thread) { return i.clone() }
+    let .Some(p) = w.partial.get_view(i.id) else { return i.clone() }
+    Item { output: p.text.clone(), log: if p.cut { "cut" } else { "" }, ..i.clone() }
+}
+
+/// A turn and the ids of its items that are shown now.
+pub struct TurnIds { pub turn: str, pub items: Vec<str> = [] }
+
+/// All shown turns of a thread in order. It reads the thread once, however long it is.
+pub fn World.turns_of(w: World, thread: str) -> Vec<TurnIds> {
+    let out: Vec<TurnIds> = []
+    let place: Map<str, u64> = Map.new()
+    for id in w.shown_items(thread) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if place.lookup(i.turn) is .Some(at) {
+            out[at].items.push(id.clone())
+            continue
+        }
+        place.insert(i.turn.clone(), out.len())
+        out.push(TurnIds { turn: i.turn.clone(), items: [id.clone()] })
+    }
+    out
+}
+
+/// The items for drawing a turn. The steps of a turn that is over are only counted, so they come without what went in and out:
+/// that can be megabytes.
+pub fn World.items_to_draw(w: World, turn: str, ids: Vec<str>) -> Vec<Item> {
+    let over = match w.turns.find(turn) { .Some(t) => t.ended > 0, .None => true }
+    if !over { return w.items_named(ids) }
+    let out: Vec<Item> = []
+    for id in ids {
+        let .Some(i) = w.items.find(id) else { continue }
+        let step = i.author == .Model && i.shows.is_empty() && match i.kind { .Thinking | .Tool | .Command | .Edit => true, _ => false }
+        if !step {
+            if w.items.rows.get_cloned(id) is .Some(whole) { out.push(move whole) }
+            continue
+        }
+        out.push(Item {
+            id: i.id.clone(), thread: i.thread.clone(), turn: i.turn.clone(), n: i.n, kind: i.kind, tool: i.tool.clone(),
+            input: if i.input.len() <= STEP_INLINE { i.input.clone() } else { "" }, done: i.done, failed: i.failed, took: i.took, files: i.files.clone(), at: i.at,
+        })
+    }
+    out
+}
+
+/// `/t/<thread>/work/<turn>/<piece>` is what a fold hides, and `/t/<thread>/step/<item>` one long step.
+pub fn World.turn_work_act(w: World, q: Req, t: Thread) -> Reply needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    if q.at(2) == "step" {
+        let .Some(i) = w.items.rows.get_cloned(q.at(3)) else { return .Missing }
+        if i.thread != t.id { return .Missing }
+        w.draw_step(mut h, i, true, q.asked("all") == "1")
+        return .Draw(h.finish().into_str())
+    }
+    let k = std.num.parse_u64(q.at(4)) ?? 0
+    let pieces = pieces_of(w.work_items(t.id, q.at(3)))
+    if k >= pieces.len() { return .Missing }
+    let answer = answer_in(pieces[k])
+    let run: Vec<Item> = []
+    for i in pieces[k] {
+        if !folds(i) || i.id == answer { continue }
+        if is_step(i) {
+            run.push(i.clone())
+            continue
+        }
+        w.draw_group(mut h, run)
+        run = []
+        w.draw_item(mut h, i)
+    }
+    w.draw_group(mut h, run)
+    .Draw(h.finish().into_str())
+}
+
+/// The id of the fold that hides an item, or empty when the item is on the page by itself.
+pub fn World.fold_of(w: World, thread: str, item: str) -> str {
+    let .Some(i) = w.items.find(item) else { return "" }
+    let turn = i.turn.clone()
+    match w.turns.find(turn) { .Some(t) => if t.ended == 0 { return "" }, .None => {} }
+    let pieces = pieces_of(w.work_items(thread, turn))
+    for k in 0..pieces.len() {
+        let answer = answer_in(pieces[k])
+        for x in pieces[k] { if x.id == item { return if folds(x) && x.id != answer { "w-$turn-$k" } else { "" } } }
+    }
+    ""
+}
+
+/// The items of a turn as its page draws them. The page of a room leaves out what the others said.
+priv fn World.work_items(w: World, thread: str, turn: str) -> Vec<Item> {
+    let all = w.items_of(thread, turn)
+    let prompt = match w.turns.find(turn) { .Some(t) => t.prompt.clone(), .None => "" }
+    let hidden = match w.threads.find(thread) { .Some(t) => !t.room.is_empty(), .None => false }
+    if !hidden { return all }
+    all.filter { i => !(i.id == prompt && i.from.is_empty()) }
+}
+
+/// Many tools are behind one that finds them and one that calls them. People see the tool that was really called.
+pub fn called(i: Item) -> Item {
+    if i.kind != .Tool || i.tool.replace("mcp__ichor__", "") != "tool_call" { return i.clone() }
+    let wrapper = std.json.Value.parse(i.input) ?? .Null
+    let name = jtext(wrapper, "name")
+    if name.is_empty() { return i.clone() }
+    let args = wrapper.get("arguments") ?? .Null
+    // The arguments are an object or the same as a text.
+    let input = if args.is_object() { args.encode() } else { args.as_str() ?? "" }
+    Item { tool: name.clone(), text: name, input, ..i.clone() }
+}
+
+/// A step with all of its details in it and nothing that leads anywhere, for guests.
+pub fn command_row(i: Item) -> kit.CommandRow {
+    kit.CommandRow { command: if i.input.is_empty() { i.tool.clone() } else { i.input.clone() }, about: i.purpose.clone(), output: i.output.clone(), done: i.done, failed: i.failed, exit: i.exit, took: i.took }
+}
+pub fn tool_row(step: Item) -> kit.ToolRow {
+    let i = called(step)
+    kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed }
+}
+
+/// A step as a row. A long one says where the rest of it comes from, unless `here`. `whole` shows all of a long output.
+pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, whole: bool = false) {
+    let i = called(step)
+    let later = if !here && i.done && i.input.len() + i.output.len() + i.text.len() > STEP_INLINE { "/t/${i.thread}/step/${i.id}" } else { "" }
+    let s = Shelf { kind: "t", id: i.thread.clone() }
+    let links = s.links()
+    // Where the thread works on its server. Paths in it are shown from there.
+    let root = w.pref(.Thread(i.thread.clone()), "folder")
+    match i.kind {
+        .Thinking => kit.thought(mut h, "item", i.text, true, later)
+        .Command => kit.command(mut h, "item", kit.CommandRow {
+            command: if i.input.is_empty() { i.tool.clone() } else { i.input.clone() }, about: i.purpose.clone(), output: i.output.clone(),
+            done: i.done, failed: i.failed, exit: i.exit, took: i.took, log: i.log.clone(), whole, all: "/t/${i.thread}/step/${i.id}?all=1", links, later,
+        })
+        .Edit if i.output.starts_with("diff ") || i.output.starts_with("--- ") || i.output.starts_with("@@") => {
+            kit.patch(mut h, "item.patch", if root.is_empty() { i.output.clone() } else { i.output.replace("a$root/", "a/").replace("b$root/", "b/") })
+            let kept = match w.threads.find(i.thread) { .Some(t) => !t.project.is_empty() || !t.bot.is_empty(), .None => false }
+            if kept {
+                kit.div(mut h, "step-foot")
+                kit.button(mut h, "item.diff", "Open diff", "diff/green", .Ghost, .Go("/t/${i.thread}?panel=changes"))
+                kit.end(mut h)
+            }
+        }
+        _ => {
+            let (sentence, page) = w.tool_sentence(i)
+            let (target, label) = w.tool_destination(i)
+            kit.tool(mut h, "item", kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed, links, sentence, page, logo: w.mcp_tool_logo(i), later, target, label, root })
+        }
+    }
+    if i.kind == .Tool || i.kind == .Command || i.kind == .Edit { w.draw_viewed_images(mut h, i) }
+}
+
+/// "Working for 1 min 5 s · Run the tests". The script of the page lets the clock run.
+pub fn World.draw_working(w: World, mut h: http.HtmlBuf, t: Turn, items: Vec<Item>) needs { std.sys.Clock } {
+    if t.state == .Queued || is_over(t) { return }
+    let age = if t.started > 0 && now() > t.started { now() - t.started } else { 0 }
+    let step = ""
+    let word = "Working"
+    if !items.any({ i => i.author == .Model }) {
+        word = "Thinking"
+        for id in w.partial.keys() { if w.partial.get_view(id) is .Some(p) && p.turn == t.id { word = "Working"; break } }
+    }
+    for i in items { if i.kind == .Notice && i.tool == "compact" && !i.done { word = "Compacting" } }
+    for i in items { if i.author == .Model { step = if !i.done { step_name(i) } else { "" } } }
+    kit.open(mut h, "div", [("class", "working"), ("data-age", "$age"), ("data-word", word.clone())])
+    h.raw("<span class=\"dot busy\"></span>")
+    let waits = w.aside_words(t.id)
+    if !waits.is_empty() {
+        // The answer is there, and work beside it goes on.
+        kit.elem(mut h, "span", [("class", "now")], waits)
+        kit.end(mut h)
+        return
+    }
+    kit.elem(mut h, "span", [("class", "num clock")], if age >= 1000 { "$word for ${kit.duration(age / 1000 * 1000)}" } else { word })
+    if !step.is_empty() { kit.elem(mut h, "span", [("class", "now")], short(step, 90)) }
+    kit.end(mut h)
+}
+
+priv fn step_name(i: Item) -> str {
+    match i.kind {
+        .Command => if i.purpose.is_empty() { one_line(kit.without_shell(if i.input.is_empty() { i.tool.clone() } else { i.input.clone() })) } else { i.purpose.clone() }
+        _ => kit.tool_words(i.tool)
+    }
+}

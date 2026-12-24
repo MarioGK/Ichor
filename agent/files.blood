@@ -4,16 +4,25 @@ namespace agent
 
 priv const HOUR_MS: u64 = 3_600_000
 
-pub fn file_work(setup: Setup, place: wire.Place, folder: str, work: wire.FileWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn file_work(setup: Setup, place: wire.Place, folder: str, base: str, work: wire.FileWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match work {
-        .Peek { path } => {
-            let full = inside(folder, path)?
+        .Look { path } => read_text(somewhere(setup, folder, path, true)?)?
+        .Tree { folders } => std.json.encode(twigs_of(setup, folder, !base.is_empty(), folders))
+        .Stamps { folders, files } => std.json.encode(stamps(setup, folder, folders, files))
+        .Names { text, limit } => std.json.encode(names_like(setup, folder, !base.is_empty(), text, limit)?)
+        .Lines { text, case, word, regex, limit } => std.json.encode(lines_with(setup, folder, !base.is_empty(), Wanted { text: text.clone(), case, word, regex, limit })?)
+        .Inside { path } => std.json.encode(archive_names(somewhere(setup, folder, path, true)?)?)
+        .Unpack { path, inside: name, most } => unpack_one(setup, somewhere(setup, folder, path, true)?, name, std.num.min(most, wire.PART_BYTES))?
+        .Rows { path, table, from } => std.json.encode(table_rows(somewhere(setup, folder, path, true)?, table, from)?)
+        .Where { path } => inside(folder, path)?
+        .Peek { path, outside } => {
+            let full = somewhere(setup, folder, path, outside)?
             let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
             if st.kind != .File && st.kind != .Dir { fail Refused { text: "This is not a file." } }
             std.json.encode(wire.FileInfo { folder: st.kind == .Dir, size: st.len })
         }
-        .Give { id, path, from, size } => {
-            give_piece(setup, id, inside(folder, path)?, from, std.num.min(size, wire.PIECE))?
+        .Give { id, path, from, size, outside } => {
+            give_piece(setup, id, somewhere(setup, folder, path, outside)?, from, std.num.min(size, wire.PIECE))?
             ""
         }
         .Take { id, key, path, from, total, over } => {
@@ -100,7 +109,7 @@ priv fn piece_call(setup: Setup, move req: http.ClientRequest) -> http.ClientRes
     let resp = try {
         let ready = (move req).with_bearer(setup.token)?.with_max_response_bytes(wire.PIECE * 2)
         http.Client.execute(ready)?
-    } catch { _ => fail Refused { text: "The connection to Noe was lost. Try again." } }
+    } catch { _ => fail Refused { text: "The connection to Ichor was lost. Try again." } }
     // Whoever wanted the piece is gone.
     if !resp.is_ok() { fail Refused { text: "Nobody waits for this file any more." } }
     resp
@@ -206,52 +215,42 @@ pub fn add_files(setup: Setup, mut told: wire.Turn, mut images: Vec<str>) needs 
     if !lines.is_empty() { told.prompt.push("\n\nThe person attached these files. Read them where they are:$lines") }
 }
 
-/// The files of a folder before a turn: a Git tree, or without Git the size and time of each file.
-pub struct FilesBefore { tree: str = "", stamps: Map<str, str> = Map.new(), skip: bool = false }
+/// A message for a running turn, with the places of its files. Every provider reads a picture that it knows the path of, so no
+/// turn has to be stopped for one.
+pub fn steer_text(setup: Setup, order: str, text: str, images: Vec<wire.Attachment>, files: Vec<wire.Attached>) -> str needs { std.sys.Fs } {
+    if images.is_empty() && files.is_empty() { return text.clone() }
+    let told = wire.Turn { id: "", thread: "", place: .Packs, provider: .Claude, model: "", prompt: text.clone(), files: files.clone() }
+    let shown = write_images("${setup.data}/images/$order", images) ?? []
+    add_files(setup, mut told, mut shown)
+    for path in shown { told.prompt.push("\nLook at the image at $path") }
+    told.prompt
+}
+
+/// The files of a folder before a turn: a snapshot, and without Git also the size and time of each file.
+pub struct FilesBefore { kept: wire.Snapshot = wire.Snapshot {}, stamps: Map<str, str> = Map.new(), plain: bool = false, skip: bool = false }
 
 priv const LISTED: u64 = 200
 priv const WALKED: u64 = 5000
 
-/// A turn that Noe commits lists its files by the commit, so there is nothing to remember.
+/// A turn that Ichor commits lists its files by the commit, so there is nothing to remember.
 pub fn files_before(setup: Setup, folder: Folder, turn: wire.Turn) -> FilesBefore needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    if folder.base.is_empty() { return FilesBefore { stamps: stamps_of(folder.path) } }
-    if !turn.commit.is_empty() { return FilesBefore { skip: true } }
-    let tree = file_tree_of(setup, folder.path)
-    FilesBefore { skip: tree.is_empty(), tree }
+    if !turn.commit.is_empty() && !folder.base.is_empty() { return FilesBefore { skip: true } }
+    let plain = folder.base.is_empty()
+    FilesBefore { kept: snapshot_before(setup, folder, turn), stamps: if plain { stamps_of(folder.path) } else { Map.new() }, plain }
 }
 
-/// Puts what the turn made or changed into its end. Deleted files have nothing to show.
-pub fn list_files(setup: Setup, folder: Folder, before: FilesBefore, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Puts what the turn made or changed into its end. `End.files` leaves out deleted files, because they have nothing to show.
+pub fn list_files(setup: Setup, folder: Folder, turn: wire.Turn, before: FilesBefore, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let found: Vec<str> = end.files.clone()
-    if !before.tree.is_empty() {
-        let after = file_tree_of(setup, folder.path)
-        if !after.is_empty() && after != before.tree {
-            found = zero_list(git(setup, folder.path, ["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", before.tree.clone(), after]) ?? "")
-        }
-    } else if !before.skip {
+    if !before.skip { snapshot_after(setup, folder, turn, before.kept, mut end) }
+    if before.plain {
         stamps_of(folder.path).for_each({ path, stamp => if (before.stamps.get_cloned(path) ?? "") != stamp { found.push(path.clone()) } })
         found.sort()
+    } else {
+        for r in end.repos { for f in r.files { if f.status != "D" { found.push(if r.path.is_empty() { f.path.clone() } else { "${r.path}/${f.path}" }) } } }
     }
     end.files = []
     for path in found { if end.files.len() < LISTED && has("${folder.path}/$path") { end.files.push(path.clone()) } }
-}
-
-/// Everything in a worktree as a Git tree, new files included. A copy of the index leaves the real one alone.
-priv fn file_tree_of(setup: Setup, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    let index = "${setup.data}/tmp/turn-${digest(path)[0..12]}-${std.sys.Clock.now()}"
-    let tree = try {
-        let real = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
-        make_folder("${setup.data}/tmp")?
-        let _ = try std.sys.Fs.copy_file(real, index)
-        let added = git_raw(setup, path, ["add", "-A"], index)?
-        if !(added.status is .Code { code: 0 }) { "" } else {
-            let out = git_raw(setup, path, ["write-tree"], index)?
-            if out.status is .Code { code: 0 } { out.stdout.trim() } else { "" }
-        }
-    } catch { Refused { .. } => "" }
-    let _ = try std.sys.Fs.remove(index)
-    let _ = try std.sys.Fs.remove("$index.lock")
-    tree
 }
 
 priv fn stamps_of(root: str) -> Map<str, str> needs { std.sys.Fs } {

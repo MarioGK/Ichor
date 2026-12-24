@@ -2,7 +2,7 @@
 namespace brain
 
 /// Draws the changed parts and sends them to the pages that listen. Many changes in a row become one drawing.
-pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>) needs { http.SseHub, std.sys.Clock } {
+pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { http.SseHub, std.sys.Clock } {
     while !stop.load(.Relaxed) {
         std.sys.Clock.sleep(std.time.millis(25))
         let out: Vec<(str, http.SseFrame)> = []
@@ -14,7 +14,7 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
                 if part.starts_with("orders:") {
                     let host = part[7..part.len()].clone()
                     for o in w.orders.get_cloned(host) ?? [] {
-                        out.push(("host:$host", http.SseFrame { event: "order", id: o.id.clone(), data: std.json.encode(o) }))
+                        out.push(("orders:$host", http.SseFrame { event: "order", id: o.id.clone(), data: std.json.encode(o) }))
                     }
                     continue
                 }
@@ -22,10 +22,21 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
                     w.note_sent(d.topic)
                     out.push((d.topic.clone(), patch(d.html.as_str())))
                 }
-                if part.starts_with("file:") { let _ = w.seen.remove(part) }
             }
         }
-        for f in out { let _ = http.SseHub.publish(f.0, f.1) }
+        send_frames(world, out)
+    }
+}
+
+/// Sends frames to everybody who listens. Who chose a region gets the same frames in its way, see `region.blood`.
+pub fn send_frames(world: std.sync.Shared<std.sync.Mutex<World>>, frames: Vec<(str, http.SseFrame)>) needs { http.SseHub } {
+    if frames.is_empty() { return }
+    let regions: Vec<str> = []
+    world.with_mutex { mut w => regions = w.look.regions.items() }
+    for f in frames {
+        let _ = http.SseHub.publish(f.0, f.1)
+        if f.1.event != "datastar-patch-elements" { continue }
+        for r in regions { let _ = http.SseHub.publish(topic_for(f.0, r), http.SseFrame { event: f.1.event.clone(), data: region_of(r).html(f.1.data) }) }
     }
 }
 
@@ -36,11 +47,18 @@ pub fn patch(html: str) -> http.SseFrame {
     http.SseFrame { event: "datastar-patch-elements", data: "elements ${lines.replace("\n", "\nelements ")}" }
 }
 
-/// Sends the journal to TerraScale. While it does not answer, Noe goes on and the pages say so.
+/// Sends the journal to TerraScale. While it does not answer, Ichor goes on and the pages say so.
 pub fn save(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>) needs { store.Db, std.sys.Clock, std.sys.Stdio } {
     let wait: i64 = 100
     loop {
         let ending = stop.load(.Relaxed)
+        // Only this task grants the backup reader a stable view. Writes still reach the journal.
+        let paused = false
+        world.with_mutex { mut w => paused = w.backups.pause_sender() }
+        if !ending && paused {
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
+        }
         let left = store.Db.send() catch {
             store.DbError { status, message } => {
                 std.sys.Stdio.eprintln("TerraScale: $status $message")

@@ -1,0 +1,68 @@
+/// What a server says about the machine it runs on.
+namespace wire
+
+/// Facts that stay the same while the agent runs. They come with the greeting.
+@derive(std.Json, std.Eq)
+pub struct Machine {
+    /// `server`, `cloud`, `linux`, `desktop` or `laptop`.
+    pub kind: str = "",
+    /// `linux`, and `x86_64` or `arm64`.
+    pub os: str = "",
+    pub arch: str = "",
+    pub cores: u64 = 0,
+    /// The user of the agent, and the addresses of this machine in its networks, for people who sign in there.
+    pub user: str = "",
+    pub addresses: Vec<str> = [],
+    /// The address of Ichor that the agent uses, and all that it knows.
+    pub route: str = "",
+    pub routes: Vec<str> = [],
+    /// Whether it can install another version by itself.
+    pub updates: bool = false,
+    /// The supervisor can start a replacement before the current worker finishes.
+    pub standby: bool = false,
+    /// Why the last update did not work, as the service of the agent says it.
+    pub problem: str = "",
+    /// It knows `Do.Service` and `Question.Service`, and what belongs to it.
+    pub reaches: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+/// `own` is the one with the folder of the agent.
+pub struct Disk { pub mount: str, pub total: u64 = 0, pub free: u64 = 0, pub own: bool = false }
+
+/// How the machine copes. The waiting times come from Linux (`/proc/pressure`), in hundredths of a percent.
+@derive(std.Json, std.Eq)
+pub struct Strain {
+    /// Some work, or all of it, waited for memory in the last 10 seconds.
+    pub memory_some: u64 = 0,
+    pub memory_full: u64 = 0,
+    /// Some work waited for a processor, and all of it for a disk, in the last minute.
+    pub cpu_some: u64 = 0,
+    pub io_full: u64 = 0,
+    /// The load of the last minute, in hundredths.
+    pub load: u64 = 0,
+    /// Seconds since the machine started.
+    pub up: u64 = 0,
+    /// Milliseconds in which the agent could not run, although it wanted to. Said once.
+    pub froze: u64 = 0,
+    pub disks: Vec<Disk> = [],
+    /// The threads whose programs take most memory and most processor time, at most six.
+    pub heavy: Vec<Heavy> = [],
+}
+
+/// `cpu` is hundredths of one processor.
+@derive(std.Json, std.Eq)
+pub struct Heavy { pub thread: str, pub memory: u64 = 0, pub cpu: u64 = 0 }
+
+/// A line of a file in `fleet-feeds`, and where it begins.
+@derive(std.Json, std.Eq)
+pub struct FeedLine { pub at: u64, pub text: str }
+
+/// What an agent does with its own service.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ServiceStep {
+    /// Ends the agent, and its service starts it again.
+    Restart,
+    /// Stops the service and takes it out of the start of the machine. Folders of threads stay.
+    Remove,
+}

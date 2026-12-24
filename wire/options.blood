@@ -1,0 +1,39 @@
+/// What people can choose about a model besides its effort, such as its speed or the size of its context. The agent says
+/// it with each model, the brain draws it, and the choice travels in `Turn.options`.
+namespace wire
+
+/// One choice of a model. Without `choices` it is a switch with the values `on` and `off`.
+@derive(std.Json, std.Eq)
+pub struct Knob {
+    pub id: str,
+    pub name: str = "",
+    pub about: str = "",
+    pub choices: Vec<KnobChoice> = [],
+    /// What it has when nobody chooses. Empty leaves it to the provider.
+    pub usual: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct KnobChoice { pub id: str, pub name: str = "", pub about: str = "" }
+
+/// Names that the brain and all agents know. A provider can have others.
+pub const SPEED: str = "speed"
+pub const CONTEXT: str = "context"
+
+/// The value of an option in a turn, or nothing.
+pub fn option_of(options: Vec<Pair>, id: str) -> str {
+    for o in options { if o.name == id { return o.value.clone() } }
+    ""
+}
+
+/// A price of the public list, in millionths of a dollar for a million tokens. `fast` and `ultrafast` are percent of the
+/// usual price, so 200 costs twice as much. 0 is unknown.
+@derive(std.Json, std.Eq)
+pub struct ListPrice { pub model: str, pub input: u64 = 0, pub cached: u64 = 0, pub written: u64 = 0, pub output: u64 = 0, pub fast: u64 = 0, pub ultrafast: u64 = 0, pub context: u64 = 0, pub efforts: Vec<str> = [], pub effort: str = "", pub audio: bool = false }
+
+/// What a program used on one day of a conversation outside of Ichor.
+@derive(std.Json, std.Eq)
+pub struct Past { pub provider: str, pub host: str = "", pub session: str = "", pub day: u64 = 0, pub speed: str = "", pub last: u64 = 0, pub used: Used = Used {} }
+/// The answer to `ProgramTask.History`. `more` says that some files are still to be read, and `unread` that some cannot be.
+@derive(std.Json)
+pub struct PastUse { pub rows: Vec<Past> = [], pub files: u64 = 0, pub more: bool = false, pub unread: u64 = 0 }

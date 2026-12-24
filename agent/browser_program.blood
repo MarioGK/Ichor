@@ -1,4 +1,4 @@
-/// Finds Chromium on this server, or downloads the one that this version of Noe was made with.
+/// Finds Chromium on this server, or downloads the one that this version of Ichor was made with.
 namespace agent
 
 priv const CHROMIUM_VERSION: str = "153.0.8010.12"
@@ -26,7 +26,7 @@ priv fn browser_build() -> Option<BrowserBuild> {
 
 /// The program to start. The usual places come first, then the folder of Playwright, then the own download.
 pub fn browser_program(crew: Crew, home: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
-    if std.sys.Env.var_non_empty("NOE_BROWSER_PROGRAM") is .Some(path) { return path }
+    if std.sys.Env.var_non_empty("ICHOR_BROWSER_PROGRAM") is .Some(path) { return path }
     for name in ["chromium", "google-chrome", "google-chrome-stable"] {
         // A snap cannot use the pipe, and a shim of a version manager needs another home folder.
         if std.sys.which(name, .BinaryOnly) is .Some(path) && !path.contains("/snap/") && !path.contains("/shims/") { return path }
@@ -44,7 +44,7 @@ pub fn browser_program(crew: Crew, home: str) -> str needs { std.sys.Process, st
         // The last one is the newest version.
         if !found.is_empty() { return found[found.len() - 1].clone() }
     }
-    let .Some(build) = browser_build() else { fail Refused { text: "There is no Chromium on this server. Install one, or name it in NOE_BROWSER_PROGRAM." } }
+    let .Some(build) = browser_build() else { fail Refused { text: "There is no Chromium on this server. Install one, or name it in ICHOR_BROWSER_PROGRAM." } }
     let folder = "$home/chromium-$CHROMIUM_VERSION"
     let program = "$folder/${build.program}"
     if has(program) { return program }

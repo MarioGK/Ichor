@@ -31,6 +31,12 @@ pub struct Browser {
     priv sent: Vec<str> = [],
     priv asked: Vec<str> = [],
     priv moved: bool = false,
+    /// The URL reported by Chrome when a link opens a new window.
+    pub opened_url: str = "",
+    /// When a step needs to see the content of a new tab, let it finish loading before closing it.
+    priv watched_url: str = "",
+    priv watched_title: str = "",
+    priv watched_tab: str = "",
     priv address: str = "",
     /// The page itself, not a frame in it.
     priv frame: str = "",
@@ -39,10 +45,16 @@ pub struct Browser {
     priv chooser: u64 = 0,
     /// A status of 400 or above that the current step wants to see.
     priv allowed: u64 = 0,
+    /// The current step stopped Ichor on purpose, so requests that fail are no mistake.
+    priv offline: bool = false,
+    /// Requests may fail, because the step took the connection away. See `Browser.cut`.
+    pub away: bool = false,
+    /// Keys that are held down, as the protocol counts them.
+    pub held: u64 = 0,
 
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
-    priv used: Set<str>,
+    pub used: Set<str>,
     /// Fields that have a new value which no request has carried yet.
     priv typed: Vec<Typed> = [],
 
@@ -69,9 +81,9 @@ pub enum Effect {
 }
 
 @derive(std.Json)
-priv struct Spot { ok: bool = false, why: str = "", x: f64 = 0.0, y: f64 = 0.0, kind: str = "" }
+pub struct Spot { pub ok: bool = false, pub why: str = "", pub x: f64 = 0.0, pub y: f64 = 0.0, pub kind: str = "" }
 @derive(std.Json)
-priv struct FieldState { sent: str = "", value: str = "" }
+pub struct FieldState { pub sent: str = "", pub value: str = "" }
 
 // --- Start and stop ---
 
@@ -88,19 +100,23 @@ pub fn chromium() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     ])
 }
 
-pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+/// `more` are flags for the devices of this machine, such as its microphone.
+pub fn Browser.start(folder: str, shots: str, more: Vec<str> = []) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
     let file = chromium() ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
     let profile = "$folder/browser"
     make_folder("$profile/tmp")?
     make_folder(shots)?
-    let program = Program.start("The browser", file, [
+    let args: Vec<str> = [
         "--headless", "--remote-debugging-port=0", "--user-data-dir=$profile", "--no-first-run", "--no-default-browser-check",
         "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
         "--disable-gpu", "--hide-scrollbars", "--mute-audio", "--password-store=basic", "--use-mock-keychain",
         "--force-color-profile=srgb", "--lang=en-US",
         // A mouse, so that pages behave as on a desk. Without this Enter makes a new line, as on a phone.
-        "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2", "about:blank",
-    ], bare_env(profile), folder, "$folder/browser.log")?
+        "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
+    ]
+    args.append_cloned(more)
+    args.push("about:blank")
+    let program = Program.start("The browser", file, args, bare_env(profile), folder, "$folder/browser.log")?
     let conn = connect(mut program, "$profile/DevToolsActivePort") catch {
         f => {
             Program.stop(move program)
@@ -165,7 +181,7 @@ pub fn Browser.stop(move b: Browser) needs { Drive } {
 // --- The protocol ---
 
 /// Calls a method and returns its result as JSON.
-priv fn Browser.call(mut b: Browser, method: str, params: str) -> str needs { Drive } fails { Fault } {
+pub fn Browser.call(mut b: Browser, method: str, params: str) -> str needs { Drive } fails { Fault } {
     let id = b.send(method, params)?
     // A screenshot on an overloaded machine takes seconds.
     let end = ticks() + 60_000
@@ -216,7 +232,7 @@ priv fn Browser.listen(mut b: Browser, ms: u64) -> bool needs { Drive } fails { 
 }
 
 /// Takes everything that has arrived.
-priv fn Browser.drain(mut b: Browser) needs { Drive } fails { Fault } {
+pub fn Browser.drain(mut b: Browser) needs { Drive } fails { Fault } {
     while b.listen(1)? {}
 }
 
@@ -274,13 +290,15 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             b.carry(url, r.str_or("postData", "")?)
             // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
             // of the person.
-            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
+            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Ichor-Early")?.is_some() || h.opt_field("ichor-early")?.is_some(), .None => false }
             // The page in a closed frame gets its answer elsewhere, and nobody says so here.
+            // The end of a script of a worker is told to the worker and not to the page.
+            if url.ends_with("/worker.js") || url.ends_with("/libheif.js") { return }
             if p.str_or("type", "")? != "Document" || p.str_or("frameId", "")? == b.frame {
                 b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
                 b.asked_by.insert(p.str_or("requestId", "")?, p.str_or("loaderId", "")?)
             }
-            if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
+            if !early && !url.ends_with("/notify/look") && !url.contains("/stamps?") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
             let id = p.str_or("requestId", "")?
@@ -295,10 +313,12 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = b.open_requests.remove(p.str_or("requestId", "")?) ?? "a request"
             let why = p.str_or("errorText", "")?
             // The browser itself ends requests when it leaves a page.
-            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" {
+            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline && !b.away && !foreign_icon(line) {
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
+        // A link with rel=noopener can create a tab without an openerId on Target.targetCreated.
+        "Page.windowOpen" => { b.opened_url = p.str_or("url", "")?; b.moved = true }
         "Page.fileChooserOpened" => { b.chooser = p.opt_u64("backendNodeId")? ?? 0 }
         "Page.frameNavigated" => {
             let f = p.field("frame")?
@@ -332,9 +352,15 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             // The page stands still until the dialog is answered, so nobody waits for this call.
             let _ = b.send("Page.handleJavaScriptDialog", "{\"accept\":$yes}")?
         }
-        "Target.targetCreated" => {
+        "Target.targetCreated" | "Target.targetInfoChanged" => {
             let t = p.field("targetInfo")?
-            if t.str_or("type", "")? == "page" && t.opt_str("openerId")?.is_some() {
+            if t.str_or("type", "")? != "page" { return }
+            if !b.watched_url.is_empty() {
+                if t.str_or("url", "")? == b.watched_url && t.str_or("targetId", "")? != b.page {
+                    b.watched_title = t.str_or("title", "")?
+                    b.watched_tab = t.str_or("targetId", "")?
+                }
+            } else if method == "Target.targetCreated" && t.opt_str("openerId")?.is_some() {
                 b.moved = true
                 let _ = b.send("Target.closeTarget", "{\"targetId\":\"${t.str_or("targetId", "")?}\"}")?
             }
@@ -404,10 +430,10 @@ fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault }
     }
 }
 
-priv fn decoded<T: std.Json>(json: str) -> T fails { Fault } {
+pub fn decoded<T: std.Json>(json: str) -> T fails { Fault } {
     std.json.decode<T>(json) catch { e => fail Fault.Wrong("the page answered $json: $e") }
 }
-priv fn quoted(text: str) -> str { std.json.encode(text) }
+pub fn quoted(text: str) -> str { std.json.encode(text) }
 
 /// Opens an address and waits until the page is there.
 pub fn Browser.open(mut b: Browser, url: str) needs { Drive } fails { Fault } {
@@ -427,6 +453,20 @@ pub fn Browser.size(mut b: Browser, width: u64, height: u64) needs { Drive } fai
     let _ = b.call("Emulation.setDeviceMetricsOverride", "{\"width\":$width,\"height\":$height,\"deviceScaleFactor\":1,\"mobile\":$phone}")?
     b.width = width
     b.height = height
+    // The page hears of it a moment later. A place that was measured before would be a wrong one.
+    let end = ticks() + b.patience_ms
+    while !decoded<bool>(b.ask("innerWidth === $width || document.documentElement.clientWidth === $width")?)? && ticks() < end { let _ = b.listen(20)? }
+}
+
+/// The mode of the device: `light` or `dark`.
+pub fn Browser.scheme(mut b: Browser, mode: str) needs { Drive } fails { Fault } {
+    let _ = b.call("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":${quoted(mode)}}]}")?
+}
+
+/// The system that the browser says it runs on, such as "MacIntel". It holds from the next page on.
+pub fn Browser.platform(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    let agent = b.words_of("navigator.userAgent")?
+    let _ = b.call("Emulation.setUserAgentOverride", "{\"userAgent\":${quoted(agent)},\"platform\":${quoted(name)}}")?
 }
 
 /// Sets a cookie that scripts cannot read, as the sign-in does.
@@ -473,7 +513,8 @@ pub fn Browser.gone(mut b: Browser, text: str, within: str = "") needs { Drive }
 /// Waits until a JavaScript condition is true. `what` says it in words. For what the other functions cannot express.
 pub fn Browser.wait_for(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
-    while !decoded<bool>(b.ask("!!($condition)")?)? {
+    // A promise itself is always true, so its value counts.
+    while !decoded<bool>(b.ask("Promise.resolve($condition).then(x => !!x)")?)? {
         if ticks() > end { fail Fault.Wrong("waited ${b.patience_ms / 1000} seconds: $what") }
         let _ = b.listen(40)?
     }
@@ -513,6 +554,9 @@ pub fn Browser.click_and_answer(mut b: Browser, control: str, yes: bool, effect:
 /// The current step wants an answer with this status, for example 422 for a wrong form. The next `step` ends that.
 pub fn Browser.allow_status(mut b: Browser, status: u64) { b.allowed = status }
 
+/// Between stopping and starting Ichor with a page open, requests fail and that is no mistake.
+pub fn Browser.expect_offline(mut b: Browser, on: bool) { b.offline = on }
+
 priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
     let spot = b.reach(control, text)?
     b.begin(control, text)?
@@ -549,8 +593,88 @@ pub fn Browser.drag(mut b: Browser, control: str, text: str, onto: str) needs { 
     b.check()?
 }
 
+/// Presses on the control with one text, moves to the one with another and lets go there, as when somebody marks several
+/// lines.
+pub fn Browser.sweep(mut b: Browser, control: str, text: str, onto: str) needs { Drive } fails { Fault } {
+    let to = b.reach(control, onto)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=5 {
+        let part = i.to_f64() / 5.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + (to.x - from.x) * part},\"y\":${from.y + (to.y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${to.x},\"y\":${to.y}}")?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+/// Drags a control onto the middle of what a CSS selector finds.
+pub fn Browser.drag_onto(mut b: Browser, control: str, text: str, css: str) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    b.pull_mouse(from, at[0], at[1])?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+/// Drags a control by some pixels, such as the bar between two columns.
+pub fn Browser.pull(mut b: Browser, control: str, right: f64) needs { Drive } fails { Fault } {
+    let from = b.reach(control, "")?
+    b.begin(control, "")?
+    b.pull_mouse(from, from.x + right, from.y)?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+priv fn Browser.pull_mouse(mut b: Browser, from: Spot, x: f64, y: f64) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${from.x + (x - from.x) * part},\"y\":${from.y + (y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":$x,\"y\":$y}")?
+}
+
+/// Clicks a control with another button of the mouse, `right` or `middle`.
+pub fn Browser.press_on(mut b: Browser, button: str, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
+    let at = b.reach(control, text)?
+    b.begin(control, text)?
+    let place = "\"button\":\"$button\",\"clickCount\":1,\"x\":${at.x},\"y\":${at.y}"
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${at.x},\"y\":${at.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",$place}")?
+    b.wait_effect(control, effect)?
+    b.settle()?
+    b.check()?
+}
+
+/// Writes at the cursor, as a person does, key by key.
+pub fn Browser.type_keys(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    for c in text.chars() {
+        let one = std.json.encode(std.text.from_scalar(c))
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":$one,\"text\":$one}")?
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":$one}")?
+    }
+}
+
+/// The text on the clipboard of the browser.
+pub fn Browser.clipboard(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+    decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+}
+
 /// Click the visible button and supply real files to the input that opened the chooser.
-pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Drive } fails { Fault } {
+pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Option<bool> = Option.None) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
     b.begin(control, "")?
     b.chooser = 0
@@ -562,22 +686,41 @@ pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Dri
         let _ = b.listen(30)?
     }
     let _ = b.call("Page.setInterceptFileChooserDialog", r#"{"enabled":false}"#)?
+    b.reply = confirm
+    defer { b.reply = .None }
     let _ = b.call("DOM.setFileInputFiles", "{\"files\":${std.json.encode(files)},\"backendNodeId\":${b.chooser}}")?
+    // The page can show progress before File.text() resolves. Only its
+    // actual confirmation can satisfy a request to answer that dialog.
+    while b.reply.is_some() && ticks() < end { let _ = b.listen(30)? }
     b.wait_effect(control, .Any)?
+    if b.reply.is_some() { fail Fault.Wrong("The file chooser did not confirm the change") }
     let _ = b.used.insert(control.clone())
     b.check()?
 }
 
 /// Replaces the text of a field.
-pub fn Browser.fill(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
+pub fn Browser.fill(mut b: Browser, control: str, text: str, forwarded_to: str = "", effect: Effect = Effect.Any) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
     b.begin(control, "")?
     b.mouse(spot)?
     let _ = b.ask("__journey.focus(${quoted(control)}, true)")?
     if text.is_empty() { b.key("Backspace")? } else { let _ = b.call("Input.insertText", "{\"text\":${quoted(text)}}")? }
     let now = b.field(control)?
-    if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
-    b.typed_into(control, now.sent)?
+    if !forwarded_to.is_empty() {
+        if !now.value.is_empty() { fail Fault.Wrong("$control kept already sent input") }
+        b.wait_effect(control, .Sends(forwarded_to.clone()))?
+        let _ = b.used.insert(control.clone())
+    } else {
+        if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
+        b.typed_into(control, now.sent, effect)?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Writes text where the caret is, after what stands there already.
+pub fn Browser.type_text(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.insertText", "{\"text\":${quoted(text)}}")?
     b.settle()?
     b.check()?
 }
@@ -585,6 +728,8 @@ pub fn Browser.fill(mut b: Browser, control: str, text: str) needs { Drive } fai
 /// Chooses an option of a list by its value or its text, with the arrow keys.
 pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive } fails { Fault } {
     let _ = b.reach(control, "")?
+    let rows = b.read("__journey.rowsOf(${quoted(control)})")?
+    if !rows.is_empty() { return b.choose_row(control, option, rows)? }
     b.begin(control, "")?
     let _ = b.ask("__journey.focus(${quoted(control)}, false)")?
     let .Some(steps) = decoded<Option<i64>>(b.ask("__journey.distance(${quoted(control)}, ${quoted(option)})")?)? else {
@@ -606,17 +751,37 @@ pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive }
     b.check()?
 }
 
-/// Sets a time field to a time such as "07:30". Its parts and their order depend on the language of the browser, so keys
+/// The same for a button that opens a list of its own. A row that ends in "/" is a group and only shows what is in it.
+priv fn Browser.choose_row(mut b: Browser, control: str, option: str, rows: str) needs { Drive } fails { Fault } {
+    if b.value(control)? == option { return }
+    b.click(control)?
+    let row = b.read("__journey.rowWith(${quoted(rows)}, ${quoted(option)})")?
+    if row.is_empty() { fail Fault.Wrong("$control has no option \"$option\"") }
+    b.pick(row, option, .Any)?
+    if option.ends_with("/") { return }
+    // A list with several things to choose stays open.
+    if b.read("String(!!document.querySelector('.picker-box:popover-open'))")? == "true" { b.press("Escape")? }
+}
+
+/// Sets a time field to a time such as "07:30", and also a slider or a field for a color. Its parts and their order depend on the language of the browser, so keys
 /// are no reliable way to fill it in.
 pub fn Browser.set_time(mut b: Browser, control: str, time: str) needs { Drive } fails { Fault } {
     let _ = b.reach(control, "")?
     b.begin(control, "")?
-    let _ = b.ask("(e => { e.value = ${quoted(time)}; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })) })(document.querySelector('[data-c=' + CSS.escape(${quoted(control)}) + ']'))")?
+    let _ = b.ask("(e => { e.value = ${quoted(time)}; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })) })([...document.querySelectorAll('[data-c=' + CSS.escape(${quoted(control)}) + ']')].find(e => e.checkVisibility()))")?
     let now = b.field(control)?
     if now.value != time { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$time\"") }
     b.typed_into(control, now.sent)?
     b.settle()?
     b.check()?
+}
+
+/// Clicks on something that is no control, by its place in the page.
+pub fn Browser.tap(mut b: Browser, css: str) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${at[0]},\"y\":${at[1]},\"button\":\"left\",\"clickCount\":1}")?
+    }
 }
 
 /// Presses a key such as "Enter", "Escape" or "Control+k" where the focus is.
@@ -627,12 +792,99 @@ pub fn Browser.press(mut b: Browser, name: str) needs { Drive } fails { Fault } 
     b.check()?
 }
 
+/// Types text where the focus is, letter by letter, as a keyboard does.
+pub fn Browser.write(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.drain()?
+    for i in 0..text.len() {
+        let one = text[i..i + 1].clone()
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":${quoted(one)},\"text\":${quoted(one)}}")?
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":${quoted(one)}}")?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Mouse events at the middle of what a JavaScript expression finds, moved by `dx` and `dy`: `click`, `right`, `middle` or
+/// `double`.
+pub fn Browser.mouse_at(mut b: Browser, element: str, how: str = "click", dx: f64 = 0.0, dy: f64 = 0.0) needs { Drive } fails { Fault } {
+    b.wait_for("a place for the mouse", "(() => { const r = ($element)?.getBoundingClientRect(); return !!r && r.width > 0 })()")?
+    let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?
+    let place = "\"x\":${at[0] + dx},\"y\":${at[1] + dy},\"modifiers\":${b.held}"
+    let (button, bit): (str, u64) = match how { "right" => ("right", 2), "middle" => ("middle", 4), _ => ("left", 1) }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",$place}")?
+    let times: u64 = if how == "double" { 2 } else { 1 }
+    for i in 1..=times {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"$button\",\"buttons\":$bit,\"clickCount\":$i,$place}")?
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"$button\",\"clickCount\":$i,$place}")?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Drags with the mouse from the middle of what one JavaScript expression finds to the middle of another one. With `native` the
+/// browser itself drags, as for links. `rests` is how long the button is down before the mouse moves, in milliseconds.
+pub fn Browser.drag_from_to(mut b: Browser, from: str, to: str, rests: i64 = 0) needs { Drive } fails { Fault } {
+    let spots: Vec<Vec<f64>> = []
+    for e in [from.clone(), to.clone()] { spots.push(decoded<Vec<f64>>(b.ask("(() => { const r = ($e).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?) }
+    let (a, z) = (spots[0].clone(), spots[1].clone())
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${a[0]},\"y\":${a[1]}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${a[0]},\"y\":${a[1]}}")?
+    if rests > 0 { nap(rests) }
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${a[0] + (z[0] - a[0]) * part},\"y\":${a[1] + (z[1] - a[1]) * part}}")?
+        // A drag of the browser itself begins a moment later, and moves that come too early are lost to it.
+        nap(30)
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${z[0]},\"y\":${z[1]}}")?
+    nap(200)
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${z[0]},\"y\":${z[1]}}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Turns the wheel over the middle of what a JavaScript expression finds.
+pub fn Browser.wheel_at(mut b: Browser, element: str, dy: i64) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${at[0]},\"y\":${at[1]},\"deltaX\":0,\"deltaY\":$dy}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Controls that are in a menu, with the button that opens it. A person opens the menu first, and so does the driver.
+priv const BEHIND: [(str, str); 6] = [
+    ("thread.stop", "thread.menu"), ("composer.gallery", "composer.more"), ("composer.camera", "composer.more"), ("composer.video", "composer.more"), ("god.pause", "composer.more"), ("god.settings", "composer.more"),
+]
+
+/// Where a control is right now, if it can be used. A control counts as still when it is at the same place twice.
+priv fn Browser.stands(mut b: Browser, control: str) -> Spot needs { Drive } fails { Fault } {
+    let ask = "__journey.aim(${quoted(control)}, \"\")"
+    for _ in 0..4 {
+        let spot = decoded<Spot>(b.ask(ask)?)?
+        if spot.ok || spot.why != "it is still moving" { return spot }
+        let _ = b.listen(30)?
+    }
+    decoded<Spot>(b.ask(ask)?)?
+}
+
 /// Waits until a control can be used: visible, enabled, still, inside the window and not covered.
-priv fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
+pub fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         let spot = decoded<Spot>(b.ask("__journey.aim(${quoted(control)}, ${quoted(text)})")?)?
         if spot.ok { return spot }
+        for x in BEHIND {
+            if x.0 != control || decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"$control\"]')].some(e => e.checkVisibility()) || !document.querySelector('[data-c=\"$control\"]')")?)? { continue }
+            let open = b.stands(x.1)?
+            if open.ok { b.mouse(open)?; let _ = b.used.insert(x.1.clone()); continue }
+            // A phone has no button for this menu. There somebody holds the one to attach.
+            let hold = b.stands("composer.attach")?
+            if x.1 != "composer.more" || !hold.ok { continue }
+            let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":${hold.x},\"y\":${hold.y}}]}")?
+            nap(600)
+            let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+            nap(100)
+        }
         if ticks() > end {
             let which = if text.is_empty() { control.clone() } else { "$control \"$text\"" }
             fail Fault.Wrong("$which cannot be used: ${spot.why}")
@@ -642,8 +894,12 @@ priv fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { D
     }
 }
 
+/// Whether the model of the open thread still works. The button to stop it is in the page as long.
+pub fn Browser.at_work(mut b: Browser) -> bool needs { Drive } fails { Fault } { decoded<bool>(b.ask("!!document.querySelector('#head [data-c=\"thread.stop\"]')")?)? }
+pub fn Browser.turn_over(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the turn is over", "!document.querySelector('#head [data-c=\"thread.stop\"]')")? }
+
 /// Forgets what happened before, so that everything from now on is the effect of this control.
-priv fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
+pub fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
     b.drain()?
     b.late_effect()?
     let _ = b.ask("__journey.arm(${quoted(control)}, ${quoted(text)})")?
@@ -651,6 +907,31 @@ priv fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } f
     b.sent = []
     b.asked = []
     b.moved = false
+}
+
+/// Check the actual page title set by a new tab after it renders, including links with rel=noopener.
+pub fn Browser.check_tab(mut b: Browser, control: str, url: str, title: str) needs { Drive } fails { Fault } {
+    b.watched_url = url.clone()
+    b.watched_tab = ""
+    b.watched_title = ""
+    defer { b.watched_url = "" }
+    b.click(control)?
+    let end = ticks() + b.patience_ms
+    while b.watched_title != title && ticks() < end {
+        let _ = b.listen(50)?
+        // Chrome does not report every new title by itself.
+        if !b.watched_tab.is_empty() && b.watched_title != title {
+            let tab = b.watched_tab.clone()
+            b.watched_title = b.title_of(tab)?
+        }
+    }
+    if !b.watched_tab.is_empty() { let _ = b.call("Target.closeTarget", "{\"targetId\":${quoted(b.watched_tab)}}")? }
+    if b.watched_title != title { fail Fault.Wrong("The tab for $url has title '${b.watched_title}', expected '$title'.") }
+}
+
+priv fn Browser.title_of(mut b: Browser, tab: str) -> str needs { Drive } fails { Fault } {
+    let answer = b.call("Target.getTargetInfo", "{\"targetId\":${quoted(tab)}}")?
+    try { std.json.Cursor.new(answer).field("targetInfo")?.str_or("title", "")? } catch { std.json.Bad { .. } => fail Fault.Wrong("The browser did not describe the new tab.") }
 }
 
 /// A field that changed the page without a request has done its work too, for example a filter.
@@ -663,10 +944,10 @@ priv fn Browser.late_effect(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 /// A field has a new value. It counts as used once a request carries it or the page reacts.
-priv fn Browser.typed_into(mut b: Browser, control: str, name: str) needs { Drive } fails { Fault } {
+priv fn Browser.typed_into(mut b: Browser, control: str, name: str, effect: Effect = Effect.Any) needs { Drive } fails { Fault } {
     if b.used.contains(control) { return }
     if name.is_empty() {
-        b.wait_effect(control, .Any)?
+        b.wait_effect(control, effect)?
         let _ = b.used.insert(control.clone())
         return
     }
@@ -675,11 +956,11 @@ priv fn Browser.typed_into(mut b: Browser, control: str, name: str) needs { Driv
     else { b.typed.push(Typed { control: control.clone(), name: name.clone() }) }
 }
 
-priv fn Browser.field(mut b: Browser, control: str) -> FieldState needs { Drive } fails { Fault } {
+pub fn Browser.field(mut b: Browser, control: str) -> FieldState needs { Drive } fails { Fault } {
     decoded<Option<FieldState>>(b.ask("__journey.field(${quoted(control)})")?)? ?? FieldState {}
 }
 
-priv fn Browser.wait_effect(mut b: Browser, control: str, effect: Effect) needs { Drive } fails { Fault } {
+pub fn Browser.wait_effect(mut b: Browser, control: str, effect: Effect) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?
@@ -714,25 +995,83 @@ priv fn Browser.mouse(mut b: Browser, at: Spot) needs { Drive } fails { Fault } 
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,$place}")?
 }
 
-priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
-    let held: u64 = 0
+/// What the system says about the person, for example `[("prefers-reduced-motion", "reduce")]`. An empty list ends it.
+pub fn Browser.media(mut b: Browser, features: Vec<(str, str)>) needs { Drive } fails { Fault } {
+    let list: Vec<str> = []
+    for f in features { list.push("{\"name\":\"${f.0}\",\"value\":\"${f.1}\"}") }
+    let _ = b.call("Emulation.setEmulatedMedia", "{\"features\":[${std.text.join(list, ",")}]}")?
+}
+
+/// Moves two fingers over a touchpad, in small pieces.
+pub fn Browser.wheel(mut b: Browser, x: i64, y: i64) needs { Drive } fails { Fault } {
+    b.drain()?
+    for _ in 0..8 {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${b.width / 2},\"y\":${b.height / 2},\"deltaX\":${x / 8},\"deltaY\":${y / 8}}")?
+    }
+}
+
+/// Moves a finger over the page itself, from one place to another.
+pub fn Browser.swipe_page(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
+    b.drain()?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$from,\"y\":400}]}")?
+    for i in 1..=6 { let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":${(from * (6 - i) + to * i) / 6},\"y\":400}]}")? }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+}
+
+/// Holds Control, Shift, Alt or Meta down until `release`. Every key in between has it.
+pub fn Browser.hold(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.drain()?
+    b.held = modifier_bit(name)
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"$name\",\"code\":\"${name}Left\",\"windowsVirtualKeyCode\":${modifier_number(name)},\"modifiers\":${b.held}}")?
+}
+pub fn Browser.release(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.held = 0
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"$name\",\"code\":\"${name}Left\",\"windowsVirtualKeyCode\":${modifier_number(name)},\"modifiers\":0}")?
+    b.settle()?
+    b.check()?
+}
+
+priv fn modifier_number(name: str) -> u64 { match name { "Shift" => 16, "Control" => 17, "Alt" => 18, _ => 91 } }
+priv fn modifier_bit(name: str) -> u64 { match name { "Alt" => 1, "Control" => 2, "Meta" => 4, "Shift" => 8, _ => 0 } }
+
+/// A key such as "Enter", "s", "[" or "Control+Shift+s". "к@KeyR" is a key of another layout: what it writes, and where it is.
+pub fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    let held = b.held
     let key = name.clone()
-    let extra: [(str, u64); 4] = [("Alt+", 1), ("Control+", 2), ("Meta+", 4), ("Shift+", 8)]
-    for (word, bit) in extra {
-        if key.starts_with(word) {
-            held += bit
-            key = key[word.len()..].clone()
+    while (try key.find("+")).ok() is .Some(at) {
+        let bit = modifier_bit(key[0..at].clone())
+        if bit == 0 { break }
+        held += bit
+        key = key[at + 1..].clone()
+    }
+    let place = ""
+    if (try key.find("@")).ok() is .Some(at) {
+        if at > 0 {
+            place = key[at + 1..].clone()
+            key = key[0..at].clone()
         }
     }
     let (code, number, text): (str, u64, str) = match key {
         "Enter" => ("Enter", 13, "\r"), "Escape" => ("Escape", 27, ""), "Tab" => ("Tab", 9, ""), "Backspace" => ("Backspace", 8, "")
+        "F1" => ("F1", 112, "")
         "ArrowUp" => ("ArrowUp", 38, ""), "ArrowDown" => ("ArrowDown", 40, ""), "ArrowLeft" => ("ArrowLeft", 37, ""), "ArrowRight" => ("ArrowRight", 39, "")
+        "PageUp" => ("PageUp", 33, ""), "PageDown" => ("PageDown", 34, ""), "End" => ("End", 35, ""), "Home" => ("Home", 36, ""), "ContextMenu" => ("ContextMenu", 93, "")
+        "Delete" => ("Delete", 46, ""), "F2" => ("F2", 113, ""), "F5" => ("F5", 116, ""), "F6" => ("F6", 117, ""), "F10" => ("F10", 121, "")
+        "[" | "{" => ("BracketLeft", 219, key.clone()), "]" | "}" => ("BracketRight", 221, key.clone()), "," | "<" => ("Comma", 188, key.clone()), "." | ">" => ("Period", 190, key.clone())
+        "/" | "?" => ("Slash", 191, key.clone()), "`" => ("Backquote", 192, key.clone()), "=" | "+" => ("Equal", 187, key.clone()), "-" => ("Minus", 189, key.clone())
         _ => {
-            if key.len() != 1 { fail Fault.Wrong("there is no key $key") }
+            if key.len() != 1 && place.is_empty() { fail Fault.Wrong("there is no key $key") }
             let upper = std.text.upper(key)
-            ("Key$upper", upper.byte(0).to_u64(), if held == 0 || held == 8 { key.clone() } else { "" })
+            let b = upper.byte(0)
+            let digit = key.len() == 1 && b >= '0' && b <= '9'
+            // The numbers of other signs belong to other keys.
+            let letter = key.len() != 1 || (b >= 'A' && b <= 'Z') || b == ' '
+            (if digit { "Digit$key" } else if letter { "Key$upper" } else { "" }, if key.len() == 1 && (digit || letter) { b.to_u64() } else { 0 }, key.clone())
         }
     }
+    if !place.is_empty() { code = place.clone() }
+    // With Control, Alt or Meta a key writes nothing. Enter keeps its character.
+    if held != 0 && held != 8 && key != "Enter" { text = "" }
     let common = "\"key\":${quoted(key)},\"code\":\"$code\",\"windowsVirtualKeyCode\":$number,\"modifiers\":$held"
     let down = if text.is_empty() { "rawKeyDown" } else { "keyDown" }
     let typed = if text.is_empty() { "" } else { ",\"text\":${quoted(text)}" }
@@ -740,8 +1079,8 @@ priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$common}")?
 }
 
-/// Waits until the page is loaded, no other page is on its way (see `noe.js`), and every request has its answer, so that a mistake belongs to the step that made it.
-priv fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
+/// Waits until the page is loaded, no other page is on its way (see `ichor.js`), and every request has its answer, so that a mistake belongs to the step that made it.
+pub fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?
@@ -780,6 +1119,8 @@ pub fn Browser.look(mut b: Browser, name: str) needs { Drive } fails { Fault } {
             if ticks() > end { fail Fault.Wrong("$name at $w pixels does not come to rest") }
             let _ = b.listen(30)?
         }
+        // A short message moves away from what opened below it, a few times a second.
+        if decoded<bool>(b.ask("[...document.querySelectorAll('#toasts > *')].some(e => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }))")?)? { nap(300) }
         for line in decoded<Vec<str>>(b.ask("__journey.looks()")?)? { wrong.push("$name at $w pixels: $line") }
         let _ = b.controls()?
         let _ = b.shot("$name-$w")?
@@ -836,3 +1177,59 @@ pub fn Browser.take_ledger(mut b: Browser) -> (Vec<(str, str)>, Vec<str>, Vec<st
     for t in b.typed { unsent.push(t.control.clone()) }
     (seen, used, unsent)
 }
+
+/// A second device in the same journey can see and use different controls.
+pub fn Browser.include_device(mut b: Browser, mut other: Browser) needs { Drive } fails { Fault } {
+    let (seen, used, _) = other.take_ledger()?
+    other.check()?
+    for (control, address) in seen { if !b.seen.contains(control) { b.seen.insert(control.clone(), address.clone()) } }
+    for control in used { let _ = b.used.insert(control.clone()) }
+    b.typed.append_cloned(other.typed)
+}
+
+/// Drags a control to the side by so many pixels.
+pub fn Browser.drag_by(mut b: Browser, control: str, x: i64) needs { Drive } fails { Fault } {
+    let from = b.reach(control, "")?
+    b.begin(control, "")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=6 {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + x.to_f64() * i.to_f64() / 6.0},\"y\":${from.y}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${from.x + x.to_f64()},\"y\":${from.y}}")?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+// --- The wheel and fingers ---
+
+priv fn Browser.middle_of(mut b: Browser, css: str) -> Vec<f64> needs { Drive } fails { Fault } {
+    decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+}
+
+/// Turns the wheel over the middle of what a CSS selector finds. Up is less than 0.
+pub fn Browser.wheel_on(mut b: Browser, css: str, down: f64) needs { Drive } fails { Fault } {
+    let at = b.middle_of(css)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${at[0]},\"y\":${at[1]},\"deltaX\":0,\"deltaY\":$down}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Two fingers over the middle of what a CSS selector finds, `from` pixels apart at first and `to` at the end.
+pub fn Browser.pinch(mut b: Browser, css: str, from: f64, to: f64) needs { Drive } fails { Fault } {
+    let at = b.middle_of(css)?
+    let steps: u64 = 8
+    for i in 0..=steps {
+        let half = (from + (to - from) * i.to_f64() / steps.to_f64()) / 2.0
+        let points = "[{\"x\":${at[0] - half},\"y\":${at[1]},\"id\":0},{\"x\":${at[0] + half},\"y\":${at[1]},\"id\":1}]"
+        let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"${if i == 0 { "touchStart" } else { "touchMove" }}\",\"touchPoints\":$points}")?
+    }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.settle()?
+    b.check()?
+}
+
+/// The icon of another site beside a link. A site without one gets a globe, so a failure is nothing wrong.
+priv fn foreign_icon(line: str) -> bool { line.ends_with("/favicon.ico") && line.contains("https://") }

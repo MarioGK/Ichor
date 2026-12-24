@@ -1,0 +1,155 @@
+/// Server changes use the rights of the person who sent the message. No tool receives an installation token.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "fleet_status", about: "All servers of this Ichor: name, state, system, version, processor, memory and disk in use, what is wrong, and how many turns run or wait. Use it to find the least busy one.")
+priv struct FleetStatus {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "set_server", about: "Changes how Ichor uses a server. Leave out what should stay. Requires server management access.")
+priv struct SetServer {
+    @kit.Args(about: "Its id or name, from fleet_status", required: true) pub server: str = "",
+    @kit.Args(about: "A new name, up to 64 characters") pub name: str = "",
+    @kit.Args(about: "Whether it gets new threads by itself", choices: "prefer|normal|less|manual") pub threads: str = "",
+    @kit.Args(about: "Switch it off, so that it gets no new work, or on", choices: "on|off") pub power: str = "",
+    @kit.Args(about: "Background activity on this server", choices: "balanced|battery|performance") pub background: str = "",
+    @kit.Args(about: "Check for provider updates on this server", choices: "on|off") pub checks: str = "",
+    @kit.Args(about: "Default checkout for new threads throughout the current workspace", choices: "worktree|local") pub checkout: str = "",
+    @kit.Args(about: "Start new worktrees from origin throughout this workspace", choices: "on|off") pub from_origin: str = "",
+    @kit.Args(about: "Default commit style throughout this workspace", choices: "repository|conventional|own") pub writing: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_server", about: "Register the Linux server named in the person’s message. The owner can connect it from the server page.")
+priv struct AddServer {
+    @kit.Args(about: "Its name", required: true) pub name: str = "",
+    @kit.Args(about: "What it is for", choices: "workers|bots") pub role: str = "workers",
+    @kit.Args(about: "Why it is needed", required: true) pub why: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "remove_server", about: "Remove a server only on an explicit owner request. Requires the phrase remove server followed by its exact name or id in the current message.")
+priv struct RemoveServer {
+    @kit.Args(about: "Its id or name, from fleet_status", required: true) pub server: str = "",
+    @kit.Args(about: "Why it should go", required: true) pub why: str = "",
+}
+
+pub fn host_tools() -> Vec<str> { [FleetStatus.entry(), SetServer.entry(), AddServer.entry(), RemoveServer.entry()] }
+
+pub fn World.host_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    match name {
+        "fleet_status" => .Some(.Ok(w.fleet_text()))
+        "set_server" => .Some(match read_args<SetServer>(args) { .Ok(a) => w.set_server(by, a), .Err(e) => .Err(e.clone()) })
+        "add_server" => .Some(match read_args<AddServer>(args) { .Ok(a) => w.register_named_server(by, a), .Err(e) => .Err(e.clone()) })
+        "remove_server" => .Some(match read_args<RemoveServer>(args) { .Ok(a) => w.remove_named_server(by, a), .Err(e) => .Err(e.clone()) })
+        _ => .None
+    }
+}
+
+priv const NO_SERVER: str = "Use a unique name or the server id from fleet_status."
+
+priv fn World.fleet_named(w: World, text: str) -> Option<Host> {
+    let want = std.text.lower(text.trim())
+    if w.hosts.rows.get_cloned(text.trim()) is .Some(x) { return .Some(x) }
+    let matches = w.hosts_in_order().filter { x => std.text.lower(x.name) == want }
+    if matches.len() == 1 { matches.get_cloned(0) } else { .None }
+}
+
+priv fn World.fleet_text(w: World) -> str needs { std.sys.Clock } {
+    let online: u64 = 0
+    let running: u64 = 0
+    let lines: Vec<str> = []
+    for x in w.hosts_in_order() {
+        let s = w.host_state(x)
+        let work = w.host_work(x.id)
+        running += work.0
+        if w.online(x.id) { online += 1 }
+        let load = match w.loads.get_view(x.id) { .Some(l) if s == .Connected => ", CPU ${l.cpu}%, memory ${l.memory * 100 / std.num.max(1, l.memory_total)}% of ${gigabytes(l.memory_total)}, ${gigabytes(l.disk_free)} free", _ => "" }
+        let bad: Vec<str> = []
+        for t in w.strains_of(x.id) { bad.push(strain_words(t.kind)) }
+        lines.push("${x.id}  ${x.name}  [${if x.role == .Bots { "bots" } else { "workers" }}] ${s.word()}, ${x.system}, version ${short_version(x.version)}$load${if bad.is_empty() { "" } else { ", ${std.text.join(bad, " and ")}" }}, ${work.0} running, ${work.1} waiting")
+    }
+    let totals = "Servers online: $online of ${lines.len()}. Running threads: $running. Spent today: ${money(w.fleet.spent_today)}. In 30 days: ${money(w.fleet.spent_month)}."
+    if lines.is_empty() { totals } else { "$totals\n${std.text.join(lines, "\n")}" }
+}
+
+pub fn World.server_text(w: World, x: Host) -> str needs { std.sys.Clock } {
+    let s = w.host_state(x)
+    let out: Vec<str> = ["${x.name} (${x.id}): ${s.word()}. ${w.state_words(x, s).0}", "Machine: ${w.host_kind(x)}, ${x.system}, ${x.about.arch}, ${x.about.cores} processors", "Version: ${x.version}. ${w.version_words(x).0}"]
+    let weight = w.host_weight(x.id)
+    out.push("New threads: ${if weight == 0 { "only when somebody chooses it" } else if weight > 50 { "preferred" } else if weight < 50 { "less often" } else { "normal" }}${if x.limit > 0 { ", at most ${x.limit} turns" } else { "" }}${if x.paused { ", switched off" } else { "" }}")
+    if w.loads.get_cloned(x.id) is .Some(l) {
+        out.push("CPU ${l.cpu}%, load ${l.strain.load / 100}.${l.strain.load % 100 / 10}, memory ${gigabytes(l.memory)} of ${gigabytes(l.memory_total)}, up ${up_words(l.strain.up)}")
+        for d in l.strain.disks { out.push("Disk ${d.mount}: ${gigabytes(d.free)} free of ${gigabytes(d.total)}") }
+    }
+    for t in w.strains_of(x.id) { out.push("Trouble: ${strain_words(t.kind)}. ${w.strain_about(x.id, t.kind)}") }
+    for o in x.offers { out.push("${title_of(o.provider)} ${o.version}: ${if o.signed_in { "signed in" } else { "nobody is signed in" }}") }
+    std.text.join(out, "\n")
+}
+
+priv fn World.set_server(mut w: World, by: Caller, a: SetServer) -> Result<str, str> needs { Change } {
+    if !w.can_manage_servers(by) { return .Err("You cannot change servers.") }
+    let .Some(x) = w.fleet_named(a.server) else { return .Err(NO_SERVER) }
+    let name = one_line(a.name.trim())
+    if count_chars(name) > 64 { return .Err("The name has more than 64 characters.") }
+    let of = Whose.Host(x.id.clone())
+    if !a.power.is_empty() && a.power != "on" && a.power != "off" { return .Err("power is on or off.") }
+    let activity = !a.background.is_empty() || !a.checks.is_empty()
+    let defaults = !a.checkout.is_empty() || !a.from_origin.is_empty() || !a.writing.is_empty()
+    if activity || defaults {
+        let .Some(turn) = w.turns.find(by.turn) else { return .Err("This turn has ended.") }
+        let rights = w.turn_rights(turn, by.thread)
+        if !w.personal_tool(turn, by.thread) || (activity && !rights.contains(EVERYTHING)) || (defaults && !rights.contains("settings.write")) { return .Err("You cannot change those settings.") }
+        if !among(["", "balanced", "battery", "performance"], a.background) || !among(["", "on", "off"], a.checks) { return .Err("Unknown background activity setting.") }
+        if a.checks == "on" && !w.policy.updates { return .Err("Provider updates are disabled.") }
+        if !among(["", "worktree", "local"], a.checkout) || !among(["", "on", "off"], a.from_origin) || !among(["", "repository", "conventional", "own"], a.writing) { return .Err("Unknown workspace default.") }
+    }
+    match a.threads { "" => (), "prefer" => w.set_pref(of, "fleet.weight", "100"), "normal" => w.set_pref(of, "fleet.weight", "50"), "less" => w.set_pref(of, "fleet.weight", "25"), "manual" => w.set_pref(of, "fleet.weight", "0"), _ => return .Err("threads is prefer, normal, less or manual.") }
+    if activity {
+        let plan = if a.background.is_empty() { w.activity_plan(x.id) } else { w.activity_preset_for(x.id, a.background) }
+        if !a.checks.is_empty() { plan.checks = a.checks == "on" }
+        w.save_activity_plan(x.id, plan)
+    }
+    if defaults {
+        let workspace = Whose.Workspace(by.thread.workspace.clone())
+        if !a.checkout.is_empty() { w.set_pref(workspace, "threads.workspace-mode", a.checkout) }
+        if !a.from_origin.is_empty() { w.set_pref(workspace, "threads.from-origin", a.from_origin) }
+        if !a.writing.is_empty() { w.set_pref(workspace, "texts.style", a.writing) }
+    }
+    let _ = w.hosts.edit(x.id, { mut h =>
+        if !name.is_empty() { h.name = name.clone() }
+        if !a.power.is_empty() { h.paused = a.power == "off" }
+    })
+    w.touch("fleet")
+    w.touch("host:${x.id}")
+    w.touch("side")
+    w.dispatch()
+    .Ok("Done.")
+}
+
+pub fn World.can_manage_servers(w: World, by: Caller) -> bool needs { std.sys.Clock } {
+    let .Some(turn) = w.turns.find(by.turn) else { return false }
+    w.personal_tool(turn, by.thread) && w.turn_rights(turn, by.thread).contains("servers.manage")
+}
+
+priv fn World.register_named_server(mut w: World, by: Caller, a: AddServer) -> Result<str, str> needs { Change } {
+    if w.policy.denies("linkedEnvironments") { return .Err("Adding machines is disabled.") }
+    let name = one_line(a.name.trim())
+    if !w.can_manage_servers(by) || !w.tool_answer_from_person(by, name) { return .Err("The owner must name the server in this message.") }
+    if count_chars(name) > 64 || !among(["workers", "bots"], a.role) { return .Err("Use up to 64 characters and choose workers or bots.") }
+    for h in w.hosts.rows.values() { if std.text.lower(h.name) == std.text.lower(name) { return .Err("A server already has this name.") } }
+    let id = new_id("ho")
+    // Only the owner can obtain the installation line, on the new server's page.
+    w.hosts.put(Host { id: id.clone(), name, role: if a.role == "bots" { .Bots } else { .Workers }, token: sha256(random_hex(32)) })
+    w.touch("fleet")
+    .Ok("Server registered. Use Repair on [its page](/fleet/$id) to connect it.")
+}
+
+priv fn World.remove_named_server(mut w: World, by: Caller, a: RemoveServer) -> Result<str, str> needs { Change } {
+    let target = a.server.trim()
+    if target.is_empty() || !w.can_manage_servers(by) || !w.tool_answer_from_person(by, "remove server $target") { return .Err("The owner must explicitly request removal by name or id.") }
+    let .Some(x) = w.fleet_named(a.server) else { return .Err(NO_SERVER) }
+    if x.id == by.thread.host { return .Err("Use the server page to remove the server running this turn.") }
+    w.remove_server(x.id)
+    .Ok("Removal requested for ${x.name}.")
+}

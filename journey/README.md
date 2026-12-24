@@ -1,6 +1,6 @@
 # The journey
 
-The one test of Noe. It opens a real browser and does what a person does, against the real brain, two real agents and
+The one test of Ichor. It opens a real browser and does what a person does, against the real brain, two real agents and
 its own TerraScale database.
 
 ## Run it
@@ -17,14 +17,49 @@ clean up: the database stays until a later run deletes it.
 | Chromium or Chrome | `CHROME`, then the Playwright folder, then the usual places |
 | Caddy, `blood`, `git` | `PATH` |
 | `age` and `age-keygen` | `PATH`. Without them the steps with secrets are reported as missing |
-| The TerraScale key | `~/.config/noe/terrascale.header` |
-| The key of Agent 37, for one machine that costs less than a cent | `~/.config/noe/agent37.header`. Without it that step is reported as missing |
+| TerraScale | A local server, the container image `terrascale-local:799abd697`, which `run.sh` starts by itself. `ICHOR_JOURNEY_CLOUD=1` uses the cloud with the key in `~/.config/ichor/terrascale.header`. `ICHOR_TERRASCALE_URL` and `ICHOR_TERRASCALE_KEY_FILE` name another one |
+| The key of Agent 37, for one machine that costs less than a cent | `~/.config/ichor/agent37.header`. Without it that step is reported as missing |
 | CLIProxyAPI | `run.sh` fetches the pinned version on Linux. Without it the steps with accounts are reported as missing |
 | Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |
 
-`NOE_SKIP_MODELS=1` runs without models. Steps that need one are then reported as missing.
+`ICHOR_SKIP_MODELS=1` runs without models. Steps that need one are then reported as missing.
 
 The report is printed and written to `out/journey/report.txt`. Pictures of every page in both sizes are next to it.
+
+### Agent tools
+
+`journey/run.sh tools delegate peers far ichors` exercises agent calls across threads and workers. Use
+`ICHOR_TOOLS_PROVIDER=antigravity` to run the provider-independent steps with the approved Antigravity model.
+The Claude helper and cross-provider steps still need Haiku. The browser and MCP parts cover recording and bot tools.
+
+### GitHub repositories
+
+When a resource is absent, the journey reports the corresponding step as missing.
+
+The `projectx` check for `repo_status` reads a disposable public `ICHOR_TEST_GITHUB_REPO` without credentials.
+`ICHOR_TEST_GITHUB_FAILED_SHA` names a commit with compiler and failed-test annotations. `ICHOR_TEST_GITHUB_DEPLOYED_SHA`
+names a different commit with a successful check and `deploy/` status. Use full commit IDs reachable from branches.
+
+The `projectx` publishing steps require a dedicated `ICHOR_TEST_GITHUB_PUBLISH_USER` that owns the test repository
+and an `ICHOR_TEST_GITHUB_TOKEN` for that account. These steps create three private repositories with random names
+starting with `ichor-journey-` and leave them in the disposable account. The account switch also requires
+`ICHOR_TEST_GITHUB_SECOND_USER` and `ICHOR_TEST_GITHUB_SECOND_TOKEN`. Never use a personal account for these steps.
+
+`journey/run.sh github` checks public lookup and cloning without credentials. For private cloning set
+`ICHOR_TEST_GITHUB_REPO` and `ICHOR_TEST_GITHUB_TOKEN` for a disposable private test repository. To check
+account selection, `ICHOR_TEST_GITHUB_SECOND_TOKEN` must identify a second dedicated test account.
+`ICHOR_TEST_GITHUB_APP_CLIENT` and `ICHOR_TEST_GITHUB_APP_SLUG` select a separate GitHub App with Device Flow
+enabled. The journey requests and cancels a code. Approval needs a person.
+With `ICHOR_TEST_GITHUB_APP_APPROVAL=yes` it waits up to five minutes for approval by the test account instead.
+Publishing requires both
+`ICHOR_TEST_GITHUB_PUBLISH_USER` (the owner of the disposable repository) and `ICHOR_TEST_GITHUB_PUBLISH_ORG`.
+This creates two private `ichor-journey-…` repositories in those dedicated test spaces. They remain there after the run.
+
+`journey/run.sh artifacts` checks the connection form without credentials. Live steps require a dedicated Cloudflare
+test account with `ICHOR_TEST_ARTIFACTS_ACCOUNT_ID` and a header file named by `ICHOR_TEST_ARTIFACTS_HEADER`
+(default `~/.config/noe/cloudflare-artifacts.header`). The file contains one `Authorization: Bearer …` line for a
+token with Account → Artifacts → Edit in that test account. The journey creates a random namespace, uses it for a
+project and the workspace God, then deletes its repositories and namespace. Never use a personal account for this test.
 
 ## Add a feature
 
@@ -55,12 +90,25 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
 - `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
 - `w.brain_env = ["NAME=value"]` gives the brain another setting from its next start.
-- `w.start_accounts()?` starts the accounts with the script that beta uses. They are empty and stay empty: a step goes to the
-  link of a provider and no further.
+- `w.start_accounts()?` starts the accounts service with the deployment script and an empty test data directory.
+  `signins`, `accountswitch` and `accountpolicy` use existing server sign-ins. `signinapproval` includes interactive
+  provider authorization, installation and sign-out. Exclude it on machines where sign-ins must stay unchanged.
 - `w.stop_workers()?` ends the server for work as if its machine was gone, and `w.start_workers()?` brings it back.
 - `w.write_threads(list)?` puts threads into the database while the brain is stopped, for what would take days.
 - `drag(control, row, onto)` drags a control from the row with one text to the row with another.
 - `w.places_with(text)?` finds a text in the log, the journal and the database, for what must never be there.
+
+## The benchmark
+
+`features.tsv` lists every feature of T3 Code and of the old Ichor, with what exactly happens. The journey counts how many of
+them it really used, and prints the score. The whole list with yes and NO is in `out/journey/benchmark.txt`.
+
+- After a step saw the effect of a feature, it says `b.proves("t3.threads.snooze.until")`. That counts only when the whole
+  step passes. Say it only when everything in the fourth column of the list happened, not when a page opened.
+- `open` is not built yet. `proven` has a step: a full run in which it is not proven any more fails. `native` is impossible
+  in a browser, and `dead` never worked in the old Ichor either. `dropped` is what the
+  owner does not want. These three are not counted.
+- `ICHOR_BENCHMARK=full journey/run.sh` passes only when every counted feature is proven.
 
 ## What fails
 

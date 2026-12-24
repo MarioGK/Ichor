@@ -1,0 +1,60 @@
+/// An isolated, read-only copy of the thread showcase. Never start the normal server in demo mode.
+namespace brain
+
+priv layer DemoClock(signals: std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        let got = std.sys.Signals.try_recv(signals) ?? .None
+        if got.is_some() { .Stop } else { .Continue }
+    }
+}
+
+priv layer DemoPages(config: Config): http.Exchange needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1)?
+        b.add(.Get, "/*path", 2)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.bytes.to_str(req.path()) ?? ""
+        if (meta.route_id != 1 && meta.route_id != 2) || !demo_read(req.header("host") ?? "", config.port, path) { return .Reply(http.Response.status(404)) }
+        if path.starts_with("/web/") { return .Reply(asset(config, path[5..], "")) }
+        if path == "/page/showcase" { return .Reply(http.Response.text(200, SHOWCASE_HTML.clone()).with_content_type("text/html; charset=utf-8")) }
+        let h = http.HtmlBuf.new()
+        h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Ichor · Harbor lights</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/all.css\"><script type=\"module\" src=\"/web/datastar.js\"></script></head><body><main id=\"main\" style=\"height:100dvh;width:100%;display:flex;flex-direction:column\">")
+        h.safe(showcase_page().main)
+        h.raw("</main></body></html>")
+        .Reply(http.Response.html(200, h.finish()).with_header("Cache-Control", "no-store"))
+    }
+}
+
+pub fn demo(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let port: u64 = 0
+    let json = false
+    let i: u64 = if args[0] == "up" { 1 } else { 0 }
+    if args.get_cloned(i) != .Some("--demo") { std.sys.Stdio.eprintln("Use up --demo for a local sample."); return 2 }
+    i += 1
+    while i < args.len() {
+        if args[i] == "--json" { json = true; i += 1; continue }
+        let value = args.get_cloned(i + 1) ?? ""
+        if args[i] == "--port" { port = std.num.parse_u64(value) ?? 65536 }
+        else if args[i] != "--bind" || (value != "127.0.0.1" && value != "localhost") { std.sys.Stdio.eprintln("A demo only listens on localhost. Use --port to choose a port."); return 2 }
+        i += 2
+    }
+    if port > 65535 { std.sys.Stdio.eprintln("Choose a port from 0 to 65535."); return 2 }
+    try {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let config = Config { port: std.sys.Net.local_port(listener)?, web: setting("ICHOR_WEB", "web") }
+        config.read_files()?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        let url = "http://127.0.0.1:${config.port}/"
+        std.sys.Stdio.write_out(if json { "{\"address\":\"$url\"}\n" } else { "$url\n" })?
+        provide { DemoPages(config), DemoClock(signals), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None } {
+            http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(100), drain_ms: 200 })?
+        }
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("Cannot start the demo: $kind"); 1 }
+        _ => { std.sys.Stdio.eprintln("The demo routes conflict."); 1 }
+    }
+}

@@ -1,0 +1,97 @@
+/// Making the memory of a model shorter without losing the conversation: the provider writes a summary of it and goes on
+/// with that. People ask for it with `/compact`, the program of the provider does it by itself when its memory is full, and
+/// Ichor offers it for a long thread that nobody wrote in for a while, because then the next message would pay for all of it
+/// again.
+namespace brain
+
+/// A long thread, in tokens, and how long Claude keeps what it has read, in milliseconds.
+pub const COMPACT_FROM: u64 = 200_000
+pub const COMPACT_KEPT: u64 = 3_600_000
+
+pub fn is_compact(text: str) -> bool { let t = text.trim(); t == "/compact" || t.starts_with("/compact ") }
+
+/// Why this thread cannot be shortened now. Empty when it can.
+pub fn World.cannot_compact(w: World, t: Thread) -> str {
+    if t.provider != .Claude && t.provider != .Codex { return "Only Claude and Codex can shorten their memory when somebody asks. \"Start with a fresh memory\" works with every model." }
+    if t.context == 0 { return "There is nothing to shorten yet." }
+    ""
+}
+
+/// What was chosen for the threads of a workspace: `return` offers it with the next message, `before` does it while the
+/// provider still has everything at hand, `never` leaves it alone.
+priv fn World.compact_way(w: World, workspace: str) -> str { w.pref_or(.Workspace(workspace.clone()), "compact.idle", "return") }
+
+/// Tokens after which Claude shortens its memory by itself. 0 leaves that to the program.
+pub fn World.compact_limit(w: World, workspace: str) -> u64 { std.num.parse_u64(w.pref(.Workspace(workspace.clone()), "compact.limit")) ?? 0 }
+
+/// When what Claude has read is forgotten, for a long thread. Nothing for all others.
+priv fn World.compact_due(w: World, t: Thread) -> Option<u64> {
+    if t.provider != .Claude || t.context < w.compact_from || t.settled || !t.room.is_empty() || w.is_room(t.id) { return .None }
+    let last = w.last_turn(t.id)?
+    if last.ended == 0 { return .None }
+    .Some(last.ended + w.compact_kept)
+}
+
+/// The state for the composer. The script shows the choice beside Send as soon as it is time.
+pub fn World.draw_compact(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    if !t.turn.is_empty() || w.compact_way(t.workspace) == "never" { return }
+    let .Some(due) = w.compact_due(t) else { return }
+    let wait = if due > now() { due - now() } else { 0 }
+    kit.elem(mut h, "i", [("id", "compact-state"), ("hidden", ""), ("data-wait", "$wait"), ("data-tokens", kit.tokens(t.context))], "")
+}
+
+/// Whether the next message of a person should wait until the memory is shorter. `chosen` is what the page says.
+pub fn World.compact_first(mut w: World, t: Thread, user: str, chosen: str) needs { Change } {
+    if chosen != "1" || !t.turn.is_empty() || !w.cannot_compact(t).is_empty() { return }
+    w.say(t.id, .Person, user, "/compact", [])
+}
+
+/// Now and then: shortens long threads shortly before Claude forgets what it has read, where somebody wants that.
+pub fn World.tick_compact(mut w: World) needs { Change } {
+    let at = now()
+    if at < w.compact_at + std.num.min(30_000, w.compact_kept / 12) { return }
+    w.compact_at = at
+    let due: Vec<str> = []
+    w.threads.rows.for_each({ id, t =>
+        if t.turn.is_empty() && t.queue.is_empty() && t.context >= w.compact_from && w.compact_way(t.workspace) == "before" {
+            if w.compact_due(t) is .Some(until) { if at < until && until - at < w.compact_kept / 6 { due.push(id.clone()) } }
+        }
+    })
+    for id in due { w.say(id, .Ichor, "", "/compact", []) }
+}
+
+/// A line across the thread where the memory became shorter. The numbers are tokens.
+pub fn draw_compacted(mut h: http.HtmlBuf, i: Item) {
+    kit.open(mut h, "div", [("class", "thread-mark"), ("role", "separator")])
+    kit.icon(mut h, "brain/pink")
+    let before = std.num.parse_u64(i.input) ?? 0
+    let after = std.num.parse_u64(i.output) ?? 0
+    let numbers = if before > 0 && after > 0 { " · ${kit.tokens(before)} → ${kit.tokens(after)} tokens" } else if before > 0 { " · it had ${kit.tokens(before)} tokens" } else { "" }
+    kit.elem(mut h, "span", [("class", "num")], if !i.done { "Compacting…" } else if i.failed { "The memory could not be shortened" } else { "Memory shortened$numbers" })
+    kit.end(mut h)
+}
+
+/// The card on Settings, Threads.
+pub fn World.compact_settings(w: World, mut h: http.HtmlBuf, workspace: str) {
+    kit.card(mut h, "Memory of long threads", "")
+    kit.form_open(mut h, "compact", "/settings/threads/compact")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Threads of Claude over ${kit.tokens(w.compact_from)} tokens that nobody wrote in for an hour")
+    select(mut h, "compact.idle", "idle", "Long idle threads", [("return", "Offer to shorten them with the next message"), ("before", "Shorten them before the hour is over"), ("never", "Leave them alone")], w.compact_way(workspace))
+    kit.elem(mut h, "small", [], "After that time Claude reads the whole conversation again, which costs as much as a new one.")
+    kit.close(mut h, "label")
+    let limit = w.compact_limit(workspace)
+    kit.input(mut h, "compact", kit.Field { name: "limit", label: "Claude shortens its memory by itself after so many tokens", value: if limit == 0 { "" } else { "$limit" }, hint: "From 100000 to 1000000. Empty leaves it to Claude Code.", kind: "number" })
+    kit.form_end(mut h, "compact", "Save")
+    kit.end(mut h)
+}
+
+pub fn World.compact_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let text = q.field("limit").trim().clone()
+    let limit = if text.is_empty() { 0 } else { std.num.parse_u64(text) ?? 1 }
+    if limit != 0 && (limit < 100_000 || limit > 1_000_000) { return .Wrong { form: "compact", message: "Enter a number from 100000 to 1000000." } }
+    let way = match q.field("idle") { "before" => "before", "never" => "never", _ => "" }
+    w.set_pref(.Workspace(q.workspace.clone()), "compact.idle", way)
+    w.set_pref(.Workspace(q.workspace.clone()), "compact.limit", if limit == 0 { "" } else { "$limit" })
+    .Say("Settings saved.")
+}

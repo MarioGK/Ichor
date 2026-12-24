@@ -1,0 +1,63 @@
+namespace brain
+/// The forges for adding and publishing a project, with the places that are signed in or public.
+pub fn World.forge_places_offered(w: World, workspace: str) -> Vec<(ForgeKind, str)> {
+    let out: Vec<(ForgeKind, str)> = []
+    for k in FORGE_KINDS {
+        let home = forge_traits(k).home
+        if !home.is_empty() && !w.forge_off(workspace, home) { out.push((k, home)) }
+        for l in w.forge_logins_in(workspace) { if l.kind == k && !w.forge_off(workspace, l.host) && !out.any({ o => o.1 == l.host }) { out.push((k, l.host.clone())) } }
+    }
+    out
+}
+
+priv const REST_MS: u64 = 30_000
+priv const REST_MOST_MS: u64 = 900_000
+
+/// Retry-After accepts both seconds from now and an HTTP date. Reset headers count from the epoch.
+priv fn forge_retry_at(value: str, start: u64) -> u64 {
+    if value.is_empty() { return 0 }
+    let numeric: Option<u64> = try std.num.parse_u64(value.trim())
+    if numeric is .Some(seconds) {
+        if seconds == 0 || seconds > (9_007_199_254_740_991 - start) / 1000 { return 0 }
+        return start + seconds * 1000
+    }
+    if http.parse_date(value.trim()) is .Some(t) { if t.ns > 0 && t.ns.to_u64() / 1_000_000 > start { return t.ns.to_u64() / 1_000_000 } }
+    0
+}
+
+/// How long to wait after something went wrong `times` times in a row.
+pub fn rest_after(times: u64) -> u64 {
+    let ms = REST_MS
+    for _ in 1..std.num.max(times, 1) { if ms >= REST_MOST_MS { break }; ms = std.num.min(ms * 2, REST_MOST_MS) }
+    ms
+}
+
+/// Nobody asks this forge before a time. `until` is 0 when it did not say one.
+pub fn World.rest_forge(mut w: World, workspace: str, host: str, until: u64, why: str) needs { std.sys.Clock } {
+    let key = "$workspace $host"
+    let times = (w.forging.strikes.get_cloned(key) ?? 0) + 1
+    w.forging.strikes.insert(key.clone(), times)
+    let named = until > now()
+    w.forging.paused.insert(key, (if named { until } else { now() + rest_after(times) }, why.clone()))
+    w.touch("forges:$workspace")
+}
+
+/// It answers again.
+pub fn World.forge_well(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
+    let key = "$workspace $host"
+    // Concurrent requests can finish out of order. An earlier success cannot cancel a newer refusal.
+    if w.forge_rests(workspace, host).is_some() { return }
+    if w.forging.strikes.remove(key).is_none() { return }
+    if w.forging.paused.remove(key).is_some() { w.touch("forges:$workspace") }
+}
+
+/// Until when nobody may ask, and why.
+pub fn World.forge_rests(w: World, workspace: str, host: str) -> Option<(u64, str)> needs { std.sys.Clock } {
+    let p = w.forging.paused.get_cloned("$workspace $host")?
+    if p.0 > now() { .Some(p) } else { .None }
+}
+
+priv fn rest_words(ms: u64) -> str {
+    let s = (ms + 999) / 1000
+    if s < 90 { "$s seconds" } else { "${(s + 59) / 60} minutes" }
+}

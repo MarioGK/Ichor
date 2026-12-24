@@ -1,7 +1,7 @@
 /* The switcher, the page of accounts, and the note about a provider that nobody signed in to. */
 .workspace-switch { font-weight: 600; }
 .workspace-switch .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--teal) 24%, #000); color: var(--teal); font-size: 12px; flex: none; }
+.workspace-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--teal) 24%, var(--bg)); color: var(--teal); font-size: 12px; flex: none; }
 #workspace-menu { width: 240px; position-area: block-end span-inline-end; }
 #workspace-list:empty::after { content: "Loading…"; color: var(--muted); padding: 6px 10px; display: block; }
 .account { min-height: 34px; }

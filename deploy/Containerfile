@@ -1,36 +1,29 @@
-# The four containers of Noe on beta: builder, brain, bots and accounts. See docs/deploy.md.
+# The four containers of Ichor on beta: builder, brain, bots and accounts. The one for bots is also made for x86_64. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
+ARG TARGETARCH=arm64
 # The mirror in Brazil is a hundred times faster on beta. A stalled download starts again instead of waiting for minutes.
 RUN sed -i 's,http://deb.debian.org/debian$,http://ftp.br.debian.org/debian,' /etc/apt/sources.list.d/debian.sources && printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq procps tini tzdata xz-utils && rm -rf /var/lib/apt/lists/*
 RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_arm64.tar.gz -o caddy.tgz; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_$TARGETARCH.tar.gz -o caddy.tgz; \
     curl -fsSL --retry 5 --retry-all-errors https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_checksums.txt -o caddy.sums; \
-    want=$(awk '$2 == "caddy_2.11.9_linux_arm64.tar.gz" { print $1 }' caddy.sums); \
+    want=$(awk -v name="caddy_2.11.9_linux_$TARGETARCH.tar.gz" '$2 == name { print $1 }' caddy.sums); \
     echo "$want  caddy.tgz" | sha512sum -c -; \
     tar xzf caddy.tgz -C /usr/local/bin caddy; \
     rm -f caddy.*
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 
+# It only downloads: GitHub builds the releases, see deploy/builder.sh.
 FROM base AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends clang lld libc6-dev && rm -rf /var/lib/apt/lists/*
-# Blood refuses headers that a link leads out of /usr/include, so these links become files.
-RUN find /usr/include -type l -lname '*/lib/linux/uapi/*' -exec sh -c 'for f; do cp -rL "$f" "$f.real" && rm "$f" && mv "$f.real" "$f"; done' _ {} +
-RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-arm64.tar.gz -o blood.tgz; \
-    echo "248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90  blood.tgz" | sha256sum -c -; \
-    mkdir /opt/blood; tar xzf blood.tgz -C /opt/blood; rm blood.tgz
-ENV PATH=/opt/blood:/usr/local/bin:/usr/bin:/bin HOME=/work
-WORKDIR /work
 COPY builder.sh /app/builder.sh
 CMD ["/app/builder.sh"]
 
 FROM base AS brain
-RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
-COPY Caddyfile agent37.caddy brain.sh /app/
+RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data ichor
+COPY Caddyfile agent37.caddy ports.caddy ingress.caddy terrascale.caddy brain.sh release.sh /app/
 CMD ["/app/brain.sh"]
 
-# The sign-ins of Claude, Codex and Antigravity. No model and no code of Noe runs here.
+# The sign-ins of Claude, Codex and Antigravity. No model and no code of Ichor runs here.
 FROM base AS accounts
 RUN set -eu; cd /tmp; \
     curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.37/CLIProxyAPI_8.1.37_linux_aarch64_no-plugin.tar.gz -o proxy.tgz; \
@@ -41,22 +34,24 @@ CMD ["/app/accounts.sh"]
 
 # Models have full permission here, also as root. The container is the border.
 FROM base AS bots
-RUN apt-get update && apt-get install -y --no-install-recommends fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
+ARG TARGETARCH=arm64
+RUN apt-get update && apt-get install -y --no-install-recommends age fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 1654 --home-dir /data/home --shell /bin/bash noe \
-    && echo 'noe ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/noe
+    && useradd --uid 1654 --home-dir /data/home --shell /bin/bash ichor \
+    && echo 'ichor ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ichor
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 # The browser of the bots, see agent/browser.blood. It runs without its own sandbox when this machine does not allow one.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-dejavu-core fonts-liberation fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
-ENV NOE_BROWSER_SANDBOX=optional
-RUN set -eu; cd /tmp; v=v24.12.0; \
-    curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-arm64.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
-    grep " node-$v-linux-arm64.tar.xz$" SHASUMS256.txt | sha256sum -c -; \
-    tar xJf "node-$v-linux-arm64.tar.xz" -C /usr/local --strip-components 1; rm -f node-* SHASUMS256.txt
+ENV ICHOR_BROWSER_SANDBOX=optional
+RUN set -eu; cd /tmp; v=v24.12.0; arch=arm64; [ "$TARGETARCH" = arm64 ] || arch=x64; \
+    curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-$arch.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
+    grep " node-$v-linux-$arch.tar.xz$" SHASUMS256.txt | sha256sum -c -; \
+    tar xJf "node-$v-linux-$arch.tar.xz" -C /usr/local --strip-components 1; rm -f node-* SHASUMS256.txt
 RUN npm install -g @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 && npm cache clean --force
-RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-arm64.tar.gz -o opencode.tgz; \
-    echo "503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2  opencode.tgz" | sha256sum -c -; \
+RUN set -eu; cd /tmp; arch=arm64 sum=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2; \
+    [ "$TARGETARCH" = arm64 ] || { arch=x64; sum=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e; }; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-$arch.tar.gz" -o opencode.tgz; \
+    echo "$sum  opencode.tgz" | sha256sum -c -; \
     tar xzf opencode.tgz -C /usr/local/bin opencode; chmod 755 /usr/local/bin/opencode; rm opencode.tgz
 RUN HOME=/opt/agy bash -c 'mkdir -p /opt/agy && curl -fsSL https://antigravity.google/cli/install.sh | bash' && install -m 755 "$(readlink -f /opt/agy/.local/bin/agy)" /usr/local/bin/agy
 COPY bots.sh /app/bots.sh

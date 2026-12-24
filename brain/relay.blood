@@ -10,8 +10,8 @@ priv const QUIET_MS: u64 = 60_000
 priv const PACKING_MS: u64 = 600_000
 /// A player asks again for the rest, so a film that stands still keeps no connection busy.
 priv const FILM_BYTES: u64 = 4_194_304
-/// The largest file that can be put into the folder of a thread or bot.
-priv const PUT_BYTES: u64 = 1_073_741_824
+/// The largest file that can be put into the folder of a thread or bot (matches 2 GiB nearby limit).
+priv const PUT_BYTES: u64 = 2_147_483_648
 
 priv enum Errand {
     /// A file on its way to the browser.
@@ -20,6 +20,8 @@ priv enum Errand {
     Up,
     /// A change that a person made with a form.
     Change(ShelfChange),
+    /// Speech transcription, clean-up, or cloud read-aloud.
+    Voice(VoiceErrand),
 }
 
 pub struct Passage {
@@ -36,6 +38,8 @@ pub struct Passage {
     /// An order for the next piece is out.
     asked: bool = true,
     packing: bool = false,
+    /// A whole path, which may lead out of the folder for reading.
+    outside: bool = false,
     /// An HTML page gets the script of the locked frame.
     page: bool = false,
     piece: std.bytes.Bytes = std.bytes.Bytes.new(),
@@ -50,7 +54,8 @@ pub struct Passage {
     at: u64 = 0,
 }
 
-pub struct Relays { list: Map<u64, Passage> = Map.new() }
+/// `ferry` has the pieces between two servers, see `ferry.blood`.
+pub struct Relays { list: Map<u64, Passage> = Map.new(), pub ferry: Map<str, FerryPiece> = Map.new() }
 
 /// `GET /raw/...` reads a file, `POST /put/...` sends one, and `POST /shelf/...` changes something.
 pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, meta: http.RequestMeta, req: http.Request, q: Req) -> http.Outcome needs { Change } {
@@ -60,7 +65,11 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
     let away = ""
     let change: Option<ShelfChange> = .None
     world.with_mutex { mut w =>
-        found = w.spot_of(shelf, q.asked("path"))
+        if shelf.kind == "recovery" {
+            if q.at(0) == "raw" && q.can(EVERYTHING) && q.asked("download") == "1" && q.asked("pack").is_empty() {
+                if w.archive_file(shelf.id) is .Some(f) && f.path == q.at(3) { found = .Some(f.clone()) }
+            }
+        } else { found = w.spot_of(shelf, q.asked("path")) }
         if found is .Some(s) {
             online = w.reachable(s.host)
             if !online { away = w.wake_for_look(s.host) }
@@ -79,7 +88,17 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
             let name = file_name_of(s.path)
             p.end = std.u64.MAX
             p.packing = q.asked("pack") == "1"
-            if p.packing {
+            p.outside = may_name_places(q) && s.path.starts_with("/")
+            let inner = q.asked("inside")
+            if !inner.is_empty() && !p.packing {
+                if s.path.starts_with("/") && !p.outside { return .Reply(http.Response.status(403)) }
+                // One file of an archive. The server takes it out first. Only pictures, sound and film keep their type.
+                p.packing = true
+                let kind = kind_of_file(inner)
+                head = raw_head(file_name_of(inner), q.asked("download") == "1", !(kind == .Image || kind == .Drawing || kind == .Sound || kind == .Film))
+                let part = match kind_of_file(name) { .Office | .Book => true, _ => false }
+                what = .Some(.Files { work: .Unpack { path: p.path.clone(), inside: inner, most: if part { wire.PART_BYTES } else { 10_485_760 } } })
+            } else if p.packing {
                 head = [("Content-Type", "application/gzip"), ("Content-Disposition", save_as("${if name.is_empty() { "files" } else { name }}.tar.gz")), ("Content-Security-Policy", QUIET_RULES)]
                 what = .Some(.Files { work: .Pack { path: p.path.clone() } })
             } else {
@@ -122,7 +141,7 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
         _ => {
             let .Some(c) = change else { return .Reply(http.Response.status(404)) }
             what = .Some(c.ask.clone())
-            head = [("Content-Type", "text/html; charset=utf-8")]
+            head = [("Content-Type", if c.is_data() { "application/json" } else { "text/html; charset=utf-8" })]
             p.errand = .Change(c.clone())
         }
     }
@@ -165,7 +184,7 @@ priv fn range_of(header: str, size: u64) -> Option<(u64, u64)> {
 }
 
 priv fn Passage.next_piece(p: Passage) -> wire.FileWork {
-    .Give { id: p.id.clone(), path: p.path.clone(), from: p.next, size: std.num.min(wire.PIECE, p.end - p.next) }
+    .Give { id: p.id.clone(), path: p.path.clone(), from: p.next, size: std.num.min(wire.PIECE, p.end - p.next), outside: p.outside }
 }
 
 /// Answers for windows that are gone.
@@ -190,21 +209,24 @@ pub fn piece_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.syn
     let at = now()
     let body = std.bytes.Bytes.new()
     if bring { body.push_bytes(req.body_bytes()) }
+    if ferry_call(world, relays, host, id, bring, mut body) is .Some(done) { return done }
     let found = false
     relays.with { mut r =>
+        // A book or presentation can request several members at once. Leave unrelated transfers in place.
         for conn in r.list.keys() {
+            let matches = match r.list.get_view(conn) { .Some(p) => p.id == id && p.host == host, .None => false }
+            if !matches { continue }
             let .Some(p) = r.list.remove(conn) else { continue }
-            if p.id == id && p.host == host {
-                p.at = at
-                if bring && p.errand is .Down && p.asked {
-                    found = true
-                    p.arrived(mut body, size, stamp)
-                } else if !bring && p.errand is .Up {
-                    found = true
-                    body = std.mem.replace(mut p.piece, std.bytes.Bytes.new())
-                }
+            p.at = at
+            if bring && p.errand is .Down && p.asked {
+                found = true
+                p.arrived(mut body, size, stamp)
+            } else if !bring && p.errand is .Up {
+                found = true
+                body = std.mem.replace(mut p.piece, std.bytes.Bytes.new())
             }
             r.list.insert(conn, move p)
+            break
         }
     }
     if !found { return http.Response.status(404) }
@@ -277,6 +299,7 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             if p.packing {
                 p.packing = false
                 p.place = .Packs
+                p.outside = false
                 p.path = answer.text.clone()
                 p.asked = false
             }
@@ -287,18 +310,37 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             if answer.error.is_empty() {
                 world.with_mutex { mut w =>
                     if !p.ready.is_empty() { let _ = w.files.edit(p.ready, { mut f => f.ready = true }) }
-                    if !p.added.is_empty() { w.commit_shelf(p.added, "Add ${p.path} in Noe", "Added ${p.path}.") }
+                    if !p.added.is_empty() { w.commit_shelf(p.added, "Add ${p.path} in Ichor", "Added ${p.path}.") }
                 }
             }
             out.push_str(std.json.encode(PutAnswer { error: answer.error.clone() }))
             .Done
         }
         .Change(c) => {
+            // A whole path can name a file in the folder. When it does not, the file is only for reading.
+            if c.may_look_outside(answer.error) {
+                let again = c.clone()
+                again.outside = true
+                again.ask = again.outside_ask()
+                p.at = now()
+                world.with_mutex { mut w => w.look(p.host, p.place.clone(), again.ask.clone(), "relay:${p.id}") }
+                p.errand = .Change(move again)
+                return .Wait
+            }
             if answer.error.is_empty() { world.with_mutex { mut w => w.shelf_changed(c) } }
             // A long file is more than a connection takes at once.
             let html = std.bytes.Bytes.new()
             html.push_str(shelf_result(c, answer))
             p.piece = move html
+            p.sending = true
+            p.given = 0
+            p.last = true
+            .Wait
+        }
+        .Voice(what) => {
+            let json = std.bytes.Bytes.new()
+            json.push_str(voice_said(what, answer))
+            p.piece = move json
             p.sending = true
             p.given = 0
             p.last = true

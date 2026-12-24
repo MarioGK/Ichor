@@ -1,0 +1,375 @@
+/// Older threads: the archive, deleting with the worktree, the card beside a link, the name, the width of the menu, and
+/// threads that settle by themselves.
+namespace journey
+
+/// Sends something as the page does, and gives the text of the answer.
+pub fn said_to(mut b: Browser, address: str, fields: str) -> str needs { Drive } fails { Fault } {
+    b.read("fetch('$address', { method: 'POST', body: new URLSearchParams($fields) }).then(r => r.text())")?
+}
+
+pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Archive a thread")?
+    // A guest watches it.
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_nora", email: "nora@example.com", name: "Nora Vale", since: at }], [("nora-side-journey", brain.Session { id: "", user: "us_nora", until: at + 3_600_000 }), ("guest-side-journey", brain.Session { id: "", user: PERSON, kind: "guest", label: "Gus", limited: true, rights: ["threads.read"], within: [brain.workspace_key("first")], only: "th_orchard_3", ends: at + 3_600_000, until: at + 3_600_000 })], [])?
+    w.start_brain()?
+    // Somebody else of the workspace.
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "nora@example.com")?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Nora Vale"))?
+    let nora = by_cookie("nora-side-journey")
+    if w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("The thread is in the archive before anybody archived it") }
+    if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status != 200 { fail Fault.Wrong("The guest cannot see the thread before it is archived") }
+    from_menu(mut b, w, "th_orchard_3", "thread.archive", .Text("Archived."))?
+    b.wait_for("the page goes on with another chat", "location.pathname !== '/t/th_orchard_3'")?
+    if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status == 200 { fail Fault.Wrong("The link of the guest still works") }
+    b.open("${w.origin}/t?q=Orchard")?
+    b.see("Orchard work", "threads.open")?
+    b.gone("Orchard work 3", "threads.open")?
+    b.open("${w.origin}/t/th_orchard_3")?
+    b.see("It takes no messages.", "#stand")?
+    b.wait_for("there is nothing to write in", "!document.querySelector('#composer')?.getClientRects().length")?
+    b.look("thread-archived")?
+    if !said_to(mut b, "/t/th_orchard_3/say", "{text: 'Hello'}")?.contains("takes no messages") { fail Fault.Wrong("An archived thread took a message") }
+    b.click_for("stand.unarchive", .Gone("It takes no messages."))?
+
+    b.step("Archiving asks first when somebody wants that, and never while something runs")?
+    b.open("${w.origin}/settings/threads")?
+    b.click("list-ask.archive")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/th_orchard_3")?
+    b.right_click("thread.menu")?
+    b.click_and_answer("thread.archive", false, .Any)?
+    thread_stands(mut b, "th_orchard_3", "active")?
+    b.open("${w.origin}/t/th_orchard_3")?
+    b.right_click("thread.menu")?
+    b.click_and_answer("thread.archive", true, .Text("Archived."))?
+    b.open("${w.origin}/settings/threads")?
+    b.click("list-ask.archive")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/th_loose_3")?
+    b.fill("composer.text", "Say yes")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Waiting for a server", "#head")?
+    b.right_click("thread.menu")?
+    b.wait_for("the line is grey and says why", "(l => l.getAttribute('aria-disabled') === 'true' && l.title.includes('Stop it first'))(document.querySelector('#context-menu [data-c=\"thread.archive\"]'))")?
+    b.press("Escape")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    from_menu(mut b, w, "th_loose_3", "thread.archive", .Text("Archived."))?
+
+    b.step("A routine cannot write into an archived conversation")?
+    let old = brain.now() - 86_400_000
+    b.open("about:blank")?
+    w.stop_brain()?
+    let diary: Vec<brain.Routine> = [brain.Routine { id: "ro_diary", name: "Diary", instructions: "Write one line.", thread: "th_loose_3", same_thread: true, created: old }]
+    w.write_rows(diary)?
+    w.start_brain()?
+    b.open("${w.origin}/routines/ro_diary")?
+    b.click_for("routines.run", .Text("The scheduled thread is archived."))?
+    b.see("No runs yet")?
+    b.proves("t3.threads.archive.archive")
+
+    b.step("The page with archived threads")?
+    b.open("${w.origin}/settings/archive")?
+    b.wait_for("they stand below their repositories", "[...document.querySelectorAll('#archive h3')].map(e => e.textContent).join('|') === 'Without a project|Orchard'")?
+    b.look("archive")?
+    b.fill("archive.search", "orchard")?
+    b.click_for("archive.find", .Page("q=orchard"))?
+    b.gone("Loose talk 3", "archive.open")?
+    b.see("Orchard work 3", "archive.open")?
+    b.fill("archive.search", "loose")?
+    b.click_for("archive.find", .Page("q=loose"))?
+    b.see("Loose talk 3", "archive.open")?
+    b.gone("Orchard work 3", "archive.open")?
+    b.fill("archive.search", "bot server")?
+    b.click_for("archive.find", .Page("q=bot"))?
+    b.gone("Orchard work 3", "#archive")?
+    b.fill("archive.search", "work server")?
+    b.click_for("archive.find", .Page("q=work"))?
+    b.see("Orchard work 3", "archive.open")?
+    b.open("${w.origin}/settings/archive?q=orchard")?
+    b.click_for("archive.open", .Page("/t/th_orchard_3"))?
+    if !w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("Somebody else of the workspace does not find the thread in the archive") }
+    b.open("${w.origin}/settings/archive")?
+    b.pick("archive.back", "Orchard work 3", .Text("Back from the archive."))?
+    thread_stands(mut b, "th_orchard_3", "active")?
+    b.gone("Orchard work 3", "#archive")?
+    b.open("${w.origin}/t?q=Orchard")?
+    b.see("Orchard work 3", "threads.open")?
+    if w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("The thread is still in the archive for somebody else") }
+    b.proves("old.threads.archive")
+    b.open("${w.origin}/settings/archive")?
+    b.pick("archive.delete", "Loose talk 3", .Text("This permanently clears conversation history for this thread."))?
+    b.click_for("delete.save", .Text("Deleted."))?
+    b.gone("Loose talk 3", "#archive")?
+    b.proves("t3.threads.archive.page")
+}
+
+pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Delete a thread for good")?
+    b.open("${w.origin}/t/th_card_f")?
+    b.fill("composer.text", "Count the lanterns")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Waiting for a server", "#head")?
+    b.right_click("thread.menu")?
+    b.see("Delete…", "thread.delete")?
+    b.click_for("thread.delete", .Text("This permanently clears conversation history for this thread."))?
+    b.look("thread-delete")?
+    b.click_for("delete.cancel", .Gone("This permanently clears"))?
+    from_menu(mut b, w, "th_card_f", "thread.delete", .Text("This permanently clears"))?
+    b.click_for("delete.save", .Text("Deleted."))?
+    b.wait_for("the page goes on with another chat", "location.pathname !== '/t/th_card_f'")?
+    b.patience_ms = 30_000
+    for collection in ["threads", "items", "turns"] {
+        let end = ticks() + b.patience_ms
+        while w.documents(collection)?.any({ d => d.contains("th_card_f") }) {
+            if ticks() > end { fail Fault.Wrong("Something of the thread is still in $collection") }
+            nap(300)
+        }
+    }
+    b.patience_ms = 15_000
+    b.open("${w.origin}/settings/threads")?
+    b.click("list-ask.delete")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+    from_menu(mut b, w, "th_card_e", "thread.delete", .Text("Deleted."))?
+    b.open("${w.origin}/settings/threads")?
+    b.click("list-ask.delete")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+
+    b.step("The last thread of a worktree can take it along")?
+    let repo = "${w.folder}/boatyard"
+    keeping_repo(w, repo)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let yard: Vec<brain.Project> = [brain.Project { id: "pr_boatyard", name: "Boatyard", url: repo, base: "", created: brain.now() }]
+    w.write_rows(yard)?
+    for i in 1..=2 {
+        let t = old_thread("boat_$i", "Boat $i", "pr_boatyard", i * 60_000)
+        t.host = "ho_workers"
+        t.branch = "ichor/th_boat_$i"
+        w.write_threads([t])?
+    }
+    let guest = old_thread("boat_3", "Boat 3", "pr_boatyard", 180_000)
+    guest.host = "ho_workers"
+    guest.branch = "ichor/th_boat_1"
+    guest.folder = "th_boat_1"
+    w.write_threads([guest])?
+    w.start_brain()?
+    keeping_server(mut b, w)?
+    for i in 1..=2 {
+        b.open("${w.origin}/t/th_boat_$i?panel=files")?
+        // Looking at its files makes the worktree.
+        b.see("keel.md", "files.open")?
+    }
+    let trees = std.path.parent(keeping_tree(w, "th_boat_1")?) ?? ""
+    for id in ["th_boat_3", "th_boat_1"] {
+        from_menu(mut b, w, id, "thread.delete", .Text("This permanently clears"))?
+        b.gone("Delete the worktree too?", "#ask-dialog")?
+        b.click_for("delete.cancel", .Gone("This permanently clears"))?
+    }
+    from_menu(mut b, w, "th_boat_3", "thread.delete", .Text("This permanently clears"))?
+    b.click_for("delete.save", .Text("Deleted."))?
+    if !(std.sys.Fs.exists("$trees/th_boat_1/keel.md") ?? false) { fail Fault.Wrong("The worktree of Boat 1 went with a thread that only shared it") }
+    from_menu(mut b, w, "th_boat_1", "thread.delete", .Text("Delete the worktree too?"))?
+    b.see("trees/th_boat_1 on Work server", "#ask-dialog")?
+    b.look("thread-delete-worktree")?
+    b.click("delete.tree")?
+    b.click_for("delete.save", .Text("Deleted."))?
+    keeping_gone(mut b, "$trees/th_boat_1")?
+    // Work that exists nowhere else is not thrown away, and somebody hears of it.
+    std.sys.write_text("$trees/th_boat_2/new-boat.md", "Only here\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    from_menu(mut b, w, "th_boat_2", "thread.delete", .Text("Delete the worktree too?"))?
+    b.click("delete.tree")?
+    b.click_for("delete.save", .Text("Deleted."))?
+    b.open("${w.origin}/activity")?
+    b.see("The worktree of Boat 2 is still there")?
+    b.see("There are changes that are not committed.")?
+    if !(std.sys.Fs.exists("$trees/th_boat_2/new-boat.md") ?? false) { fail Fault.Wrong("The work in the worktree is gone") }
+    b.proves("t3.threads.archive.delete-worktree")
+    close_panel_if(mut b)?
+}
+
+priv fn close_panel_if(mut b: Browser) needs { Drive } fails { Fault } {
+    b.open("about:blank")?
+}
+
+pub fn keeping_repo(w: World, repo: str) needs { Drive } fails { Fault } {
+    make_folder(repo)?
+    std.sys.write_text("$repo/keel.md", "# Keel\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "keel.md"], ["commit", "-q", "-m", "First keel"]]
+    for args in commands {
+        let c = std.sys.command("git")
+        c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com", "-C", repo.clone()]
+        for a in args { c.args.push(a.clone()) }
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git does not start: $e") }
+        if !(out.status is .Code(0)) { fail Fault.Wrong("git: ${out.stderr}") }
+    }
+}
+
+/// Where the worker has the worktree of a thread.
+pub fn keeping_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    let projects = "${w.folder}/workers/data/projects"
+    for e in std.sys.Fs.list(projects) ?? [] {
+        let path = "$projects/${e.name}/trees/$thread"
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    fail Fault.Wrong("There is no worktree of $thread")
+}
+
+/// The agent finds the brain again a moment after its start.
+priv fn keeping_server(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    let was = b.patience_ms
+    b.patience_ms = 60_000
+    b.wait_for("the work server is connected", "/Online\\s*2 of 2/.test(document.querySelector('#main').innerText)")?
+    b.patience_ms = was
+}
+
+priv fn keeping_gone(mut b: Browser, path: str) needs { Drive } fails { Fault } {
+    let end = ticks() + b.patience_ms
+    while std.sys.Fs.exists(path) ?? false {
+        if ticks() > end { fail Fault.Wrong("$path is still there") }
+        nap(200)
+    }
+}
+
+pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A card beside a link to a thread says the rest")?
+    b.open("${w.origin}/t")?
+    b.point_at(900, 790)?
+    b.rest_on("threads.open", "Ferry log")?
+    b.see("Work server", "#side-card")?
+    b.see("Last used", "#side-card")?
+    let _ = b.shot("thread-card")?
+    b.point_at(900, 790)?
+    b.wait_for("the card goes with the mouse", "!document.querySelector('#side-card:popover-open')")?
+    b.rest_on("threads.open", "Harbor work 7")?
+    b.see("Harbor", "#side-card .card-fact")?
+    b.see("Harbor work 7", "#side-card b")?
+    b.see("harbor-wall", "#side-card .card-fact")?
+    b.see("Idle", "#side-card .card-state")?
+    b.point_at(900, 790)?
+    b.proves("t3.threads.sidebar.hover-card")
+
+    b.step("Change the width of the list, hide it and bring it back")?
+    let edge: (str, str) = ("#side-edge", "")
+    b.open("${w.origin}/t")?
+    let below = b.read("(r => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.localName + '#' + e.id + '.' + e.className })(document.querySelector('#side-edge').getBoundingClientRect())")?
+    if !below.contains("#side-edge") { fail Fault.Wrong("The mouse does not reach the edge of the list, but $below") }
+    b.drag_to(edge, (".bar", ""), 0.5)?
+    b.wait_for("the list is wider", "document.querySelector('#side').getBoundingClientRect().width > 300")?
+    b.open("${w.origin}/t")?
+    b.wait_for("and stays so", "document.querySelector('#side').getBoundingClientRect().width > 300")?
+    b.drag_to(edge, (".side-head img", ""), 0.5)?
+    b.wait_for("past the smallest width it hides", "!document.querySelector('#side').checkVisibility({visibilityProperty: true})")?
+    b.look("sidebar-hidden")?
+    b.point_at(2, 400)?
+    b.wait_for("the edge of the window shows it", "document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.point_at(900, 400)?
+    b.wait_for("and it goes away again", "!document.querySelector('#side').checkVisibility({visibilityProperty: true})")?
+    b.press("Control+b")?
+    b.wait_for("the key brings it back", "document.querySelector('#side').getBoundingClientRect().left === 0 && !document.documentElement.hasAttribute('data-side-hidden')")?
+    b.press("Control+b")?
+    b.wait_for("and hides it", "document.documentElement.hasAttribute('data-side-hidden')")?
+    b.click_for("side.open", .Any)?
+    b.wait_for("the button of the page brings it back too", "!document.documentElement.hasAttribute('data-side-hidden')")?
+    b.proves("t3.threads.sidebar.resize-hide")
+
+    b.step("The area with the focus")?
+    b.press("F6")?
+    let first = b.read("document.activeElement.closest('#side, #main, #panel')?.id ?? ''")?
+    b.press("F6")?
+    let second = b.read("document.activeElement.closest('#side, #main, #panel')?.id ?? ''")?
+    b.press("Shift+F6")?
+    b.wait_for("and back", "(document.activeElement.closest('#side, #main, #panel')?.id ?? '') === '$first'")?
+    if first == second || first.is_empty() || second.is_empty() { fail Fault.Wrong("F6 went from \"$first\" to \"$second\"") }
+
+    b.open("${w.origin}/t/th_card_a?panel=details")?
+    let seen: Set<str> = Set.new()
+    for _ in 0..3 {
+        b.press("F6")?
+        let _ = seen.insert(b.read("document.activeElement.closest('#side, #main, #panel')?.id ?? ''")?)
+    }
+    for part in ["side", "main", "panel"] { if !seen.contains(part) { fail Fault.Wrong("F6 never reached $part") } }
+    b.open("${w.origin}/t/th_card_a")?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.press("Control+[")?
+    b.wait_for("the key goes back", "location.pathname === '/t/th_card_a'")?
+    b.press("Control+]")?
+    b.wait_for("and forward", "location.pathname === '/settings'")?
+    b.proves("t3.threads.home.back-forward")
+}
+
+pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A project keeps its threads open for a time of its own")?
+    b.open("${w.origin}/settings/threads")?
+    b.see("Quiet threads of a project")?
+    if b.value("thread-settings.days")? != "7" { fail Fault.Wrong("The usual time is not 7 days") }
+    b.choose("quiet-project.project", "Orchard")?
+    b.fill("quiet-project.days", "0")?
+    b.click_for("quiet-project.save", .Text("Orchard: never"))?
+    b.look("sidebar-quiet-projects")?
+    let harbor = keeping_project(w, "Harbor")?
+    let orchard = keeping_project(w, "Orchard")?
+
+    b.step("Quiet threads settle by themselves, and some never do")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let day: u64 = 86_400_000
+    let list: Vec<brain.Thread> = []
+    let quiet: Vec<(str, str, str, u64)> = [("quiet_1", "Quiet plain", harbor.clone(), 8), ("quiet_2", "Quiet for six days", harbor.clone(), 6), ("quiet_4", "Quiet and never", harbor.clone(), 40), ("quiet_5", "Quiet with news", harbor.clone(), 40), ("quiet_6", "Quiet orchard", orchard.clone(), 40), ("quiet_7", "Quiet with a question", harbor.clone(), 40), ("quiet_8", "Quiet by choice", harbor.clone(), 6)]
+    for (id, title, project, days) in quiet {
+        list.push(old_thread(id, title, project, days * day))
+    }
+    list[2].stand.never = true
+    list[3].unread = true
+    w.write_threads(list)?
+    let open: Vec<brain.Ask> = [brain.Ask { id: "as_quiet", thread: "th_quiet_7", question: "Which bell?", options: ["Big", "Small"], at: brain.now() - 40 * day }]
+    w.write_rows(open)?
+    w.start_brain()?
+    b.open("${w.origin}/t?state=settled")?
+    b.patience_ms = 70_000
+    b.wait_for("the plain one settled, without any open page", "fetch('/t?state=settled').then(r => r.text()).then(t => [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('[data-c=\"threads.open\"]')].some(e => e.textContent.trim() === 'Quiet plain'))")?
+    b.patience_ms = 15_000
+    b.open("${w.origin}/t?state=settled")?
+    b.see("Quiet plain", "threads.open")?
+    for title in ["Quiet for six days", "Quiet and never", "Quiet with news", "Quiet orchard", "Quiet with a question", "Quiet by choice"] { b.gone(title, "threads.open")? }
+
+    b.step("A thread that somebody opens again stays open")?
+    from_menu(mut b, w, "th_quiet_1", "thread.reopen", .Text("Open again."))?
+    b.open("${w.origin}/t/th_quiet_8")?
+    b.click_for("thread.menu", .Text("Never settle by itself"))?
+    b.click_for("thread.never", .Sends("/stand/never"))?
+    // Saving the settings looks for quiet threads at once.
+    b.open("${w.origin}/settings/threads")?
+    b.fill("thread-settings.days", "5")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    thread_stands(mut b, "th_quiet_2", "settled")?
+    for id in ["th_quiet_1", "th_quiet_7", "th_quiet_8"] { thread_stands(mut b, id, "active")? }
+
+    b.step("Never settle this thread, in the menu of its title")?
+    b.open("${w.origin}/t/th_quiet_4")?
+    b.click_for("thread.menu", .Text("May settle by itself again"))?
+    b.click_for("thread.never", .Sends("/stand/never"))?
+    b.open("${w.origin}/settings/threads")?
+    b.fill("thread-settings.days", "6")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    thread_stands(mut b, "th_quiet_4", "settled")?
+    b.proves("t3.threads.settle.opt-out")
+    b.click_for("quiet-project.drop", .Gone("Orchard: never"))?
+    thread_stands(mut b, "th_quiet_6", "settled")?
+    for id in ["th_quiet_7", "th_quiet_8"] { thread_stands(mut b, id, "active")? }
+    b.proves("t3.threads.settle.auto-days")
+}
+
+/// The id of a project by its name.
+pub fn keeping_project(w: World, name: str) -> str needs { Drive } fails { Fault } {
+    for d in w.documents("projects")? {
+        let p = std.json.decode<brain.Project>(d) ?? continue
+        if p.name == name { return p.id.clone() }
+    }
+    fail Fault.Wrong("There is no project $name")
+}

@@ -21,10 +21,10 @@ pub fn connections_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.
     ended?
 }
 
-priv fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
+pub fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
     b.end_feature(.Ok(()))
 
@@ -35,6 +35,7 @@ priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync
 
     b.feature("Signing in to an MCP server")
     let login = try mcp_login_steps(mut b, mut w, base, memory)
+    if whole && login.is_ok() { b.proves("t3.tools-settings.mcp-servers") }
     b.end_feature(move login)
 
     b.feature("Skills")
@@ -44,7 +45,7 @@ priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync
     if !both { return }
 
     b.feature("Tools and skills in turns")
-    let turns = try connection_turns(mut b, w)
+    let turns = try connection_turns(mut b, w, base)
     b.end_feature(move turns)
 }
 
@@ -62,6 +63,14 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.fill("connection-add.headers", "X-Api-Key: $MCP_KEY")?
     b.click_for("connection-add.save", .Text("Use https:// for this address"))?
     b.fill("connection-add.url", "$base/key/mcp")?
+    b.fill("connection-add.name", "t3-code")?
+    b.click_for("connection-add.save", .Text("The name t3-code is reserved"))?
+    b.fill("connection-add.name", "8test")?
+    b.click_for("connection-add.save", .Text("Start with a letter"))?
+    b.fill("connection-add.name", "n_123456789-123456789-123456789-123456789-1234567")?
+    b.click_for("connection-add.save", .Text("up to 48"))?
+    b.fill("connection-add.name", "numbers")?
+    b.click("connection-add.private_headers")?
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     let numbers = b.where()?
     b.see("2 tools", "#connection")?
@@ -136,7 +145,9 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
     b.gone("old", "#connectionlist .tool-name")?
     b.see("2 tools", "#connectionlist")?
+    b.proves("t3.mcp.edit-remove")
     b.look("connections")?
+    b.proves("old.mcp.registry")
 
     b.step("Give a server only to some")?
     for name in ["Orchard", "Garden"] {
@@ -161,7 +172,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.click_for("connections.switch", .Any)?
     b.gone("Switch on", "#connectionlist")?
 
-    b.step("No value can be read in what Noe wrote down")?
+    b.step("No value can be read in what Ichor wrote down")?
     for secret in [MCP_KEY, WEATHER_KEY] {
         let places = w.places_with(secret)?
         if places.len() > 0 { fail Fault.Wrong("$secret can be read in ${std.text.join(places, ", ")}") }
@@ -187,7 +198,7 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     b.step("Sign in at its own page and come back")?
     b.click_for("connection.signin", .Text("Go on at 127.0.0.1"))?
     b.look("connection-sign-in")?
-    b.click_for("connection.signin-open", .Text("Noe wants to read your letters."))?
+    b.click_for("connection.signin-open", .Text("Ichor wants to read your letters."))?
     b.click_for("mcp.allow", .Page("/settings/tools/co_"))?
     b.see("Works", "#connection")?
     b.see("first.letter", "#connection")?
@@ -206,10 +217,35 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
         let places = w.places_with(text)?
         if places.len() > 0 { fail Fault.Wrong("A token can be read in ${std.text.join(places, ", ")}") }
     }
+    b.proves("t3.mcp.oauth-sign-in")
 
+    b.step("A second definition uses the same grant and rotates its single-use renewal key")?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "letters_copy")?
+    b.fill("connection-add.url", "$base/door/mcp")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    let copy = b.where()?
+    b.see("Signed in", "#connection")?
+    b.see("first.letter", "#connection")?
+    b.open(letters)?
     b.step("Sign out")?
-    b.click_for("connection.signout", .Gone("Sign out"))?
+    b.click_and_answer("connection.signout", false, .Any)?
+    b.see("Sign out", "#connection")?
+    b.click_and_answer("connection.signout", true, .Gone("Sign out"))?
     b.see("Sign in", "#connection")?
+    b.click_for("connection.test", .Sends("/test"))?
+    b.see("Somebody has to sign in", "#connection")?
+    b.open(copy)?
+    let prior = memory.with({ mut m => m.renewed })
+    b.click_for("connection.test", .Sends("/test"))?
+    let until = ticks() + 15_000
+    while memory.with({ mut m => m.renewed }) <= prior { if ticks() > until { fail Fault.Wrong("Signing out lost the other configuration's renewal key") }; nap(100) }
+    b.see("Works", "#connection")?
+    b.proves("t3.mcp.oauth-sign-out")
+    b.step("Remove both server definitions")?
+    b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
+    b.open(letters)?
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
 }
 
@@ -320,7 +356,7 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// One turn proves it all: a tool of the server that the brain calls, one of the program on the worker, a long result
 /// and a skill.
 priv const TOOLS_ORDER: str = """
-    This is a test of your tools from the server `noe`. Do these four things, then stop. Write no files.
+    This is a test of your tools from the server `ichor`. Do these four things, then stop. Write no files.
     1. Call `numbers__add` with a 20 and b 22.
     2. Call `weather__forecast`.
     3. Call `numbers__everything`.
@@ -328,39 +364,42 @@ priv const TOOLS_ORDER: str = """
     Answer with the result of 1, the result of 2 and the text from the skill, word by word, one per line. Do not repeat the result of 3.
     """
 
-priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
     b.step("A thread uses both servers and a skill")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = mcp_live_model(w)?
     b.open("${w.origin}/settings/servers")?
     b.patience_ms = CONNECTION_MS
-    b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", TOOLS_ORDER)?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?
+    b.wait_for("a work server offers a model", "document.querySelector('#fleet .offer .dot.good')")?
+    let id = b.start_thread(w, "-", TOOLS_ORDER, model)?
     b.see("The sum is 42.", "#turns")?
     b.see("Lisbon has sun, key of ${WEATHER_KEY.len()}, turn token hidden.", "#turns")?
+    b.proves("t3.mcp.add-command")
+    b.proves("t3.mcp.add-http")
     b.see("Boil Wombat water.", "#turns")?
+    b.step("The provider shows where a long result was cut")?
     b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    open_work(mut b)?
+    b.wait_for("the picture of one server, and the letter of the one without a picture", "document.querySelector('[data-c=\"item.tool\"] .server-logo')?.naturalWidth > 0 && [...document.querySelectorAll('[data-c=\"item.tool\"] .server-sign')].some(e => e.innerText === 'W')")?
+    b.wait_for("every call has the icon of its kind or its server", "(rows=>rows.length >= 2 && rows.every(e => e.querySelector('svg, img, .server-sign')))([...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')])")?
+    b.proves("t3.tool.icons")
+    b.pick("item.tool", "verything", .Any)?
+    b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
 
     b.step("The skill is outside of the folder of the thread, and gone after the turn")?
-    let id = thread.split("/t/")[1].clone()
     if (std.sys.Fs.list("${w.folder}/workers/data/scratch/$id") ?? []).len() > 0 { fail Fault.Wrong("something was left in the folder of the thread") }
     if std.sys.Fs.exists("${w.folder}/workers/data/skills/threads/$id") ?? false { fail Fault.Wrong("the skills of the turn are still there") }
 
-    b.step("A bot proposes a server and one of its own skills")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Finder")?
-    b.fill("bot-new.purpose", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", "Do this in order, then end your turn. 1. Write the file skills/greet/SKILL.md with exactly this text:\n---\nname: greet\ndescription: Use this to greet somebody.\n---\n\nSay hello.\n\n2. Call the tool `list_tools_and_skills`. 3. Call `propose_mcp_server` with the name `books`, the why `It finds books`, and the url `https://books.example.com/mcp`. 4. Call `propose_skill` with the folder `skills/greet` and the why `It is friendly`. Answer every later message only with OK, without any tool.")?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.step("A God proposes a server and one of its own skills")?
+    // Claude keeps the exact model conversation on the test server, including the tool results.
+    let chat = b.call_god(w, "Finder", "Propose tools and skills on request. Find their schemas with t3_tool_search and use tool_call. Answer each note with edit_board.", "claude/${w.model(.Claude)?}")?
+    let home = w.god_page("Finder")?
+    for name in ["greet", "part"] {
+        write_file(mut b, home, "skills/$name/SKILL.md", "---\nname: $name\ndescription: Use this to $name.\n---\n\nSay $name.\n")?
+    }
+    b.open(chat)?
+    b.fill("composer.text", "This is a request for two proposals, no quest. Call list_tools_and_skills. Call propose_mcp_server with name books, why It finds books, and url https://books.example.com/mcp. Call propose_skill with folder skills/greet and why It is friendly. The files already exist. Answer this note with edit_board.")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the MCP server books at https://books.example.com/mcp", "#asks")?
     b.see("May I add the skill greet", "#asks")?
 
@@ -377,19 +416,49 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.look("connection-proposed")?
     b.click_for("connection.decline", .Text("MCP servers give the models more tools."))?
     b.gone("books", "#connectionlist")?
-    b.click_for("side.asks", .Page("/asks"))?
+    navigation_questions(mut b)?
     b.see("Nothing needs you")?
 
     b.step("Ask again, take the server and refuse the skill")?
-    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, and the url `https://maps.example.com/mcp`. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. Answer every later message only with OK, without any tool.")?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.open(chat)?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Make two proposals, no quest. Call propose_mcp_server with name maps, why It finds places, url $base/key/mcp and headers [\"X-Api-Key: $${MAPS_KEY}\"]. Call propose_skill with the existing folder skills/part and why It says goodbye. Answer this note with edit_board.")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the MCP server maps", "#asks")?
     b.see("May I add the skill part", "#asks")?
+    let talk = b.where()?
+    b.wait_for("the proposal itself asks privately for the server key", "(e=>e?.type==='password' && e.closest('section').innerText.includes('May I add the MCP server maps') && e.closest('section').innerText.includes('Only the MCP server maps can use MAPS_KEY') && !e.form.querySelector('[name=bot]'))(document.querySelector('#asks [data-c=\"asks.secret\"]'))")?
+    b.fill("asks.secret", MCP_KEY)?
+    b.click_for("asks.save", .Gone("Only the MCP server maps can use MAPS_KEY"))?
+    b.see("May I add the MCP server maps", "#asks")?
     b.open("${w.origin}/settings/tools")?
     b.pick("connections.open", "maps", .Page("/settings/tools/co_"))?
+    let server = b.read("location.pathname.split('/').pop()")?
     b.click_for("connection.accept", .Gone("proposes it"))?
+    b.see("Adds two whole numbers", "#connection")?
+    b.open(talk)?
+    b.see("A person added the MCP server maps that you proposed.", "#turns")?
+    queue_quiet(mut b)?
+    let scoped = false
+    for row in w.documents("secrets")? {
+        let s = std.json.decode<brain.Secret>(row) ?? continue
+        if s.name != "MAPS_KEY" { continue }
+        if s.bot != server || !s.uses.is_empty() { fail Fault.Wrong("A proposal key was shared with a turn or another server.") }
+        scoped = true
+    }
+    if !scoped { fail Fault.Wrong("The server has no private key.") }
+    b.wait_for("no key in the conversation", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
+    if !w.places_with(MCP_KEY)?.is_empty() { fail Fault.Wrong("The MCP key reached a stored record or log.") }
+    let seen = move_shell(w, "${w.folder}/bots", """
+        python3 -I - <<'PY'
+        import pathlib
+        sessions = [p.read_bytes() for p in pathlib.Path('.claude/projects').rglob('*.jsonl')]
+        assert any(b'A person added the MCP server maps that you proposed.' in s and b'propose_mcp_server' in s and b'MAPS_KEY' in s for s in sessions)
+        print('leaked' if any(b'$MCP_KEY' in s for s in sessions) else 'private')
+        PY
+        """)?
+    if seen != "private" { fail Fault.Wrong("The MCP key reached a provider conversation.") }
+    b.proves("t3.mcp.propose")
     b.open("${w.origin}/settings/skills")?
     b.pick("skills.open", "part", .Page("/settings/skills/sk_"))?
     b.click_for("skill.decline", .Text("A skill tells the models how to do something."))?

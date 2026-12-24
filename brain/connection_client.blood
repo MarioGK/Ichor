@@ -4,7 +4,7 @@
 /// Nothing in this file holds the lock of the world while it waits.
 namespace brain
 
-/// Whether Noe is stopping. A call can take minutes, and nobody should wait for it then.
+/// Whether Ichor is stopping. A call can take minutes, and nobody should wait for it then.
 pub shareable service Halting { fn halting() -> bool }
 pub layer HaltWhen(stop: std.sync.Atomic<bool>): Halting { fn halting() -> bool { stop.load(.Relaxed) } }
 
@@ -20,6 +20,7 @@ pub struct McpPlace {
     pub session: str = "",
     pub version: str = "",
     pub token: str = "",
+    pub icon: str = "",
 }
 
 pub enum McpFault {
@@ -31,12 +32,16 @@ pub enum McpFault {
 }
 
 priv const CONNECT_MS: u64 = 15_000
-priv const TEST_MS: u64 = 40_000
-priv const TOOL_MS: u64 = 540_000
+pub const TEST_MS: u64 = 40_000
+pub const TOOL_MS: u64 = 540_000
 priv const ANSWER_BYTES: u64 = 20_000_000
 
 /// One request.
-pub struct CurlAsk { pub url: str, pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000 }
+/// `method` goes before `post` when it is not empty.
+pub struct CurlAsk { pub url: str, pub method: str = "", pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000,
+    /// The machine to connect to, when the name must not decide. And how much of the answer is read, 0 for all.
+    pub at: str = "", pub most: u64 = 0,
+}
 
 /// A request that runs. The head arrives first, then the body in pieces.
 priv struct Curl {
@@ -68,9 +73,26 @@ priv fn curl_start(ask: CurlAsk) -> Result<Curl, str> needs { Outside } {
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     let child = std.sys.spawn_io(cmd, options) catch { _ => return .Err("The program curl is not installed beside the brain.") }
-    let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Noe\"\nheader = \"Expect:\"\n"
+    let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Ichor\"\nheader = \"Expect:\"\n"
+    if !ask.at.is_empty() {
+        let host = host_of_url(ask.url)
+        let port = if ask.url.starts_with("https://") { "443" } else { "80" }
+        let name = host.clone()
+        if (try host.find("]")).ok() is .Some(end) {
+            name = host[0..end + 1].clone()
+            if end + 2 < host.len() { port = host[end + 2..host.len()].clone() }
+        } else if (try host.find(":")).ok() is .Some(end) {
+            name = host[0..end].clone()
+            port = host[end + 1..host.len()].clone()
+        }
+        set.push("connect-to = \"${curl_text("$name:$port:${if ask.at.contains(":") { "[${ask.at}]" } else { ask.at }}:$port")}\"\n")
+    }
     for h in ask.headers { set.push("header = \"${curl_text("${h.0}: ${h.1}")}\"\n") }
-    if ask.post { set.push("request = \"POST\"\ndata-binary = \"${curl_text(ask.body)}\"\n") }
+    if !ask.method.is_empty() {
+        set.push("request = \"${curl_text(ask.method)}\"\n")
+        // Curl takes a text with `@` in front for a file, so that sign never comes first here.
+        if !ask.body.is_empty() { set.push("data-binary = \"${curl_text(ask.body)}\"\n") }
+    } else if ask.post { set.push("request = \"POST\"\ndata-binary = \"${curl_text(ask.body)}\"\n") }
     let wrote = try child.write_all(std.bytes.of_str(set).view_of())
     child.close_stdin()
     let c = Curl { child, came: std.bytes.Bytes.new(), end: std.sys.Clock.now() + ask.limit_ms * 1_000_000 }
@@ -169,10 +191,25 @@ priv fn Curl.event(mut c: Curl) -> Option<(str, str)> needs { std.sys.Clock, Hal
 /// Makes a request and waits for the whole answer.
 pub fn curl(ask: CurlAsk) -> Result<CurlAnswer, str> needs { Outside } {
     let c = match curl_start(ask) { .Ok(x) => move x, .Err(why) => return .Err(why) }
-    let body = c.rest()
+    // Whoever sends without an end is not read to the end.
+    if ask.most > 0 { while c.came.len() - c.at <= ask.most && c.more() {} }
+    let body = if ask.most > 0 { std.text.from_utf8_lossy(c.came.view_of()[c.at..std.num.min(c.came.len(), c.at + ask.most + 1)]) } else { c.rest() }
     let out = CurlAnswer { status: c.status, headers: c.headers.clone(), body }
     c.stop()
     .Ok(out)
+}
+
+/// A whole answer as it came, for files.
+pub struct CurlBytes { pub status: u64, pub headers: Vec<(str, str)>, pub body: Vec<u8> }
+
+pub fn curl_bytes(ask: CurlAsk) -> Result<CurlBytes, str> needs { Outside } {
+    let c = match curl_start(ask) { .Ok(x) => move x, .Err(why) => return .Err(why) }
+    while c.more() {}
+    let body: Vec<u8> = []
+    for b in c.came.view_of()[c.at..c.came.len()] { body.push(b) }
+    let out = CurlBytes { status: c.status, headers: c.headers.clone(), body }
+    c.stop()
+    .Ok(move out)
 }
 
 // --- MCP ---
@@ -201,6 +238,8 @@ pub fn mcp_ask(mut p: McpPlace, method: str, params: str, limit_ms: u64) -> Resu
             .Err(other) => return .Err(other.clone())
         }
         let v = std.json.Value.parse(hello) ?? .Null
+        let info = v.get("serverInfo") ?? .Null
+        p.icon = jtext((info.get("icons") ?? .Null).at(0) ?? .Null, "src")
         p.version = (v.get("protocolVersion") ?? .Null).as_str() ?? wire.MCP_VERSION
         if curl(CurlAsk { url: p.url.clone(), headers: p.all_headers(), body: wire.mcp_notice("notifications/initialized") }) is .Err(why) { return .Err(.Broken(why)) }
     }
@@ -297,7 +336,7 @@ pub fn joined_url(base: str, to: str) -> str {
 
 // --- The work ---
 
-/// Takes work from the world until Noe stops. Several of these run at the same time.
+/// Takes work from the world until Ichor stops. Several of these run at the same time.
 pub fn serve_connections(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
     provide { HaltWhen(stop) } { take_connection_jobs(world, config) }
 }
@@ -307,20 +346,59 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
         let job: Option<ConnectionJob> = .None
         world.with_mutex { mut w => if w.connecting.jobs.len() > 0 { job = (try w.connecting.jobs.remove(0)).ok() } }
         let .Some(j) = job else {
+            if serve_link(world, config) { continue }
             std.sys.Clock.sleep(std.time.millis(40))
             continue
         }
         match j.work {
-            .Test => {
-                let found = read_tools(world, config, j.connection)
-                world.with_mutex { mut w => w.connection_tested(j.connection, found) }
+            .Registry { workspace, term } => {
+                let found = registry_results(j.connection, term)
+                world.with_mutex { mut w =>
+                    if w.connecting.registry.get_view(workspace) is .Some(last) && last.id == j.connection {
+                        w.connecting.registry.insert(workspace.clone(), found.clone())
+                        w.touch("skilllist:$workspace")
+                    }
+                }
             }
-            .Call { call, turn, thread, tool, input } => {
-                let said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
-                    .Ok(result) => wire.mcp_called(result)
-                    .Err(why) => wire.Called { text: why, failed: true }
+            .Test { revision } => {
+                let found = read_tools(world, config, j.connection, revision)
+                world.with_mutex { mut w => if w.connections.find(j.connection) is .Some(c) && c.revision == revision { w.connection_tested(j.connection, found) } }
+            }
+            .App { call, thread, item, method, params, approved } => mcp_app_job(world, config, j.connection, thread, item, call, method, params, approved)
+            .Catalog { call, turn, thread, method, params, revision } => {
+                let answer = ask_connection(world, config, j.connection, thread, method, params, TEST_MS, revision, turn)
+                world.with_mutex { mut w =>
+                    let _ = w.connecting.open.remove(call)
+                    let called = match answer {
+                        .Ok(text) => wire.Called { text: wire.cut_text(w.mask(text), wire.RESULT_TEXT) }
+                        .Err(why) => wire.Called { text: w.mask(why), failed: true }
+                    }
+                    w.connecting.results.insert(call.clone(), ConnectionResult { called, turn: turn.clone(), at: now() })
+                }
+            }
+            .Call { call, turn, thread, tool, input, revision } => {
+                let until = now() + TOOL_MS
+                let said = wire.Called { text: "", failed: true }
+                loop {
+                    said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS, revision, turn) {
+                        .Ok(result) => {
+                            publish_mcp_app(world, config, j.connection, revision, thread, turn, tool, input, result)
+                            wire.mcp_called(result)
+                        }
+                        .Err(why) => wire.Called { text: why, failed: true }
+                    }
+                    // Another Ichor answers at once how a thread stands. Waiting for it happens here.
+                    if tool != "wait_for_thread" || said.failed || !said.text.contains("\"working\":true") || now() > until || Halting.halting() { break }
+                    std.sys.Clock.sleep(std.time.seconds(2))
+                    continue
                 }
                 world.with_mutex { mut w =>
+                    if w.connections.find(j.connection) is .Some(c) { if !c.link.is_empty() { said.text = said.text.replace("ichor-link:", "/t/$thread?panel=linked&file=${c.link}/") } }
+                    // ACP can omit a large tool output entirely. Keep the truncation notice with the call.
+                    if said.omitted_bytes > 0 && w.threads.has(thread) {
+                        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author: .Ichor, kind: .Notice, text: "$tool: Cut here. ${said.omitted_bytes} more bytes were omitted. Ask for a smaller result.", at: now() })
+                        w.touch("turns:$thread")
+                    }
                     let _ = w.connecting.open.remove(call)
                     w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(said.text), failed: said.failed, content: w.mask(said.content) }, turn: turn.clone(), at: now() })
                 }
@@ -331,11 +409,11 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
     }
 }
 
-priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str) -> Result<Vec<wire.ToolInfo>, str> needs { Change, Outside } {
+priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, revision: str) -> Result<Vec<wire.ToolInfo>, str> needs { Change, Outside } {
     let out: Vec<wire.ToolInfo> = []
     let next = ""
     for _ in 0..20 {
-        let page = ask_connection(world, config, id, "", "tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, TEST_MS)?
+        let page = ask_connection(world, config, id, "", "tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, TEST_MS, revision)?
         next = wire.mcp_tools(page, mut out)
         if next.is_empty() { break }
     }
@@ -344,24 +422,50 @@ priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
 
 /// Asks a server with everything around it: the values of the vault, the token, the conversation of the thread, and a
 /// second try when one of them is too old.
-priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64) -> Result<str, str> needs { Change, Outside } {
+pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64, revision: str, turn: str = "") -> Result<str, str> needs { Change, Outside } {
     let key = "$id/$thread"
     let last = "The server did not answer."
     for round in 0..3 {
         let token = fresh_token(world, config, id, "")?
         let ready: Result<McpPlace, str> = .Err("This server was removed.")
-        world.with_mutex { mut w => ready = w.connection_place(id, thread) }
+        world.with_mutex { mut w =>
+            let .Some(c) = w.connections.find(id) else { return }
+            if c.revision != revision { return }
+            if !thread.is_empty() {
+                let .Some(t) = w.threads.find(thread) else { return }
+                if !turn.is_empty() && turn != t.turn { return }
+                if !w.connections_for(t).any({ x => x.id == id }) { return }
+                if method == "tools/call" && !turn.is_empty() {
+                    let name = jtext(std.json.Value.parse(params) ?? .Null, "name")
+                    if !c.tools.any({ x => x.name == name && !x.off && x.ui.model }) { return }
+                }
+            }
+            let current = w.connecting.tokens.get_view(id)
+            if !token.is_empty() && !current.is_some() { ready = .Err("The sign-in changed.") }
+            else if current is .Some(value) && value.access != token { ready = .Err("The sign-in changed.") }
+            else { ready = w.connection_place(id, thread) }
+        }
         let p = ready?
         // A new token does not end a conversation.
         p.token = token.clone()
         let known = p.version.clone()
         let done = mcp_ask(mut p, method, params, limit_ms)
+        let icon = if thread.is_empty() && done.is_ok() && method == "tools/list" { mcp_icon(p.url, p.icon) } else { "" }
+        let live = false
         world.with_mutex { mut w =>
+            let .Some(c) = w.connections.find(id) else { return }
+            if c.revision != revision { return }
+            live = true
+            if !thread.is_empty() && done is .Err(.Broken(why)) {
+                if w.threads.rows.get_cloned(thread) is .Some(t) && w.connections.rows.get_cloned(id) is .Some(server) { w.mcp_failure(server, t, why) }
+            }
             w.note_way(id, p.sse)
+            if !icon.is_empty() { let _ = w.connections.edit(id, { mut c => c.icon = icon.clone() }) }
             // Only a thread goes on with a conversation. A test always begins a new one.
             if done is .Err(.Gone) { let _ = w.connecting.sessions.remove(key) }
-            else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), p.clone()) }
+            else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), McpPlace { url: "", version: p.version.clone(), session: p.session.clone() }) }
         }
+        if !live { return .Err("The server changed while the request ran.") }
         match done {
             .Ok(result) => return .Ok(result.clone())
             .Err(.Broken(why)) => return .Err(why.clone())
@@ -379,6 +483,25 @@ priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Co
     .Err(last)
 }
 
+/// Fetch only on the configured origin, with no authorization or redirects. No third-party image URL reaches a page.
+priv fn mcp_icon(url: str, advertised: str) -> str needs { Outside } {
+    for mime in ["image/png", "image/webp", "image/jpeg", "image/gif"] {
+        if advertised.len() <= 65_536 && advertised.starts_with("data:$mime;base64,") { return advertised.clone() }
+    }
+    let own = origin_of(url)
+    let path = if advertised.starts_with("$own/") && check_address(advertised).is_ok() { advertised.clone() } else { "$own/favicon.ico" }
+    let .Ok(raw) = curl_start(CurlAsk { url: path, post: false, limit_ms: 3000 }) else { return "" }
+    let c = move raw
+    while c.status == 200 && c.came.len() <= 50_000 && c.more() {}
+    let mime = header_in(c.headers, "content-type")
+    let out = ""
+    if c.status == 200 && c.over && c.came.len() > c.at && c.came.len() <= 50_000 && among(["image/png", "image/webp", "image/jpeg", "image/gif", "image/x-icon", "image/vnd.microsoft.icon"], mime) {
+        out = "data:$mime;base64,${std.enc.base64_str(c.came.view_of()[c.at..c.came.len()], .Standard)}"
+    }
+    c.stop()
+    out
+}
+
 /// Whether a server speaks the older way.
 priv fn World.note_way(mut w: World, id: str, sse: bool) needs { Change } {
     let .Some(c) = w.connections.rows.get_cloned(id) else { return }
@@ -387,6 +510,7 @@ priv fn World.note_way(mut w: World, id: str, sse: bool) needs { Change } {
 
 /// Somebody has to sign in before this server works again.
 priv fn World.lock_connection(mut w: World, id: str) needs { Change } {
+    if w.connections.find(id) is .Some(c) && !c.locked { w.mcp_notice_changed(c.workspace) }
     let _ = w.connections.edit(id, { mut x => x.locked = true })
     w.touch_connection(id)
 }
@@ -394,6 +518,10 @@ priv fn World.lock_connection(mut w: World, id: str) needs { Change } {
 /// The address and the headers of a server with the values of the vault in them.
 pub fn World.connection_place(w: World, id: str, thread: str) -> Result<McpPlace, str> {
     let .Some(c) = w.connections.rows.get_cloned(id) else { return .Err("This server was removed.") }
+    if !c.link.is_empty() {
+        let old = w.connecting.sessions.get_cloned("$id/$thread")
+        return w.link_place(c.link, thread, match old { .Some(p) => p.session.clone(), .None => "" }, match old { .Some(p) => p.version.clone(), .None => "" })
+    }
     let t = w.threads.rows.get_cloned(thread) ?? Thread { id: "", workspace: c.workspace.clone() }
     let headers: Vec<(str, str)> = []
     for h in c.headers { headers.push((h.name.clone(), w.fill(h.value, t, c.id)?)) }

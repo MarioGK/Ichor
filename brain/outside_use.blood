@@ -1,0 +1,134 @@
+/// Tokens that the programs on the servers used outside of Ichor, for example in a terminal. Nobody reads a history before a
+/// person allowed it for that program. Only the numbers come here.
+namespace brain
+
+priv const PROGRAMS_READ: [(str, str); 2] = [("claude", "Claude"), ("codex", "Codex")]
+priv const CONSENT: str = "usage.outside"
+priv const FOUND: str = "usage.outside-found"
+
+/// What a server said last. `sessions` of Ichor itself are left out already.
+@derive(std.Json)
+pub struct OutsideUse { pub rows: Vec<wire.Past> = [], pub at: u64 = 0, pub unread: u64 = 0, pub error: str = "" }
+
+/// Whether a person has answered, and the programs that may be read.
+pub fn World.outside_consent(w: World) -> (bool, Vec<str>) {
+    let text = w.pref(.Workspace(""), CONSENT)
+    if text.is_empty() { return (false, []) }
+    let out: Vec<str> = []
+    for x in text.split(",") { if PROGRAMS_READ.any({ p => p.0 == x }) { out.push(x.clone()) } }
+    (true, out)
+}
+
+pub fn World.outside_of(w: World, host: str) -> OutsideUse { std.json.decode<OutsideUse>(w.pref_or(.Host(host.clone()), FOUND, "{}")) catch { std.json.Bad { .. } => OutsideUse {} } }
+
+/// Rows of all servers that count now. The same folder on two servers has the same conversations, which count once.
+pub fn World.outside_rows(w: World) -> Vec<wire.Past> {
+    let (_, allowed) = w.outside_consent()
+    let out: Vec<wire.Past> = []
+    if allowed.is_empty() { return out }
+    let seen: Set<str> = Set.new()
+    for h in w.hosts.rows.values() {
+        let own: Vec<str> = []
+        for r in w.outside_of(h.id).rows {
+            if !allowed.contains(r.provider) { continue }
+            let key = "${r.provider}|${r.session}|${r.used.model}|${r.day}|${r.speed}"
+            if seen.contains(key) { continue }
+            own.push(key)
+            out.push(wire.Past { host: h.id.clone(), ..r.clone() })
+        }
+        for k in own { let _ = seen.insert(k.clone()) }
+    }
+    out
+}
+
+/// The question at the first visit, and later the switches.
+pub fn World.draw_outside(w: World, mut h: http.HtmlBuf, first: bool) needs { std.sys.Clock } {
+    let (answered, allowed) = w.outside_consent()
+    if first && answered { return }
+    kit.card(mut h, if first { "Count work in terminals too?" } else { "Work outside of Ichor" }, "The programs on your servers keep their conversations in files. Ichor can read how many tokens they took. The text stays on the server.")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/usage/outside', {contentType: 'form'})")])
+    kit.div(mut h, "line")
+    for p in PROGRAMS_READ {
+        kit.open(mut h, "label", [("class", "line outside-choice")])
+        let a: Vec<(str, str)> = [("type", "checkbox"), ("name", "program"), ("value", p.0.clone()), ("data-c", "outside.${p.0}")]
+        if allowed.contains(p.0) || (!answered && (p.0 == "claude" || p.0 == "codex")) { a.push(("checked", "")) }
+        kit.open(mut h, "input", a)
+        h.text(p.1)
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+    if !first {
+        menu_field(mut h, "Keep these numbers")
+        select(mut h, "outside.keep", "keep", "Keep these numbers", [("30", "30 days"), ("92", "92 days"), ("365", "A year"), ("36500", "For good")], "${w.outside_days()}")
+        kit.elem(mut h, "small", [], "What turns in Ichor used is kept for good.")
+        kit.close(mut h, "label")
+    }
+    kit.div(mut h, "line")
+    kit.button(mut h, "outside.save", if first { "Allow these" } else { "Save" }, "", .Main, .Submit)
+    if first { kit.button(mut h, "outside.none", "Not now", "", .Ghost, .Post("/settings/usage/outside-none")) }
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    if !first && !allowed.is_empty() {
+        for x in w.hosts.rows.values() {
+            let o = w.outside_of(x.id)
+            kit.say(mut h, if o.error.is_empty() { "muted small" } else { "wrong" }, if !o.error.is_empty() { "${x.name}: ${o.error}" } else if o.at == 0 { "${x.name} has not looked yet." } else { "${x.name} looked ${ago(o.at, now())}.${if o.unread > 0 { " ${o.unread} ${if o.unread == 1 { "file" } else { "files" }} cannot be read." } else { "" }}" })
+        }
+        let oldest: u64 = 0
+        for r in w.outside_rows() { if oldest == 0 || r.day < oldest { oldest = r.day } }
+        if oldest > 0 { kit.say(mut h, "muted small", "The oldest day is ${w.date_in("UTC", oldest)}.") }
+        kit.button(mut h, "outside.read", "Read again", "reload", .Ghost, .Post("/settings/usage/outside-read"))
+    }
+    kit.end(mut h)
+}
+
+pub fn World.outside_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(2) {
+        "outside" | "outside-none" => {
+            let chosen: Vec<str> = []
+            if q.at(2) == "outside" { for p in q.sent { if p.0 == "program" && !chosen.contains(p.1) { chosen.push(p.1.clone()) } } }
+            if !q.field("keep").is_empty() { w.set_pref(.Workspace(""), "usage.keep", match q.field("keep") { "30" | "365" | "36500" => q.field("keep"), _ => "" }) }
+            w.set_pref(.Workspace(""), CONSENT, if chosen.is_empty() { "none" } else { std.text.join(chosen, ",") })
+            // What was read without a permission any more goes away.
+            for h in w.hosts.rows.values() { w.set_pref(.Host(h.id.clone()), FOUND, "") }
+            w.outside_asked = 0
+            w.read_outside()
+        }
+        _ => {
+            w.outside_asked = 0
+            w.read_outside()
+        }
+    }
+    .Go("/settings/usage")
+}
+
+/// How long the numbers of histories are kept, in days. Turns of Ichor stay for good.
+pub fn World.outside_days(w: World) -> u64 { std.num.parse_u64(w.pref_or(.Workspace(""), "usage.keep", "92")) ?? 92 }
+
+pub fn World.read_outside(mut w: World) needs { Change } {
+    let (_, allowed) = w.outside_consent()
+    if allowed.is_empty() { return }
+    w.outside_asked = now()
+    for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { w.look(h.id, .Packs, .Program(.History { programs: allowed.clone(), days: w.outside_days() }), "outside:${h.id}") } }
+}
+
+pub fn World.outside_said(mut w: World, part: str, answer: Answer) needs { Change } {
+    let host = part[8..part.len()].clone()
+    let _ = w.seen.remove(part)
+    let old = w.outside_of(host)
+    let found = std.json.decode<wire.PastUse>(answer.text) catch { std.json.Bad { .. } => wire.PastUse {} }
+    let o = OutsideUse { at: now(), error: answer.error.clone(), unread: found.unread, rows: if answer.error.is_empty() { [] } else { old.rows.clone() } }
+    // Turns of Ichor are counted already.
+    let own: Set<str> = Set.new()
+    w.turns.rows.for_each({ _, t => if !t.session.is_empty() { let _ = own.insert(t.session.clone()) } })
+    for r in found.rows {
+        if own.contains(r.session) || o.rows.len() >= 20_000 { continue }
+        let used = bounded_used([r.used.clone()])
+        if used.is_empty() { continue }
+        o.rows.push(wire.Past { provider: short(r.provider, 40), session: short(r.session, 100), day: bounded(r.day), speed: short(r.speed, 20), last: bounded(r.last), used: used[0].clone() })
+    }
+    w.set_pref(.Host(host.clone()), FOUND, std.json.encode(o))
+    if found.more { w.look(host, .Packs, .Program(.History { programs: w.outside_consent().1, days: w.outside_days() }), part) }
+}
+
+/// Every half hour.
+pub fn World.tick_outside(mut w: World) needs { Change } { if now() / 1000 % 30 == 0 && w.outside_asked + 1_800_000 < now() { w.read_outside() } }

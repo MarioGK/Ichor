@@ -1,0 +1,95 @@
+/// Local installations can publish this listener to their tailnet. Only the root handler
+/// that Ichor created can be removed here. Other services on the machine keep their ports.
+namespace brain
+
+priv const TAIL_ADDRESS: str = "network.tailscale"
+
+priv fn tailscale_call(socket: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command("tailscale")
+    if !socket.is_empty() { cmd.args.push("--socket=$socket") }
+    cmd.args.append_cloned(args)
+    cmd.timeout_ns = 8_000_000_000
+    let result = std.sys.Process.run_status(cmd) catch { _ => return .Err("Tailscale is unavailable on this computer.") }
+    if result.timed_out || !(result.status is .Code { code: 0 }) { return .Err("Tailscale did not answer. Check the connection and permission to use Serve.") }
+    .Ok(result.stdout.clone())
+}
+
+priv fn tailscale_origin(socket: str, port: u64) -> Result<str, str> needs { std.sys.Process } {
+    let text = tailscale_call(socket, ["status", "--json"])?
+    let status = std.json.Value.parse(text) ?? .Null
+    if jtext(status, "BackendState") != "Running" { return .Err("Tailscale is not connected on this computer.") }
+    let name = std.text.lower(jtext(jpart(status, "Self"), "DNSName"))
+    if name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if !name.ends_with(".ts.net") || name.len() > 253 { return .Err("Tailscale has no MagicDNS name for this computer.") }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return .Err("Tailscale returned an invalid name.") }
+    }
+    .Ok("https://$name${if port == 443 { "" } else { ":$port" }}")
+}
+
+priv fn tailscale_route(socket: str, address: str, port: u64, target: str) -> Result<bool, str> needs { std.sys.Process } {
+    let text = tailscale_call(socket, ["serve", "status", "--json"])?
+    let status = std.json.Value.parse(text) ?? .Null
+    if !status.is_object() { return .Err("Ichor could not check the ports of Tailscale Serve.") }
+    let host = "${address[8..].clone().split(":")[0]}:$port"
+    let web = jpart(jpart(status, "Web"), host)
+    if jpart(jpart(status, "AllowFunnel"), host).as_bool() ?? false { return .Err("This port is public. Choose a private port.") }
+    let handler = jpart(jpart(web, "Handlers"), "/")
+    if jtext(handler, "Proxy") == target { return .Ok(true) }
+    if web.is_object() || jpart(jpart(status, "TCP"), "$port").is_object() { return .Err("Another service uses this port. Choose another port.") }
+    .Ok(false)
+}
+
+priv fn tailscale_change(socket: str, local: u16, port: u64, previous: str) -> Result<str, str> needs { std.sys.Process } {
+    if port < 1 || port > 65535 { return .Err("Choose an HTTPS port from 1 to 65535.") }
+    let address = tailscale_origin(socket, port)?
+    let target = "http://127.0.0.1:$local"
+    let on = tailscale_route(socket, address, port, target)?
+    if previous.is_empty() {
+        if on { return .Err("This address already belongs to a Serve configuration. Choose another port.") }
+        let _ = tailscale_call(socket, ["serve", "--bg", "--https=$port", target.clone()])?
+        if !tailscale_route(socket, address, port, target)? { return .Err("Tailscale Serve needs HTTPS certificates and permission to share this computer.") }
+        return .Ok(address)
+    }
+    if address != previous { return .Err("The Tailscale name has changed. The original route was left alone.") }
+    if on {
+        let _ = tailscale_call(socket, ["serve", "--https=$port", "--set-path=/", "off"])?
+        if tailscale_route(socket, address, port, target)? { return .Err("Tailscale is still sharing this address.") }
+    }
+    .Ok("")
+}
+
+pub fn World.tail_address(w: World) -> str { w.pref(.Host("ichor"), TAIL_ADDRESS) }
+
+pub fn World.tailscale_card(w: World, mut h: http.HtmlBuf) {
+    let address = w.tail_address()
+    kit.elem(mut h, "h3", [], "Tailscale HTTPS")
+    if address.is_empty() {
+        kit.say(mut h, "muted", "Share Ichor privately with devices on your tailnet. This computer needs Tailscale, MagicDNS and HTTPS certificates.")
+        kit.form_open(mut h, "tail", "/settings/devices/tailscale/on")
+        kit.input(mut h, "tail", kit.Field { name: "port", label: "HTTPS port", kind: "number", value: "443", required: true })
+        kit.form_end(mut h, "tail", "Enable Tailscale HTTPS")
+    } else {
+        kit.say(mut h, "mono", address)
+        kit.button(mut h, "tail.stop", "Disable Tailscale HTTPS", "", .Plain, .Sure { url: "/settings/devices/tailscale/off", question: "Stop sharing Ichor at $address?" })
+    }
+}
+
+pub fn tailscale_action(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req) -> Reply needs { Change, std.sys.Process } {
+    let before = ""
+    let allowed = false
+    world.with_mutex { mut w =>
+        before = w.tail_address()
+        allowed = !w.network.tail_busy && is_loopback(config.origin) && !config.is_https() && (q.at(3) == "on") == before.is_empty() && (q.at(3) == "off" || !w.policy.denies("connect")) && w.refusal(q, true).is_none() && !w.needs_proof(q)
+        if allowed { w.network.tail_busy = true }
+    }
+    if !allowed { return .Missing }
+    let port = if before.is_empty() { std.num.parse_u64(q.field("port")) ?? 0 } else { std.num.parse_u64(before.split(":").get_cloned(2) ?? "443") ?? 0 }
+    let done = tailscale_change(config.tailscale_socket, config.port, port, before)
+    world.with_mutex { mut w =>
+        w.network.tail_busy = false
+        if done is .Ok(url) { w.set_pref(.Host("ichor"), TAIL_ADDRESS, url) }
+        w.audit_note(q, if before.is_empty() { "Enabled Tailscale HTTPS" } else { "Disabled Tailscale HTTPS" }, "Port $port", if done.is_ok() { "Done" } else { "Failed" }, done.is_err())
+    }
+    match done { .Ok(_) => .Go("/settings/devices"), .Err(why) => if before.is_empty() { .Wrong { form: "tail", message: why.clone() } } else { .Say(why.clone()) } }
+}

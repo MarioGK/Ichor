@@ -1,0 +1,47 @@
+/// An own stylesheet for this browser alone: a file, a folder or a development server in a thread. `web/ops_frontend.js`
+/// checks every rule and keeps the choice in the browser.
+namespace brain
+
+pub fn World.own_styles_card(w: World, mut h: http.HtmlBuf, q: Req) {
+    kit.open(mut h, "details", [("class", "card"), ("id", "own-styles")])
+    kit.elem(mut h, "summary", [("data-c", "frontend.show")], "Own stylesheet")
+    kit.say(mut h, "hint", "Choose a local CSS file, or a build folder containing ichor-theme.css. Only layout and color rules are used. Changes apply to this browser. Save unsent work first.")
+    h.raw("<div id=\"ops-frontend\"><p role=\"status\"></p><div class=\"ops-actions\">")
+    kit.button(mut h, "frontend.file", "Choose stylesheet", "", .Plain, .Here("ichor.chooseFrontend(false)"))
+    kit.button(mut h, "frontend.folder", "Choose build folder", "", .Plain, .Here("ichor.chooseFrontend(true)"))
+    kit.button(mut h, "frontend.restore", "Use bundled frontend", "", .Ghost, .Here("ichor.restoreFrontend()"))
+    kit.end(mut h)
+    if q.can(EVERYTHING) {
+        let threads: Vec<(str, str)> = [("", "Choose a thread")]
+        for t in w.threads.rows.values() {
+            if t.workspace == q.workspace && !t.host.is_empty() && !t.is_archived() && !t.settled && !t.title.is_empty() { threads.push((t.id.clone(), t.title.clone())) }
+        }
+        kit.elem(mut h, "h3", [], "Live style preview")
+        kit.say(mut h, "hint", "Serve ichor-theme.css at the root of a development server in an Ichor terminal. The preview stops when that process changes. Press Alt+Shift+B to restore the bundled frontend.")
+        menu_field(mut h, "Thread")
+        select(mut h, "frontend.thread", "thread", "Thread", threads, "")
+        kit.close(mut h, "label")
+        kit.input(mut h, "frontend", kit.field("", "address", "Development server", "http://localhost:5173", "text", "", false))
+        kit.button(mut h, "frontend.live", "Preview live edits", "", .Plain, .Here("ichor.liveFrontend()"))
+    }
+    kit.end(mut h)
+    kit.close(mut h, "details")
+}
+
+/// Reads the stylesheet of a development server on the machine of a thread. The page asks again until it is there.
+pub fn World.own_styles_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !q.can(EVERYTHING) { return .Missing }
+    let id = q.field("thread")
+    let port = std.num.parse_u64(q.field("port")) ?? 0
+    let fingerprint = q.field("fingerprint")
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Data("null") }
+    if t.workspace != q.workspace || t.is_archived() || t.settled || !w.reachable(t.host) || port < 1024 || port > 65535 || fingerprint.len() > 64 { return .Data("null") }
+    let part = "theme:${sha256("${q.session}:$id:$port:$fingerprint")}"
+    if q.field("read") == "yes" {
+        if w.seen.get_view(part) is .Some(a) { return .Data(if a.error.is_empty() { a.text.clone() } else { "null" }) }
+    } else {
+        let _ = w.seen.remove(part)
+        w.look(t.host, .Packs, .Agent(.Theme { thread: id, port, fingerprint }), part)
+    }
+    .Data("false")
+}

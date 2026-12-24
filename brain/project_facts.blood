@@ -1,0 +1,110 @@
+/// What a server said about a project: whether it is there, its repositories, its icon, and the file with settings in the
+/// repository. It is kept, so a page is complete while the server is away. `agent/project_facts.blood` looks.
+namespace brain
+
+/// The id is the one of the project.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "project_facts")
+pub struct ProjectSeen {
+    pub id: str,
+    pub host: str = "",
+    pub at: u64 = 0,
+    /// Why the server could not say anything.
+    pub error: str = "",
+    pub facts: wire.ProjectFacts = wire.ProjectFacts {},
+    /// An image that a person uploaded as the icon.
+    pub own: wire.ProjectIcon = wire.ProjectIcon {},
+}
+
+/// Opening the page asks again, but not for every window at once.
+priv const FACTS_MS: u64 = 1_500
+
+/// Where a project is on its server.
+pub fn project_at(p: Project) -> wire.ProjectAt {
+    if p.folder.is_empty() { wire.ProjectAt { url: p.url.clone(), base: p.base.clone() } } else { wire.ProjectAt { folder: p.folder.clone(), base: p.base.clone(), more: p.more.clone() } }
+}
+
+/// The server to ask about a project: the one that has its folder, the one where it was used last, or any worker.
+pub fn World.project_host(w: World, p: Project) -> str needs { std.sys.Clock } {
+    if !p.host.is_empty() { return if w.serves(p.host, p.workspace) { p.host.clone() } else { "" } }
+    for id in [w.pref(.Project(p.id.clone()), "git.main_host"), match w.project_facts.find(p.id) { .Some(s) => s.host.clone(), .None => "" }] { if !id.is_empty() && w.reachable(id) && w.serves(id, p.workspace) { return id.clone() } }
+    let (best, last): (str, u64) = ("", 0)
+    w.threads.rows.for_each({ _, t => if t.project == p.id && t.updated > last && !t.host.is_empty() && w.serves(t.host, p.workspace) { best = t.host.clone(); last = t.updated } })
+    if !best.is_empty() && w.reachable(best) { return best }
+    for h in w.hosts_for(p.workspace) { if h.role == .Workers && h.machine.is_empty() && !h.paused && w.reachable(h.id) { return h.id.clone() } }
+    ""
+}
+
+pub fn World.ask_facts(mut w: World, p: Project) needs { Change } {
+    let host = w.project_host(p)
+    if host.is_empty() || w.is_cloning(p.id) { return }
+    if w.looks.values().any({ l => l.part.starts_with("facts:${p.id}/") }) {
+        w.seen.insert("facts-again:${p.id}", Answer { at: now() })
+        return
+    }
+    let (chosen, have) = (w.icon_file(p.id), match w.project_facts.find(p.id) { .Some(s) => s.facts.icon.hash.clone(), .None => "" })
+    let known: Vec<str> = []
+    let org = ""
+    if w.project_facts.find(p.id) is .Some(s) {
+        for i in s.facts.pictures { if !i.data.is_empty() { known.push(i.hash.clone()) } }
+        if w.seen.get_view("picture-org:${p.id}") is .Some(a) && a.at + 86_400_000 > now() { org = s.facts.org.clone() }
+    }
+    w.look(host, .Packs, .Agent(.Projects(.Facts { at: project_at(p), icon: chosen, have, known, org })), "facts:${p.id}/$host")
+}
+
+/// The answer of `World.ask_facts`.
+pub fn World.facts_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    let words: Vec<str> = part.replace("facts:", "").split("/").map { x => x.clone() }
+    let (id, host) = (words[0].clone(), words.get_cloned(1) ?? "")
+    let _ = w.seen.remove(part)
+    let .Some(p) = w.projects.rows.get_cloned(id) else { return }
+    if w.seen.remove("facts-again:$id").is_some() { w.ask_facts(p); return }
+    let old = w.project_facts.rows.get_cloned(id) ?? ProjectSeen { id: id.clone() }
+    let new = ProjectSeen { id: id.clone(), host, at: now(), error: answer.error.clone(), facts: old.facts.clone(), own: old.own.clone() }
+    if answer.error.is_empty() {
+        let facts = std.json.decode<wire.ProjectFacts>(answer.text) catch { _ => return }
+        // The server leaves out the picture when it is the one that is known.
+        if facts.icon.data.is_empty() && facts.icon.hash == old.facts.icon.hash { facts.icon.data = old.facts.icon.data.clone() }
+        if !facts.org.is_empty() {
+            let key = "picture-org:$id"
+            if facts.org != old.facts.org || (w.seen.get_cloned(key) ?? Answer {}).at + 86_400_000 <= now() { w.seen.insert(key, Answer { at: now() }) }
+            if facts.org == old.facts.org && facts.pictures.is_empty() {
+                facts.pictures = old.facts.pictures.clone()
+                if facts.icon.hash.is_empty() { facts.icon = facts.pictures.get_cloned(0) ?? wire.ProjectIcon {} }
+            }
+        }
+        for i in 0..facts.pictures.len() {
+            if !facts.pictures[i].data.is_empty() { continue }
+            let hash = facts.pictures[i].hash.clone()
+            if hash == facts.icon.hash { facts.pictures[i].data = facts.icon.data.clone(); continue }
+            for prev in old.facts.pictures { if prev.hash == hash { facts.pictures[i].data = prev.data.clone(); break } }
+        }
+        new.facts = facts
+    }
+    let looks_new = new.facts.icon.hash != old.facts.icon.hash || old.facts.icon.path != new.facts.icon.path || new.facts.pictures != old.facts.pictures
+    if new.facts.repos != old.facts.repos || new.facts.text != old.facts.text || new.facts.repo != old.facts.repo { w.touch("new-suite:$id") }
+    if !p.folder.is_empty() && new.error.is_empty() && new.facts.there && new.facts.repo && new.facts.remote != p.url {
+        let url = new.facts.remote.clone()
+        let _ = w.projects.edit(id, { mut x => x.url = url.clone() })
+        w.touch("side")
+    }
+    if new.facts != old.facts || new.error != old.error || new.host != old.host || old.at == 0 { w.project_facts.put(move new) }
+    w.seen.insert("facts-at:$id", Answer { at: now() })
+    w.touch("project:$id")
+    if looks_new { w.touch_pictures(p.workspace); w.touch("icon-now:$id"); w.touch("project-heading-icon:$id") }
+}
+
+pub fn World.facts_of(w: World, id: str) -> wire.ProjectFacts { match w.project_facts.find(id) { .Some(s) => s.facts.clone(), .None => wire.ProjectFacts {} } }
+
+/// Asks when the last news are not from now. `force` asks in any case.
+pub fn World.renew_facts(mut w: World, p: Project, force: bool) needs { Change } {
+    let at = match w.seen.get_view("facts-at:${p.id}") { .Some(a) => a.at, .None => 0 }
+    if force || at + FACTS_MS < now() { w.ask_facts(p) }
+}
+
+pub fn World.project_file(w: World, id: str) -> wire.ProjectFile {
+    let f = w.facts_of(id)
+    if f.file.is_empty() { return wire.ProjectFile {} }
+    if !f.wrong.is_empty() { return wire.ProjectFile { name: f.file.clone(), wrong: f.wrong.clone() } }
+    wire.read_project_file(f.file, f.text)
+}

@@ -1,0 +1,189 @@
+/// Drafts: kept, listed, put aside, and filled by a link. See `steps_composer.blood`.
+namespace journey
+
+pub fn drafts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let thread = composer_ground(mut b, w)?
+    composer_section(mut b, "Drafts", try composer_drafts(mut b, w, thread))
+    composer_section(mut b, "Drafts put aside", try composer_aside(mut b, w, thread))
+    composer_section(mut b, "Links with a prompt", try composer_links(mut b, w, thread))
+    composer_section(mut b, "Earlier messages", try composer_recall(mut b, w, thread))
+}
+
+priv fn composer_recall(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("The arrow keys bring back every message of a long thread, and an edited one is a draft")?
+    let path = thread.replace(w.origin, "").split("?")[0].clone()
+    let _ = w.direct(by_cookie(w.cookie), .Post, "$path/stop", "")?
+    for n in 2..33 {
+        let said = w.direct(by_cookie(w.cookie), .Post, "$path/say", "text=Lamp+number+$n")?
+        if said.status != 200 { fail Fault.Wrong("The message $n was answered with ${said.status}") }
+        let _ = w.direct(by_cookie(w.cookie), .Post, "$path/stop", "")?
+    }
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Lamp number 32")?
+    // Older messages load on the way: the first page ends before the first message.
+    for n in 1..31 {
+        b.press("ArrowUp")?
+        composer_is(mut b, "Lamp number ${32 - n}")?
+    }
+    b.press("ArrowUp")?
+    composer_is(mut b, "Paint the lighthouse")?
+    b.press("ArrowDown")?
+    composer_is(mut b, "Lamp number 2")?
+    b.type_text("!")?
+    composer_is(mut b, "Lamp number 2!")?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Lamp number 2!")?
+    b.open(thread)?
+    composer_is(mut b, "Lamp number 2!")?
+    composer_clear(mut b)?
+    b.proves("t3.history.recall")
+}
+
+priv fn composer_drafts(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("A draft with a chip, a file and its choices survives a reload")?
+    let _ = b.start_thread(w, "-", "Count the gulls", "", ["--title", "Count the gulls"])?
+    let other = b.where()?
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.click("composer.plan")?
+    composer_caret(mut b, 0, 0)?
+    composer_type(mut b, "Look at @gulls")?
+    b.press("Enter")?
+    b.see("Count the gulls", "composer.chip")?
+    b.wait_for("a long chip", "ichor.chip({ kind: 'terminal', label: 'Shell 1-3', value: 'first line\\nsecond line\\nthird line' })")?
+    std.sys.write_text("${w.folder}/list.txt", "ropes\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.attach("composer.attach", ["${w.folder}/list.txt"])?
+    b.see("list.txt", "#images")?
+    let text = b.value("composer.text")?
+    b.look("composer-draft")?
+    b.open(other)?
+    composer_is(mut b, "")?
+    b.open(thread)?
+    composer_is(mut b, text)?
+    b.see("list.txt", "#images")?
+    b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
+    b.click_for("chip.close", .Gone("second line"))?
+    b.see("Count the gulls", "composer.chip")?
+    b.wait_for("the thread still only plans", "document.querySelector('[data-c=\"composer.plan\"]').checked")?
+    b.click("composer.plan")?
+    b.proves("t3.composer.draft-kept")
+
+    b.step("Another device finds the draft, but never one with a key in it")?
+    b.wait_for("the copy is kept", "JSON.parse(localStorage.getItem(document.querySelector('#composer').dataset.draft + ':more')).copied")?
+    b.wait_for("this browser forgets everything", "(localStorage.clear(), true)")?
+    b.open(thread)?
+    composer_is(mut b, text)?
+    b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
+    b.click_for("chip.close", .Gone("second line"))?
+    b.fill("composer.text", "The key is ghp_k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?
+    b.wait_for("no copy of a draft with a key", "fetch('/composer/draft', { method: 'POST', body: new URLSearchParams({ name: document.querySelector('#composer').dataset.draft, text: document.querySelector('ichor-editor').value, chips: '[]' }) }).then(a => a.json()).then(a => a.kept === false)")?
+    if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a draft was stored") }
+    b.proves("old.composer.draft")
+    b.press("Enter")?
+    b.see("There is a key in your text")?
+    if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a message was stored") }
+    b.click_for("keys.close", .Gone("There is a key in your text"))?
+    b.proves("old.composer.secret-guard")
+}
+
+priv fn composer_aside(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Put drafts aside and take them back")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    // The file of the draft before.
+    if b.controls()?.contains("composer.remove") { b.click("composer.remove")?; b.gone("list.txt", "#images")? }
+    b.fill("composer.text", "Sort the ropes")?
+    b.attach("composer.attach", ["${w.folder}/list.txt"])?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.gone("list.txt", "#images")?
+    b.wait_for("the badge counts one", "document.querySelector('[data-c=\"composer.stashed\"]').innerText.trim() === '1'")?
+    b.press("Control+s")?
+    composer_is(mut b, "Sort the ropes")?
+    b.see("list.txt", "#images")?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.fill("composer.text", "Count the buoys")?
+    b.click_for("composer.more", .Text("Put the draft aside"))?
+    b.click("composer.stash")?
+    composer_is(mut b, "")?
+    b.open("${w.origin}/asks")?
+    b.open(thread)?
+    b.press("Control+s")?
+    b.see("Count the buoys", "#stash")?
+    b.see("1 file", "#stash")?
+    b.look("composer-stash")?
+    b.press("Escape")?
+    b.click_for("composer.stashed", .Text("Sort the ropes"))?
+    b.pick("stash.restore", "Count the buoys", .Gone("Sort the ropes"))?
+    composer_is(mut b, "Count the buoys")?
+    composer_clear(mut b)?
+    b.fill("composer.text", "The key is ghp_k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?
+    b.press("Control+s")?
+    b.see("There is a key in this draft", "#toasts")?
+    b.proves("t3.stash.save")
+    b.proves("old.composer.stash")
+
+    b.step("Files of an old draft are gone, and it says so")?
+    composer_clear(mut b)?
+    b.wait_for("a day passes", """
+        new Promise(ok => {
+          const ask = indexedDB.open('ichor', 1)
+          ask.onsuccess = () => {
+            const store = ask.result.transaction('files', 'readwrite').objectStore('files')
+            store.getAllKeys().onsuccess = e => {
+              for (const key of e.target.result.filter(k => k.startsWith('stash:'))) store.get(key).onsuccess = f => store.put(f.target.result.map(x => ({ ...x, at: x.at - 90000000 })), key)
+            }
+            store.transaction.oncomplete = () => ok(true)
+          }
+        })
+        """)?
+    b.press("Control+s")?
+    composer_is(mut b, "Sort the ropes")?
+    b.see("list.txt was kept for 24 hours and is gone.", "#composer-notes")?
+    b.look("composer-expired")?
+    b.attach("note.attach", ["${w.folder}/list.txt"])?
+    b.see("list.txt", "#images")?
+    b.gone("is gone", "#composer-notes")?
+    b.proves("t3.stash.expired")
+    b.proves("t3.stash.restore")
+
+    b.step("Delete a draft that was put aside")?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.fill("composer.text", "One more")?
+    b.press("Control+s")?
+    b.click_for("composer.stashed", .Text("One more"))?
+    b.click("stash.delete")?
+    b.gone("One more", "#stash")?
+    b.click("stash.delete")?
+    b.wait_for("nothing is put aside", "!document.querySelector('[data-c=\"composer.stashed\"]').checkVisibility() && !document.querySelector('#stash').matches(':popover-open')")?
+}
+
+priv fn composer_links(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Copy a link with the prompt and open it")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Boats")?
+    b.fill("project.url", "https://github.com/harbour/boats.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let boats = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let _ = b.start_thread(w, boats, "Look at the boats")?
+    b.fill("composer.text", "Rate & sort 10% of the boats")?
+    composer_palette(mut b, "Copy prompt link", "Copy prompt link")?
+    b.see("Copied", "#toasts")?
+    let link = b.read("navigator.clipboard.readText()")?
+    b.wait_for("the link has the prompt", "new URL(${std.json.encode(link)}).searchParams.get('prompt') === 'Rate & sort 10% of the boats' && new URL(${std.json.encode(link)}).pathname === '/new'")?
+    composer_palette(mut b, "repo and model", "Copy prompt link with repo and model")?
+    b.wait_for("the link names the repository", "navigator.clipboard.readText().then(t => decodeURIComponent(t).includes('harbour/boats'))")?
+    b.proves("t3.composer.copy-prompt-link")
+    composer_clear(mut b)?
+}
+
+priv fn composer_palette(mut b: Browser, words: str, name: str) needs { Drive } fails { Fault } {
+    b.press("Escape")?
+    b.click_for("palette.open", .Text("Copy prompt link"))?
+    b.fill("palette.search", words)?
+    b.pick("palette.command", name, .Any)?
+}

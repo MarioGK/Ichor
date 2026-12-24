@@ -1,0 +1,73 @@
+/// Provider availability and source control accounts for a project.
+namespace brain
+
+/// The providers that a project can switch, as in `wire.Provider.name`.
+priv fn switched_providers() -> Vec<wire.Provider> { [.Claude, .Codex, .Antigravity, .OpenCode] }
+priv fn provider_pref(p: wire.Provider) -> str { "provider.${std.text.lower(p.name())}" }
+
+/// Whether a provider may start turns in a project.
+pub fn World.provider_on(w: World, project: str, workspace: str, provider: wire.Provider) -> bool {
+    let host = match w.projects.find(project) { .Some(p) => p.host.clone(), .None => "" }
+    w.layer_value(project, host, workspace, provider_pref(provider), "on").value != "off"
+}
+
+pub fn World.project_work_card(w: World, mut h: http.HtmlBuf, p: Project) {
+    let own: Whose = .Project(p.id.clone())
+    w.account_card(mut h, p)
+    kit.card(mut h, "Providers", "A provider that is off starts nothing in this project. What runs goes on until it is done.")
+    for x in switched_providers() {
+        let here = w.pref(own, provider_pref(x))
+        let above = w.layer_value("", p.host, p.workspace, provider_pref(x), "on").value
+        kit.open(mut h, "form", [("class", "line"), ("data-provider", x.name()), ("data-on:change__debounce.350ms", "@post('/p/${p.id}/provider', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
+        hidden(mut h, "provider", x.name())
+        kit.icon(mut h, kit.sign_of(title_of(x)))
+        kit.elem(mut h, "span", [("class", "grow")], title_of(x))
+        select(mut h, "project.provider-${std.text.lower(x.name())}", "value", title_of(x), [("", "Inherit: ${if above == "off" { "Off" } else { "On" }}"), ("on", "On"), ("off", "Off")], here)
+        kit.close(mut h, "form")
+    }
+    kit.end(mut h)
+}
+
+/// Which sign-in of a host is used for the repository of a project. It goes before the ones for the owner and the host.
+priv fn World.account_card(w: World, mut h: http.HtmlBuf, p: Project) {
+    let url = if p.folder.is_empty() { p.url.clone() } else { w.facts_of(p.id).remote }
+    let .Some(at) = w.repo_at(p.workspace, url) else { return }
+    let logins = w.forge_logins_in(p.workspace).filter { l => l.host == at.0 }
+    if logins.is_empty() { return }
+    kit.card(mut h, "Account at ${at.0}", "Ichor asks about ${at.1} as this account.")
+    kit.open(mut h, "form", [("class", "line"), ("data-on:change__debounce.350ms", "@post('/p/${p.id}/account', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
+    let options: Vec<(str, str)> = [("", "Like the rest of ${at.0}")]
+    for l in logins { options.push((l.id.clone(), l.name.clone())) }
+    select(mut h, "project.account", "account", "Account at ${at.0}", options, w.pref(.Workspace(p.workspace.clone()), "$FORGE_CHOICE${at.0}/${at.1}"))
+    let now_is = match w.forge_place(p.workspace, at.0, at.1) { .Ok(x) => x.viewer.clone(), .Err(_) => "" }
+    if !now_is.is_empty() { kit.elem(mut h, "small", [("class", "muted")], "Now: $now_is") }
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+/// `POST /p/<project>/provider` and `/account`
+pub fn World.project_work_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
+    let own: Whose = .Project(p.id.clone())
+    if q.at(2) == "account" {
+        let .Some(at) = w.repo_at(p.workspace, if p.folder.is_empty() { p.url.clone() } else { w.facts_of(p.id).remote }) else { return .Missing }
+        let id = q.field("account")
+        if !id.is_empty() && !w.forge_logins_in(p.workspace).any({ l => l.id == id && l.host == at.0 }) { return .Missing }
+        w.set_pref(.Workspace(p.workspace.clone()), "$FORGE_CHOICE${at.0}/${at.1}", id)
+        return .Go("/p/${p.id}/settings")
+    }
+    if q.at(2) == "provider" {
+        let .Some(x) = provider_of(q.field("provider")) else { return .Missing }
+        let value = q.field("value")
+        if !value.is_empty() && value != "on" && value != "off" { return .Missing }
+        w.set_pref(own, provider_pref(x), value)
+        w.touch("side")
+        return .Say("${title_of(x)} ${if value.is_empty() { "follows the workspace" } else if value == "on" { "is on" } else { "is off" }} in ${p.name}.")
+    }
+    .Missing
+}
+
+/// Why a turn may not start in its project, or nothing.
+pub fn World.project_refuses(w: World, t: Thread) -> str {
+    if t.project.is_empty() || w.provider_on(t.project, t.workspace, t.provider) { return "" }
+    "${title_of(t.provider)} is switched off for this project. Switch it on in the settings of the project."
+}

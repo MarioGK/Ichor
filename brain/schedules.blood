@@ -1,0 +1,166 @@
+/// Scheduled messages share the routine's history, checks, delivery rules and clock.
+namespace brain
+
+@derive(std.Json, std.Eq)
+pub struct ScheduleOptions {
+    /// Not used any more: every run has full permission.
+    pub mode: str = "",
+    pub owner: str = "", pub fresh: bool = false, pub steer: bool = false,
+    pub effort: str = "", pub base: str = "", pub checkout: str = "", pub gate: bool = false,
+    pub trigger: str = "", pub idle: u64 = 30,
+}
+
+/// The first scheduled run in a project can supply the shared checkout for subsequent threads.
+/// Named checkouts are resolved again at dispatch so a deleted folder never silently becomes a new branch.
+pub fn World.schedule_folder(w: World, n: NewThread, checkout: str, base: str) -> Result<(str, str, str), str> {
+    if base.starts_with("-") || base.contains(" ") || base.contains("..") { return .Err("Choose a valid base branch.") }
+    if checkout.is_empty() || checkout == "new" { return .Ok(("", "", "")) }
+    if n.project.is_empty() || !n.bot.is_empty() { return .Err("Choose a project for a shared checkout.") }
+    let id = checkout.clone()
+    if id == "project" {
+        if !base.is_empty() { return .Err("A project checkout already has a base.") }
+        id = w.pref(.Project(n.project.clone()), "schedule.checkout")
+        if !w.threads.has(id) { return .Ok(("", "", "")) }
+    }
+    w.tool_checkout(Thread { id: "", workspace: n.workspace.clone() }, n.project, id, base)
+}
+
+pub fn World.schedule_thread(mut w: World, move n: NewThread, checkout: str, base: str) -> Result<str, str> needs { Change } {
+    let (folder, host, branch) = w.schedule_folder(n, checkout, base)?
+    n.folder = folder
+    n.host = host
+    let made = w.create_thread(n)
+    if !branch.is_empty() { let _ = w.threads.edit(made, { mut t => t.branch = branch.clone() }) }
+    if checkout == "project" && n.folder.is_empty() { w.set_pref(.Project(n.project.clone()), "schedule.checkout", made) }
+    if !base.is_empty() { w.set_pref(.Thread(made.clone()), "start.base", base) }
+    .Ok(made)
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "run_routine", about: "Runs an existing routine now, even if paused. Leaves its schedule alone.")
+pub struct RunRoutine { @kit.Args(about: "Id from list_routines", required: true) pub id: str = "" }
+
+pub fn World.run_by_tool(mut w: World, by: Caller, a: RunRoutine) -> Result<str, str> needs { Change } {
+    let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("No such routine.") }
+    if !w.owns_schedule(by, r) { return .Err("That routine belongs to somebody else, or this conversation only plans.") }
+    if r.runs.any({ x => x.thread == by.thread.id && x.turn == by.thread.turn }) { return .Err("A routine cannot run itself.") }
+    let id = w.start_routine(a.id, "hand", "")
+    if id.is_empty() { .Err("Cannot run here. ${w.retired(r)}") } else { .Ok("Started /t/$id") }
+}
+
+pub fn World.next_schedule(w: World, schedule: str, zone: str, after: u64) -> Option<u64> {
+    let p = schedule.split(" ")
+    if p.len() == 2 && p[0] == "every" {
+        let m = std.num.parse_u64(p[1]) ?? 0
+        if m < 1 || m > 52_560_000 { return .None }
+        return .Some(after + m * 60_000)
+    }
+    if p.len() == 3 && p[0] == "once" {
+        let day = std.time.days_from_civil((try std.time.parse_date(p[1])).ok()?)
+        if day < 0 || day > 100_000 { return .None }
+        let at = w.at_clock(zone, day, clock_minutes(p[2])?)
+        return if at > after { .Some(at) } else { .None }
+    }
+    w.next_run(schedule, zone, after)
+}
+
+pub fn World.schedule_busy(w: World, r: Routine) -> bool {
+    for x in r.runs {
+        if w.threads.find(x.thread) is .Some(t) {
+            if (!x.turn.is_empty() && x.turn == t.turn) || (!x.waiting.is_empty() && t.queue.any({ q => q.id == x.waiting })) { return true }
+        }
+    }
+    false
+}
+
+pub fn World.schedule_message(mut w: World, r: Routine, thread: str, text: str, move run: Run) -> Run needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return run }
+    let q = Waiting { id: new_id("wa"), author: .Ichor, from: r.id.clone(), text: text.clone(), model: r.model.clone(), effort: r.options.effort.clone(), fresh_memory: r.options.fresh, tool_session: if run.why == "hand" { w.tool_session.clone() } else { "" } }
+    if t.turn.is_empty() && w.taken_by(thread).is_empty() {
+        w.start_waiting(thread, q)
+        if w.threads.find(thread) is .Some(started) {
+            run.turn = started.turn.clone()
+            if started.queue.any({ x => x.id == q.id }) { run.waiting = q.id.clone() }
+        }
+    } else {
+        let _ = w.threads.edit(thread, { mut x => x.queue.push(q.clone()) })
+        w.touch("queue:$thread")
+        if r.options.steer && !r.options.fresh && t.state == .Running && w.turns.find(t.turn) is .Some(turn) && w.may_steer_as(q.tool_session, turn, t) {
+            w.steer(thread, q.id)
+            run.turn = t.turn.clone()
+            if w.by_thread.get_view(thread) is .Some(ids) && !ids.is_empty() { run.steered = ids[ids.len()-1].clone() }
+        } else { run.waiting = q.id.clone() }
+    }
+    run
+}
+
+pub fn World.schedule_started(mut w: World, thread: str, q: Waiting) needs { Change } {
+    if !q.from.starts_with("ro_") { return }
+    let .Some(t) = w.threads.find(thread) else { return }
+    let turn = t.turn.clone()
+    let _ = w.routines.edit(q.from, { mut r => for run in mut r.runs { if run.waiting == q.id {
+        run.waiting = ""
+        run.turn = turn.clone()
+    } } })
+    w.touch_routine(q.from)
+}
+
+/// Routine messages and their forwarded results must never retrigger the same automations.
+pub fn World.schedule_triggers(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(i) = w.items.find(x.prompt) else { return }
+    if i.from.starts_with("ro_") || i.text.starts_with("The routine [") || is_tidy(t) { return }
+    let worker = !t.agent.is_empty() || !t.task.is_empty() || !t.parent.is_empty()
+    let bot = if worker { match w.threads.find(t.parent) { .Some(p) => p.bot.clone(), .None => t.bot.clone() } } else { t.bot.clone() }
+    if bot.is_empty() || x.state != .Finished { return }
+    for r in w.routines.rows.values() {
+        if r.bot != bot || r.paused || r.options.trigger.is_empty() || !w.is_open(r.workspace) { continue }
+        if w.bots.find(bot) is .Some(b) { if b.paused { continue } }
+        if r.options.trigger == "idle" {
+            let _ = w.routines.edit(r.id, { mut a => a.idle_since = now() })
+        } else if r.options.trigger == (if worker { "worker" } else { "reply" }) {
+            let answer = short(w.last_answer(thread, turn), 6000)
+            let _ = w.start_routine(r.id, r.options.trigger, "From /t/$thread:\n\n${quoted(answer)}")
+        }
+    }
+}
+
+pub fn World.schedule_idle(mut w: World, at: u64) needs { Change } {
+    let due: Vec<str> = []
+    w.routines.rows.for_each({ id, r => if !r.paused && r.options.trigger == "idle" && r.idle_since > 0 && at >= r.idle_since + r.options.idle * 60_000 && w.is_open(r.workspace) { due.push(id.clone()) } })
+    for id in due {
+        let .Some(r) = w.routines.rows.get_cloned(id) else { continue }
+        let .Some(b) = w.bots.find(r.bot) else { continue }
+        if b.paused || b.archived { continue }
+        let busy = false
+        w.threads.rows.for_each({ _, t => if t.bot == r.bot && !t.turn.is_empty() { busy = true } })
+        if busy { continue }
+        let _ = w.routines.edit(id, { mut a => a.idle_since = 0 })
+        let _ = w.start_routine(id, "idle", "")
+    }
+}
+
+/// Milliseconds for a day (counted from 1970) and a minute of that day on a clock in this zone.
+pub fn World.at_clock(w: World, zone: str, day: i64, minute: u64) -> u64 {
+    let local = day * 86_400 + (minute * 60).to_i64()
+    let offset: i32 = match w.zones.get_view(zone) {
+        .Some(tz) => match tz.resolve_local(local) {
+            .Unique(z) => z.offset_secs
+            .Ambiguous { earlier, .. } => earlier.offset_secs
+            .Gap { before, .. } => before.offset_secs
+        }
+        .None => 0
+    }
+    let at = local - offset.to_i64()
+    if at < 0 { 0 } else { at.to_u64() * 1000 }
+}
+
+/// "18:30" as minutes of the day.
+pub fn clock_minutes(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() < 2 { return .None }
+    let hour = (try std.num.parse_u64(parts[0])).ok()?
+    let minute = (try std.num.parse_u64(parts[1])).ok()?
+    if hour > 23 || minute > 59 { .None } else { .Some(hour * 60 + minute) }
+}

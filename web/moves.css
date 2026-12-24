@@ -1,0 +1,10 @@
+/* A thread on its way to another server. */
+.moving:empty { display: none; }
+.move-line { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.move-line small { display: block; }
+.move-servers { display: grid; gap: 6px; }
+.move-server { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; min-height: 44px; }
+.move-server:has(input:checked) { border-color: var(--text); }
+.move-server input { grid-row: span 2; }
+.move-server small { grid-column: 2; }
+.move-server.off { cursor: default; }

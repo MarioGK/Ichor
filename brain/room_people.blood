@@ -1,0 +1,230 @@
+/// A room grant is independent of the workspace roles. Only an unrestricted browser can
+/// accept it. Programs, device links and read-only guest links never inherit membership.
+namespace brain
+
+/// The writer and source note come from this seat's message, never model arguments.
+/// Different Gods can receive the same message; each has its own board and note ID.
+pub fn World.post_room_wish(mut w: World, by: Caller, i: Item, a: StartMission) -> Result<str, str> needs { Change } {
+    let room = by.thread.room.clone()
+    let bot = by.thread.bot.clone()
+    if i.thread != room || i.author != .Person || !w.room_people(room).contains(i.from) || !w.room_bots(room).contains(bot) { return .Err("This request is no longer active.") }
+    let key = "${i.id}-$bot"
+    let fresh = !w.board.has(key)
+    if fresh { w.keep_board(BoardEntry { id: key.clone(), thread: room, bot, from: i.from.clone(), words: i.text.clone(), created: i.at }) }
+    let answer = w.post_quest(by, PostQuest {
+        title: a.title.trim(),
+        ids: [key.clone()], goal: a.goal.clone(), done_when: a.done_when.clone(), large: a.large, project: a.project.clone(), leader: a.leader.trim(), split: !fresh,
+        partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),
+    })
+    if fresh && answer.is_err() { w.board.drop(key); return answer }
+    if w.board.find(key) is .Some(note) && !note.missions.is_empty() {
+        if w.quest_state(note.missions[note.missions.len() - 1]) is .Some(state) && state.needs_go { return .Ok("The plan is waiting for the workspace owner.") }
+    }
+    answer
+}
+
+priv fn World.room_open(w: World, id: str) -> bool {
+    let .Some(t) = w.threads.find(id) else { return false }
+    w.is_room(id) && !t.is_archived() && w.is_open(t.workspace)
+}
+
+pub fn World.joined_rooms(w: World, user: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    w.rooms.rows.for_each({ id, r => if r.people.contains(user) && w.room_open(id) { ids.push(id.clone()) } })
+    ids
+}
+
+priv fn room_browser(s: Session) -> bool {
+    s.kind == "room" || (s.kind.is_empty() && !s.limited && s.only.is_empty() && s.within.is_empty())
+}
+
+pub fn World.room_identity(w: World, session: str) -> str needs { std.sys.Clock } {
+    if w.sessions.find(session) is .Some(s) && room_browser(s) { return w.person_of(session) ?? "" }
+    ""
+}
+
+pub fn World.invited_in(w: World, s: Session, room: str) -> bool {
+    let .Some(r) = w.rooms.find(room) else { return false }
+    room_browser(s) && r.people.contains(s.user) && w.room_open(room) && (s.kind == "room" || !w.may_enter(s.user, r.workspace))
+}
+
+pub fn World.room_offer(w: World, p: Pairing) -> bool {
+    let .Some(r) = w.rooms.find(p.only) else { return false }
+    p.kind == "room" && w.room_open(p.only) && w.rank_in(p.user, r.workspace) == .Some(Rank.Owner)
+}
+
+/// Never resume a provider conversation that had access to a private workspace.
+pub fn World.share_seats(mut w: World, room: str) needs { Change } {
+    let .Some(r) = w.rooms.rows.get_cloned(room) else { return }
+    if r.shared { return }
+    for s in r.seats { if w.threads.find(s.thread) is .Some(t) && !t.turn.is_empty() { w.stop(s.thread) } }
+    let _ = w.rooms.edit(room, { mut x =>
+        for seat in mut x.seats { seat.thread = ""; seat.answers = ""; seat.call = ""; seat.read = 0; seat.missed = []; seat.held = false }
+        x.shared = true
+    })
+}
+
+pub fn World.accept_room(mut w: World, p: Pairing, user: str) needs { Change } {
+    let at = now()
+    let _ = w.pairings.edit(p.id, { mut x => x.used = at })
+    w.share_seats(p.only)
+    let _ = w.rooms.edit(p.only, { mut r => if !r.people.contains(user) { r.people.push(user.clone()) } })
+    w.touch("room:${p.only}")
+}
+
+pub fn World.room_people(w: World, room: str) -> Vec<str> {
+    let .Some(r) = w.rooms.rows.get_cloned(room) else { return [] }
+    let ids = r.people.clone()
+    w.users.rows.for_each({ id, u =>
+        if !ids.contains(id) && (u.owner || (w.may_enter(id, r.workspace) && w.rank_in(id, r.workspace) == .Some(Rank.Owner))) { ids.push(id.clone()) }
+    })
+    w.room_visits.for_each({ _, v => if v.room == room && !ids.contains(v.user) && w.may_enter(v.user, r.workspace) { ids.push(v.user.clone()) } })
+    ids
+}
+
+pub fn World.room_name_free(w: World, room: str, name: str) -> bool {
+    let key = std.text.lower(name).replace(" ", "-")
+    if key.is_empty() || key == "all" || key == "ichor" || key.contains("@") { return false }
+    for id in w.room_people(room) { if std.text.lower(w.name_from(id)).replace(" ", "-") == key { return false } }
+    for id in w.room_bots(room) { if std.text.lower(w.name_from(id)).replace(" ", "-") == key { return false } }
+    true
+}
+
+pub fn World.room_mentions(w: World, room: str, text: str) -> Vec<str> {
+    let names: Vec<(str, str)> = []
+    for id in w.room_people(room) {
+        let name = std.text.lower(w.name_from(id).trim())
+        if name.is_empty() { continue }
+        names.push((name.clone(), id.clone()))
+        if name.contains(" ") { names.push((name.replace(" ", "-"), id.clone())) }
+    }
+    room_named_in(text, names)
+}
+
+/// The invitation form stays mounted while `#room-manage` refreshes open links and members.
+pub fn World.room_invite_panel(w: World, mut h: http.HtmlBuf, room: str) needs { std.sys.Clock } {
+    kit.say(mut h, "label", "Invite someone")
+    kit.say(mut h, "muted small", "They can read the room history and write here. Workspaces stay private. Invitations expire in 24 hours.")
+    kit.open(mut h, "form", [("class", "line room-invite"), ("data-on:submit__prevent", "@post('/rooms/$room/invite', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", "email"), ("name", "email"), ("class", "grow"), ("placeholder", "Email (optional)"), ("aria-label", "Email address"), ("data-c", "room.email")])
+    kit.button(mut h, "room.invite", "Invite", "plus", .Main, .Submit)
+    kit.close(mut h, "form")
+    h.safe(w.room_manage(room))
+}
+
+/// Invitations are never included in a broadcast to everyone listening to the thread.
+pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let count = match w.rooms.find(room) { .Some(r) => r.people.len(), .None => 0 }
+    kit.open(mut h, "div", [("id", "room-manage"), ("class", "stack"), ("data-members", "$count")])
+    if !code.is_empty() {
+        let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/t/$room" }
+        kit.div(mut h, "line")
+        kit.elem(mut h, "code", [("id", "room-link"), ("class", "grow share-addr")], link)
+        kit.button(mut h, "room.copy", "Copy", "files", .Plain, .Here("ichor.copyText(${std.json.encode(link)})"))
+        kit.end(mut h)
+        if email.is_empty() { kit.say(mut h, "muted small", "Send this private link to one person. It works once.") }
+        else {
+            let draft = "mailto:"
+            std.url.encode_component(mut draft, email)
+            draft.push("?subject=Join%20my%20Ichor%20room&body=")
+            std.url.encode_component(mut draft, "Sign in to Ichor with $email to join ${w.name_from(room)}: $link")
+            kit.say(mut h, "muted small", "Only $email can join. Send the invitation from your email app.")
+            kit.elem(mut h, "a", [("class", "link"), ("data-c", "room.mail"), ("href", draft), ("data-on:click", "el.nextElementSibling.hidden = false")], "Open email draft")
+            kit.elem(mut h, "p", [("class", "muted small"), ("hidden", "")], "If no draft opened, copy the link above into an email.")
+        }
+    }
+    for p in w.open_pairings("room", "") {
+        if p.only != room { continue }
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow small")], if p.email.is_empty() { "Unused link · ${p.key()[0..5]}" } else { p.email.clone() })
+        kit.button(mut h, "room.cancel", "Revoke", "", .Plain, .Post("/rooms/$room/cancel/${p.key()}"))
+        kit.end(mut h)
+    }
+    if w.rooms.find(room) is .Some(r) {
+        for id in r.people {
+            kit.div(mut h, "line")
+            w.room_face(mut h, id)
+            kit.elem(mut h, "span", [("class", "grow")], w.name_from(id))
+            kit.button(mut h, "room.exclude", "Remove", "", .Plain, .Post("/rooms/$room/exclude/$id"))
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.room_people_act(mut w: World, q: Req, r: Room) -> Reply needs { Change } {
+    let room = r.id.clone()
+    if !w.room_open(room) || q.workspace != r.workspace { return .Missing }
+    match q.at(2) {
+        "pulse" => return w.room_pulse(q, room)
+        "suggest" => {
+            let list: Vec<OfferGroup> = []
+            if q.field("sign") == "@" {
+                let term = plain_text(short(q.field("word"), 100))
+                let group = OfferGroup { name: "People and Gods" }
+                for id in w.room_people(room) { room_offer_name(mut group, w.name_from(id), term, false) }
+                for id in w.room_bots(room) { room_offer_name(mut group, w.name_from(id), term, true) }
+                list.push(move group)
+            }
+            return .Draw(draw_suggestions(list).into_str())
+        }
+        "message" => {
+            let text = q.field("text").trim()
+            let files = match w.take_files(q, room) { .Ok(f) => f.clone(), .Err(reason) => return .Say(reason.clone()) }
+            if text.is_empty() && files.is_empty() { return .Say("Write a message or attach a file.") }
+            if text.len() > 16_000 { return .Say("Send long text as a file.") }
+            let ids = w.keep_files(files)
+            w.speak(room, q.user, text, ids)
+            return accepted("")
+        }
+        "portrait" => {
+            let photo = q.field("picture")
+            if !photo.starts_with("data:image/jpeg;base64,/") || photo.len() > 16_384 { return .ApiError { code: 422, message: "Choose another picture." } }
+            w.set_pref(.Person(q.user.clone()), "room.picture", photo)
+            w.touch("here:$room")
+            w.touch("turns:$room")
+            return .Done
+        }
+        _ => ()
+    }
+    if w.rank_in(q.user, r.workspace) != .Some(Rank.Owner) { return .Refused("Only the owner can invite people.") }
+    match q.at(2) {
+        "members" => return .Draw(w.room_manage(room).into_str())
+        "invite" => {
+            let email = email_key(q.field("email"))
+            if !email.is_empty() && (!email.contains("@") || email.len() > 254 || email != one_line(email) || email.contains(" ")) { return .Say("Check the email address.") }
+            let code = w.add_pairing(Pairing { id: "", kind: "room", only: room.clone(), user: q.user.clone(), email: email.clone(), until: now() + GUEST_MS })
+            // A sign-in by link proves no email address. Only a verified identity can
+            // receive the invitation here; new people join on the OAuth callback.
+            if !email.is_empty() {
+                for u in w.users.rows.values() {
+                    if !u.email_verified || email_key(u.email) != email { continue }
+                    if w.pairings.rows.get_cloned(sha256(code)) is .Some(p) { w.accept_room(p, u.id) }
+                    break
+                }
+            }
+            return .Draw(w.room_manage(room, code, email).into_str())
+        }
+        "cancel" => {
+            for p in w.open_pairings("room", "") {
+                if p.only == room && p.key() == q.at(3) { let _ = w.pairings.edit(p.id, { mut x => x.gone = true }) }
+            }
+        }
+        "exclude" => {
+            let user = q.at(3)
+            let kept = r.people.filter { id => id != user }
+            let _ = w.rooms.edit(room, { mut x => x.people = kept.clone() })
+            w.forget_visit(room, user)
+            w.touch("here:$room")
+        }
+        _ => return .Missing
+    }
+    .Draw(w.room_manage(room).into_str())
+}
+
+priv fn room_offer_name(mut group: OfferGroup, name: str, term: str, god: bool) {
+    if !plain_text(name).starts_with(term) { return }
+    group.list.push(Offered { control: "composer.mention", name: name.clone(), text: "@$name ", sign: if god { "bot" } else { "users" }, about: if god { "God" } else { "Person in this room" } })
+}

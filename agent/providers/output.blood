@@ -1,0 +1,134 @@
+/// The output of commands while they run, and the whole of it for a long one.
+///
+/// Codex sends pieces. Claude Code says nothing until a command is over, but it writes the output into a file of its folder
+/// for temporary files, which every thread has for itself. The other two only tell the end.
+namespace agent
+
+/// What a page shows of a running command.
+priv const TAIL: u64 = 12_000
+/// Output from this size on is kept in a file, and no more than this of it.
+priv const LOG_FROM: u64 = 8_000
+priv const LOG_MOST: u64 = 5_000_000
+
+/// `file` is empty until the command has written something.
+struct Watched { id: str, task: str, file: str = "", size: u64 = 0 }
+
+/// The end of a text, from a whole line on when there is one.
+fn newest(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let from = text.floor_char_boundary(text.len() - most)
+    let line = text.find_from("\n", from) ?? from
+    text[if line + 1 < text.len() && line > from { line + 1 } else { from }..text.len()].clone()
+}
+
+fn Live.claude_folder(job: Job) -> str { if job.logs.is_empty() { "" } else { "${job.logs}/claude" } }
+
+/// Claude Code began a command: from now on its file is looked at.
+fn Live.watch_command(mut l: Live, id: str, task: str) {
+    if id.is_empty() || task.is_empty() || task.contains("/") || !l.calls.contains(id) { return }
+    l.watched.push(Watched { id: id.clone(), task: task.clone() })
+}
+
+/// Shows what the running commands have written since the last time. Twice a second is enough for eyes.
+fn Live.look_at_commands(mut l: Live) needs { Report, std.sys.Fs, std.sys.Clock } {
+    if l.watched.is_empty() { return }
+    let now = std.sys.Clock.now()
+    if now < l.looked + 500_000_000 { return }
+    l.looked = now
+    for i in 0..l.watched.len() {
+        if l.watched[i].file.is_empty() { l.watched[i].file = l.find_output(l.watched[i].task) }
+        let file = l.watched[i].file.clone()
+        if file.is_empty() { continue }
+        let size = match (try std.sys.Fs.stat(file)).ok() { .Some(st) => st.len, .None => 0 }
+        if size == 0 || size == l.watched[i].size { continue }
+        l.watched[i].size = size
+        Report.show(.Partial { turn: l.turn.clone(), item: l.watched[i].id.clone(), kind: .Command, text: end_of_file(file, size), cut: size > TAIL })
+    }
+}
+
+/// Only the end is read, however large the file is.
+fn end_of_file(file: str, size: u64) -> str needs { std.sys.Fs } {
+    let from = if size > TAIL { size - TAIL } else { 0 }
+    let bytes = try {
+        let fd = std.sys.Fs.open(file, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.read_exact_at(fd, from, size - from)?
+    } catch { std.sys.IoError { .. } => [] }
+    let text = std.text.from_utf8_lossy(bytes)
+    if from == 0 { return text }
+    let line = text.find("\n") ?? 0
+    text[line..text.len()].trim().clone()
+}
+
+/// `<folder>/claude-<user>/<working folder>/<session>/tasks/<task>.output`
+fn Live.find_output(l: Live, task: str) -> str needs { std.sys.Fs } {
+    let base = "${l.logs}/claude"
+    for user in std.sys.Fs.list(base) ?? [] {
+        for place in std.sys.Fs.list("$base/${user.name}") ?? [] {
+            let file = "$base/${user.name}/${place.name}/${l.end.session}/tasks/$task.output"
+            if has(file) { return file }
+        }
+    }
+    ""
+}
+
+/// A piece of the output that Codex sent.
+fn Live.output_piece(mut l: Live, id: str, piece: str) needs { Report } {
+    if piece.is_empty() || !l.calls.contains(id) { return }
+    let text = l.drafts.remove(id) ?? ""
+    text.push(piece)
+    let long = text.len() > TAIL
+    // More than one screen is kept, so that not every piece moves all of it.
+    if text.len() > TAIL * 4 { text = newest(text, TAIL * 2) }
+    Report.show(.Partial { turn: l.turn.clone(), item: id.clone(), kind: .Command, text: newest(text, TAIL), cut: long })
+    l.drafts.insert(id.clone(), move text)
+}
+
+/// Keeps the whole output of a command that wrote much, and says where.
+fn Live.keep_log(l: Live, id: str, output: str) -> str needs { std.sys.Fs } {
+    if l.logs.is_empty() || output.len() < LOG_FROM { return "" }
+    let name = std.bytes.Bytes.new()
+    for i in 0..id.len() { let c = id.byte(i); name.push_byte(if is_letter(c) || is_digit(c) { c } else { '-' }) }
+    let file = "${l.logs}/${name.to_str() ?? "output"}.log"
+    try {
+        std.sys.Fs.make_dir_all(l.logs)?
+        // A thread that runs for months does not fill the disk. The page keeps the end of each output anyway.
+        let old = std.sys.Fs.list(l.logs)?
+        if old.len() > 200 { for e in old { if e.name.ends_with(".log") { let _ = try std.sys.Fs.remove("${l.logs}/${e.name}") } } }
+        std.sys.write_text(file, newest(output, LOG_MOST))?
+        file
+    } catch { std.sys.IoError { .. } => "" }
+}
+
+// --- A shorter memory ---
+
+/// The provider writes a summary of the conversation, because somebody asked or because its memory is full.
+fn Live.compacting(mut l: Live) needs { Report } {
+    if l.compact != "" { return }
+    l.sequence += 1
+    l.compact = "compact-${l.sequence}"
+    l.compact_from = l.end.context_tokens
+    Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: l.compact.clone(), kind: .Notice, text: "Compacting", tool: "compact", done: false } })
+}
+
+/// It is over. `before` and `after` are tokens, and 0 when the provider does not say.
+fn Live.compacted(mut l: Live, before: u64, after: u64, failed: bool) needs { Report } {
+    if l.compact == "" { l.compacting() }
+    let from = if before > 0 { before } else { l.compact_from }
+    let numbers = if from > 0 && after > 0 { " from $from to $after tokens" } else { "" }
+    Report.say(.Item { turn: l.turn.clone(), item: wire.Item {
+        id: l.compact.clone(), kind: .Notice, text: if failed { "The memory could not be shortened." } else { "The memory was shortened$numbers." }, tool: "compact",
+        input: if from > 0 { "$from" } else { "" }, output: if after > 0 { "$after" } else { "" }, failed,
+    } })
+    l.compact = ""
+    if after > 0 { l.end.context_tokens = after }
+}
+
+/// A change as a patch with the name of its file, from the text before and after.
+fn edit_patch(file: str, old: str, new: str) -> str {
+    let path = plain_path(file)
+    let minus = if old == "" { "" } else { "-${old.replace("\n", "\n-")}\n" }
+    let from = if old == "" { "0" } else { "1" }
+    let lines: u64 = if old == "" { 0 } else { old.split("\n").len() }
+    "--- a/$path\n+++ b/$path\n@@ -$from,$lines +1,${new.split("\n").len()} @@\n$minus+${new.replace("\n", "\n+")}\n"
+}

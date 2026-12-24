@@ -2,10 +2,10 @@
 /// TerraScale, see `deploy/agent37.caddy`. One step runs at a time and never while the world is locked.
 namespace brain
 
-/// One step that needs the network. `machine` is the id in Noe, `instance` the one at Agent 37.
+/// One step that needs the network. `machine` is the id in Ichor, `instance` the one at Agent 37.
 pub enum Job {
     Nothing,
-    /// Compares what Agent 37 has with what Noe knows.
+    /// Compares what Agent 37 has with what Ichor knows.
     List,
     /// Asks for a machine that was not in the list.
     Check { machine: str, instance: str },
@@ -33,7 +33,7 @@ pub enum Job {
 /// The answer of a step. Status 0 means that nobody answered.
 pub struct Did { pub status: u16 = 0, pub text: str = "" }
 
-pub const IMAGE_NAME: str = "noe-worker"
+pub const IMAGE_NAME: str = "ichor-worker"
 priv const CLOUD_LIST_MS: u64 = 3 * 60_000
 priv const CLOUD_PING_MS: u64 = 8 * 60_000
 /// Agent 37 lets a machine sleep after this time without a sign of the brain, so a brain that is gone costs nothing.
@@ -43,7 +43,7 @@ priv const CLOUD_DAY_MS: u64 = 24 * 60 * 60_000
 priv const CLOUD_MONTH_OLD_MS: u64 = 30 * 24 * 60 * 60_000
 
 @derive(std.Json)
-priv struct CloudMark { noe_mark: str = "", noe_machine: str = "" }
+priv struct CloudMark { ichor_mark: str = "", ichor_machine: str = "" }
 @derive(std.Json)
 priv struct CloudInstance { id: str = "", status: str = "", metadata: Option<CloudMark> = Option.None }
 @derive(std.Json)
@@ -85,7 +85,7 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
     if w.cloud.key.is_empty() { return .Nothing }
     let at = now()
     if (w.cloud.look || at > w.cloud.checked + CLOUD_LIST_MS) && w.may_try("list", at) { return .List }
-    // Before the first comparison Noe does not know what is there.
+    // Before the first comparison Ichor does not know what is there.
     if w.cloud.checked == 0 { return .Nothing }
     if (try w.cloud.missing.pop()).ok() is .Some(id) {
         if w.machines.find(id) is .Some(m) { return .Check { machine: id, instance: m.instance.clone() } }
@@ -103,7 +103,7 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
                     let revision = m.image.split("@")
                     return .Snapshot { machine: m.id.clone(), instance: m.instance.clone(), name: "${w.cloud.name}-ready-${sha256(e.mark)[0..8]}-${revision[revision.len() - 1]}" }
                 }
-                let token = "noe_${random_hex(24)}"
+                let token = "ichor_${random_hex(24)}"
                 let _ = w.hosts.edit(m.host, { mut h => h.token = sha256(token) })
                 return .Deliver { machine: m.id.clone(), instance: m.instance.clone(), token, git: w.git_token(m.pool) }
             }
@@ -135,8 +135,8 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
 
 priv fn create_body(m: Machine, mark: str, name: str) -> str {
     // What a test leaves behind goes away by itself.
-    let end = if name.starts_with("noe-test") { ",\"auto_delete_seconds\":3600" } else { "" }
-    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$CLOUD_ALONE_SECONDS,\"auto_wake\":false$end}"
+    let end = if name.starts_with("ichor-test") { ",\"auto_delete_seconds\":3600" } else { "" }
+    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"ichor_mark\":${std.json.encode(mark)},\"ichor_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$CLOUD_ALONE_SECONDS,\"auto_wake\":false$end}"
 }
 
 /// The value of the secret that the pool names, when it is a token that can stand in an address.
@@ -176,7 +176,7 @@ priv fn World.image_job(mut w: World, at: u64) -> Job needs { Change } {
     let print = w.image_print(e.versions)
     if !e.image.is_empty() {
         if print == e.print && at < e.built + CLOUD_MONTH_OLD_MS { return .Nothing }
-        // The provider programs change almost every day. New files of Noe do not wait.
+        // The provider programs change almost every day. New files of Ichor do not wait.
         if e.print.starts_with(print[0..9].clone()) && at < e.built + CLOUD_DAY_MS { return .Nothing }
     }
     // A build that failed is not repeated all the time.
@@ -186,7 +186,7 @@ priv fn World.image_job(mut w: World, at: u64) -> Job needs { Change } {
     .Build { print, dockerfile: w.cloud.dockerfile.clone(), boot: w.cloud.boot.clone(), versions: e.versions.clone() }
 }
 
-/// What an image is made from: the files of Noe, then the versions.
+/// What an image is made from: the files of Ichor, then the versions.
 priv fn World.image_print(w: World, versions: str) -> str {
     let files = sha256("${w.cloud.dockerfile}\n${w.cloud.boot}")
     let programs = sha256(versions)
@@ -200,7 +200,7 @@ priv fn ask_cloud(method: http.Method, url: str, key: str, body: str, seconds: u
         let req = http.ClientRequest.new(method, url).with_timeout(http.ClientTimeout { total_ms: seconds * 1000 }).with_max_response_bytes(16 * 1024 * 1024)
         // Commands on a machine take the same key in another header.
         if url.contains("/box/") { req = req.with_header("X-Agent37-Key", key)? } else if !key.is_empty() { req = req.with_bearer(key)? }
-        if url.contains("/api/v1/instances") && method == .Post && body.contains("noe_machine") { req = req.with_header("Idempotency-Key", machine_in(body))? }
+        if url.contains("/api/v1/instances") && method == .Post && body.contains("ichor_machine") { req = req.with_header("Idempotency-Key", machine_in(body))? }
         if !body.is_empty() { req = req.with_json_body(body) }
         let resp = http.Client.execute(req)?
         Did { status: resp.status, text: resp.text()? }
@@ -208,7 +208,7 @@ priv fn ask_cloud(method: http.Method, url: str, key: str, body: str, seconds: u
 }
 
 priv fn machine_in(body: str) -> str {
-    let mark = "\"noe_machine\":\""
+    let mark = "\"ichor_machine\":\""
     let from = (body.find(mark) ?? return "none") + mark.len()
     let end = body.find_from("\"", from) ?? return "none"
     body[from..end].clone()
@@ -230,7 +230,7 @@ priv fn do_job(config: Config, key: str, job: Job) -> Did needs { http.Client } 
         .Check { instance, .. } => ask_cloud(.Get, "$api/instances/$instance", key, "", 30)
         .Create { body, .. } => ask_cloud(.Post, "$api/instances", key, body, 120)
         .Deliver { instance, token, git, .. } => {
-            let command = "umask 077; mkdir -p ~/.noe && printf '%s\\n' '${config.origin}' '${config.version}' '$token' '$git' > ~/.noe/start.new && mv ~/.noe/start.new ~/.noe/start"
+            let command = "umask 077; mkdir -p ~/.ichor && printf '%s\\n' '${config.origin}' '${config.version}' '$token' '$git' > ~/.ichor/start.new && mv ~/.ichor/start.new ~/.ichor/start"
             run_on(config, key, instance, command)
         }
         .Wake { instance, quiet, .. } => {
@@ -238,7 +238,7 @@ priv fn do_job(config: Config, key: str, job: Job) -> Did needs { http.Client } 
             if did.status != 200 { return did }
             // The connections from before the sleep are dead, and the agent would notice only after a minute.
             if !quiet { return did }
-            run_on(config, key, instance, "touch ~/.noe/again")
+            run_on(config, key, instance, "touch ~/.ichor/again")
         }
         .Sleep { instance, .. } => ask_cloud(.Post, "$api/instances/$instance/sleep", key, "", 120)
         .Remove { instance, .. } => ask_cloud(.Delete, "$api/instances/$instance", key, "", 60)
@@ -258,7 +258,7 @@ priv fn do_job(config: Config, key: str, job: Job) -> Did needs { http.Client } 
         }
         .Image => ask_cloud(.Get, "$api/templates/$IMAGE_NAME", key, "", 30)
         .Build { print, dockerfile, boot, versions } => start_build(config, key, print, dockerfile, boot, versions)
-        .Snapshot { instance, name, .. } => ask_cloud(.Post, "$api/instances/$instance/snapshot", key, "{\"name\":${std.json.encode(name)},\"description\":\"The start of new workers of Noe, made by Noe.\"}", 60)
+        .Snapshot { instance, name, .. } => ask_cloud(.Post, "$api/instances/$instance/snapshot", key, "{\"name\":${std.json.encode(name)},\"description\":\"The start of new work servers of Ichor, made by Ichor.\"}", 60)
         .DropSnapshot { name } => ask_cloud(.Delete, "$api/templates/$name", key, "", 30)
         .Building { build } => ask_cloud(.Get, "$api/template-builds/$build", key, "", 60)
     }
@@ -277,13 +277,13 @@ priv fn start_build(config: Config, key: str, print: str, dockerfile: str, boot:
     let api = "${config.agent37}/api/v1"
     let files: Vec<(str, str)> = [("Dockerfile", dockerfile.clone()), ("boot.sh", boot.clone()), ("versions", versions.clone())]
     let archive = std.compress.gzip.compress(tar_of(files))
-    let made = ask_cloud(.Post, "$api/template-builds", key, "{\"name\":\"$IMAGE_NAME\",\"size_bytes\":${archive.len()},\"description\":\"Workers of Noe, made by Noe. $print\"}", 30)
+    let made = ask_cloud(.Post, "$api/template-builds", key, "{\"name\":\"$IMAGE_NAME\",\"size_bytes\":${archive.len()},\"description\":\"Work servers of Ichor, made by Ichor. $print\"}", 30)
     if made.status != 201 { return made }
     let build = std.json.decode<CloudBuild>(made.text) catch { _ => return Did { status: 502, text: "The answer to a new build cannot be read." } }
     // https://ACCOUNT.r2.cloudflarestorage.com/PATH goes through Caddy as /upload/ACCOUNT/PATH.
     let host = ".r2.cloudflarestorage.com/"
     let at = build.upload_url.find(host) ?? 0
-    if at < 9 || !build.upload_url.starts_with("https://") { return Did { status: 502, text: "The image goes to a storage that Noe does not know." } }
+    if at < 9 || !build.upload_url.starts_with("https://") { return Did { status: 502, text: "The image goes to a storage that Ichor does not know." } }
     let url = "${config.agent37}/upload/${build.upload_url[8..at]}/${build.upload_url[at + host.len()..build.upload_url.len()]}"
     let sent: u16 = try {
         let req = http.ClientRequest.put(url).with_timeout(http.ClientTimeout { total_ms: 120_000 }).with_bytes_body(archive)
@@ -511,15 +511,15 @@ priv fn is_instance(id: str) -> bool {
     !id.is_empty() && id.len() < 64
 }
 
-/// Makes both sides agree. It only looks at machines with the mark of this Noe.
+/// Makes both sides agree. It only looks at machines with the mark of this Ichor.
 priv fn World.compare_cloud(mut w: World, list: CloudList, at: u64) needs { Change } {
     let mark = w.elastic().mark
     let there: Vec<str> = []
     let leftovers: Vec<str> = []
     for i in list.data {
         let .Some(meta) = i.metadata else { continue }
-        if mark.is_empty() || meta.noe_mark != mark || !is_instance(i.id) || i.status == "deleting" || i.status == "deleted" { continue }
-        let .Some(m) = w.machines.rows.get_cloned(meta.noe_machine) else {
+        if mark.is_empty() || meta.ichor_mark != mark || !is_instance(i.id) || i.status == "deleting" || i.status == "deleted" { continue }
+        let .Some(m) = w.machines.rows.get_cloned(meta.ichor_machine) else {
             leftovers.push(i.id.clone())
             continue
         }
@@ -543,7 +543,7 @@ priv fn World.compare_cloud(mut w: World, list: CloudList, at: u64) needs { Chan
                 let _ = w.cloud.saving.remove(m.id)
                 w.set_machine(m.id, .Asleep)
             }
-            // Somebody woke it outside of Noe, and it costs money.
+            // Somebody woke it outside of Ichor, and it costs money.
             "running" => if m.state == .Asleep { w.set_machine(m.id, .Falling) }
             "failed" => {
                 let _ = w.machines.edit(m.id, { mut x => x.note = "Agent 37 says that this machine failed." })

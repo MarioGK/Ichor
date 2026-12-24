@@ -1,0 +1,129 @@
+/// A real God on the bot server. Only the approved models are visible to both agents here.
+namespace journey
+
+pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Choose the God and its thinking level in the workspace")?
+    b.enter(w)?
+    let key = "claude/${w.model(.Claude)?}"
+    // The workspace picker can see a worker before the God server has reported its own sign-in.
+    b.open("${w.origin}/fleet")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let ready = try b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
+    b.patience_ms = usual
+    ready?
+    workspace_model(mut b, w, key)?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    b.pick("god.level", "low", .Any)?
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    let home = b.call_god(w, "Orchard", "Answer questions briefly. Use edit_board to answer each note.")?
+    let id = home.split("/t/")[1].split("?")[0].clone()
+    b.patience_ms = 90_000
+    queue_quiet(mut b)?
+    let pick = "document.querySelector('.god-controls .picker-model')"
+    b.wait_for("the same model and level next to the message", "$pick?.value === '$key' && $pick.dataset.effort === 'low'")?
+    b.step("Keep a draft while changing the level by keyboard in a narrow window")?
+    let width = b.width
+    let height = b.height
+    b.size(640, 760)?
+    let visible = "e => { if (!e?.checkVisibility()) return false; const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0 && r.height > 0 }"
+    b.wait_for("the God controls fit beside the message", "['.picker-name', '.picker-level', '[data-c=\"composer.attach\"]', '[data-c=\"composer.dictate\"]'].map(s => document.querySelector('.composer-foot ' + s)).every($visible)")?
+    let question = "My orchard code is Plum Lantern. What is my code? Reply with only the two words and answer the note."
+    b.fill("composer.text", question)?
+    b.press("Control+Shift+M")?
+    b.wait_for("search has focus", "document.activeElement?.classList.contains('picker-find')")?
+    b.wait_for("the model menu and levels fit the window", "[document.querySelector('#model-picker'), ...document.querySelectorAll('.god-levels button')].every($visible)")?
+    b.look("god-narrow-picker")?
+    b.press("ArrowRight")?
+    b.wait_for("the level has focus", "document.activeElement?.value === 'low'")?
+    b.press("Tab")?
+    b.press("Enter")?
+    b.wait_for("the level changed in chat", "$pick.dataset.effort === 'medium' && !document.querySelector('#model-picker:popover-open')")?
+    if b.value("composer.text")? != question { fail Fault.Wrong("Changing level lost the draft") }
+    b.look("god-choice")?
+    b.size(width, height)?
+    b.click_for("god.settings", .Page("/settings/workspaces"))?
+    b.wait_for("the level persisted", "document.querySelector('.picker-model')?.dataset.effort === 'medium'")?
+    b.proves("ichor.god.level")
+
+    b.step("Share the workspace name, purpose, instructions and picture with the God")?
+    b.fill("workspaces.name", "West orchard")?
+    b.click_for("workspaces.rename", .Text("West orchard"))?
+    b.click("picture.open")?
+    w.write("orchard.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"21\" fill=\"red\"/></svg>")?
+    b.attach("picture.upload", ["${w.folder}/orchard.svg"])?
+    b.wait_for("the new picture", "document.querySelector('img.workspace-preview')?.naturalWidth === 192")?
+    let src = b.read("document.querySelector('img.workspace-preview').src")?
+    let purpose = "Keep the orchard records."
+    let instructions = "Answer each note using edit_board. Our orchard district is Zephyr."
+    b.fill("workspace-model.purpose", purpose)?
+    b.fill("workspace-model.instructions", instructions)?
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspaces.name")? != "West orchard" || b.value("workspace-model.purpose")? != purpose || b.value("workspace-model.instructions")? != instructions { fail Fault.Wrong("The God settings did not persist") }
+    b.look("god-workspace")?
+    b.open(home)?
+    b.wait_for("the same name and picture in chat", "document.querySelector('.god-settings').textContent.includes('West orchard') && document.querySelector('#head .g-god img')?.src === ${quoted(src)}")?
+    b.proves("ichor.god.identity")
+
+    b.step("Pause at the composer, keep a waiting note and resume from settings")?
+    b.click_for("god.pause", .Sends("/settings/models/chat"))?
+    b.wait_for("God is paused", "document.querySelector('.god-pause').ariaPressed === 'true'")?
+    b.fill("composer.text", "What is our orchard district? Answer only with the district name.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the question is visible", "document.querySelector('#turns').innerText.includes('orchard district')")?
+    b.click_for("god.settings", .Page("/settings/workspaces"))?
+    b.see("Paused", ".god-state")?
+    let queued = god_thread(w, id)?
+    if queued.state != .Queued || queued.effort != "medium" { fail Fault.Wrong("The paused turn did not wait with the chosen level") }
+    b.click_for("god.pause", .Text("Active"))?
+    b.open(home)?
+    b.see("Zephyr", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.proves("ichor.god.pause")
+
+    b.step("Change providers during an answer without losing the conversation")?
+    let next = "antigravity/${w.model(.Antigravity)?}"
+    if b.read("String(!!document.querySelector('[data-c=\"picker.row\"][value=\"$next\"]'))")? != "true" { fail Fault.Missing("The God server needs $next") }
+    b.fill("composer.text", question)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the original turn is working", "document.querySelector('#queue[data-running]') || document.querySelector('[data-c=\"thread.stop\"]')")?
+    let running = god_thread(w, id)?
+    let deadline = ticks() + 10_000
+    while running.state != .Running || running.turn.is_empty() || running.turn == queued.turn {
+        if ticks() > deadline { fail Fault.Wrong("The second turn never reached Running: ${running.state}") }
+        nap(50)
+        running = god_thread(w, id)?
+    }
+    b.choose("workspace-model.model", next)?
+    b.wait_for("the next provider was saved", "$pick.value === '$next'")?
+    let during = god_thread(w, id)?
+    if during.state != .Running || running.turn != during.turn || during.provider != .Claude || during.effort != "medium" { fail Fault.Wrong("Expected ${running.turn} on Claude medium during the switch, saw ${during.turn} ${during.state} ${during.provider.name()} ${during.effort}") }
+    b.see("Plum Lantern", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "What was the orchard code I just gave you? Reply with it and the word Remembered on one line.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the second provider recalled the code", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('Plum Lantern') && e.innerText.includes('Remembered'))")?
+    queue_quiet(mut b)?
+    let end = god_thread(w, id)?
+    if b.where()? != home || brain.model_key(end.provider, end.model) != next { fail Fault.Wrong("The answer used a different conversation or model") }
+    let original = false
+    let replacement = false
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread != id || t.state != .Finished { continue }
+        let used = brain.model_key(t.provider, t.model)
+        if t.id == running.turn && used == key { original = true }
+        if t.queued > running.updated && used == next { replacement = true }
+    }
+    if !original || !replacement { fail Fault.Wrong("The two finished answers did not keep their own providers") }
+    b.proves("ichor.god.handover")
+}
+
+priv fn god_thread(w: World, id: str) -> brain.Thread needs { Drive } fails { Fault } {
+    for row in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(row) ?? continue
+        if t.id == id { return t }
+    }
+    fail Fault.Wrong("Missing God conversation")
+}

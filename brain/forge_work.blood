@@ -1,0 +1,204 @@
+/// The work that waits for a forge. The world only says what it wants, as a `ForgeJob`. Some tasks beside it ask the
+/// forges, and `World.forge_heard` keeps the answers and draws the pages again. Nothing here is stored: it is what a
+/// forge said a moment ago.
+namespace brain
+
+priv const FORGE_JOB_MS: u64 = 180_000
+
+pub struct ForgeState {
+    pub devices: Map<str, HubDevice> = Map.new(),
+    /// Last refresh attempt for each expiring GitHub App login.
+    pub renewed: Map<str, u64> = Map.new(),
+    pub jobs: Vec<ForgeJob> = [],
+    /// Jobs that wait or run, by their key, and since when.
+    pub busy: Map<str, u64> = Map.new(),
+    /// Hosts that want no question before a time, with a workspace in front.
+    pub paused: Map<str, (u64, str)> = Map.new(),
+    /// How often in a row something went wrong there. See `rest_forge`.
+    pub strikes: Map<str, u64> = Map.new(),
+    /// The last thing to tell each person.
+    pub said: Map<str, ForgeSaid> = Map.new(),
+    pub count: u64 = 0,
+}
+
+/// What came of something that a person did. `form` is the form that it belongs to: it is emptied when all went well.
+pub struct ForgeSaid { pub n: u64 = 0, pub form: str = "", pub good: bool = false, pub text: str = "", pub at: u64 = 0 }
+
+pub struct ForgeJob {
+    pub workspace: str,
+    pub work: ForgeWork,
+    /// Who gets to know what came of it, and the form that it began with.
+    pub user: str = "",
+    pub form: str = "",
+}
+
+pub enum ForgeWork {
+    Device(HubDevice),
+    Missed(DeliveryCheck),
+    /// Only the sealed value on `login` is stored after GitHub identifies the account.
+    SignIn { login: ForgeLogin, token: str },
+    /// Repositories with these words in their name, for the list with this key, and a new one. See `project_start.blood`.
+    Repos { host: str, term: str, list: str },
+    MakeRepo { plan: SendPlan },
+}
+
+priv fn job_key(j: ForgeJob) -> str {
+    let what = match j.work {
+        .Device(d) => "github-device ${d.id}"
+        .Missed(c) => "missed ${c.hook}"
+        .SignIn { login, token, .. } => "sign ${login.host} ${j.user} ${sha256(token)}"
+        .Repos { host, term, list } => "repos $host $term $list"
+        .MakeRepo { plan } => "repo ${plan.project}"
+    }
+    "${j.workspace} $what"
+}
+
+/// Wants something from a forge. Returns false when the same is already on its way.
+pub fn World.forge_want(mut w: World, move j: ForgeJob) -> bool needs { std.sys.Clock } {
+    let key = job_key(j)
+    let at = now()
+    if w.forging.busy.get_cloned(key) is .Some(since) { if since + FORGE_JOB_MS > at { return false } }
+    w.forging.busy.insert(key, at)
+    w.forging.jobs.push(move j)
+    true
+}
+
+/// A name for something in a topic: topics are parts of an address, and `:` separates their words.
+pub fn topic_word(text: str) -> str { std.enc.base64_str(text, .UrlNoPad) }
+pub fn from_topic(word: str) -> str {
+    let raw = std.enc.base64_decode_vec(word, .UrlNoPad) catch { _ => return "" }
+    std.bytes.to_str(raw) ?? ""
+}
+
+pub fn World.forge_say(mut w: World, user: str, form: str, good: bool, text: str) needs { std.sys.Clock } {
+    if user.is_empty() { return }
+    w.forging.count += 1
+    w.forging.said.insert(user.clone(), ForgeSaid { n: w.forging.count, form: form.clone(), good, text: text.clone(), at: now() })
+    w.touch("forge-said:${person_key(user)}")
+}
+
+pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
+    w.poll_hub_devices()
+}
+
+// --- The tasks ---
+
+/// What a job brought back.
+pub enum ForgeNews {
+    Device(HubDevice),
+    Deliveries(Vec<RecoveredEvent>),
+    Signed(ForgePerson),
+    Repos(Vec<ForgeRepo>),
+    Repo(ForgeRepo),
+}
+
+/// Takes work from the world until Ichor stops. Several of these run at the same time.
+pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
+    provide { HaltWhen(stop) } {
+        while !Halting.halting() {
+            let next: Option<(ForgeJob, Result<ForgePlace, ForgeFault>)> = .None
+            world.with_mutex { mut w =>
+                if w.forging.jobs.len() == 0 { return }
+                let j = w.forging.jobs.remove(0) catch { NotFound => return }
+                let place = w.place_for_job(j)
+                next = .Some((j, place))
+            }
+            let .Some(n) = next else {
+                std.sys.Clock.sleep(std.time.millis(40))
+                continue
+            }
+            let news = match n.1 { .Ok(p) => do_forge_job(config, p, n.0), .Err(f) => Result<ForgeNews, ForgeFault>.Err(f.clone()) }
+            world.with_mutex { mut w =>
+                w.forge_heard(n.0, news)
+            }
+        }
+    }
+}
+
+priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFault> needs { std.sys.Clock } {
+    let (host, repo) = match j.work {
+        .Device(_) => return .Ok(hub_device_place())
+        .Missed(c) => ("github.com", c.repo.clone())
+        .SignIn { login, token, .. } => {
+            if w.forge_rests(j.workspace, login.host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
+            return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
+        }
+        .Repos { host, term, .. } => (host.clone(), if term.contains("/") { term.trim() } else { "" })
+        .MakeRepo { plan } => (plan.host.clone(), "${plan.owner}/${plan.name}")
+    }
+    if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
+    w.forge_place(j.workspace, host, repo)
+}
+
+priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob) -> Result<ForgeNews, ForgeFault> needs { Outside } {
+    match j.work {
+        .Device(d) => .Ok(.Device(hub_device_request(config, d)?))
+        .Missed(c) => .Ok(.Deliveries(missed_deliveries(p, c)?))
+        .SignIn { .. } => {
+            let who = forge_me(p)?
+            if who.login.is_empty() { return .Err(.Broken("${p.host} did not say who this token belongs to. Is the address right?")) }
+            .Ok(.Signed(who))
+        }
+        .Repos { term, .. } => .Ok(.Repos(forge_repos(p, term)?))
+        .MakeRepo { plan } => .Ok(.Repo(forge_make_repo(p, plan.owner, plan.name, plan.private)?))
+    }
+}
+
+priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, ForgeFault>) needs { Change } {
+    let _ = w.forging.busy.remove(job_key(j))
+    if j.work is .Device(d) { w.hub_device_answer(d, news); return }
+    if news is .Err(f) {
+        w.forge_failed(j, f)
+        return
+    }
+    let .Ok(got) = news else { return }
+    let ws = j.workspace.clone()
+    w.forge_well(ws, host_of_job(j))
+    match j.work {
+        .Device(_) => {}
+        .Missed(c) => if got is .Deliveries(list) { w.recovered(c, list, "") }
+        .SignIn { login, token } => if got is .Signed(who) {
+            let host = login.host.clone()
+            let _ = w.keep_forge_login(login.clone(), who, token)
+            w.forge_say(j.user, j.form, true, "Signed in to $host as ${who.login}.")
+        }
+        .Repos { list, .. } => if got is .Repos(all) { w.repos_found(list, .Ok(all.clone())) }
+        .MakeRepo { plan } => if got is .Repo(r) { w.repo_made(plan, .Ok(r.clone())) }
+    }
+}
+
+priv fn host_of_job(j: ForgeJob) -> str {
+    match j.work { .SignIn { login, .. } => login.host.clone(), .Repos { host, .. } => host.clone(), .MakeRepo { plan } => plan.host.clone(), _ => "github.com" }
+}
+
+priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Change } {
+    let ws = j.workspace.clone()
+    let why = f.text()
+    let locked = f is .Locked(_)
+    let host = host_of_job(j)
+    // Everything else that asks this forge waits too, and longer each time.
+    if w.forge_rests(ws, host) is .Some(p) {
+        // An earlier request still in flight can name a longer wait. A job refused locally carries the same deadline.
+        if f is .Limited { until, .. } { if until > p.0 {
+            w.forging.paused.insert("$ws $host", (until, why.clone()))
+            w.touch("forges:$ws")
+        } }
+    } else {
+        match f {
+            .Limited { until, .. } => w.rest_forge(ws, host, until, why)
+            .Away(_) => if !(j.work is .SignIn { .. }) { w.rest_forge(ws, host, 0, why) }
+            _ => {}
+        }
+    }
+    // A sign-in that stopped working says so on its page.
+    if locked && !(j.work is .SignIn { .. }) { if w.forge_place(ws, host, "") is .Ok(p) { if !p.login.is_empty() {
+        let _ = w.forge_logins.edit(p.login, { mut l => l.problem = why.clone() })
+        w.touch("forges:$ws")
+    } } }
+    match j.work {
+        .Repos { list, .. } => w.repos_found(list, .Err(why))
+        .MakeRepo { plan } => w.repo_made(plan, .Err(why))
+        .Missed(c) => w.recovered(c, [], why)
+        _ => w.forge_say(j.user, j.form, false, why)
+    }
+}

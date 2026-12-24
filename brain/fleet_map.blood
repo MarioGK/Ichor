@@ -1,0 +1,104 @@
+/// The other view of the servers: Ichor in the middle, its servers around it, and the Ichors that are linked with it further
+/// out. A line says how the connection is. `web/map.js` zooms, finds and moves the focus with the arrow keys.
+namespace brain
+
+priv struct MapNode { id: str, name: str, about: str, sign: str, tone: kit.Tone, url: str, x: f64, y: f64, dashed: bool = false }
+
+/// Places on a ring, from the top and to the right. Twelve fit on the first one.
+priv const RING: [(f64, f64); 12] = [
+    (0.0, -1.0), (0.5, -0.866), (0.866, -0.5), (1.0, 0.0), (0.866, 0.5), (0.5, 0.866), (0.0, 1.0), (-0.5, 0.866), (-0.866, 0.5), (-1.0, 0.0), (-0.866, -0.5), (-0.5, -0.866),
+]
+
+priv fn World.map_nodes(w: World) -> Vec<MapNode> needs { std.sys.Clock } {
+    let hosts = w.hosts_in_order()
+    let out: Vec<MapNode> = []
+    let n = std.num.max(1, hosts.len())
+    for i in 0..hosts.len() {
+        let x = hosts[i].clone()
+        let s = w.host_state(x)
+        let spot = RING[(i * 12 / std.num.min(n, 12)) % 12]
+        // More than twelve go on to the next ring.
+        let far = 230.0 + (i / 12).to_f64() * 130.0
+        let load = match w.loads.get_view(x.id) { .Some(l) if s == .Connected => ", CPU ${l.cpu}%, ${l.turns} running", _ => "" }
+        out.push(MapNode { id: x.id.clone(), name: x.name.clone(), about: "${s.word()}$load", sign: w.host_sign(x), tone: s.tone(), url: "/fleet/${x.id}", x: spot.0 * far * 1.35, y: spot.1 * far, dashed: s != .Connected })
+    }
+    out
+}
+
+pub fn World.draw_fleet_map(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let nodes = w.map_nodes()
+    kit.open(mut h, "div", [("id", "fleet-map"), ("class", "fleet-map"), ("role", "group"), ("aria-label", "Map of the servers")])
+    h.raw("<svg viewBox=\"-600 -460 1200 920\" aria-hidden=\"true\">")
+    for n in nodes { h.raw("<line class=\"map-wire ${n.tone.word()}${if n.dashed { " dashed" } else { "" }}\" data-to=\"${n.id}\" x1=\"0\" y1=\"0\" x2=\"${n.x}\" y2=\"${n.y}\"/>") }
+    h.raw("</svg>")
+    kit.open(mut h, "div", [("class", "map-node ichor"), ("style", "--x:0;--y:0")])
+    kit.elem(mut h, "b", [], w.own_name())
+    kit.elem(mut h, "small", [], "This Ichor")
+    kit.end(mut h)
+    for n in nodes {
+        kit.open(mut h, "a", [("class", "map-node"), ("href", n.url.clone()), ("data-c", "map.server"), ("data-id", n.id.clone()), ("data-name", std.text.lower(n.name)), ("style", "--x:${n.x};--y:${n.y}")])
+        kit.icon(mut h, n.sign)
+        kit.elem(mut h, "b", [], n.name)
+        kit.dot(mut h, n.tone, n.about)
+        kit.elem(mut h, "small", [], n.about)
+        kit.close(mut h, "a")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+priv fn World.own_name(w: World) -> str { w.origin.replace("https://", "").replace("http://", "") }
+
+/// The frame around it, which stays while the map is drawn again.
+pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    kit.div(mut h, "card map-card")
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "map.find"), ("name", "find"), ("aria-label", "Find a server"), ("placeholder", "Find a server"), ("class", "grow"), ("autocomplete", "off")])
+    kit.button(mut h, "map.out", "Smaller", "minus", .Icon, .Here("ichor.map.zoom(-1)"))
+    kit.button(mut h, "map.in", "Larger", "plus", .Icon, .Here("ichor.map.zoom(1)"))
+    kit.button(mut h, "map.fit", "Fit everything", "frame", .Icon, .Here("ichor.map.fit()"))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("class", "map-window"), ("id", "map-window")])
+    h.safe(w.draw_fleet_map())
+    // Links belong to a workspace. Keep them outside the fleet fragment sent to every workspace.
+    if q.can("access.read") && w.policy.links_enabled() {
+        kit.div(mut h, "fleet-map map-links")
+        let i: u64 = 0
+        for link in w.links.rows.values() {
+            if link.workspace != q.workspace { continue }
+            let x = 475 + (i / 8) * 210
+            let slot = (i % 8).to_i64()
+            let y = if slot % 2 == 0 { slot / 2 * 95 } else { -(slot + 1) / 2 * 95 }
+            let good = !link.over && link.error.is_empty()
+            h.raw("<svg viewBox=\"-600 -460 1200 920\" aria-hidden=\"true\"><line class=\"map-wire dashed ${if good { "good" } else { "bad" }}\" x1=\"0\" y1=\"0\" x2=\"$x\" y2=\"$y\"/></svg>")
+            kit.open(mut h, "a", [("class", "map-node"), ("href", "/settings/links"), ("data-c", "map.link"), ("data-address", link.url.clone()), ("data-id", link.id.clone()), ("data-name", std.text.lower(link.name)), ("style", "--x:$x;--y:$y")])
+            kit.icon(mut h, "globe/sky")
+            kit.elem(mut h, "b", [], link.name)
+            kit.dot(mut h, if good { .Good } else { .Bad }, if good { "Reachable" } else { "Unavailable" })
+            kit.elem(mut h, "small", [], "Linked Ichor · ${link_level_name(link.level)}")
+            kit.close(mut h, "a")
+            i += 1
+        }
+        kit.end(mut h)
+        if q.can("access.write") {
+            kit.div(mut h, "fleet-map map-create")
+            kit.open(mut h, "button", [("class", "btn icon"), ("type", "button"), ("data-c", "map.connect"), ("title", "Link another Ichor"), ("aria-label", "Link another Ichor")])
+            kit.icon(mut h, "plus")
+            kit.close(mut h, "button")
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    kit.elem(mut h, "output", [("id", "map-selection"), ("class", "small muted"), ("aria-live", "polite")], "")
+    if q.can("access.read") && q.can("access.write") && w.policy.links_enabled() {
+        kit.say(mut h, "small muted", "Use + to link another Ichor. To change a link, drag + to that Ichor or select it with Space and activate +. You can review access before linking.")
+    }
+    kit.div(mut h, "line small muted map-legend")
+    for x in [(kit.Tone.Good, "Connected"), (kit.Tone.Wait, "On its way"), (kit.Tone.Bad, "Away or broken"), (kit.Tone.Idle, "Switched off")] {
+        kit.dot(mut h, x.0, x.1)
+        kit.elem(mut h, "span", [], x.1)
+    }
+    kit.elem(mut h, "span", [("class", "grow map-keys")], "Arrow keys move between servers, Enter opens one, Space or Shift-click selects, Escape clears, + and - zoom, 0 fits.")
+    kit.end(mut h)
+    kit.end(mut h)
+}

@@ -1,0 +1,19 @@
+/// Settling without a connection: the browser keeps the change and sends it later, see `web/undo.js`. Each thread
+/// comes with the mark that it had when the person decided. When something happened in it since then, it stays as it is.
+namespace brain
+
+/// Changes with everything that a person may have looked at when they put a thread away.
+pub fn stamp_of(t: Thread) -> str { sha256("${t.updated}|${t.settled}|${t.turn}|${t.queue.len()}|${t.stand.archived}")[0..12].clone() }
+
+/// The threads of a request that are still as the person saw them, and what to say about the others. Only a request that
+/// waited in a browser has marks.
+pub fn World.still_the_same(w: World, q: Req, ids: Vec<str>) -> (Vec<str>, str) {
+    if q.field("waited").is_empty() { return (ids.clone(), "") }
+    let same: Vec<str> = []
+    let other: Vec<str> = []
+    for id in ids {
+        let .Some(t) = w.threads.rows.get_cloned(id) else { continue }
+        if q.field("mark:$id") == stamp_of(t) { same.push(id.clone()) } else { other.push("\"${short(t.title, 60)}\"") }
+    }
+    (same, if other.is_empty() { "" } else { "${std.text.join(other, ", ")} changed meanwhile, so it stays as it is now." })
+}

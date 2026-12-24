@@ -1,0 +1,217 @@
+/// Clones into a folder of a server: from an address, a page and a name, with progress, a host that says nothing, and the
+/// choice of the connection. It belongs to the part `projectx` and uses its helpers.
+namespace journey
+
+pub fn px_addresses(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Register HTTPS and both SSH address forms without embedded logins")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor")?
+    b.fill("project.url", "https://sailor:password@example.org/ships/harbor.git")?
+    b.allow_status(422)
+    b.click_for("project.save", .Text("Leave the name and password out of the address."))?
+    for (name, url) in [("Harbor", "https://example.org/ships/harbor.git"), ("Marina", "ssh://git@example.org/ships/marina.git"), ("Pier", "git@example.org:ships/pier.git")] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", url)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        b.see(name, ".bar")?
+        b.click_for("project.settings", .Page("/settings"))?
+        b.see(url, ".path")?
+        b.gone("sailor:password", "#main")?
+    }
+    b.proves("t3.projects.clone-from-url")
+}
+
+/// Puts an address into the form for a clone and sends it.
+priv fn px_clone(mut b: Browser, w: World, address: str, to: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", address)?
+    if !to.is_empty() { b.fill("clone.to", to)? }
+    b.click_for("clone.save", .Page("/p/pr_"))?
+}
+
+pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    b.step("Clone into the usual folder of a server")?
+    let _ = px_sh(w, """
+        git init -q -b main code/quay
+        mkdir -p code/quay/apps/crane
+        echo crane > code/quay/apps/crane/main.txt
+        for i in $$(seq 1 30); do { seq 1 1000; echo "page $$i"; } > code/quay/page-$$i; done
+        git -C code/quay add -A
+        git -C code/quay commit -qm Quay
+        mkdir -p code/harbor
+        git clone -q --bare code/quay code/harbor/quay.git
+        git -C code/harbor/quay.git update-server-info
+        """)?
+    b.go("/p")?
+    b.see("Add project")?
+    b.click_for("add.clone-to-a-folder", .Page("/p?add=clone"))?
+    b.look("project-clone")?
+    b.fill("clone.address", "https://someone:password@example.org/team/quay.git")?
+    b.allow_status(422)
+    b.click_for("clone.save", .Text("Leave the name and password out of the address."))?
+    b.fill("clone.address", "file://$code/quay")?
+    b.fill("clone.sub", "../outside")?
+    b.allow_status(422)
+    b.click_for("clone.save", .Text("The folder has to be in the repository."))?
+    b.fill("clone.sub", "apps/crane")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("crane", ".bar")?
+    b.see("Cloned into", ".clone-done")?
+    let phases = b.words_of("document.querySelector('.clone-done small')?.textContent ?? ''")?
+    let made = px_sh(w, "find workers -type d -path '*projects/quay' | head -1")?
+    let _ = px_sh(w, "test -f $made/apps/crane/main.txt")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("projects/quay/apps/crane", ".path")?
+    b.proves("t3.projects.clone-subfolder")
+
+    b.step("Choose where the clones of a server go")?
+    b.open("${w.origin}/settings/projects?for=ho_workers")?
+    b.fill("home.folder", "$code/cloned")?
+    b.click("home.deep")?
+    b.click_for("home.save", .Text("Settings saved."))?
+    b.look("projects-server")?
+    let port = free_port()?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let host = Program.start("The host of the clone", file, ["file-server", "--root", code.clone(), "--listen", "127.0.0.1:$port"], bare_env("${w.folder}/caddy"), w.folder, "${w.folder}/host.log")?
+    let ready = try host.wait_for_port(port, 20_000)
+    let done = if ready is .Err(f) { Result<(), Fault>.Err(f.clone()) } else { try px_stalls(mut b, w, port) }
+    // A paused program does not end when it is asked to.
+    let _ = try px_host(w, "CONT")
+    Program.stop(move host)
+    if done is .Err(f) { fail f.clone() }
+    b.proves("t3.projects.clone-cancel-retry")
+    b.step("Review the progress of a fast clone and let the finished message disappear")?
+    for word in ["connecting", "counting 100%", "receiving 100% (", "resolving 100%", "checkout 100%"] {
+        if !phases.contains(word) { fail Fault.Wrong("Missing $word from Git progress: $phases") }
+    }
+    let usual = b.patience_ms
+    b.patience_ms = 40_000
+    defer { b.patience_ms = usual }
+    let began = ticks()
+    b.gone("Cloned into", ".clone-done")?
+    if ticks() - began < 27_000 { fail Fault.Wrong("The completion message disappeared too soon.") }
+    b.proves("t3.projects.clone-background")
+}
+
+pub fn px_lookup(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    b.step("Look a repository up at its host before cloning")?
+    b.open("${w.origin}/p?add=clone")?
+    if b.controls()?.contains("clone.forge") && b.value("clone.forge")? != "github.com" { b.choose("clone.forge", "github.com")? }
+    b.fill("clone.address", "octocat/Hello-World")?
+    b.wait_for("a GitHub result or its request limit", "document.querySelector('#found-repos [data-c=\"clone.repository\"]') || document.querySelector('#found-repos').textContent.includes('asked too often')")?
+    if b.sees("asked too often", "#found-repos")? { fail Fault.Missing("GitHub reported a request limit on the public repository lookup.") }
+    b.see("https://github.com/octocat/Hello-World.git", "#found-repos")?
+    b.pick("clone.repository", "octocat/Hello-World", .Any)?
+    if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The address was not taken over") }
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "$code/by-https")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test \"$$(git -C code/by-https remote get-url origin)\" = https://github.com/octocat/Hello-World.git; git -C code/by-https rev-parse HEAD")?
+    b.proves("t3.projects.clone-from-forge")
+}
+
+pub fn px_protocol(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    // OpenSSH looks up the OS account directory even with a temporary HOME. Give the
+    // real client an empty configuration and no keys for this sign-in rejection.
+    w.stop_workers()?
+    let kept = w.worker_env.clone()
+    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o ConnectTimeout=10 -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
+    w.start_workers()?
+    let result = try px_protocol_isolated(mut b, w)
+    if result.is_err() { let _ = try b.look("clone-protocol-result") }
+    w.stop_workers()?
+    w.worker_env = kept
+    w.start_workers()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the worker to reconnect", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    result?
+}
+
+priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    let usual = b.patience_ms
+    b.patience_ms = 45_000
+    defer { b.patience_ms = usual }
+    b.step("Choose the connection of a clone")?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the worker using its isolated SSH configuration", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", "https://github.com/octocat/Hello-World.git")?
+    b.choose("clone.way", "SSH")?
+    b.fill("clone.to", "$code/by-ssh")?
+    if b.value("clone.way")? != "ssh" { fail Fault.Wrong("The form lost the SSH choice") }
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    // The home of this server has no key for GitHub, and an explicit choice never tries the other way.
+    b.wait_for("the end of the SSH clone", "document.querySelector('.clone-card[data-stage=failed], .clone-done')")?
+    if b.sees("Cloned into", ".clone-done")? {
+        let protocol = px_sh(w, "git -C code/by-ssh config --get remote.origin.url | cut -d: -f1")?
+        fail Fault.Wrong("The explicit SSH clone succeeded using $protocol with no keys.")
+    }
+    b.see("Permission denied", ".clone-card")?
+    let _ = px_sh(w, "test ! -e code/by-ssh")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_clone(mut b, w, "git@github.com:octocat/Hello-World.git", "$code/by-itself")?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test \"$$(git -C code/by-itself remote get-url origin)\" = https://github.com/octocat/Hello-World.git")?
+    // GitHub asks for a login for an unknown repository. With no sign-in the
+    // automatic retry reaches the real SSH server, which refuses the empty key list.
+    let absent = "https://github.com/octocat/ichor-journey-${brain.random_hex(12)}.git"
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", absent)?
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "$code/https-only")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("terminal prompts disabled", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_clone(mut b, w, absent, "$code/https-first")?
+    b.see("Permission denied", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    let _ = px_sh(w, "test ! -e code/https-only; test ! -e code/https-first")?
+    b.proves("t3.projects.clone-protocol")
+}
+
+/// Pauses the host of the clone, or lets it go on.
+priv fn px_host(w: World, signal: str) needs { Drive } fails { Fault } { let _ = px_sh(w, "pkill -$signal -x -f '[^ ]*/caddy file-server --root ${w.folder}/code --listen 127.0.0.1:[0-9]+'")? }
+
+/// A host that takes the connection and says nothing.
+priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
+    let address = "http://127.0.0.1:$port/harbor/quay.git"
+    px_clone(mut b, w, "http://127.0.0.1:$port/harbor/quay/blob/main/apps/crane/main.txt?plain=1#L1", "")?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test -f code/cloned/127.0.0.1:$port/harbor/quay/apps/crane/main.txt; test \"$$(git -C code/cloned/127.0.0.1:$port/harbor/quay remote get-url origin)\" = '$address'")?
+    b.proves("t3.projects.clone-destination")
+    b.step("A file, branch or commit page leads to the same repository")?
+    for (name, page) in [("branch", "tree/main"), ("commit", "commit/1234567")] {
+        px_clone(mut b, w, "http://127.0.0.1:$port/harbor/quay/$page", "${w.folder}/code/from-$name")?
+        b.see("Cloned into", ".clone-done")?
+        let _ = px_sh(w, "test \"$$(git -C code/from-$name remote get-url origin)\" = '$address'; grep -qx crane code/from-$name/apps/crane/main.txt")?
+    }
+    b.proves("t3.projects.clone-from-page-url")
+    b.step("Cancel a clone that says nothing, and try it again")?
+    let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
+    px_clone(mut b, w, address, "${w.folder}/code/late")?
+    b.see("is not empty", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_host(w, "STOP")?
+    px_clone(mut b, w, address, "${w.folder}/code/later")?
+    let project = b.where()?
+    let usual = b.patience_ms
+    b.patience_ms = 40_000
+    b.see("Stalled: Connecting", ".clone-card")?
+    b.patience_ms = usual
+    b.look("project-clone-stalled")?
+    b.click_for("clone.cancel", .Text("The clone was cancelled"))?
+    px_until(b, w, "Leaving nothing behind", "test -z \"$$(ls -d code/.ichor-* 2>/dev/null)\" && test ! -e code/later")?
+    px_host(w, "CONT")?
+    b.click_for("clone.retry", .Gone("The clone was cancelled"))?
+    b.patience_ms = 60_000
+    b.see("Cloned into", ".clone-done")?
+    if b.where()? != project { fail Fault.Wrong("Retrying the clone changed its project") }
+    b.patience_ms = usual
+    let _ = px_sh(w, "test -f code/later/apps/crane/main.txt")?
+}

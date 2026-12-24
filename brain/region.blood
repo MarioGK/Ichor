@@ -1,0 +1,189 @@
+/// Times, dates and numbers in the way of a person's region. The brain writes them all in one form, and finished HTML goes
+/// through `Region.html` on its way to somebody who chose another one. Texts of people and models stay as they are: they are
+/// inside of `.md`, `pre`, `code` or an element with `translate="no"`, which every name of a thing gets.
+namespace brain
+
+/// The clock is "12", "24" or empty, and the land has two letters or is empty. With both empty nothing is changed.
+pub struct Region { pub clock: str = "", pub land: str = "" }
+
+pub fn Region.key(r: Region) -> str { if r.clock.is_empty() && r.land.is_empty() { "" } else { "${r.clock}~${r.land}" } }
+pub fn region_of(key: str) -> Region {
+    let p = key.split("~")
+    if p.len() != 2 { return Region {} }
+    Region { clock: p[0].clone(), land: p[1].clone() }
+}
+
+/// The topic for everybody who reads in the same way.
+pub fn topic_for(topic: str, way: str) -> str { if way.is_empty() { topic.clone() } else { "$topic\n$way" } }
+
+pub fn World.region_for(w: World, user: str, device: str) -> Region {
+    let owners = w.look_owners(user, device)
+    Region { clock: w.pref_first(owners, "look.clock", ""), land: w.pref_first(owners, "look.region", "") }
+}
+
+priv fn region_options() -> Vec<(str, str)> {
+    [
+        ("", "As usual"), ("AR", "Argentina"), ("AU", "Australia"), ("AT", "Austria"), ("BR", "Brazil"), ("CA", "Canada"), ("CN", "China"), ("FR", "France"), ("DE", "Germany"), ("IN", "India"), ("JP", "Japan"),
+        ("KR", "Korea"), ("MX", "Mexico"), ("PL", "Poland"), ("RU", "Russia"), ("ES", "Spain"), ("SE", "Sweden"), ("CH", "Switzerland"), ("TW", "Taiwan"), ("GB", "United Kingdom"), ("US", "United States"),
+    ]
+}
+
+// --- Times ---
+
+priv const DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+priv fn all_digits(text: str) -> bool { !text.is_empty() && !std.bytes.of_str(text).any({ b => b < '0' || b > '9' }) }
+priv fn is_clock(text: str) -> bool { text.len() == 5 && text.byte(2) == ':' && all_digits(text[0..2].clone()) && all_digits(text[3..5].clone()) }
+priv fn is_date(text: str) -> bool { text.len() == 10 && text.byte(4) == '-' && text.byte(7) == '-' && all_digits(text.replace("-", "")) }
+
+/// "Today 14:00", "Mon 28 Dec 09:00", "2026-12-23 14:00" or "14:00" on the clock and in the order of this region.
+priv fn Region.moment(r: Region, text: str) -> Option<str> {
+    let parts = text.split(" ")
+    if parts.len() > 4 { return .None }
+    let last = parts[parts.len() - 1].clone()
+    let has_time = is_clock(last)
+    let time = if has_time { r.clock_time(last) } else { "" }
+    let front = if has_time { parts[0..parts.len() - 1].to_vec() } else { parts.clone() }
+    if front.is_empty() { return if time == last { .None } else { .Some(time) } }
+    let day = ""
+    if front.len() == 1 && has_time && (front[0] == "Today" || front[0] == "Tomorrow" || front[0] == "Yesterday") { day = front[0].clone() }
+    else if front.len() == 1 && is_date(front[0]) { day = r.date(front[0]) }
+    else if front.len() == 3 && DAYS.any({ x => x == front[0] }) && MONTHS.any({ x => x == front[2] }) { day = if r.land == "US" || r.land == "CA" { "${front[0]} ${front[2]} ${front[1]}" } else { std.text.join(front, " ") } }
+    else { return .None }
+    let out = if time.is_empty() { day } else { "$day $time" }
+    if out == text { .None } else { .Some(out) }
+}
+priv fn Region.clock_time(r: Region, text: str) -> str {
+    let usual = r.clock.is_empty() && (r.land == "US" || r.land == "CA" || r.land == "AU" || r.land == "IN")
+    if r.clock != "12" && !usual { return text.clone() }
+    let hour = std.num.parse_u64(text[0..2].clone()) ?? 0
+    "${if hour % 12 == 0 { 12 } else { hour % 12 }}:${text[3..5]} ${if hour < 12 { "AM" } else { "PM" }}"
+}
+priv fn Region.date(r: Region, text: str) -> str {
+    let (y, m, d) = (text[0..4].clone(), text[5..7].clone(), text[8..10].clone())
+    match r.land {
+        "US" => "$m/$d/$y", "GB" | "AU" | "IN" | "FR" | "BR" | "ES" | "MX" | "AR" => "$d/$m/$y", "DE" | "AT" | "CH" | "PL" | "RU" => "$d.$m.$y"
+        "JP" | "CN" | "TW" => "$y/$m/$d", "KR" => "$y. $m. $d.", _ => text.clone()
+    }
+}
+
+// --- Numbers ---
+
+/// The sign between thousands and the one before the part.
+priv fn Region.signs(r: Region) -> (str, str) {
+    match r.land { "CH" => ("’", "."), "DE" | "BR" | "AR" | "ES" => (".", ","), "AT" | "FR" | "SE" | "PL" | "RU" => (" ", ","), _ => (",", ".") }
+}
+
+/// What stands behind a number that counts something. "3.5" alone can be a version or the name of a model.
+priv const UNITS: [str; 24] = ["%", "s", "ms", "min", "h", "d", "days", "k", "M", "B", "KB", "kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "token", "tokens", "credits", "px", "x"]
+
+/// "1,234.5 tokens" becomes "1.234,5 tokens". A version, an address or the name of a model stays.
+priv fn Region.numbers(r: Region, text: str) -> str {
+    let (thousand, part) = r.signs()
+    if thousand == "," { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' {
+            out.push_byte(b)
+            i += 1
+            continue
+        }
+        let end = i
+        while end < text.len() && (is_digit(text.byte(end)) || ((text.byte(end) == '.' || text.byte(end) == ',') && end + 1 < text.len() && is_digit(text.byte(end + 1)))) { end += 1 }
+        let number = text[i..end].clone()
+        let before: u8 = if i == 0 { ' ' } else { text.byte(i - 1) }
+        let money = before == '$'
+        let alone = before == ' ' || before == '(' || before == '+' || before == '\n' || before >= 128 || money
+        out.push_str(if alone && r.counts(number, text[end..text.len()].clone(), money) { number.replace(",", "\n").replace(".", part).replace("\n", thousand) } else { number })
+        i = end
+    }
+    out.to_str() ?? text.clone()
+}
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Whether a number counts something: it has thousands, or money before it, or a unit behind it.
+priv fn Region.counts(_r: Region, number: str, after: str, money: bool) -> bool {
+    let halves = number.split(".")
+    if halves.len() > 2 { return false }
+    let groups = halves[0].split(",")
+    if halves.len() == 2 && halves[1].contains(",") { return false }
+    for i in 1..groups.len() { if groups[i].len() != 3 { return false } }
+    if groups.len() > 1 || money { return true }
+    if halves.len() < 2 { return false }
+    let rest = after.trim_start()
+    let to: u64 = 0
+    while to < rest.len() && (std.text.is_ascii_alpha(rest.byte(to)) || rest.byte(to) == '%') { to += 1 }
+    let unit = rest[0..to].clone()
+    UNITS.any({ u => u == unit })
+}
+
+/// A text of Ichor in the way of this region.
+pub fn Region.text(r: Region, text: str) -> str {
+    let clean = text.trim()
+    if clean.is_empty() { return text.clone() }
+    if r.moment(clean) is .Some(to) { return text.replace(clean, to) }
+    r.numbers(text)
+}
+
+// --- Finished HTML ---
+
+/// Controls whose word is the name of something.
+priv const NAMED: [str; 9] = ["project.open", "files.open", "workspace.open", "palette.thread", "palette.room", "palette.project", "palette.bot", "palette.mission", "browser.app"]
+
+/// Whether an element holds what somebody wrote. `tag` is all between `<` and `>`.
+priv fn is_content(name: str, tag: str) -> bool {
+    match name { "script" | "style" | "pre" | "code" | "textarea" | "svg" | "kbd" | "title" | "ichor-editor" => return true, _ => () }
+    tag.contains(" translate=\"no\"") || tag.contains(" class=\"md") || tag.contains(" data-ignore=\"\"") || NAMED.any({ n => tag.contains(" data-c=\"$n\"") })
+}
+priv fn is_void(name: str) -> bool { match name { "input" | "img" | "br" | "hr" | "meta" | "link" | "source" | "path" | "rect" | "circle" => true, _ => false } }
+
+/// Finished HTML in the way of this region. Tags stay byte for byte.
+pub fn Region.html(r: Region, html: str) -> str {
+    if r.key().is_empty() { return html.clone() }
+    let out = std.bytes.Bytes.with_capacity(html.len() + 64)
+    let at: u64 = 0
+    // Inside of what somebody wrote: the element it is in, and how deep.
+    let inside = ""
+    let depth: u64 = 0
+    while at < html.len() {
+        let lt = html.find_from("<", at) ?? html.len()
+        if lt > at { out.push_str(if inside.is_empty() { r.text(html[at..lt].clone()) } else { html[at..lt].clone() }) }
+        if lt == html.len() { break }
+        let gt = tag_end(html, lt)
+        let tag = html[lt + 1..gt].clone()
+        at = std.num.min(gt + 1, html.len())
+        out.push_str(html[lt..at].clone())
+        let name = tag_name(tag)
+        if name.is_empty() || is_void(name) || tag.ends_with("/") { continue }
+        if !inside.is_empty() {
+            if name != inside { continue }
+            if tag.starts_with("/") { depth -= 1 } else { depth += 1 }
+            if depth == 0 { inside = "" }
+        } else if !tag.starts_with("/") && is_content(name, tag) {
+            inside = name
+            depth = 1
+        }
+    }
+    out.to_str() ?? html.clone()
+}
+
+/// Where a tag ends. A `>` in an attribute is not the end.
+priv fn tag_end(html: str, lt: u64) -> u64 {
+    let quote: u8 = 0
+    let i = lt + 1
+    while i < html.len() {
+        let b = html.byte(i)
+        if quote != 0 { if b == quote { quote = 0 } } else if b == '"' || b == '\'' { quote = b } else if b == '>' { return i }
+        i += 1
+    }
+    html.len()
+}
+priv fn tag_name(tag: str) -> str {
+    let from: u64 = if tag.starts_with("/") { 1 } else { 0 }
+    let to = from
+    while to < tag.len() && (std.text.is_ascii_alnum(tag.byte(to)) || tag.byte(to) == '-') { to += 1 }
+    tag[from..to].clone()
+}

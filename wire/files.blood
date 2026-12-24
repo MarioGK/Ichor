@@ -7,14 +7,19 @@ namespace wire
 pub const PIECE: u64 = 2_097_152
 /// The largest file that a person can attach, and how many fit into one message.
 pub const ATTACH_BYTES: u64 = 52_428_800
-pub const ATTACH_FILES: u64 = 20
+pub const ATTACH_DIRECT_BYTES: u64 = 2_147_483_648
+pub const ATTACH_IMAGE_BYTES: u64 = 10_485_760
+pub const ATTACH_IMAGE_TOTAL: u64 = 83_886_080
+pub const ATTACH_FILES: u64 = 100
 
 @derive(std.Json)
 pub enum FileWork {
-    /// What a path is. The answer is `FileInfo`.
-    Peek { path: str },
+    /// What a path is. The answer is `FileInfo`. With `outside` a whole path may lead out of the folder, for reading only.
+    Peek { path: str, outside: bool = false },
     /// Posts up to `size` bytes from `from` as the piece `id`.
-    Give { id: str, path: str, from: u64, size: u64 },
+    Give { id: str, path: str, from: u64, size: u64, outside: bool = false },
+    /// The text of a file somewhere on the server. Only for reading.
+    Look { path: str },
     /// Fetches the piece `id` and keeps it under `key`. The file appears at `path` when all `total` bytes are there.
     /// Without `over` a file that exists stays.
     Take { id: str, key: str, path: str, from: u64, total: u64, over: bool = false },
@@ -28,7 +33,50 @@ pub enum FileWork {
     Drop { path: str },
     /// Brings back what `Drop` put away.
     Back { path: str, key: str },
+    /// The names in several folders at once, for the tree. The answer is `Vec<Twig>`.
+    Tree { folders: Vec<str> },
+    /// A mark for each folder and file that changes when it does, and is empty when it is gone. The answer is `Vec<str>`.
+    Stamps { folders: Vec<str>, files: Vec<str> },
+    /// Files whose path fits loosely, the best first. The answer is `Vec<str>`.
+    Names { text: str, limit: u64 = 200 },
+    /// Lines with a text or an extended regular expression. The answer is `Lines`.
+    Lines { text: str, case: bool = false, word: bool = false, regex: bool = false, limit: u64 = 500 },
+    /// What is in an archive or a disk image. The answer is `Vec<Packed>`.
+    Inside { path: str },
+    /// Takes one file of at most `most` bytes out of an archive. The answer is its name in `Place.Packs`.
+    Unpack { path: str, inside: str, most: u64 = 10_485_760 },
+    /// The tables of an SQLite database, and rows of one of them. The answer is `Rows`.
+    Rows { path: str, table: str = "", from: u64 = 0 },
+    /// The whole path of something in the folder, for an editor on the computer of a person.
+    Where { path: str },
 }
+
+/// The names in one folder of the tree.
+@derive(std.Json, std.Eq)
+pub struct Twig {
+    pub path: str,
+    pub entries: Vec<Entry> = [],
+    /// The mark of `Stamps` at this moment, so that no change in between is missed.
+    pub stamp: str = "",
+    pub error: str = "",
+}
+
+/// Something in an archive. `at` is a time in seconds, or 0.
+@derive(std.Json, std.Eq)
+pub struct Packed { pub name: str, pub folder: bool = false, pub size: u64 = 0, pub at: u64 = 0 }
+
+@derive(std.Json, std.Eq)
+pub struct Lines { pub hits: Vec<Hit> = [], pub more: bool = false }
+
+/// The tables of a database, and one page of rows. An empty cell with its number in `nulls` has no value.
+@derive(std.Json, std.Eq)
+pub struct Rows { pub tables: Vec<str> = [], pub table: str = "", pub columns: Vec<str> = [], pub rows: Vec<Vec<str>> = [], pub total: u64 = 0 }
+
+/// What an archive may hold, so that no file can fill a server or a browser.
+pub const ARCHIVE_BYTES: u64 = 52_428_800
+pub const ARCHIVE_NAMES: u64 = 20_000
+/// One part of an office document. A sheet with 250,000 rows is large.
+pub const PART_BYTES: u64 = 134_217_728
 
 @derive(std.Json, std.Eq)
 pub struct FileInfo { pub folder: bool = false, pub size: u64 = 0 }

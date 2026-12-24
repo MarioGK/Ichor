@@ -1,0 +1,163 @@
+/// Where a new thread of a project works, and from which branch it starts. A thread usually gets a worktree of its own. It
+/// can also share the one of another thread, or the folder of the project itself, where `Thread.folder` is the project.
+namespace brain
+
+/// Whether a thread works in the folder that the whole project shares.
+pub fn is_shared_place(t: Thread) -> bool { !t.project.is_empty() && t.folder == t.project }
+
+/// The default branch for new worktrees, chosen in the project settings.
+pub fn World.project_base_field(w: World, mut h: http.HtmlBuf, p: Project) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Base branch")
+    kit.open(mut h, "input", [
+        ("name", "base"), ("value", p.base.clone()), ("required", ""), ("data-c", "project.base"), ("list", "base-branches"), ("autocomplete", "off"), ("spellcheck", "false"),
+        ("data-on:focus__once", "@post('/git-base/${p.id}')"),
+        ("data-on:input__debounce.250ms", "@post('/git-base/${p.id}?search=' + encodeURIComponent(el.value))"),
+    ])
+    h.safe(w.draw_bases(p.id))
+    kit.close(mut h, "label")
+}
+
+pub fn World.draw_bases(w: World, project: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "datalist", [("id", "base-branches")])
+    if w.seen.get_view("bases:$project") is .Some(a) {
+        for b in (std.json.decode<wire.GitBranches>(a.text) ?? wire.GitBranches {}).list {
+            let marks: Vec<str> = []
+            if b.main { marks.push("main branch") }
+            if !b.here { marks.push("only on the server") } else if !b.there { marks.push("only here") }
+            if !b.at.is_empty() { marks.push(match w.threads.find(b.at) { .Some(t) => "in ${short(t.title, 30)}", .None => "in a folder" }) }
+            kit.elem(mut h, "option", [("value", b.name.clone())], std.text.join(marks, ", "))
+        }
+    }
+    kit.close(mut h, "datalist")
+    h.finish()
+}
+
+/// `/git-base/<project>`: the branches for the list. Any worker with room can answer.
+pub fn World.bases_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(p) = w.projects.rows.get_cloned(q.at(1)) else { return .Missing }
+    let any = Thread { id: "branches", workspace: p.workspace.clone(), project: p.id.clone(), provider: w.default_model(p.workspace).0 }
+    let host = w.pref(.Project(p.id.clone()), "git.main_host")
+    if !w.reachable(host) { host = w.pick_host(any) ?? "" }
+    if !host.is_empty() { w.look(host, w.place_of(any, "ichor/branches"), .Agent(.Git(.Branches { search: short(q.asked("search"), 200), fetch: q.asked("search").is_empty() })), "bases:${p.id}") }
+    .Done
+}
+
+/// Puts a new thread where the person wants it, before its first message. Returns why that is not possible.
+pub fn World.choose_place(mut w: World, id: str, q: Req) -> str needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return "" }
+    if t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return "" }
+    let base = q.field("base_branch").trim()
+    let place = q.field("existing_worktree")
+    if !base.is_empty() {
+        if !git_takes(base) { return "This is not a usable name for a branch." }
+        if place.is_empty() { w.set_pref(.Thread(id.clone()), "start.base", base) }
+    }
+    if place.is_empty() && q.field("workspace_mode") == "local" { return w.join_project_folder(t, base) }
+    if place.is_empty() { return "" }
+    w.join_thread(t, place)
+}
+
+/// Every thread in the folder of the project is on the same server.
+pub fn World.join_project_folder(mut w: World, t: Thread, branch: str) -> str needs { Change } {
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return "" }
+    let host = w.pref(.Project(p.id.clone()), "git.main_host")
+    if !w.hosts.has(host) {
+        host = if t.host.is_empty() { w.pick_host(t) ?? "" } else { t.host.clone() }
+        if host.is_empty() { return "No server can take this now. Look at Servers." }
+        // A rented machine goes away, and with it the folder that everybody shares.
+        if match w.hosts.find(host) { .Some(h) => !h.machine.is_empty(), .None => true } { return "The folder of a project needs a server of your own." }
+        w.set_pref(.Project(p.id.clone()), "git.main_host", host)
+    }
+    if !t.host.is_empty() && t.host != host { return "The attached files are on another server than the folder of the project. Send them after the first message." }
+    let now_on = p.base.clone()
+    w.threads.rows.for_each({ _, x => if x.id != t.id && x.folder == p.id && !x.branch.is_empty() { now_on = x.branch.clone() } })
+    if !branch.is_empty() && branch != now_on { return "The folder of the project is on $now_on. Switch it in the tab Changes, or take a new worktree." }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.folder = p.id.clone()
+        x.host = host.clone()
+        x.branch = now_on.clone()
+    })
+    ""
+}
+
+/// The thread works in the folder of another one from now on.
+pub fn World.join_thread(mut w: World, t: Thread, with: str) -> str needs { Change } {
+    let .Some(o) = w.threads.rows.get_cloned(with) else { return "This thread is gone." }
+    if o.project != t.project || o.workspace != t.workspace || o.host.is_empty() { return "This worktree belongs to another project." }
+    if !t.host.is_empty() && t.host != o.host { return "This worktree is on another server." }
+    let home = if o.folder.is_empty() { o.id.clone() } else { o.folder.clone() }
+    if home == t.id { return "This is its folder already." }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.folder = home.clone()
+        x.host = o.host.clone()
+        x.branch = o.branch.clone()
+    })
+    ""
+}
+
+/// A branch that another thread has in its folder: this thread goes there. Its own folder stays, with everything in it.
+pub fn World.move_to_tree(mut w: World, t: Thread, with: str) -> Reply needs { Change } {
+    if !t.turn.is_empty() { return .Say("The model works in this folder. Stop it first, or wait.") }
+    if w.threads.rows.values().any({ x => x.folder == t.id }) { return .Say("Another thread works in the folder of this one, so it stays.") }
+    let why = w.join_thread(t, with)
+    if !why.is_empty() { return .Say(why) }
+    let _ = w.threads.edit(t.id, { mut x =>
+        // Programs keep a conversation for each folder, so the model reads this one as text.
+        x.session = ""
+        x.source = Source {}
+        x.epoch += 1
+        x.context = 0
+    })
+    for part in ["git", "diff", "log", "moved", "branches", "action"] { let _ = w.seen.remove("$part:${t.id}") }
+    let name = match w.threads.find(with) { .Some(o) => o.title.clone(), .None => "" }
+    w.tell_thread(t.id, "From here on this thread works in the folder of \"$name\". What it changed before stays in its old folder.")
+    w.touch("head:${t.id}")
+    .Go("/t/${t.id}?panel=changes")
+}
+
+// --- Tools for models ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "worktree_status", about: "Says where this conversation works: the folder, its branch, the base branch, the address of the project, and who shares the folder.")
+pub struct WorktreeStatus {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_worktrees", about: "Lists the branches of this project that conversations work on, each with its folder, server and title. Use it before you start work that somebody else may do already.")
+pub struct ListWorktrees { @kit.Args(about: "Optional part of a branch or title") pub search: str = "" }
+
+/// Where a server has the folder of a thread, as far as it was said.
+priv fn World.tree_path_of(w: World, t: Thread) -> str {
+    if w.git_seen(t.id) is .Some(s) { if !s.path.is_empty() { return s.path.clone() } }
+    let owner = if w.threads.has(t.folder) { t.folder.clone() } else { t.id.clone() }
+    w.pref(.Thread(owner), "git.path")
+}
+
+pub fn World.git_tools(w: World, by: Caller) -> Vec<str> { if w.projects.has(by.thread.project) { [WorktreeStatus.entry(), ListWorktrees.entry()] } else { [] } }
+
+pub fn World.git_tool(w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> {
+    if name != "worktree_status" && name != "list_worktrees" { return .None }
+    let t = by.thread.clone()
+    let p = w.projects.rows.get_cloned(t.project) ?? { return .Some(.Err("This conversation has no project, so it has no worktree.")) }
+    if name == "worktree_status" {
+        let path = w.tree_path_of(t)
+        let s = "Folder: ${if path.is_empty() { "the current one" } else { path }}\nBranch: ${w.own_branch(t)}\nBase branch: ${w.base_for(t, p)}\nProject: ${p.name}, ${p.url}\nKind: ${if is_shared_place(t) { "the folder of the project, which others use too" } else if t.folder.is_empty() { "a worktree of its own" } else { "the worktree of another conversation" }}"
+        for m in w.folder_mates(t) { s.push("\nShared with: ${m.title} (${m.id})${if m.turn.is_empty() { "" } else { ", which works right now" }}") }
+        return .Some(.Ok(s))
+    }
+    let a = match read_args<ListWorktrees>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
+    let want = std.text.lower(a.search.trim())
+    let out: Vec<str> = []
+    let rows: Vec<Thread> = []
+    w.threads.rows.for_each({ _, x => if x.project == t.project && !x.host.is_empty() && !x.branch.is_empty() { rows.push(x.clone()) } })
+    rows.sort_by({ x, y => y.updated.cmp(x.updated) })
+    for x in rows {
+        if out.len() >= 200 { break }
+        if !want.is_empty() && !std.text.lower("${x.branch} ${x.title}").contains(want) { continue }
+        let gone = !w.pref(.Thread(x.id.clone()), "git.gone").is_empty()
+        let path = w.tree_path_of(x)
+        out.push("${x.branch}  ${if gone { "(folder tidied away)" } else if path.is_empty() { "(folder not known)" } else { path }}  ${w.host_name(x.host)}  \"${x.title}\" (${x.id})${if x.id == t.id { "  this conversation" } else if !x.turn.is_empty() { "  works right now" } else if x.settled { "  settled" } else { "" }}")
+    }
+    .Some(.Ok(if out.is_empty() { "No conversation of this project works on such a branch." } else { std.text.join(out, "\n") }))
+}

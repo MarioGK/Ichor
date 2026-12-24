@@ -1,0 +1,125 @@
+/// One receipt per leader per delivered quest. Store the inputs to the calculation, never a mutable score.
+namespace brain
+
+@derive(std.Json)
+pub struct Experience {
+    pub quest: str = "", pub receipt: str = "", pub field: str = "", pub at: u64 = 0,
+    pub hard: bool = false, pub returns: u64 = 0,
+    pub skill: str = "", pub skill_call: str = "", pub skill_test: str = "",
+    pub memory: str = "", pub memory_check: str = "",
+}
+
+/// A clean delivery is worth 10, a large one 16. Each return costs 3 down to 4.
+/// At most one new skill and one independently corroborated memory per delivery.
+pub fn Experience.points(e: Experience) -> u64 {
+    let base: u64 = if e.hard { 16 } else { 10 }
+    let score = base - 3 * std.num.min(e.returns, (base - 4) / 3)
+    if !e.skill.is_empty() && !e.skill_call.is_empty() && !e.skill_test.is_empty() { score += 5 }
+    if !e.memory.is_empty() && !e.memory_check.is_empty() { score += 3 }
+    score
+}
+
+pub struct Practice { pub total: u64 = 0, pub level: u64 = 1, pub fill: u64 = 0, pub left: u64 = 10 }
+
+pub fn replay_growth(events: Vec<Experience>, field: str = "") -> Practice {
+    let p = Practice {}
+    for event in events { if field.is_empty() || field == event.field { p.total += event.points() } }
+    p.level = 1 + p.total / 10
+    p.fill = (p.total % 10) * 10
+    p.left = 10 - p.total % 10
+    p
+}
+
+pub fn Agent.party_capacity(a: Agent) -> u64 { std.num.min(16, 3 + replay_growth(a.growth).level) }
+pub fn Agent.memory_capacity(a: Agent) -> u64 { std.num.min(1600, 320 + 96 * replay_growth(a.growth).level) }
+
+pub fn growth_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let input = plain_text(text)
+    let at: u64 = 0
+    while next_word(input, mut at) is .Some(span) {
+        let word = input[span.0..span.1].clone()
+        if word.len() < 4 || word.len() > 40 || words.contains(word) { continue }
+        if among(["that", "with", "this", "from", "when", "file", "work", "task", "check", "verify", "scratch", "create", "containing", "worktree", "using", "party", "model", "roles", "make", "only", "quest", "write", "test", "update", "build", "please", "plan", "keep", "result", "into", "leader", "each", "every", "must", "should", "have", "your", "then", "first", "after", "before", "show", "report", "output", "return"], word) { continue }
+        words.push(word.clone())
+        if words.len() >= 80 { break }
+    }
+    words
+}
+
+pub fn growth_field(field: str, title: str, goal: str) -> str {
+    let words = growth_words("$title $goal")
+    for word in growth_words(field) { if words.contains(word) { return word.clone() } }
+    if field.is_empty() {
+        let brief = growth_words(goal)
+        for word in growth_words(title) { if brief.contains(word) { return word.clone() } }
+    }
+    words.get_cloned(0) ?? "general"
+}
+
+pub fn growth_title(field: str) -> str {
+    if field.is_empty() { return "General" }
+    let n = std.text.decode_char(field, 0).len
+    "${std.text.upper(field[0..n])}${field[n..field.len()]}"
+}
+
+/// A skill being installed or named isn't evidence. Require a successful read followed by
+/// a successful command from that skill, on a task that subsequently passed independent review.
+priv fn World.growth_skill(w: World, a: Agent, t: Task, mut event: Experience) {
+    let .Some(thread) = w.threads.find(t.thread) else { return }
+    let .Some(ids) = w.by_thread.get_cloned(t.thread) else { return }
+    for skill in w.skills_for(thread) {
+        if a.growth.any({ e => e.skill == skill.name }) { continue }
+        let read = ""
+        for id in ids {
+            let .Some(i) = w.items.find(id) else { continue }
+            if !i.done || i.failed || i.author != .Model || i.expired { continue }
+            if (i.kind == .Tool || i.kind == .Command) && (i.input.contains("/skills/${skill.name}/SKILL.md") || (i.tool == "Skill" && i.input.contains("\"${skill.name}\""))) {
+                if !i.output.trim().is_empty() { read = id.clone() }
+                continue
+            }
+            if read.is_empty() || i.kind != .Command || i.input.trim().len() < 5 { continue }
+            for file in w.files_of(skill.id) {
+                if file.path != "SKILL.md" { continue }
+                let body = skill_text(file) ?? continue
+                let .Some(opened) = w.items.find(read) else { continue }
+                if !body.contains(i.input.trim()) || !opened.output.contains(i.input.trim()) { continue }
+                event.skill = skill.name.clone()
+                event.skill_call = read.clone()
+                event.skill_test = id.clone()
+                return
+            }
+        }
+    }
+}
+
+pub fn World.record_delivery(mut w: World, leader: str, m: Mission) needs { Change } {
+    let .Some(a) = w.agents.rows.get_cloned(leader) else { return }
+    if a.bot != m.bot || a.growth.any({ e => e.quest == m.id }) { return }
+    let field = if m.partner == leader { growth_field("", "", m.second_part) } else { m.field_name.clone() }
+    let event = Experience { quest: m.id.clone(), receipt: m.whole.clone(), field, hard: m.large, returns: m.sent_back, at: now() }
+    let lesson = if leader == m.leader { m.lesson.clone() } else { "" }
+    for t in w.tasks_of(m.id) {
+        if t.integration || t.planner != leader || !w.checked_task(t) { continue }
+        if lesson.is_empty() { lesson = w.without_keys(short(one_line(t.summary), 200)) }
+        if event.skill.is_empty() { w.growth_skill(a, t, mut event) }
+        if event.memory.is_empty() { w.growth_proof(m, t, mut event) }
+    }
+    let before = replay_growth(a.growth)
+    let after = before.level
+    let _ = w.agents.edit(leader, { mut x =>
+        if !x.history.contains(m.id) {
+            x.deliveries += 1
+            x.history.push(m.id.clone())
+            if x.history.len() > 12 { x.history = x.history.slice(1, x.history.len()) }
+        }
+        if !event.skill.is_empty() && !x.skills.contains(event.skill) { x.skills.push(event.skill.clone()) }
+        x.growth.push(event.clone())
+        after = replay_growth(x.growth).level
+    })
+    w.save_lesson(m, leader, lesson)
+    let extra = if !event.memory.is_empty() { " A memory helped." } else { "" }
+    let tried = if !event.skill.is_empty() { " Used ${event.skill}." } else { "" }
+    w.note(m.id, m.whole, "experience", leader, "${a.name} earned ${event.points()} points in ${growth_title(event.field)}. Returns: ${event.returns}.$extra$tried")
+    if after > before.level { w.note(m.id, m.whole, "level", leader, "${a.name} reached level $after.") }
+}

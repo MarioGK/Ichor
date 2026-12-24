@@ -1,0 +1,45 @@
+/// `ichor feedback`.
+namespace ichor
+
+@derive(cli.Command)
+pub enum FeedbackCommand {
+    @cli.Command(help: "File a report. It stays inside of Ichor")
+    Send {
+        @cli.Command(help: "bug, confusing, missing_capability, wrong_docs or other") kind: str,
+        @cli.Command(help: "Name of the tool, a command of ichor, or general") subject: str,
+        @cli.Command(help: "What you expected, at most 300 characters") expected: str,
+        @cli.Command(help: "What happened, at most 300 characters") actual: str,
+        @cli.Command(help: "What you did instead") workaround: Option<str>,
+        json: bool,
+    },
+    @cli.Command(help: "List the reports, newest first")
+    List { json: bool },
+}
+
+pub fn feedback(c: FeedbackCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    match c {
+        .Send { kind, subject, expected, actual, workaround, json } => {
+            let a = Args {}
+            a.text("kind", kind)
+            a.text("subject", subject)
+            a.text("expected", expected)
+            a.text("actual", actual)
+            a.maybe("workaround", workaround)
+            show(run(l, "file_report", a.json())?, json, ["id"])?
+        }
+        .List { json } => {
+            let body = run(l, "list_reports", "")?
+            if json { return say(body)? }
+            let lines: Vec<str> = []
+            match std.json.Value.parse(body) ?? .Null {
+                .List { items } => { for i in 0..items.len() {
+                    lines.push(row(items[i], ["at", "kind", "subject", "source"]))
+                    for f in ["expected", "actual", "workaround"] { if !text_of(items[i], f).is_empty() { lines.push("  $f: ${text_of(items[i], f)}") } }
+                } }
+                _ => {}
+            }
+            say(if lines.is_empty() { "No reports." } else { std.text.join(lines, "\n") })?
+        }
+    }
+}

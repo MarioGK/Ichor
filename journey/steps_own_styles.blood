@@ -1,0 +1,88 @@
+/// An own stylesheet for one browser: from a file and from a development server in a thread.
+namespace journey
+
+priv fn open_own_styles(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/look")?
+    b.click("frontend.show")?
+    b.wait_for("the card is open", "document.querySelector('#own-styles').open")?
+}
+
+pub fn own_styles_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The sum of all processes")?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("Combined:", "#ops-combined")?
+    b.step("Keep a trusted stylesheet across reloads and recover the bundled frontend")?
+    open_own_styles(mut b, w)?
+    b.look("own-stylesheet")?
+    let path = "${w.folder}/harbor.css"
+    std.sys.write_text(path, ":root { --accent: #4ca0aa; } .card { border-radius: 14px; }") catch { _ => fail Fault.Wrong("Could not prepare the stylesheet") }
+    b.attach("frontend.file", [path.clone()], .Some(true))?
+    b.see("Using harbor.css")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("device style and connection survive reload", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()==='#4ca0aa' && getComputedStyle(document.querySelector('#fleet .card')).borderRadius==='14px' && document.querySelectorAll('#fleet [title=Connected]').length>=2")?
+    b.press("Control+k")?
+    b.fill("palette.search", "Use bundled frontend")?
+    b.pick("palette.setting", "Use bundled frontend", .Page("?setting=frontend.restore"))?
+    b.wait_for("its card is open", "document.querySelector('#own-styles').open")?
+    b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
+    open_own_styles(mut b, w)?
+    b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    b.attach("frontend.file", [path.clone()], .Some(true))?
+    b.see("Using harbor.css")?
+    b.go("/settings/servers")?
+    b.wait_for("the custom style is active again", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()==='#4ca0aa'")?
+    b.step("When a script fails under an own style, a link leads back to the bundled one")?
+    b.wait_for("a script of the page fails", "(dispatchEvent(new ErrorEvent('error', { error: new TypeError('Journey') })), true)")?
+    b.click_for("frontend.recover", .Page("frontend=bundled"))?
+    b.wait_for("the bundled style", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    open_own_styles(mut b, w)?
+    b.attach("frontend.file", [path.clone()], .Some(true))?
+    b.see("Using harbor.css")?
+    b.go("/settings/servers")?
+    b.wait_for("the custom style once more", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()==='#4ca0aa'")?
+    b.press("Alt+Shift+b")?
+    b.see("Using the bundled frontend.")?
+    b.wait_for("the recovery shortcut removed the style layer", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    b.step("Track a live stylesheet on a worker and reject another process on the same port")?
+    let port = free_port()?
+    let dir = "${w.folder}/workers/data/scratch/$SHELL_THREAD/theme"
+    make_folder(dir)?
+    let file = "$dir/ichor-theme.css"
+    std.sys.write_text(file, ":root { --accent: #ee8844; }") catch { _ => fail Fault.Wrong("Could not write a theme") }
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    let python = here("out/journey/tools/python3")?
+    let serve = "'$python' -m http.server $port --bind 127.0.0.1 --directory theme"
+    shell_run(mut b, serve)?
+    b.see("Serving HTTP", ".terms .screen")?
+    open_own_styles(mut b, w)?
+    b.choose("frontend.thread", SHELL_THREAD)?
+    b.fill("frontend.address", "http://localhost:$port")?
+    b.click_and_answer("frontend.live", true, .Text("Using http://localhost:$port"))?
+    let accent = "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
+    b.wait_for("the initial theme", "$accent === '#ee8844'")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("saved on this device with existing connections", "$accent === '#ee8844' && document.querySelectorAll('#fleet [title=Connected]').length>=2")?
+    b.proves("t3.frontend.custom")
+    let loaded = b.read("String(performance.timeOrigin)")?
+    std.sys.write_text(file, ":root { --accent: #33ccaa; }") catch { _ => fail Fault.Wrong("Cannot edit a theme") }
+    b.wait_for("the edit applied without a reload", "$accent === '#33ccaa' && String(performance.timeOrigin) === '$loaded'")?
+    b.open(thread_address(w, "terminal"))?
+    b.wait_for("the terminal with the server", "document.activeElement?.matches('.screen') && document.activeElement.innerText.includes('Serving HTTP')")?
+    b.press("Control+c")?
+    b.wait_for("server stopped", "!document.activeElement.closest('.console').dataset.busy")?
+    b.wait_for("without its server the style is gone", "$accent !== '#33ccaa'")?
+    shell_run(mut b, serve)?
+    b.wait_for("another server has the same port and the same file", "(document.activeElement.innerText.match(/Serving HTTP/g) ?? []).length >= 2")?
+    // Ichor looks every two seconds.
+    nap(4500)
+    if b.read(accent)? == "#33ccaa" { fail Fault.Wrong("Another process took the place of the trusted server") }
+    b.proves("t3.frontend.live-edits")
+    open_own_styles(mut b, w)?
+    nap(4500)
+    if b.read(accent)? == "#33ccaa" { fail Fault.Wrong("Another process restored the saved style") }
+    b.proves("t3.frontend.restore")
+    b.open(thread_address(w, "terminal"))?
+    b.wait_for("the terminal of the server", "document.activeElement?.matches('.screen') && document.activeElement.innerText.includes('Serving HTTP')")?
+    b.press("Control+c")?
+}

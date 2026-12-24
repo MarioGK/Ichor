@@ -1,0 +1,25 @@
+namespace ichor
+
+@derive(cli.Command)
+pub enum ThemeCommand {
+    @cli.Command(help: "Choose a theme of Ichor for the workspace")
+    Set { @cli.Command(positional: true, help: "Theme id, such as ocean") theme: str, workspace: Option<str>, json: bool },
+    @cli.Command(help: "Clear the workspace default")
+    Clear { workspace: Option<str>, json: bool },
+    @cli.Command(help: "Show the workspace default")
+    Show { workspace: Option<str>, json: bool },
+}
+
+pub fn theme(c: ThemeCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    let (op, ws, raw) = match c {
+        .Set { theme, workspace, json } => {
+            a.text("id", theme)
+            ("set_theme", workspace.clone(), json)
+        }
+        .Clear { workspace, json } => { a.flag("clear", true); ("set_theme", workspace.clone(), json) }
+        .Show { workspace, json } => ("show_theme", workspace.clone(), json)
+    }
+    a.maybe("workspace", ws)
+    show(run(known_login(), op, a.json())?, raw, ["name", "id"])?
+}

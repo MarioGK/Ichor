@@ -1,0 +1,26 @@
+/* Settings, Providers. */
+.provider-row { color: inherit; text-decoration: none; padding: 8px 6px; margin: 0 -6px; border-radius: 8px; min-height: 40px; flex-wrap: nowrap; }
+.provider-row:hover { background: var(--raised); }
+.provider-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-missing > summary { cursor: pointer; color: var(--muted); font-size: 13px; min-height: 28px; line-height: 28px; }
+.provider-note { margin: 0; color: var(--soft); font-size: 13.5px; }
+.provider-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
+.provider-facts dt { color: var(--muted); }
+.provider-facts dd { margin: 0; min-width: 0; }
+@media (max-width: 480px) { .provider-version { display: none; } }
+.update-row { border-top: 1px solid var(--line); padding-top: 10px; flex-wrap: nowrap; align-items: flex-start; }
+.update-row > .grow { min-width: 0; }
+.update-row > .btn, .update-row > .badge { flex: none; }
+.key-pages { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.key-page { display: none; align-items: center; gap: 4px; min-height: 24px; color: var(--link); }
+.key-page svg { width: 13px; height: 13px; }
+/* Only the page of the chosen service. */
+form:has(option[value="openai"]:checked) [data-service="openai"], form:has(option[value="anthropic"]:checked) [data-service="anthropic"], form:has(option[value="google"]:checked) [data-service="google"],
+form:has(option[value="mistral"]:checked) [data-service="mistral"], form:has(option[value="xai"]:checked) [data-service="xai"], form:has(option[value="openrouter"]:checked) [data-service="openrouter"],
+form:has(option[value="groq"]:checked) [data-service="groq"], form:has(option[value="deepseek"]:checked) [data-service="deepseek"], form:has(option[value="opencode"]:checked) [data-service="opencode"] { display: inline-flex; }
+.account-work { flex-wrap: wrap; }
+.account-work input.tiny { width: 58px; min-height: 26px; }
+
+/* The servers on the page of a workspace. */
+label.server-line { min-height: 28px; }
+.server-line a { display: flex; align-items: center; min-height: 24px; }

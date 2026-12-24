@@ -1,0 +1,192 @@
+/// What belongs to a message before it is sent, and the ways of sending it: the copy of a draft that another device finds,
+/// a fresh session, a message that only people see, the suggested next message, and
+/// Settings, Composer. The page does the rest in `web/composer.js`, `web/sending.js` and `web/drafts.js`.
+namespace brain
+
+/// What somebody wrote and did not send yet. The id is made of the person and the place.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "drafts")
+pub struct Draft {
+    pub id: str,
+    pub user: str = "",
+    pub text: str = "",
+    /// The long values of its chips, as the page sent them.
+    pub chips: str = "",
+    pub at: u64 = 0,
+}
+
+/// Drafts that nobody touched for so long are forgotten.
+priv const DRAFT_DAYS: u64 = 90
+
+priv fn draft_id(user: str, name: str) -> str { "dr_${sha256("$user $name")[0..32]}" }
+
+/// `POST /composer/draft`: keeps the draft, or forgets it when it is empty or has a key in it. Answers whether it is kept.
+pub fn World.draft_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = draft_id(q.user, q.field("name"))
+    let text = q.field("text")
+    let chips = q.field("chips")
+    let safe = wire.hide_keys("$text\n$chips", []).found.is_empty()
+    if text.is_empty() || !safe || text.len() + chips.len() > 1_000_000 {
+        if w.drafts.has(id) { w.drafts.drop(id) }
+        return .Data(if text.is_empty() { "{\"kept\":true}" } else { "{\"kept\":false}" })
+    }
+    if !w.drafts.has(id) {
+        let old: Vec<str> = []
+        let limit = now() - DRAFT_DAYS * 86_400_000
+        w.drafts.rows.for_each({ x, d => if d.at < limit { old.push(x.clone()) } })
+        for x in old { w.drafts.drop(x) }
+    }
+    w.drafts.put(Draft { id, user: q.user.clone(), text, chips, at: now() })
+    .Data("{\"kept\":true}")
+}
+
+/// What the form of the composer tells the page: the choices of the person, and the draft from another device.
+pub fn World.composer_marks(w: World, q: Req, name: str) -> Vec<(str, str)> {
+    let me = Whose.Person(q.user.clone())
+    let out: Vec<(str, str)> = [("data-enter", w.pref(me, "composer.enter")), ("data-suggest", if w.pref(me, "composer.suggest") == "off" { "off" } else { "" })]
+    if w.drafts.find(draft_id(q.user, name)) is .Some(d) {
+        out.push(("data-kept", std.json.encode(KeptDraft { text: d.text.clone(), chips: d.chips.clone(), at: d.at })))
+    }
+    out
+}
+@derive(std.Json)
+priv struct KeptDraft { text: str, chips: str, at: u64 }
+
+// --- A fresh session ---
+
+/// The next message starts a new conversation with the model. It knows nothing of what is above, and people still see it.
+pub fn World.new_session(mut w: World, thread: str) needs { Change } {
+    w.forget_session(thread)
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "clear-${now()}", n: w.next_n(thread), author: .Ichor, kind: .Notice, tool: "divider", text: "New session", at: now() })
+    w.touch("turns:$thread")
+}
+
+priv fn World.forget_session(mut w: World, thread: str) needs { Change } {
+    let _ = w.threads.edit(thread, { mut x =>
+        x.session = ""
+        x.source = Source {}
+        x.epoch += 1
+        x.context = 0
+    })
+}
+
+/// The answers of small models for this file.
+pub fn World.drafting_answer(mut w: World, part: str, _: Answer) needs { Change } {
+    if !part.starts_with("next:") { return }
+    let (thread, _) = split_part(part[5..part.len()].clone())
+    w.touch("next:$thread")
+}
+
+// --- Only for people ---
+
+/// Writes something that no model gets.
+pub fn World.say_aside(mut w: World, thread: str, user: str, text: str, files: Vec<str>) needs { Change } {
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "aside-${new_id("no")}", n: w.next_n(thread), author: .Person, from: user.clone(), text: text.clone(), files: files.clone(), aside: true, at: now() })
+    w.touch("turns:$thread")
+}
+
+/// From now on the model gets it too, as a message of now.
+pub fn World.promote_aside(mut w: World, thread: str, user: str, id: str) needs { Change } {
+    let .Some(i) = w.items.rows.get_cloned(id) else { return }
+    if i.thread != thread || !i.aside { return }
+    let text = i.text.clone()
+    let files = i.files.clone()
+    i.author = .Ichor
+    i.kind = .Notice
+    i.text = "A message that was only for people went to the model. It follows below."
+    i.files = []
+    i.aside = false
+    w.add_item(move i)
+    w.touch("turns:$thread")
+    w.speak(thread, user, text, files)
+}
+
+// --- The next message ---
+
+/// `POST /composer/next`: a page with an empty composer asks what the person may want to write next. One short request
+/// for each finished turn, and none when nobody looks.
+pub fn World.ask_next(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
+    if t.workspace != q.workspace || w.pref(.Workspace(t.workspace.clone()), "texts.next") == "off" { return .Done }
+    if !t.turn.is_empty() || !t.queue.is_empty() || w.is_room(t.id) || w.pref(.Person(q.user.clone()), "composer.suggest") == "off" { return .Done }
+    let .Some(turn) = w.finished_turn(t) else { return .Done }
+    let part = "next:${t.id}:$turn"
+    if w.seen.contains(part) { w.touch("next:${t.id}"); return .Done }
+    let lines: Vec<str> = []
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.kind != .Text || i.aside { continue }
+        if i.author == .Person { lines.push("Person: ${short(chips_as_words(i.text), 1500)}") } else if i.author == .Model { lines.push("Model: ${short(i.text, 3000)}") }
+    }
+    if lines.len() > 8 { lines = lines.slice(lines.len() - 8, lines.len()) }
+    let prompt = "Below is the end of a conversation between a person and a model that works for them. Predict the one message that the person most likely writes next. Write it as the person would: their language, their tone, one line, at most 15 words, a request and no thanks. When the model asked something, write the most likely answer to it. There is nearly always something: a question about the answer, the next step of the work, or a change. Only when the person said goodbye, answer with the single word NONE. Answer with the message alone.\n\n<conversation>\n${std.text.join(lines, "\n\n")}\n</conversation>"
+    let _ = w.write_text(TextJob { kind: .Small, workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part })
+    .Done
+}
+
+/// The last turn, when it ended well and nothing came after it.
+priv fn World.finished_turn(w: World, t: Thread) -> Option<str> {
+    let last: Option<str> = .None
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.aside { continue }
+        last = if w.turns.has(i.turn) { .Some(i.turn.clone()) } else { .None }
+    }
+    let turn = w.turns.find(last?)?
+    if turn.state == .Finished { .Some(turn.id.clone()) } else { .None }
+}
+
+pub fn World.draw_next(w: World, thread: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let turn = ""
+    let text = ""
+    if w.threads.rows.get_cloned(thread) is .Some(t) {
+        if w.finished_turn(t) is .Some(x) && t.turn.is_empty() && w.pref(.Workspace(t.workspace.clone()), "texts.next") != "off" {
+            turn = x.clone()
+            if w.seen.get_view("next:$thread:$x") is .Some(a) { if a.error.is_empty() { text = written_title(a.text) } }
+        }
+    }
+    if text == "NONE" || text.len() > 300 { text = "" }
+    kit.elem(mut h, "i", [("id", "next-prompt"), ("hidden", ""), ("data-turn", turn), ("data-words", text)], "")
+    h.finish()
+}
+
+// --- Settings ---
+
+pub fn World.composer_settings(w: World, q: Req) -> Page {
+    let me = Whose.Person(q.user.clone())
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Composer")
+    kit.card(mut h, "Composer", "These follow you to every device.")
+    kit.form_open(mut h, "composer-settings", "/settings/composer")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "What sends a message")
+    select(mut h, "composer-settings.enter", "enter", "What sends a message", [("", "Enter"), ("lines", "Enter, and Ctrl+Enter when it has several lines"), ("mod", "Always Ctrl+Enter")], w.pref(me, "composer.enter"))
+    kit.elem(mut h, "small", [], "Shift+Enter always begins a new line. On a phone Enter does too.")
+    kit.close(mut h, "label")
+    kit.input(mut h, "composer-settings", kit.field(w.pref(me, "composer.suggest") != "off", "suggest", "Suggest the next message", "After an answer the empty composer shows in gray what you may want to write. Tab takes it. A small model writes it.", "switch", "", false))
+    kit.input(mut h, "composer-settings", kit.field(w.pref(me, "composer.skills") != "off", "skills", "Skills in the list after /", "They are always in the list after $$.", "switch", "", false))
+    kit.form_end(mut h, "composer-settings", "Save")
+    kit.end(mut h)
+    kit.card(mut h, "This device", "")
+    kit.open(mut h, "label", [("class", "field switch")])
+    kit.elem(mut h, "span", [("class", "label")], "Format text while you write")
+    kit.open(mut h, "input", [("type", "checkbox"), ("data-c", "composer-settings.rich"), ("data-init", "el.checked = localStorage.getItem('ichor.rich') !== 'off'"), ("data-on:change", "el.checked ? localStorage.removeItem('ichor.rich') : localStorage.setItem('ichor.rich', 'off'); ichor.say(el.checked ? 'The composer formats your text.' : 'The composer shows plain text.')")])
+    kit.elem(mut h, "small", [], "Shows Markdown as it will look, continues lists and wraps selected text. Without it you write plain text. The model gets the same either way.")
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    h.raw("</div></div>")
+    Page { title: "Composer", main: h.finish() }
+}
+
+pub fn World.composer_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let me = Whose.Person(q.user.clone())
+    let enter = q.field("enter")
+    w.set_pref(me, "composer.enter", if enter == "lines" || enter == "mod" { enter } else { "" })
+    w.set_pref(me, "composer.suggest", if q.field("suggest").is_empty() { "off" } else { "" })
+    w.set_pref(me, "composer.skills", if q.field("skills").is_empty() { "off" } else { "" })
+    .Say("Settings saved.")
+}

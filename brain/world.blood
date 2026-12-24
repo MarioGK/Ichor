@@ -4,11 +4,13 @@
 namespace brain
 
 pub struct World {
+    pub policy: AccountPolicy = AccountPolicy {},
     pub users: store.Table<User>,
     pub sessions: store.Table<Session>,
     pub hosts: store.Table<Host>,
     pub projects: store.Table<Project>,
     pub bots: store.Table<Bot>,
+    pub board: store.Table<BoardEntry>,
     pub agents: store.Table<Agent>,
     pub threads: store.Table<Thread>,
     pub turns: store.Table<Turn>,
@@ -17,6 +19,10 @@ pub struct World {
     pub asks: store.Table<Ask>,
     pub secrets: store.Table<Secret>,
     pub routines: store.Table<Routine>,
+    pub event_receipts: store.Table<EventReceipt>,
+    pub event_parts: store.Table<EventPart>,
+    pub flows: store.Table<Flow>, pub flow_runs: store.Table<FlowRun>, pub flow_stores: store.Table<FlowStore>, pub flow_signals: store.Table<FlowSignal>,
+    pub flow_leases: Map<str, FlowLease> = Map.new(),
     pub missions: store.Table<Mission>,
     pub tasks: store.Table<Task>,
     pub task_events: store.Table<TaskEvent>,
@@ -26,6 +32,7 @@ pub struct World {
     pub workspaces: store.Table<Workspace>,
     pub model_choices: store.Table<ModelChoices>,
     pub rooms: store.Table<Room>,
+    pub room_visits: Map<str, RoomVisit> = Map.new(),
     pub activity: store.Table<Activity>,
     pub notify: store.Table<NotifyPrefs>,
     pub push_keys: store.Table<PushKey>,
@@ -37,9 +44,68 @@ pub struct World {
     pub connections: store.Table<Connection>,
     pub skills: store.Table<Skill>,
     pub skill_files: store.Table<SkillFiles>,
+    pub editions: store.Table<Edition>,
+    pub improving: Map<str, ImproveRun> = Map.new(),
     pub machine_pools: store.Table<MachinePool>,
     pub machines: store.Table<Machine>,
     pub elastics: store.Table<Elastic>,
+    pub prefs: store.Table<Prefs>,
+    pub visits: store.Table<Visits>,
+    pub links: store.Table<Link>,
+    pub chips: store.Table<Chip>,
+    pub forge_logins: store.Table<ForgeLogin>,
+    /// What forges said a moment ago, and what is asked of them. See `forge_work.blood`.
+    pub forging: ForgeState = ForgeState {},
+    /// Roles, and who changed what. See `access.blood` and `audit.blood`.
+    pub members: store.Table<Member>,
+    pub audit: store.Table<AuditEntry>,
+    pub rotating_vault: bool = false,
+    /// Links that sign somebody in, and the wrong codes of each address in this minute. See `pairing.blood`.
+    pub pairings: store.Table<Pairing>,
+    pub pair_minute: u64 = 0,
+    pub pair_tries: Map<str, u64> = Map.new(),
+    /// Which right each address needs, and how many live connections each session has.
+    pub access: Vec<AccessRule> = access_rules(),
+    pub lines: Map<str, u64> = Map.new(),
+    /// Refused changes of each person in this minute.
+    pub refused_minute: u64 = 0,
+    pub refused_seen: Map<str, u64> = Map.new(),
+    /// People whose rights have changed, so that their open pages load again.
+    pub reranked: Vec<str> = [],
+    pub moves: store.Table<Move>,
+    pub safe_copies: store.Table<SafeCopy>,
+    /// The terminals of the threads, and what their servers said about them last. See `shells.blood`.
+    pub shells: store.Table<Shell>,
+    pub shell_states: Map<str, wire.ShellState> = Map.new(),
+    /// Ports of threads that have an address of their own, who may use one right now, and what listens in each thread. See
+    /// `ports.blood`.
+    pub port_shares: store.Table<PortShare>,
+    pub ports_at: str = "",
+    pub port_tickets: Map<str, PortTicket> = Map.new(),
+    pub port_keys: Map<str, PortKey> = Map.new(),
+    pub port_views: Map<str, wire.PortView> = Map.new(),
+    /// Commands of projects, the threads that were settled at the last look, and what waits to run for them. See
+    /// `actions.blood`.
+    pub actions: store.Table<Action>,
+    /// Only built-in commands and their default shortcuts. Contains no project or user data.
+    pub standard_commands: http.SafeHtml = default_commands(),
+    pub settled_seen: Set<str> = Set.new(),
+    pub settled_known: bool = false,
+    pub settle_line: Vec<(str, str)> = [],
+    pub children: store.Table<Child>,
+    pub bot_rules: store.Table<BotRule>,
+    pub shares: store.Table<Share>,
+    pub guest_proposals: store.Table<GuestProposal>,
+    pub themes: store.Table<Theme>,
+    pub theme_pictures: store.Table<ThemePicture>,
+    pub drafts: store.Table<Draft>,
+    pub project_facts: store.Table<ProjectSeen>,
+    /// The drawings of Lucide by name: words to find one, and what is inside of its `svg`. See `project_icon.blood`.
+    pub lucide: Map<str, (str, str)> = Map.new(),
+    pub endpoints: store.Table<EndpointDoc>,
+    pub charges: store.Table<Charge>,
+    pub joins: store.Table<Join>,
+    pub widgets: store.Table<Widget>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -47,6 +113,10 @@ pub struct World {
     pub by_thread: Map<str, Vec<str>>,
     /// Text that is being written: item id to the text so far. It is only stored when the item is finished.
     pub partial: Map<str, Partial>,
+    /// See `compact.blood`: from how many tokens on, how long Claude keeps them, and when Ichor looked last.
+    pub compact_from: u64 = COMPACT_FROM,
+    pub compact_kept: u64 = COMPACT_KEPT,
+    pub compact_at: u64 = 0,
     /// Parts of pages that must be drawn again. See `paint.blood`.
     pub dirty: Set<str>,
     /// Orders that an agent has not confirmed yet, per server.
@@ -66,27 +136,55 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    pub backups: Backups = Backups {},
+    pub notices: str = "",
+    pub vault_ready: bool = false,
+    pub next_otlp: u64 = 0,
+    pub cleanup: StorageCleanup = StorageCleanup {},
+    pub preview_flags: Vec<str> = [],
+    pub activity_due: Map<str, u64> = Map.new(),
+    pub local_usage: LocalUsage = LocalUsage {},
+    pub local_scripts: Vec<str> = [],
+    pub traces: OpsTraces = OpsTraces {},
     /// The version of the files of the page. See `assets.blood`.
     pub web_files: str = "",
+    /// See `guild_portraits.blood`.
+    pub portraits: Vec<Portrait> = [],
     /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.
     pub born: u64 = 0,
     pub sent: u64 = 0,
     pub sent_to: Map<str, u64> = Map.new(),
-    /// Where people reach this Noe. No browser of a thread may open it.
+    /// The notices at the composer of each open thread, as they were drawn last. See `composer_notes.blood`.
+    pub notes_drawn: Map<str, str> = Map.new(),
+    /// Where people reach this Ichor. No browser of a thread may open it.
     pub origin: str = "",
+    pub network: NetworkAccess = NetworkAccess {},
+    pub ingress: str = "",
     /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
     pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
+    pub prepares: Set<str> = Set.new(),
+    pub asked_prepare: Map<str, u64> = Map.new(),
+    pub release_queue: Map<str, u64> = Map.new(),
+    /// The last order to update, by server, and since when the update is wanted.
+    pub release_orders: Map<str, (str, u64)> = Map.new(),
+    /// A server that had work is not asked again before this time.
+    pub update_after: Map<str, u64> = Map.new(),
+    pub track: OpsTrack = OpsTrack {},
     /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
     pub connecting: ConnectionState = ConnectionState {},
     pub fetching: Map<str, SkillFetch> = Map.new(),
+    /// Codes, tokens and work of links to other Ichors. See `links.blood`.
+    pub linking: LinkState = LinkState {},
     /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
     pub bot_due: Map<str, u64> = Map.new(),
     pub bot_sent: Map<str, Keeping> = Map.new(),
     /// Forms with a key in them that wait for a person, and keys from files by the question about them, only in memory.
     pub held_forms: Map<str, HeldForm> = Map.new(),
     pub found_keys: Map<str, str> = Map.new(),
+    /// Values for one use that the turn has not taken yet, by the question. See `secret_request.blood`.
+    pub given: Map<str, Vec<wire.Pair>> = Map.new(),
     /// A server with less free disk space, in bytes, takes no new work.
     pub least_disk: u64 = LEAST_DISK,
     /// False while TerraScale cannot be reached.
@@ -97,29 +195,99 @@ pub struct World {
     pub pools: Map<str, Pool> = Map.new(),
     pub pool_wishes: Vec<(str, PoolWish)> = [],
     pub spent: Map<str, u64> = Map.new(),
+    /// Models that are left out of the usage, or count as another one. See `usage_rules.blood`.
+    pub usage_rules: Vec<UsageRule> = [],
+    pub prices_asked: u64 = 0,
+    /// Sign-ins to OpenRouter that have begun, by their state. Only in memory.
+    pub openrouter: Map<str, OpenRouterLogin> = Map.new(),
+    pub public_models: Map<str, wire.ListPrice> = Map.new(),
+    pub outside_asked: u64 = 0,
+    /// When the limits of each workspace were asked for last. See `limits.blood`.
+    pub limits_asked: Map<str, u64> = Map.new(),
     /// Tokens for models that are asked outside of a turn: whose accounts they may use, and until when.
     pub passes: Map<str, (str, u64)> = Map.new(),
     pub pools_on: bool = false,
+    /// What each server was told about the added programs: what it had, and the mark of the list. See `providers.blood`.
+    pub programs_sent: Map<str, str> = Map.new(),
+    /// How long a release rests before a server installs it by itself, and when that was looked at last.
+    pub release_rest: u64 = RELEASE_REST_MS,
+    pub updates_at: u64 = 0,
     pub pool_base: u64 = 0,
     /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
     pub watching: Map<str, Watching> = Map.new(),
     pub push_public: str = "",
     pub push_private: str = "",
     pub push_problem: str = "",
+    pub cleared_notices: Map<str, Vec<str>> = Map.new(),
+    pub pending_activity: Map<str, (u64, Activity)> = Map.new(),
+    pub shared_drafts: Map<str, SharedDraft> = Map.new(),
     /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
     pub hook_loads: Map<str, HookLoad> = Map.new(),
+    pub event_checks: Map<str, u64> = Map.new(),
     pub check_runs: Map<str, Vec<CheckRun>> = Map.new(),
     /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
     pub connected: Vec<str> = [],
     pub quiet_at: u64 = 0,
+    /// The last change that a browser made to the lists, and the lists that are open, see `organize.blood` and `side.blood`.
+    pub undone: Map<str, Undone> = Map.new(),
+    pub side_open: Map<str, u64> = Map.new(),
     /// What each thread has used, and the prices of the models. See `costs.blood`.
     pub tallies: Map<str, CostSum> = Map.new(),
     pub rates: Map<str, Rate> = Map.new(),
+    /// People who went back and wait for the files. See `undo_files.blood`.
+    pub files_back: Map<str, FilesBack> = Map.new(),
+    /// Files between two servers, orders for moves with the time when they are given again, and safe copies that are due or
+    /// on their way. See `ferry.blood`, `moves.blood` and `safe_copies.blood`.
+    pub cargo: Map<str, Cargo> = Map.new(),
+    /// Completed transfers for Quest attachments. After a restart we verify delivery by copying again.
+    pub media_copies: Map<str, str> = Map.new(),
+    pub move_asks: Map<str, u64> = Map.new(),
+    pub move_names: Map<str, str> = Map.new(),
+    pub safe_due: Map<str, u64> = Map.new(),
+    pub safe_work: Map<str, SafeWork> = Map.new(),
+    pub safe_looked: u64 = 0,
+    pub lost_looked: u64 = 0,
+    /// Messages that a browser may send again because it lost the answer, by their ids. See `offline.js`.
+    pub sent_once: Map<str, str> = Map.new(),
+    /// Messages between bots that may follow from one message of a person. See `peers.blood`.
+    pub peer_chain: u64 = PEER_CHAIN,
+    /// Threads that did something since the lists of agents were drawn last. See `agents_page.blood`.
+    pub agents_moved: Set<str> = Set.new(),
+    /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.
+    pub tool_waits: Map<str, ToolWait> = Map.new(),
+    pub new_projects: Map<str, ManageProject> = Map.new(),
+    pub tool_wait: str = "",
+    /// Inherited by work started during this request, under the world lock.
+    pub tool_session: str = "",
+    /// What each turn left running beside itself, by turn. See `aside_work.blood`.
+    pub asides: Map<str, AsideWork> = Map.new(),
+    /// Colors, languages and what else the look of a page needs. See `look.blood`.
+    pub look: LookState = LookState {},
+    /// Threads on their way to and from linked Ichors. See `moves_over.blood`.
+    pub over: OverState = OverState {},
+    /// How the servers are connected. See `host_state.blood`.
+    pub fleet: FleetState = FleetState {},
+    /// What agents say about Ichor itself. See `reports.blood`.
+    pub reports: store.Table<Report>,
+    /// Ichor for other programs: the operations, the last answers, and calls that wait, by connection. See `api.blood`.
+    pub api: Vec<ApiOp> = api_ops(),
+    pub api_done: ApiDone = ApiDone {},
+    pub api_waits: Map<u64, ApiWait> = Map.new(),
+    /// Apps that sign in right now. See `apps.blood`.
+    pub apps: AppDesk = AppDesk {},
+    /// Events for programs outside. See `outside_milestones.blood`.
+    pub events_out: EventHub = EventHub {},
+    /// Mistakes in the settings of the brain. See `checkup.blood`.
+    pub setting_problems: Vec<str> = [],
+    /// See `traces.blood`.
+    pub request_times: Traces = Traces {},
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
+    /// Speech proxy and cloud read-aloud state, only while the brain runs. See `voice.blood`.
+    pub voice: VoiceSeen = VoiceSeen {},
 }
 
-pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
+pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str, pub cut: bool = false }
 
 /// A question to the agent of `host`. Its answer is for `part`.
 pub struct Look { pub part: str, pub host: str }
@@ -130,26 +298,76 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 36] = [
-    "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
-    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
-    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
-    "machine_pools", "machines", "elastic",
-]
+pub fn collections() -> Vec<str> {
+    [
+        "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
+        "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
+        "flows", "flow_runs", "flow_stores", "flow_signals",
+        "event_receipts", "event_parts",
+        "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files", "editions",
+        "machine_pools", "machines", "elastic", "prefs",
+        "visits",
+        "ichor_links",
+        "chips",
+        "forge_logins",
+        "members", "audit",
+        "moves", "safe_copies",
+        "thread_groups",
+        "reports",
+        "shells", "actions", "port_shares",
+        "pairings",
+        "children",
+        "programs",
+        "bot_rules",
+        "board",
+        "shares",
+        "guest_proposals",
+        "themes", "theme_pictures",
+        "drafts",
+        "project_facts",
+        "endpoints",
+        "charges",
+        "joins",
+        "widgets",
+    ]
+}
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
     let w = World {
         users: store.Table.load()?, sessions: store.Table.load()?, hosts: store.Table.load()?, projects: store.Table.load()?,
-        bots: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
+        bots: store.Table.load()?, board: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
+        flows: store.Table.load()?, flow_runs: store.Table.load()?, flow_stores: store.Table.load()?, flow_signals: store.Table.load()?,
+        event_receipts: store.Table.load()?,
+        event_parts: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
         model_choices: store.Table.load()?,
         rooms: store.Table.load()?,
         activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
         hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
-        connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
-        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
+        connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?, editions: store.Table.load()?,
+        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?, prefs: store.Table.load()?,
+        visits: store.Table.load()?,
+        links: store.Table.load()?,
+        chips: store.Table.load()?,
+        forge_logins: store.Table.load()?,
+        members: store.Table.load()?, audit: store.Table.load()?,
+        moves: store.Table.load()?, safe_copies: store.Table.load()?,
+        reports: store.Table.load()?,
+        shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
+        pairings: store.Table.load()?,
+        children: store.Table.load()?,
+        bot_rules: store.Table.load()?,
+        shares: store.Table.load()?,
+        guest_proposals: store.Table.load()?,
+        themes: store.Table.load()?, theme_pictures: store.Table.load()?,
+        drafts: store.Table.load()?,
+        project_facts: store.Table.load()?,
+        endpoints: store.Table.load()?,
+        charges: store.Table.load()?,
+        joins: store.Table.load()?,
+        widgets: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -159,7 +377,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
     w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone(), item.n)) })
     pairs.sort_by({ a, b => a.2.cmp(b.2) })
     for p in pairs { index_item(mut w, p.0, p.1) }
-    // Noe may have stopped before the last changes were in the repositories.
+    // Ichor may have stopped before the last changes were in the repositories.
     for id in w.bots.rows.keys() { w.note_bot(id) }
     w
 }
@@ -195,12 +413,47 @@ pub fn sha256(text: str) -> str {
 
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) {
+    // The list on the left is another one for each browser.
+    if part == "side" {
+        let _ = w.touch_shared("overview")
+        for id in w.workspace_ids() { let _ = w.dirty.insert("widget:running-${workspace_key(id)}") }
+        return w.touch_side()
+    }
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
+    if part.starts_with("room:") || part.starts_with("turns:") {
+        let id = split_part(part).1
+        if w.rooms.find(id) is .Some(r) && r.group && !r.people.is_empty() { let _ = w.dirty.insert("gather:$id") }
+        if w.is_room(id) { let _ = w.dirty.insert("here:$id") }
+    }
+    if part == "fleet" { let _ = w.dirty.insert("empty-machine") }
+    // Mirror thread updates to the guest-only topic when needed.
+    if part.starts_with("turns:") {
+        let tid = part[6..part.len()].clone()
+        if w.has_guest_session(tid) { let _ = w.dirty.insert("guest-turns:$tid") }
+    } else if part.starts_with("turn:") {
+        let tid = part[5..part.len()].clone()
+        if w.turns.find(tid) is .Some(x) {
+            if w.has_guest_session(x.thread) { let _ = w.dirty.insert("guest-turn:$tid") }
+        }
+    } else if part.starts_with("item:") {
+        let iid = part[5..part.len()].clone()
+        let th = if w.partial.get_view(iid) is .Some(p) { p.thread.clone() } else if w.items.find(iid) is .Some(i) { i.thread.clone() } else { "" }
+        if !th.is_empty() {
+            if w.has_guest_session(th) { let _ = w.dirty.insert("guest-item:$iid") }
+        }
+    }
+    if part == "fleet" {
+        let _ = w.dirty.insert("fleetmap")
+        for name in w.fleet.listened.keys() { if name.starts_with("joins:") { let _ = w.dirty.insert(name.clone()) } }
+    }
     // The pages of a bot show the states of its threads.
+    if part.starts_with("head:") || part.starts_with("links:") || part.starts_with("ports:") { w.touch_details(part.split(":")[1]) }
     if part.starts_with("head:") {
+        let _ = w.agents_moved.insert(part[5..part.len()].clone())
         if w.threads.find(part[5..part.len()].clone()) is .Some(t) {
+            if !t.room.is_empty() && w.is_room(t.room) { let _ = w.dirty.insert("here:${t.room}") }
             if !t.bot.is_empty() {
                 let _ = w.dirty.insert("bot:${t.bot}")
                 let _ = w.dirty.insert("bot-agents:${t.bot}")
@@ -229,24 +482,31 @@ pub fn World.missed(w: World, topic: str, mark: str) -> bool {
 pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
     let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
     if !unread { return }
-    let _ = w.threads.edit(id, { mut t => t.unread = false })
+    let _ = w.threads.edit(id, { mut t =>
+        t.unread = false
+        t.stand.held = false
+    })
     w.touch("side")
 }
 
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
 /// the first item of a turn draws the list of turns.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
+    let _ = w.agents_moved.insert(item.thread.clone())
     let fresh = !w.items.has(item.id)
     if !fresh {
-        w.touch("item:${item.id}")
+        // A step that ends joins the line of its neighbours, so its whole turn is drawn again.
+        w.touch(if is_step(item) && item.done { "turn:${item.turn}" } else { "item:${item.id}" })
     } else if w.knows_turn(item.thread, item.turn) {
         w.touch("turn:${item.turn}")
     } else {
         w.touch("turns:${item.thread}")
     }
     if fresh { index_item(mut w, item.thread, item.id) }
+    let thread = item.thread.clone()
     w.search.keep(item)
     w.items.put(move item)
+    w.guild_moved(thread)
 }
 
 /// Whether the last items of a thread belong to this turn. New items always join the newest turn.
@@ -262,6 +522,8 @@ pub fn World.next_n(w: World, thread: str) -> u64 {
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.
 pub fn World.order(mut w: World, host: str, move body: wire.Do) -> str needs { std.sys.Clock, std.sys.Random } {
+    // The last wall. Whoever sends an order asks before, so nobody waits for this one.
+    if w.is_foreign_order(host, body) || (body is .Ask { place, what, .. } && w.is_foreign_look(host, place, what, "")) { return "" }
     let id = new_id("or")
     let list = w.orders.remove(host) ?? []
     list.push(wire.Order { id: id.clone(), body })
@@ -275,20 +537,31 @@ pub fn World.online(w: World, host: str) -> bool needs { std.sys.Clock } {
     match w.heard.get_view(host) { .Some(at) => at + 40_000 > now(), .None => false }
 }
 
-pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?? Settings { id: "noe" } }
+pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("ichor") ?? Settings { id: "ichor" } }
 
 /// Asks the agent of a server to look at or change a folder. The answer lands in `w.seen` under `part`, the part is
 /// drawn again, and `World.on_answer` runs. A page cannot send orders while it is drawn, so it does this:
 /// `data-init="@post('/look/...')"`.
-pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str) needs { std.sys.Clock, std.sys.Random } {
+pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str, login: Vec<wire.Pair> = []) needs { std.sys.Clock, std.sys.Random } {
     if host.is_empty() || !w.online(host) || !(w.host_ready(host) || what is .Park) {
         let why = w.why_away(host, "The server with these files is not connected.")
         w.seen.insert(part.clone(), Answer { error: why, at: now() })
         w.touch(part)
         return
     }
+    if w.is_foreign_look(host, place, what, part) {
+        w.seen.insert(part.clone(), Answer { error: NOT_FOR.clone(), at: now() })
+        w.touch(part)
+        return
+    }
+    if what is .Agent(.Git(_)) && !(match w.hosts.find(host) { .Some(h) => h.git, .None => false }) {
+        w.seen.insert(part.clone(), Answer { error: "This server still has to install the new version of Ichor. Try again in a few minutes.", at: now() })
+        w.touch(part)
+        return
+    }
     // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
-    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
-    let order = w.order(host, .Ask { place, what: asked })
+    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs(w.workspace_of_place(place) ?? "") } } else { move what }
+    let git = if login.is_empty() { w.git_for_place(place) } else { login.clone() }
+    let order = w.order(host, .Ask { place, what: asked, git })
     w.looks.insert(order, Look { part: part.clone(), host: host.clone() })
 }

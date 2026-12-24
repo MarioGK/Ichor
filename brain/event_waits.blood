@@ -1,11 +1,11 @@
 /// Waiting for something outside: the checks of a commit, a review, a webhook. A `Watch` belongs to a task of a mission or
-/// to a conversation of a bot. Webhooks end it. Without one, Noe asks GitHub now and then with a token of the vault. Every
+/// to a conversation of a bot. Webhooks end it. Without one, Ichor asks GitHub now and then with a token of the vault. Every
 /// watch has a deadline, so nothing waits forever.
 namespace brain
 
 /// Checks are over when none has started or ended for this long, because one can start after another has ended.
 priv const CHECKS_QUIET_MS: u64 = 20_000
-/// How often Noe asks GitHub: without a webhook, and with one, in case a delivery was lost.
+/// How often Ichor asks GitHub: without a webhook, and with one, in case a delivery was lost.
 priv const ASK_MS: u64 = 60_000
 priv const ASK_SELDOM_MS: u64 = 600_000
 priv const WATCH_MINUTES: u64 = 1_440
@@ -153,7 +153,7 @@ pub fn World.plan_watch(w: World, a: WatchWish) -> Result<Watch, str> needs { Ch
     }
     let listens = w.hooks.rows.values().any({ k => k.workspace == a.workspace && k.kind == .GitHub && !k.paused })
     if !listens && w.github_token(a.workspace, a.bot).is_empty() {
-        return .Err("Noe hears nothing from GitHub: there is no webhook and no secret GITHUB_TOKEN. A person can add one at [Settings, Events](/settings/events) or [Settings, Secrets](/settings/secrets). Until then wait for some minutes and look yourself.")
+        return .Err("Ichor hears nothing from GitHub: there is no webhook and no secret GITHUB_TOKEN. A person can add one at [Settings, Events](/settings/events) or [Settings, Secrets](/settings/secrets). Until then wait for some minutes and look yourself.")
     }
     // What is known already, so that nobody waits for checks that ended a minute ago.
     if number > 0 {
@@ -298,11 +298,11 @@ pub fn World.tick_watches(mut w: World) needs { Change } {
                 continue
             }
         }
-        if x.until <= at { w.end_watch(x, "The deadline has passed, and Noe has not heard of ${w.watch_word(x)}. Look yourself, and decide whether to wait again.", "") }
+        if x.until <= at { w.end_watch(x, "The deadline has passed, and Ichor has not heard of ${w.watch_word(x)}. Look yourself, and decide whether to wait again.", "") }
     }
 }
 
-/// Ends the waiting. `why` is from Noe and `info` is marked as text from outside.
+/// Ends the waiting. `why` is from Ichor and `info` is marked as text from outside.
 priv fn World.end_watch(mut w: World, x: Watch, why: str, info: str) needs { Change } {
     if !w.watches.has(x.id) { return }
     let what = w.watch_word(x)
@@ -310,12 +310,12 @@ priv fn World.end_watch(mut w: World, x: Watch, why: str, info: str) needs { Cha
     w.touch("events-waits:${x.workspace}")
     if w.tasks.rows.get_cloned(x.task) is .Some(t) {
         if t.state != .Waiting || t.wait_for != x.id { return }
-        w.wake(t, "noe", why)
+        w.wake(t, "ichor", why)
         if !info.is_empty() { let _ = w.tasks.edit(t.id, { mut y => y.next = "${y.next}\n\n$info" }) }
         return
     }
     if !w.threads.has(x.thread) { return }
-    w.say(x.thread, .Noe, "", "You wanted to hear about $what. $why\n\nYour note: ${x.note}${if info.is_empty() { "" } else { "\n\n$info" }}", [])
+    w.say(x.thread, .Ichor, "", "You wanted to hear about $what. $why\n\nYour note: ${x.note}${if info.is_empty() { "" } else { "\n\n$info" }}", [])
 }
 
 pub fn World.drop_watch(mut w: World, id: str, by: str) -> bool needs { Change } {
@@ -346,7 +346,7 @@ pub fn World.tell_me_when(mut w: World, by: Caller, a: TellMeWhen) -> Result<str
     let what = w.watch_word(x)
     let until = w.when(w.own_zone(by.thread.workspace), x.until, now())
     w.keep_watch(move x)
-    .Ok("Noe tells you here about $what, or when the deadline has passed: $until. End your turn now, or go on with something else.")
+    .Ok("Ichor tells you here about $what, or when the deadline has passed: $until. End your turn now, or go on with something else.")
 }
 
 // --- Asking GitHub ---
@@ -378,7 +378,7 @@ priv struct AskStatuses { statuses: Vec<AskStatus> = [] }
 priv struct AskReview { user: Option<GhUser> = Option.None, body: Option<str> = Option.None, state: str = "", submitted_at: Option<str> = Option.None, author_association: Option<str> = Option.None, html_url: Option<str> = Option.None }
 
 /// What GitHub answered about a watch.
-priv struct GithubNews { sha: str = "", runs: Vec<CheckRun> = [], over: str = "", info: str = "", problem: str = "" }
+priv struct GithubNews { sha: str = "", runs: Vec<CheckRun> = [], over: str = "", info: str = "", problem: str = "", limited: bool = false, until: u64 = 0 }
 
 /// Asks GitHub about one watch after the other, without the lock while it waits for the answer. `base` is the local Caddy.
 pub fn ask_github(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>, base: str) needs { http.Client, Change } {
@@ -388,8 +388,11 @@ pub fn ask_github(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.
         let next: Option<(Watch, str)> = .None
         world.with_mutex { mut w => next = w.next_question() }
         let .Some(q) = next else { continue }
-        let news = github_news(base, q.1, q.0) catch { GithubNo { why } => GithubNews { problem: why } }
-        world.with_mutex { mut w => w.github_said(q.0.id, news) }
+        let news = github_news(base, q.1, q.0) catch { GithubNo { why, limited, until } => GithubNews { problem: why, limited, until } }
+        world.with_mutex { mut w =>
+            if news.limited { w.rest_forge(q.0.workspace, "github.com", news.until, news.problem) }
+            w.github_said(q.0.id, news)
+        }
     }
 }
 
@@ -400,7 +403,8 @@ priv fn World.next_question(mut w: World) -> Option<(Watch, str)> needs { Change
         let heard = w.hooks.rows.values().any({ k => k.workspace == x.workspace && !k.paused && k.repos.any({ r => std.text.lower(r) == std.text.lower(x.repo) }) })
         if x.asked + (if heard { ASK_SELDOM_MS } else { ASK_MS }) > at { continue }
         let token = w.github_token(x.workspace, x.bot)
-        if token.is_empty() { continue }
+        // One limit for everybody who asks GitHub.
+        if token.is_empty() || w.forge_rests(x.workspace, "github.com").is_some() { continue }
         let _ = w.watches.edit(x.id, { mut y => y.asked = at })
         return .Some((x.clone(), token))
     }
@@ -425,27 +429,36 @@ priv fn World.github_said(mut w: World, id: str, news: GithubNews) needs { Chang
     w.touch("events-waits:${x.workspace}")
 }
 
-priv struct GithubNo { why: str }
+priv struct GithubNo { why: str, limited: bool = false, until: u64 = 0 }
 
-priv fn github_get<T: std.Json>(base: str, token: str, path: str) -> T needs { http.Client } fails { GithubNo } {
+priv fn github_get<T: std.Json>(base: str, token: str, path: str) -> T needs { http.Client, std.sys.Clock } fails { GithubNo } {
     let status: u16 = 0
+    let limited = false
+    let until: u64 = 0
     try {
         let ask = http.ClientRequest.get("$base/repos/$path").with_bearer(token)?.with_header("Accept", "application/vnd.github+json")?
             .with_header("User-Agent", "webhook-client")?.with_timeout(http.ClientTimeout { total_ms: 4_000 }).with_max_response_bytes(8_000_000)
         let answer = http.Client.execute(ask)?
         status = answer.status
+        if answer.header("x-ratelimit-remaining") is .Some(n) { limited = n == "0" }
+        if limited { until = (std.num.parse_u64(answer.header("x-ratelimit-reset") ?? "") ?? 0) * 1000 }
+        if answer.retry_after_secs() is .Some(s) {
+            limited = true
+            until = now() + s * 1000
+        }
         if status == 200 { return answer.json<T>()? }
     } catch { _ => fail GithubNo { why: "GitHub did not answer." } }
     let why = match status {
         401 => "GitHub does not accept the token in GITHUB_TOKEN."
-        403 | 429 => "The token may not read this repository, or has asked too often."
+        429 => fail GithubNo { why: "GitHub was asked too often.", limited: true, until }
+        403 => if limited { fail GithubNo { why: "GitHub was asked too often.", limited, until } } else { "The token may not read this repository." }
         404 => "GitHub does not know this, or the token may not see it."
         _ => "GitHub answered with the status $status."
     }
     fail GithubNo { why }
 }
 
-priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.Client } fails { GithubNo } {
+priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.Client, std.sys.Clock } fails { GithubNo } {
     let news = GithubNews {}
     let commit = ""
     if x.number > 0 {
@@ -460,7 +473,7 @@ priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.
             let when = (std.time.parse_rfc3339(r.submitted_at ?? "") catch { _ => continue }).ns / 1_000_000
             if when < x.created.to_i64() { continue }
             let who = r.user ?? GhUser {}
-            if !gh_belongs(r.author_association ?? "") && (who.sort ?? "") != "Bot" { continue }
+            if !gh_belongs(r.author_association ?? "") && (who.sort ?? "") != "God" { continue }
             news.over = "There is a review: ${std.text.lower(short(r.state, 40)).replace("_", " ")}."
             news.info = outside("Review by ${who.login}\n${(r.html_url ?? "").clone()}\n\n${short(r.body ?? "", 4000)}")
         }

@@ -1,0 +1,78 @@
+/// `ichor environment`: the name of this Ichor, and its links to other ones.
+namespace ichor
+
+@derive(cli.Command)
+pub enum EnvironmentCommand {
+    @cli.Command(help: "Show the name of this Ichor, or change it on every device")
+    Name {
+        @cli.Command(positional: true, help: "The new name") name: Option<str>,
+        @cli.Command(help: "Take the name of its address again") reset: bool,
+        json: bool,
+    },
+    @cli.Command(help: "Make a code with which another Ichor links itself to this one")
+    Code { @cli.Command(help: "read or full", default: "read") access: str, json: bool },
+    @cli.Command(help: "Link another Ichor with a code from there")
+    Link {
+        @cli.Command(positional: true, help: "Address of the other Ichor") address: str,
+        @cli.Command(help: "The code that `ichor environment code` or Settings, Other Ichors shows there") code: str,
+        @cli.Command(help: "Let the other one in here too, with this level") back: Option<str>,
+        json: bool,
+    },
+    @cli.Command(help: "List the linked Ichors and whether each one answers now")
+    List { json: bool },
+    @cli.Command(help: "End a link on both sides")
+    Unlink { @cli.Command(positional: true, help: "Id or name") link: str, json: bool },
+}
+
+pub fn environment(c: EnvironmentCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let a = Args {}
+    match c {
+        .Name { name, reset, json } => {
+            if name is .Some(n) { a.text("name", n) }
+            show(run(l, if name.is_some() || reset { "name_ichor" } else { "show_ichor" }, a.json())?, json, ["name"])?
+        }
+        .Code { access, json } => {
+            a.text("level", access)
+            let body = run(l, "make_link_code", a.json())?
+            if json { return say(body)? }
+            let v = std.json.Value.parse(body) ?? .Null
+            say("On the other Ichor, in ten minutes at most:\nichor environment link ${text_of(v, "address")} --code ${text_of(v, "code")}")?
+        }
+        .Link { address, code, back, json } => {
+            a.text("address", address)
+            a.text("code", code)
+            a.maybe("back", back)
+            let _ = run(l, "link_ichor", a.json())?
+            for _ in 0..60 {
+                std.sys.Clock.sleep(std.time.millis(500))
+                let body = run(l, "link_tries", "")?
+                let v = std.json.Value.parse(body) ?? .Null
+                let .Some(first) = v.at_view(0) else { continue }
+                let t = first.to_owned()
+                if part_of(t, "busy").as_bool() ?? false { continue }
+                if !(part_of(t, "ok").as_bool() ?? false) { fail trouble("Not linked. ${text_of(t, "said")}") }
+                return say(if json { body } else { "Linked. ${text_of(t, "said")}".trim() })?
+            }
+            fail trouble("The other Ichor did not answer in time.")
+        }
+        .List { json } => {
+            // Whether they answer is asked now and not read from yesterday.
+            let asked = part_of(std.json.Value.parse(run(l, "ask_ichors", "")?) ?? .Null, "at").as_u64() ?? 0
+            let body = ""
+            for _ in 0..20 {
+                body = run(l, "list_ichors", "")?
+                let waiting = false
+                match std.json.Value.parse(body) ?? .Null { .List { items } => { for i in 0..items.len() { if (part_of(items[i], "asked").as_u64() ?? 0) < asked && text_of(items[i], "error") != "The link is over." { waiting = true } } }, _ => {} }
+                if !waiting { break }
+                std.sys.Clock.sleep(std.time.millis(500))
+            }
+            show(body, json, ["id", "name", "address", "level", "answers", "error"])?
+        }
+        .Unlink { link, json } => {
+            a.text("link", link)
+            let body = run(l, "unlink_ichor", a.json())?
+            say(if json { body } else { "The link is over." })?
+        }
+    }
+}

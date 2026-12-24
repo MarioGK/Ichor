@@ -1,0 +1,336 @@
+/// The Files tab of a thread as a desk: the tree of the folder, the open file beside it, and the questions that the scripts
+/// `web/desk.js` and `web/code.js` ask. What can be done with files is in `shelf.blood`.
+namespace brain
+
+// Questions of a script. The answer is JSON.
+
+/// Whether a whole path may lead out of the folder: in a thread, where models name such files, and only for somebody who
+/// could also read them in its terminal.
+pub fn may_name_places(q: Req) -> bool { q.at(1) == "t" && q.can("terminals.use") }
+
+pub fn desk_question(q: Req, path: str) -> Option<wire.FileWork> {
+    if path.starts_with("/") && !may_name_places(q) { return .None }
+    let many: Vec<str> = []
+    let files: Vec<str> = []
+    for p in q.sent {
+        if p.0 == "folder" { many.push(p.1.clone()) }
+        if p.0 == "open" && (may_name_places(q) || !p.1.starts_with("/")) { files.push(p.1.clone()) }
+    }
+    match q.at(3) {
+        "tree" => .Some(.Tree { folders: many })
+        "stamps" => .Some(.Stamps { folders: many, files })
+        "names" => .Some(.Names { text: q.field("text") })
+        "lines" => .Some(.Lines { text: q.field("text"), case: q.field("case") == "1", word: q.field("word") == "1", regex: q.field("regex") == "1" })
+        "inside" => .Some(.Inside { path: path.clone() })
+        "rows" => .Some(.Rows { path: path.clone(), table: q.field("table"), from: std.num.parse_u64(q.field("from")) ?? 0 })
+        "where" => .Some(.Where { path: path.clone() })
+        "peek" => .Some(.Peek { path: path.clone(), outside: may_name_places(q) && path.starts_with("/") })
+        _ => .None
+    }
+}
+
+pub fn ShelfChange.is_data(c: ShelfChange) -> bool {
+    match c.what { "tree" | "stamps" | "names" | "lines" | "inside" | "rows" | "where" | "peek" => true, _ => false }
+}
+
+pub fn desk_answer(c: ShelfChange, a: Answer) -> str {
+    if !a.error.is_empty() { return "{\"error\":${std.json.encode(a.error)}}" }
+    // A path is plain text, everything else is JSON already.
+    "{\"error\":\"\",\"answer\":${if c.what == "where" { std.json.encode(a.text) } else { a.text.clone() }}}"
+}
+
+pub fn ShelfChange.may_look_outside(c: ShelfChange, error: str) -> bool {
+    c.what == "look" && c.places && !c.outside && c.path.starts_with("/") && error == "This path is not in the folder." && c.mode != "list"
+}
+pub fn ShelfChange.outside_ask(c: ShelfChange) -> wire.Question {
+    if c.mode == "read" || c.mode == "edit" || kind_of_file(c.path).needs_text() { .Files { work: .Look { path: c.path.clone() } } } else { .Files { work: .Peek { path: c.path.clone(), outside: true } } }
+}
+
+/// Markdown cells of a notebook. Everything in them is escaped, like in a message.
+pub fn draw_words(q: Req) -> Reply {
+    let out: Vec<str> = []
+    let size: u64 = 0
+    for p in q.sent {
+        if p.0 != "text" || out.len() >= 500 { continue }
+        size += p.1.len()
+        if size > 1_000_000 { break }
+        let h = http.HtmlBuf.new()
+        kit.markdown(mut h, p.1)
+        out.push(h.finish().into_str())
+    }
+    .Data(std.json.encode(out))
+}
+
+// The desk.
+
+/// The Files tab of a thread. It opens empty and asks the server.
+pub fn World.file_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
+    let s = Shelf { kind: "t", id: t.id.clone() }
+    let sent = q.asked("file")
+    let path = q.asked("path")
+    // An address may select a view, never a change.
+    let mode = match q.asked("mode") { "view" | "read" | "edit" | "search" | "manage" => q.asked("mode"), _ => "list" }
+    let list = mode == "list" && sent.is_empty()
+    kit.open(mut h, "div", [
+        ("class", if list { "desk only-tree" } else { "desk" }), ("id", "desk"), ("data-desk", "/shelf/t/${t.id}/"), ("data-raw", s.raw("")), ("data-page", s.page("", "")),
+        ("data-mode", if sent.is_empty() { mode.clone() } else { "sent" }), ("data-path", path.clone()), ("data-open-in", w.open_in(q.user)),
+    ])
+    kit.div(mut h, "desk-tree")
+    h.raw("<form class=\"line desk-search\" method=\"get\">")
+    hidden(mut h, "panel", "files")
+    hidden(mut h, "mode", "search")
+    kit.open(mut h, "input", [("name", "path"), ("required", ""), ("data-c", "files.search"), ("aria-label", "Search files"), ("placeholder", "Search files"), ("value", if mode == "search" { path.clone() } else { "" })])
+    kit.button(mut h, "files.find", "Search", "search", .Icon, .Submit)
+    h.raw("</form>")
+    shelf_tools(mut h, s, if list { path.clone() } else { "" })
+    if list { h.raw("<div id=\"shelf-go\"></div>") }
+    h.raw("<div id=\"tree\" class=\"tree\" role=\"tree\" aria-label=\"Files\" data-ignore-morph><p class=\"muted\">Loading…</p></div>")
+    kit.end(mut h)
+    if !list {
+        h.raw("<div class=\"sash-edge\"><div class=\"sash\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Width of the tree\" tabindex=\"0\" data-c=\"files.tree-width\"></div></div>")
+        kit.div(mut h, "desk-file")
+        if sent.is_empty() { draw_crumbs(mut h, s, if mode == "search" { "" } else { path }) }
+        if mode == "manage" { shelf_manage(mut h, s, path, q.asked("folder") == "1") }
+        else if !sent.is_empty() { shelf_view(mut h, Shelf { kind: "f", id: sent }, "view", "", 0) }
+        else { shelf_view(mut h, s, mode, path, std.num.parse_u64(q.asked("line")) ?? 0, std.num.parse_u64(q.asked("to")) ?? 0, std.num.parse_u64(q.asked("column")) ?? 0) }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// A place that asks the server when the page opens, and again on `refresh`.
+priv fn shelf_view(mut h: http.HtmlBuf, s: Shelf, mode: str, path: str, line: u64, to: u64 = 0, column: u64 = 0) {
+    let look = "@post(${std.json.encode("${s.act("look", path)}&mode=$mode&line=$line&to=$to&column=$column")})"
+    kit.open(mut h, "div", [("data-init", look.clone()), ("data-on:refresh", look), ("data-shelf", "")])
+    h.raw("<div id=\"shelf-go\"></div><div id=\"shelf-view\">Loading…</div>")
+    kit.end(mut h)
+}
+
+/// The way to a file. A part opens its folder, and the arrow before it the names beside it.
+priv fn draw_crumbs(mut h: http.HtmlBuf, s: Shelf, path: str) {
+    kit.div(mut h, "crumbs")
+    kit.button(mut h, "files.tree", "Show or hide the tree", "list", .Icon, .Here("ichorDesk.toggle()"))
+    kit.elem(mut h, "a", [("href", s.page("list", "")), ("data-c", "files.root")], "Root")
+    let so_far = ""
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        if parts[i].is_empty() { continue }
+        let above = so_far.clone()
+        so_far = if so_far.is_empty() && !path.starts_with("/") { parts[i].clone() } else { "$so_far/${parts[i]}" }
+        if path.starts_with("/") { h.raw("<span class=\"muted\">/</span>") }
+        else {
+            kit.open(mut h, "button", [("type", "button"), ("class", "beside"), ("data-c", "files.beside"), ("data-folder", above), ("aria-label", "Files beside ${parts[i]}"), ("title", "Files beside ${parts[i]}"), ("aria-haspopup", "menu")])
+            h.raw("›</button>")
+        }
+        // The last part is what the page shows.
+        if i + 1 == parts.len() { kit.elem(mut h, "span", [("class", "here")], parts[i]) }
+        else { kit.elem(mut h, "a", [("href", s.page("list", so_far)), ("data-c", "files.up")], parts[i]) }
+    }
+    kit.end(mut h)
+}
+
+/// A result of the search with its words marked.
+pub fn draw_hit(mut h: http.HtmlBuf, url: str, hit: wire.Hit, want: str) {
+    kit.open(mut h, "a", [("class", "item"), ("href", url.clone()), ("data-c", "files.hit")])
+    h.raw("<span>")
+    if hit.line == 0 { marked(mut h, hit.path, want) } else {
+        h.text("${hit.path}:${hit.line} ")
+        marked(mut h, hit.text, want)
+    }
+    h.raw("</span>")
+    kit.close(mut h, "a")
+}
+
+priv fn marked(mut h: http.HtmlBuf, text: str, want: str) {
+    let low = std.text.lower(text)
+    let at: u64 = 0
+    // Other letters can have another length in small letters, and then nothing is marked.
+    while !want.is_empty() && low.len() == text.len() {
+        let next = low.find_from(want, at) catch { _ => break }
+        if !text.is_char_boundary(next) || !text.is_char_boundary(next + want.len()) { break }
+        h.text(text[at..next].clone())
+        kit.elem(mut h, "mark", [], text[next..next + want.len()].clone())
+        at = next + want.len()
+    }
+    h.text(text[at..text.len()].clone())
+}
+
+/// One file with its views.
+pub fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
+    let s = c.shelf
+    let name = file_name_of(c.path)
+    let kind = kind_of_file(c.path)
+    let code = c.mode == "read" || c.mode == "edit" || kind == .Text
+    kit.div(mut h, "line file-head")
+    if s.kind == "f" || c.over { kit.elem(mut h, "b", [("class", "grow")], name) }
+    else if kind.is_text() {
+        let tabs: Vec<(str, str)> = []
+        if kind != .Text { tabs.push(("Preview", s.page("view", c.path))) }
+        tabs.push(("Code", s.page("read", c.path)))
+        kit.tabs(mut h, "files", tabs, if code { "Code" } else { "Preview" })
+        h.raw("<span class=\"grow\"></span>")
+    } else { kit.elem(mut h, "span", [("class", "grow muted small")], bytes_text(size)) }
+    if s.kind == "f" && kind == .Image && !c.over {
+        kit.button(mut h, "picture.mark", "Draw", "", .Ghost, .Here("ichor.markPicture(el.closest('.file-head').parentElement.querySelector('.picture-box img'))"))
+    }
+    if c.over {
+        let url = s.page(if code { "read" } else { "view" }, c.path)
+        if c.line > 0 { url.push("&line=${c.line}") }
+        if c.last > c.line { url.push("&to=${c.last}") }
+        if c.column > 0 { url.push("&column=${c.column}") }
+        kit.button(mut h, "over.panel", "Open in the panel", "panel", .Plain, .Go(url))
+    }
+    if c.over { kit.button(mut h, "over.download", "Download", "down", .Icon, .Go("${s.raw(c.path)}&download=1")) }
+    else { shelf_links(mut h, s, c.path) }
+    kit.end(mut h)
+    let raw = s.raw(if s.kind == "f" { "" } else { c.path })
+    // The text of a large file goes past the brain in pieces, and only the lines in view are drawn.
+    if a.error == "This file is too large to show." && kind.is_text() {
+        draw_script_viewer(mut h, "long", raw, name, 0)
+        return
+    }
+    if !a.error.is_empty() {
+        kit.empty(mut h, "This cannot be shown", a.error)
+        return
+    }
+    if c.outside && !code { kit.say(mut h, "muted small", OUTSIDE) }
+    if code {
+        draw_code(mut h, c, a.text)
+        return
+    }
+    if kind.needs_text() {
+        let links = if s.kind == "t" { s.links(folder_of_path(c.path)) } else { kit.FileLinks {} }
+        let ticks = kind == .Markdown && !c.over && !c.outside && s.kind != "f"
+        if ticks { kit.open(mut h, "div", [("class", "ticks"), ("data-save", s.act("save", c.path)), ("data-raw", s.raw(c.path)), ("data-was", sha256(a.text))]) }
+        draw_text(mut h, c.path, a.text, false, c.line, links)
+        if ticks { kit.end(mut h) }
+    } else { draw_viewer(mut h, raw, c.path, size) }
+}
+
+priv const OUTSIDE: str = "This file is outside of the folder of the thread, so it is only for reading."
+
+/// The editor. `web/code.js` puts it in place of the text field, which stays as the field of the form. It stays as it is
+/// when saving fails, so no text is lost, and `web/files.js` sends one save at a time.
+priv fn draw_code(mut h: http.HtmlBuf, c: ShelfChange, text: str) {
+    let fixed = c.outside || c.over || c.shelf.kind == "f"
+    let attrs: Vec<(str, str)> = [("class", "code editor-form"), ("data-edit", ""), ("data-path", c.path.clone()), ("data-line", if c.last > c.line { "${c.line}-${c.last}" } else { "${c.line}" }), ("data-draft", "${c.shelf.kind}:${c.shelf.id}:${c.path}"), ("data-init", "ichorEdit(el)")]
+    if c.column > 0 { attrs.push(("data-column", "${c.column}")) }
+    if fixed { attrs.push(("data-fixed", "")) }
+    else {
+        attrs.push(("data-on:submit__prevent", "@post(${std.json.encode(c.shelf.act("save", c.path))}, {contentType: 'form'})"))
+        if c.auto { attrs.push(("data-autosave", "")) }
+    }
+    kit.open(mut h, "form", attrs)
+    if !fixed {
+        draw_was(mut h, sha256(text))
+        if text.contains("\r\n") { hidden(mut h, "ends", "crlf") }
+        draw_choice(mut h, false)
+    }
+    kit.open(mut h, "textarea", [("name", "text"), ("class", "code"), ("data-c", "files.text"), ("aria-label", c.path.clone()), ("rows", "22"), ("spellcheck", "false")])
+    // HTML drops the first line break of a text area.
+    h.raw("\n")
+    h.text(text)
+    kit.close(mut h, "textarea")
+    kit.div(mut h, "form-foot editor-foot")
+    if !fixed {
+        kit.elem(mut h, "span", [("id", "shelf-saved"), ("role", "status"), ("class", "muted")], if c.auto { "Saves by itself." } else { "" })
+        if !c.auto { kit.button(mut h, "files.save", "Save", "", .Main, .Submit) }
+    } else {
+        kit.elem(mut h, "span", [("id", "shelf-saved"), ("class", "muted")], if c.outside { OUTSIDE } else if c.shelf.kind == "f" { "This file is part of a message, so it is only for reading." } else { "Open it in the panel to change it." })
+    }
+    kit.end(mut h)
+    h.raw("</form>")
+}
+
+/// What a person can do when the file has another text by now. Both texts are still there.
+pub fn draw_choice(mut h: http.HtmlBuf, open: bool) {
+    kit.open(mut h, "div", [("id", "shelf-choice"), ("class", if open { "line notice" } else { "" }), ("role", "status")])
+    if open {
+        kit.elem(mut h, "span", [("class", "grow")], "This file was changed while you wrote. Your text is still here.")
+        kit.button(mut h, "files.mine", "Save mine", "", .Plain, .Here("ichorEdit.mine(el)"))
+        kit.button(mut h, "files.theirs", "Load the file", "", .Plain, .Here("ichorEdit.theirs(el)"))
+    }
+    kit.end(mut h)
+}
+
+// The settings, and opening files in an editor on the computer of a person.
+
+/// Editors with links that open a file: id, name, how the link is made. `code` is the way of VS Code, which its relatives
+/// share, and the others are the product codes of JetBrains.
+priv const EDITORS: [(str, str, str); 21] = [
+    ("vscode", "VS Code", "code"), ("vscode-insiders", "VS Code Insiders", "code"), ("cursor", "Cursor", "code"), ("vscodium", "VSCodium", "code"), ("zed", "Zed", "zed"),
+    ("trae", "Trae", "code"), ("kiro", "Kiro", "code"), ("devin", "Devin", "code"), ("antigravity", "Antigravity", "code"),
+    ("idea", "IntelliJ IDEA", "IU"), ("webstorm", "WebStorm", "WS"), ("pycharm", "PyCharm", "PY"), ("goland", "GoLand", "GO"), ("rustrover", "RustRover", "RR"), ("clion", "CLion", "CL"),
+    ("phpstorm", "PhpStorm", "PS"), ("rider", "Rider", "RD"), ("rubymine", "RubyMine", "RM"), ("datagrip", "DataGrip", "DB"), ("dataspell", "DataSpell", "DS"), ("aqua", "Aqua", "QA"),
+]
+
+pub fn World.saves_itself(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "files.autosave") != "off" }
+/// Editors installed on this computer, the favorite first.
+@derive(std.Json)
+priv struct OpenIn { editors: Vec<OwnEditor> = [] }
+@derive(std.Json)
+priv struct OwnEditor { id: str, name: str, way: str }
+
+priv fn World.open_in(w: World, user: str) -> str {
+    let mine = w.pref(.Person(user.clone()), "files.editors").split(" ")
+    let first = w.pref(.Person(user.clone()), "files.editor")
+    let out = OpenIn {}
+    for e in EDITORS { if e.0 == first && mine.contains(e.0) { out.editors.push(OwnEditor { id: e.0.clone(), name: e.1.clone(), way: e.2.clone() }) } }
+    for e in EDITORS { if e.0 != first && mine.contains(e.0) { out.editors.push(OwnEditor { id: e.0.clone(), name: e.1.clone(), way: e.2.clone() }) } }
+    std.json.encode(out)
+}
+
+pub fn World.file_settings_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Files")
+    kit.card(mut h, "Files", "")
+    kit.form_open(mut h, "file-settings", "/settings/files")
+    kit.input(mut h, "file-settings", kit.field(w.saves_itself(q.workspace), "autosave", "Save files automatically", "Save after 1.5 seconds of inactivity in the Files panel. Use Save for your God’s files because each save creates a commit.", "switch", "", false))
+    kit.form_end(mut h, "file-settings", "Save")
+    kit.end(mut h)
+
+    kit.card(mut h, "For you", "")
+    kit.form_open(mut h, "editors", "/settings/files/mine")
+    let mine = w.pref(.Person(q.user.clone()), "files.editors").split(" ")
+    h.raw("<div class=\"field\"><span class=\"label\">Editors on your computer</span><small>Select the editors you have installed. They can open a file if its path on the work server also exists on this computer.</small>")
+    kit.div(mut h, "editor-list")
+    for e in EDITORS {
+        h.raw("<label class=\"tick\">")
+        let box: Vec<(str, str)> = [("type", "checkbox"), ("name", "editor"), ("value", e.0.clone()), ("data-c", "editors.${e.0}")]
+        if mine.contains(e.0) { box.push(("checked", "")) }
+        kit.open(mut h, "input", box)
+        kit.elem(mut h, "span", [], e.1)
+        h.raw("</label>")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.open(mut h, "label", [("class", "field")])
+    h.raw("<span class=\"label\">Favorite</span><select name=\"first\" data-c=\"editors.first\">")
+    for e in EDITORS {
+        let o: Vec<(str, str)> = [("value", e.0.clone())]
+        if w.pref(.Person(q.user.clone()), "files.editor") == e.0 { o.push(("selected", "")) }
+        kit.elem(mut h, "option", o, e.1)
+    }
+    h.raw("</select><small>Ctrl+O or ⌘O opens the file or folder that you see in it.</small></label>")
+    kit.form_end(mut h, "editors", "Save")
+    kit.end(mut h)
+    w.media_settings_card(mut h, q)
+    h.raw("</div></div>")
+    Page { title: "Files", main: h.finish() }
+}
+
+pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "media" { return w.media_settings_act(q) }
+    if q.at(2) == "mine" {
+        let chosen: Vec<str> = []
+        for p in q.sent { if p.0 == "editor" && EDITORS.any({ e => e.0 == p.1 }) { chosen.push(p.1.clone()) } }
+        w.set_pref(.Person(q.user.clone()), "files.editors", std.text.join(chosen, " "))
+        if EDITORS.any({ e => e.0 == q.field("first") }) { w.set_pref(.Person(q.user.clone()), "files.editor", q.field("first")) }
+        return .Say("Settings saved.")
+    }
+    w.set_pref(.Workspace(q.workspace.clone()), "files.autosave", if q.field("autosave") == "on" { "" } else { "off" })
+    .Say("Settings saved.")
+}

@@ -1,0 +1,31 @@
+/// Only the Git address and the requested operation cross the agent link. The account key stays in the vault.
+namespace wire
+
+@derive(std.Json)
+pub struct ArtifactAccess { pub remote: str, pub write: bool }
+
+pub fn artifact_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if i == 0 || !(c == '.' || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+pub fn artifact_account(id: str) -> bool {
+    if id.len() != 32 { return false }
+    for c in id.chars() { if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return false } }
+    true
+}
+
+/// Match the complete smart HTTP remote, including its account, namespace and repository.
+pub fn artifact_parts(remote: str) -> Option<(str, str, str)> {
+    let parts = remote.split("/")
+    if parts.len() != 6 || parts[0] != "https:" || !parts[1].is_empty() || parts[3] != "git" || !parts[5].ends_with(".git") { return .None }
+    let account = parts[2].split(".")[0].clone()
+    let repo = parts[5][0..parts[5].len() - 4].clone()
+    if !artifact_account(account) || parts[2] != "$account.artifacts.cloudflare.net" || !artifact_name(parts[4]) || !artifact_name(repo) { return .None }
+    .Some((account, parts[4].clone(), repo))
+}

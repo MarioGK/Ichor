@@ -1,0 +1,11 @@
+/* Reports about Ichor: the card in a conversation and the list in Settings. */
+.report-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.report-body dt { line-height: 1.5; }
+.report-body dd { margin: 0; overflow-wrap: anywhere; }
+.report-outline { max-height: 240px; overflow: auto; margin: 8px 0 0; font: var(--code-size)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-card details summary, .report details summary { cursor: pointer; min-height: 24px; color: var(--muted); }
+.report-card label { min-height: 28px; align-items: center; }
+.report-card label input { width: 24px; height: 24px; margin: 0; flex: none; }
+.report-card form { flex-wrap: wrap; }
+.report-card .report-preview { display: none; flex: 1 0 100%; min-width: 0; order: 1; }
+.report-card label:has(input:checked) + .report-preview { display: block; }

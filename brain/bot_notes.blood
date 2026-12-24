@@ -1,4 +1,4 @@
-/// What Noe writes into the repository of a bot: BOT.md, one file for each routine and mission, and a line in the work
+/// What Ichor writes into the repository of a bot: BOT.md, one file for each routine and mission, and a line in the work
 /// journal for each finished piece of work. The bot reads these files and never has to ask for them.
 ///
 /// A change only marks the bot. Once a second `keep_bots` looks which files are different from what was written last and
@@ -38,7 +38,7 @@ pub fn World.keep_bots(mut w: World) needs { Change } {
             continue
         }
         if w.bot_sent.get_view(id) is .Some(s) { if s.at + 2 * RETRY_MS > at { continue } }
-        if !w.online(b.host) || w.works_at_home(b) { continue }
+        if !w.online(b.host) || w.works_at_home(b) || w.god_moves(b.id) { continue }
         let _ = w.bot_due.remove(id)
         w.keep_bot(b)
     }
@@ -48,7 +48,7 @@ pub fn World.keep_bots(mut w: World) needs { Change } {
 priv fn World.works_at_home(w: World, b: Bot) -> bool {
     let home = home_place(b)
     let found = false
-    w.threads.rows.for_each({ _, t => if t.state == .Running && w.place_of(t, t.branch) == home { found = true } })
+    w.threads.rows.for_each({ _, t => if (t.state == .Running || (t.state == .Asking && !t.turn.is_empty())) && w.place_of(t, t.branch) == home { found = true } })
     found
 }
 
@@ -91,7 +91,7 @@ pub fn World.bot_wrote(mut w: World, bot: str, answer: Answer) needs { Change } 
     if !answer.error.is_empty() {
         let busy = answer.error.contains(wire.AT_WORK)
         w.bot_due.insert(bot.clone(), now() + if busy { SETTLE_MS } else { RETRY_MS })
-        if !busy { w.bot_note(bot, "", "Noe could not write its files into the repository. ${short(answer.error, 300)}") }
+        if !busy { w.bot_note(bot, "", "Ichor could not write its files into the repository. ${short(answer.error, 300)}") }
         return
     }
     let _ = w.bots.edit(bot, { mut b =>
@@ -100,7 +100,7 @@ pub fn World.bot_wrote(mut w: World, bot: str, answer: Answer) needs { Change } 
     })
 }
 
-/// Somebody else changed files of Noe, so they are written again. Without a path it is all of them.
+/// Somebody else changed files of Ichor, so they are written again. Without a path it is all of them.
 pub fn World.forget_notes(mut w: World, bot: str, paths: Vec<str>) needs { Change } {
     let .Some(b) = w.bots.rows.get_cloned(bot) else { return }
     if !paths.is_empty() && !b.kept.any({ k => paths.contains(k.path) }) { return }
@@ -116,7 +116,7 @@ pub fn World.without_keys(w: World, text: str) -> str { wire.hide_keys(w.mask(te
 priv fn World.own_files(w: World, b: Bot) -> Vec<OwnFile> needs { std.sys.Clock } {
     let out: Vec<OwnFile> = []
     // A copy keeps the file of the original, so that taking its changes over does not rename the original.
-    if b.fork_of.is_empty() { out.push(OwnFile { path: "BOT.md", about: "who the bot is", text: w.about_text(b) }) }
+    if b.fork_of.is_empty() { out.push(OwnFile { path: "BOT.md", about: "who the God is", text: w.about_text(b) }) }
     let taken: Set<str> = Set.new()
     for r in w.routines.rows.values() {
         if !w.shares_home(r.bot, b) { continue }
@@ -135,7 +135,7 @@ priv fn World.own_files(w: World, b: Bot) -> Vec<OwnFile> needs { std.sys.Clock 
                 continue
             }
         }
-        out.push(OwnFile { path, about: "the mission ${m.title}", text: w.mission_file(m) })
+        out.push(OwnFile { path, about: "the quest ${m.title}", text: w.mission_file(m) })
     }
     for f in mut out {
         if !f.hash.is_empty() { continue }
@@ -181,12 +181,12 @@ priv fn World.about_text(w: World, b: Bot) -> str {
         for p in b.projects { if w.projects.find(p) is .Some(x) { names.push(x.name.clone()) } }
         s.push("- Projects: ${std.text.join(names, ", ")}\n")
     }
-    s.push("\nNoe writes this file. `change_yourself` changes the name, the purpose and the picture.\n")
+    s.push("\nIchor writes this file. `change_yourself` changes the name, the purpose and the picture.\n")
     s
 }
 
 priv fn World.routine_text(w: World, r: Routine) -> str {
-    let s = "# ${r.name}\n\nNoe writes this file. `change_routine` with the id `${r.id}` changes the routine.\n\n- Runs: ${w.starts_word(r)}\n- State: "
+    let s = "# ${r.name}\n\nIchor writes this file. `change_routine` with the id `${r.id}` changes the routine.\n\n- Runs: ${w.starts_word(r)}\n- State: "
     s.push(if r.paused { "paused" } else if r.next == 0 { "on" } else { "on, next run ${w.stamp(r.zone, r.next)}" })
     s.push("\n- Who: ${w.where_of(r)}\n- Conversation: ${if r.same_thread { "the same one each time" } else { "a new one each time" }}")
     if !r.check.is_empty() { s.push("\n- Starts only when this command prints something: `${one_line(r.check)}`") }
@@ -206,7 +206,7 @@ priv fn World.routine_text(w: World, r: Routine) -> str {
 priv fn World.mission_file(w: World, m: Mission) -> str {
     let zone = w.own_zone(m.workspace)
     let state = match m.state { .Planning => "planning", .Running => "running", .Paused => "paused", .Done => "done", .Dropped => "given up" }
-    let s = "# ${m.title}\n\nNoe writes this file. The conversation that leads the mission changes the plan.\n\n- State: $state\n- Started: ${w.stamp(zone, m.created)}\n"
+    let s = "# ${m.title}\n\nIchor writes this file. The conversation that leads the quest changes the plan.\n\n- State: $state\n- Started: ${w.stamp(zone, m.created)}\n"
     if m.ended > 0 { s.push("- Ended: ${w.stamp(zone, m.ended)}\n") }
     s.push("- Look at it: [map](/m/${m.id}), [conversation](/t/${m.thread})\n")
     if !m.problem.is_empty() { s.push("- Problem: ${one_line(m.problem)}\n") }
@@ -241,7 +241,7 @@ pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
     let said = short(one_line(w.last_answer(thread, turn)), 200)
     let routine: Option<Routine> = .None
     if w.items.find(x.prompt) is .Some(p) {
-        if p.author == .Noe {
+        if p.author == .Ichor {
             w.routines.rows.for_each({ _, r => if !r.bot.is_empty() && p.text.contains(r.instructions) && r.runs.any({ y => y.thread == thread }) { routine = .Some(r.clone()) } })
         }
     }
@@ -262,14 +262,16 @@ pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
 
 pub fn World.note_mission(mut w: World, id: str) needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
-    w.finish_work(m.bot, m.thread, "(/m/$id)", "Mission [${link_text(m.title)}](/t/${m.thread}), [map](/m/$id). ${short(one_line(m.report), 300)}")
+    let lesson = if m.lesson.is_empty() { "" } else { " Lesson for Improve: ${m.lesson}" }
+    if !m.partner_lesson.is_empty() { lesson.push(" ${w.name_from(m.partner)}: ${m.partner_lesson}") }
+    w.finish_work(m.bot, m.thread, "(/m/$id)", "Quest [${link_text(m.title)}](/t/${m.thread}), [map](/m/$id). ${short(one_line(m.report), 300)}$lesson")
 }
 
 /// A task that a bot did for the mission of another one. Its own journal is the only place where it can find that again.
 pub fn World.note_task(mut w: World, t: Task) needs { Change } {
     let .Some(th) = w.threads.rows.get_cloned(t.thread) else { return }
     let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return }
-    if th.bot != m.bot { w.finish_work(th.bot, th.id, "(/t/${th.id}#task)", "Task of the mission ${m.title}: [${link_text(th.title)}](/t/${th.id}#task). ${short(one_line(t.summary), 200)}") }
+    if th.bot != m.bot { w.finish_work(th.bot, th.id, "(/t/${th.id}#task)", "Task of the quest ${m.title}: [${link_text(th.title)}](/t/${th.id}#task). ${short(one_line(t.summary), 200)}") }
 }
 
 priv fn link_text(title: str) -> str { title.replace("[", "(").replace("]", ")") }
@@ -292,7 +294,7 @@ pub fn World.take_end(mut w: World, turn: str, end: wire.End) needs { Change } {
     if !end.found.is_empty() { w.offer_found(t, turn, end.found) }
     if !is_at_home(t) || is_tidy(t) { return }
     let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
-    // The bot changed files that Noe writes. They get their right text again.
+    // The bot changed files that Ichor writes. They get their right text again.
     if !end.touched.is_empty() { w.forget_notes(b.id, end.touched) }
     let left = bounded(end.index_left)
     if left == b.index_left { return }
@@ -302,5 +304,5 @@ pub fn World.take_end(mut w: World, turn: str, end: wire.End) needs { Change } {
     })
     // Once, when it becomes too long. A second message would only cost another turn, and every turn sees it anyway.
     if left == 0 || b.index_left > 0 { return }
-    w.say(t.id, .Noe, "", "Your memory/INDEX.md is too long now. The last $left ${if left == 1 { "line does" } else { "lines do" }} not reach you any more. Move details into topic files now, until the index has at most 200 short lines. Reply in one sentence.", [])
+    w.say(t.id, .Ichor, "", "Your memory/INDEX.md is too long now. The last $left ${if left == 1 { "line does" } else { "lines do" }} not reach you any more. Move details into topic files now, until the index has at most 200 short lines. Reply in one sentence.", [])
 }

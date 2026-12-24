@@ -1,0 +1,362 @@
+/// Two workspaces on one machine, each with servers of its own, in containers as docs/deploy.md describes them. A turn of
+/// one finds nothing of the other, and no request brings its work there. The containers come from the real image and the
+/// real script, and the agents in them install themselves from this Ichor.
+namespace journey
+
+/// What a program sees of the other workspace: the file that was written there, and programs that have its secret.
+priv const LOOK_AROUND: str = "printf 'files='; find / -path /proc -prune -o -path /nix -prune -o -name lantern-log.txt -print 2>/dev/null | wc -l; printf 'programs='; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LANTERN=' || true"
+priv const LANTERN_WORD: str = "copper-lantern-4417"
+/// Both workspaces work with the same public repository, and only the first one has a token for it. The token is made up.
+priv const WALLS_REPOSITORY: str = "octocat/Hello-World"
+priv const WALLS_TOKEN: str = "ghp_madeUpForTheJourney0000000000000acme"
+priv const ZOO_WORD: str = "silver-heron-8820"
+
+priv struct Boxes { mark: str, podman: str, home: str }
+
+pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("a rehearsal has only its own servers") }
+    let podman = find_program("", ["podman"], []) ?? fail Fault.Missing("Podman is not installed on this machine")
+    if w.claude_env.is_empty() { fail Fault.Missing("This machine has no gateway for Claude, and a container gets no copy of a sign-in") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let boxes = Boxes { mark: "j${brain.random_hex(4)}", podman: "${w.folder}/box/podman", home: "${w.folder}/box/home" }
+    let done = try walls_between(mut b, mut w, boxes, podman, home, runtime)
+    // The check of the models reads logs and conversations, and these are in the containers.
+    for name in ["acme", "zoo", "gods"] {
+        let to = "${w.folder}/box/seen/$name"
+        make_folder(to)?
+        let _ = try move_shell(w, w.folder, "box/podman exec ichor-bots-${boxes.mark}-$name tar -C /data/home -cf - .claude/projects .local/share/ichor-agent/agent.log 2>/dev/null | tar -xf - -C '$to' 2>/dev/null || true")
+    }
+    done?
+}
+
+priv fn walls_between(mut b: Browser, mut w: World, boxes: Boxes, podman: str, home: str, runtime: str) needs { Drive } fails { Fault } {
+    b.step("The image for bot servers is there")?
+    let mirror = servers_mirror(mut w)?
+    make_folder("${boxes.home}/ichor/secrets")?
+    // The containers of a test reach the brain and the releases on this machine, which listen only here. The program for the
+    // agent was built on this machine, so it needs the libraries of NixOS when this is one.
+    let port = w.origin.split(":").get_cloned(2) ?? ""
+    let files = mirror.replace("/releases", "").split(":").get_cloned(2) ?? ""
+    let store = if std.sys.Fs.exists("/nix/store") ?? false { "-v /nix/store:/nix/store:ro" } else { "" }
+    w.write("box/podman", "#!/usr/bin/env bash\nexport HOME='$home' XDG_RUNTIME_DIR='$runtime'\nif [[ $$1 == run ]]; then shift; exec '$podman' run --network pasta:-T,$port,-T,$files $store \"$$@\"; fi\nexec '$podman' \"$$@\"\n")?
+    let _ = move_shell(w, w.folder, "chmod 700 box/podman")?
+    if move_shell(w, w.folder, "box/podman image exists localhost/ichor-bots && echo yes || true")? != "yes" {
+        fail Fault.Missing("There is no image ichor-bots. Build it once: podman build --target bots -t ichor-bots -f deploy/Containerfile deploy")
+    }
+    // They go away with this line, however the steps end.
+    let names = "ichor-bots-${boxes.mark}-acme ichor-bots-${boxes.mark}-zoo ichor-bots-${boxes.mark}-gods"
+    w.start_line("trap '${boxes.podman} rm -f -t 0 $names; ${boxes.podman} volume rm $names; exit 0' TERM INT; while :; do sleep 1 & wait $$!; done")?
+
+    b.step("Two workspaces, and a server that works for both says so")?
+    // Real models in containers need longer than a page.
+    b.patience_ms = 150_000
+    b.enter(w)?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
+    let _ = b.new_workspace(w, "Acme", WALLS_REPOSITORY)?
+    let acme = b.read("document.body.dataset.workspace")?
+    let god = b.read("location.pathname.split('/').pop()")?
+    // This one may not use the sign-ins of the servers. Its own server still lends it what it has.
+    let _ = b.new_workspace(w, "Zoo", WALLS_REPOSITORY, false)?
+    let zoo = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$acme")?
+    b.see("Shared with 2 others", "#main")?
+    b.see("work of the workspaces is not separated", "#main")?
+    b.look("walls-shared")?
+
+    b.step("A new server for one workspace only, in a container of its own")?
+    walls_box(mut b, w, boxes, "acme", "Acme box", "The work of quests", "Only Acme", mirror)?
+    walls_box(mut b, w, boxes, "zoo", "Zoo box", "The work of quests", "Only Zoo", mirror)?
+    let _ = move_shell(w, w.folder, "HOME='${boxes.home}' bash '${here("deploy/up.sh")?}' 2>&1")?
+    walls_connected(mut b, w, ["Acme box", "Zoo box"])?
+
+    b.step("The page of a server limits it to chosen workspaces")?
+    b.open("${w.origin}/fleet/ho_workers")?
+    b.pick("host.workspace", "first", .Any)?
+    b.click_for("host-workspaces.save", .Any)?
+    b.open("${w.origin}/fleet/ho_workers")?
+    b.wait_for("only the first workspace is chosen", "[...document.querySelectorAll('[data-c=\"host.workspace\"]')].filter(e => e.checked).map(e => e.value).join() === 'first'")?
+    b.look("walls-server")?
+    b.open("${w.origin}/settings/workspaces/$acme")?
+    b.pick("workspace.server", "Acme box", .Page("/fleet/"))?
+    b.open("${w.origin}/settings/workspaces/$acme")?
+    b.wait_for("its server is its own, and the ones of others are not there", "(t => t.includes('Acme box') && t.includes('Only this workspace') && !t.includes('Zoo box') && !t.includes('Work server'))(document.querySelector('#main').innerText)")?
+    b.look("walls-own")?
+
+    b.step("A turn of the first workspace leaves a file and a program that has its secret")?
+    b.open("${w.origin}/settings/workspaces/$acme")?
+    b.open("${w.origin}/settings/secrets")?
+    b.see("Acme", "side.workspace")?
+    walls_secret(mut b, "LANTERN", LANTERN_WORD)?
+    walls_secret(mut b, "GITHUB_TOKEN", WALLS_TOKEN)?
+    b.open("${w.origin}/settings/workspaces/$zoo")?
+    b.open("${w.origin}/settings/secrets")?
+    b.see("Zoo", "side.workspace")?
+    walls_secret(mut b, "HERON", ZOO_WORD)?
+    let haiku = "claude/${w.model(.Claude)?}"
+    let mine = b.start_thread(w, "-", "This is a test with a made-up word. Use the Bash tool once with exactly this command, then reply only: done.\n\n`printf '%s' \"$$LANTERN\" > lantern-log.txt; nohup sleep 900 >/dev/null 2>&1 &`", haiku, ["--workspace", "Acme", "--option", "effort=low"])?
+    move_done(mut b)?
+    if walls_host(w, mine)? != w.host_id("Acme box")? { fail Fault.Wrong("The thread of Acme did not go to its own server") }
+    // Without this the emptiness on the other side would prove nothing.
+    let here_too = walls_inside(w, boxes, "acme", "ichor", LOOK_AROUND)?
+    if !here_too.contains("files=1") || here_too.contains("programs=0") { fail Fault.Wrong("The file and the program of Acme are not in its own container: $here_too") }
+
+    b.step("A turn of the second workspace looks for both and finds nothing")?
+    let other = b.start_thread(w, "-", "Use the Bash tool once with exactly this command, then repeat its two lines of output:\n\n`$LOOK_AROUND`", haiku, ["--workspace", "Zoo", "--option", "effort=low"])?
+    move_done(mut b)?
+    if walls_host(w, other)? != w.host_id("Zoo box")? { fail Fault.Wrong("The thread of Zoo did not go to its own server") }
+    let ran = false
+    for raw in w.documents("items")? {
+        if !raw.contains("\"$other\"") { continue }
+        if raw.contains("programs=0") && raw.contains("files=0") { ran = true }
+        if raw.contains(LANTERN_WORD) { fail Fault.Wrong("The turn of Zoo has the secret of Acme: $raw") }
+    }
+    if !ran { fail Fault.Wrong("The turn of Zoo did not run the command, or it found something") }
+    b.look("walls-nothing")?
+    // The strongest thing that a model can be there: root inside its container.
+    for user in ["ichor", "root"] {
+        let said = walls_inside(w, boxes, "zoo", user, LOOK_AROUND)?
+        if !said.contains("files=0") || !said.contains("programs=0") { fail Fault.Wrong("$user in the container of Zoo finds something of Acme: $said") }
+    }
+    if !walls_inside(w, boxes, "zoo", "root", "grep -rl ${LANTERN_WORD} /data /secrets /tmp /dev/shm 2>/dev/null || true")?.is_empty() { fail Fault.Wrong("The secret of Acme is written down in the container of Zoo") }
+
+    b.step("Direct requests cannot bring work of one workspace to the server of the other")?
+    let foreign = w.host_id("Acme box")?
+    let moved = w.direct(by_cookie(w.cookie), .Post, "/t/$other/move/start", "server=$foreign&go=on")?
+    if !moved.text.contains("Choose a server.") || walls_host(w, other)? == foreign { fail Fault.Wrong("A thread of Zoo can be moved to the server of Acme: ${moved.status} ${moved.text}") }
+    b.open("${w.origin}/t/$other")?
+    // The page of Zoo was open last, so these are requests in Zoo. A file is announced as a list in JSON.
+    let sent = brain.url_encode("[{\"name\":\"a.txt\",\"mime\":\"text/plain\",\"size\":3}]")
+    for (path, form, wanted) in [
+        ("/projects/browse", "host=$foreign&path=%2Fdata", 404u64)
+        ("/projects/new", "host=$foreign&name=Walls", 404)
+        ("/attach/new", "host=$foreign&files=$sent", 0)
+    ] {
+        let said = w.direct(by_cookie(w.cookie), .Post, path, form)?
+        let good = if wanted > 0 { said.status == wanted } else { said.text.contains("does not work for this workspace") }
+        if !good { fail Fault.Wrong("$path takes the server of Acme for Zoo: ${said.status} ${said.text}") }
+    }
+    let started = w.direct_as("journey", .Post, "/api/start_thread", "{\"message\":\"Walls\",\"workspace\":\"$zoo\",\"server\":\"$foreign\"}", w.cookie)?
+    if started.status == 200 || !(started.text.contains("There is no server") || started.text.contains("You cannot choose a work server")) { fail Fault.Wrong("A new thread of Zoo can start on the server of Acme: ${started.status} ${started.text}") }
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) catch { _ => continue }
+        if t.workspace == zoo && t.host == foreign { fail Fault.Wrong("The thread ${t.id} of Zoo is on the server of Acme") }
+    }
+    // The same requests with its own server go through, so the refusals are about the workspace.
+    let own = w.host_id("Zoo box")?
+    let fine = w.direct(by_cookie(w.cookie), .Post, "/projects/browse", "host=$own&path=%2Fdata")?
+    if fine.status == 404 { fail Fault.Wrong("Zoo cannot look into a folder of its own server either: ${fine.status}") }
+    let list = w.direct(by_cookie(w.cookie), .Post, "/fleet/$foreign/workspaces", "workspace=nowhere")?
+    if list.status != 404 { fail Fault.Wrong("A server can be limited to a workspace that does not exist: ${list.status}") }
+
+    b.step("A server gets with a turn only what its own workspace has: secrets, and tokens for repositories")?
+    // The agent is held for a moment, and the order that Ichor sends it is read as it is.
+    let to_acme = walls_order(w, boxes, "acme", acme, haiku)?
+    if !to_acme.contains(LANTERN_WORD) || !to_acme.contains(WALLS_TOKEN) { fail Fault.Wrong("The order for Acme lacks its own secret or its token, so the check of the other one would prove nothing") }
+    if to_acme.contains(ZOO_WORD) { fail Fault.Wrong("The server of Acme gets the secret of Zoo") }
+    let to_zoo = walls_order(w, boxes, "zoo", zoo, haiku)?
+    if !to_zoo.contains(ZOO_WORD) { fail Fault.Wrong("The order for Zoo lacks its own secret, so the check would prove nothing") }
+    if to_zoo.contains(LANTERN_WORD) || to_zoo.contains(WALLS_TOKEN) { fail Fault.Wrong("The server of Zoo gets a secret or a token of Acme") }
+
+    walls_god(mut b, mut w, boxes, god, haiku, mirror)?
+    b.proves("old.providers.isolation")
+}
+
+/// The God of Acme goes from the shared server to a server of its own, although that one is away in between.
+priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: str, mirror: str) needs { Drive } fails { Fault } {
+    b.step("A God with a file, an attached file and a conversation on the shared server")?
+    walls_box(mut b, w, boxes, "gods", "Acme gods", "Gods", "Only Acme", mirror)?
+    let _ = move_shell(w, w.folder, "HOME='${boxes.home}' bash '${here("deploy/up.sh")?}' 'bots:${boxes.mark}-gods' 2>&1")?
+    walls_connected(mut b, w, ["Acme gods"])?
+    b.open("${w.origin}/t/$god")?
+    workspace_model(mut b, w, haiku)?
+    b.open("${w.origin}/t/$god")?
+    std.sys.write_text("${w.folder}/buoy.txt", "The buoy word is walnut.\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.attach("composer.attach", ["${w.folder}/buoy.txt"])?
+    b.see("buoy.txt", "#images")?
+    b.fill("composer.text", "Remember the color teal for me. This is no quest and there is nothing to do. Reply with only the word noted.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    move_done(mut b)?
+    // A God has no shell. What it is stands in files of its own, which people write on its page.
+    let bot = walls_bot(w, god)?
+    walls_connected(mut b, w, ["Bot server"])?
+    b.open("${w.origin}/b/$bot/edit/SOUL.md")?
+    b.fill("files.text", "I guard the harbor. The tide word is anchor.\n")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.see("Saved SOUL.md.")?
+    let home = "${w.folder}/bots/data/bots/$bot"
+    if !(std.sys.Fs.read_text("$home/repo/SOUL.md") ?? "").contains("anchor") { fail Fault.Wrong("The file of the God is not on the shared server, so its move would prove nothing") }
+    b.open("${w.origin}/t/$god")?
+
+    b.step("The new server goes away in the middle: the God stays whole where it is")?
+    walls_move(mut b, "Acme gods")?
+    let _ = move_shell(w, w.folder, "box/podman pause ichor-bots-${boxes.mark}-gods")?
+    let kept = try walls_kept(mut b, w, god, home)
+    let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
+    kept?
+
+    b.step("Again, and Ichor itself restarts in the middle: the move goes on by itself")?
+    walls_connected(mut b, w, ["Acme gods"])?
+    b.open("${w.origin}/t/$god")?
+    walls_move(mut b, "Acme gods")?
+    let _ = move_shell(w, w.folder, "box/podman pause ichor-bots-${boxes.mark}-gods")?
+    b.see("Moving to Acme gods", "#moving")?
+    // An open page complains while nobody answers.
+    b.open("about:blank")?
+    let restarted = try w.restart_brain()
+    let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
+    restarted?
+    b.open("${w.origin}/t/$god")?
+    b.see("to Acme gods", "#turns .note")?
+    b.see("Bot server deletes the files that it had", "#turns .note")?
+    b.see("The old server has deleted the files of this thread.", "#turns .note")?
+    b.look("walls-god-moved")?
+    if walls_host(w, god)? != w.host_id("Acme gods")? { fail Fault.Wrong("The chat of the God still belongs to the shared server") }
+
+    b.step("The God has its files, its attached file and its conversation, and the old server has nothing of them")?
+    let there = walls_inside(w, boxes, "gods", "ichor", "cd ~/.local/share/ichor-agent/data; cat bots/$bot/repo/SOUL.md; cat attachments/*/*/buoy.txt; git -C bots/$bot/repo log --oneline")?
+    if !there.contains("anchor") || !there.contains("walnut") || !there.contains("SOUL.md") { fail Fault.Wrong("Not everything of the God came along: $there") }
+    if std.sys.Fs.exists(home) ?? true { fail Fault.Wrong("The old server still has the folder of the God: $home") }
+    let left = move_shell(w, "${w.folder}/bots", "grep -rlaE 'tide word|buoy word|color teal' . 2>/dev/null || true")?
+    if !left.is_empty() { fail Fault.Wrong("The old server still has files of the God: $left") }
+    b.open("${w.origin}/b/$bot/files/SOUL.md")?
+    b.see("The tide word is anchor.", "#main")?
+    b.open("${w.origin}/t/$god")?
+    b.fill("composer.text", "This is no quest. Which color should you remember for me? Answer with that one word.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    move_done(mut b)?
+    b.wait_for("the God knows its conversation on the new server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('teal')")?
+
+    b.step("The server of a God gets only the values of its own workspace")?
+    walls_signal(w, boxes, "gods", "STOP")?
+    let sent = w.direct(by_cookie(w.cookie), .Post, "/t/$god/say", "text=Reply+with+only%3A+no.")?
+    let raw = try walls_orders(w, boxes, "gods")
+    walls_signal(w, boxes, "gods", "CONT")?
+    let order = raw?
+    if sent.status != 200 || !order.contains(LANTERN_WORD) { fail Fault.Wrong("The order for the God lacks the values of its own workspace, so the check would prove nothing: ${sent.status}") }
+    if order.contains(ZOO_WORD) { fail Fault.Wrong("The server of the God of Acme gets a secret of Zoo") }
+}
+
+/// Opens the dialog and starts the move. The model waits for the next message.
+priv fn walls_move(mut b: Browser, to: str) needs { Drive } fails { Fault } {
+    close_menus(mut b)?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text(to.clone()))?
+    b.see("Other workspaces work on", "#move-thread")?
+    if b.read("String(document.querySelector('[data-c=\"move.wipe\"]').checked ?? document.querySelector('[data-c=\"move.wipe\"]').getAttribute('aria-checked') === 'true')")? != "true" { fail Fault.Wrong("A shared server would keep the files without a question") }
+    b.look("walls-move")?
+    b.click("move.go")?
+    b.click_for("move.save", .Sends("/move/start"))?
+}
+
+/// The move waits for the server, a person takes it back, and the God works on as if nothing had been.
+priv fn walls_kept(mut b: Browser, w: World, god: str, home: str) needs { Drive } fails { Fault } {
+    let before = b.patience_ms
+    b.patience_ms = 120_000
+    b.see("Acme gods does not answer right now. The move goes on as soon as it does.", "#moving")?
+    b.look("walls-waits")?
+    b.patience_ms = before
+    b.click_for("move.keep", .Gone("Moving to Acme gods"))?
+    if walls_host(w, god)? != "ho_bots" { fail Fault.Wrong("The God does not belong to the old server any more") }
+    if !(std.sys.Fs.read_text("$home/repo/SOUL.md") ?? "").contains("anchor") { fail Fault.Wrong("The old server lost the file of the God") }
+    b.fill("composer.text", "This is no quest. Which color should you remember for me? Answer with that one word.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    move_done(mut b)?
+    b.wait_for("the God answers on the old server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('teal')")?
+}
+
+priv fn walls_secret(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", name)?
+    b.fill("secrets.value", value)?
+    b.click_for("secrets.save", .Text(name.clone()))?
+}
+
+/// Holds the agent of a container, or lets it go on.
+priv fn walls_signal(w: World, x: Boxes, name: str, signal: str) needs { Drive } fails { Fault } {
+    let _ = walls_inside(w, x, name, "ichor", "pkill -$signal -f 'run --brain '")?
+}
+
+/// The orders that Ichor has for a server right now, as the server gets them.
+priv fn walls_orders(w: World, x: Boxes, name: str) -> str needs { Drive } fails { Fault } {
+    walls_inside(w, x, name, "root", "curl -sN --max-time 6 -H \"Authorization: Bearer $$(cat /secrets/bots-token)\" ${w.origin}/agent/orders || true")?
+}
+
+/// What Ichor sends to a server for a new thread in the repository and for one without. Both are stopped after that.
+priv fn walls_order(w: World, x: Boxes, name: str, workspace: str, model: str) -> str needs { Drive } fails { Fault } {
+    // Both workspaces have a project with this name.
+    let project = ""
+    for raw in w.documents("projects")? {
+        let p = std.json.decode<brain.Project>(raw) catch { _ => continue }
+        if p.workspace == workspace && p.url.contains(WALLS_REPOSITORY) { project = p.id.clone() }
+    }
+    if project.is_empty() { fail Fault.Wrong("The workspace $workspace has no project for $WALLS_REPOSITORY") }
+    walls_signal(w, x, name, "STOP")?
+    let made = try {
+        let one = w.start_thread(project, "Reply with only: no.", model, ["--workspace", workspace.clone()])?
+        let two = w.start_thread("-", "Reply with only: no.", model, ["--workspace", workspace.clone()])?
+        let raw = walls_orders(w, x, name)?
+        for id in [one, two] { let _ = w.direct(by_cookie(w.cookie), .Post, "/t/$id/stop", "")? }
+        raw
+    }
+    walls_signal(w, x, name, "CONT")?
+    made?
+}
+
+/// Adds a server in Ichor and writes what `up.sh` needs for its container.
+priv fn walls_box(mut b: Browser, w: World, x: Boxes, name: str, title: str, role: str, only: str, mirror: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", title)?
+    if role == "Gods" { b.choose("host.role", role)? }
+    b.choose("host.workspace-only", only)?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    let token = b.read("document.querySelector('#new-token .token').textContent.trim()")?
+    let folder = "box/home/ichor/secrets/bots-${x.mark}-$name"
+    make_folder("${w.folder}/$folder")?
+    w.write("$folder/bots-token", "$token\n")?
+    let env = w.claude_env.clone()
+    env.append_move(["ANTHROPIC_MODEL=haiku", "ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}", "ICHOR_RUN_MODELS=claude/haiku,claude/-", "ICHOR_RELEASES=$mirror", "ICHOR_AGENT_VERSION=$NEW_VERSION"])
+    w.write("$folder/env", "${std.text.join(env, "\n")}\n")?
+    w.write("box/home/ichor/settings", "ICHOR_CONTAINER='${x.podman}'\nICHOR_BRAIN='${w.origin}'\nICHOR_BOTS='bots:${x.mark}-acme bots:${x.mark}-zoo'\nICHOR_BOTS_CPUS=2\nICHOR_BOTS_MEMORY=2G\n")?
+}
+
+priv fn walls_connected(mut b: Browser, w: World, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    let before = b.patience_ms
+    b.patience_ms = 90_000
+    for name in names { b.wait_for("$name is connected", "(t => t.includes('Linux') && !t.includes('Connecting'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes(${quoted(name)}))?.innerText ?? 'Connecting')")? }
+    b.patience_ms = before
+}
+
+priv fn walls_inside(w: World, x: Boxes, name: str, user: str, script: str) -> str needs { Drive } fails { Fault } {
+    w.write("box/look.sh", script)?
+    // On a machine with much work Podman sometimes loses the end of a command that is over. Then it is asked again.
+    for _ in 0..3 {
+        let said = try move_shell(w, w.folder, "box/podman exec -i -u $user ichor-bots-${x.mark}-$name bash -s < box/look.sh")
+        match said {
+            .Ok(text) => return text.clone()
+            .Err(.Wrong(why)) if why.contains("timed out waiting for file") => nap(2000)
+            .Err(why) => fail why.clone()
+        }
+    }
+    fail Fault.Wrong("Podman loses the end of every command in the container $name")
+}
+
+/// The God of a chat.
+priv fn walls_bot(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) catch { _ => continue }
+        if t.id == thread { return t.bot }
+    }
+    fail Fault.Wrong("The thread $thread is not in the database")
+}
+
+priv fn walls_host(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) catch { _ => continue }
+        if t.id == thread { return t.host }
+    }
+    fail Fault.Wrong("The thread $thread is not in the database")
+}

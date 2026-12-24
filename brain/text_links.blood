@@ -1,0 +1,86 @@
+/// Links in the texts of a thread. A link to a thread shows what it leads to, and every link to a file
+/// or a page has a menu. `web/links.js` asks for the titles after a text is on the page, because they change and the text
+/// does not.
+namespace brain
+
+/// What a link leads to. `go` is the page of Ichor for it, when there is one.
+@derive(std.Json)
+priv struct LinkAbout { url: str, kind: str, title: str, state: str = "", tone: str = "", go: str = "", more: str = "" }
+
+/// `/links` with one field `url` for each link. An unknown one is left out, and one that is still being looked up too.
+pub fn World.text_links_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let out: Vec<LinkAbout> = []
+    let seen: u64 = 0
+    for f in q.sent {
+        if f.0 != "url" { continue }
+        seen += 1
+        if seen > 100 { break }
+        if w.thread_link(q, f.1) is .Some(a) { out.push(move a) }
+    }
+    .Data(std.json.encode(out))
+}
+
+/// A thread that this person may see, in any workspace that they may enter.
+priv fn World.thread_link(w: World, q: Req, url: str) -> Option<LinkAbout> needs { std.sys.Clock } {
+    let own = if url.starts_with(w.origin) { url[w.origin.len()..url.len()].clone() } else { url.clone() }
+    if !own.starts_with("/t/") { return .None }
+    let id = own[3..own.len()].clone().split("?")[0].clone().split("#")[0].clone().split("/")[0].clone()
+    let t = w.threads.rows.get_cloned(w.room_behind(id))?
+    if !w.may_enter(q.user, t.workspace) { return .None }
+    let place = if w.projects.find(t.project) is .Some(p) { p.name.clone() } else if w.bots.find(t.bot) is .Some(b) { b.name.clone() } else { "" }
+    let more = "${model_words(t)}${if place.is_empty() { "" } else { " · $place" }} · ${kit.ago(t.updated, now())}"
+    .Some(LinkAbout { url: url.clone(), kind: "thread", title: t.title.clone(), state: word_of(t), tone: tone_of(t).word(), go: own, more })
+}
+
+priv fn model_words(t: Thread) -> str { if t.model.is_empty() { "Default model" } else { t.model.clone() } }
+
+// --- Menus ---
+
+/// The whole path of a file on its server, when the agent has said where the folder of the thread is.
+priv fn World.whole_path(w: World, t: Thread, path: str) -> str {
+    if path.starts_with("/") { return path.clone() }
+    let root = w.pref(.Thread(t.id.clone()), "folder")
+    if root.is_empty() { "" } else { "$root/$path" }
+}
+
+/// `/menu/filelink/<thread>?path=...&line=...`
+pub fn World.file_link_menu(w: World, q: Req) -> Option<http.SafeHtml> {
+    let t = w.threads.rows.get_cloned(q.at(2))?
+    let path = q.asked("path")
+    if path.is_empty() { return .None }
+    let s = Shelf { kind: "t", id: t.id.clone() }
+    let line = q.asked("line")
+    let whole = w.whole_path(t, path)
+    let kept = !t.project.is_empty() || !t.bot.is_empty()
+    let suffix = if line.is_empty() { "" } else { "&line=$line" }
+    let parent = std.path.parent(path) ?? ""
+    .Some(kit.choices(file_name_of(path), "", [
+        kit.Choice { control: "file-menu.open", label: "Open", sign: "file/sky", act: .Go("${s.page("view", path)}$suffix") }
+        kit.Choice { control: "file-menu.edit", label: "Open in the editor", sign: "edit/teal", act: .Go(s.page("edit", path)) }
+        kit.Choice { control: "file-menu.folder", label: "Show in its folder", sign: "folder/teal", act: .Go(s.page("list", parent)) }
+        kit.Choice { control: "file-menu.browser", label: "Open in the browser", sign: "globe/blue", act: .Here("window.open(${std.json.encode(s.raw(path))}, '_blank', 'noopener')") }
+        kit.Choice { control: "file-menu.diff", label: "Open its changes", sign: "diff/green", act: .Go("/t/${t.id}?panel=changes"), off: if kept { "" } else { "This thread has no repository" } }
+        kit.Choice { control: "file-menu.whole", label: "Copy full path", apart: true, act: .Here("ichor.links.copy(${std.json.encode(whole)}, 'Path copied')"), off: if whole.is_empty() { "Known after the next turn" } else { "" } }
+        kit.Choice { control: "file-menu.path", label: "Copy relative path", act: .Here("ichor.links.copy(${std.json.encode(if path.starts_with("/") { w.short_path(t, path) } else { path })}, 'Path copied')") }
+        kit.Choice { control: "file-menu.text", label: "Copy the file", act: .Here("ichor.links.copyFile(${std.json.encode(s.raw(path))})") }
+    ], []))
+}
+
+priv fn World.short_path(w: World, t: Thread, path: str) -> str {
+    let root = w.pref(.Thread(t.id.clone()), "folder")
+    if !root.is_empty() && path.starts_with("$root/") { path[root.len() + 1..path.len()].clone() } else { path.clone() }
+}
+
+/// `/menu/link/<thread>` with the address in the field `url`.
+pub fn World.web_link_menu(w: World, q: Req) -> Option<http.SafeHtml> {
+    let url = q.field("url")
+    if !url.starts_with("https://") && !url.starts_with("http://") { return .None }
+    let t = w.threads.rows.get_cloned(q.at(2))?
+    let word = std.json.encode(url)
+    let list: Vec<kit.Choice> = [
+        kit.Choice { control: "link-menu.open", label: "Open in a new tab", sign: "out", act: .Here("window.open($word, '_blank', 'noopener')") }
+        kit.Choice { control: "link-menu.browser", label: "Open in the browser of the thread", sign: "globe/blue", act: .Here("ichor.links.inPanel($word)"), off: if t.host.is_empty() { "This thread has no server yet" } else { "" } }
+        kit.Choice { control: "link-menu.copy", label: "Copy link", sign: "files", act: .Here("ichor.links.copy($word, 'Link copied')") }
+    ]
+    .Some(kit.choices(short(url, 60), "", list, []))
+}

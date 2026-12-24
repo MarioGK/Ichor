@@ -17,7 +17,15 @@ pub fn serve_hands(crew: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Cloc
     loop {
         let next = crew.browsers.hands.recv() catch { _ => break }
         let why = try { use_hand(crew, next)?; "" } catch { Refused { text } => text }
-        crew.browsers.state.with { mut s => s.hand_done(next.thread, next.what is .Look { .. }, why) }
+        crew.browsers.state.with { mut s =>
+            s.hand_done(next.thread, next.what is .Look { .. }, why)
+            if next.what is .Prepare { request } && s.watches.remove(next.thread) is .Some(w) {
+                w.prepared = request.clone()
+                w.setup_error = why.clone()
+                if why.is_empty() { w.note = "The browser is ready." }
+                s.watches.insert(next.thread.clone(), move w)
+            }
+        }
         continue
     }
 }
@@ -27,6 +35,9 @@ fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str
     if !look {
         w.note = why.clone()
         w.moved = browser_now()
+        // A link in a terminal can arrive before the panel's first Look.
+        // Keep its result until the panel subscribes.
+        if w.until < w.moved { w.until = w.moved + LOOK_MS }
         w.next = 0
     }
     s.watches.insert(thread.clone(), move w)
@@ -34,6 +45,7 @@ fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str
 
 fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match o.what {
+        .Prepare { .. } => { prepare_browser(crew)?; return }
         .Look { all } => {
             if !crew.browsers.state.with({ mut s => s.look(o.thread, all) }) { return }
             // Only the first look asks for the folder, because that can take a moment.
@@ -78,8 +90,8 @@ fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, st
 /// Renews a look. Returns whether it is a new one.
 fn BrowserState.look(mut s: BrowserState, thread: str, all: bool) -> bool needs { std.sys.Clock } {
     let now = browser_now()
-    let fresh = !s.watches.contains(thread)
     let w = s.watches.remove(thread) ?? BrowserWatch {}
+    let fresh = w.folder.is_empty()
     if fresh || all || w.until < now {
         w.picture = ""
         w.said = ""
@@ -95,6 +107,7 @@ fn BrowserState.hold(mut s: BrowserState, thread: str, on: bool) {
     let .Some(i) = s.space_at(thread) else { return }
     if s.spaces[i].held == on { return }
     s.spaces[i].held = on
+    if on { s.discard_recording(thread) }
     s.spaces[i].news.push(if on { "A person took the browser over." } else { "A person used the browser and gave it back. The page can be another one now." })
 }
 
@@ -146,7 +159,7 @@ fn BrowserState.looks_due(mut s: BrowserState, now: u64) -> Vec<str> {
     out
 }
 
-fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Fs, std.sys.Clock } {
+fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let .Some(w) = crew.browsers.state.with({ mut s => s.watches.get_cloned(thread) }) else { return }
     let _ = try crew.browsers.adopt(thread)
     crew.browsers.learn_title(thread)
@@ -186,7 +199,7 @@ fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Fs, std.sys.Clo
 }
 
 fn BrowserState.view_of(s: BrowserState, thread: str, w: BrowserWatch) -> wire.BrowserView {
-    let v = wire.BrowserView { thread: thread.clone(), apps: w.apps.clone(), note: w.note.clone() }
+    let v = wire.BrowserView { thread: thread.clone(), apps: w.apps.clone(), note: w.note.clone(), prepared: w.prepared.clone(), setup_error: w.setup_error.clone() }
     if v.note.is_empty() && s.phase == .Starting { v.note = s.note.clone() }
     let .Some(i) = s.space_at(thread) else { return v }
     v.held = s.spaces[i].held
@@ -252,7 +265,7 @@ fn measure_browser(crew: Crew) needs { std.sys.Fs, std.sys.Clock } {
 
 /// Deletes what the browser keeps for a finished thread.
 pub fn forget_browser(crew: Crew, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
-    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } => thread.clone(), _ => return }
+    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } | .Beside { thread } => thread.clone(), _ => return }
     if !(try check_id(thread)).is_ok() { return }
     crew.browsers.close_space(crew.setup, thread)
     let _ = try std.sys.Fs.remove_tree(browser_folder(crew.setup, thread))

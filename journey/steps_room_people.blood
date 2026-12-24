@@ -1,0 +1,407 @@
+namespace journey
+
+priv fn room_create(mut b: Browser, w: World, name: str, god: str = "") -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/rooms?new=1")?
+    b.fill("room-new.name", name)?
+    if !god.is_empty() { b.pick("room-new.bot", god, .Any)? }
+    b.click_for("room-new.save", .Page("/t/th_"))?
+    b.see(name, "#head")?
+    b.read("location.pathname.split('/').pop()")?
+}
+
+priv fn room_invited(mut b: Browser, mut guest: Browser, room: str, name: str, again: str = "") needs { Drive, http.HostLookup } fails { Fault } {
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.click_for("room.invite", .Text("Send this private link"))?
+    let link = b.read("document.getElementById('room-link').textContent")?
+    b.click_for("room.copy", .Text("Copied"))?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    guest.open(link)?
+    guest.fill("pair.name", name)?
+    if again.is_empty() { guest.click_for("pair.next", .Page("/t/$room"))? }
+    else {
+        // Both join forms are already open when the first one is submitted.
+        let second = Browser.start(again, "${b.shots}/room-second")?
+        defer Browser.stop(move second)
+        second.open(link)?
+        second.fill("pair.name", "Kai")?
+        guest.click_for("pair.next", .Page("/t/$room"))?
+        second.allow_status(401)
+        second.click_for("pair.next", .Sends("/pair/use"))?
+        second.see("This link was used already", "#pair-wrong")?
+        room_denied(mut second, "/t/$room", false, 401)?
+        b.gone("Kai", "#room-here")?
+        b.include_device(mut second)?
+    }
+    guest.see(name, "room.profile")?
+    guest.see("Journey", "#room-here")?
+    b.see(name, "#room-here")?
+    if guest.read("String(!!document.querySelector('#side,#picker,[data-c=\"room.open\"]'))")? != "false" { fail Fault.Wrong("A guest received workspace navigation") }
+}
+
+priv fn room_denied(mut guest: Browser, path: str, post: bool = false, want: u64 = 404) needs { Drive } fails { Fault } {
+    guest.allow_status(want)
+    let options = if post { "{method:'POST',body:new URLSearchParams({text:'go'})}" } else { "{}" }
+    let status = guest.read("fetch(${std.json.encode(path)},$options).then(r=>{r.body?.cancel();return String(r.status)})")?
+    if status != "$want" { fail Fault.Wrong("$path answered $status to a room participant, expected $want") }
+    guest.allow_status(0)
+}
+
+priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Invite a second person into one of two rooms")?
+    b.open("${w.origin}/fleet")?
+    b.patience_ms = 60_000
+    let connected = try b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")
+    b.patience_ms = 15_000
+    connected?
+    let guest = Browser.start("${w.folder}/room-member", "${b.shots}/room-member")?
+    defer Browser.stop(move guest)
+    let private_room = room_create(mut b, w, "Private workshop")?
+    b.attach("composer.attach", [std.sys.Fs.resolve("web/app-192.png") catch { _ => fail Fault.Wrong("Missing private attachment") }])?
+    b.fill("composer.text", "Workshop drawing")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the owner can open the private picture", "document.querySelector('#turns .sent-files img')?.naturalWidth===192")?
+    let private_file = b.read("document.querySelector('#turns .sent-files img').getAttribute('src')")?
+    let room = room_create(mut b, w, "Harbor planning")?
+    room_invited(mut b, mut guest, room, "Mira", "${w.folder}/room-second")?
+    b.proves("ichor.room.link")
+    b.step("Direct browser requests cannot cross room boundaries")?
+    room_denied(mut guest, private_file)?
+    // The same invitation action that just admitted Mira is owner-only.
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.click_for("room.invite", .Text("Unused link"))?
+    b.click_for("room.cancel", .Gone("Unused link"))?
+    b.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing owner portrait") }])?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    for url in ["/t/$private_room", "/api/threads/$private_room", "/settings/accounts", "/files/$room", "/b", "/m", "/p", "/search"] { room_denied(mut guest, url)? }
+    for url in ["/rooms/$private_room/message", "/rooms/$room/invite", "/t/$room/say", "/rooms/$room/stop", "/rooms/$room/add", "/attach/$private_room", "/rooms/$private_room/suggest", "/composer/suggest"] { room_denied(mut guest, url, true)? }
+    for topic in ["thread:$room", "gather:$private_room", "here:$private_room"] { room_denied(mut guest, "/live?on=$topic", false, 403)? }
+    b.proves("ichor.room.access")
+    b.step("Mira updates her own picture. Both browsers see typing and the submitted message")?
+    let picture = "web/leaders/small/006.webp"
+    guest.click_for("room.profile", .Text("Your picture"))?
+    guest.attach("room.picture", [std.sys.Fs.resolve(picture) catch { _ => fail Fault.Wrong("Missing profile picture") }])?
+    guest.click_for("room-profile.close", .Gone("Your picture"))?
+    b.wait_for("both people are present with Mira’s picture", "document.querySelectorAll('#room-here [title=Here]').length===2 && document.querySelector('[data-call=Mira] img')?.naturalWidth===80")?
+    guest.wait_for("both browsers are here", "document.querySelectorAll('#room-here [title=Here]').length===2")?
+    guest.fill("composer.text", "@Jou")?
+    guest.pick("composer.mention", "Journey", .Any)?
+    if guest.value("composer.text")? != "@Journey " { fail Fault.Wrong("Guest could not mention the owner") }
+    guest.fill("composer.text", "@Journey The pier opens at eight.")?
+    b.see("is typing", "#room-here")?
+    b.wait_for("Mira's draft stays on her device", "!document.documentElement.outerHTML.includes('The pier opens')")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    if guest.read("location.search")? != "" { fail Fault.Wrong("A message changed the room address") }
+    b.see("The pier opens at eight.", "#turns")?
+    b.gone("is typing", "#room-here")?
+    b.see("Mira mentioned you", ".room-alert")?
+    guest.see("The pier opens", "#shared-messages")?
+    b.wait_for("Mira’s message has her picture", "document.querySelector('#turns .from img.room-face')?.naturalWidth===80")?
+    guest.wait_for("the same picture is on the shared message", "document.querySelector('#shared-messages img.room-face')?.naturalWidth===80")?
+    b.fill("composer.text", "@Mi")?
+    b.pick("composer.mention", "Mira", .Any)?
+    if b.value("composer.text")? != "@Mira " { fail Fault.Wrong("Missing person mention") }
+    b.fill("composer.text", "@Mira I’ll bring the tide chart.")?
+    guest.see("is typing", "#room-here")?
+    guest.wait_for("the owner's draft stays on their device", "!document.documentElement.outerHTML.includes('bring the tide chart')")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.see("I’ll bring the tide chart.", "#shared-messages")?
+    b.wait_for("my reply has my picture", "document.querySelector('#turns .room-own .from img.room-face')?.naturalWidth===80")?
+    guest.wait_for("the incoming message has the owner's picture", "document.querySelector('.shared-message:not(.room-own) img.room-face')?.naturalWidth===80")?
+    b.proves("ichor.room.identity")
+    b.wait_for("Mira is on the left with her photo and only my reply is on the right", """
+        (() => {
+            const rows = [...document.querySelectorAll('#turns .mine[data-author]')]
+            const mira = rows.find(x => x.innerText.includes('The pier opens'))
+            const mine = rows.find(x => x.innerText.includes('bring the tide chart'))
+            if (!mira || !mine || !mira.querySelector('.from img.room-face')?.naturalWidth) return false
+            const box = mira.closest('.turn').getBoundingClientRect()
+            const left = mira.getBoundingClientRect(), right = mine.getBoundingClientRect()
+            const face = mira.querySelector('.from img.room-face').getBoundingClientRect()
+            return face.width > 0 && face.right <= left.left && left.left < box.left + 54 && right.right > box.right - 54 &&
+              left.left < right.left && left.right < right.right
+        })()
+        """)?
+    guest.wait_for("Mira sees her own message on the right", """
+        (() => {
+            const own = document.querySelector('.room-own .shared-body'), other = document.querySelector('.shared-message:not(.room-own) .shared-body')
+            return own?.innerText.includes('The pier opens') && other?.innerText.includes('tide chart') &&
+              own.getBoundingClientRect().left > other.getBoundingClientRect().right
+        })()
+        """)?
+    b.proves("ichor.room.alignment")
+    guest.gone("is typing", "#room-here")?
+    b.proves("ichor.room.presence")
+    guest.see("Journey mentioned you", ".room-alert")?
+    b.proves("ichor.room.mentions")
+    b.step("Send a picture and a document from the same composer as the owner")?
+    let document = "${w.folder}/tide.txt"
+    std.sys.write_text(document, "High water at noon.") catch { _ => fail Fault.Wrong("Cannot prepare attachment") }
+    guest.attach("composer.attach", [document])?
+    ask_page(mut guest, "a pasted picture joins the document", """
+        const data = new DataTransfer()
+        const image = await fetch('/web/app-192.png').then(r => r.blob())
+        data.items.add(new File([image], 'harbor.png', {type: 'image/png'}))
+        document.querySelector('[data-c="composer.text"]').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}))
+        return document.querySelectorAll('#images .chip').length === 2
+        """)?
+    guest.fill("composer.text", "Here’s the schedule.")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    b.see("tide.txt", "#turns .sent-files")?
+    guest.wait_for("shared image rendered", "document.querySelector('#shared-messages .sent-files img')?.naturalWidth===192")?
+    if guest.read("fetch(document.querySelector('a[title=\"tide.txt\"]').href).then(r=>r.text())")? != "High water at noon." { fail Fault.Wrong("Wrong file received") }
+    guest.pick("room.download", "tide.txt", .Any)?
+    let raw = guest.read("document.querySelector('a[title=\"tide.txt\"]').pathname")?
+    room_denied(mut guest, "$raw?pack=1")?
+    b.proves("ichor.room.attachments")
+    guest.look("shared-room")?
+    b.look("owner-room")?
+    b.step("Send sound and film with the room composer, then play both in the room")?
+    let sound = std.sys.Fs.resolve("journey/samples/bell.wav") catch { _ => fail Fault.Wrong("Missing sound") }
+    let film = std.sys.Fs.resolve("journey/samples/boat.webm") catch { _ => fail Fault.Wrong("Missing film") }
+    guest.attach("composer.attach", [sound, film])?
+    guest.click_for("composer.send", .Sends("/message"))?
+    b.see("boat.webm", "#turns .sent-files")?
+    b.see("bell.wav", "#turns .sent-files")?
+    guest.wait_for("the players load the recordings", "document.querySelector('.shared-body audio')?.duration > 0.2 && document.querySelector('.shared-body video')?.videoWidth === 48")?
+    for kind in ["audio", "video"] {
+        let player = "document.querySelector('.shared-body $kind')"
+        guest.wait_for("focus the $kind player", "(p => { p.muted = true; p.focus(); return document.activeElement === p })($player)")?
+        guest.press(" ")?
+        guest.wait_for("the $kind plays", "$player.played.length > 0 && $player.currentTime > 0")?
+    }
+    b.proves("ichor.room.media")
+    b.step("Remove Mira while her room is still open")?
+    b.click_for("room.open", .Text("Invite someone"))?
+    guest.allow_status(401)
+    b.pick("room.exclude", "Mira", .Sends("/exclude/"))?
+    b.gone("Mira", "#room-here")?
+    guest.wait_for("the former participant lost the live feed", "!document.querySelector('#shared-messages') && !!document.querySelector('[data-c=\"login.start\"]')")?
+    room_denied(mut guest, "/t/$room", false, 401)?
+    room_denied(mut guest, raw, false, 401)?
+    room_denied(mut guest, "/rooms/$room/message", true, 401)?
+    b.proves("ichor.room.remove")
+    b.include_device(mut guest)?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+}
+
+priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Address an invitation to a verified account and revoke it")?
+    let word = brain.random_hex(32)
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    let unverified = brain.random_hex(32)
+    w.write_people([
+        brain.User { id: "us_dara", email: "dara@example.org", email_verified: true, name: "Dara", since: at },
+        brain.User { id: "us_invitee", email: "invitee@example.org", email_verified: false, name: "Kai", since: at }
+    ], [
+        (word.clone(), brain.Session { id: "", user: "us_dara", kind: "room", limited: true, until: at + 86_400_000 }),
+        (unverified.clone(), brain.Session { id: "", user: "us_invitee", kind: "room", limited: true, until: at + 86_400_000 })
+    ])?
+    w.start_brain()?
+    let guest = Browser.start("${w.folder}/room-email", "${b.shots}/room-email")?
+    defer Browser.stop(move guest)
+    guest.cookie(w.origin, "ichor_session", word)?
+    let room = room_create(mut b, w, "Evening crew")?
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.fill("room.email", "invitee@example.org")?
+    b.click_for("room.invite", .Text("Only invitee@example.org can join"))?
+    b.wait_for("the draft has the right recipient and room address", "decodeURIComponent(document.querySelector('[data-c=\"room.mail\"]').href).startsWith('mailto:invitee@example.org?') && document.querySelector('#room-link').textContent.endsWith('/t/$room')")?
+    b.click_for("room.mail", .Text("If no draft opened"))?
+    if w.direct(by_cookie(word), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An invitation to someone else admitted Dara") }
+    if w.direct(by_cookie(unverified), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An unverified address admitted Kai") }
+    b.click_for("room.cancel", .Gone("Only invitee@example.org can join"))?
+    b.fill("room.email", "Dara@example.org")?
+    b.click_for("room.invite", .Text("Only dara@example.org can join"))?
+    let link = b.read("document.getElementById('room-link').textContent")?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    guest.open(link)?
+    guest.see("Dara", "room.profile")?
+    guest.fill("composer.text", "Evening shift confirmed.")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    b.see("Evening shift confirmed.", "#turns")?
+    b.see("Dara", "#turns .from")?
+    room_denied(mut guest, "/settings/accounts")?
+    b.proves("ichor.room.email")
+    b.step("A mention in another invited room opens it and the profile lists both rooms")?
+    let second = room_create(mut b, w, "Morning crew")?
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.fill("room.email", "dara@example.org")?
+    b.click_for("room.invite", .Text("Only dara@example.org can join"))?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    b.fill("composer.text", "@Dara Can you cover the morning shift?")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.click_for("room.notice", .Page("/t/$second"))?
+    guest.see("Can you cover", "#shared-messages")?
+    guest.click_for("room.profile", .Text("Evening crew"))?
+    guest.click_for("room.switch", .Page("/t/$room"))?
+    guest.see("Evening shift confirmed.", "#shared-messages")?
+    guest.allow_status(401)
+    guest.click_for("room.profile", .Text("Sign out"))?
+    guest.click_for("room.logout", .Text("Sign in with TerraScale"))?
+    b.include_device(mut guest)?
+    b.step("Accept a first invitation with a new TerraScale account")?
+    fail Fault.Missing("Verified email acceptance needs a second real TerraScale OAuth account and its approval.")
+}
+
+/// Read the same event stream as the guest page, starting before the first request.
+/// Keep the unrendered bytes too: even a field that never reaches the screen must be public.
+priv fn room_watch(mut guest: Browser) needs { Drive } fails { Fault } {
+    ask_page(mut guest, "a second reader follows the guest's live topics", """
+        const response = await fetch(document.getElementById('live').dataset.live, {headers:{Accept:'text/event-stream'}, cache:'no-store'})
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) return false
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+        window.roomStream = {reader, text:'', error:''}
+        ;(async () => {
+            for (;;) {
+                const {value,done} = await reader.read()
+                if (done) break
+                roomStream.text += value
+            }
+        })().catch(e => { roomStream.error = String(e) })
+        return true
+        """)?
+}
+
+priv fn room_check_public(mut guest: Browser, w: World, room: str, running: bool) needs { Drive } fails { Fault } {
+    let marker = if running { "Under way" } else { "Waiting for approval" }
+    guest.wait_for("the captured stream includes the roster and the live Quest", "roomStream.text.includes('room-here') && roomStream.text.includes('quest-card') && roomStream.text.includes('$marker')")?
+    let result = guest.read("""
+        (async () => {
+            if (roomStream.error) return roomStream.error
+            const page = await fetch(location.pathname, {cache:'no-store'})
+            if (!page.ok) return 'No guest page'
+            const html = await page.text()
+            if (!html.includes('quest-card')) return 'Missing Quest in fresh guest page'
+            for (const [where, text] of [['guest page', html], ['guest DOM', document.documentElement.outerHTML], ['guest stream', roomStream.text]]) {
+                if (text.includes(${std.json.encode(w.folder)}) || /[/](?:tmp|home|Users|var|srv|root|opt|scratch|workspaces)[/]|[A-Za-z]:\\\\/i.test(text)) return where + ': server path'
+                if ((text.match(/th_[A-Za-z0-9_-]+/g) || []).some(id => id !== '$room')) return where + ': private thread id'
+                if (/Bot server|Work server|ho_bots|ho_workers/i.test(text)) return where + ': server name or id'
+            }
+            return 'public'
+        })()
+        """)?
+    if result != "public" { fail Fault.Wrong(result) }
+}
+
+priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Two workspaces each lend a God to a room")?
+    b.patience_ms = 60_000
+    let model = "claude/${w.model(.Claude)?}"
+    let homes: Vec<str> = []
+    for name in ["Beacon", "Mariner"] {
+        let _ = b.call_god(w, name, "Harbor work. Use $model for the entire Party, in scratch folders only.", model)?
+        homes.push(b.read("location.pathname")?)
+        quest_model_only(mut b, w, model)?
+    }
+    b.open("${w.origin}${homes[0]}")?
+    let room = room_create(mut b, w, "Joint planning", "Beacon")?
+    b.click_for("room.open", .Text("People and Gods"))?
+    b.choose("room.other", "Mariner")?
+    b.click_for("room.bring", .Sends("/add"))?
+    b.see("Mariner", "#room-here")?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    let guest = Browser.start("${w.folder}/room-quest", "${b.shots}/room-quest")?
+    defer Browser.stop(move guest)
+    room_invited(mut b, mut guest, room, "Rae")?
+    guest.click_for("room.profile", .Text("Your picture"))?
+    guest.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/003.webp") catch { _ => fail Fault.Wrong("Missing portrait") }])?
+    guest.click_for("room-profile.close", .Gone("Your picture"))?
+    b.wait_for("Rae's portrait reaches the owner", "document.querySelector('[data-call=Rae] img')?.naturalWidth===80")?
+    for home in homes { room_denied(mut guest, home)?; room_denied(mut guest, "$home/say", true)? }
+    room_watch(mut guest)?
+    b.fill("composer.text", "@Rae We can move the records once the harbor closes.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.see("harbor closes", "#shared-messages")?
+    guest.fill("composer.text", "@Journey I’ll check the tide tables.")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    guest.see("tide tables", "#shared-messages")?
+    let request = "@Mariner Plan LOWTIDE, a large migration of our harbor records. Wait for the owner’s go. Then write a migration checklist in a scratch folder only. Never touch live data."
+    guest.fill("composer.text", request)?
+    guest.click_for("composer.send", .Sends("/message"))?
+    for target in ["Beacon", "Mariner"] { guest.see(target, "#room-here")? }
+    guest.see("Answers", "#room-here [data-call=Mariner]")?
+    b.see("Answers", "#room-here [data-call=Mariner]")?
+    b.proves("ichor.room.gods")
+    b.step("The same attributed Quest appears in the room and Mariner’s workspace")?
+    guest.patience_ms = 180_000
+    guest.see("Waiting for the workspace owner", "#shared-messages article.quest-card")?
+    guest.see("Asked by Rae", "#shared-messages article.quest-card")?
+    guest.see("LOWTIDE", "#shared-messages article.quest-card .g-title")?
+    guest.gone("scratch folder", "#shared-messages article.quest-card")?
+    guest.see("Waiting for approval", "#shared-messages article.quest-card")?
+    guest.see("People 2", "#room-here h2")?
+    let title = guest.read("document.querySelector('#shared-messages .quest-card strong').textContent")?
+    if !brain.check_quest_title(title).is_ok() || title == "Quest" { fail Fault.Wrong("Expected the short Quest title") }
+    let folded = "document.querySelector('#shared-messages .quest-request')?.open === false"
+    guest.wait_for("the original request starts folded", folded)?
+    guest.gone("Never touch live data", ".quest-card")?
+    let place = "Math.round(document.querySelector('#shared-messages [data-c=\"room.request\"]').getBoundingClientRect().top)"
+    let before = guest.read("String($place)")?
+    guest.click_for("room.request", .Any)?
+    guest.wait_for("the original request opens", "document.querySelector('#shared-messages .quest-request')?.open")?
+    guest.see(request, ".quest-card .quest-request p")?
+    let after = guest.read("String($place)")?
+    if before != after { fail Fault.Wrong("The card moved under the pointer when its request was opened, from $before to $after.") }
+    guest.click_for("room.request", .Any)?
+    guest.wait_for("the original request folds again", folded)?
+    guest.gone("Never touch live data", ".quest-card")?
+    room_check_public(mut guest, w, room, false)?
+    guest.look("room-quest")?
+    guest.size(390, 844)?
+    guest.click_for("room.people", .Text("Active Quests"))?
+    guest.see(title, ".room-quest")?
+    guest.see("Journey", "#room-aside")?
+    let _ = guest.shot("room-people-390")?
+    guest.click_for("room.people", .Gone("Active Quests"))?
+    guest.size(1280, 800)?
+    b.see("Asked by Rae", "#turns article.quest-card")?
+    b.open("${w.origin}${homes[1]}")?
+    b.see(title, "#turns a.quest-card .g-title")?
+    b.see("Asked by Rae", "#turns a.quest-card")?
+    b.proves("ichor.room.quest")
+    b.step("Rae cannot approve work or a push from the room")?
+    let quest = b.read("document.querySelector('#turns a.quest-card').pathname")?
+    room_denied(mut guest, quest)?
+    room_denied(mut guest, "$quest/push/1/1", true)?
+    guest.fill("composer.text", "go")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    guest.wait_for("Rae's go was sent in the room", "[...document.querySelectorAll('.room-own p')].some(p=>p.innerText==='go')")?
+    guest.see("Listens", "#room-here [data-call=Mariner]")?
+    b.open("${w.origin}${homes[1]}")?
+    b.see("Read the plan and write", "#turns a.quest-card")?
+    b.see("Waits for you", "#turns a.quest-card")?
+    let id = quest.split("/")[2].clone()
+    let waiting = quest_record(w,id)?
+    if waiting.approved || waiting.requester != "Rae" || !waiting.large || quest_tasks(w,id)?.any({ t => t.started > 0 }) { fail Fault.Wrong("The guest changed the plan approval or started a worker.") }
+    b.proves("ichor.room.owner")
+    b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
+    b.fill("composer.text", "go")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.open("${w.origin}/t/$room")?
+    guest.wait_for("the live card shows work under way", "document.querySelector('#shared-messages .quest-card[data-look=running] .g-count') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    b.fill("composer.text", "@Rae I’ve approved the plan. The checklist is under way.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.see("I’ve approved the plan", "#shared-messages")?
+    guest.wait_for("the live card shows an active worker", "Number(document.querySelector('#shared-messages .quest-card')?.dataset.busy)>0 && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    guest.wait_for("the Party has a portrait and an active member", "document.querySelector('.quest-card .g-party img')?.naturalWidth && document.querySelector('.quest-card .g-party .g-person:not(.leader):is([data-does=thinks],[data-does=reads],[data-does=builds],[data-does=runs],[data-does=judges])')")?
+    guest.see(title, "#shared-messages article.quest-card .g-title")?
+    let approved = quest_record(w,id)?
+    if !approved.approved || approved.original != request || !quest_tasks(w,id)?.any({ t => t.started > 0 }) { fail Fault.Wrong("The owner's go did not start Rae's Quest.") }
+    b.proves("ichor.quest.room")
+    guest.look("room-running")?
+    guest.size(390, 844)?
+    guest.click_for("room.people", .Text("Active Quests"))?
+    guest.see("Running", ".room-quest")?
+    let _ = guest.shot("room-running-people-390")?
+    guest.click_for("room.people", .Gone("Active Quests"))?
+    guest.size(1280, 800)?
+    b.proves("ichor.room.running")
+    b.step("The guest page and the whole live stream contain no private paths, thread IDs or server names")?
+    room_check_public(mut guest, w, room, true)?
+    let _ = guest.read("roomStream.reader.cancel().then(()=>'closed')")?
+    b.proves("ichor.room.public")
+    b.include_device(mut guest)?
+    b.open("${w.origin}${homes[0]}")?
+    b.patience_ms = 15_000
+}

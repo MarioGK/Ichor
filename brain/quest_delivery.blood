@@ -1,0 +1,130 @@
+/// A project publishes only the exact revision returned by the worker after its final test.
+namespace brain
+
+pub fn World.quest_push(w: World, p: Project) -> str {
+    let rule = w.pref(.Project(p.id.clone()), "quest.push")
+    if !rule.is_empty() { return rule }
+    let names = p.url.split("/")
+    let name = std.text.lower(names[names.len() - 1]).replace(".git", "")
+    match name { "bryta" | "terrascale" | "ts-orchestrator" => "auto", _ => "ask" }
+}
+
+pub fn World.draw_quest_rules(w: World, mut h: http.HtmlBuf, p: Project) {
+    let own = Whose.Project(p.id.clone())
+    kit.card(mut h, "Quest delivery", "The Party tests the combined changes on the latest main before pushing.")
+    kit.form_open(mut h, "delivery", "/p/${p.id}/quest")
+    select(mut h, "delivery.push", "push", "Push to main", [("ask", "Ask me first"), ("auto", "Push automatically")], w.quest_push(p))
+    kit.input(mut h, "delivery", kit.Field { name: "test", label: "Combined test command", value: w.pref(own, "quest.test"), hint: "Run in the checked worktree. Leave blank for Git checks and the independent agent’s tests." })
+    kit.input(mut h, "delivery", kit.Field { name: "version", label: "Live version command", value: w.pref(own, "quest.version"), hint: "For automatic deployments, print the full commit ID from the running service. Leave blank if this repository does not deploy itself." })
+    kit.form_end(mut h, "delivery", "Save delivery rules")
+    kit.end(mut h)
+}
+
+pub fn World.save_quest_rules(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
+    if w.rank_in(q.user, p.workspace) != .Some(Rank.Owner) || p.workspace != q.workspace { return .Missing }
+    if q.field("push") != "auto" && q.field("push") != "ask" { return .Missing }
+    for name in ["push", "test", "version"] { w.set_pref(.Project(p.id.clone()), "quest.$name", q.field(name).trim()) }
+    .Say("Delivery rules saved.")
+}
+
+pub fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
+    let q = wire.QuestWork {}
+    if thread.task.is_empty() { return q }
+    let .Some(t) = w.tasks.find(thread.task) else { return q }
+    let .Some(m) = w.missions.find(t.mission) else { return q }
+    q.scratch = m.project.is_empty()
+    q.ordered = !m.tavern_after.is_empty()
+    if w.projects.find(m.project) is .Some(p) {
+        q.url = p.url.clone()
+        q.test_command = w.pref_or(.Project(p.id.clone()), "quest.test", "git diff --check origin/main HEAD")
+    }
+    q.whole = t.integration
+    q.checking = thread.checks
+    q.expected = t.revision_data.commit.clone()
+    for id in t.after {
+        if w.tasks.find(id) is .Some(prior) && prior.state == .Done {
+            let data = prior.revision_data.clone()
+            if thread.checks { data.bundle = "" }
+            q.inputs.push(data)
+        }
+    }
+    q
+}
+
+pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { Change } {
+    let .Some(thread) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if thread.task.is_empty() || thread.turn != turn.id { return }
+    let .Some(t) = w.tasks.rows.get_cloned(thread.task) else { return }
+    if !thread.checks && !t.integration && t.thread == thread.id {
+        let paths: Vec<str> = []
+        for repo in end.repos {
+            for file in repo.files { paths.push(if repo.path.is_empty() { file.path.clone() } else { "${repo.path}/${file.path}" }) }
+        }
+        w.tavern_claim(t.mission, paths, true)
+    }
+    if end.result == .Quota && (t.thread == thread.id || t.check_thread == thread.id) {
+        let role = if thread.checks { "Judge" } else { "Party member" }
+        w.note(t.mission, t.id, "quota", "ichor", "Provider limit reached: $role · ${turn.provider.name()}/${turn.model}.")
+    }
+    if t.state != .Checking || (thread.checks && t.check_thread != thread.id) || (!thread.checks && t.thread != thread.id) { return }
+    let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return }
+    if thread.checks && t.pending_verdict.is_empty() { return }
+    let data = end.quest.clone()
+    if end.result != .Finished || data.commit.is_empty() || (thread.checks && (data.commit != t.revision_data.commit || (!m.project.is_empty() && (data.base.is_empty() || (t.integration && data.output.is_empty()))))) {
+        let reason = if data.error.is_empty() { "No verified revision arrived. Check the worker, commit the changes and retry." } else { data.error.clone() }
+        w.take_verdict(t, false, reason)
+        return
+    }
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.revision_data = data.clone()
+        if thread.checks {
+            x.evidence.push(Evidence { kind: "commit", text: data.commit.clone() })
+            if t.integration && !m.project.is_empty() { x.evidence.push(Evidence { kind: "test", text: "Main ${data.base}\n${data.output}" }) }
+        }
+    })
+    if thread.checks { w.take_verdict(t, true, t.pending_verdict) }
+}
+
+pub fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Change } {
+    if w.tavern_wait(m) { return }
+    if whole.state != .Done || !whole.integration || !w.checked_task(whole) || m.probe_at > now() { return }
+    let .Some(p) = w.projects.rows.get_cloned(m.project) else { w.set_problem(m.id, "The repository is missing."); return }
+    let data = whole.revision_data.clone()
+    if data.commit.is_empty() || data.base.is_empty() || data.output.is_empty() || p.archived { w.set_problem(m.id, "Missing repository checks."); return }
+    if !w.quest_checked(m, w.tasks_of(m.id)) { return }
+    if w.quest_push(p) != "auto" && m.push_ok != data.commit && m.pushed_at == 0 {
+        w.set_problem(m.id, "Push ${data.commit} to main?", data.commit)
+        return
+    }
+    let part = "deliver:${m.id}:${m.whole}:${data.commit}"
+    if w.looks_for(part) { return }
+    if w.seen.remove(part) is .Some(a) {
+        let .Ok(result) = try std.json.decode<wire.QuestResult>(a.text) else {
+            w.set_problem(m.id, if a.error.is_empty() { "No delivery receipt arrived." } else { a.error.clone() })
+            return
+        }
+        if result.base != data.commit {
+            if result.base.is_empty() { w.set_problem(m.id, "The worker could not verify main."); return }
+            w.drop_task(whole, "Main advanced before delivery. A new combined test is required.")
+            let _ = w.missions.edit(m.id, { mut x => x.whole = ""; x.push_ok = ""; x.probe_at = 0 })
+            w.note(m.id, whole.id, "check", "ichor", "Main advanced. Testing again on ${result.base}.")
+            return
+        }
+        if result.commit == data.commit {
+            let _ = w.missions.edit(m.id, { mut x => x.delivered = data.commit.clone() })
+            w.note(m.id, whole.id, "check", "ichor", "Verified ${data.commit} on main and all configured deployment checks passed.")
+            return
+        }
+        if m.pushed_at > 0 && now() > m.pushed_at + 1_800_000 { w.set_problem(m.id, "The deployed version did not reach ${data.commit} in 30 minutes."); return }
+        let _ = w.missions.edit(m.id, { mut x => if x.pushed_at == 0 { x.pushed_at = now() }; x.probe_at = now() + 15_000 })
+        if m.pushed_at == 0 { w.note(m.id, whole.id, "check", "ichor", "On main. Waiting for the running service to report ${data.commit}.") }
+        return
+    }
+    let .Some(th) = w.threads.rows.get_cloned(whole.thread) else { w.set_problem(m.id, "The tested worktree is missing. Run the combined check again."); return }
+    if !w.reachable(th.host) {
+        if now() > std.num.max(m.changed, whole.ended) + 300_000 { w.set_problem(m.id, "The server holding the tested worktree is offline. Resume delivery when it reconnects.") }
+        return
+    }
+    let version = w.pref(.Project(p.id.clone()), "quest.version")
+    w.look(th.host, w.place_of(th, th.branch), .Deliver { url: p.url.clone(), base: data.base.clone(), commit: data.commit.clone(), version, pushed: m.pushed_at > 0 }, part)
+}

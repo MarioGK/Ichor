@@ -1,9 +1,9 @@
-/// Signing in to MCP servers with OAuth: finding the place, registering Noe as a client, the code with PKCE, and
+/// Signing in to MCP servers with OAuth: finding the place, registering Ichor as a client, the code with PKCE, and
 /// renewing the token. All of it happens in the brain. The tokens are encrypted like secrets and never leave it.
 namespace brain
 
 /// A sign-in that has started, until the browser comes back with its state.
-pub struct ConnectionLogin { pub connection: str, pub user: str, pub verifier: str, pub at: u64, pub auth: ConnectionAuth, pub secret: str = "" }
+pub struct ConnectionLogin { pub connection: str, pub user: str, pub verifier: str, pub at: u64, pub auth: ConnectionAuth, pub secret: str = "", pub revision: str = "" }
 
 @derive(std.Json)
 priv struct ResourceInfo { resource: str = "", authorization_servers: Vec<str> = [], scopes_supported: Vec<str> = [] }
@@ -39,6 +39,8 @@ priv fn begin_login(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
         let _ = w.connecting.busy.remove(id)
         match found {
             .Ok(login) => {
+                let .Some(current) = w.connections.find(id) else { return }
+                if current.revision != login.revision { return }
                 let state = random_hex(24)
                 w.connecting.links.insert(id.clone(), authorize_url(config, login, state))
                 w.connecting.logins.insert(state, login.clone())
@@ -77,6 +79,10 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
     }
     // Older servers are their own place to sign in.
     let issuer = if info.authorization_servers.is_empty() { origin_of(url) } else { info.authorization_servers[0].clone() }
+    if !c.issuer.is_empty() {
+        if !info.authorization_servers.is_empty() && !info.authorization_servers.contains(c.issuer) { return .Err("The server did not name the configured issuer.") }
+        issuer = c.issuer.clone()
+    } else if !secret.is_empty() && origin_of(issuer) != origin_of(url) { return .Err("Set the OAuth issuer before sharing a client secret with another site.") }
     check_login_url(issuer, near)?
     let at = IssuerInfo {}
     let looked = known_places(issuer, "oauth-authorization-server")
@@ -98,6 +104,9 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
         if base != (if at.issuer.ends_with("/") { at.issuer[0..at.issuer.len() - 1].clone() } else { at.issuer.clone() }) { return .Err("The place to sign in calls itself ${at.issuer} and not $issuer.") }
     }
     for x in [at.authorization_endpoint.clone(), at.token_endpoint.clone()] { check_login_url(x, near)? }
+    if !c.endpoint.is_empty() {
+        if at.token_endpoint != c.endpoint { return .Err("The token endpoint differs from the configured address.") }
+    } else if !secret.is_empty() && origin_of(at.token_endpoint) != origin_of(issuer) { return .Err("Set the exact token endpoint before sharing a client secret with another site.") }
     let auth = ConnectionAuth { issuer: at.issuer.clone(), authorize: at.authorization_endpoint.clone(), token: at.token_endpoint.clone(), resource: if info.resource.is_empty() { url[0..url.find("?") ?? url.len()].clone() } else { info.resource.clone() } }
     auth.scope = hint_value(hint, "scope")
     if auth.scope.is_empty() { auth.scope = std.text.join(info.scopes_supported, " ") }
@@ -111,15 +120,15 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
     } else {
         if at.registration_endpoint.is_empty() { return .Err("This server does not take new clients by itself. Register one there with the address ${connection_return(config)} and write its id into the settings of this server.") }
         check_login_url(at.registration_endpoint, near)?
-        let body = "{\"client_name\":\"Noe\",\"redirect_uris\":[${std.json.encode(connection_return(config))}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
+        let body = "{\"client_name\":\"Ichor\",\"redirect_uris\":[${std.json.encode(connection_return(config))}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
         let said = curl(CurlAsk { url: at.registration_endpoint.clone(), headers: [("Content-Type", "application/json"), ("Accept", "application/json")], body })?
         let made = std.json.decode<NewClient>(said.body) ?? NewClient {}
-        if said.status >= 300 || made.client_id.is_empty() { return .Err("The server did not accept Noe as a client. It answered with the status ${said.status}.") }
+        if said.status >= 300 || made.client_id.is_empty() { return .Err("The server did not accept Ichor as a client. It answered with the status ${said.status}.") }
         auth.client = made.client_id.clone()
         known = made.client_secret.clone()
         auth.method = if known.is_empty() { "none" } else if made.token_endpoint_auth_method == "client_secret_basic" { "client_secret_basic" } else { "client_secret_post" }
     }
-    .Ok(ConnectionLogin { connection: id.clone(), user: user.clone(), verifier: random_hex(32), at: now(), auth, secret: known })
+    .Ok(ConnectionLogin { connection: id.clone(), user: user.clone(), verifier: random_hex(32), at: now(), auth, secret: known, revision: c.revision.clone() })
 }
 
 /// Where the documents about an address can be: with its path behind the name, and without it.
@@ -134,7 +143,7 @@ priv fn known_places(url: str, name: str) -> Vec<str> {
 }
 
 /// A server that is not nearby must not send the brain to a machine that is.
-priv fn check_login_url(url: str, near: bool) -> Result<(), str> {
+pub fn check_login_url(url: str, near: bool) -> Result<(), str> {
     check_address(url)?
     if !near && (is_near(host_of_url(url)) || !url.starts_with("https://")) { return .Err("The server names a place to sign in that cannot be used: ${host_of_url(url)}.") }
     .Ok(())
@@ -170,6 +179,8 @@ pub fn World.connection_returned(mut w: World, user: str, query: Vec<(str, str)>
     // A state works once, and only for the person who started.
     let .Some(l) = w.connecting.logins.get_cloned(q.asked("state")) else { return "/settings/tools" }
     if l.user != user { return "/settings/tools" }
+    let .Some(c) = w.connections.find(l.connection) else { return "/settings/tools" }
+    if c.revision != l.revision { return "/settings/tools" }
     let _ = w.connecting.logins.remove(q.asked("state"))
     let _ = w.connecting.links.remove(l.connection)
     let why = if l.at + LOGIN_MS < now() { "The sign-in took too long. Start again." }
@@ -190,9 +201,12 @@ priv fn finish_login(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
     let kept: Result<(ConnectionTokens, str), str> = match got { .Ok(t) => seal_tokens(config, t), .Err(e) => .Err(e.1.clone()) }
     world.with_mutex { mut w =>
         let _ = w.connecting.busy.remove(id)
+        let .Some(current) = w.connections.find(id) else { return }
+        if current.revision != l.revision { return }
         match kept {
             .Ok(k) => {
                 w.keep_tokens(id, l.auth, k.0, k.1)
+                if w.connections.find(id) is .Some(c) { w.mcp_notice_changed(c.workspace) }
                 w.end_conversations(id)
                 w.test_connection(id)
             }
@@ -265,7 +279,24 @@ priv fn World.mask_tokens(mut w: World, id: str) {
 }
 pub fn World.unmask_tokens(mut w: World, id: str) {
     let .Some(t) = w.connecting.tokens.get_cloned(id) else { return }
-    w.masks.retain({ m => m.1 != "TOKEN" || (m.0 != t.access && m.0 != t.refresh && m.0 != t.secret) })
+    let kept: Vec<str> = []
+    w.connecting.tokens.for_each({ key, other => if key != id { kept.append_move([other.access.clone(), other.refresh.clone(), other.secret.clone()]) } })
+    w.masks.retain({ m => m.1 != "TOKEN" || kept.contains(m.0) || (m.0 != t.access && m.0 != t.refresh && m.0 != t.secret) })
+}
+
+/// A second name for exactly the same resource and audience can reuse a grant. Never infer this from a hostname,
+/// a variable URL or a private header. A signed-out definition stays signed out until a person signs in again.
+pub fn World.share_mcp_grant(mut w: World, c: Connection) needs { Change } {
+    if c.kind != .Address || !c.proposed.is_empty() || !c.link.is_empty() || !c.client_secret.is_empty() || !c.headers.is_empty() || c.url.contains("$${") { return }
+    for other in w.connections.rows.values() {
+        if other.id == c.id || other.kind != .Address || other.off || other.locked || !other.proposed.is_empty() || !other.link.is_empty() || other.auth.sealed.is_empty() { continue }
+        if other.workspace != c.workspace || other.project != c.project || other.rules != c.rules || other.wide != c.wide { continue }
+        if other.url != c.url || other.client != c.client || !other.client_secret.is_empty() || other.issuer != c.issuer || other.endpoint != c.endpoint || !other.headers.is_empty() { continue }
+        let .Some(tokens) = w.connecting.tokens.get_cloned(other.id) else { continue }
+        let auth = other.auth.clone()
+        w.keep_tokens(c.id, auth, tokens, auth.sealed)
+        return
+    }
 }
 
 /// The sign-in is over for good. A person has to sign in again.
@@ -308,7 +339,7 @@ pub fn fresh_token(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
             if have is .Some(t) {
                 good = t.access != bad && (t.until == 0 || t.until > now() + 60_000)
                 // One at a time: a server may take a renewal key only once.
-                if !good && !w.connecting.renewing.contains(id) { mine = w.connecting.renewing.insert(id.clone()) }
+                if !good { mine = w.connecting.renewing.insert(auth.sealed.clone()) }
             }
         }
         let .Some(t) = have else { return .Ok("") }
@@ -329,20 +360,24 @@ pub fn fresh_token(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
             .Err(e) => .Err(e.1.clone())
         }
         let over = got is .Err((true, _))
+        let current = false
         world.with_mutex { mut w =>
-            let _ = w.connecting.renewing.remove(id)
+            let _ = w.connecting.renewing.remove(auth.sealed)
             // Somebody may have signed out or changed the address in the meantime.
-            let same = match w.connections.find(id) { .Some(c) => c.auth.sealed == auth.sealed, .None => false }
-            if same {
+            let same: Vec<str> = []
+            w.connections.rows.for_each({ key, c => if !auth.sealed.is_empty() && c.auth.sealed == auth.sealed { same.push(key.clone()) } })
+            current = same.contains(id)
+            for key in same {
                 match kept {
-                    .Ok(k) => w.keep_tokens(id, auth, k.0, k.1)
+                    .Ok(k) => w.keep_tokens(key, auth, k.0, k.1)
                     .Err(_) => if over {
-                        w.end_login(id)
+                        w.end_login(key)
                     }
                 }
-                w.touch_connection(id)
+                w.touch_connection(key)
             }
         }
+        if !current { return .Err("The server's sign-in changed. Try again.") }
         return match kept {
             .Ok(k) => .Ok(k.0.access.clone())
             .Err(why) => .Err(if over { "The sign-in to this server is over. A person can sign in again in Settings, Tools." } else { why.clone() })

@@ -1,0 +1,274 @@
+/// Voice. The browser has a microphone that plays a real recording, and the brain passes clips to the home-network STT
+/// proxy over plain HTTP without storing audio.
+///
+/// `voice.wav` says: "Please write a short plan for the garden, and add three apple trees."
+/// `voice_um.wav` says: "Um, I want, uh, two boats. Um, and a harbour."
+/// `voice_fix.wav` says: "Make it forty two, scratch that, twenty four boats."
+/// `voice_es.wav` says: "Por favor escribe un plan corto para el jardín y agrega tres manzanos."
+namespace journey
+
+const VOICE_SAID: str = "apple trees"
+const VOICE_THREAD: str = "th_voice01"
+const VOICE_TEXT: str = "document.querySelector('#composer [name=text]').value"
+
+/// The microphones of Chromium itself. They all play this file again and again, and the browser lets every page use them.
+pub fn voice_flags(sound: str) -> Vec<str> {
+    ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--use-file-for-fake-audio-capture=$sound", "--autoplay-policy=no-user-gesture-required"]
+}
+
+pub fn voice_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let speech_file = "${std.sys.Env.var("HOME") ?? ""}/.config/ichor/speech.json"
+    if !(std.sys.Fs.exists(speech_file) ?? false) { fail Fault.Missing("$speech_file is missing") }
+    b.step("Open Ichor")?
+    voice_microphone(w, "voice.wav")?
+    b.enter(w)?
+    let patience = b.patience_ms
+    b.patience_ms = 45_000
+    voice_ground(mut b, mut w)?
+
+    voice_proxy_check(mut b, w)?
+    voice_dictates(mut b, w)?
+    voice_shortcut(mut b, w)?
+    voice_streaming(mut b, w)?
+    voice_sends(mut b, w)?
+
+    b.patience_ms = patience
+}
+
+/// Seeds a thread with a composer and waits until both agents are connected.
+fn voice_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A thread for dictation")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let now = brain.now()
+    w.write_threads([brain.Thread { id: VOICE_THREAD, title: "Voice notes", named: true, host: "ho_workers", created: now, updated: now }])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+}
+
+/// What the microphone hears from the next recording on.
+fn voice_microphone(w: World, name: str) needs { Drive } fails { Fault } {
+    let _ = std.sys.Fs.copy_file("journey/$name", "${w.folder}/microphone.wav") catch { e => fail Fault.Wrong("cannot lay the recording under the microphone: $e") }
+}
+
+/// Waits until this much was recorded.
+fn voice_speak(mut b: Browser, seconds: u64) needs { Drive } fails { Fault } {
+    b.wait_for("$seconds seconds are recorded", "(ichor.voice.now?.count ?? 0) >= ${seconds * 16_000}")?
+}
+
+/// Opens Settings, Voice and waits until the microphone section is drawn.
+fn voice_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/voice")?
+    b.wait_for("the page is ready", "!!document.querySelector('#voice-mics .voice-tests')")?
+}
+
+fn voice_switch_to(mut b: Browser, control: str, on: bool) needs { Drive } fails { Fault } {
+    let now = b.read("String(document.querySelector('[data-c=\"$control\"]').checked)")? == "true"
+    if now != on { b.click_for(control, .Sends("POST /settings/voice/"))? }
+    b.wait_for("$control is ${if on { "on" } else { "off" }}", "document.querySelector('[data-c=\"$control\"]')?.checked === $on")?
+}
+
+fn voice_proxy_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Settings, Voice tests the speech service and reports how fast it answered")?
+    voice_settings(mut b, w)?
+    b.click_for("voice.proxy-test", .Text("It answered in"))?
+    b.look("voice-settings")?
+}
+
+fn voice_dictates(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Speak, type meanwhile, and get the text at the caret")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    b.wait_for("the level moves", "+document.querySelector('.voice-meter').getAttribute('aria-valuenow') > 10")?
+    b.see("/ 10:00", ".dictate-bar")?
+    b.look("voice-recording")?
+    b.fill("composer.text", "Start: end")?
+    b.wait_for("the caret is in the middle", "(e => { e.focus(); e.setSelectionRange(6, 6); return e.selectionStart === 6 })(document.querySelector('#composer [name=text]'))")?
+    voice_speak(mut b, 4)?
+    b.click("voice.stop")?
+    b.wait_for("the text is at the caret", "/^Start: .*$VOICE_SAID.* end$$/is.test($VOICE_TEXT)")?
+    b.wait_for("nothing was sent", "!document.querySelector('#turns .mine') && !document.querySelector('.dictate-bar')")?
+    let live_ms = b.read("String(ichor.voice.lastLatencyMs)")?
+    std.sys.Stdio.eprintln("voice: live stop-to-composer latency = ${live_ms} ms")
+    b.proves("old.voice.dictate")
+}
+
+/// Holds Control+Shift+D until two seconds are recorded, and lets go.
+fn voice_hold(mut b: Browser) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"Control\",\"code\":\"ControlLeft\",\"windowsVirtualKeyCode\":17,\"modifiers\":2}")?
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"Shift\",\"code\":\"ShiftLeft\",\"windowsVirtualKeyCode\":16,\"modifiers\":10}")?
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"D\",\"code\":\"KeyD\",\"windowsVirtualKeyCode\":68,\"modifiers\":10}")?
+    let done = try voice_speak(mut b, 2)
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"D\",\"code\":\"KeyD\",\"windowsVirtualKeyCode\":68,\"modifiers\":10}")?
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"Shift\",\"code\":\"ShiftLeft\",\"windowsVirtualKeyCode\":16,\"modifiers\":2}")?
+    let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"Control\",\"code\":\"ControlLeft\",\"windowsVirtualKeyCode\":17,\"modifiers\":0}")?
+    done?
+}
+
+fn voice_shortcut(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The shortcut switches when it is tapped and talks while it is held")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.fill("composer.text", "")?
+    b.press("Control+Shift+d")?
+    voice_speak(mut b, 1)?
+    b.press("Escape")?
+    b.wait_for("Escape discards", "!ichor.voice.now && !document.querySelector('.dictate-bar') && $VOICE_TEXT === ''")?
+    b.press("Control+Shift+d")?
+    voice_speak(mut b, 4)?
+    b.press("Control+Shift+d")?
+    b.wait_for("the second tap ends it", "ichor.voice.now?.phase !== 'recording'")?
+    b.wait_for("the text comes", "/garden/i.test($VOICE_TEXT)")?
+    b.proves("t3.voice.dictate")
+    b.fill("composer.text", "")?
+    voice_hold(mut b)?
+    b.wait_for("letting go ends it", "ichor.voice.now?.phase !== 'recording'")?
+    b.wait_for("the text comes again", "/garden|plan|apple/i.test($VOICE_TEXT)")?
+
+    b.step("Hold and Toggle are choices")?
+    voice_settings(mut b, w)?
+    if b.value("voice.mode")? != "auto" { fail Fault.Wrong("the shortcut does not begin with both ways") }
+    b.choose("voice.mode", "toggle")?
+    b.wait_for("the choice is kept", "document.querySelector('[data-c=\"voice.mode\"]')?.value === 'toggle'")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the toggle plan is loaded", "ichor.voice?.currentPlan?.mode === 'toggle' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    voice_hold(mut b)?
+    nap(300)
+    b.wait_for("letting go does not end it", "ichor.voice.now?.phase === 'recording'")?
+    b.press("Escape")?
+    b.wait_for("it is over", "!ichor.voice.now")?
+    voice_settings(mut b, w)?
+    b.choose("voice.mode", "hold")?
+    b.wait_for("the choice is kept", "document.querySelector('[data-c=\"voice.mode\"]')?.value === 'hold'")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the hold plan is loaded", "ichor.voice?.currentPlan?.mode === 'hold' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.press("Control+Shift+d")?
+    nap(400)
+    b.wait_for("a tap ends at once", "!ichor.voice.now || ichor.voice.now.phase === 'error'")?
+    b.proves("t3.voice.hold-toggle")
+    b.proves("t3.voice-settings.shortcut-mode")
+    voice_settings(mut b, w)?
+    b.choose("voice.mode", "auto")?
+    b.wait_for("the choice is kept", "document.querySelector('[data-c=\"voice.mode\"]')?.value === 'auto'")?
+}
+
+fn voice_streaming(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Words appear at pauses while somebody speaks, and turning live off transcribes on Stop")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    b.wait_for("words appear during the recording", "ichor.voice.now?.phase === 'recording' && /plan|garden|apple/i.test(document.querySelector('.voice-live')?.innerText ?? '')")?
+    b.look("voice-live")?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
+
+    voice_settings(mut b, w)?
+    b.click("voice.more")?
+    if b.read("String(document.querySelector('[data-c=\"voice.live\"]').checked)")? != "true" { fail Fault.Wrong("writing while speaking is not on by default") }
+    voice_switch_to(mut b, "voice.live", false)?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the non-live plan is loaded", "ichor.voice?.currentPlan?.live === false && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 5)?
+    if !(b.read("document.querySelector('.voice-live')?.innerText ?? ''")?.trim().is_empty()) { fail Fault.Wrong("live text appeared while live streaming was off") }
+    b.click("voice.stop")?
+    b.wait_for("the whole clip is transcribed on Stop", "!ichor.voice.now && /apple trees/i.test($VOICE_TEXT)")?
+    let clip_ms = b.read("String(ichor.voice.lastLatencyMs)")?
+    std.sys.Stdio.eprintln("voice: full-clip end-of-speaking to composer latency = ${clip_ms} ms")
+    b.proves("t3.voice.streaming")
+    b.proves("t3.voice-settings.streaming")
+
+    voice_settings(mut b, w)?
+    b.click("voice.more")?
+    voice_switch_to(mut b, "voice.live", true)?
+}
+
+fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Send ends the recording, waits for its text and sends both")?
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.fill("composer.text", "Harbour notes.")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.wait_for("the cursor is in the text", "(e => { e.focus(); return document.activeElement === e })(document.querySelector('#composer [name=text]'))")?
+    b.press("Enter")?
+    b.see("Harbour notes.", "#turns")?
+    b.see(VOICE_SAID, "#turns")?
+    b.proves("t3.voice.send-while-recording")
+
+    b.step("One tap records, and only then it becomes a voice message, text, or nothing")?
+    // The thread from before waits for its paused server, so a message there would stand in the line.
+    b.open("${w.origin}/new")?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 1)?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
+    b.wait_for("thrown away", "!ichor.voice.now && $VOICE_TEXT === '' && document.querySelector('#images').childElementCount === 0")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.see("As text", ".dictate-bar")?
+    b.see("Send", ".dictate-bar")?
+    b.look("voice-choice")?
+    b.click_for("voice.hold", .Any)?
+    b.wait_for("the microphone is off and nothing is lost", "ichor.voice.now?.phase === 'held' && !ichor.voice.now.mic && ichor.voice.now.count >= 64000")?
+    b.click_for("voice.play", .Any)?
+    b.wait_for("it plays", "+document.querySelector('[data-c=\"voice.seek\"]').value > 0.5 && document.querySelector('[data-c=\"voice.play\"]').ariaLabel === 'Pause the recording'")?
+    b.look("voice-listen")?
+    b.click_for("voice.play", .Any)?
+    b.click_for("voice.send", .Page("/t/th_"))?
+    b.wait_for("the message has its sound and its words", "(m => m && m.querySelector('.inline-audio audio')?.duration > 3 && m.querySelector('.media-said')?.innerText.toLowerCase().includes('$VOICE_SAID'.toLowerCase()))([...document.querySelectorAll('#turns .mine')].at(-1))")?
+    if b.read(VOICE_TEXT)? != "" { fail Fault.Wrong("The voice message also wrote into the field") }
+    b.wait_for("its title is not a file name, and the wave can be seen", "(p => p.querySelector('.audio-name').innerText === 'Voice message' && /^0:[0-9][0-9]$$/.test(p.querySelector('.audio-time').innerText) && (c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] > 300) return true; return false })(p.querySelector('canvas')) && p.querySelector('.audio-time').getBoundingClientRect().right < p.getBoundingClientRect().right - 8)([...document.querySelectorAll('#turns .inline-audio')].at(-1))")?
+    b.size(390, 844)?
+    b.wait_for("on a phone the player stays in its bubble", "(p => p.getBoundingClientRect().right <= p.closest('.mine').getBoundingClientRect().right - 8 && p.closest('.mine').getBoundingClientRect().right <= 390)([...document.querySelectorAll('#turns .inline-audio')].at(-1))")?
+    b.size(1280, 800)?
+    b.look("voice-message")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.click_for("voice.hold", .Any)?
+    b.click("voice.stop")?
+    b.wait_for("also after listening it can become text", "!ichor.voice.now && $VOICE_TEXT.toLowerCase().includes('$VOICE_SAID'.toLowerCase())")?
+    b.fill("composer.text", "")?
+    b.proves("ichor.send.record")
+
+    b.step("A recording goes on while another page is open")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
+    let thread = b.where()?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 1)?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.wait_for("the small sign names the thread", "document.querySelector('.dictate-bar.away [data-c=\"voice.where\"]')?.innerText.includes('Voice notes') && document.querySelector('.dictate-bar.away [data-c=\"voice.stop\"]')?.checkVisibility()")?
+    b.look("voice-away")?
+    voice_speak(mut b, 4)?
+    b.click("voice.stop")?
+    b.wait_for("it is written down", "!ichor.voice.now && !document.querySelector('.dictate-bar')")?
+    b.open(thread)?
+    b.wait_for("the text waits in the draft", "/garden/i.test($VOICE_TEXT)")?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.click_for("voice.where", .Page(thread.clone()))?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
+    b.proves("t3.voice.global-indicator")
+
+    b.step("Send after speaking")?
+    voice_settings(mut b, w)?
+    voice_switch_to(mut b, "voice.send", true)?
+    b.open("${w.origin}/new")?
+    b.wait_for("the send plan is loaded", "ichor.voice?.currentPlan?.send === true && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.click_for("voice.stop", .Page("/t/th_"))?
+    b.see(VOICE_SAID, "#turns")?
+    b.proves("old.voice.auto-send")
+    voice_settings(mut b, w)?
+    voice_switch_to(mut b, "voice.send", false)?
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+}

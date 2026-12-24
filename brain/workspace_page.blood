@@ -1,0 +1,316 @@
+/// Making a workspace, and the pages with its settings. A workspace is made with a name and its repositories, and its God
+/// and their one chat come with it. There is no other way to make a God or a chat.
+///
+/// Another part of Ichor gets its place here with one line in `World.workspace_parts`. The pages of the God show the same
+/// tabs, so all of it feels like one place.
+namespace brain
+
+/// The God of a workspace: the one that its chat belongs to.
+pub fn World.god_of(w: World, workspace: str) -> Option<Bot> {
+    let t = w.threads.rows.get_cloned(w.workspace_chat(workspace)?)?
+    w.bots.rows.get_cloned(t.bot)
+}
+
+/// The tabs in the settings of a workspace, as name and address.
+pub fn World.workspace_parts(w: World, workspace: str) -> Vec<(str, str)> {
+    let own = "/settings/workspaces/${workspace_key(workspace)}"
+    let out: Vec<(str, str)> = [("Workspace", own.clone()), ("Repositories", "$own/repositories")]
+    if w.god_of(workspace) is .Some(b) {
+        let god = "/b/${b.id}"
+        for x in [("Leaders", "agents"), ("Rules", "rules"), ("Files", "files"), ("History", "history")] { out.push((x.0.clone(), "$god/${x.1}")) }
+    }
+    out.push(("Routines", "$own/routines"))
+    out
+}
+
+pub fn World.workspace_tabs(w: World, mut h: http.HtmlBuf, workspace: str, tab: str) {
+    kit.div(mut h, "bot-tabs")
+    kit.tabs(mut h, "workspace-tab", w.workspace_parts(workspace), tab)
+    kit.end(mut h)
+}
+
+/// The head of these pages: the picture, the name, and the way back to the chat.
+pub fn World.workspace_bar(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
+    kit.div(mut h, "bar")
+    h.raw("<span class=\"open-side\">")
+    kit.button(mut h, "side.open", "Show the menu", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
+    h.raw("</span>")
+    w.draw_god_of(mut h, workspace, "small")
+    kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], w.workspace_name(workspace))
+    if w.workspace_chat(workspace) is .Some(chat) { kit.button(mut h, "workspace.chat", "Open the chat", "chat/blue", .Plain, .Go("/t/$chat")) }
+}
+
+/// `/settings/workspaces/<workspace>` and its parts.
+pub fn World.workspace_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let id = workspace_id(q.at(2))
+    if !w.is_open(id) || !w.session_enters(q.session, q.user, id) { return .None }
+    let part = q.at(3)
+    let tab = match part { "" => "Workspace", "repositories" => "Repositories", "routines" => "Routines", _ => return .None }
+    let on: Vec<str> = []
+    let h = http.HtmlBuf.with_capacity(16_384)
+    w.workspace_bar(mut h, id)
+    kit.end(mut h)
+    w.workspace_tabs(mut h, id, tab)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    match part {
+        "repositories" => w.workspace_repositories(mut h, q, id)
+        "routines" => {
+            on.push("routines")
+            w.workspace_routines(mut h, id)
+        }
+        _ => w.workspace_general(mut h, q, id)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title: w.workspace_name(id), on, main: h.finish() })
+}
+
+/// Name, picture, who comes in, and putting it away.
+priv fn World.workspace_general(w: World, mut h: http.HtmlBuf, q: Req, id: str) needs { std.sys.Clock } {
+    let url = "/settings/workspaces/${workspace_key(id)}"
+    let all = w.in_all(q.user)
+    if w.god_of(id).is_none() { w.call_god_card(mut h, id) }
+    // The one with the God has the name and the picture, too.
+    if w.controls_god(q) && all { w.workspace_model_form(mut h, q) } else {
+        kit.card(mut h, "Name and picture", "The God of this workspace has the same.")
+        w.workspace_identity(mut h, id, all)
+        kit.end(mut h)
+    }
+
+    kit.card(mut h, "People", "")
+    let people = w.members_of(id)
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], "$people ${if people == 1 { "person" } else { "people" }} may come in.")
+    if w.rank_in(q.user, id) is .Some(rank) { kit.badge(mut h, .Idle, "You are ${match rank { .Owner => "an owner", .Collaborator => "a collaborator", .Viewer => "a viewer" }}") }
+    kit.button(mut h, "workspace.people", "People", "users", .Plain, .Go("/settings/people"))
+    kit.end(mut h)
+    kit.end(mut h)
+
+    kit.card(mut h, "What it works with", "Only this workspace has these.")
+    kit.div(mut h, "line")
+    for x in [("Accounts", "accounts"), ("Models", "models"), ("Skills", "skills"), ("Secrets", "secrets")] { kit.button(mut h, "workspace.${x.1}", x.0, kit.sign_of(x.0), .Plain, .Go("/settings/${x.1}")) }
+    kit.end(mut h)
+    kit.end(mut h)
+
+    w.workspace_servers_card(mut h, id, all)
+
+    // Older Gods and their work stay readable, although nobody makes a second one any more.
+    let main = match w.god_of(id) { .Some(b) => b.id.clone(), .None => "" }
+    let others: Vec<Bot> = []
+    for b in w.bots.rows.values() { if b.workspace == id && b.id != main { others.push(b.clone()) } }
+    if !others.is_empty() {
+        kit.card(mut h, "From before", "These worked here before the workspace had one God. What they did is still here to read.")
+        kit.div(mut h, "list")
+        for b in others { list_row(mut h, "workspace.older", "/b/${b.id}", .Idle, if b.archived { "Archived" } else { "" }, b.name, "") }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    if all && !id.is_empty() {
+        kit.card(mut h, "Put away", "")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "p", [("class", "grow muted")], "Its running work stops and its routines wait. Nothing is deleted, and it can come back at any time.")
+        kit.button(mut h, "workspaces.archive", "Archive", "", .Danger, .Sure { url: "$url/archive", question: "Archive ${w.workspace_name(id)}? Its running work stops and its routines wait. Nothing is deleted." })
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+}
+
+pub fn World.call_god_card(w: World, mut h: http.HtmlBuf, id: str) {
+    kit.card(mut h, "No God yet", "The God of a workspace listens to you, gives out quests, and tells you when they are done.")
+    kit.button(mut h, "workspace.call-god", "Call its God", "spark/blue", .Main, .Post("/settings/workspaces/${workspace_key(id)}/god"))
+    kit.end(mut h)
+}
+
+priv fn World.workspace_repositories(w: World, mut h: http.HtmlBuf, q: Req, id: str) {
+    let url = "/settings/workspaces/${workspace_key(id)}/repositories"
+    let here: Vec<Project> = []
+    let away: Vec<Project> = []
+    for p in w.projects.rows.values() { if p.workspace == id { if p.archived { away.push(p.clone()) } else { here.push(p.clone()) } } }
+    kit.card(mut h, "Repositories", "The leaders of this workspace work in them.")
+    if here.is_empty() { kit.say(mut h, "muted", "None yet. Without one the God can only talk and plan.") }
+    kit.div(mut h, "list")
+    for p in here {
+        kit.div(mut h, "")
+        w.picture(mut h, .Repository(p.id.clone()))
+        kit.open(mut h, "a", [("class", "grow repo-link"), ("href", "/p/${p.id}/settings"), ("data-c", "workspace.repository"), ("translate", "no")])
+        kit.elem(mut h, "b", [], p.name)
+        kit.elem(mut h, "small", [("class", "muted repo-address")], p.url)
+        kit.close(mut h, "a")
+        kit.badge(mut h, .Idle, if w.quest_push(p) == "auto" { "Pushes alone" } else { "Asks before a push" })
+        kit.button(mut h, "workspace.repository-remove", "Take ${p.name} out", "x", .Icon, .Sure { url: "$url/remove/${p.id}", question: "Take ${p.name} out of this workspace? Nothing in the repository changes, and its work stays readable." })
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.form_open(mut h, "repository-add", url)
+    repositories_field(mut h, "repository-add.repos", 2, true)
+    kit.form_end(mut h, "repository-add", "Add")
+    kit.end(mut h)
+    if away.is_empty() { return }
+    kit.card(mut h, "Taken out", "")
+    kit.div(mut h, "list")
+    for p in away {
+        kit.div(mut h, "")
+        kit.elem(mut h, "span", [("class", "grow muted"), ("translate", "no")], p.name)
+        kit.button(mut h, "workspace.repository-back", "Use again", "undo", .Plain, .Post("$url/back/${p.id}"))
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+pub fn repositories_field(mut h: http.HtmlBuf, control: str, rows: u64, required: bool) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Repositories")
+    let attrs: Vec<(str, str)> = [("name", "repos"), ("data-c", control.clone()), ("rows", "$rows"), ("spellcheck", "false"), ("placeholder", "https://github.com/you/app\nyou/website")]
+    if required { attrs.push(("required", "")) }
+    kit.elem(mut h, "textarea", attrs, "")
+    kit.elem(mut h, "small", [], "One in each line. For GitHub the short name is enough.")
+    kit.close(mut h, "label")
+}
+
+priv fn World.workspace_routines(w: World, mut h: http.HtmlBuf, id: str) needs { std.sys.Clock } {
+    kit.card(mut h, "Routines", "What the God does by itself, each at its time.")
+    let any = false
+    kit.div(mut h, "list")
+    for r in w.routines.rows.values() {
+        if r.workspace != id { continue }
+        any = true
+        list_row(mut h, "workspace.routine", "/routines/${r.id}", .Idle, "", r.name, if r.paused { "paused" } else if r.next > 0 { w.when(w.own_zone(id), r.next, now()) } else { "" })
+    }
+    kit.end(mut h)
+    if !any { kit.say(mut h, "muted", "None yet. Tell the God what should happen again and again, and when.") }
+    kit.button(mut h, "workspace.routines", "All routines", "clock/teal", .Plain, .Go("/routines"))
+    kit.end(mut h)
+}
+
+// --- Making one ---
+
+/// Addresses of repositories, one in each line. "you/app" means the one at GitHub.
+pub fn read_repositories(text: str) -> Result<Vec<str>, str> {
+    let out: Vec<str> = []
+    for line in text.replace(",", "\n").lines() {
+        let s = line.trim().clone()
+        if s.is_empty() { continue }
+        if s.contains(" ") { return .Err("“${short(s, 80)}” is no address of a repository.") }
+        if project_has_login(s) { return .Err("Leave the name and password out of the address. Use Settings, Source control to sign in.") }
+        let path = s.starts_with("/") || s.starts_with("git@") || s.contains("://")
+        if !path {
+            if s.split("/").len() != 2 || s.starts_with(".") { return .Err("“${short(s, 80)}” is no address of a repository. Write it like https://github.com/you/app or you/app.") }
+            s = "https://github.com/$s"
+        }
+        if !out.contains(s) { out.push(s) }
+    }
+    .Ok(out)
+}
+
+/// Puts repositories into a workspace. One that was taken out before comes back.
+pub fn World.add_repositories(mut w: World, workspace: str, list: Vec<str>) -> u64 needs { Change } {
+    let n: u64 = 0
+    for url in list {
+        let old: Option<Project> = .None
+        for p in w.projects.rows.values() { if p.workspace == workspace && p.url == url { old = .Some(p.clone()) } }
+        match old {
+            .Some(p) => if p.archived {
+                let _ = w.projects.edit(p.id, { mut x => x.archived = false })
+                n += 1
+            }
+            .None => {
+                w.projects.put(Project { id: new_id("pr"), workspace: workspace.clone(), name: short(one_line(repo_short_name(url)), 60), url: url.clone(), base: "", created: now() })
+                n += 1
+            }
+        }
+    }
+    w.touch("side")
+    n
+}
+
+/// Calls the God of a workspace, with the name of the workspace and their one chat. Returns the chat.
+pub fn World.call_god(mut w: World, workspace: str) -> str needs { Change } {
+    if w.workspace_chat(workspace) is .Some(chat) { return chat }
+    let name = w.workspace_name(workspace)
+    // One from before without a chat of its own gets one, and stays who it is.
+    if w.first_bot(workspace) is .Some(old) {
+        let chat = w.create_thread(NewThread { title: name, workspace: workspace.clone(), bot: old.id.clone() })
+        let _ = w.bots.edit(old.id, { mut b => b.main = chat.clone() })
+        w.touch("bots")
+        w.touch("side")
+        return chat
+    }
+    let (provider, model) = w.default_model(workspace)
+    let id = new_id("bo")
+    // Without a server yet it waits. The first one that connects takes it.
+    let own = Whose.Workspace(workspace.clone())
+    let profile = w.pref(own, "account.for.default")
+    let host = w.host_for_bot(id, workspace, provider, profile) ?? ""
+    let god = Bot { id: id.clone(), workspace: workspace.clone(), name: name.clone(), purpose: w.pref(own, "god.purpose"), provider, model, effort: w.god_pick(workspace).effort, host, created: now() }
+    if !profile.is_empty() { w.set_pref(own, "account.for.$id", profile) }
+    w.bots.put(god.clone())
+    if !god.host.is_empty() { w.keep_bot(god) }
+    let chat = w.create_thread(NewThread { title: name, workspace: workspace.clone(), bot: id.clone() })
+    let _ = w.bots.edit(id, { mut b => b.main = chat.clone() })
+    w.touch("bots")
+    w.touch("side")
+    chat
+}
+
+/// Makes a workspace with its repositories and its God. `own` lets it use the sign-ins of the servers. Returns its id.
+pub fn World.make_workspace(mut w: World, name: str, list: Vec<str>, own: bool) -> str needs { Change } {
+    let id = new_id("ws")
+    w.workspaces.put(Workspace { id: id.clone(), name: name.clone(), own, created: now() })
+    w.give_pools()
+    let _ = w.add_repositories(id, list)
+    let _ = w.call_god(id)
+    id
+}
+
+/// The providers that the servers are signed in to themselves, each with its servers: "Claude on Work server".
+pub fn World.server_signins(w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in w.providers() {
+        if w.hosts.rows.values().any({ x => x.offers.any({ o => o.provider == p && (o.signed_in || o.by_key) }) }) { out.push(title_of(p)) }
+    }
+    out
+}
+
+/// "Claude, Codex and OpenCode".
+priv fn and_list(names: Vec<str>) -> str {
+    let out = ""
+    for i in 0..names.len() { out.push("${if i == 0 { "" } else if i + 1 == names.len() { " and " } else { ", " }}${names[i]}") }
+    out
+}
+
+/// The one choice in the form for a new workspace, only for the owner: whether it may work with those sign-ins.
+pub fn World.signins_choice(w: World, mut h: http.HtmlBuf, control: str, user: str) {
+    let list = w.server_signins()
+    if list.is_empty() || !w.is_owner(user) { return }
+    kit.input(mut h, control, kit.field(true, "own", "Use the sign-ins of these servers", "${and_list(list)} ${if list.len() == 1 { "is" } else { "are" }} signed in here. You can change it later in its accounts.", "", "", false))
+}
+
+/// The form for a new workspace. `Reply.Leave` opens its chat, with the menu of the new place.
+pub fn World.new_workspace_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let name = short(one_line(q.field("name").trim()), 60)
+    if name.is_empty() { return .Wrong { form: "workspace-new", message: "Give the workspace a name." } }
+    for id in w.workspace_ids() { if !w.is_bare(id) && std.text.lower(w.workspace_name(id)) == std.text.lower(name) { return .Wrong { form: "workspace-new", message: "There is a workspace with this name already." } } }
+    let list = match read_repositories(q.field("repos")) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "workspace-new", message: why.clone() } }
+    // The sign-ins of the servers are the ones of the owner, and nobody else can give them away.
+    let id = w.make_workspace(name, list, q.field("own") == "on" && w.is_owner(q.user))
+    let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
+    w.set_pref(.Person(q.user.clone()), LAST_WORKSPACE, workspace_key(id))
+    .Leave("/t/${w.workspace_chat(id) ?? ""}")
+}
+
+/// `/settings/workspaces/<workspace>/repositories`, with `/remove/<repository>` and `/back/<repository>`.
+pub fn World.repositories_act(mut w: World, q: Req, id: str) -> Reply needs { Change } {
+    let url = "/settings/workspaces/${workspace_key(id)}/repositories"
+    if q.at(4).is_empty() {
+        let list = match read_repositories(q.field("repos")) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "repository-add", message: why.clone() } }
+        if list.is_empty() { return .Wrong { form: "repository-add", message: "Write the address of a repository." } }
+        if w.add_repositories(id, list) == 0 { return .Wrong { form: "repository-add", message: "It is in this workspace already." } }
+        return .Go(url)
+    }
+    let .Some(p) = w.projects.rows.get_cloned(q.at(5)) else { return .Missing }
+    if p.workspace != id || (q.at(4) != "remove" && q.at(4) != "back") { return .Missing }
+    let _ = w.projects.edit(p.id, { mut x => x.archived = q.at(4) == "remove" })
+    w.touch("side")
+    .Go(url)
+}

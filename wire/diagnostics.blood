@@ -1,0 +1,44 @@
+namespace wire
+
+/// Only the level and the name of its source travel from an agent.
+@derive(std.Json)
+pub struct UsageLock { pub level: str = "", pub source: str = "" }
+
+pub fn usage_lock() -> UsageLock needs { std.sys.Env } {
+    for name in ["ICHOR_TELEMETRY_POLICY", "DO_NOT_TRACK", "T3CODE_TELEMETRY_ENABLED", "T3CODE_TELEMETRY_TIER", "CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL"] {
+        let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
+        if name == "T3CODE_TELEMETRY_ENABLED" && value != "false" && value != "0" { continue }
+        if name == "DO_NOT_TRACK" && value != "1" { continue }
+        let level = if name == "ICHOR_TELEMETRY_POLICY" || name == "T3CODE_TELEMETRY_TIER" {
+            match value { "minimal" => "minimal", "full" => "full", _ => "off" }
+        } else { "off" }
+        return UsageLock { level, source: name.clone() }
+    }
+    UsageLock {}
+}
+
+/// URLs are visible settings. Headers and credentials may only come from the
+/// agent environment and must never be stored in the database or an order.
+pub fn otlp_address(url: str) -> bool {
+    if url.len() > 1024 || (!url.starts_with("https://") && !url.starts_with("http://")) { return false }
+    for ch in url.chars() {
+        if ch <= 32 || ch >= 127 || ch == '@' || ch == '?' || ch == '#' || ch == '\\' || ch == '"' { return false }
+    }
+    !url.split("://")[1].split("/")[0].is_empty() && url.split("://").len() == 2
+}
+
+@derive(std.Json)
+pub struct ProcessSample {
+    pub pid: u64, pub parent: u64, pub started: u64, pub age: u64,
+    pub name: str, pub command: str, pub group: str, pub protected: bool,
+    pub cpu_ms: u64, pub memory: u64, pub read_bytes: u64, pub written_bytes: u64,
+    pub logical_read: u64, pub logical_write: u64, pub reads: u64, pub writes: u64,
+}
+
+@derive(std.Json)
+pub struct Diagnosis {
+    pub at: u64 = 0, pub duration_us: u64 = 0, pub processes: Vec<ProcessSample> = [],
+    pub power: str = "", pub governor: str = "", pub heat: str = "", pub limit: str = "",
+    pub idle: str = "unknown", pub locked: str = "unknown", pub suspend: str = "unknown", pub low_power: str = "unknown",
+    pub status: str = "", pub signal: str = "",
+}

@@ -1,0 +1,10 @@
+/* The cards on the first page, and the showcase */
+.overview-title { margin: 18px 0 0; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.overview-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.overview-card { gap: 6px; padding: 12px 14px; }
+.overview-card:hover { background: var(--raised); border-color: var(--line-strong); }
+.overview-card .line { flex-wrap: nowrap; }
+.overview-card .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home:has(#overview > *) { padding-top: min(12vh, 110px); }
+.showcase { padding: 24px 16px 64px; }
+.showcase h3 { color: var(--muted); font-size: 12.5px; font-weight: 500; }

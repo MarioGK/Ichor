@@ -1,0 +1,435 @@
+/// JSON API and CLI (`ichor-brain thread ...`) for managing threads from scripts and terminals.
+/// Uses the same access checks and Bearer tokens as the rest of Ichor.
+namespace brain
+
+@derive(std.Json)
+pub struct CliThreadSummary {
+    pub id: str,
+    pub title: str,
+    pub project: str = "",
+    pub project_name: str = "",
+    pub branch: str = "",
+    pub provider: str = "",
+    pub model: str = "",
+    pub state: str = "",
+    pub updated: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct CliMessage {
+    pub id: str,
+    pub author: str,
+    pub kind: str,
+    pub text: str,
+    pub turn: str = "",
+    pub at: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct CliThreadView {
+    pub id: str,
+    pub title: str,
+    pub project: str = "",
+    pub project_name: str = "",
+    pub branch: str = "",
+    pub provider: str = "",
+    pub model: str = "",
+    pub state: str = "",
+    pub turn: str = "",
+    pub running: bool = false,
+    pub session: str = "",
+    pub reply: str = "",
+    pub updated: u64 = 0,
+    pub messages: Vec<CliMessage> = [],
+}
+
+@derive(std.Json)
+pub struct CliStartReq {
+    pub project: str = "",
+    pub title: str = "",
+    pub model: str = "",
+    pub worktree: bool = false,
+    pub branch: str = "",
+    pub prompt: str = "",
+    pub output_schema: str = "",
+}
+
+@derive(std.Json)
+pub struct CliSendReq {
+    pub text: str = "",
+    pub fresh: bool = false,
+    pub output_schema: str = "",
+}
+
+@derive(std.Json)
+pub struct CliModelReq {
+    pub model: str = "",
+}
+
+// --- Brain JSON API handlers ---
+
+priv fn thread_state_word(state: ThreadState) -> str {
+    match state { .Idle => "idle", .Queued => "queued", .Running => "running", .Asking => "asking", .Failed => "failed" }
+}
+
+priv fn author_word(a: Author) -> str {
+    match a { .Person => "user", .Model => "assistant", .Bot => "bot", .Ichor => "system" }
+}
+
+priv fn item_kind_word(k: wire.ItemKind) -> str {
+    match k { .Text => "text", .Thinking => "thinking", .Command => "command", .Edit => "edit", .Tool => "tool", .Plan => "plan", .Page => "page", .Notice => "notice", .Failure => "failure" }
+}
+
+priv fn World.cli_branch_of(w: World, t: Thread) -> str {
+    let cur = match w.seen.get_view("branch-is:${t.id}") { .Some(a) => a.text.trim().clone(), .None => "" }
+    if !cur.is_empty() { return cur }
+    let base = w.pref(.Thread(t.id.clone()), "start.base")
+    if !base.is_empty() { return base }
+    match w.projects.find(t.project) { .Some(p) => p.base.clone(), .None => "" }
+}
+
+pub fn World.api_threads_list(w: World, q: Req) -> str {
+    let list: Vec<CliThreadSummary> = []
+    w.threads.rows.for_each({ _, t =>
+        if t.workspace != q.workspace || t.is_archived() { return }
+        let pname = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+        list.push(CliThreadSummary {
+            id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), project_name: pname,
+            branch: w.cli_branch_of(t), provider: t.provider.name(), model: t.model.clone(),
+            state: thread_state_word(t.state), updated: t.updated,
+        })
+    })
+    list.sort_by({ a, b => b.updated.cmp(a.updated) })
+    std.json.encode(list)
+}
+
+pub fn World.api_threads_view(w: World, t: Thread, limit: u64) -> CliThreadView {
+    let pname = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+    let ids = w.by_thread.get_cloned(t.id) ?? []
+    let visible: Vec<CliMessage> = []
+    let last_reply = ""
+    for iid in ids {
+        let .Some(it) = w.items.rows.get_cloned(iid) else { continue }
+        if it.kind != .Text && it.kind != .Plan && it.kind != .Failure { continue }
+        if it.text.trim().is_empty() { continue }
+        if it.author == .Model && (it.kind == .Text || it.kind == .Plan) { last_reply = it.text.clone() }
+        visible.push(CliMessage {
+            id: it.id.clone(), author: author_word(it.author), kind: item_kind_word(it.kind),
+            text: it.text.clone(), turn: it.turn.clone(), at: it.at,
+        })
+    }
+    let keep = if limit == 0 { 10 } else { limit }
+    let messages: Vec<CliMessage> = if visible.len() <= keep { visible } else {
+        let out: Vec<CliMessage> = []
+        for i in (visible.len() - keep)..visible.len() { out.push(visible[i].clone()) }
+        out
+    }
+    // Data that was asked for is the result, and not what the model said about it.
+    let data = w.data_of(t.id)
+    if !data.is_empty() { last_reply = data }
+    let running = !t.turn.is_empty() || t.state == .Queued || t.state == .Running
+    CliThreadView {
+        id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), project_name: pname,
+        branch: w.cli_branch_of(t), provider: t.provider.name(), model: t.model.clone(),
+        state: thread_state_word(t.state), turn: t.turn.clone(), running,
+        session: t.session.clone(), reply: last_reply, updated: t.updated, messages,
+    }
+}
+
+priv fn schema_prompt(text: str, schema: str) -> str {
+    let s = schema.trim()
+    if s.is_empty() { return text.clone() }
+    "$text\n\nRespond ONLY with a valid JSON value matching this JSON Schema (no markdown fences, no commentary):\n$s"
+}
+
+/// Asks for a result as data. The model returns it with a tool that checks it. While a turn runs, the next one is told in words,
+/// so that the running one is not asked for something else.
+priv fn World.ask_shape(mut w: World, thread: str, text: str, schema: str) -> str needs { store.Db } {
+    if schema.trim().is_empty() { return text.clone() }
+    let idle = match w.threads.find(thread) { .Some(t) => t.turn.is_empty(), .None => false }
+    if !idle || !shape_problem(schema.trim()).is_empty() { return schema_prompt(text, schema) }
+    w.ask_for_data(thread, schema.trim())
+    text.clone()
+}
+
+pub fn World.api_threads_start(mut w: World, q: Req, raw: str) -> Result<str, (u16, str)> needs { Change } {
+    let req = std.json.decode<CliStartReq>(raw) catch { _ => return .Err((400, "Invalid JSON request body.")) }
+    let proj_id = ""
+    if !req.project.trim().is_empty() {
+        let wanted = req.project.trim()
+        if w.projects.find(wanted) is .Some(p) && p.workspace == q.workspace && !p.archived {
+            proj_id = p.id.clone()
+        } else {
+            w.projects.rows.for_each({ id, p =>
+                if !p.archived && p.workspace == q.workspace && std.text.lower(p.name) == std.text.lower(wanted) { proj_id = id.clone() }
+            })
+        }
+        if proj_id.is_empty() { return .Err((404, "Project not found: $wanted")) }
+    }
+    let n = NewThread { workspace: q.workspace.clone(), project: proj_id.clone(), title: req.title.trim().clone() }
+    if !req.model.trim().is_empty() {
+        let (profile, base_model) = profile_choice(req.model.trim())
+        let .Some(m) = split_model(base_model) else { return .Err((400, "Model must be in provider/model form.")) }
+        n.provider = .Some(m.0.clone())
+        n.model = m.1.clone()
+        n.profile = profile
+    }
+    let id = w.create_thread(n)
+    if !proj_id.is_empty() {
+        w.set_pref(.Thread(id.clone()), "start.mode", if req.worktree { "worktree" } else { "local" })
+    }
+    if !req.branch.trim().is_empty() {
+        w.set_pref(.Thread(id.clone()), "start.base", req.branch.trim())
+    }
+    if !req.prompt.trim().is_empty() {
+        let full = w.ask_shape(id, req.prompt.trim(), req.output_schema)
+        w.say(id, .Person, q.user, full, [])
+    }
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Err((500, "Thread missing after creation.")) }
+    .Ok(std.json.encode(w.api_threads_view(t, 10)))
+}
+
+pub fn World.api_threads_send(mut w: World, q: Req, id: str, raw: str) -> Result<str, (u16, str)> needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Err((404, "Thread not found.")) }
+    if t.workspace != q.workspace { return .Err((404, "Thread not found.")) }
+    if t.is_archived() { return .Err((400, "Thread is archived.")) }
+    let req = std.json.decode<CliSendReq>(raw) catch { _ => return .Err((400, "Invalid JSON request body.")) }
+    if req.text.trim().is_empty() { return .Err((400, "Message text is required.")) }
+    if req.fresh {
+        let _ = w.threads.edit(id, { mut x => x.session = "" })
+    }
+    let full = w.ask_shape(id, req.text.trim(), req.output_schema)
+    w.say(id, .Person, q.user, full, [])
+    let .Some(after) = w.threads.rows.get_cloned(id) else { return .Err((404, "Thread not found.")) }
+    .Ok(std.json.encode(w.api_threads_view(after, 10)))
+}
+
+pub fn World.api_threads_model(mut w: World, q: Req, id: str, raw: str) -> Result<str, (u16, str)> needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Err((404, "Thread not found.")) }
+    if t.workspace != q.workspace { return .Err((404, "Thread not found.")) }
+    let req = std.json.decode<CliModelReq>(raw) catch { _ => return .Err((400, "Invalid JSON request body.")) }
+    let (profile, base_model) = profile_choice(req.model.trim())
+    let .Some(m) = split_model(base_model) else { return .Err((400, "Model must be in provider/model form.")) }
+    let _ = w.threads.edit(id, { mut x =>
+        x.provider = m.0.clone()
+        x.model = m.1.clone()
+    })
+    if !profile.is_empty() { w.set_pref(.Thread(id.clone()), "account.profile", profile) }
+    w.touch("head:$id")
+    w.touch("side")
+    let .Some(after) = w.threads.rows.get_cloned(id) else { return .Err((404, "Thread not found.")) }
+    .Ok(std.json.encode(w.api_threads_view(after, 10)))
+}
+
+// --- Command-line client (`ichor-brain thread ...`) ---
+
+pub fn cli_http(origin: str, token: str, path: str, body: Option<str>) -> Result<str, str> needs { http.Client } {
+    try {
+        let req = match body {
+            .Some(b) => http.ClientRequest.new(.Post, "$origin$path").with_bearer(token)?.with_header("Content-Type", "application/json")?.with_text_body(b)
+            .None => http.ClientRequest.new(.Get, "$origin$path").with_bearer(token)?
+        }.with_timeout(http.ClientTimeout { total_ms: 30_000 })
+        let res = http.Client.execute(req)?
+        let text = res.text() ?? ""
+        if res.status < 200 || res.status >= 300 { return .Err("HTTP ${res.status}: ${if text.is_empty() { "request failed" } else { text }}") }
+        .Ok(text)
+    } catch { _ => .Err("Could not reach $origin$path.") }
+}
+
+priv fn valid_json(text: str) -> bool {
+    try { let _ = std.json.Value.parse(text)?; true } catch { _ => false }
+}
+
+priv fn read_schema_arg(raw: str) -> Result<str, str> needs { std.sys.Fs } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .Ok("") }
+    if trimmed.starts_with("{") {
+        if !valid_json(trimmed) { return .Err("Invalid JSON in --output-schema.") }
+        return .Ok(trimmed.clone())
+    }
+    let text = try { std.sys.Fs.read_text(trimmed)? } catch { _ => return .Err("Could not read schema file: $trimmed") }
+    if !valid_json(text.trim()) { return .Err("Schema file does not contain valid JSON: $trimmed") }
+    .Ok(text.trim().clone())
+}
+
+/// Extracts a JSON payload from a model reply (tolerating ```json fences) and verifies it parses as JSON.
+priv fn extract_json_reply(reply: str) -> Option<str> {
+    let t = reply.trim()
+    if t.starts_with("```") {
+        if (try t.find("\n")).ok() is .Some(nl) {
+            let inner = t[nl + 1..t.len()].trim()
+            if inner.ends_with("```") { inner = inner[0..inner.len() - 3].trim().clone() }
+            t = inner
+        }
+    }
+    if valid_json(t) { return .Some(t) }
+    .None
+}
+
+priv fn wait_for_thread(origin: str, token: str, id: str) -> Result<CliThreadView, str> needs { http.Client, std.sys.Clock } {
+    for _ in 0..600 {
+        let json = match cli_http(origin, token, "/api/threads/$id", .None) { .Ok(s) => s, .Err(e) => return .Err(e) }
+        let view = std.json.decode<CliThreadView>(json) catch { _ => return .Err("Invalid thread response from server.") }
+        if !view.running { return .Ok(view) }
+        std.sys.Clock.sleep(std.time.millis(300))
+    }
+    .Err("Timed out waiting for thread $id to finish.")
+}
+
+pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
+    if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) {
+        std.sys.Stdio.eprintln("Set ICHOR_ORIGIN (HTTPS or local) and ICHOR_TOKEN_FILE (or ICHOR_TOKEN) with a valid token.")
+        return 2
+    }
+    let sub = args.get_cloned(1) ?? ""
+    match sub {
+        "list" => {
+            let as_json = args.contains("--json")
+            let raw = match cli_http(origin, token, "/api/threads", .None) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            if as_json {
+                std.sys.Stdio.write_out("$raw\n") catch { _ => return 1 }
+                return 0
+            }
+            let list = std.json.decode<Vec<CliThreadSummary>>(raw) catch { _ => { std.sys.Stdio.eprintln("Could not parse thread list."); return 1 } }
+            for t in list {
+                let line = "${t.id}\t${t.state}\t${t.provider}/${t.model}\t${t.project_name}\t${t.title}\n"
+                std.sys.Stdio.write_out(line) catch { _ => return 1 }
+            }
+            0
+        }
+        "show" => {
+            let id = ""
+            let as_json = false
+            for i in 2..args.len() {
+                if args[i] == "--json" { as_json = true } else if id.is_empty() { id = args[i].clone() }
+            }
+            if id.is_empty() { std.sys.Stdio.eprintln("Usage: ichor-brain thread show <id> [--json]"); return 2 }
+            let raw = match cli_http(origin, token, "/api/threads/$id?limit=10", .None) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            if as_json {
+                std.sys.Stdio.write_out("$raw\n") catch { _ => return 1 }
+                return 0
+            }
+            let view = std.json.decode<CliThreadView>(raw) catch { _ => { std.sys.Stdio.eprintln("Could not parse thread."); return 1 } }
+            std.sys.Stdio.write_out("${view.id}  ${view.title}  [${view.state}]  ${view.provider}/${view.model}\n") catch { _ => return 1 }
+            for m in view.messages {
+                std.sys.Stdio.write_out("[${m.author}] ${m.text}\n") catch { _ => return 1 }
+            }
+            0
+        }
+        "set-model" | "model" => {
+            let pos: Vec<str> = []
+            let as_json = false
+            for i in 2..args.len() {
+                if args[i] == "--json" { as_json = true } else { pos.push(args[i].clone()) }
+            }
+            if pos.len() < 2 { std.sys.Stdio.eprintln("Usage: ichor-brain thread set-model <id> <provider/model> [--json]"); return 2 }
+            let body = std.json.encode(CliModelReq { model: pos[1].clone() })
+            let raw = match cli_http(origin, token, "/api/threads/${pos[0]}/model", .Some(body)) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            if as_json {
+                std.sys.Stdio.write_out("$raw\n") catch { _ => return 1 }
+            } else {
+                let view = std.json.decode<CliThreadView>(raw) catch { _ => return 1 }
+                std.sys.Stdio.write_out("${view.id}\t${view.provider}/${view.model}\n") catch { _ => return 1 }
+            }
+            0
+        }
+        "start" => {
+            let req = CliStartReq {}
+            let wait = false
+            let as_json = false
+            let schema_raw = ""
+            let prompt_parts: Vec<str> = []
+            let i: u64 = 2
+            while i < args.len() {
+                let a = args[i].clone()
+                match a {
+                    "--project" if i + 1 < args.len() => { req.project = args[i + 1].clone(); i += 2 }
+                    "--title" if i + 1 < args.len() => { req.title = args[i + 1].clone(); i += 2 }
+                    "--model" if i + 1 < args.len() => { req.model = args[i + 1].clone(); i += 2 }
+                    "--branch" if i + 1 < args.len() => { req.branch = args[i + 1].clone(); i += 2 }
+                    "--output-schema" if i + 1 < args.len() => { schema_raw = args[i + 1].clone(); i += 2 }
+                    "--worktree" => { req.worktree = true; i += 1 }
+                    "--wait" => { wait = true; i += 1 }
+                    "--json" => { as_json = true; i += 1 }
+                    _ => { prompt_parts.push(a); i += 1 }
+                }
+            }
+            req.prompt = std.text.join(prompt_parts, " ")
+            req.output_schema = match read_schema_arg(schema_raw) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 2 } }
+            let raw = match cli_http(origin, token, "/api/threads", .Some(std.json.encode(req))) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            let view = std.json.decode<CliThreadView>(raw) catch { _ => { std.sys.Stdio.eprintln("Could not parse started thread."); return 1 } }
+            if wait && !req.prompt.trim().is_empty() {
+                view = match wait_for_thread(origin, token, view.id) { .Ok(v) => v, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+                if !req.output_schema.is_empty() {
+                    let .Some(clean) = extract_json_reply(view.reply) else {
+                        std.sys.Stdio.eprintln("Reply did not match valid JSON for --output-schema: ${view.reply}")
+                        return 1
+                    }
+                    view.reply = clean
+                }
+            }
+            if as_json {
+                std.sys.Stdio.write_out("${std.json.encode(view)}\n") catch { _ => return 1 }
+            } else if wait && !view.reply.is_empty() {
+                std.sys.Stdio.write_out("${view.reply}\n") catch { _ => return 1 }
+            } else {
+                std.sys.Stdio.write_out("${view.id}\n") catch { _ => return 1 }
+            }
+            0
+        }
+        "send" => {
+            let id = ""
+            let fresh = false
+            let wait = false
+            let as_json = false
+            let schema_raw = ""
+            let msg_parts: Vec<str> = []
+            let i: u64 = 2
+            while i < args.len() {
+                let a = args[i].clone()
+                match a {
+                    "--fresh" => { fresh = true; i += 1 }
+                    "--wait" => { wait = true; i += 1 }
+                    "--json" => { as_json = true; i += 1 }
+                    "--output-schema" if i + 1 < args.len() => { schema_raw = args[i + 1].clone(); i += 2 }
+                    _ => {
+                        if id.is_empty() { id = a } else { msg_parts.push(a) }
+                        i += 1
+                    }
+                }
+            }
+            let text = std.text.join(msg_parts, " ")
+            if id.is_empty() || text.trim().is_empty() {
+                std.sys.Stdio.eprintln("Usage: ichor-brain thread send <id> [--fresh] [--wait] [--json] [--output-schema <schema>] <message>")
+                return 2
+            }
+            let schema = match read_schema_arg(schema_raw) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 2 } }
+            let body = std.json.encode(CliSendReq { text, fresh, output_schema: schema.clone() })
+            let raw = match cli_http(origin, token, "/api/threads/$id/send", .Some(body)) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            let view = std.json.decode<CliThreadView>(raw) catch { _ => { std.sys.Stdio.eprintln("Could not parse thread."); return 1 } }
+            if wait {
+                view = match wait_for_thread(origin, token, id) { .Ok(v) => v, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+                if !schema.is_empty() {
+                    let .Some(clean) = extract_json_reply(view.reply) else {
+                        std.sys.Stdio.eprintln("Reply did not match valid JSON for --output-schema: ${view.reply}")
+                        return 1
+                    }
+                    view.reply = clean
+                }
+            }
+            if as_json {
+                std.sys.Stdio.write_out("${std.json.encode(view)}\n") catch { _ => return 1 }
+            } else if wait && !view.reply.is_empty() {
+                std.sys.Stdio.write_out("${view.reply}\n") catch { _ => return 1 }
+            } else {
+                std.sys.Stdio.write_out("${view.id}\t${view.state}\n") catch { _ => return 1 }
+            }
+            0
+        }
+        _ => {
+            std.sys.Stdio.eprintln("Usage: ichor-brain thread <list|start|send|show|set-model> [options]")
+            2
+        }
+    }
+}

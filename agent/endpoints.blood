@@ -1,0 +1,55 @@
+/// Addresses that speak like OpenAI. OpenCode gets each one as a provider in its settings for the turn, and a server that
+/// runs somewhere else can take the place of the private one.
+namespace agent
+
+priv fn endpoint_variable(id: str) -> str { "ICHOR_ENDPOINT_${std.text.upper(id.replace("-", "_"))}" }
+
+/// The part `provider` of the settings of OpenCode, or nothing.
+fn endpoint_settings(list: Vec<wire.Endpoint>) -> str {
+    if list.is_empty() { return "" }
+    let out: Vec<str> = []
+    for e in list {
+        let models: Vec<str> = []
+        for m in e.models { models.push("${std.json.encode(m)}:{\"name\":${std.json.encode(m)}}") }
+        let package = if e.api == "responses" { "@ai-sdk/openai" } else { "@ai-sdk/openai-compatible" }
+        let key = if e.key.is_empty() { "" } else { ",\"apiKey\":\"{env:${endpoint_variable(e.id)}}\"" }
+        out.push("${std.json.encode(e.id)}:{\"npm\":\"$package\",\"name\":${std.json.encode(e.name)},\"options\":{\"baseURL\":${std.json.encode(e.url)}$key},\"models\":{${std.text.join(models, ",")}}}")
+    }
+    ",\"provider\":{${std.text.join(out, ",")}}"
+}
+
+pub fn endpoint_env(env: Vec<str>, list: Vec<wire.Endpoint>) -> Vec<str> {
+    let out = env.clone()
+    for e in list { if !e.key.is_empty() && !e.key.contains("\0") { out = with_env(out, endpoint_variable(e.id), e.key) } }
+    out
+}
+
+/// The models that an address names. It calls none of them.
+pub fn endpoint_models(setup: Setup, e: wire.Endpoint) -> Vec<str> needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("curl")
+    // The key goes through a pipe, because everybody on a machine can read the arguments of a program.
+    cmd.args = ["-q", "-sS", "--max-time", "20", "--max-filesize", "10000000", "-w", "\n%{http_code}", "-K", "-"]
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 25_000_000_000
+    let text = "url = ${std.json.encode("${if e.url.ends_with("/") { clip(e.url, e.url.len() - 1) } else { e.url }}/models")}\n"
+    if !e.key.is_empty() {
+        text.push("header = ${std.json.encode(match e.api { "anthropic" => "x-api-key: ${e.key}", "google" => "x-goog-api-key: ${e.key}", _ => "Authorization: Bearer ${e.key}" })}\n")
+        if e.api == "anthropic" { text.push("header = \"anthropic-version: 2023-06-01\"\n") }
+    }
+    let said = try {
+        let child = std.sys.spawn_stdin(cmd)?
+        let _ = try child.write_all(std.bytes.of_str(text).view_of())
+        child.close()?.stdout.clone()
+    } catch { std.sys.IoError { .. } => fail Refused { text: "This server does not reach ${e.url}." } }
+    let at = said.rfind("\n") ?? 0
+    let status = clip_head(said, at).trim()
+    if status == "000" { fail Refused { text: "This server does not reach ${e.url}." } }
+    if status == "401" || status == "403" || (e.api == "google" && status == "400") { fail Refused { text: "The address does not accept the key." } }
+    let v = std.json.Value.parse(clip(said, at)) ?? .Null
+    let list = field(v, "data")
+    if list.len() == 0 { list = field(v, "models") }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(list.len(), 1000) { let id = word(list.at(i) ?? .Null, if e.api == "google" { "name" } else { "id" }); if id != "" { out.push(id) } }
+    if out.is_empty() { fail Refused { text: "The address answered with status $status and named no models." } }
+    out
+}

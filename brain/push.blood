@@ -1,12 +1,12 @@
 /// Web Push. A push has no content: it only wakes the service worker of the browser (`web/sw.js`), and that asks the
-/// brain what to show, with the session of the person. So no text of Noe passes through Google, Mozilla, Apple or
+/// brain what to show, with the session of the person. So no text of Ichor passes through Google, Mozilla, Apple or
 /// Microsoft, and nothing has to be encrypted here. What is left is one signature for each push service (RFC 8292), and
 /// the program `openssl` makes it.
 ///
 /// The brain opens no TLS connection. Caddy has one address for each push service that is allowed, see `deploy/Caddyfile`.
 namespace brain
 
-/// The key pair of this Noe, made once. Browsers tie their subscription to the public half. The private half is
+/// The key pair of this Ichor, made once. Browsers tie their subscription to the public half. The private half is
 /// encrypted with age, like the secrets.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "push_keys")
@@ -67,7 +67,7 @@ priv fn make_push_key(key_file: str) -> Result<(PushKey, str), str> needs { std.
     let public = match openssl(PUBLIC_KEY, "", private) { .Ok(k) => k.clone(), .Err(e) => return .Err(e.clone()) }
     let der = std.enc.base64_decode_vec(public, .Standard) ?? []
     // The point is the end of this structure: a 4 and two numbers of 32 bytes.
-    if der.len() != 91 || der[26] != 4 { return .Err("The program openssl made a key that Noe cannot read.") }
+    if der.len() != 91 || der[26] != 4 { return .Err("The program openssl made a key that Ichor cannot read.") }
     let sealed = match seal(key_file, private) { .Ok(s) => s.clone(), .Err(e) => return .Err(e.clone()) }
     .Ok((PushKey { id: "vapid", public: std.enc.base64_str(der.view_of()[26..91], .UrlNoPad), sealed, created: now() }, private))
 }
@@ -96,7 +96,7 @@ pub fn World.open_push(mut w: World, key_file: str) needs { store.Db, std.sys.Pr
     if !w.push_problem.is_empty() { std.sys.Stdio.eprintln("notifications are off: ${w.push_problem}") }
 }
 
-/// The host of a push address, when it belongs to a push service that Noe knows. The address comes from a browser, and
+/// The host of a push address, when it belongs to a push service that Ichor knows. The address comes from a browser, and
 /// the brain must not call whatever somebody writes there.
 pub fn push_host(endpoint: str) -> Option<str> {
     if !endpoint.starts_with("https://") || endpoint.len() > 2000 || endpoint.contains("/..") { return .None }
@@ -137,14 +137,14 @@ priv fn raw_signature(der: Vec<u8>) -> Option<Vec<u8>> {
     .Some(out)
 }
 
-/// The proof for one push service that a message comes from this Noe.
+/// The proof for one push service that a message comes from this Ichor.
 priv fn push_token(config: Config, private: str, host: str, until: u64) -> Result<str, str> needs { std.sys.Process } {
     // Whom the push service can ask when something is wrong with the messages.
-    let contact = if config.is_https() { config.origin.clone() } else { "mailto:noe@example.com" }
+    let contact = if config.is_https() { config.origin.clone() } else { "mailto:ichor@example.com" }
     let head = std.enc.base64_str("{\"typ\":\"JWT\",\"alg\":\"ES256\"}", .UrlNoPad)
     let body = std.enc.base64_str("{\"aud\":\"https://$host\",\"exp\":${until / 1000},\"sub\":${std.json.encode(contact)}}", .UrlNoPad)
     let signed = match openssl(SIGN, "$head.$body", private) { .Ok(s) => s.clone(), .Err(e) => return .Err(e.clone()) }
-    let .Some(raw) = raw_signature(std.enc.base64_decode_vec(signed, .Standard) ?? []) else { return .Err("The program openssl made a signature that Noe cannot read.") }
+    let .Some(raw) = raw_signature(std.enc.base64_decode_vec(signed, .Standard) ?? []) else { return .Err("The program openssl made a signature that Ichor cannot read.") }
     .Ok("$head.$body.${std.enc.base64_str(raw.view_of(), .UrlNoPad)}")
 }
 
@@ -159,7 +159,7 @@ priv fn wake_device(config: Config, public: str, token: str, host: str, o: PushO
             .with_header("Authorization", "vapid t=$token, k=$public")?
             // A device that is off gets one message when it is back, and then asks for all of its news.
             .with_header("TTL", "86400")?
-            .with_header("Topic", "noe")?
+            .with_header("Topic", "ichor")?
             .with_header("Urgency", if o.urgent { "high" } else { "normal" })?
             .with_timeout(http.ClientTimeout { total_ms: 5_000 })
         let answer = http.Client.execute(ask)?

@@ -1,0 +1,80 @@
+/// The page of the tavern. The messages are the events of `tavern.blood`; this only draws them and lets the owner write.
+namespace brain
+
+priv const TAVERN_SHOWN: u64 = 80
+
+pub fn World.draw_tavern(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    let at = now()
+    let posts = w.tavern_feed(workspace)
+    let from = posts.len() - std.num.min(posts.len(), TAVERN_SHOWN)
+    let lines: Vec<kit.TavernLine> = []
+    for i in from..posts.len() {
+        let p = posts[i].clone()
+        let x = kit.TavernLine { id: p.id.clone(), name: p.name.clone(), text: p.text.clone(), when: kit.ago(p.at, at), files: p.files.clone() }
+        if w.agents.find(p.by) is .Some(a) { x.picture = w.portrait_url(a.face); x.name = a.name.clone() }
+        else if w.bots.has(p.by) { x.who = "god"; x.picture = w.picture_url(workspace); x.name = w.name_from(p.by) }
+        else if p.by == "ichor" { x.who = "ichor"; x.name = "Ichor" }
+        else { x.who = "owner"; x.name = w.name_from(p.by) }
+        x.key = p.kind.clone()
+        x.from_id = p.quest.clone()
+        x.to_id = p.to.clone()
+        x.reply = p.reply.clone()
+        x.kind = match p.kind { "question" => "Asks", "handover" => "Hands over", "join" => "Wants to join", "change" => "Changes files", "overlap" => "Same files", _ => "" }
+        if w.missions.find(p.quest) is .Some(m) { x.quest = m.title.clone(); x.page = "/m/${m.id}" }
+        if w.missions.find(p.to) is .Some(m) { x.to = m.title.clone(); x.to_page = "/m/${m.id}" }
+        if !p.reply.is_empty() { for o in posts { if o.id == p.reply { x.answers = o.name.clone(); x.answered = short(one_line(o.text), 90) } } }
+        lines.push(move x)
+    }
+    kit.open(mut h, "div", [("id", "tavern-feed"), ("role", "log"), ("aria-label", "Tavern of the leaders")])
+    kit.guild_tavern(mut h, lines, from)
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The field for the owner. It stands outside of what is drawn again, so nobody loses what they write. Only a question to one
+/// leader starts a turn.
+pub fn World.tavern_form(w: World, mut h: http.HtmlBuf, q: Req, workspace: str) {
+    if w.rank_in(q.user, workspace) != .Some(Rank.Owner) { return }
+    let choices: Vec<(str, str)> = [("", "All leaders")]
+    for m in w.missions.rows.values() {
+        if m.workspace != workspace || !m.in_tavern() { continue }
+        choices.push((m.id.clone(), "${w.name_from(m.leader)}, ${short(m.title, 40)}"))
+        if !m.partner.is_empty() { choices.push((m.partner.clone(), "${w.name_from(m.partner)}, ${short(m.title, 40)}")) }
+    }
+    kit.open(mut h, "form", [("class", "g-write"), ("id", "tavern-form"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "ichor.tavernSent(); @post('/m/tavern', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", "hidden"), ("name", "reply")])
+    h.raw("<p class=\"g-to\" hidden><span></span><button type=\"button\" class=\"btn ghost\" data-c=\"tavern.no-answer\" onclick=\"ichor.tavern()\">Not an answer</button></p>")
+    kit.elem(mut h, "textarea", [("name", "text"), ("data-c", "tavern.text"), ("rows", "1"), ("required", ""), ("maxlength", "600"), ("placeholder", "Write to the leaders"), ("aria-label", "Write to the leaders"),
+        ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())")], "")
+    kit.button(mut h, "tavern.save", "Post", "", .Main, .Submit)
+    kit.div(mut h, "g-whom")
+    select(mut h, "tavern.to", "to", "To", choices, "")
+    select(mut h, "tavern.kind", "kind", "Message type", [("note", "Note, wakes nobody"), ("question", "Question, wakes this leader")], "note")
+    kit.end(mut h)
+    kit.close(mut h, "form")
+}
+
+pub fn World.tavern_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    w.guild_top(mut h, q, "Tavern")
+    h.raw("<div class=\"scroll\" id=\"tavern-scroll\"><div class=\"wrap g-narrow\">")
+    h.safe(w.draw_tavern(q.workspace))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.div(mut h, "g-foot-write")
+    w.tavern_form(mut h, q, q.workspace)
+    kit.end(mut h)
+    Page { title: "Tavern", on: ["tavern:${workspace_key(q.workspace)}"], main: h.finish() }
+}
+
+/// The head of the board and of the tavern.
+pub fn World.guild_top(w: World, mut h: http.HtmlBuf, q: Req, tab: str) needs { std.sys.Clock } {
+    let bot = match w.god_of(q.workspace) { .Some(b) => b.id.clone(), .None => "" }
+    bar(mut h, tab, "Quests")
+    if w.bots.find(bot) is .Some(b) { if !b.main.is_empty() { kit.button(mut h, "board.chat", "Write to ${b.name}", "chat", .Plain, .Go("/t/${b.main}")) } }
+    kit.end(mut h)
+    kit.div(mut h, "mission-tabs")
+    kit.tabs(mut h, "tavern", [("Quests", "/m"), ("Quest board", "/m/board"), ("Tavern", "/m/tavern")], tab)
+    kit.end(mut h)
+}

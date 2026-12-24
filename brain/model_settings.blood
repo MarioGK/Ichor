@@ -1,0 +1,224 @@
+/// The parts of Settings, Models beside the switches: what a new thread starts with, a second model for when the plan is
+/// used up, own models by their id, the order, and looking at the programs again.
+namespace brain
+
+/// A model that a person added by its id, because no server lists it.
+@derive(std.Json, std.Eq)
+pub struct OwnModel { pub provider: str = "", pub id: str = "", pub name: str = "", pub efforts: Vec<str> = [], pub effort: str = "", pub knobs: Vec<wire.Knob> = [] }
+
+priv const OWN_MODELS: str = "models.own"
+priv const ORDER: str = "models.order"
+priv const LOOK_EVERY: str = "models.every"
+/// A longer id is no id.
+priv const MODEL_ID_MAX: u64 = 200
+
+pub fn World.own_models(w: World, workspace: str) -> Vec<OwnModel> { std.json.decode<Vec<OwnModel>>(w.pref_or(.Workspace(workspace.clone()), OWN_MODELS, "[]")) catch { std.json.Bad { .. } => [] } }
+
+/// Puts the own models of a workspace behind those of their provider. They are always on.
+pub fn World.add_own_models(w: World, workspace: str, mut out: Vec<ModelRow>) {
+    for m in w.own_models(workspace) {
+        let provider = provider_of(m.provider) ?? continue
+        let key = model_key(provider, m.id)
+        // A server lists it by now, so what the server says is better.
+        if out.any({ x => x.key == key && x.known }) { continue }
+        let servers: u64 = 0
+        for h in w.hosts.rows.values() { if w.offers_provider(h, workspace, provider) { servers += 1 } }
+        let star = w.model_choices_of(workspace).favorites.contains(key)
+        out.retain({ x => x.key != key })
+        out.push(ModelRow { key, provider, id: m.id.clone(), name: if m.name.is_empty() { m.id.clone() } else { m.name.clone() }, efforts: m.efforts.clone(), known: true, effort: m.effort.clone(), knobs: m.knobs.clone(), servers, on: true, star, own: true })
+    }
+}
+
+/// The order that a person made. Models that it does not name keep their place behind the others.
+pub fn World.model_order(w: World, workspace: str) -> Vec<str> { std.json.decode<Vec<str>>(w.pref_or(.Workspace(workspace.clone()), ORDER, "[]")) catch { std.json.Bad { .. } => [] } }
+
+pub fn World.put_in_order(w: World, workspace: str, mut out: Vec<ModelRow>) {
+    let order = w.model_order(workspace)
+    if order.is_empty() { return }
+    let place: Map<str, u64> = Map.new()
+    for i in 0..order.len() { place.insert(order[i].clone(), i) }
+    let first: Map<str, (u64, u64, u64)> = Map.new()
+    for i in 0..out.len() {
+        let name = name_of(out[i].provider)
+        let group = match first.get_cloned(name) { .Some(g) => g.0, .None => first.len() }
+        if !first.contains(name) { first.insert(name.clone(), (group, 0, 0)) }
+        first.insert("key:${out[i].key}", (group, place.lookup(out[i].key) ?? 1_000_000, i))
+    }
+    out.sort_by({ a, b =>
+        let x = first.get_cloned("key:${a.key}") ?? (0, 0, 0)
+        let y = first.get_cloned("key:${b.key}") ?? (0, 0, 0)
+        if x.0 != y.0 { x.0.cmp(y.0) } else if x.1 != y.1 { x.1.cmp(y.1) } else { x.2.cmp(y.2) }
+    })
+}
+
+// --- Old and short names ---
+
+/// Names that programs used before. Claude also takes every name without `claude-` and with points.
+priv const OLD_NAMES: [(str, str, str); 6] = [
+    ("codex", "gpt-5-codex", "gpt-5.4"), ("codex", "5.4", "gpt-5.4"), ("codex", "5.3", "gpt-5.3-codex"), ("codex", "gpt-5.3", "gpt-5.3-codex"),
+    ("codex", "5.3-spark", "gpt-5.3-codex-spark"), ("codex", "gpt-5.3-spark", "gpt-5.3-codex-spark"),
+]
+
+/// The key that an old or short name means now, among those of a menu. "opus-5.6", "claude/claude-opus-5.6" and
+/// "gpt-6.3 Astra" all find their model.
+pub fn World.today_key(w: World, menu: Vec<ModelRow>, name: str) -> Option<str> {
+    let cut = name.find("/") ?? 0
+    let provider = if cut > 0 { provider_of(name[0..cut].clone()) } else { Option<wire.Provider>.None }
+    let id = std.text.lower(if provider is .Some(_) { name[cut + 1..name.len()].clone() } else { name.clone() }).trim().replace(" ", "-")
+    for o in OLD_NAMES { if o.1 == id && (match provider { .Some(p) => name_of(p) == o.0, .None => true }) { id = o.2.clone() } }
+    for m in menu {
+        if provider is .Some(p) { if p != m.provider { continue } }
+        let own = std.text.lower(m.id)
+        if own == id || std.text.lower(m.name).replace(" ", "-") == id { return .Some(m.key.clone()) }
+        if m.provider != .Claude && m.provider != .Codex { continue }
+        let short_own = own.replace(".", "-").replace("claude-", "").replace("gpt-", "")
+        let short_id = id.replace(".", "-").replace("claude-", "").replace("gpt-", "")
+        // A date behind the name does not matter.
+        let dated = short_own.len() == short_id.len() + 9 && short_own.starts_with("$short_id-20")
+        let dated_id = short_id.len() == short_own.len() + 9 && short_id.starts_with("$short_own-20")
+        if short_own == short_id || dated || dated_id { return .Some(m.key.clone()) }
+    }
+    .None
+}
+
+// --- The page ---
+
+/// Refresh the catalog without changing the workspace model.
+pub fn World.draw_model_settings(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    kit.div(mut h, "line")
+    let seen: u64 = 0
+    for x in w.hosts.rows.values() {
+        if !w.online(x.id) { continue }
+        for offer in x.offers { seen = std.num.max(seen, offer.at) }
+    }
+    kit.elem(mut h, "span", [("class", "grow muted small"), ("id", "models-seen")], if seen == 0 { "No server is connected." } else { "The servers looked ${ago(seen, now())}." })
+    kit.open(mut h, "form", [("class", "line models-every"), ("data-on:submit__prevent", "@post('/settings/models/every', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", "number"), ("name", "seconds"), ("min", "0"), ("max", "86400"), ("data-c", "models.every"), ("aria-label", "Seconds between two looks, 0 is never"), ("title", "Seconds between two looks, 0 is never"), ("value", w.pref_or(.Workspace(""), LOOK_EVERY, "300")), ("data-on:change", "evt.target.form.requestSubmit()")])
+    kit.elem(mut h, "span", [("class", "muted small")], "seconds between looks")
+    h.raw("</form>")
+    kit.button(mut h, "models.refresh", "Look now", "reload", .Plain, .Post("/settings/models/refresh"))
+    kit.button(mut h, "models.add", "Add a model", "plus", .Plain, .Show("own-model"))
+    kit.end(mut h)
+    // Keep one editor outside the live list so a provider refresh cannot close it.
+    kit.dialog(mut h, "own-model", "Add a model")
+    kit.form_open(mut h, "own-model", "/settings/models/own")
+    hidden(mut h, "was", "")
+    menu_field(mut h, "Provider")
+    let providers: Vec<(str, str)> = []
+    // Antigravity only takes what its account lists.
+    for p in w.shown_providers(q.workspace) { if p != .Antigravity { providers.push((name_of(p), title_of(p))) } }
+    select(mut h, "own-model.provider", "provider", "Provider", providers, "")
+    kit.close(mut h, "label")
+    kit.input(mut h, "own-model", kit.Field { name: "id", label: "Id", value: "", required: true, hint: "Exactly as the provider names it, at most $MODEL_ID_MAX characters" })
+    kit.input(mut h, "own-model", kit.Field { name: "name", label: "Name", value: "", hint: "Empty shows the id" })
+    kit.form_end(mut h, "own-model", "Save model")
+    kit.end(mut h)
+}
+
+/// `/settings/models/<what>` for everything that is not about one row. `.None` when it is about something else.
+pub fn World.model_settings_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    let here = "/settings/models"
+    match q.at(2) {
+        "refresh" => .Some(w.look_at_models())
+        "every" => {
+            let n = std.num.parse_u64(q.field("seconds").trim()) ?? return .Some(.Say("Enter seconds from 0 to 86400."))
+            if n > 86_400 || (n > 0 && n < 30) { return .Some(.Say("Enter 0, or 30 to 86400 seconds.")) }
+            w.set_pref(.Workspace(""), LOOK_EVERY, if n == 300 { "" } else { "$n" })
+            for h in w.hosts.rows.values() { w.tell_interval(h.id) }
+            .Some(.Say(if n == 0 { "The servers look only when you ask." } else { "The servers look every $n seconds." }))
+        }
+        "own" => .Some(w.save_own_model(q))
+        "disown" => {
+            let key = q.asked("of")
+            let left = w.own_models(q.workspace).filter { m => "${m.provider}/${m.id}" != key }
+            w.set_pref(.Workspace(q.workspace.clone()), OWN_MODELS, if left.is_empty() { "" } else { std.json.encode(left) })
+            w.touch_models()
+            .Some(.Go(here))
+        }
+        "all" => if q.asked("on").is_empty() { .None } else { .Some(w.switch_shown(q)) }
+        "up" | "down" => .Some(w.move_model(q))
+        _ => .None
+    }
+}
+
+priv fn World.save_own_model(mut w: World, q: Req) -> Reply needs { Change } {
+    let provider = provider_of(q.field("provider")) ?? return .Wrong { form: "own-model", message: "Choose a provider." }
+    let id = q.field("id").trim().clone()
+    if id.is_empty() || id.len() > MODEL_ID_MAX || id.contains(" ") || id.starts_with("-") { return .Wrong { form: "own-model", message: "The id needs 1 to $MODEL_ID_MAX characters, without spaces." } }
+    let key = model_key(provider, id)
+    let was = q.field("was")
+    if key != was && w.all_models(q.workspace).any({ m => m.key == key && m.known }) { return .Wrong { form: "own-model", message: "${title_of(provider)} has a model with this id already." } }
+    let m = OwnModel { provider: name_of(provider), id, name: short(q.field("name").trim(), 80) }
+    let all = w.own_models(q.workspace).filter { x => "${x.provider}/${x.id}" != was }
+    if all.len() >= 100 { return .Wrong { form: "own-model", message: "There are 100 own models already." } }
+    all.push(m)
+    w.set_pref(.Workspace(q.workspace.clone()), OWN_MODELS, std.json.encode(all))
+    w.touch_models()
+    .Go("/settings/models")
+}
+
+/// All or none of the models of a provider that the search shows. The default model and own ones stay on.
+priv fn World.switch_shown(mut w: World, q: Req) -> Reply needs { Change } {
+    let on = q.asked("on") == "1"
+    let term = std.text.lower(q.asked("find").trim())
+    let first = w.default_model(q.workspace)
+    let c = w.model_choices_of(q.workspace)
+    let n: u64 = 0
+    for m in w.all_models(q.workspace) {
+        if name_of(m.provider) != q.asked("of") || m.own || m.on == on || !find_words(m).contains(term) { continue }
+        if !on && m.key == model_key(first.0, first.1) { continue }
+        c.on = c.on.filter { x => x != m.key }
+        c.off = c.off.filter { x => x != m.key }
+        if on { c.on.push(m.key.clone()) } else { c.off.push(m.key.clone()) }
+        n += 1
+    }
+    w.model_choices.put(move c)
+    w.touch_models()
+    .Say(if n == 0 { "There was nothing to switch." } else { "$n ${if n == 1 { "model is" } else { "models are" }} ${if on { "on" } else { "off" }} now." })
+}
+
+/// One step up or down among the models of the provider.
+priv fn World.move_model(mut w: World, q: Req) -> Reply needs { Change } {
+    let key = q.asked("of")
+    let all: Vec<str> = []
+    let own: Vec<u64> = []
+    let provider = match split_model(key) { .Some(m) => m.0.clone(), .None => return .Missing }
+    for m in w.all_models(q.workspace) {
+        if m.provider == provider { own.push(all.len()) }
+        all.push(m.key.clone())
+    }
+    for i in 0..own.len() {
+        if all[own[i]] != key { continue }
+        let other = if q.at(2) == "up" { if i == 0 { return .Done } else { i - 1 } } else { if i + 1 == own.len() { return .Done } else { i + 1 } }
+        let was = all[own[other]].clone()
+        all[own[other]] = key.clone()
+        all[own[i]] = was
+        break
+    }
+    w.set_pref(.Workspace(q.workspace.clone()), ORDER, std.json.encode(all))
+    w.touch_models()
+    .Done
+}
+
+/// What the search of the page looks at.
+pub fn find_words(m: ModelRow) -> str { std.text.lower("${m.name} ${m.id} ${title_of(m.provider)}") }
+
+// --- Looking again ---
+
+pub fn World.look_at_models(mut w: World) -> Reply needs { Change } {
+    let n: u64 = 0
+    for h in w.hosts.rows.values() {
+        if !w.online(h.id) || !w.host_ready(h.id) { continue }
+        w.look(h.id, .Packs, .Program(.Offers { every: w.look_every() }), "offers:${h.id}")
+        n += 1
+    }
+    if n == 0 { .Say("No server is connected right now.") } else { .Say("$n ${if n == 1 { "server looks" } else { "servers look" }} at the programs now.") }
+}
+
+priv fn World.look_every(w: World) -> u64 { std.num.parse_u64(w.pref_or(.Workspace(""), LOOK_EVERY, "300")) ?? 300 }
+
+/// An agent forgets the interval when it starts again, so it hears it after each greeting that comes without one.
+pub fn World.tell_interval(mut w: World, host: str) needs { Change } {
+    let part = "offers:$host"
+    if w.online(host) && w.host_ready(host) { w.look(host, .Packs, .Program(.Offers { every: w.look_every(), only_every: true }), part) }
+}

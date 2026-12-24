@@ -1,0 +1,32 @@
+namespace brain
+
+priv const HUB_PAGE: u64 = 100
+priv fn hub_repo(repo: str) -> str { "/repos/${url_path(repo)}" }
+pub fn github_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } { .Ok(person_of(forge_get(p, "/user")?)) }
+
+pub fn repo_of_rest(v: std.json.Value) -> ForgeRepo {
+    ForgeRepo { name: jtext(v, "full_name"), about: jtext(v, "description"), clone: jtext(v, "clone_url"), ssh: jtext(v, "ssh_url"), web: jtext(v, "html_url"), base: jtext(v, "default_branch"), private: jflag(v, "private") }
+}
+
+pub fn github_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    let out: Vec<ForgeRepo> = []
+    // A whole name can be a repository of anybody.
+    if term.contains("/") {
+        match forge_get(p, hub_repo(term.trim())) {
+            .Ok(v) => out.push(repo_of_rest(v))
+            .Err(.Missing(_)) => ()
+            .Err(why) => return .Err(why.clone())
+        }
+    }
+    if p.token.is_empty() { return .Ok(out) }
+    for r in jeach(forge_get(p, "/user/repos?per_page=$HUB_PAGE&sort=pushed")?, { v => repo_of_rest(v) }) {
+        if std.text.lower(r.name).contains(std.text.lower(term.trim())) && !out.any({ o => o.name == r.name }) { out.push(r.clone()) }
+    }
+    out.truncate(20)
+    .Ok(out)
+}
+
+pub fn github_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    let to = if owner.is_empty() || owner == p.viewer { "/user/repos" } else { "/orgs/${url_part(owner)}/repos" }
+    .Ok(repo_of_rest(forge_json(p, ForgeAsk { method: "POST", path: to, body: "{\"name\":${std.json.encode(name)},\"private\":$private}" })?))
+}

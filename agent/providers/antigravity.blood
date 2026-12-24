@@ -1,11 +1,12 @@
 /// Antigravity ACP supports in-flight prompts, MCP and session-local instructions.
 namespace agent
 
-fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("agy")
-    cmd.args = ["acp", "--dangerously-skip-permissions"]
+fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = provider_command(job, "agy")
+    cmd.args = ["acp"]
+    if !job.turn.plan { cmd.args.push("--dangerously-skip-permissions") }
     if !job.google.is_empty() { cmd.args.push("--gemini-dir"); cmd.args.push(job.google.clone()) }
-    l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
+    l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}}}"#)
     cmd
 }
 
@@ -26,7 +27,7 @@ fn Live.agy_flush(mut l: Live) needs { Report } {
     }
 }
 
-fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
+fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let ty = word(u, "sessionUpdate")
     if ty == "agent_message_chunk" || ty == "agent_thought_chunk" {
         let kind: wire.ItemKind = if ty == "agent_message_chunk" { .Text } else { .Thinking }
@@ -49,10 +50,23 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
     }
     if ty == "tool_call" || ty == "tool_call_update" {
         l.agy_flush()
+        if word(u, "name") == "update_steps" {
+            l.steps(field(u, "rawInput.steps"), "title")
+            return
+        }
         let id = word(u, "toolCallId")
         let kind = word(u, "kind")
-        let cmd = if kind == "execute" { word(u, "title") } else { "" }
-        l.begin(id, word(u, "title"), field(u, "rawInput"), cmd, kind == "edit")
+        // ACP also reports an MCP call as execute. Keep its tool identity, input and server badge.
+        let title = if word(u, "name") == "" { word(u, "title") } else { word(u, "name") }
+        let mcp = word(u, "title").starts_with("MCP Tool ")
+        let cmd = if kind == "execute" && !mcp { word(u, "title") } else { "" }
+        let name = if mcp { word(u, "title")[9..].trim() } else { title.clone() }
+        let input = field(u, "rawInput")
+        if mcp && !field(input, "Arguments").is_null() { input = field(input, "Arguments") }
+        l.begin(id, name, input, cmd, kind == "edit")
+        if word(u, "name") == "invoke_subagent" && word(u, "status") != "failed" {
+            l.helper_begins(wire.Subagent { id: id.clone(), title: word(u, "rawInput.Role"), task: word(u, "rawInput.Prompt"), model: l.model.clone() })
+        }
         let status = word(u, "status")
         if status == "completed" || status == "failed" {
             let output = word(u, "rawOutput.output")
@@ -61,10 +75,19 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
             for i in 0..parts.len() {
                 let part = parts.at(i) ?? .Null
                 if word(part, "type") == "diff" {
-                    output = "${word(part, "path")}\n-${word(part, "oldText").replace("\n", "\n-")}\n+${word(part, "newText").replace("\n", "\n+")}"
+                    output = edit_patch(word(part, "path"), word(part, "oldText"), word(part, "newText"))
                 }
             }
-            l.complete(id, output, status == "failed")
+            // A command that failed is "completed" too. Its code is a field, and once more in words above the output.
+            let exit = field(u, "rawOutput.exit_code").as_i64()
+            if exit is .Some(code) {
+                let head = "Command exited with code $code.\n\nCommand output:\n"
+                if output.starts_with(head) { output = output[head.len()..output.len()].clone() }
+            }
+            let imgs = media_viewed_from_input(word(u, "title"), field(u, "rawInput"))
+            for b64 in media_viewed_from_content(parts) { if !imgs.contains(b64) { imgs.push(b64.clone()) } }
+            for b64 in media_viewed_from_content(field(u, "rawOutput")) { if !imgs.contains(b64) { imgs.push(b64.clone()) } }
+            l.complete_with(id, output, status == "failed", exit, imgs)
         }
     }
 }
@@ -87,7 +110,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
     if id == 1 {
         let server = ""
         if job.tools.len() > 0 {
-            server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
+            server = "{\"name\":\"ichor\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
         }
         // Antigravity reads `.agents/skills` in the folders of its workspace. The words are there in case that it does not
         // do so for a folder that was added.
@@ -111,13 +134,18 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         l.rpc(4, "session/set_config_option", "{\"sessionId\":${quoted(l.end.session)},\"configId\":\"thought_level\",\"value\":${quoted(t.effort)}}")
         return
     }
-    if id == 2 || id == 3 || id == 4 {
+    if (id == 2 || id == 3 || id == 4) && t.plan {
+        l.rpc(5, "session/set_mode", "{\"sessionId\":${quoted(l.end.session)},\"modeId\":\"plan\"}")
+        return
+    }
+    if id >= 2 && id <= 5 {
         let images = ""
         for i in 0..job.images.len() {
             let data = std.sys.Fs.read(job.images[i]) catch { std.sys.IoError { .. } => { l.problem("image"); l.end.error = "Could not read the attached image."; return } }
             let mime = if i < t.images.len() { t.images[i].mime.clone() } else { "image/png" }
             images.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
         }
+        images.push(agy_media(job))
         let _ = l.agy_prompt(t.prompt, images)
         l.ready = true
     }
@@ -128,6 +156,10 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if !usage.is_null() { l.during = l.agy_used(usage) }
         l.close_usage()
         l.requests -= 1
-        if l.requests == 0 { l.finish() }
+        if l.requests == 0 {
+            l.agy_helpers(job, true)
+            l.helpers_done()
+            l.finish()
+        }
     }
 }

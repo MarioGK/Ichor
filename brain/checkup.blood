@@ -1,0 +1,124 @@
+/// A look at the whole installation: the settings, the database, the vault, the servers and what is left over from things
+/// that are gone. `ichor doctor` shows it, and repairs only when somebody says so.
+namespace brain
+
+/// What a check found. `fix` says what a repair does, or is empty when only a person can do something about it.
+@derive(std.Json)
+pub struct Finding { pub check: str, pub state: str, pub text: str, pub hint: str = "", pub fix: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "check_ichor", about: "Checks settings, storage, vault, sign-ins, servers and MCP servers of this Ichor, and counts what is left over from things that are gone.")
+pub struct ApiCheckIchor {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "repair_ichor", about: "Removes what check_ichor found left over: sign-ins that are over, used links, and entries of threads that do not exist any more. Nothing that somebody can still see is touched.")
+pub struct ApiRepairIchor {}
+
+pub fn api_check_ops() -> Vec<ApiOp> { [api_op("check_ichor", ApiCheckIchor.entry(), "servers.manage"), api_op("repair_ichor", ApiRepairIchor.entry(), "servers.manage", "Removed leftovers")] }
+
+/// Mistakes in the settings of the brain, in words. They come before anything starts, and `ichor doctor` repeats them.
+pub fn wrong_settings() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in ["ICHOR_PORT", "ICHOR_POOL_BASE", "ICHOR_LEAST_DISK_GB", "ICHOR_PORTS_PORT", "ICHOR_WEBHOOK_RETRY_MS"] {
+        let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
+        let n: Option<u64> = try std.num.parse_u64(value)
+        if n.is_none() { out.push("$name is \"$value\" and has to be a whole number. Ichor uses its usual value.") }
+    }
+    for name in ["ICHOR_ORIGIN", "ICHOR_TERRASCALE_URL", "ICHOR_AGENT37_URL", "ICHOR_PUSH_URL", "ICHOR_GITHUB_URL"] {
+        let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
+        if !value.starts_with("http://") && !value.starts_with("https://") { out.push("$name has to begin with http:// or https://.") }
+        if value.ends_with("/") { out.push("$name ends with a slash. Take it away.") }
+    }
+    if std.sys.Env.var("ICHOR_OWNER") is .Some(value) { if !value.trim().is_empty() && !value.contains("@") { out.push("ICHOR_OWNER is \"$value\" and has to be an email address. This Ichor has no owner.") } }
+    // The name of the file is said, never what is in it.
+    for name in ["ICHOR_OAUTH_FILE", "ICHOR_TERRASCALE_KEY_FILE", "ICHOR_AGE_KEY_FILE", "ICHOR_ACCOUNTS_KEY_FILE", "ICHOR_SERVERS_FILE"] {
+        let .Some(path) = std.sys.Env.var_non_empty(name) else { continue }
+        let read: Option<str> = try std.sys.Fs.read_text(path)
+        match read { .None => out.push("$name names the file $path, which cannot be read."), .Some(text) => { if text.trim().is_empty() { out.push("$name names the file $path, which is empty.") } } }
+    }
+    out
+}
+
+/// Ids of entries that nothing leads to any more, by collection.
+pub struct Leftovers { pub sessions: Vec<str> = [], pub links: Vec<str> = [], pub items: Vec<str> = [], pub turns: Vec<str> = [], pub asks: Vec<str> = [], pub prefs: Vec<str> = [] }
+
+pub fn Leftovers.len(l: Leftovers) -> u64 { l.sessions.len() + l.links.len() + l.items.len() + l.turns.len() + l.asks.len() + l.prefs.len() }
+
+pub fn World.leftovers(w: World) -> Leftovers needs { std.sys.Clock } {
+    let at = now()
+    let out = Leftovers {}
+    w.sessions.rows.for_each({ id, s => if s.until < at || !w.users.has(s.user) { out.sessions.push(id.clone()) } })
+    w.pairings.rows.for_each({ id, p => if !p.is_open(at) && p.until + 86_400_000 < at { out.links.push(id.clone()) } })
+    w.items.rows.for_each({ id, i => if !w.threads.has(i.thread) { out.items.push(id.clone()) } })
+    w.turns.rows.for_each({ id, t => if !w.threads.has(t.thread) { out.turns.push(id.clone()) } })
+    w.asks.rows.for_each({ id, a => if !a.thread.is_empty() && !w.threads.has(a.thread) { out.asks.push(id.clone()) } })
+    w.prefs.rows.for_each({ id, _ =>
+        // Device choices can be keyed by a person and browser, independent of any session.
+        let gone = if id.starts_with("thread-") { !w.threads.has(id[7..id.len()].clone()) } else if id.starts_with("project-") { !w.projects.has(id[8..id.len()].clone()) } else { false }
+        if gone { out.prefs.push(id.clone()) }
+    })
+    out
+}
+
+pub fn World.checkup(w: World) -> Vec<Finding> needs { std.sys.Clock } {
+    let out: Vec<Finding> = []
+    if w.setting_problems.is_empty() { out.push(Finding { check: "settings", state: "ok", text: "The settings and their files can be read." }) }
+    for p in w.setting_problems { out.push(Finding { check: "settings", state: "bad", text: p.clone(), hint: "Review the deployment settings with the installation administrator." }) }
+    let size = w.items.len() + w.turns.len() + w.threads.len() + w.activity.len() + w.audit.len() + w.deliveries.len()
+    out.push(if w.stored { Finding { check: "storage", state: "ok", text: "TerraScale answers. ${w.threads.len()} threads, ${w.turns.len()} turns, ${w.items.len()} entries, $size documents in all." } } else { Finding { check: "storage", state: "bad", text: "TerraScale does not answer. ${w.waiting_writes} changes wait in the journal on this machine.", hint: "Ichor goes on and catches up by itself." } })
+    let sealed: u64 = 0
+    w.secrets.rows.for_each({ id, _ => if !w.values.contains(id) { sealed += 1 } })
+    out.push(if sealed == 0 { Finding { check: "vault", state: "ok", text: "All ${w.secrets.len()} secrets can be read." } } else { Finding { check: "vault", state: "bad", text: "$sealed of ${w.secrets.len()} secrets cannot be read.", hint: "ICHOR_AGE_KEY_FILE has to be the key that they were made with." } })
+    let https = w.origin.starts_with("https://") || app_reachable(w.origin)
+    out.push(if https { Finding { check: "address", state: "ok", text: "People reach Ichor at ${w.origin}." } } else { Finding { check: "address", state: "warn", text: "${w.origin} has no https.", hint: "Notifications, passkeys and apps need https." } })
+    for h in w.hosts.rows.values() {
+        let on = w.online(h.id)
+        let text = if !on { "${h.name} is not connected." } else if w.is_full(h.id) { "${h.name} has too little free disk space for new work." } else if h.version != w.version { "${h.name} runs the version ${short(h.version, 12)} and the brain ${short(w.version, 12)}." } else { "${h.name} is connected." }
+        out.push(Finding { check: "server", state: if !on || w.is_full(h.id) { "bad" } else if h.version != w.version { "warn" } else { "ok" }, text, hint: if !on { "Look at the service ichor-agent on it." } else { "" } })
+    }
+    for c in w.connections.rows.values() { if !c.off && (c.locked || !c.error.is_empty()) { out.push(Finding { check: "mcp", state: "warn", text: "The MCP server ${c.name} ${if c.locked { "needs a sign-in" } else { "does not work: ${short(c.error, 200)}" }}.", hint: "Settings, Tools" }) } }
+    let left = w.leftovers()
+    out.push(if left.len() == 0 { Finding { check: "leftovers", state: "ok", text: "Nothing is left over." } } else { Finding {
+        check: "leftovers", state: "warn", text: "${left.len()} documents belong to nothing any more: ${left.sessions.len()} sign-ins, ${left.links.len()} links, ${left.items.len() + left.turns.len() + left.asks.len()} entries of threads, ${left.prefs.len()} choices."
+        fix: "Removes these ${left.len()} documents."
+    } })
+    out
+}
+
+pub fn World.checkup_card(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    kit.card(mut h, "Storage and cleanup", "Ichor checks again before removing expired sign-ins, old links and records left behind by deleted threads and projects.")
+    for finding in w.checkup() {
+        if finding.check == "storage" || finding.check == "leftovers" || (finding.check == "settings" && finding.state == "bad") { kit.say(mut h, "ops-wrap", finding.text) }
+        if !finding.fix.is_empty() {
+            kit.button(mut h, "checks.cleanup", "Clean up", "", .Plain, .Sure { question: "${finding.fix} Continue?", url: "/settings/checks/cleanup" })
+        }
+    }
+    kit.end(mut h)
+}
+
+pub fn World.remove_leftovers(mut w: World) -> u64 needs { Change } {
+    let left = w.leftovers()
+    for id in left.sessions { w.close_session(id) }
+    for id in left.links { w.pairings.drop(id) }
+    for id in left.items { w.items.drop(id) }
+    for id in left.turns { w.turns.drop(id) }
+    for id in left.asks { w.asks.drop(id) }
+    for id in left.prefs { if w.prefs.has(id) { w.prefs.drop(id) } }
+    left.len()
+}
+
+pub fn World.api_check_do(mut w: World, name: str) -> Option<Result<Told, str>> needs { Change } {
+    match name {
+        "check_ichor" => {
+            let list = w.checkup()
+            let lines: Vec<str> = []
+            for f in list { lines.push("${if f.state == "ok" { "ok  " } else if f.state == "warn" { "note" } else { "BAD " }}  ${f.check}: ${f.text}${if f.hint.is_empty() { "" } else { "\n      ${f.hint}" }}${if f.fix.is_empty() { "" } else { "\n      Repair: ${f.fix}" }}") }
+            .Some(.Ok(Told { text: std.text.join(lines, "\n"), data: std.json.encode(list) }))
+        }
+        "repair_ichor" => {
+            let n = w.remove_leftovers()
+            .Some(.Ok(Told { text: "Removed $n documents.", data: "{\"removed\":$n}" }))
+        }
+        _ => .None
+    }
+}

@@ -1,0 +1,504 @@
+/// The menu and the workspaces in it: the first screen, making a workspace with its repositories and its God, its settings,
+/// what the dots say, and all of that on a phone.
+namespace journey
+
+/// Makes a workspace through the pages and leaves the browser in its chat. Returns the id of the chat.
+pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "", own: bool = true) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.fill("workspace-new.name", name)?
+    if !repos.is_empty() { b.fill("workspace-new.repos", repos)? }
+    // The switch is on for the owner, once a server is signed in to something.
+    if !own { b.click("workspace-new.own")? }
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+    b.see(name, "side.workspace")?
+    b.read("location.pathname.split('/').pop()")?
+}
+
+/// Calls the God of the open workspace, with this name and purpose, and opens their chat. When the workspace has one already,
+/// it makes another workspace, because there is only one God in each. Without a model it keeps the one of the workspace.
+/// Returns the address of the chat. The God says nothing by itself, so nothing has to be stopped.
+pub fn Browser.call_god(mut b: Browser, w: World, name: str, purpose: str, model: str = "", effort: str = "") -> str needs { Drive } fails { Fault } {
+    let pick = model.clone()
+    b.open("${w.origin}/settings/workspaces")?
+    // Another workspace works with the same model and the same sign-ins of the servers.
+    let usual = if b.controls()?.contains("workspace-model.model") { b.value("workspace-model.model")? } else { "" }
+    let key = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$key")?
+    if b.controls()?.contains("workspace.call-god") {
+        b.fill("workspaces.name", name)?
+        b.click_for("workspaces.rename", .Any)?
+        b.see(name, "side.workspace")?
+        b.click_for("workspace.call-god", .Page("/t/th_"))?
+    } else {
+        let _ = b.new_workspace(w, name)?
+        if pick.is_empty() { pick = usual }
+    }
+    let chat = b.where()?
+    key = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$key")?
+    b.fill("workspace-model.purpose", purpose)?
+    if !pick.is_empty() { b.wait_for("the model $pick is offered", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${std.json.encode(pick)})")? }
+    if !pick.is_empty() && b.value("workspace-model.model")? != pick { b.choose("workspace-model.model", pick)? }
+    if !effort.is_empty() && b.read("document.querySelector('.picker-model').dataset.effort")? != effort {
+        b.click_for("workspace-model.model", .Text("All models"))?
+        b.pick("god.level", effort, .Any)?
+        b.wait_for("the requested level", "document.querySelector('.picker-model').dataset.effort === ${quoted(effort)}")?
+    }
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open(chat)?
+    chat
+}
+
+/// Writes to a God in its one chat, from the address of its page, once it has answered everything before. The chat stays open.
+pub fn Browser.tell_god(mut b: Browser, page: str, text: str) needs { Drive } fails { Fault } {
+    b.open(page)?
+    b.click_for("workspace.chat", .Page("/t/th_"))?
+    queue_quiet(mut b)?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+}
+
+/// The address of the page of a God, by its name.
+pub fn World.god_page(w: World, name: str) -> str needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    while true {
+        for row in w.documents("bots")? {
+            let god = std.json.decode<brain.Bot>(row) ?? continue
+            if god.name == name && !god.archived { return "${w.origin}/b/${god.id}" }
+        }
+        // The database gets it a moment later.
+        if ticks() > end { break }
+        nap(200)
+    }
+    fail Fault.Wrong("There is no God with the name $name")
+}
+
+/// The names in the menu, from the top.
+priv fn places_are(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for(what, "[...document.querySelectorAll('#side [data-c=\"side.workspace\"] .name')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(names, "|"))}")?
+}
+
+/// Whether the line of a workspace shows this dot, by the word that it says to a screen reader.
+priv fn place_says(mut b: Browser, name: str, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("$name says $word", "[...document.querySelectorAll('#side [data-c=\"side.workspace\"]')].some(e => e.querySelector('.name').textContent === ${std.json.encode(name)} && (e.querySelector('.dot')?.getAttribute('aria-label') ?? e.querySelector('.dot')?.title ?? '') === ${std.json.encode(word)})")?
+}
+
+/// Every feature stands on what the one before made, as a person would do it on the first day.
+pub fn menu_steps(name: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    match name {
+        "The first screen" => menu_first(mut b, w)?
+        "A workspace and its God" => menu_make(mut b, w)?
+        "What the menu says" => menu_says(mut b, mut w)?
+        "The settings of a workspace" => menu_settings(mut b, w)?
+        "The menu on a phone" => menu_phone(mut b, w)?
+        "The words" => menu_words(mut b, w)?
+        "Sign-ins of the servers" => menu_signins(mut b, mut w)?
+        _ => menu_older(mut b, mut w)?
+    }
+}
+
+priv fn menu_first(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Without a workspace the first screen offers to make one")?
+    b.enter(w)?
+    b.open(w.origin)?
+    b.see("Make your first workspace.", "#side")?
+    places_are(mut b, "no empty Main stands in the menu", [])?
+    b.see("Rooms", "#side")?
+    b.look("menu-empty")?
+    b.click_for("side.first-workspace", .Page("/settings/workspaces?new=1"))?
+    b.wait_for("the form is open", "!!document.querySelector('#new-workspace:popover-open')")?
+    b.click_for("new-workspace.close", .Any)?
+    b.wait_for("the form is closed", "!document.querySelector('#new-workspace:popover-open')")?
+
+    b.step("Search and Settings are always there")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.click_for("palette.close", .Gone("Find or open"))?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.proves("ichor.menu.empty")
+}
+
+priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A name and correct addresses are needed")?
+    b.open(w.origin)?
+    b.click_for("side.new-workspace", .Page("/settings/workspaces?new=1"))?
+    b.look("menu-new-workspace")?
+    b.fill("workspace-new.name", " ")?
+    b.click_for("workspace-new.save", .Text("Give the workspace a name."))?
+    b.fill("workspace-new.name", "Lighthouse")?
+    b.fill("workspace-new.repos", "not an address")?
+    b.click_for("workspace-new.save", .Text("is no address of a repository."))?
+    b.fill("workspace-new.repos", "${w.folder}/lamp\n${w.folder}/harbor\n${w.folder}/lamp")?
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+
+    b.step("It has its God and their one chat")?
+    places_are(mut b, "the workspace stands in the menu", ["Lighthouse"])?
+    b.wait_for("its line is the open one", "document.querySelector('#side [data-c=\"side.workspace\"]').getAttribute('aria-current') === 'page'")?
+    b.wait_for("the field says to whom the words go", "document.querySelector('#composer [name=text]')?.placeholder === 'Write to Lighthouse'")?
+    b.see("I am the God of this workspace.", "#turns .hello")?
+    b.see("What needs attention?", "hello.tap")?
+    b.look("menu-first-chat")?
+    b.pick("hello.tap", "Look through the repositories", .Any)?
+    b.wait_for("it comes into the field", "document.querySelector('#composer [name=text]').value === 'Look through the repositories'")?
+    b.fill("composer.text", "")?
+    b.proves("ichor.chat.hello")
+    b.see("Nothing is open", "side.workspace")?
+    let gods = w.documents("bots")?.filter { row => row.contains("\"name\":\"Lighthouse\"") }
+    if gods.len() != 1 { fail Fault.Wrong("There are ${gods.len()} Gods for one workspace") }
+    let repos = w.documents("projects")?
+    if repos.len() != 2 { fail Fault.Wrong("There are ${repos.len()} repositories instead of two") }
+
+    b.step("A second one, and no two with the same name")?
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.fill("workspace-new.name", "lighthouse")?
+    b.click_for("workspace-new.save", .Text("There is a workspace with this name already."))?
+    let _ = b.new_workspace(w, "Garden")?
+    places_are(mut b, "the one that was used last is on top", ["Garden", "Lighthouse"])?
+    b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
+    b.wait_for("the other chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Lighthouse'")?
+    b.look("menu-two")?
+    b.wait_for("each workspace has its picture", "(l => l.length === 2 && l.every(e => { const r = e.querySelector('.g-god')?.getBoundingClientRect(); return r && r.width > 20 && r.height > 20 }))([...document.querySelectorAll('#side [data-c=\"side.workspace\"]')])")?
+    b.wait_for("workspaces, rooms, then search and settings", "(l => l.every(Boolean) && l.map(e => e.getBoundingClientRect().top).every((y, i, all) => i === 0 || y >= all[i - 1]))([document.querySelector('#side [data-c=\"side.workspace\"]'), [...document.querySelectorAll('#side *')].find(e => e.children.length === 0 && e.textContent.trim() === 'Rooms'), document.querySelector('#side [data-c=\"palette.open\"]'), document.querySelector('#side [data-c=\"side.settings\"]')])")?
+    b.proves("ichor.workspace.create")
+    b.proves("old.bot.one-per-project")
+    b.proves("ichor.menu.workspaces")
+
+    b.step("No page makes a God or a thread by hand")?
+    for path in ["/b", "/t", "/p", "/settings/workspaces"] {
+        b.open("${w.origin}$path")?
+        let left = b.read("[...document.querySelectorAll('[data-c]')].map(e => e.dataset.c).filter(c => /^(bots?\\.new|bot-new|side\\.new$$|thread\\.new|project\\.new-thread)/.test(c)).join(', ')")?
+        if !left.is_empty() { fail Fault.Wrong("$path still has $left") }
+    }
+    if w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Second&purpose=None")?.status < 400 { fail Fault.Wrong("A second God can be made by hand") }
+    // Neither does a request that no page sends.
+    let refused: u64 = 0
+    let gods: Vec<brain.Bot> = []
+    for row in w.documents("bots")? { gods.push(std.json.decode<brain.Bot>(row) ?? continue) }
+    if gods.len() != 2 { fail Fault.Wrong("There is more than one God for each workspace") }
+    for god in gods {
+        let said = w.direct(by_cookie(w.cookie), .Post, "/t", "bot=${god.id}&text=A+second+chat+with+${god.name}")?
+        if said.text.contains("has one chat") { refused += 1 } else if said.status < 400 { fail Fault.Wrong("A direct request started a second chat with ${god.name}: ${said.text}") }
+    }
+    // The other one is in another workspace than this browser, and does not exist for it.
+    if refused != 1 { fail Fault.Wrong("$refused Gods said that they have one chat") }
+    nap(1_000)
+    for god in gods {
+        let chats = w.documents("threads")?.filter { row => row.contains("\"bot\":\"${god.id}\"") }
+        if chats.len() != 1 { fail Fault.Wrong("${god.name} has ${chats.len()} chats") }
+    }
+    b.proves("ichor.workspace.one-god")
+}
+
+priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Work, a question and a new message show in the menu")?
+    let chat = ""
+    for row in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(row) ?? continue
+        if t.title == "Garden" { chat = t.id }
+    }
+    if chat.is_empty() { fail Fault.Wrong("The chat of Garden is not kept") }
+    b.open("about:blank")?
+    w.stop_brain()?
+    let rows: Vec<brain.Ask> = [brain.Ask { id: "as_garden", thread: chat.clone(), question: "Tulips or roses?", options: ["Tulips", "Roses"], at: brain.now() }]
+    w.write_rows(rows)?
+    w.start_brain()?
+    b.open(w.origin)?
+    place_says(mut b, "Garden", "Needs you")?
+    b.see("Asks: Tulips or roses?", "side.workspace")?
+    places_are(mut b, "who asks stands on top", ["Garden", "Lighthouse"])?
+    b.wait_for("its ring is amber too", "document.querySelector('#side [data-c=\"side.workspace\"] .g-god').dataset.mood === 'waits'")?
+    b.look("menu-amber")?
+    b.open("${w.origin}/t/$chat")?
+    b.pick("asks.option", "Tulips", .Sends("/asks/as_garden/pick/0"))?
+    b.wait_for("the amber dot is gone", "![...document.querySelectorAll('#side .place .dot')].some(e => (e.getAttribute('aria-label') ?? e.title) === 'Needs you')")?
+    b.proves("ichor.menu.dots")
+
+    b.step("One line says what happens in each workspace now")?
+    let (god, home) = ("", "")
+    for row in w.documents("bots")? {
+        let x = std.json.decode<brain.Bot>(row) ?? continue
+        if x.name == "Lighthouse" { god = x.id.clone(); home = x.workspace.clone() }
+    }
+    if god.is_empty() { fail Fault.Wrong("Lighthouse has no God") }
+    let at = brain.now()
+    let quests: Vec<brain.Mission> = [
+        brain.Mission { id: "mi_lamp", workspace: home.clone(), bot: god.clone(), title: "Clean the lamp", state: .Running, created: at }
+        brain.Mission { id: "mi_stairs", workspace: home.clone(), bot: god.clone(), title: "Mend the stairs", state: .Running, created: at }
+    ]
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_rows(quests)?
+    w.start_brain()?
+    b.open(w.origin)?
+    b.see("2 quests are under way", "side.workspace")?
+    b.look("menu-quests")?
+    // No server can work on them, so they get stuck a moment later.
+    b.see("Is stuck: ", "side.workspace")?
+    places_are(mut b, "what is stuck needs somebody and stands on top", ["Lighthouse", "Garden"])?
+    // The answer that somebody gave to Garden is a note on its board until its God has dealt with it.
+    b.see("Is answering", "side.workspace")?
+    b.see("Tulips (to: Tulips or roses?)", "#guild-board")?
+    b.gone("> Tulips", "#guild-board")?
+    b.look("menu-stuck")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let over: Vec<brain.Mission> = quests.map { q => brain.Mission { state: .Done, ended: brain.now() - 300_000, ..q.clone() } }
+    w.write_rows(over)?
+    w.start_brain()?
+    b.open(w.origin)?
+    b.wait_for("what it delivered, and when", "/Delivered a quest [5-7] min ago/.test(document.querySelector('#side .side-places').innerText)")?
+    b.look("menu-delivered")?
+    b.proves("ichor.menu.line")
+}
+
+priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The menu of a workspace leads to its settings")?
+    b.open(w.origin)?
+    b.right_click("side.workspace", "Lighthouse")?
+    b.see("Lighthouse", ".context-title")?
+    b.look("menu-context")?
+    b.click_for("place.settings", .Page("/settings/workspaces/ws_"))?
+    b.look("workspace-settings")?
+    let home = b.where()?
+
+    b.step("A new name is also the one of the God and of the chat")?
+    b.fill("workspaces.name", "Beacon")?
+    b.click_for("workspaces.rename", .Text("Beacon"))?
+    b.see("Beacon", "side.workspace")?
+    let end = ticks() + b.patience_ms
+    // The database gets it a moment later.
+    while !w.documents("bots")?.any({ row => row.contains("\"name\":\"Beacon\"") }) { if ticks() > end { fail Fault.Wrong("The God kept its old name") }; nap(200) }
+    b.proves("old.workspace.rename")
+
+    b.step("Repositories come and go")?
+    b.click_for("workspace-tab.repositories", .Page("/repositories"))?
+    b.see("lamp", "#main")?
+    b.see("harbor", "#main")?
+    b.see("Asks before a push", "#main")?
+    b.look("workspace-repositories")?
+    b.fill("repository-add.repos", "${w.folder}/pier")?
+    b.click_for("repository-add.save", .Text("pier"))?
+    b.click_and_answer("workspace.repository-remove", true, .Text("Taken out"))?
+    b.click_for("workspace.repository-back", .Gone("Taken out"))?
+    b.click_for("workspace.repository", .Page("/p/pr_"))?
+    b.proves("ichor.workspace.repositories")
+
+    b.step("Every tab opens, and the chat is one click away")?
+    b.open(home)?
+    for tab in ["Leaders", "Rules", "Files", "History", "Routines", "Workspace"] {
+        b.click("workspace-tab.${std.text.lower(tab)}")?
+        b.wait_for("the tab $tab is open", "document.querySelector('.bot-tabs [aria-current=page]')?.textContent.trim() === '$tab'")?
+    }
+    b.click_for("workspace.people", .Page("/settings/people"))?
+    for page in ["accounts", "models", "skills", "secrets"] {
+        b.open(home)?
+        b.click_for("workspace.$page", .Page("/settings/$page"))?
+    }
+    b.open(home)?
+    b.click_for("workspace.chat", .Page("/t/th_"))?
+    b.see("Beacon", "#head .title")?
+
+    b.step("The list of all workspaces")?
+    b.open(w.origin)?
+    b.right_click("side.workspace", "Garden")?
+    b.click_for("place.repositories", .Page("/repositories"))?
+    b.right_click("side.workspace", "Garden")?
+    b.click_for("place.leaders", .Page("/agents"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.look("workspaces-list")?
+    b.pick("workspaces.settings", "Garden", .Page("/settings/workspaces/ws_"))?
+    b.proves("ichor.workspace.settings")
+
+    b.step("Put a workspace away and use it again")?
+    b.click_and_answer("workspaces.archive", true, .Text("Use again"))?
+    places_are(mut b, "it left the menu", ["Beacon"])?
+    b.click_for("workspaces.restore", .Gone("Use again"))?
+    b.see("Garden", "side.workspace")?
+}
+
+priv fn menu_phone(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("On a phone the menu is the first screen")?
+    b.size(390, 844)?
+    b.open(w.origin)?
+    b.wait_for("the menu fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())")?
+    b.wait_for("the chat waits behind it", "document.querySelector('#main').getClientRects().length === 0")?
+    b.wait_for("each line is as large as a finger", "[...document.querySelectorAll('#side :is([data-c=\"side.workspace\"], .side-foot .item)')].every(e => e.getBoundingClientRect().height >= 44)")?
+    b.wait_for("nothing is wider than the phone", "document.documentElement.scrollWidth <= innerWidth")?
+    b.look("menu-phone")?
+    b.pick("side.workspace", "Beacon", .Page("/t/th_"))?
+    b.wait_for("the chat fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#main').getBoundingClientRect())")?
+    b.look("menu-phone-chat")?
+    b.click("side.open")?
+    b.wait_for("the way back shows the menu", "document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.long_press("side.workspace", "Garden")?
+    b.see("Garden", ".context-title")?
+    b.press("Escape")?
+    b.size(1280, 800)?
+    b.proves("ichor.menu.phone")
+}
+
+priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("What is older than workspaces comes back into the menu, and stays readable")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now() - 40 * 86_400_000
+    // The younger one comes first in the database.
+    let later = at + 86_400_000
+    let rows: Vec<brain.Bot> = [brain.Bot { id: "bo_basil", name: "Basil", purpose: "Counts the pots", main: "th_basil", created: later }, brain.Bot { id: "bo_sage", name: "Sage", purpose: "Keeps the garden", main: "th_sage", created: at }, brain.Bot { id: "bo_rosemary", name: "Rosemary", purpose: "Kept the herbs", archived: true, created: at }]
+    w.write_rows(rows)?
+    w.write_talk([
+        brain.Thread { id: "th_rosemary", title: "Herbs of last year", named: true, bot: "bo_rosemary", created: at, updated: at }
+        brain.Thread { id: "th_basil", title: "Basil", named: true, bot: "bo_basil", created: later, updated: later }
+        brain.Thread { id: "th_sage", title: "Getting started", named: true, bot: "bo_sage", created: at, updated: at }
+    ], [brain.Item { id: "it_sage", thread: "th_sage", text: "The basil is ready.", at }, brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
+    w.start_brain()?
+    b.open(w.origin)?
+    b.pick("side.workspace", "Main", .Page("/t/th_sage"))?
+
+    b.step("Search and the palette call the chat by the name of its God")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Sage")?
+    b.pick("palette.thread", "Sage", .Page("/t/th_sage"))?
+    b.open("${w.origin}/t")?
+    b.see("Sage", "threads.open")?
+    b.gone("Getting started", "#main")?
+    b.proves("ichor.chat.name")
+    b.open("${w.origin}/settings/workspaces/first")?
+    b.see("From before")?
+    b.see("Basil", "workspace.older")?
+    b.gone("Sage", "workspace.older")?
+    b.look("workspace-older")?
+    b.pick("workspace.older", "Rosemary", .Page("/b/bo_rosemary"))?
+    b.open("${w.origin}/t/th_rosemary")?
+    b.see("The thyme needs less water.", "#turns")?
+    b.proves("ichor.workspace.older")
+    b.open("${w.origin}/settings/workspaces/first")?
+    b.pick("workspace.older", "Basil", .Page("/b/bo_basil"))?
+    b.open("${w.origin}/t/th_basil")?
+    b.see("Basil", "#head .title")?
+    b.proves("ichor.workspace.oldest-god")
+
+    b.step("A workspace from before without a God can call one")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let away: Vec<brain.Bot> = [brain.Bot { id: "bo_basil", name: "Basil", archived: true, created: later }, brain.Bot { id: "bo_sage", name: "Sage", archived: true, created: at }]
+    w.write_rows(away)?
+    w.start_brain()?
+    b.open("${w.origin}/settings/workspaces/first")?
+    b.click_for("workspace.call-god", .Page("/t/th_"))?
+    b.wait_for("its chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Main'")?
+    b.proves("ichor.workspace.call-god")
+}
+
+/// Every page that a person can reach by its address says God, Leader, party and quest. The names in addresses and in the
+/// code are others, so only what people read or hear counts: the text, titles, labels and hints.
+priv fn menu_words(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("No page says bot or mission")?
+    b.open("${w.origin}/settings/workspaces")?
+    let key = b.read("document.body.dataset.workspace")?
+    let god = w.god_page("Beacon")?.replace(w.origin, "")
+    let own = "/settings/workspaces/$key"
+    let pages: Vec<str> = [
+        "/", "/b", "/t", "/p", "/m", "/asks", "/activity", "/agents", "/routines", "/routines/new", "/rooms", "/search", "/fleet", "/triage", "/welcome", "/reviews", "/new", "/settings",
+        own.clone(), "$own/repositories", "$own/routines", god.clone(), "$god/agents", "$god/rules", "$god/files", "$god/history", "$god/settings", "/b/bo_rosemary", "/b/bo_rosemary/settings", "/settings/events/rule/new",
+    ]
+    for page in brain.settings_pages() { if !page.1.is_empty() && !pages.contains(page.1) { pages.push(page.1.clone()) } }
+    if pages.len() < 50 { fail Fault.Wrong("Only ${pages.len()} pages are looked at") }
+    let found = b.read("""
+        (async pages => {
+            const old = /(?<![\\w./-])(bots?|missions?|adventurers?)(?![\\w/-]|\\.\\w)/i, out = []
+            for (const page of pages) {
+                const answer = await fetch(page), doc = new DOMParser().parseFromString(await answer.text(), 'text/html')
+                if (!answer.ok || !doc.querySelector('#main')) { out.push(page + ' answered ' + answer.status); continue }
+                for (const el of doc.querySelectorAll('script, style, code, pre, [translate=no]')) el.remove()
+                const said = [...doc.querySelectorAll('*')].flatMap(e => [...['title', 'aria-label', 'placeholder', 'alt'].map(a => e.getAttribute(a) ?? ''), ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)])
+                // This run calls a server so.
+                for (const text of new Set(said.map(t => t.replaceAll('Bot server', '')))) if (old.test(text)) out.push(page + ': ' + text.trim().slice(0, 90))
+            }
+            return out.join('\\n')
+        })(${std.json.encode(pages)})
+        """)?
+    if !found.is_empty() { fail Fault.Wrong("Old words are left:\n$found") }
+
+    b.step("The palette does not say them either")?
+    for word in ["god", "quest", "leader", "party"] {
+        b.click_for("palette.open", .Text("Find or open"))?
+        b.fill("palette.search", word)?
+        b.wait_for("the palette finds $word without an old word", "(t => t.trim() && !/\\b(bots?|missions?)\\b/i.test(t))(document.querySelector('#matches').innerText)")?
+        b.press("Escape")?
+    }
+    b.proves("ichor.words.pages")
+}
+
+/// Whether a workspace may use the sign-ins of the servers, as the database has it.
+priv fn uses_servers(w: World, name: str) -> bool needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    while true {
+        for row in w.documents("workspaces")? {
+            let x = std.json.decode<brain.Workspace>(row) ?? continue
+            if x.name == name { return x.own }
+        }
+        if ticks() > end { break }
+        nap(200)
+    }
+    fail Fault.Wrong("There is no workspace $name")
+}
+
+priv fn menu_signins(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The owner decides in the form whether a workspace uses the sign-ins of the servers")?
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.see("Use the sign-ins of these servers", "#new-workspace")?
+    b.wait_for("it names the providers, and is on", "/(Claude|Codex|Antigravity|OpenCode) (is|are) signed in here\\./.test(document.querySelector('#new-workspace').innerText) && document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
+    b.look("workspace-signins")?
+    let _ = b.new_workspace(w, "Open bay")?
+    if !uses_servers(w, "Open bay")? { fail Fault.Wrong("The choice of the owner was lost") }
+    b.gone("No provider is signed in here", "#main")?
+    let _ = b.new_workspace(w, "Closed bay", "", false)?
+    if uses_servers(w, "Closed bay")? { fail Fault.Wrong("The workspace uses the sign-ins although the switch was off") }
+    b.see("No provider is signed in here", "#main")?
+
+    b.step("Its settings change that later")?
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("accounts.own", .Text("Do not use them"))?
+    b.wait_for("the chat has a provider now", "fetch('/').then(r => r.text()).then(t => !t.includes('No provider is signed in here'))")?
+    b.click_for("accounts.own", .Text("Allow them here"))?
+
+    b.step("Another owner of workspaces does not see the choice, and cannot take it")?
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_otto", email: "otto@example.com", name: "Otto Reef", since: at }], [("otto-signins-journey", brain.Session { id: "", user: "us_otto", until: at + 3_600_000 })], [])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "otto@example.com")?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Otto Reef"))?
+    // Making an owner asks for a fresh sign-in, which the journey cannot do, so the role comes from the database.
+    b.open("about:blank")?
+    w.stop_brain()?
+    let ranks: Vec<brain.Member> = []
+    for row in w.documents("members")? {
+        let x = std.json.decode<brain.Member>(row) ?? continue
+        if x.email == "otto@example.com" { ranks.push(brain.Member { rank: .Owner, ..x }) }
+    }
+    if ranks.is_empty() { fail Fault.Wrong("The role of Otto is not kept") }
+    w.write_rows(ranks)?
+    w.start_brain()?
+    b.cookie(w.origin, "ichor_session", "otto-signins-journey")?
+    let seen = try other_owner(mut b, w)
+    b.cookie(w.origin, "ichor_session", w.cookie)?
+    seen?
+    b.open(w.origin)?
+    b.proves("ichor.workspace.sign-ins")
+}
+
+priv fn other_owner(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.see("Repositories", "#new-workspace")?
+    b.gone("Use the sign-ins of these servers", "#new-workspace")?
+    let otto = by_cookie("otto-signins-journey")
+    if w.direct(otto, .Post, "/settings/workspaces/add", "name=Reef&own=on")?.status >= 400 { fail Fault.Wrong("Otto cannot make a workspace") }
+    if uses_servers(w, "Reef")? { fail Fault.Wrong("Somebody else gave the sign-ins of the owner away in the form") }
+    let _ = w.direct(otto, .Post, "/settings/accounts/own", "")?
+    nap(1_500)
+    if uses_servers(w, "Reef")? { fail Fault.Wrong("Somebody else took the sign-ins of the owner in the settings") }
+}

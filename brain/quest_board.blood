@@ -1,0 +1,164 @@
+/// A post, its claim and its thread are recorded by the same serialized World writer.
+/// Only the winner gets a turn. A restart can pick up any unclaimed notices on the next tick.
+namespace brain
+
+/// The public result and the instructions the Leader needs to do the work are separate.
+pub fn check_quest_title(title: str) -> Result<(),str> {
+    let word = title.trim()
+    let n: u64 = 0
+    for c in word.chars() {
+        n += 1
+        if n > 60 || c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { return .Err("Rewrite the title as one line of at most 60 characters. Name the result.") }
+    }
+    if word.is_empty() { return .Err("Give the Quest a short title that names the result.") }
+    if private_quest_text(word) { return .Err("Rewrite the title without paths, IDs or limits. Put those in goal.") }
+    .Ok(())
+}
+
+pub fn private_quest_text(text: str) -> bool {
+    if text.contains("/") || text.contains("\\") { return true }
+    let lower = std.text.lower(text)
+    if has_ids(lower) { return true }
+    for marker in ["working directory", "worktree", "scratch folder", "token limit", "token budget", " tokens", "max_tokens", "pr_0", "bt_0", "ws_0"] {
+        if lower.contains(marker) { return true }
+    }
+    false
+}
+
+/// Old notices may have been named by copying the start of a private brief.
+pub fn Mission.card_title(m: Mission) -> str {
+    if check_quest_title(m.title).is_ok() { return m.title.trim() }
+    "Quest"
+}
+
+priv fn open_to(w: World, bot: str, name: str) -> Result<str, str> {
+    if name.is_empty() || name == "open" || name == "auto" { return .Ok("") }
+    let .Some(a) = w.agent_named(bot, name) else { return .Err("Unknown Leader. Use list_agents or leave the Quest open.") }
+    if w.busy_leaders(bot).contains(a.id) { return .Err("${a.name} is busy. Choose a free Leader or leave the Quest open.") }
+    .Ok(a.id.clone())
+}
+
+pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str, str> needs { Change } {
+    let wanted = open_to(w, p.bot, p.leader.trim())?
+    let shared = !p.partner.is_empty() || !p.first_part.is_empty() || !p.second_part.is_empty()
+    if shared && (p.first_part.trim().is_empty() || p.second_part.trim().is_empty() || std.text.lower(p.first_part.trim()) == std.text.lower(p.second_part.trim())) { return .Err("Give each Leader a different part in first_part and second_part.") }
+    let partner = open_to(w, p.bot, p.partner.trim())?
+    if !partner.is_empty() && partner == wanted { return .Err("Choose two different Leaders.") }
+    let id = new_id("mi")
+    let at = now()
+    let open = wanted.is_empty() && p.leader.trim() != "auto"
+    w.missions.put(Mission {
+        field_name: growth_field(p.field_name, p.title, "${p.result} ${p.words}"),
+        id: id.clone(), bot: p.bot.clone(), workspace: home.workspace.clone(), project: p.project.clone(), thread: "", assignment: "open",
+        title: p.title.trim(), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
+        partner, first_part: p.first_part.trim(), second_part: p.second_part.trim(), leader_model: p.leader_model.clone(),
+        notes: p.notes.clone(), asked_in: home.id.clone(), requested_by_turn: p.requested_by_turn.clone(), large: p.large,
+        room: p.room.clone(), requester: p.requester.clone(), checker: p.checker.clone(), created: at, progress: at,
+    })
+    for chat in [home.id.clone(), p.room.clone()] {
+        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Ichor, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.title.trim(), at }) }
+    }
+    w.note(id, "", "posted", p.bot, if open { "Posted for all free Leaders." } else { "Posted for direct assignment." })
+    w.mission_milestone(id, "mission.started", "started", p.title)
+    w.milestone_mission(id, "workflow.run_started", [])
+    if !open { w.assign_notice(id, p.leader.trim())? }
+    else {
+        let busy = w.busy_leaders(p.bot)
+        // There is no point waiting for an idle team when everyone is occupied.
+        if !w.agents.rows.values().any({ a => a.bot == p.bot && !a.archived && !busy.contains(a.id) }) { w.assign_notice(id, "auto")? }
+    }
+    .Ok(id)
+}
+
+pub fn World.assign_notice(mut w: World, id: str, name: str) -> Result<(),str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+    if m.assignment != "open" || !m.leader.is_empty() || m.state != .Planning { return .Err("This Quest is no longer open.") }
+    let leader = open_to(w, m.bot, name)?
+    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.leader_scope(), project: m.project.clone(), large: m.large, field_name: m.field_name.clone() }) }
+    w.claim_notice(id, leader, true)
+}
+
+priv fn Mission.leader_scope(m: Mission) -> str {
+    if m.first_part.is_empty() { m.goal.clone() } else { m.first_part.clone() }
+}
+
+priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -> Result<(), str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+    if m.assignment != "open" || m.state != .Planning || !m.leader.is_empty() || !m.thread.is_empty() { return .Err("Another Leader already took this Quest.") }
+    let .Some(a) = w.agents.rows.get_cloned(leader) else { return .Err("Unknown Leader.") }
+    if a.archived || a.bot != m.bot || w.busy_leaders(m.bot).contains(leader) { return .Err("The Leader is unavailable.") }
+    if !m.partner.is_empty() && w.agent_named(m.bot, m.partner).is_none() { return .Err("The second Leader is unavailable.") }
+    let .Some(home) = w.threads.rows.get_cloned(m.asked_in) else { return .Err("The workspace chat is missing.") }
+    let kind = if assigned { "assigned" } else { "taken" }
+    let thread = w.leader_conversation(m, home, a.id, m.title)
+    let _ = w.missions.edit(id, { mut x => x.leader = a.id.clone(); x.thread = thread.clone(); x.assignment = kind.clone(); x.claimed_at = now() })
+    w.note(id, "", kind, a.id, if assigned { "The God assigned this Quest to ${a.name}." } else { "${a.name} took this Quest." })
+    let request = "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Ichor handles any required approval before tasks start."
+    if !m.second_part.is_empty() {
+        let partner = if m.partner.is_empty() { w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.second_part.clone(), project: m.project.clone(), large: m.large }, a.id) } else { m.partner.clone() }
+        let other = w.leader_conversation(m, home, partner, short_title(m.second_part))
+        let _ = w.missions.edit(id, { mut x => x.partner = partner.clone(); x.partner_thread = other.clone() })
+        w.note(id, "", "joined", partner, "${w.name_from(partner)} joined ${a.name}. ${a.name}: ${m.first_part}. ${w.name_from(partner)}: ${m.second_part}.")
+        w.say(other, .Bot, m.bot, "$request\nYou share this Quest with ${a.name}. Plan only your part: ${m.second_part}. The other Leader owns ${m.first_part} and the final report.", [])
+        request.push("\nPlan only your part: ${m.first_part}. ${w.name_from(partner)} plans ${m.second_part}. You deliver the combined result.")
+    }
+    w.say(thread, .Bot, m.bot, request, [])
+    .Ok(())
+}
+
+priv struct Bid { pub quest: str, pub leader: str, pub score: u64, pub posted: u64 }
+
+pub fn World.shared_plan_ready(w: World, m: Mission) -> bool {
+    if m.second_part.is_empty() { return true }
+    let tasks = w.tasks_of(m.id)
+    !m.partner_thread.is_empty() && tasks.any({ t => t.planner == m.leader && t.state != .Dropped }) && tasks.any({ t => t.planner == m.partner && t.state != .Dropped })
+}
+
+/// Only the missing planner gets a retry. One Leader must never supply the other's plan.
+pub fn World.watch_shared_plan(mut w: World, m: Mission) needs { Change } {
+    if !m.problem.is_empty() { return }
+    let tasks = w.tasks_of(m.id)
+    for (id,thread,part) in [(m.leader.clone(),m.thread.clone(),m.first_part.clone()),(m.partner.clone(),m.partner_thread.clone(),m.second_part.clone())] {
+        if w.is_busy(thread) || tasks.any({ t => t.planner == id && t.state != .Dropped }) { continue }
+        if m.nudges > 0 { w.set_problem(m.id, "${w.name_from(id)} has not planned this part: $part. Resume the Quest to retry."); return }
+        let _ = w.missions.edit(m.id, { mut x => x.nudges += 1 })
+        w.say(thread, .Ichor, "", "Use plan_mission for your part only: $part", [])
+        return
+    }
+}
+
+/// Rank the available matches across the entire board. Each Leader gets its best remaining
+/// Quest, with older notices first on equal fit. Only scores and IDs are needed, never a prompt.
+pub fn World.match_notices(mut w: World) needs { Change } {
+    let open: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m => if m.assignment == "open" && m.state == .Planning && m.problem.is_empty() && w.is_open(m.workspace) { open.push(m.clone()) } })
+    if open.is_empty() { return }
+    let bids: Vec<Bid> = []
+    for m in open {
+        let busy = w.busy_leaders(m.bot)
+        for a in w.agents.rows.values() {
+            if a.bot != m.bot || a.archived || busy.contains(a.id) { continue }
+            let score = w.leader_fit(a, m.leader_scope(), m.project, m.large, m.field_name)
+            bids.push(Bid { quest: m.id.clone(), leader: a.id.clone(), score, posted: m.created })
+            w.note(m.id, "", "looked_at", a.id, "${a.name} looked at the Quest.")
+        }
+    }
+    bids.sort_by({ a,b =>
+        if a.score != b.score { b.score.cmp(a.score) }
+        else if a.posted != b.posted { a.posted.cmp(b.posted) }
+        else if a.quest != b.quest { a.quest.cmp(b.quest) }
+        else { a.leader.cmp(b.leader) }
+    })
+    let taken: Set<str> = Set.new()
+    let busy: Set<str> = Set.new()
+    for bid in bids {
+        if taken.contains(bid.quest) || busy.contains(bid.leader) { continue }
+        if w.claim_notice(bid.quest, bid.leader, false).is_ok() {
+            let _ = taken.insert(bid.quest.clone())
+            let _ = busy.insert(bid.leader.clone())
+        }
+    }
+    for m in open {
+        if !taken.contains(m.id) && w.assign_notice(m.id, "auto") is .Err(why) { w.set_problem(m.id, why) }
+    }
+}

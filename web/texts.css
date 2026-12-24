@@ -1,0 +1,9 @@
+/* Settings, Texts. */
+.text-writer { flex-wrap: wrap; }
+.text-writer select { max-width: 100%; }
+.text-service { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.text-service .grow { min-width: 0; overflow-wrap: anywhere; }
+.text-service .good { color: var(--good); }
+.text-service summary { cursor: pointer; min-height: 24px; width: fit-content; }
+.text-models { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; padding-top: 6px; color: var(--muted); }
+.text-models > div { overflow-wrap: anywhere; }

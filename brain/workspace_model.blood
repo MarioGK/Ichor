@@ -1,0 +1,84 @@
+/// Workspace settings. The bot is the only model a person chooses for conversations and work.
+namespace brain
+
+pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    if !w.controls_god(q) { return }
+    kit.card(mut h, "${w.workspace_name(q.workspace)} · God", "Model and level apply to the next answer. You can also change them in chat.")
+    if w.in_all(q.user) { w.workspace_identity(mut h, q.workspace, true) }
+    let own = Whose.Workspace(q.workspace.clone())
+    let purpose = w.pref(own, "god.purpose")
+    if w.god_of(q.workspace) is .Some(b) {
+        purpose = b.purpose.clone()
+        if !b.main.is_empty() {
+            kit.open(mut h, "div", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", b.main.clone())])
+            god_pause(mut h, b.paused)
+            kit.elem(mut h, "span", [("class", "god-state"), ("role", "status")], if b.paused { "Paused" } else { "Active" })
+            kit.close(mut h, "div")
+        }
+    }
+    kit.form_open(mut h, "workspace-model", "/settings/models/workspace")
+    hidden(mut h, "workspace", q.workspace)
+    kit.input(mut h, "workspace-model", kit.Field { name: "purpose", label: "Purpose", value: purpose, kind: "area", hint: "What should the God of this workspace take care of?" })
+    kit.input(mut h, "workspace-model", kit.Field { name: "instructions", label: "Own instructions", value: w.pref(own, "god.instructions"), kind: "area", hint: "How to answer you and coordinate the team." })
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "label")], "Model and level")
+    w.draw_picker(mut h, q, q.workspace, w.god_pick(q.workspace), "")
+    kit.end(mut h)
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Which model for what")
+    kit.elem(mut h, "textarea", [("data-c", "workspace-model.rules"), ("name", "rules"), ("rows", "3"), ("maxlength", "8000"), ("placeholder", "Neon for benchmarks. Astra for code. Opus for orchestration.")], w.model_rules(q.workspace))
+    kit.elem(mut h, "small", [], "Leave this empty for automatic selection. You can also change these instructions in chat.")
+    kit.close(mut h, "label")
+    kit.form_end(mut h, "workspace-model", "Save")
+    kit.end(mut h)
+}
+
+pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.field("workspace") != q.workspace || !w.controls_god(q) { return .Missing }
+    let words = q.field("rules").trim()
+    let purpose = q.field("purpose").trim()
+    let instructions = q.field("instructions").trim()
+    if words.len() > 8000 || instructions.len() > 8000 || purpose.len() > 4000 { return .Wrong { form: "workspace-model", message: "Use up to 4,000 bytes for the purpose and 8,000 for each instruction field." } }
+    let problem = w.set_god_pick(q.workspace, q.field("model").trim(), q.field("effort"))
+    if !problem.is_empty() { return .Wrong { form: "workspace-model", message: problem } }
+    let own = Whose.Workspace(q.workspace.clone())
+    if words != w.model_rules(q.workspace) { w.set_pref(own, "models.rules.owner", "yes") }
+    w.set_pref(own, "models.rules", words)
+    w.set_pref(own, "god.purpose", purpose)
+    w.set_pref(own, "god.instructions", instructions)
+    if w.god_of(q.workspace) is .Some(god) {
+        let _ = w.bots.edit(god.id, { mut b => b.purpose = purpose.clone() })
+        w.note_bot(god.id)
+    }
+    .Say("Workspace model settings saved.")
+}
+
+/// A change takes effect between turns. Never redirect an in-flight worker or change the model of a past turn.
+pub fn World.apply_bot_model(mut w: World, thread: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if !w.at_board(t) || w.workspace_chat(t.workspace) != .Some(t.id.clone()) || (!t.turn.is_empty() && t.state != .Queued) { return }
+    let (provider, model) = w.default_model(t.workspace)
+    let pick = w.god_pick(t.workspace)
+    let profile = profile_choice(pick.key).0
+    let level = pick.effort.clone()
+    let old_profile = w.pref(.Thread(thread.clone()), "account.profile")
+    if t.provider == provider && t.model == model && old_profile == profile {
+        if t.effort != level { let _ = w.threads.edit(thread, { mut x => x.effort = level.clone() }) }
+        return
+    }
+    let problem = w.choose_model(t, model_key(provider, model), level, profile)
+    if !problem.is_empty() { w.tell_thread(thread, "$problem Keeping ${t.provider.title()} for now.") }
+    else {
+        w.keep_options(thread, [])
+        if t.provider == provider && !t.session.is_empty() && !w.same_profile_home(t.workspace, old_profile, profile) {
+            w.fresh_memory(thread)
+        }
+        if t.state == .Queued && !t.turn.is_empty() {
+            let _ = w.turns.edit(t.turn, { mut x =>
+                x.provider = provider.clone()
+                x.model = model.clone()
+                x.not_before = 0
+            })
+        }
+    }
+}

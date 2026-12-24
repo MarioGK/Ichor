@@ -1,0 +1,105 @@
+/// A connected agent looks after its own service.
+namespace brain
+
+/// Ask for a standby once per release. The normal update order remains the only
+/// way to switch versions, and is sent only after all work has finished.
+pub fn World.stage_worker(mut w: World, h: Host) needs { Change } {
+    if !h.about.standby || !w.policy.updates || h.version == w.version || w.version.len() != 64 { return }
+    if (w.fleet.staged.get_cloned(h.id) ?? 0) + 1_800_000 > now() { return }
+    w.fleet.staged.insert(h.id.clone(), now())
+    let _ = w.order(h.id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone(), standby: true })
+}
+
+pub fn World.forget_server(mut w: World, id: str) needs { Change } {
+    let _ = w.seen.remove("hostlog:$id")
+    let _ = w.hosts.edit(id, { mut h => h.paused = true })
+    w.leave_server(id)
+    w.drop_host(id)
+    w.drop_prefs(.Host(id.clone()))
+    let _ = w.fleet.strained.remove(id)
+    let _ = w.fleet.frozen.remove(id)
+    let _ = w.fleet.behind.remove(id)
+    let _ = w.fleet.staged.remove(id)
+    let _ = w.fleet.states.remove(id)
+    w.touch("fleet")
+    w.touch("side")
+    w.dispatch()
+}
+
+/// Stop assigning work before the uninstall order goes out. Managed machines belong to their pool.
+pub fn World.remove_server(mut w: World, id: str) needs { Change } {
+    if w.machine_of(id) is .Some(m) { w.let_go(m.id, false); return }
+    let .Some(x) = w.hosts.rows.get_cloned(id) else { return }
+    if !w.online(id) || !x.about.reaches { w.forget_server(id); return }
+    if w.fleet.removing.contains(id) { return }
+    let _ = w.hosts.edit(id, { mut h => h.paused = true })
+    let _ = w.order(id, .Service { what: .Remove })
+    w.fleet.removing.insert(id.clone(), now())
+    w.touch("fleet")
+}
+
+pub fn World.draw_mend(w: World, mut h: http.HtmlBuf, x: Host) needs { std.sys.Clock } {
+    if !x.machine.is_empty() { return }
+    let on = w.online(x.id) && x.about.reaches
+    kit.card(mut h, "Care", if on { "Its agent does this itself." } else { "Use Repair to get a new installation line." })
+    kit.div(mut h, "line")
+    if on {
+        kit.button(mut h, "mend.log", "Show its log", "list", .Plain, .Post("/fleet/${x.id}/mend/log"))
+        if x.about.updates && !w.runs_on(x.id) {
+            kit.button(mut h, "mend.restart", "Restart the agent", "reload", .Plain, .Sure { url: "/fleet/${x.id}/mend/restart", question: "Restart the agent on ${x.name}? It will disconnect briefly." })
+        }
+    }
+    if on { kit.button(mut h, "mend.service", "Repair", "tool", .Plain, .Go("/settings/service/${x.id}")) }
+    else { kit.button(mut h, "mend.line", "Repair", "tool", .Plain, .Post("/fleet/${x.id}/mend/line")) }
+    kit.button(mut h, "mend.remove", "Remove", "trash", .Danger, .Sure { url: "/fleet/${x.id}/mend/remove", question: "Remove ${x.name}? ${if on { "The agent there stops and is taken out of the start of the machine. " } else { "" }}Its threads go on elsewhere when they can." })
+    kit.end(mut h)
+    h.raw("<div id=\"mend-said\"></div>")
+    if w.seen.get_view("hostlog:${x.id}") is .Some(a) { kit.elem(mut h, "pre", [("class", "host-log"), ("id", "host-log")], if a.error.is_empty() { a.text } else { a.error }) }
+    kit.end(mut h)
+}
+
+/// `/fleet/<server>/mend/<what>`
+pub fn World.mend_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
+    let on = w.online(x.id) && x.about.reaches
+    let what = q.at(3)
+    if what == "remove" { w.remove_server(x.id); return .Go("/fleet") }
+    if !x.machine.is_empty() || w.fleet.removing.contains(x.id) { return .Missing }
+    if what == "line" {
+        if on { return .Go("/settings/service/${x.id}") }
+        let token = "ichor_${random_hex(24)}"
+        let _ = w.hosts.edit(x.id, { mut h => h.token = sha256(token) })
+        let h = http.HtmlBuf.new()
+        kit.open(mut h, "div", [("id", "mend-said"), ("class", "stack")])
+        kit.elem(mut h, "p", [], "Ichor cannot get into this machine by itself. Copy this line to it once. Its folders and threads stay.")
+        host_command_row(mut h, "Install the agent again", w.install_command("--token $token"))
+        kit.end(mut h)
+        return .Draw(h.finish().into_str())
+    }
+    if on {
+        match what {
+            "log" => {
+                w.look(x.id, .Scratch { thread: "none" }, .Agent(.ServiceInfo { log: true }), "hostlog:${x.id}")
+                return .Done
+            }
+            "restart" => {
+                if !x.about.updates { return .Say("An external service manages this agent.") }
+                if w.runs_on(x.id) { return .Say("Let the current work finish before restarting the agent.") }
+                let _ = w.order(x.id, .Service { what: .Restart })
+                return .Say("The agent starts again.")
+            }
+            _ => return .Missing
+        }
+    }
+    .Missing
+}
+
+/// Once a second: servers whose agents were asked to go. One that says nothing for half a minute is forgotten as well.
+pub fn World.tick_removing(mut w: World) needs { Change } {
+    let over: Vec<str> = []
+    w.fleet.removing.for_each({ id, at => if !w.fleet.streams.contains(id) || at + 30_000 < now() { over.push(id.clone()) } })
+    for id in over {
+        let _ = w.fleet.removing.remove(id)
+        if w.hosts.has(id) { w.forget_server(id) }
+        w.touch("fleet")
+    }
+}

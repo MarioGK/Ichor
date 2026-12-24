@@ -1,15 +1,41 @@
-/// Everything Noe remembers. Each struct is one collection in TerraScale. Times are Unix milliseconds.
+/// Everything Ichor remembers. Each struct is one collection in TerraScale. Times are Unix milliseconds.
 namespace brain
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "users")
-pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owner: bool = false, pub since: u64 = 0 }
+pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owner: bool = false, pub since: u64 = 0, pub email_verified: bool = false }
 
 /// A signed-in browser. The id is the SHA-256 of the cookie, so a copy of the database cannot sign in.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "sessions")
 /// `workspace` is the one that this browser looks at.
-pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0, pub workspace: str = "" }
+pub struct Session {
+    pub id: str,
+    pub user: str = "",
+    pub until: u64 = 0,
+    pub workspace: str = "",
+    /// The rest is in `access.blood`: what kind it is, its name, and what it may do. `within` and `rights` only count when
+    /// they say something or `limited` is on, so sessions from before may do everything that their person may.
+    pub kind: str = "",
+    pub label: str = "",
+    pub limited: bool = false,
+    pub rights: Vec<str> = [],
+    pub within: Vec<str> = [],
+    pub only: str = "",
+    /// The program and the address that used it last.
+    pub agent: str = "",
+    pub ip: str = "",
+    pub made: u64 = 0,
+    pub seen: u64 = 0,
+    /// When the person proved last who they are, and when the browser got its cookie last.
+    pub proved: u64 = 0,
+    pub cookie_at: u64 = 0,
+    /// How many days it lives without use, and when it ends in any case. 0 is never.
+    pub days: u64 = 30,
+    pub ends: u64 = 0,
+    /// All rights that existed when it was made.
+    pub knows: Vec<str> = [],
+}
 
 /// A separate place with its own accounts, projects, bots, threads, secrets, tools and models. The first one has the empty
 /// id in every other document, so nothing had to move when workspaces came.
@@ -47,8 +73,16 @@ pub struct Host {
     pub seen: u64 = 0,
     /// The highest event number the brain has kept.
     pub kept: u64 = 0,
-    /// Its agent can use the accounts of Noe.
+    /// Its agent can use the accounts of Ichor.
     pub gate: bool = false,
+    /// Its agent can pack and unpack threads that move.
+    pub moves: bool = false,
+    /// The mark of the added programs that it knows, see `providers.blood`. Empty for an agent from before them.
+    pub programs: str = "",
+    /// What its machine is. See `wire/machine.blood`.
+    pub about: wire.Machine = wire.Machine {},
+    /// Its agent knows `wire.AgentTask.Git`.
+    pub git: bool = false,
     /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
     pub machine: str = "",
 }
@@ -65,6 +99,11 @@ pub struct Project {
     pub base: str = "main",
     /// Command that prepares a new worktree.
     pub setup: str = "",
+    /// A folder of the server `host` that a person added, instead of an address, and folders from elsewhere that belong
+    /// to it. See `project_folders.blood`.
+    pub folder: str = "",
+    pub host: str = "",
+    pub more: Vec<str> = [],
     pub archived: bool = false,
     pub created: u64 = 0,
 }
@@ -98,7 +137,7 @@ pub struct Bot {
     /// Its picture: an emoji or up to two letters, and the name of a color. Empty takes them from its name.
     pub mark: str = "",
     pub color: str = "",
-    /// The files that Noe wrote into its repository, and finished work that is not in the journal there yet.
+    /// The files that Ichor wrote into its repository, and finished work that is not in the journal there yet.
     pub kept: Vec<Kept> = [],
     pub finished: Vec<Finished> = [],
     /// Lines of the memory index that are too many, so that no turn gets them.
@@ -118,6 +157,12 @@ pub struct Finished { pub thread: str = "", pub path: str = "", pub key: str = "
 @store.Doc(name: "agents")
 pub struct Agent {
     pub id: str,
+    pub growth: Vec<Experience> = [],
+    pub promoted_from: str = "",
+    pub face: str = "",
+    pub skills: Vec<str> = [],
+    pub history: Vec<str> = [],
+    pub deliveries: u64 = 0,
     pub bot: str = "",
     pub name: str = "",
     pub instructions: str = "",
@@ -173,6 +218,8 @@ pub struct Thread {
     pub turn: str = "",
     pub queue: Vec<Waiting> = [],
     pub settled: bool = false,
+    /// Whether it is settled or archived, and since when. See `organize.blood`.
+    pub stand: Stand = Stand {},
     pub unread: bool = false,
     /// The waiting message that starts as soon as the running turn has stopped.
     pub next: str = "",
@@ -201,7 +248,21 @@ pub struct Thread {
 
 /// A message that waits until the running turn ends.
 @derive(std.Json, std.Eq)
-pub struct Waiting { pub id: str, pub author: Author = Author.Person, pub from: str = "", pub text: str = "", pub files: Vec<str> = [] }
+pub struct Waiting {
+    pub board_note: str = "",
+    pub tool_session: str = "",
+    /// Delivery choices that apply to this message only, even if its place changes.
+    pub output_schema: str = "",
+    pub wake_thread: str = "",
+    pub fresh_memory: bool = false,
+    pub id: str, pub author: Author = Author.Person, pub from: str = "", pub text: str = "", pub files: Vec<str> = [],
+    /// Somebody changes it until this time, so it and what comes after it stays here. 0 is nobody.
+    pub held: u64 = 0,
+    /// The model that it goes to, as `provider/model`, when somebody chose another one for it, and the effort.
+    pub model: str = "", pub effort: str = "",
+    /// Like `Item.way`.
+    pub way: str = "",
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
@@ -209,6 +270,12 @@ pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "turns")
 pub struct Turn {
+    pub memory_bytes: u64 = 0,
+    pub tavern_seen: u64 = 0,
+    /// Exact bytes of new Tavern context supplied with this turn and its tool replies.
+    pub tavern_bytes: u64 = 0,
+    /// Id of the Ichor session that asked for this work, never its cookie.
+    pub tool_session: str = "",
     pub id: str,
     pub thread: str = "",
     pub state: TurnState = TurnState.Queued,
@@ -217,7 +284,7 @@ pub struct Turn {
     pub model: str = "",
     /// The item with the message that started it.
     pub prompt: str = "",
-    /// SHA-256 of the token of the `noe` tools.
+    /// SHA-256 of the token of the `ichor` tools.
     pub token: str = "",
     pub queued: u64 = 0,
     pub started: u64 = 0,
@@ -230,8 +297,13 @@ pub struct Turn {
     pub error: str = "",
     pub commit: str = "",
     pub files: Vec<str> = [],
+    /// Whether its files were kept before and after it, and what it changed. See `wire/snapshots.blood`.
+    pub snapshot: wire.Snapshot = wire.Snapshot {},
+    pub repos: Vec<wire.TurnRepo> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
+    /// The speed that was chosen for it, when it is not the usual one. See `wire.SPEED`.
+    pub speed: str = "",
     /// The account of Antigravity that it got.
     pub account: str = "",
     /// The conversation of the provider in which it ran, and its last entry there.
@@ -239,16 +311,25 @@ pub struct Turn {
     pub mark: str = "",
     /// `Thread.epoch` when it was sent.
     pub epoch: u64 = 0,
+    /// Bytes of Thread.aside included in the prompt, consumed on the first session acknowledgement.
+    pub aside_sent: u64 = 0,
+    /// When somebody pressed Stop, see `stopping.blood`.
+    pub stop_asked: u64 = 0,
+    /// It only plans. See `plan_card.blood`.
+    pub plan: bool = false,
 }
 
 /// Who wrote an item.
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum Author { Person, Model, Bot, Noe }
+pub enum Author { Person, Model, Bot, Ichor }
 
-/// One entry in a thread: a message, a thought, a tool call or a note from Noe.
+/// One entry in a thread: a message, a thought, a tool call or a note from Ichor.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "items")
 pub struct Item {
+    pub board_note: str = "",
+    /// Retained only for steering that can return to the queue.
+    pub tool_session: str = "",
     pub id: str,
     pub thread: str = "",
     pub turn: str = "",
@@ -262,19 +343,42 @@ pub struct Item {
     pub tool: str = "",
     pub input: str = "",
     pub output: str = "",
+    pub mcp: McpApp = McpApp {},
     pub done: bool = true,
     pub failed: bool = false,
+    /// Its input and output were deleted because it is old. See `old_calls.blood`.
+    pub expired: bool = false,
+    /// See `wire.Item`.
+    pub exit: Option<i64> = Option.None,
+    pub took: u64 = 0,
+    pub purpose: str = "",
+    pub log: str = "",
     pub files: Vec<str> = [],
+    /// How a message got here when it was not written on a page: `api`, `cli`, `mcp`, or `thread:<id>`. See `api.blood`.
+    pub way: str = "",
     /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
     pub shows: str = "",
+    /// The thread that this entry is about: a subagent or a thread that was started here. See `children.blood`.
+    pub about: str = "",
+    /// How far a message for a running turn got, see `steering.blood`.
+    pub steer: SteerState = SteerState.No,
+    /// Only for people: no model gets it.
+    pub aside: bool = false,
     pub at: u64 = 0,
 }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum SteerState { No, Waits, Read, Missed, Unsure }
 
 /// A file that a person sent. It is on the server `host`, beside the thread. `data` only has pictures from before that, as
 /// base64.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "files")
 pub struct File {
+    /// Only this browser can finish or send a pending room attachment.
+    pub uploader: str = "",
+    /// Turn that staged a file, so a tool cannot discard an upload of the person.
+    pub staged_by: str = "",
     pub id: str,
     /// The workspace of its thread.
     pub workspace: str = "",
@@ -288,6 +392,11 @@ pub struct File {
     /// Every piece has arrived, and it is part of a message.
     pub ready: bool = false,
     pub sent: bool = false,
+    /// Optional metadata JSON for captures (app name, window title, extracted text, accessibility tree).
+    pub meta: str = "",
+    /// Derived on the sender's device. Only attachment IDs are stored for video frames.
+    pub frames: Vec<str> = [],
+    pub transcript: str = "",
 }
 
 /// A question that a model asked. The thread or task goes on when it is answered.
@@ -304,11 +413,31 @@ pub struct Ask {
     pub answer: str = "",
     pub answered: u64 = 0,
     pub at: u64 = 0,
-    /// A key that Noe took out of a file, encrypted with age. `secret` is the name that stands there now.
+    /// A key that Ichor took out of a file, encrypted with age. `secret` is the name that stands there now.
     pub found: str = "",
     /// A bot that a model suggests. A person creates it with one click.
     pub bot_name: str = "",
     pub bot_purpose: str = "",
+    /// What a running turn asks and waits for, that turn, and who answered. See `turn_asks.blood`.
+    pub request: Option<wire.Request> = Option.None,
+    /// Values for one use that a running turn waits for, what for, a page that helps, and until when. The values are never
+    /// here. See `secret_request.blood`.
+    pub fields: Vec<SecretField> = [],
+    pub why: str = "",
+    pub link: str = "",
+    pub until: u64 = 0,
+    /// It asked whether a task of a mission may begin. Nothing asks this any more.
+    pub gate: bool = false,
+    /// The person who works on it, and until when. See `decisions.blood`.
+    pub claimed: str = "",
+    pub claimed_until: u64 = 0,
+    /// Only for a question without a thread: who asked it, and in which workspace.
+    pub from: str = "",
+    pub workspace: str = "",
+    pub turn: str = "",
+    pub by: str = "",
+    /// `link` asks for a link to another Ichor. Empty is a usual question.
+    pub kind: str = "",
 }
 
 /// `value` is encrypted with age. The key is only on the brain.
@@ -327,6 +456,11 @@ pub struct Secret {
     pub service: str = "",
     /// The last threads that got it, newest first.
     pub uses: Vec<str> = [],
+    /// Only threads of this project get it.
+    pub project: str = "",
+    /// How often it was set, and when a turn got it last.
+    pub version: u64 = 1,
+    pub last: u64 = 0,
 }
 
 @derive(std.Json, store.Doc)
@@ -345,6 +479,10 @@ pub struct Routine {
     /// Every run goes on in the same thread when set.
     pub thread: str = "",
     pub same_thread: bool = false,
+    pub options: ScheduleOptions = ScheduleOptions {},
+    pub total: u64 = 0,
+    pub idle_since: u64 = 0,
+    pub skipped_at: u64 = 0,
     pub paused: bool = false,
     pub last: u64 = 0,
     pub next: u64 = 0,
@@ -364,6 +502,10 @@ pub struct Routine {
     pub checking_with: str = "",
     /// Sends no message when the model says that nothing changed.
     pub quiet: bool = false,
+    /// Its runs only plan. Not for a bot, which has no plans of its own.
+    pub plan: bool = false,
+    /// Its message tells the bot what people ask again and again, see `bot_rules.blood`. Without anything new no model starts.
+    pub learns: bool = false,
     /// Where the result goes besides its own conversation: `bot:<id>`, `thread:<id>` or nowhere.
     pub result: str = "",
 }
@@ -371,6 +513,8 @@ pub struct Routine {
 /// One run of a routine. `turn` is empty when the message waited behind another one.
 @derive(std.Json, std.Eq)
 pub struct Run {
+    pub steered: str = "",
+    pub waiting: str = "",
     pub at: u64 = 0,
     pub thread: str = "",
     pub turn: str = "",
@@ -387,7 +531,53 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "missions")
 pub struct Mission {
+    pub candidate: str = "",
+    pub field_name: str = "",
+    pub sent_back: u64 = 0,
+    pub recalled: Vec<RecalledLesson> = [],
+    pub lesson_date: u64 = 0,
+    pub partner_lesson: str = "",
+    pub partner_date: u64 = 0,
+    pub tavern_seen: u64 = 0,
+    pub partner_seen: u64 = 0,
+    pub tavern_files: Vec<str> = [],
+    pub tavern_rank: u64 = 0,
+    pub tavern_after: Vec<str> = [],
+    /// The God's request, resolved against the workers when the Quest is claimed.
+    pub leader_model: str = "",
     pub id: str,
+    pub leader: str = "",
+    /// Empty on older Quests. Open notices have no Leader thread until the first claim.
+    pub assignment: str = "",
+    pub claimed_at: u64 = 0,
+    pub partner: str = "",
+    pub partner_thread: str = "",
+    pub first_part: str = "",
+    pub second_part: str = "",
+    /// These IDs refer to the combined task for one revision of the plan.
+    pub handoff: str = "",
+    pub offer: str = "",
+    pub reviewed: str = "",
+    pub lesson: str = "",
+    pub returned: str = "",
+    pub alerts: u64 = 0,
+    pub progress: u64 = 0,
+    pub notes: Vec<str> = [],
+    pub done_when: str = "",
+    pub changed: u64 = 0,
+    pub sequence: u64 = 0,
+    pub original: str = "",
+    pub requested_by_turn: str = "",
+    pub requester: str = "",
+    pub room: str = "",
+    pub large: bool = false,
+    pub approved: bool = false,
+    pub whole: str = "",
+    pub delivered: str = "",
+    pub push_ok: str = "",
+    pub push_request: str = "",
+    pub pushed_at: u64 = 0,
+    pub probe_at: u64 = 0,
     /// The workspace it belongs to. Empty is the first one.
     pub workspace: str = "",
     pub title: str = "",
@@ -414,7 +604,7 @@ pub struct Mission {
     pub asked_in: str = "",
     /// Output tokens of all its turns so far.
     pub spent: u64 = 0,
-    /// How often Noe has reminded the lead since the plan changed last.
+    /// How often Ichor has reminded the lead since the plan changed last.
     pub nudges: u64 = 0,
     /// Why the mission cannot go on without a person.
     pub problem: str = "",
@@ -435,6 +625,16 @@ pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
+    pub planner: str = "",
+    pub role: str = "",
+    pub integration: bool = false,
+    pub verified: bool = false,
+    pub revision_data: wire.QuestResult = wire.QuestResult {},
+    pub pending_verdict: str = "",
+    pub workspace: str = "",
+    pub repositories: Vec<str> = [],
+    pub heartbeat: str = "",
+    pub heard: u64 = 0,
     pub mission: str = "",
     /// Its number in the mission. It never changes, so people and models use it as a name.
     pub n: u64 = 0,
@@ -466,6 +666,8 @@ pub struct Task {
     pub next: str = "",
     /// The last turn ended without a result and the worker was told so.
     pub reminded: bool = false,
+    /// A person said that it may begin, although it has a risky word. Not used any more.
+    pub cleared: bool = false,
     /// What the worker wrote at the end. Later tasks read it.
     pub summary: str = "",
     /// Output tokens of its turns.
@@ -484,11 +686,14 @@ pub struct Evidence { pub kind: str = "", pub text: str = "", pub link: str = ""
 @store.Doc(name: "task_events")
 pub struct TaskEvent {
     pub id: str,
+    /// A workspace discussion uses the same event log as the Quest timeline.
+    pub tavern: Option<TavernPost> = Option.None,
+    pub sequence: u64 = 0,
     pub mission: str = "",
     pub task: str = "",
     /// plan, state, evidence, question, check or note.
     pub kind: str = "",
-    /// Who did it: a user, or lead, worker, check and noe.
+    /// Who did it: a user, or lead, worker, check and ichor.
     pub by: str = "",
     pub text: str = "",
     /// The plan as it was before a change, so that the change can be undone.
@@ -535,7 +740,7 @@ pub struct Review {
 @derive(std.Json, std.Eq)
 pub struct Limit { pub email: str, pub workspaces: Vec<str> = [] }
 
-/// Settings. The document `noe` has who may enter, and the preferences of the first workspace. Every other workspace has
+/// Settings. The document `ichor` has who may enter, and the preferences of the first workspace. Every other workspace has
 /// a document with its own id for its preferences.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "settings")
@@ -553,7 +758,7 @@ pub struct Settings {
     /// Enter hands a message to the running turn. Otherwise it waits in the queue.
     pub enter_steers: bool = false,
     /// Threads settle by themselves after this many days without news. 0 leaves them open.
-    pub quiet_days: u64 = 0,
+    pub quiet_days: u64 = 7,
     /// Prices of models that a person wrote. They go before the list in `costs.blood`.
     pub prices: Vec<Price> = [],
     /// The files panel saves by itself after a pause.

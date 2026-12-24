@@ -49,6 +49,11 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let may = w.in_all(q.user)
     bar(mut h, "Settings")
+    if may && !w.cloud.key.is_empty() {
+        kit.open(mut h, "a", [("class", "btn"), ("href", "/export/machines"), ("data-c", "elastic.export"), ("download", "ichor-machines.csv")])
+        kit.elem(mut h, "span", [], "Export as CSV")
+        kit.close(mut h, "a")
+    }
     if may && !w.cloud.key.is_empty() { kit.button(mut h, "elastic.add", "Add machines", "plus", .Plain, .Show("machines-new")) }
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
@@ -59,7 +64,7 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.end(mut h)
         return Page { title: "Agent 37", main: h.finish() }
     }
-    kit.say(mut h, "muted", "Noe can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
+    kit.say(mut h, "muted", "Ichor can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
     h.safe(w.draw_elastic())
     w.key_card(mut h)
     kit.end(mut h)
@@ -72,12 +77,12 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
 priv fn World.key_card(w: World, mut h: http.HtmlBuf) {
     let has = !w.elastic().key.is_empty()
-    kit.card(mut h, "Key", if has { "A key is set. Noe never shows it again. A new one replaces it." } else { "Make a key in the dashboard of Agent 37, under API keys." })
+    kit.card(mut h, "Key", if has { "A key is set. Ichor never shows it again. A new one replaces it." } else { "Make a key in the dashboard of Agent 37, under API keys." })
     kit.open(mut h, "form", [("class", "form"), ("id", "form-elastic-key"), ("data-on:submit__prevent", "@post('/settings/elastic/key', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
     kit.input(mut h, "elastic", kit.Field { name: "value", label: "Key of Agent 37", value: "", kind: "secret", required: true })
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("elastic-key"))], "")
-    if has { kit.button(mut h, "elastic.forget", "Remove key", "", .Danger, .Sure { url: "/settings/elastic/forget", question: "Remove the key? Noe can then not start machines any more." }) }
+    if has { kit.button(mut h, "elastic.forget", "Remove key", "", .Danger, .Sure { url: "/settings/elastic/forget", question: "Remove the key? Ichor can then not start machines any more." }) }
     kit.button(mut h, "elastic.key-save", "Save key", "", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -166,7 +171,7 @@ priv fn World.draw_machine_pool(w: World, mut h: http.HtmlBuf, p: MachinePool, a
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of("Agent 37"))
-    kit.elem(mut h, "h3", [("class", "grow")], p.name)
+    kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], p.name)
     kit.badge(mut h, if p.on { .Good } else { .Idle }, if p.on { "In use" } else { "Off" })
     kit.button(mut h, "machines.edit", "Edit", "edit", .Plain, .Show("machines-${p.id}"))
     kit.button(mut h, "machines.start", "Start a machine", "play", .Plain, .Post("/settings/elastic/start/${p.id}"))
@@ -177,8 +182,10 @@ priv fn World.draw_machine_pool(w: World, mut h: http.HtmlBuf, p: MachinePool, a
     kit.div(mut h, "line small")
     kit.elem(mut h, "span", [], "Today ${machine_money(w.spent_today(p, at))} of ${machine_money(p.day * 10_000)}")
     kit.elem(mut h, "span", [("class", "muted")], "This month ${machine_money(w.spent_month(p, at))} of ${machine_money(p.month * 10_000)}")
-    if w.over_limit(p, at) { kit.badge(mut h, .Bad, "Limit reached") }
+    let share = std.num.max(w.spent_month(p, at) * 1000 / std.num.max(1, p.month * 10_000), w.spent_today(p, at) * 1000 / std.num.max(1, p.day * 10_000))
+    if w.over_limit(p, at) { kit.badge(mut h, .Bad, "Limit reached") } else if share >= 800 { kit.badge(mut h, .Ask, "${share / 10}% of a limit is used") }
     kit.end(mut h)
+    meter(mut h, "This month", w.spent_month(p, at) * 1000 / std.num.max(1, p.month * 10_000), share >= 800)
     for m in w.machines.rows.values() { if m.pool == p.id { w.draw_machine(mut h, m) } }
     kit.end(mut h)
 }
@@ -198,8 +205,10 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     kit.elem(mut h, "span", [("class", "grow")], "$name · $word")
     let turns = w.turns_on(m.host)
     if turns > 0 { kit.badge(mut h, .Busy, if turns == 1 { "1 turn" } else { "$turns turns" }) }
-    kit.elem(mut h, "span", [("class", "muted small")], machine_money(m.micros))
-    if m.state == .Ready { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
+    let threads: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.host == m.host { threads += 1 } })
+    kit.elem(mut h, "span", [("class", "muted small")], "${m.cpu} CPU, ${m.memory} GB · ${if threads == 1 { "1 thread" } else { "$threads threads" }} · ${machine_money(m.micros)}")
+    if m.state == .Ready || machine_can_cancel_wake(m) { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
     if m.state == .Asleep { kit.button(mut h, "machine.wake", "Wake", "play", .Plain, .Post("/settings/elastic/wake/${m.id}")) }
     if m.state != .Leaving {
         if m.unsaved.is_empty() {
@@ -211,6 +220,11 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     kit.end(mut h)
     if !m.note.is_empty() { kit.say(mut h, "muted small wraps", m.note) }
     for line in m.unsaved { kit.say(mut h, "muted small wraps", "Not saved: $line") }
+}
+
+/// A wake can be cancelled before the worker connects when it holds no unsaved work.
+priv fn machine_can_cancel_wake(m: Machine) -> bool {
+    (m.state == .Waking || m.state == .Starting) && m.clean && !m.leave && m.unsaved.is_empty() && !m.instance.is_empty()
 }
 
 /// Machines work for all workspaces, as servers do, so the same people may change them.
@@ -234,7 +248,7 @@ pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
             reply = .Go("/settings/elastic")
         }
         "forget" => {
-            if w.machines.len() > 0 { return .Say("Delete all machines first. Without the key Noe cannot do that.") }
+            if w.machines.len() > 0 { return .Say("Delete all machines first. Without the key Ichor cannot do that.") }
             e.key = ""
             w.elastics.put(e)
             w.hold_cloud_key("")
@@ -282,14 +296,19 @@ pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "sleep" => {
             let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
-            if m.state != .Ready { return .Done }
             if w.turns_on(m.host) > 0 { return .Say("Something runs on this machine. Stop it first.") }
+            if machine_can_cancel_wake(m) && !w.online(m.host) && !w.waits_for(m.host) {
+                w.set_machine(id, .Falling)
+                return .Done
+            }
+            if m.state != .Ready { return .Say("This machine cannot sleep in its current state.") }
             w.save_now(id)
         }
         "wake" => {
             let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
             if e.stopped > 0 { return .Say("Everything is stopped. Start it again first.") }
-            if m.state == .Asleep { let _ = w.cloud.wanted.insert(id) }
+            if m.state != .Asleep || m.leave { return .Say("This machine is not asleep.") }
+            let _ = w.cloud.wanted.insert(id)
         }
         "delete" | "force" => {
             if !w.machines.has(id) { return .Missing }
@@ -301,3 +320,29 @@ pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
     w.dispatch()
     reply
 }
+
+// --- The list for others ---
+
+/// One field of a CSV file. A sheet would run a text that begins like a formula.
+pub fn csv_field(text: str) -> str {
+    let first = if text.is_empty() { "" } else { text[0..1].clone() }
+    let safe = if first == "=" || first == "+" || first == "-" || first == "@" { "'$text" } else { text.clone() }
+    if safe.contains(",") || safe.contains("\"") || safe.contains("\n") { "\"${safe.replace("\"", "\"\"")}\"" } else { safe }
+}
+
+/// Every machine with its state, size, threads and cost, for `/export/machines`.
+pub fn World.machines_csv(w: World) -> str needs { std.sys.Clock } {
+    let out = "machine,state,cpu,memory_gb,disk_gb,threads,cost_dollars,created\n"
+    for m in w.machines.rows.values() {
+        let threads: u64 = 0
+        w.threads.rows.for_each({ _, t => if t.host == m.host { threads += 1 } })
+        out.push("${csv_field(w.server_name(m.host))},${csv_field(machine_word(m).1)},${m.cpu},${m.memory},${m.disk},$threads,${plain_dollars(m.micros)},${audit_time(m.created)}\n")
+    }
+    out
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_machines", about: "Lists the rented machines at Agent 37 with their state, size, number of threads and cost.")
+pub struct ListMachines {}
+
+pub fn World.list_machines(w: World) -> str needs { std.sys.Clock } { if w.machines.len() == 0 { "There are no rented machines." } else { w.machines_csv() } }

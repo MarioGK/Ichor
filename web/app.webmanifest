@@ -1,16 +1,44 @@
 {
   "id": "/",
-  "name": "Noe",
-  "short_name": "Noe",
+  "name": "Ichor",
+  "short_name": "Ichor",
   "description": "Your bots, their work and their memory.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": { "client_mode": "focus-existing" },
+  "handle_links": "preferred",
+  "share_target": {
+    "action": "/share-into",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "background_color": "#000000",
   "theme_color": "#000000",
+  "handle_links": "preferred",
+  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
+  "protocol_handlers": [
+    { "protocol": "web+ichor", "url": "/open?url=%s" }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [{ "name": "files", "accept": ["image/*", "video/*", "*/*"] }]
+    }
+  },
+  "shortcuts": [
+    { "name": "Questions", "short_name": "Inbox", "url": "/asks", "description": "Requests waiting for you" },
+    { "name": "Models", "short_name": "Models", "url": "/settings/models", "description": "Choose available models" },
+    { "name": "Servers", "short_name": "Fleet", "url": "/settings/servers", "description": "Manage connected servers" }
+  ],
   "icons": [
     { "src": "/web/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/web/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/web/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/web/app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

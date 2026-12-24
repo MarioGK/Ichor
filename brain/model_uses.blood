@@ -1,0 +1,103 @@
+/// Recovery after provider failures and restarts.
+namespace brain
+
+// Another provider when one fails.
+
+pub fn World.falls_back(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "models.fallback") != "off" }
+
+/// Whether the model did something in a turn. Then nobody else may do it again.
+priv fn World.did_something(w: World, turn: Turn) -> bool {
+    for id in w.by_thread.get_cloned(turn.thread) ?? [] {
+        if w.items.find(id) is .Some(i) { if i.turn == turn.id && i.author == .Model && i.kind != .Notice && i.kind != .Failure && i.kind != .Thinking { return true } }
+    }
+    false
+}
+
+/// Who goes on with the message of a turn that failed at once, or nobody.
+pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> needs { std.sys.Clock } {
+    // Without its folder no provider can work.
+    if end.result != .Failed || end.cut_off || end.missing || w.did_something(turn) { return .None }
+    let t = w.threads.rows.get_cloned(turn.thread)?
+    if !w.falls_back(t.workspace) || t.provider != turn.provider || t.hush == .Stopped || !w.pref(.Thread(t.id.clone()), "account.profile").is_empty() { return .None }
+    // Once for a message, so that two providers that fail do not take turns forever.
+    if w.pref(.Thread(t.id.clone()), "fallback.prompt") == turn.prompt { return .None }
+    let host = w.hosts.rows.get_cloned(turn.host)?
+    if w.runs_task(t) {
+        for m in w.quest_models_on(t.workspace, host.id) {
+            if m.provider == turn.provider || w.task_blocked_until(t, m.provider) > now() { continue }
+            if !t.project.is_empty() && !w.provider_on(t.project, t.workspace, m.provider) { continue }
+            return .Some((m.provider.clone(), m.model.clone()))
+        }
+        return .None
+    }
+    let first = w.default_model(t.workspace)
+    let to: Option<(wire.Provider, str)> = if first.0 != turn.provider && w.offers_provider(host, t.workspace, first.0) { .Some((first.0.clone(), first.1.clone())) } else { w.favorite_model(t.workspace, host, turn.provider) }
+    let next = to?
+    if next.0 == turn.provider { .None } else { .Some((next.0.clone(), next.1.clone())) }
+}
+
+/// A favorite of the workspace from another provider that this server can run. Nobody else takes over: a model that no person
+/// chose could cost a hundred times as much.
+priv fn World.favorite_model(w: World, workspace: str, host: Host, provider: wire.Provider) -> Option<(wire.Provider, str)> {
+    for m in w.menu_models(workspace) {
+        if !m.star || m.provider == provider { continue }
+        for o in w.offers_on(host, workspace) { if o.provider == m.provider && o.signed_in && o.models.contains(m.id) { return .Some((m.provider.clone(), m.id.clone())) } }
+    }
+    .None
+}
+
+/// Hands the message to another provider.
+pub fn World.fall_back(mut w: World, turn: Turn, next: (wire.Provider, str), asked: str = "") needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if !t.turn.is_empty() { return }
+    w.set_pref(.Thread(t.id.clone()), "fallback.prompt", turn.prompt)
+    let was = w.provider_title(turn.provider)
+    if !w.change_provider(t, next.0, next.1).is_empty() { return }
+    w.tell_thread(t.id, "$was failed before it did anything, so ${w.provider_title(next.0)} goes on with the same message.")
+    // The failed turn closed the question of the room. Without it the next model could not start a quest for it.
+    if !asked.is_empty() { w.room_reopen(t, asked) }
+    w.retry_later(t.id, turn.id, 0)
+    w.dispatch()
+}
+
+// A new start of the program.
+
+/// `/t/<thread>/restart`: the program of the provider starts anew with the same conversation, so that new tools, skills and
+/// sign-ins count. Every turn starts it, so only a running one has to be cut.
+pub fn World.restart_agent(mut w: World, thread: str) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
+    let name = w.provider_title(t.provider)
+    if t.turn.is_empty() || t.state == .Queued { return .Say("The next message starts $name anew, with this conversation and all tools, skills and sign-ins of now.") }
+    w.set_pref(.Thread(thread.clone()), "restart.turn", t.turn)
+    w.stop(thread)
+    .Say("$name starts anew and goes on.")
+}
+
+/// After the end of a turn that was cut for a new start.
+pub fn World.restarted(mut w: World, thread: str, turn: str) needs { Change } {
+    let of: Whose = .Thread(thread.clone())
+    if w.pref(of, "restart.turn") != turn { return }
+    w.set_pref(of, "restart.turn", "")
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if t.turn.is_empty() { w.start_turn(thread, .Ichor, "", "You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.", []) }
+}
+
+/// "[Sign in](/settings/accounts)" as "Sign in", for the places that show the reason of a failure as plain text.
+pub fn without_links(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while (try text.find_from("](", at)).ok() is .Some(middle) {
+        let end = text.find_from(")", middle) ?? break
+        let start = text[0..middle].rfind("[") ?? text.len()
+        let to = text[middle + 2..end].clone()
+        if start < at || start >= middle || !(to.starts_with("/") || to.starts_with("https://")) {
+            out.push(text[at..end + 1])
+        } else {
+            out.push(text[at..start])
+            out.push(text[start + 1..middle])
+        }
+        at = end + 1
+    }
+    out.push(text[at..text.len()])
+    out
+}

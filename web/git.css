@@ -1,0 +1,38 @@
+/* Git: the steps of a worktree, the report of tidying up, and the tab with changes. */
+.prep { padding: 12px 14px; gap: 8px; }
+.git-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.git-steps li { display: grid; gap: 3px; min-width: 0; }
+.git-steps li[data-state="wait"], .git-steps li[data-state="skip"] { color: var(--muted); }
+.git-detail { padding-left: 16px; overflow-wrap: anywhere; }
+.git-lines { margin: 2px 0 2px 16px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.clean-row { min-width: 0; }
+.clean-row .grow > a { display: inline-flex; min-height: 24px; align-items: center; }
+.clean-row .code-path { font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.git-branch { flex-wrap: nowrap; }
+.git-branch > [data-c="git.branch"] { min-width: 0; padding-inline: 8px; color: var(--text); }
+.git-branch > [data-c="git.branch"] span { overflow: hidden; text-overflow: ellipsis; }
+.panel .git-note { padding: 12px; }
+.git-one { display: contents; }
+.git-files { display: grid; }
+.panel .git-file { flex-wrap: nowrap; gap: 8px; min-height: 34px; margin-block: 0; border-top: 1px solid var(--line); }
+.git-box { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--accent-ink); font-size: 13px; line-height: 1; cursor: pointer; }
+.git-box:is([aria-checked="true"], [aria-checked="mixed"]) { background: var(--accent-deep); border-color: var(--accent-deep); }
+.git-box:disabled { opacity: .5; cursor: default; }
+.git-kind { flex: none; width: 12px; text-align: center; font: 600 12px var(--mono); color: var(--muted); }
+.git-kind:is([data-kind="?"], [data-kind="A"]) { color: var(--good); }
+.git-kind:is([data-kind="D"], [data-kind="U"]) { color: var(--bad); }
+.code-path { font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.git-commit { display: grid; gap: 8px; margin-block: 10px; }
+.git-commit textarea { min-height: 58px; }
+#git-state[data-files="0"] ~ .git-commit textarea { display: none; }
+.git-branch-list { display: grid; gap: 2px; max-height: 50dvh; overflow: auto; margin-top: 10px; }
+.git-branch-list .item:disabled { cursor: default; color: var(--muted); }
+#action { white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer input.base-branch { width: auto; min-width: 0; max-width: 150px; field-sizing: content; min-height: 32px; padding: 4px 8px; border-color: transparent; background: none; font-size: 13px; }
+.composer input.base-branch:hover { background: var(--raised); }
+@media (max-width: 600px) { .composer select[name=place], .composer input.base-branch { max-width: 116px; } }
+#git-state { margin-top: 0; }
+#git-state > .line, .git-note > .line { margin-block: 0; }
+.head-branch { min-width: 0; max-width: 240px; font-size: 12.5px; }
+.head-branch span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 860px) { .head-branch span { display: none; } }

@@ -1,0 +1,389 @@
+/// Small texts that models write: titles, their rules, and services with a key.
+namespace journey
+
+/// Settings, Texts: who writes titles, by which rules, and a service with a key.
+pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Make two projects")?
+    b.enter(w)?
+    let repo = "${w.folder}/harbor"
+    make_folder(repo)?
+    std.sys.write_text("$repo/guide.md", "# Harbor guide\n") catch { e => fail Fault.Wrong("cannot write the guide: $e") }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "guide.md"], ["commit", "-q", "-m", "First guide"]]
+    for args in commands { modelx_git(w, repo, args)? }
+    for name in ["Harbor", "Meadow"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", repo)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+
+    b.step("Choose who writes titles, and rules for them")?
+    let model = w.model(.Claude)?
+    workspace_model(mut b, w, "claude/$model")?
+    b.click_for("settings.texts", .Page("/settings/texts"))?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    modelx_menu_has(mut b, "texts.model-small", "claude/$model")?
+    b.patience_ms = usual
+    b.look("texts")?
+    b.choose("texts.model-small", "claude/$model")?
+    b.choose("texts.model-git", "claude/$model")?
+    b.choose("texts.model-voice", "claude/$model")?
+    b.choose("texts.branch", "prefix")?
+    b.fill("texts.prefix", "harbor")?
+    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Walnut. If the person has named a final topic, use that topic as the second word.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+    if b.value("texts.model-small")? != "claude/$model" || !b.value("texts.rules.title")?.contains("Walnut") { fail Fault.Wrong("The choices for texts were not kept") }
+    for kind in ["small", "git", "voice"] {
+        if b.value("texts.model-$kind")? != "claude/$model" { fail Fault.Wrong("The model of $kind was lost") }
+    }
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+
+    b.step("One project has its own rules")?
+    // Each arrow opens the selected project, so let the first navigation finish before the second.
+    let first_place = b.read("document.querySelector('[data-c=\"texts.place\"] option:nth-child(2)').textContent")?
+    if first_place != "Only Meadow" {
+        b.choose("texts.place", first_place)?
+        b.wait_for("the first project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
+    }
+    b.choose("texts.place", "Only Meadow")?
+    b.wait_for("the page of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
+    b.look("texts-project")?
+    b.choose("texts.model-git", "claude/$model")?
+    b.choose("texts.branch", "own")?
+    b.fill("texts.rules.branch", "The name is always garden/ followed by the word tree and one word about the task, separated by a hyphen.")?
+    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Copper.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+
+    b.step("A model names a new thread by the rules")?
+    let _ = b.start_thread(w, "Harbor", "Which is larger, a lake or a pond? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_title(mut b, "Walnut")?
+    b.wait_for("a two-word workspace title", "/^Walnut\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
+    let first = b.where()?
+    b.proves("t3.generate.title")
+    b.end_feature(.Ok(()))
+
+    b.feature("Generated branch names")
+    let branches = try texts_branches(mut b, w, model)
+    let named = branches.is_ok()
+    b.end_feature(move branches)
+    b.feature("Regenerate a title")
+    b.end_feature(try texts_retitle(mut b, first))
+    b.feature("Dictated text")
+    let voice = try texts_voice(mut b, w, first)
+    let cleaned = voice.is_ok()
+    b.end_feature(move voice)
+    b.feature("Text services")
+    b.end_feature(try texts_services(mut b, w, first, model, named, cleaned))
+    b.feature("OpenRouter sign-in")
+    texts_router(mut b, w)?
+}
+
+priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("The first worktree takes its prefix from the workspace")?
+    let first_id = b.where()?.split("/t/")[1].split("?")[0].clone()
+    modelx_over(mut b)?
+    let first_branch = checked_out_branch(w, first_id)?
+    if !first_branch.starts_with("harbor/") || !(std.text.lower(first_branch).contains("lake") || std.text.lower(first_branch).contains("pond")) {
+        fail Fault.Wrong("Checked-out branch '$first_branch' did not follow workspace prefix rule")
+    }
+    open_panel(mut b, "changes")?
+    b.see(first_branch, "#diff")?
+    close_panel(mut b)?
+
+    b.step("A thread of the other project follows the rules of that project, and clearing the override restores inheritance")?
+    let meadow_id = b.start_thread(w, "Meadow", "Which is taller, a tree or a flower? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_title(mut b, "Copper")?
+    b.wait_for("a two-word project title", "/^Copper\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
+    let meadow_url = b.where()?
+    modelx_over(mut b)?
+    let meadow_branch = checked_out_branch(w, meadow_id)?
+    if !meadow_branch.starts_with("garden/tree-") {
+        fail Fault.Wrong("Checked-out branch '$meadow_branch' did not follow Meadow's own branch rule")
+    }
+    open_panel(mut b, "changes")?
+    b.see(meadow_branch, "#diff")?
+    close_panel(mut b)?
+
+    b.open("${w.origin}/settings/texts")?
+    let first_proj = b.read("document.querySelector('[data-c=\"texts.place\"] option:nth-child(2)').textContent")?
+    if first_proj != "Only Meadow" {
+        b.choose("texts.place", first_proj)?
+        b.wait_for("first project loaded", "location.search.includes('project=pr_')")?
+    }
+    b.choose("texts.place", "Only Meadow")?
+    b.wait_for("Meadow settings loaded", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.rules.title\"]')?.value.includes('Copper')")?
+    b.fill("texts.rules.title", "")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    texts_again(mut b, meadow_url)?
+    modelx_title(mut b, "Walnut")?
+    b.wait_for("Meadow inherited workspace two-word title rule", "/^Walnut\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
+    b.proves("t3.generate.title-rules")
+
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.branch", "thread")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    let fixed_id = b.start_thread(w, "Harbor", "Reply only with the word Stone. Use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    let fixed_branch = checked_out_branch(w, fixed_id)?
+    if fixed_branch != "ichor/$fixed_id" { fail Fault.Wrong("Fixed branch mode checked out '$fixed_branch', expected 'ichor/$fixed_id'") }
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.branch", "prefix")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.proves("t3.generate.branch")
+}
+
+priv fn texts_retitle(mut b: Browser, first: str) needs { Drive } fails { Fault } {
+    b.step("Look for a new title, also after a person wrote one")?
+    b.open(first)?
+    b.gone("Juniper", "#head .title")?
+    b.fill("composer.text", "Our final topic is Juniper. Which kind of plant is Juniper? Answer only with the word Conifer. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let answer = try b.see("Conifer", "#turns .it .md")
+    b.patience_ms = usual
+    answer?
+    queue_quiet(mut b)?
+    b.click_for("thread.menu", .Text("Rename"))?
+    b.click_for("thread.rename", .Text("Rename thread"))?
+    b.fill("rename.title", "My own words")?
+    b.click_for("rename.save", .Text("My own words"))?
+    // The menu below the dialog is still open.
+    b.open(first)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.look("thread-menu-title")?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+    modelx_title(mut b, "Walnut")?
+    b.wait_for("the new title uses the final topic from the later exchange", "/^Walnut Juniper$/i.test(document.querySelector('#head .title').innerText.trim())")?
+    b.proves("t3.generate.title-again")
+    b.proves("t3.threads.title.instructions")
+    b.proves("t3.textgen.titles")
+}
+
+priv fn texts_voice(mut b: Browser, w: World, first: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.step("Clean up a dictated draft without sending it")?
+    b.open(first)?
+    b.fill("composer.text", "um the ship is ready to sail /clean-dictation")?
+    b.see("/clean-dictation", "#suggest")?
+    b.press("Enter")?
+    b.patience_ms = 90_000
+    let cleaned = try b.wait_for("the draft has punctuation", "/^The ship is ready to sail[.!]$/.test(document.querySelector('#composer [name=text]').value.trim()) && location.href === ${quoted(first)} && !document.querySelector('#turns').innerText.includes('ready to sail')")
+    b.patience_ms = usual
+    cleaned?
+    b.fill("composer.text", "")?
+}
+
+priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: bool, cleaned: bool) needs { Drive } fails { Fault } {
+    b.step("Add a service with a key, read its models and test it")?
+    w.vault()?
+    let _ = w.model(.Claude)?
+    let base = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") ?? ""
+    let key = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN") ?? ""
+    if base.is_empty() || key.is_empty() { fail Fault.Missing("No service with a key is known on this machine: ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN") }
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("texts.add-service", .Text("Add a service"))?
+    b.look("texts-service")?
+    b.choose("text-service.kind", "other")?
+    b.fill("text-service.name", "Gateway")?
+    b.fill("text-service.url", "ftp://nowhere")?
+    b.click_for("text-service.save", .Text("The address has to start with https:// or http://."))?
+    b.fill("text-service.url", "$base/v1")?
+    texts_key(mut b, "made-up-key-of-the-journey")?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The service refused the key", "#text-services")?
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, key)?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The list is up to date.", "#text-services")?
+    b.click_for("text-service.list", .Any)?
+    b.see("haiku", ".text-models")?
+    b.click_for("text-service.models", .Sends("/settings/texts/models/"))?
+    b.see("The list is up to date.", "#text-services")?
+    let tested = texts_test_model(mut b, w)?
+    b.click_for("text-service.test", .Text("It works."))?
+    b.look("texts-service-works")?
+
+    b.step("The service writes a title, and the usual model when the service is off")?
+    b.open("${w.origin}/settings/texts")?
+    let small = b.read("[...document.querySelectorAll('[data-c=\"texts.model-small\"] option')].map(o => o.value).find(v => v.startsWith('service:') && v.endsWith('/$tested')) || ''")?
+    if small.is_empty() { fail Fault.Wrong("The menu does not offer the models of the service") }
+    b.choose("texts.model-small", small)?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+    // With a wrong key there is no title, so it really is the service that writes.
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, "made-up-key-of-the-journey")?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The service refused the key", "#text-services")?
+    b.open(first)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+    b.see("No new title was found. The service refused the key", "#turns")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("text-service.switch", .Sends("/settings/texts/switch/"))?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+
+    b.step("A service that speaks like Anthropic, and one that is removed")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_and_answer("text-service.remove", true, .Gone("Gateway"))?
+    b.open("${w.origin}/settings/texts")?
+    b.see("not there right now", "[data-c=\"texts.model-small\"]")?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("texts.add-service", .Text("Add a service"))?
+    b.choose("text-service.kind", "anthropic")?
+    b.click_for("text-service.save", .Text("This service needs a key."))?
+    b.fill("text-service.url", "$base/v1")?
+    texts_key(mut b, key)?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The list is up to date.", "#text-services")?
+    let anthropic = texts_test_model(mut b, w)?
+    b.click_for("text-service.test", .Text("It works."))?
+    b.proves("t3.generate.providers")
+    b.proves("t3.generated-text.small-api")
+
+    b.step("The message of a commit is written from the changes, by the style and with a model of its own")?
+    b.open("${w.origin}/settings/texts")?
+    // Titles use Claude, and Git the service, whose key is wrong for a moment.
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, key)?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The list is up to date.", "#text-services")?
+    b.open("${w.origin}/settings/texts")?
+    let own = b.read("[...document.querySelectorAll('[data-c=\"texts.model-git\"] option')].map(o => o.value).find(v => v.startsWith('service:') && v.endsWith('/$anthropic')) || ''")?
+    if own.is_empty() { fail Fault.Missing("The service does not offer the approved model.") }
+    b.choose("texts.model-small", "claude/$model")?
+    b.choose("texts.model-git", own)?
+    b.choose("texts.model-voice", own)?
+    b.choose("texts.style", "conventional")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open(first)?
+    b.fill("composer.text", "um the harbor lights are bright /clean-dictation")?
+    b.see("/clean-dictation", "#suggest")?
+    b.press("Enter")?
+    let usual_voice = b.patience_ms
+    b.patience_ms = 90_000
+    let voice_ok = try b.wait_for("distinct voice model cleaned dictation", "/^The harbor lights are bright[.!]$/.test(document.querySelector('#composer [name=text]').value.trim())")
+    b.patience_ms = usual_voice
+    voice_ok?
+    b.fill("composer.text", "")?
+    let _ = b.start_thread(w, "Harbor", "Run exactly this shell command and then reply with the word done: echo 'Boats over 12 meters need a permit from the harbor office.' >> guide.md", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    open_panel(mut b, "changes")?
+    b.see("guide.md", "#diff")?
+    texts_commit(mut b)?
+    let message = b.value("changes.message")?
+    b.wait_for("a Conventional Commit", "/^[a-z]+(\\([^)]+\\))?!?: [a-z]/.test(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    b.wait_for("the message describes the permit rule added to guide.md", "((s) => /permit/i.test(s) && /boat|vessel|12\\s*m|twelve met/i.test(s) && !/sunday/i.test(s))(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    b.look("commit-text")?
+    b.click_for("changes.commit", .Sends("/commit"))?
+    b.see(message.lines()[0], "#log")?
+
+    b.step("Without the service only the texts for Git fail, so each kind has its own model")?
+    let thread = b.where()?
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, "made-up-key-of-the-journey")?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The service refused the key", "#text-services")?
+    b.open(thread)?
+    b.fill("composer.text", "Run exactly this shell command and then reply with the word done: echo 'The office is closed on Sundays.' >> guide.md")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the second turn runs", "document.querySelectorAll('.turn').length >= 2")?
+    modelx_over(mut b)?
+    b.open(thread)?
+    b.see("Sundays", "#diff")?
+    b.click_for("changes.write", .Text("No message: The service refused the key"))?
+    texts_again(mut b, thread.split("?")[0].clone())?
+    modelx_title(mut b, "Walnut")?
+    b.proves("t3.generate.model")
+    if named && cleaned { b.proves("t3.textgen.model") }
+
+    b.step("Own rules for commits, in the style of a person")?
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.model-git", "claude/$model")?
+    b.choose("texts.style", "own")?
+    b.fill("texts.rules.git", "The first line always begins with the word Dock: and has at most six words. Never write a second line.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open(thread)?
+    b.see("Sundays", "#diff")?
+    texts_commit(mut b)?
+    b.wait_for("the new one-line message follows the rules and describes the changed diff", "((s) => /^Dock: [^\\n]+$/.test(s) && s.split(/\\s+/).length <= 6 && /sunday/i.test(s) && !/permit/i.test(s) && s !== ${quoted(message)})(document.querySelector('[data-c=\"changes.message\"]').value.trim())")?
+    b.proves("t3.generate.commit")
+    if named { b.proves("t3.textgen.style") }
+}
+
+priv fn texts_router(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The sign-in to OpenRouter leads to its page, and comes back only with its own state")?
+    b.open("${w.origin}/settings/texts")?
+    b.look("texts-openrouter")?
+    let to = b.read("fetch('/settings/texts/openrouter', { method: 'POST' }).then(r => r.text())")?
+    for part in ["https://openrouter.ai/auth", "code_challenge_method=S256", "code_challenge=", "callback_url=http%3A%2F%2F127.0.0.1"] { if !to.contains(part) { fail Fault.Wrong("The link to OpenRouter lacks $part") } }
+    b.open("${w.origin}/auth/openrouter?state=somebody-else&code=made-up")?
+    if b.where()? != "${w.origin}/settings/texts" { fail Fault.Wrong("A sign-in that nobody began was taken") }
+    b.step("Complete the sign-in at OpenRouter")?
+    fail Fault.Missing("Finishing the OpenRouter callback requires a disposable account and consent at OpenRouter.")
+}
+
+pub fn texts_test_model(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let title = b.read("document.querySelector('[data-c=\"text-service.test\"]').innerText.trim()")?
+    let model = w.model(.Claude)?
+    if title == "Test $model" { return model }
+    let c = std.sys.command("scripts/live-test-model.sh")
+    c.args = ["claude", "claude-haiku-5-5"]
+    let out = std.sys.Process.run(c) catch { _ => fail Fault.Missing("Cannot check the Haiku name for this service.") }
+    if out.stdout.trim().is_empty() || title != "Test ${out.stdout.trim()}" { fail Fault.Missing("This service did not offer an approved Haiku model for Test.") }
+    out.stdout.trim()
+}
+
+/// Lets a model write the message of the commit, and waits for it.
+priv fn texts_commit(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("changes.write", .Sends("/write"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let done = try b.wait_for("the message is in the field", "document.querySelector('[data-c=\"changes.message\"]').value.length > 5")
+    b.patience_ms = usual
+    done?
+}
+
+/// Gives the thread a title by hand and asks for a new one.
+priv fn texts_again(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Rename"))?
+    b.click_for("thread.rename", .Text("Rename thread"))?
+    b.fill("rename.title", "My own words")?
+    b.click_for("rename.save", .Text("My own words"))?
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+}
+
+/// Fills in a key. A fault never says what the field has.
+priv fn texts_key(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let done = try b.fill("text-service.value", key)
+    if done.is_err() { fail Fault.Wrong("the key could not be filled in") }
+}
+
+/// Reads the actual checked-out Git branch from the worker's worktree folder for `thread_id`.
+priv fn checked_out_branch(w: World, thread_id: str) -> str needs { Drive } fails { Fault } {
+    let projects = "${w.folder}/workers/data/projects"
+    for p in std.sys.Fs.list(projects) ?? [] {
+        let tree = "$projects/${p.name}/trees/$thread_id"
+        if !(std.sys.Fs.exists("$tree/.git") ?? false) { continue }
+        let c = std.sys.command("git")
+        c.cwd = tree
+        c.env = .Some(bare_env(w.folder))
+        c.args = ["rev-parse", "--abbrev-ref", "HEAD"]
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git rev-parse failed: $e") }
+        if out.status is .Code(0) { return out.stdout.trim() }
+    }
+    fail Fault.Wrong("No checked-out worktree found for $thread_id")
+}

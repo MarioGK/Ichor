@@ -1,0 +1,746 @@
+/// What goes into a message besides words: chips that travel, quotes, files of the folder, skills, and what a model gets of
+/// all that. The first half needs no model. See `steps_composer.blood`.
+namespace journey
+
+pub fn context_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let thread = composer_ground(mut b, w)?
+    composer_section(mut b, "Chips that travel", try context_travel(mut b, w, thread))
+    composer_section(mut b, "A new thread", try context_new(mut b, thread))
+    composer_section(mut b, "Messages on their way", try context_way(mut b, mut w, thread))
+}
+
+pub fn talk_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A project with files, and a skill")?
+    b.enter(w)?
+    let thread = context_folder(mut b, w)?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer context_patience(mut b, usual)
+    composer_section(mut b, "Files of the folder", try context_files(mut b, w, thread))
+    composer_section(mut b, "Quotes", try context_quotes(mut b, w, thread))
+    composer_section(mut b, "What the model gets", try context_model(mut b, w, thread))
+    composer_section(mut b, "Memory", try context_memory(mut b, w, thread))
+    composer_section(mut b, "Goals", try context_goal(mut b, w))
+}
+
+/// Last, because it pauses the server.
+priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A goal goes on over several turns until it is met")?
+    let thread = context_thread(mut b, w, "Reply only with the word Ready. Use no tool.")?
+    context_done(mut b)?
+    let turns = "document.querySelectorAll('#turns .turn').length"
+    b.fill("composer.text", "/goal Use no tools. In your first answer write only the word ANCHOR. When you are asked to continue, write only the word SAIL and then [GOAL_MET].")?
+    b.press("Enter")?
+    b.see("Goal set:", "#turns")?
+    b.see("Goal met:", "#turns")?
+    b.wait_for("both answers are there", "(t => t.some(x => x.includes('ANCHOR')) && t.some(x => x.includes('SAIL')))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText)) && $turns >= 3")?
+    b.gone("Goal", "goal.clear")?
+
+    b.step("A goal is shown at the end of the thread, and is paused, resumed and cleared with words and buttons")?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(thread)?
+    context_goal_says(mut b, "/goal Reach the far pier")?
+    b.wait_for("the goal is at the end of the thread", "(c => c && c.checkVisibility() && ([...document.querySelectorAll('#turns .turn')].at(-1).compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && c.innerText.includes('Reach the far pier'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
+    context_goal_says(mut b, "/goal ")?
+    b.see("Current goal (active): Reach the far pier", "#turns")?
+    context_goal_says(mut b, "/goal pause")?
+    b.see("Resume", "goal.resume")?
+    b.look("context-goal")?
+    b.click_for("goal.resume", .Text("Goal resumed:"))?
+    b.see("Pause", "goal.pause")?
+    b.click_for("goal.pause", .Text("Goal paused:"))?
+    context_goal_says(mut b, "/goal resume")?
+    b.see("Pause", "goal.pause")?
+    context_goal_says(mut b, "/goal clear")?
+    b.see("Goal cleared.", "#turns")?
+    b.wait_for("it is gone from the end of the thread", "!document.querySelector('[data-c=\"goal.clear\"]')")?
+    context_goal_says(mut b, "/goal Reach the near pier")?
+    b.click_for("goal.clear", .Gone("Clear goal"))?
+    b.proves("t3.command.goal")
+}
+
+priv fn context_goal_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.press("Enter")?
+    composer_is(mut b, "")?
+}
+
+priv fn context_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+/// Copies everything in the composer and pastes it where the caret is, with real clipboard events.
+priv const CONTEXT_COPY: str = "(() => { const e = document.querySelector('ichor-editor'); e.focus(); e.select(); const data = new DataTransfer(); e.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); window.copied = data; sessionStorage.copied = JSON.stringify([...data.types].map(t => [t, data.getData(t)])); return data.types.length > 1 })()"
+priv const CONTEXT_PASTE: str = "(() => { const data = new DataTransfer(); for (const [t, v] of JSON.parse(sessionStorage.copied)) data.setData(t, v); const e = document.querySelector('ichor-editor'); e.focus(); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true })()"
+
+priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("A chip goes with undo, moves and is deleted like a letter")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "ab")?
+    composer_caret(mut b, 1, 1)?
+    b.wait_for("a chip where the caret is", "ichor.chip({ kind: 'terminal', label: 'Shell lines 1-2', value: 'ls\\nrope.txt' })")?
+    b.wait_for("it stands between the letters", "/^a \\[Shell lines 1-2\\]\\(ichor:terminal\\/ch_[a-f0-9]+\\) b$$/.test(document.querySelector('ichor-editor').value)")?
+    b.press("ArrowLeft")?
+    b.press("ArrowLeft")?
+    composer_type(mut b, "x")?
+    b.wait_for("the caret went over it in one step", "/^a x\\[Shell/.test(document.querySelector('ichor-editor').value)")?
+    b.press("ArrowRight")?
+    b.press("Backspace")?
+    composer_is(mut b, "a x b")?
+    b.press("Control+z")?
+    b.pick("composer.chip", "Shell lines 1-2", .Text("rope.txt"))?
+    b.look("context-chip")?
+    b.click_for("chip.close", .Gone("rope.txt"))?
+    b.wait_for("spoken words are a step of their own", "(e => { e.setSelectionRange(e.value.length); e.dictate('spoken'); return e.value.endsWith('spoken') })(document.querySelector('ichor-editor'))")?
+    b.type_text("typed")?
+    b.press("Control+z")?
+    b.wait_for("only the typed word went", "document.querySelector('ichor-editor').value.endsWith('spoken')")?
+    b.press("Control+z")?
+    b.wait_for("then the spoken one", "!document.querySelector('ichor-editor').value.includes('spoken')")?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, thread)?
+    b.press("Control+z")?
+    b.press("Control+z")?
+    b.press("Control+y")?
+    b.press("Control+y")?
+    b.see("Shell lines 1-2", "composer.chip")?
+    b.pick("composer.chip", "Shell lines 1-2", .Text("rope.txt"))?
+    b.click_for("chip.close", .Gone("rope.txt"))?
+    b.proves("t3.composer.undo")
+
+    b.step("Copied text keeps its chips, into another thread and from a sent message")?
+    b.wait_for("a copy with its own type", CONTEXT_COPY)?
+    b.wait_for("other programs get the words", "JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('Shell lines 1-2') && !JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('ichor:')")?
+    b.fill("composer.text", "")?
+    let second = composer_thread(mut b, w, "Count the gulls")?
+    composer_rest(mut b, second)?
+    b.wait_for("the paste", CONTEXT_PASTE)?
+    b.pick("composer.chip", "Shell lines 1-2", .Text("rope.txt"))?
+    b.click_for("chip.close", .Gone("rope.txt"))?
+    std.sys.write_text("${w.folder}/buoys.txt", "red\ngreen\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Shell lines 1-2", "#turns .mine .chp")?
+    b.see("buoys.txt", "#turns .mine")?
+    b.pick("message.chip", "Shell lines 1-2", .Text("rope.txt"))?
+    b.look("context-sent")?
+    b.click_for("chip.close", .Gone("rope.txt"))?
+    b.proves("t3.context.chips")
+    b.wait_for("the message is copied", """
+        (() => {
+          const s = getSelection(), data = new DataTransfer(), item = [...document.querySelectorAll('#turns .mine')].at(-1)
+          s.selectAllChildren(item)
+          item.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
+          sessionStorage.copied = JSON.stringify([...data.types].map(t => [t, data.getData(t)]))
+          return data.types.length > 1
+        })()
+        """)?
+    b.wait_for("the paste", CONTEXT_PASTE)?
+    b.see("Shell lines 1-2", "composer.chip")?
+    b.see("buoys.txt", "#images")?
+    b.wait_for("the same file", "document.querySelector('#images .chip').file.text().then(t => t === 'red\\ngreen\\n')")?
+    b.proves("t3.context.copied-files")
+    b.wait_for("a file that is gone", "(l => { const own = JSON.parse(l[1][1]); own.files[0].id = 'fi_gone'; own.text = ''; l[1][1] = JSON.stringify(own); sessionStorage.copied = JSON.stringify(l); return true })(JSON.parse(sessionStorage.copied))")?
+    b.allow_status(404)
+    b.wait_for("the paste", CONTEXT_PASTE)?
+    b.see("buoys.txt could not be fetched again. It is no longer there.", "#toasts")?
+    b.proves("t3.context.copy-paste")
+    b.click("composer.remove")?
+    b.gone("buoys.txt", "#images")?
+
+    b.step("A chip that nobody knows any more says so, and the rest stays")?
+    b.fill("composer.text", "")?
+    b.wait_for("two chips of another time", "(e => { e.value = 'See [Old shell](ichor:terminal/ch_0123456789abcdef) and [A thing](ichor:hologram/x1) now'; return true })(document.querySelector('ichor-editor'))")?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, second)?
+    b.wait_for("both say that they are gone", "[...document.querySelectorAll('ichor-editor .chp.gone')].filter(c => c.title === 'This context is no longer available').length === 2")?
+    b.press("Enter")?
+    b.see("See Old shell and A thing now", "#queue .queued:not(.sending-now)")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.click_for("queue.start", .Any)?
+    b.wait_for("the sent message shows it too", "document.querySelectorAll('#turns .mine .chp.gone').length === 2 && [...document.querySelectorAll('#turns .mine')].some(m => m.innerText.includes('See') && m.innerText.includes('now'))")?
+    b.pick("message.chip", "A thing", .Text("This context is no longer available."))?
+    b.click_for("chip.close", .Gone("This context is no longer available."))?
+    b.proves("t3.context.unknown")
+
+    b.step("A pasted link of a thread becomes a chip")?
+    composer_clear(mut b)?
+    b.wait_for("a link in the clipboard", "(sessionStorage.copied = JSON.stringify([['text/plain', ${std.json.encode(thread)}]]), true)")?
+    b.wait_for("the paste", CONTEXT_PASTE)?
+    b.see("Paint the lighthouse", "composer.chip")?
+    b.proves("t3.mention.paste-thread-link")
+
+    b.step("Earlier messages come back with their chips")?
+    composer_clear(mut b)?
+    b.press("ArrowUp")?
+    b.wait_for("the last message", "document.querySelectorAll('ichor-editor .chp').length === 2")?
+    b.press("ArrowUp")?
+    b.see("Shell lines 1-2", "composer.chip")?
+    composer_clear(mut b)?
+    b.proves("t3.history.recall-mentions")
+}
+
+/// Drags an element onto the field of the composer with the mouse.
+priv fn context_drag(mut b: Browser, from: str) needs { Drive } fails { Fault } {
+    b.drag_from_to(from, "document.querySelector('#composer [name=text]')")?
+}
+
+priv fn context_new(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.step("Each paragraph takes its direction from its own words")?
+    composer_rest(mut b, thread)?
+    b.fill("composer.text", "سلام دنیا\n\nHello there\n\n```\ncode\n```")?
+    b.wait_for("the lines of the field have their directions", "(l => getComputedStyle(l[0]).direction === 'rtl' && getComputedStyle(l[2]).direction === 'ltr')([...document.querySelectorAll('ichor-editor .ln')])")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("so has the message", """
+        (p => {
+          if (p.length < 2) return false
+          const at = e => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [a.left - b.left, b.right - a.right] }
+          return at(p[0])[1] < 2 && at(p[1])[0] < 2 && getComputedStyle(document.querySelector('#turns .mine:last-of-type pre')).direction === 'ltr'
+        })([...[...document.querySelectorAll('#turns .mine')].at(-1).querySelectorAll('.md > p')])
+        """)?
+    b.look("context-directions")?
+
+    b.step("A code block in another language")?
+    composer_clear(mut b)?
+    composer_type(mut b, "```js")?
+    b.press("Enter")?
+    composer_type(mut b, "x = 1")?
+    b.click_for("composer.language", .Text("TypeScript"))?
+    b.look("context-languages")?
+    b.fill("language.search", "nothing like that")?
+    b.see("No matching languages.", "#languages")?
+    b.fill("language.search", "pyth")?
+    b.pick("language.pick", "Python", .Gone("TypeScript"))?
+    composer_is(mut b, "```py\nx = 1\n```")?
+    b.wait_for("the block says it", "document.querySelector('ichor-editor .lang').innerText === 'py'")?
+    b.proves("t3.composer.code-language")
+    composer_clear(mut b)?
+}
+
+priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("A message is there at once and says that it is on its way")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.wait_for("the answer of Ichor takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.endsWith('/say') ? new Promise(ok => { window.letGo = how => ok(how === 500 ? new Response('', { status: 500 }) : how ? f(to, o) : Promise.reject(new TypeError('lost'))) }) : f(to, o); return true })(window.fetch)")?
+    b.fill("composer.text", "Mind the gap")?
+    b.press("Enter")?
+    b.see("Mind the gap", ".sending-now")?
+    b.see("Sending…", ".sending-now")?
+    composer_is(mut b, "")?
+    b.look("context-sending")?
+    b.wait_for("it goes on", "(letGo(true), true)")?
+    b.see("Mind the gap", ".queued:not(.sending-now)")?
+    b.gone("Sending…")?
+    b.wait_for("some seconds later it is still there", "new Promise(ok => setTimeout(() => ok(document.querySelector('#queue')?.innerText.includes('Mind the gap')), 4500))")?
+    b.proves("t3.composer.optimistic")
+
+    b.step("A message that failed comes back, and never over the next one")?
+    // Ichor refuses it.
+    b.fill("composer.text", "Lost one")?
+    b.press("Enter")?
+    b.see("Lost one", ".sending-now")?
+    b.wait_for("Ichor refuses it", "(letGo(500), true)")?
+    composer_is(mut b, "Lost one")?
+    b.see("Ichor did not take this.", "#toasts")?
+    // The connection breaks. A message with a file cannot wait in the browser, so both come back.
+    b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
+    b.press("Enter")?
+    b.see("Lost one", ".sending-now")?
+    b.wait_for("the connection breaks", "(letGo(false), true)")?
+    composer_is(mut b, "Lost one")?
+    b.see("buoys.txt", "#images")?
+    b.see("This message was not sent", "#composer-notes")?
+    b.click("composer.remove")?
+    b.gone("buoys.txt", "#images")?
+    b.press("Enter")?
+    b.see("Lost one", ".sending-now")?
+    composer_type(mut b, "the next")?
+    b.wait_for("Ichor refuses it", "(letGo(500), true)")?
+    b.see("Your last message was not sent.", "#composer-notes")?
+    composer_is(mut b, "the next")?
+    b.look("context-failed")?
+    b.click_for("note.copy", .Text("Copied"))?
+    b.wait_for("the message is in the clipboard", "navigator.clipboard.readText().then(t => t === 'Lost one')")?
+    b.wait_for("everything as before", "(window.fetch = window.slow, true)")?
+    b.click_for("note.dismiss", .Gone("Your last message was not sent."))?
+    b.proves("t3.composer.failed-send")
+
+    b.step("A message waits for its files, and can be taken back")?
+    composer_clear(mut b)?
+    b.fill("composer.text", "With a file")?
+    b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
+    b.wait_for("the file takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.startsWith('/put/') ? new Promise((ok, no) => { o.signal?.addEventListener('abort', () => no(new DOMException('', 'AbortError'))); window.letGo = () => ok(f(to, o)) }) : f(to, o); return true })(window.fetch)")?
+    b.press("Enter")?
+    b.see("Sending once the file is ready", "#composer-notes")?
+    b.look("context-held")?
+    b.click_for("note.edit", .Gone("Sending once the file is ready"))?
+    composer_is(mut b, "With a file")?
+    b.see("buoys.txt", "#images")?
+    b.press("Enter")?
+    b.see("Sending once the file is ready", "#composer-notes")?
+    b.press("Escape")?
+    b.gone("Sending once the file is ready", "#composer-notes")?
+    b.press("Enter")?
+    b.see("Sending once the file is ready", "#composer-notes")?
+    b.wait_for("the file arrives", "(window.letGo(), window.fetch = window.slow, true)")?
+    b.see("With a file", "#queue .queued:not(.sending-now)")?
+    b.proves("t3.composer.held-send")
+
+    b.step("On a phone the composer rests while somebody reads")?
+    b.size(390, 844)?
+    b.fill("composer.text", "Half a thought")?
+    b.wait_for("a long thread that is scrolled up", "(() => { document.activeElement.blur(); const s = document.querySelector('#scroll'), f = document.createElement('div'); f.style.cssText = 'height:3000px;flex:none'; f.id = 'filler'; s.prepend(f); s.scrollTop = s.scrollHeight; return s.scrollTop > 1000 })()")?
+    b.wait_for("the thread is at its end", "new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))")?
+    b.wait_for("somebody scrolls up", "(document.querySelector('#scroll').scrollTop -= 700, true)")?
+    b.see("Half a thought", "composer.open")?
+    b.wait_for("one row, and Stop is still there", "document.querySelector('#composer').clientHeight < 64 && !document.querySelector('ichor-editor').checkVisibility()")?
+    let _ = b.shot("context-resting")?
+    b.click_for("composer.open", .Any)?
+    b.wait_for("it is open and has the focus", "document.querySelector('ichor-editor').checkVisibility() && document.activeElement.localName === 'ichor-editor'")?
+    b.size(1280, 800)?
+    composer_clear(mut b)?
+    b.wait_for("the filler is gone", "(document.querySelector('#filler').remove(), true)")?
+    b.proves("t3.composer.collapse")
+
+}
+
+// --- With a folder and a model ---
+
+/// A project with a few files, a skill, and a thread of a cheap model that has answered once.
+priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let repo = "${w.folder}/pier"
+    make_folder("$repo/docs/deep")?
+    make_folder("$repo/.claude/skills/planks")?
+    for (path, text) in [("README.md", "# Pier\n\nThe secret plank is made of walnut.\n"), ("docs/deep/tide-table.md", "High tide at seven.\n"), (".claude/skills/planks/SKILL.md", "---\nname: planks\ndescription: Count the planks of a pier\n---\nStart at the shore and answer in planks.\n"), (".env", "TOKEN=nothing\n")] {
+        std.sys.write_text("$repo/$path", text) catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "First"]]
+    for args in commands {
+        let c = std.sys.command("git")
+        c.cwd = repo.clone()
+        c.env = .Some(bare_env(w.folder))
+        c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+        for a in args { c.args.push(a.clone()) }
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+        if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
+    }
+    b.open("${w.origin}/settings/skills")?
+    context_skill(mut b)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Pier")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let thread = context_thread(mut b, w, "Use no tools. Answer with exactly these two lines:\nThe otter sleeps on the third plank.\nThe heron stands on the last one.", "&project=$project")?
+    b.patience_ms = 90_000
+    b.see("The otter sleeps", "#turns .it .md")?
+    context_done(mut b)?
+    b.patience_ms = 15_000
+    thread
+}
+
+/// A thread with the cheap model. The servers have just started, and offer it a moment later.
+priv fn context_thread(mut b: Browser, w: World, text: str, more: str = "") -> str needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    let end = ticks() + 60_000
+    while !w.documents("hosts")?.any({ d => d.contains("\"$model\"") }) && ticks() < end { nap(1_000) }
+    composer_thread(mut b, w, text, "&model=claude/$model$more")?
+}
+
+/// Makes the skill that these steps call.
+priv fn context_skill(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("skills.write", .Text("Write a skill"))?
+    b.fill("skill-write.name", "knots")?
+    b.fill("skill-write.about", "How to tie a rope to the pier")?
+    b.fill("skill-write.text", "Use a bowline at the pier. Never use a granny knot.")?
+    b.click_for("skill-write.save", .Page("/settings/skills/"))?
+}
+
+priv fn context_done(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the answer is complete", "document.querySelector('#turns .it > .md') && !document.querySelector('.sending-now') && !document.querySelector('#head [data-c=\"thread.stop\"]')")?
+}
+
+/// Waits until the list of suggestions has everything, so that no row moves any more.
+priv fn context_listed(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the list is complete", "document.querySelector('#suggest').ariaBusy === 'false'")? }
+
+/// Sends what is in the composer and returns the answer in small letters.
+priv fn context_ask(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    let before = b.read("String(document.querySelectorAll('#turns .mine').length)")?
+    b.press("Enter")?
+    b.wait_for("the message is stored", "document.querySelectorAll('#turns .mine').length > $before")?
+    b.wait_for("the answer is there", "(all => { const own = all.slice(all.findLastIndex(e => e.matches('.mine')) + 1); return own.some(e => e.querySelector(':scope > .md')?.innerText.trim()) && !document.querySelector('#head [data-c=\"thread.stop\"]') })([...document.querySelectorAll('#turns .turn article:not(.note)')])")?
+    std.text.lower(b.read("(all => all.slice(all.findLastIndex(e => e.matches('.mine')) + 1).map(e => e.querySelector(':scope > .md')?.innerText ?? '').join(' ').trim())([...document.querySelectorAll('#turns .turn article:not(.note)')])")?)
+}
+
+priv fn context_has(answer: str, words: Vec<str>) fails { Fault } {
+    for x in words { if !answer.contains(x) { fail Fault.Wrong("the answer has no \"$x\": $answer") } }
+}
+
+priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Mention a file of any folder, and a folder")?
+    b.open(thread)?
+    composer_type(mut b, "Look at @tide")?
+    b.see("tide-table.md", "composer.file")?
+    b.see("docs/deep/tide-table.md", "composer.file")?
+    b.look("context-files")?
+    b.press("Enter")?
+    b.wait_for("a chip with the path", "(c => c?.dataset.value === 'docs/deep/tide-table.md' && c.title === 'docs/deep/tide-table.md' && c.querySelector('svg'))(document.querySelector('ichor-editor .chp'))")?
+    composer_type(mut b, "and @deep")?
+    b.pick("composer.file", "docs/deep", .Any)?
+    b.wait_for("a folder too", "document.querySelector('ichor-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
+    b.proves("t3.mention.files")
+    composer_type(mut b, "@env")?
+    b.wait_for("a file with secrets is not offered", "document.querySelector('#suggest').matches(':popover-open') && ![...document.querySelectorAll('[data-c=\"composer.file\"]')].some(o => o.dataset.value === '.env')")?
+    composer_clear(mut b)?
+    composer_type(mut b, "@e")?
+    b.wait_for("at most twelve files", "(n => n > 0 && n <= 12)(document.querySelectorAll('[data-c=\"composer.file\"]').length)")?
+    b.press("Escape")?
+    composer_clear(mut b)?
+    composer_type(mut b, "@tide-t")?
+    b.see("tide-table.md", "composer.file")?
+    b.press("Enter")?
+    b.see("tide-table.md", "composer.chip")?
+    b.proves("old.composer.mention-file")
+    b.pick("composer.chip", "tide-table.md", .Text("docs/deep/tide-table.md"))?
+    b.click_for("chip.open", .Page("panel=files"))?
+    b.see("High tide", "#panel")?
+
+    b.step("Drag a file from the panel into the message")?
+    b.open("$thread?panel=files")?
+    b.see("README.md", "files.open")?
+    composer_clear(mut b)?
+    composer_type(mut b, "before after")?
+    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'README.md')")?
+    b.wait_for("a chip of the file", "document.querySelector('ichor-editor .chp[data-kind=file]')?.dataset.value === 'README.md'")?
+    composer_clear(mut b)?
+    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'docs/deep')")?
+    b.wait_for("a chip of the folder", "document.querySelector('ichor-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
+    b.proves("t3.mention.drag-files")
+    close_panel(mut b)?
+
+    b.step("Put the text of a file into the message, but not of one with secrets")?
+    composer_clear(mut b)?
+    composer_type(mut b, "@README")?
+    b.see("README.md", "composer.file")?
+    context_listed(mut b)?
+    b.click("composer.contents")?
+    b.wait_for("the chip holds the text", "document.querySelector('ichor-editor .chp[data-kind=contents]')")?
+    b.pick("composer.chip", "README.md", .Text("walnut"))?
+    b.click_for("chip.close", .Gone("walnut"))?
+    composer_clear(mut b)?
+    b.wait_for("a file with secrets stays out", "ichor.fileText('.env').then(t => t === undefined)")?
+    b.see(".env looks like a file with secrets", "#toasts")?
+    composer_type(mut b, "@README")?
+    b.see("README.md", "composer.file")?
+    b.press("Shift+Enter")?
+    b.wait_for("the keys do it too", "document.querySelector('ichor-editor .chp[data-kind=contents]')")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. Of which wood is the secret plank?")?
+    let wood = context_ask(mut b)?
+    context_has(wood, ["walnut"])?
+    b.proves("old.composer.attach-contents")
+
+    b.step("Skills by their name, as a chip, after a slash, and as text")?
+    composer_clear(mut b)?
+    composer_type(mut b, "$$kno")?
+    b.see("How to tie a rope", "composer.skill")?
+    b.look("context-skills")?
+    b.press("Enter")?
+    b.pick("composer.chip", "knots", .Text("View instructions"))?
+    b.click_for("chip.open", .Page("/settings/skills/"))?
+    b.open(thread)?
+    b.see("knots", "composer.chip")?
+    composer_clear(mut b)?
+    composer_type(mut b, "$$plank")?
+    b.see("Project · Count the planks", "composer.skill")?
+    b.press("Enter")?
+    b.pick("composer.chip", "planks", .Text("Count the planks of a pier"))?
+    b.click_for("chip.open", .Page("SKILL.md"))?
+    b.see("Start at the shore", "#panel")?
+    close_panel(mut b)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/kno")?
+    b.see("/skill:knots", "composer.skill")?
+    b.press("Escape")?
+    b.open("${w.origin}/settings/composer")?
+    b.click("composer-settings.skills")?
+    b.click_for("composer-settings.save", .Text("Settings saved."))?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/kno")?
+    b.wait_for("no skill after a slash", "!document.querySelector('[data-c=\"composer.skill\"]')")?
+    b.open("${w.origin}/settings/composer")?
+    b.click("composer-settings.skills")?
+    b.click_for("composer-settings.save", .Text("Settings saved."))?
+    b.proves("t3.skill.slash")
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, ":kno")?
+    b.see("How to tie a rope", "composer.skill")?
+    b.press("Enter")?
+    b.wait_for("its text without the head", "(v => v.length > 5 && !v.includes('name: knots') && !v.includes(':kno'))(document.querySelector('ichor-editor').value)")?
+    composer_clear(mut b)?
+    b.wait_for("a skill that cannot be read changes nothing", "ichor.skillText('no-such-skill').then(t => t === null)")?
+    b.see("cannot be read. Your message did not change.", "#toasts")?
+    composer_clear(mut b)?
+    composer_type(mut b, ":plank")?
+    b.see("Project · Count the planks", "composer.skill")?
+    b.press("Enter")?
+    composer_is(mut b, "Start at the shore and answer in planks.")?
+    b.proves("t3.skill.expand")
+}
+
+priv fn context_quotes(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Quote a part of an answer and comment on it")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    context_mark(mut b, "The otter sleeps on the third plank.")?
+    b.see("Cite", "#sel-toolbar")?
+    b.look("context-cite")?
+    b.press("Tab")?
+    b.wait_for("Tab leads to the button", "document.activeElement?.dataset.c === 'selection.cite'")?
+    b.click_for("selection.cite", .Text("Enter saves"))?
+    b.look("context-comment")?
+    b.fill("quote.comment", "Which one is that?")?
+    b.click_and_answer("quote.cancel", false, .Any)?
+    b.press("Enter")?
+    b.see("The otter sleeps", "composer.chip")?
+    b.see("Which one is that?", "composer.chip")?
+    b.proves("t3.quote.cite")
+    b.click_for("composer.cite-edit", .Text("Enter saves"))?
+    b.fill("quote.comment", "Which wood is that?")?
+    b.click_for("quote.save", .Gone("Enter saves"))?
+    b.see("Which wood is that?", "composer.chip")?
+    b.click_for("composer.cite-edit", .Text("Enter saves"))?
+    b.click_for("quote.cancel", .Gone("Enter saves"))?
+
+    b.step("Go from a quote to its passage")?
+    b.wait_for("the passage is out of view", "(() => { const s = document.querySelector('#scroll'), f = document.createElement('div'); f.style.cssText = 'height:3000px;flex:none'; s.append(f); s.scrollTop = s.scrollHeight; return document.querySelector('#turns .it').getBoundingClientRect().bottom < 0 })()")?
+    b.wait_for("a click on the chip", "(document.querySelector('ichor-editor .chp').click(), true)")?
+    b.wait_for("the passage is marked and in view", "(e => e && e.getBoundingClientRect().top > 0 && e.getBoundingClientRect().top < innerHeight && CSS.highlights.has('cited'))(document.querySelector('.it[data-cited]'))")?
+    let _ = b.shot("context-passage")?
+
+    b.step("The model gets the quote and the comment, and a reply knows its answer")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. Repeat the quoted sentence and my comment word for word.")?
+    let quoted = context_ask(mut b)?
+    context_has(quoted, ["otter sleeps on the third plank", "which wood is that"])?
+    b.proves("t3.quote.comment")
+    b.wait_for("a click on the quote in the sent message", "(document.querySelector('#turns .mine .chp[data-kind=cite]').click(), true)")?
+    b.wait_for("the passage is marked again", "document.querySelector('.it[data-cited]')")?
+    b.wait_for("the text changed since", "(e => { e.querySelector('.md').textContent = 'Something else'; document.querySelector('#turns .mine .chp[data-kind=cite]').click(); return true })(document.querySelector('.it[data-cited]'))")?
+    b.see("The text changed since it was quoted.", "#toasts")?
+    b.open(thread)?
+    b.wait_for("the passage is gone", "(document.querySelector('#turns .it').remove(), document.querySelector('#turns .mine .chp[data-kind=cite]').click(), true)")?
+    b.wait_for("the address brings it back", "document.querySelector('.it[data-cited]')")?
+    b.proves("t3.quote.jump")
+    b.wait_for("the last answer is known", "document.querySelectorAll('[data-c=\"message.reply\"]').length > 1")?
+    b.pick("message.reply", "The heron stands", .Text("Replying to"))?
+    b.look("context-reply")?
+    b.click_for("composer.no-reply", .Gone("Replying to"))?
+    b.pick("message.reply", "The heron stands", .Text("Replying to"))?
+    b.fill("composer.text", "Read all of the message that I reply to with the tool read_conversation. Then name both animals in it.")?
+    let replied = context_ask(mut b)?
+    context_has(replied, ["otter", "heron"])?
+    b.gone("Replying to", "#composer-notes")?
+    b.see("The otter sleeps", "#turns .mine .chp[data-kind=reply]")?
+    b.see("read_conversation", "#turns")?
+    b.proves("t3.quote.reply")
+}
+
+/// Marks a sentence in an answer with the mouse, as good as a script can.
+priv fn context_mark(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the sentence is marked", """
+        (want => {
+          const walk = document.createTreeWalker(document.querySelector('#turns .it > .md'), NodeFilter.SHOW_TEXT)
+          while (walk.nextNode()) {
+            const at = walk.currentNode.data.indexOf(want)
+            if (at < 0) continue
+            document.activeElement.blur()
+            getSelection().setBaseAndExtent(walk.currentNode, at, walk.currentNode, at + want.length)
+            document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+            return true
+          }
+        })(${std.json.encode(text)})
+        """)?
+}
+
+priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("The model gets what the chips mean: a file, its text, a skill, a terminal, a project and a server")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "Skill $$kno")?
+    b.see("How to tie a rope", "composer.skill")?
+    b.press("Enter")?
+    composer_type(mut b, "project @pier")?
+    b.see("Projects", "#suggest")?
+    context_listed(mut b)?
+    b.pick("composer.pick", "Pier", .Any)?
+    composer_type(mut b, "server @work")?
+    b.see("Work server", "#suggest")?
+    context_listed(mut b)?
+    b.pick("composer.pick", "Work server", .Any)?
+    b.wait_for("three chips", "[...document.querySelectorAll('ichor-editor .chp')].map(c => c.dataset.kind).join(' ') === 'skill project server'")?
+    b.wait_for("a terminal and an element of a page", "ichor.chip({ kind: 'terminal', label: 'Shell line 7', value: 'Shell, line 7\\n\\nsaffron-crab' }) && ichor.chip({ kind: 'element', label: 'button.buy', value: JSON.stringify({ page: 'http://localhost/shop', tag: 'button', selector: 'main > button.buy', html: '<button class=buy>teal-lantern</button>', styles: 'color: red', component: 'BuyButton', source: 'src/buy.tsx' }) })")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. List in one line each, from what I added: the name of the skill, the path of the repository of the project, the system of the server, the odd word in the terminal line, the odd word in the HTML of the element.")?
+    b.look("context-many")?
+    let said = context_ask(mut b)?
+    context_has(said, ["knots", "/pier", "saffron-crab", "teal-lantern"])?
+    b.proves("t3.skill.invoke")
+    b.proves("old.composer.skill-chip")
+    b.proves("t3.mention.projects")
+    b.proves("t3.mention.machines")
+    b.pick("message.chip", "Shell line 7", .Text("saffron-crab"))?
+    b.click_for("chip.close", .Gone("Shell, line 7"))?
+    b.pick("message.chip", "button.buy", .Text("src/buy.tsx"))?
+    b.look("context-element")?
+    b.click_for("chip.close", .Gone("src/buy.tsx"))?
+    b.proves("t3.context.sent-view")
+
+    b.step("The model sees a picture")?
+    b.open(thread)?
+    b.wait_for("a red picture", """
+        new Promise(ok => {
+          const c = Object.assign(document.createElement('canvas'), { width: 240, height: 240 }), x = c.getContext('2d')
+          x.fillStyle = '#e00000'
+          x.fillRect(0, 0, 240, 240)
+          c.toBlob(blob => { document.querySelector('#composer').attachFiles([new File([blob], 'spare.png', { type: 'image/png' }), new File([blob], 'sail.png', { type: 'image/png' })]); ok(true) })
+        })
+        """)?
+    b.wait_for("two previews", "[...document.querySelectorAll('#images .chip')].length === 2 && [...document.querySelectorAll('#images img')].every(i => i.naturalWidth)")?
+    b.click("composer.remove")?
+    b.gone("spare.png", "#images")?
+    b.see("sail.png", "#images")?
+    b.fill("composer.text", "Use no tools. Which color fills the picture? Answer with one word.")?
+    let color = context_ask(mut b)?
+    context_has(color, ["red"])?
+    b.proves("old.composer.images")
+
+    b.step("A skill that is added now is there for the next message of the same thread")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("skills.write", .Text("Write a skill"))?
+    b.fill("skill-write.name", "sail-names")?
+    b.fill("skill-write.about", "The names of the sails")?
+    b.fill("skill-write.text", "The big sail is called Marmalade.")?
+    b.click_for("skill-write.save", .Page("/settings/skills/"))?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "$$sail")?
+    b.see("The names of the sails", "composer.skill")?
+    b.press("Enter")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nWhat is the big sail called?")?
+    let sail = context_ask(mut b)?
+    context_has(sail, ["marmalade"])?
+    b.proves("t3.command.restart-session")
+
+    b.step("The model reads another thread that a person mentions, and only that one")?
+    let _ = context_thread(mut b, w, "Reply only with the word Ready. Use no tool.")?
+    context_done(mut b)?
+    b.wait_for("the thread as a chip", "ichor.chip({ kind: 'thread', label: 'The animals', value: ${std.json.encode(thread.split("/t/")[1].split("?")[0].clone())} })")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nRead this thread with the tool read_mentioned and tell me which animal sleeps.")?
+    let sleeps = context_ask(mut b)?
+    context_has(sleeps, ["otter"])?
+    b.proves("t3.mention.threads")
+}
+
+priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("After an answer the empty composer suggests the next message")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.wait_for("a suggestion in gray", "document.querySelector('ichor-editor[data-next]') && document.querySelector('#next-prompt').dataset.words.length > 2")?
+    b.look("context-next")?
+    let next = b.read("document.querySelector('#next-prompt').dataset.words")?
+    b.press("Tab")?
+    composer_is(mut b, next)?
+    composer_clear(mut b)?
+    b.press("Escape")?
+    b.wait_for("it is gone for this turn", "!document.querySelector('ichor-editor[data-next]') && document.querySelector('ichor-editor').placeholder === 'Write a message'")?
+    b.press("Tab")?
+    composer_is(mut b, "")?
+    b.proves("t3.suggest.next-prompt")
+
+    b.step("Commands of the provider stand after a slash, names before descriptions")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/context")?
+    b.see("/context", "composer.provider-command")?
+    b.look("context-provider")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/usage")?
+    b.see("/usage", "composer.provider-command")?
+    b.wait_for("the name comes before a description with the same word", "document.querySelector('#suggest [role=option]').innerText.trim().startsWith('/usage')")?
+    composer_clear(mut b)?
+    composer_type(mut b, "x /usage")?
+    b.wait_for("not within a message", "!document.querySelector('[data-c=\"composer.provider-command\"]')")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/context")?
+    b.press("Enter")?
+    composer_is(mut b, "/context ")?
+    composer_clear(mut b)?
+    b.proves("t3.command.menu")
+
+    b.step("A question that arrives while somebody types waits, and the draft stays")?
+    b.fill("composer.text", "Call the tool ask_user of ichor once with the question \"Which color, سلام?\" and the options Blue and Green. Then end your turn.")?
+    b.press("Enter")?
+    b.see("Which color", "#turns .mine")?
+    composer_type(mut b, "half ")?
+    let end = ticks() + 90_000
+    while !decoded_yes(mut b, "document.querySelector('#asks .comes-late')")? {
+        if ticks() > end { fail Fault.Wrong("No question arrived while somebody typed") }
+        composer_type(mut b, "a")?
+        nap(400)
+    }
+    b.wait_for("it is not visible yet", "!document.querySelector('#asks .comes-late').checkVisibility()")?
+    b.see("Which color", "#asks")?
+    b.wait_for("the draft is still there", "document.querySelector('ichor-editor').value.startsWith('half ')")?
+    b.wait_for("words of the question have their own direction", "[...document.querySelectorAll('#asks .btn, #asks p, #asks .choice, #asks legend, #asks .ask-text')].some(e => getComputedStyle(e).unicodeBidi === 'plaintext')")?
+    b.proves("t3.composer.typing-guard")
+    b.proves("t3.composer.right-to-left")
+    b.look("context-question")?
+    let draft = b.value("composer.text")?
+    context_dismiss(mut b)?
+    b.gone("Which color", "#asks")?
+    composer_is(mut b, draft)?
+    b.proves("old.composer.decision-reply")
+    b.wait_for("the thread rests", "!document.querySelector('#head [data-c=\"thread.stop\"]')")?
+
+    b.step("A message for people never reaches the model")?
+    b.open(thread)?
+    b.fill("composer.text", "/aside")?
+    b.pick("composer.command", "/aside", .Text("only for people"))?
+    b.fill("composer.text", "The hidden fish is a mackerel.")?
+    b.press("Enter")?
+    b.see("The hidden fish", "#turns .mine.aside")?
+    b.fill("composer.text", "Use no tools. Which hidden fish did I name? Answer with its name, or with the word none.")?
+    let fish = context_ask(mut b)?
+    if fish.contains("mackerel") { fail Fault.Wrong("The model knows what was only for people: $fish") }
+    b.proves("old.composer.aside")
+
+    b.step("Go on with a summary, and then with nothing")?
+    b.fill("composer.text", "Use no tools. Remember for later that the boat is called Marzipan. Reply only with the word Noted.")?
+    context_has(context_ask(mut b)?, ["noted"])?
+    b.fill("composer.text", "/compact")?
+    b.see("Shorten the memory of the model", "composer.command")?
+    b.press("Enter")?
+    composer_is(mut b, "/compact")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("a line with the tokens before and after", "[...document.querySelectorAll('#turns .thread-mark')].some(e => e.innerText.startsWith('Memory shortened'))")?
+    b.wait_for("the thread rests", "!document.querySelector('#head [data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Use no tools. What is the boat called?")?
+    context_has(context_ask(mut b)?, ["marzipan"])?
+    b.proves("old.composer.compact")
+    b.fill("composer.text", "/clear")?
+    b.pick("composer.command", "/clear", .Text("starts a new session"))?
+    b.fill("composer.text", "Use no tools. What is the boat called that I told you about? Answer with its name, or with the word none.")?
+    let empty = context_ask(mut b)?
+    if empty.contains("marzipan") { fail Fault.Wrong("The model still knows the old session: $empty") }
+    b.see("New session", ".session-line")?
+    b.proves("t3.command.clear")
+}
+
+priv fn decoded_yes(mut b: Browser, condition: str) -> bool needs { Drive } fails { Fault } { b.read("($condition) ? 'yes' : 'no'")? == "yes" }
+
+/// Closes the question without an answer.
+priv fn context_dismiss(mut b: Browser) needs { Drive } fails { Fault } {
+    let name = b.read("[...document.querySelectorAll('#asks [data-c]')].map(e => e.dataset.c).find(c => /dismiss|close|skip/.test(c)) ?? ''")?
+    if name.is_empty() { fail Fault.Wrong("The question has no way to close it: ${b.controls()?}") }
+    b.click_for(name, .Any)?
+}

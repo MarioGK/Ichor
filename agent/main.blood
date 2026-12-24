@@ -1,10 +1,10 @@
-/// `noe-agent` runs on every server that does work. It connects to the brain, takes orders and reports what happens.
+/// `ichor-agent` runs on every server that does work. It connects to the brain, takes orders and reports what happens.
 /// Whether it takes bots or workers is decided by the brain, which knows the server by its token.
 namespace agent
 
-/// Runs work for Noe on this machine.
+/// Runs work for Ichor on this machine.
 @derive(cli.Command)
-@cli.Command(name: "noe-agent")
+@cli.Command(name: "ichor-agent")
 pub enum Cli {
     @cli.Command(help: "Connect to the brain and take orders")
     Run {
@@ -12,11 +12,34 @@ pub enum Cli {
         brain: str,
         @cli.Command(help: "File with the token of this server")
         token_file: str,
-        @cli.Command(help: "Folder for projects, bots and the journal")
+        @cli.Command(help: "Folder for repositories, Gods and the journal")
         data: str,
     },
-    @cli.Command(help: "Give a model the tools of Noe, over standard input and output")
+    @cli.Command(help: "Give a model the tools of Ichor, over standard input and output")
     Tools,
+    @cli.Command(help: "Hold a terminal of a thread. The agent starts this itself")
+    Hold {
+        @cli.Command(help: "Folder of the terminal")
+        folder: str,
+    },
+    @cli.Command(help: "Open an address in the browser of the thread, for programs in its terminal")
+    Open {
+        @cli.Command(help: "Address of the page")
+        url: str,
+    },
+    @cli.Command(help: "Hand the input to the first reader of a pipe. The tools of Ichor use this")
+    Once { path: str },
+    @cli.Command(help: "Look into a problem of Ichor with a model in this terminal, also when Ichor does not start")
+    Triage {
+        @cli.Command(help: "claude, codex or antigravity. Without it you are asked")
+        agent: str = "",
+        @cli.Command(help: "The model to use")
+        model: str = "",
+        @cli.Command(help: "Folder with the data of the agent")
+        data: str = "/var/lib/ichor",
+        @cli.Command(help: "Address of the brain")
+        brain: str = "",
+    },
     @cli.Command(help: "Show the version")
     Version,
 }
@@ -39,18 +62,32 @@ pub fn main() -> u8 {
                     std.sys.Stdio.write_out("$VERSION\n")?
                     0
                 }
+                .Once { path } => {
+                    give_once(path)
+                    0
+                }
+                .Triage { agent, model, data, brain } => triage_here(agent, model, data, if brain.is_empty() { std.sys.Env.var("ICHOR_BRAIN") ?? "" } else { brain })?
                 .Tools => {
-                    let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "", browser: std.sys.Env.var("NOE_BROWSER") ?? "" }
+                    let bridge = Bridge { brain: std.sys.Env.var("ICHOR_BRAIN") ?? "", token: std.sys.Env.var("ICHOR_TOKEN") ?? "", browser: std.sys.Env.var("ICHOR_BROWSER") ?? "" }
                     provide { http.Client.Reactor(near_brain()) } { serve_tools(bridge) }
+                    0
+                }
+                .Hold { folder } => {
+                    provide { pty.PtySys, std.os.Libc } { hold_shell(folder)? }
+                    0
+                }
+                .Open { url } => {
+                    tell_opens(url)?
                     0
                 }
                 .Run { brain, token_file, data } => {
                     let setup = prepare(brain, token_file, data)?
+                    wait_for_handover(setup)?
                     // Two agents in one folder would mix their journals.
                     let alone = std.sys.Fs.open("${setup.data}/lock", .ReadWriteCreate)?
                     defer std.sys.Fs.close_quiet(move alone)
                     try { std.sys.Fs.lock(alone, .ExclusiveNonBlocking)? } catch {
-                        _ => fail Refused { text: "Another agent already uses ${setup.data}." }
+                        _ => fail Refused { text: "Another agent already uses ${setup.data}. Open Servers in Ichor to use it, or choose a separate data folder and token." }
                     }
                     // Before the first task, so that every thread leaves the signals to this watcher.
                     let signals = std.sys.Signals.open([.Term, .Int])?
@@ -78,6 +115,7 @@ pub fn main() -> u8 {
 priv fn near_brain() -> http.ClientReactorConfig { http.ClientReactorConfig { allow_http: true, allow_private_ips: true } }
 
 priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    if !(std.os.target() is .Linux) || std.text.lower(read_proc("/proc/sys/kernel/osrelease")).contains("microsoft") { fail Refused { text: "The agent requires a Linux machine." } }
     let token = std.sys.Fs.read_text(token_file) catch { _ => fail Refused { text: "The token file $token_file cannot be read." } }
     if token.trim().is_empty() { fail Refused { text: "The token file $token_file is empty." } }
     make_folder(data)?
@@ -87,45 +125,60 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
     for e in std.sys.Env.vars_bytes() {
         // Names and values that are not text cannot be passed on.
         let name = e.key.to_str() catch { _ => continue }
+        // The agent alone reads the collector settings. Never let a terminal,
+        // provider SDK or installer inherit the address or private headers.
+        if name == "ICHOR_STANDBY" || name.starts_with("OTEL_") || name.starts_with("T3CODE_OTLP_") || name == "CLAUDE_CODE_ENABLE_TELEMETRY" { continue }
         let value = e.value.to_str() catch { _ => continue }
         env.push("$name=$value")
     }
+    env = with_env(with_env(with_env(env, "OTEL_SDK_DISABLED", "true"), "DO_NOT_TRACK", "1"), "DISABLE_TELEMETRY", "1")
+    // Managed tools take precedence over the server's PATH.
+    let path = "${tools_folder(full)}/bin"
+    for e in env { if e.starts_with("PATH=") { path = "$path:${e[5..e.len()]}" } }
+    env = with_env(env, "PATH", path)
     let address = if brain.ends_with("/") { clip(brain, brain.len() - 1) } else { brain.clone() }
-    Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("NOE_VERSION") ?? VERSION, update_file: std.sys.Env.var("NOE_UPDATE_FILE") ?? "", env }
+    Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("ICHOR_VERSION") ?? VERSION, update_file: std.sys.Env.var("ICHOR_UPDATE_FILE") ?? "", env }
 }
 
 priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
-    needs { http.Client, Report, Outbox, std.sys.Host, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { http.Client, http.HostLookup, Report, Outbox, std.sys.Host, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     let known = load_orders(setup)
     give_up_questions(setup)
     // Images of turns that ended with the last run of the agent.
     let _ = try std.sys.Fs.remove_tree("${setup.data}/images")
     forget_google(setup)
     let _ = try std.sys.Fs.remove_tree("${setup.data}/copying")
+    let _ = try std.sys.Fs.remove_tree("${setup.data}/cancelled")
     clean_files(setup)
-    let found = offers()
+    clean_moves(setup)
+    let found = offers(setup.env, ("", ""))
     let browsers = Browsers.open() catch {
         e => {
             std.sys.Stdio.eprintln("The agent cannot listen on this machine: $e")
             return
         }
     }
+    let about = machine_facts(setup)
     let crew = Crew {
         setup, browsers, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
-        work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0),
-        orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
-        stopping: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
+        ports: std.sync.Channel.new<PortOrder>(0), lines: std.sync.Channel.new<u64>(0),
+        shells: std.sync.Channel.new<ShellOrder>(0), shells_busy: std.sync.Mutex.new<Vec<wire.ShellState>>([]),
+        work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0), setups: std.sync.Channel.new<Work>(0),
+        orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found), plans: std.sync.Mutex.new<wire.Plans>(wire.Plans {}),
+        programs: std.sync.Mutex.new<Programs>(Programs {}),
+        stopping: std.sync.Atomic.new<bool>(false), look_every: std.sync.Atomic.new<u64>(300), about, route: std.sync.Mutex.new<str>(""), again: std.sync.Atomic.new<bool>(false), rerouted: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
     }
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         // The environment is read from a copy, because tasks run on several threads.
         for i in 0..LONG_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.work) } }) }
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
-        tasks.push_linear(fork { show_browsers(crew) })
-        tasks.push_linear(fork { serve_hands(crew) })
-        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_browsers(crew) } })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_shells(crew) } })
+        tasks.push_linear(fork { watch_ports(crew) })
+        tasks.push_linear(fork { carry_lines(crew) })
         tasks.push_linear(fork { send_events(crew) })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_programs(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
@@ -137,10 +190,24 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     crew.close()
 }
 
+/// Everything about the browsers of the threads. The compiler has room for so many tasks only in one function, so tasks
+/// that belong together have one of their own, like `mind_programs`.
+priv fn mind_browsers(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Net, std.tasks.Tasks } {
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        tasks.push_linear(fork { show_browsers(crew) })
+        tasks.push_linear(fork { serve_hands(crew) })
+        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
+        tend_browser(crew)
+        for t in move tasks { std.tasks.Task.join_ok(move t) }
+    }
+}
+
 /// Takes no more orders, stops the turns and lets their last events reach the brain.
-priv fn stop(crew: Crew) needs { Outbox, std.sys.Clock, std.sys.Stdio } {
+priv fn stop(crew: Crew) needs { Report, Outbox, std.sys.Clock, std.sys.Stdio } {
     std.sys.Stdio.eprintln("Stopping")
     crew.stopping.store(true, .Release)
+    Report.say(.Bye { why: "restart" })
     for id in crew.turns.names() { let _ = crew.turns.tell(id, .Stop) }
     let begin = std.sys.Clock.now() / 1_000_000
     while (!crew.turns.names().is_empty() || crew.asking.load(.Acquire) > 0) && std.sys.Clock.now() / 1_000_000 < begin + TURNS_MS { std.sys.Clock.sleep(ms(50)) }

@@ -1,0 +1,47 @@
+/// Programs that want to open a page, such as `gh auth login --web` or `vite --open`. This machine has no screen, so the
+/// page opens in the browser of the thread. `BROWSER` names a script that calls `ichor-agent open`, which writes the address
+/// into the folder of the terminal or turn. A `BROWSER` that somebody chose stays.
+namespace agent
+
+priv const OPENS: str = "opens"
+
+/// Adds `BROWSER` to the environment of a terminal or a turn. `ICHOR_THREAD` has to be in it.
+pub fn opener_env(setup: Setup, env: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    if env.any({ e => e.starts_with("BROWSER=") }) { return env.clone() }
+    let script = "${setup.data}/open-page"
+    // Programs split the variable at spaces.
+    if script.contains(" ") { return env.clone() }
+    let text = "#!/bin/sh\nexec '${setup.program}' open --url \"$$1\"\n"
+    if (std.sys.Fs.read_text(script) ?? "") != text {
+        std.sys.Fs.write_atomic(script, text) ?? ()
+        let cmd = std.sys.command("chmod")
+        cmd.args = ["755", script.clone()]
+        let _ = try std.sys.Process.run_status(cmd)
+    }
+    with_env(with_env(env, "BROWSER", script), "ICHOR_OPENS", "${setup.data}/$OPENS")
+}
+
+/// `ichor-agent open`
+pub fn tell_opens(url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refused } {
+    let folder = std.sys.Env.var("ICHOR_OPENS") ?? ""
+    let thread = std.sys.Env.var("ICHOR_THREAD") ?? ""
+    if folder.is_empty() || thread.is_empty() { fail Refused { text: "This only works in a terminal of Ichor." } }
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail Refused { text: "Ichor opens only pages with http or https: $url" } }
+    // The address can be needed on another device.
+    std.sys.Stdio.eprintln("Opens in the browser of the thread: $url")
+    make_folder(folder)?
+    std.sys.Fs.write_atomic("$folder/${std.sys.Clock.wall().ns}", "$thread\n$url") catch { e => fail refused(e) }
+}
+
+/// Takes the addresses that programs wrote down.
+pub fn take_opens(crew: Crew) needs { Report, std.sys.Fs } {
+    let folder = "${crew.setup.data}/$OPENS"
+    for e in std.sys.Fs.list(folder) ?? [] {
+        // `write_atomic` has its own names until the text is complete.
+        if e.name.is_empty() || !is_digit(e.name.byte(0)) || !is_digit(e.name.byte(e.name.len() - 1)) { continue }
+        let two = (std.sys.Fs.read_text("$folder/${e.name}") ?? "").split("\n")
+        let _ = try std.sys.Fs.remove("$folder/${e.name}")
+        if two.len() < 2 || two[1].len() > 4000 { continue }
+        Report.show(.Opens { thread: two[0].clone(), url: two[1].clone() })
+    }
+}

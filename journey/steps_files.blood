@@ -1,4 +1,4 @@
-/// Files: attached to messages, previews that cannot run anything in Noe, and the files of a thread and of a bot.
+/// Files: attached to messages, previews that cannot run anything in Ichor, and the files of a thread and of a bot.
 namespace journey
 
 priv const BOATS: u64 = 50_000
@@ -6,11 +6,19 @@ priv const SECRET_LINE: str = "The ferry leaves at nine."
 
 pub fn files_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Pause the worker, so that messages wait")?
+    let patience = b.patience_ms
+    b.patience_ms = 45_000
     b.enter(w)?
+    b.patience_ms = patience
     write_samples(mut b, w)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.step("Choose to save files with a button")?
+    open_settings(mut b, "files", "/settings/files")?
+    b.look("files-settings")?
+    b.click("file-settings.autosave")?
+    b.click_for("file-settings.save", .Text("Settings saved."))?
     let thread = attach_files(mut b, w)?
     look_at_attachments(mut b, w)?
     work_in_folder(mut b, w, thread)?
@@ -47,15 +55,19 @@ priv fn write_samples(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 /// A whole PDF with one page. The table at its end has the place of each object.
-priv fn small_pdf(text: str) -> str {
+priv fn small_pdf(text: str, pages: u64 = 1) -> str {
     let draw = "BT /F1 24 Tf 40 100 Td ($text) Tj ET"
+    let kids = "3 0 R"
+    for i in 1..pages { kids.push(" ${5 + i} 0 R") }
     let objects: Vec<str> = [
         "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Pages /Kids [$kids] /Count $pages >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
         "<< /Length ${draw.len()} >>\nstream\n$draw\nendstream",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
+    let page = objects[2].clone()
+    for _ in 1..pages { objects.push(page.clone()) }
     let out = "%PDF-1.4\n"
     let places = "0000000000 65535 f \n"
     for i in 0..objects.len() {
@@ -76,7 +88,7 @@ priv fn sample_paths(w: World, names: Vec<str>) -> Vec<str> {
 }
 
 /// Runs a check that takes time in the page, such as a request, and waits until it says yes.
-priv fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { Fault } {
+pub fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { Fault } {
     b.wait_for("the question can be asked", "((async () => { $code })().then(x => { window.answered = x === true ? 'yes' : 'no: ' + x }, e => { window.answered = 'no: ' + e }), window.answered = '', true)")?
     b.wait_for(what, "window.answered")?
     b.wait_for(what, "window.answered === 'yes'")?
@@ -85,7 +97,9 @@ priv fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { F
 /// Returns the id of the thread.
 priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     b.step("Attach a picture, a table, a PDF and a long pasted text")?
-    b.click_for("side.new", .Text("What should happen?"))?
+    let thread = b.start_thread(w, "-", "A folder for the attachments")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    queue_quiet(mut b)?
     b.attach("composer.attach", sample_paths(w, ["spare.csv", "harbour.png", "boats.csv", "paper.pdf"]))?
     b.wait_for("four files", "document.querySelectorAll('#images .chip').length === 4")?
     b.click_for("composer.remove", .Gone("spare.csv"))?
@@ -108,10 +122,9 @@ priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fa
     b.look("files-attached")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
-    let sent = try b.click_for("composer.send", .Page("/t/th_"))
+    let sent = try b.click_for("composer.send", .Sends("/say"))
     b.patience_ms = usual
     sent?
-    let thread = b.where()?.split("/t/")[1].clone()
     b.see("Waiting for a server", "#head")?
     b.see("boats.csv", ".mine")?
     b.see("paper.pdf", ".mine")?
@@ -140,7 +153,7 @@ priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fa
     b.see("And this one", "#queue")?
     b.see("spare.csv", "#queue")?
     b.look("files-queue")?
-    b.click_for("queue.drop", .Gone("And this one"))?
+    b.click_and_answer("queue.drop", true, .Gone("And this one"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     thread
 }
@@ -157,14 +170,14 @@ priv fn look_at_attachments(mut b: Browser, w: World) needs { Drive } fails { Fa
 
     b.step("A PDF opens in the viewer of the browser")?
     b.pick("composer.sent", "paper.pdf", .Page("file=fi_"))?
-    b.wait_for("the PDF has its frame", "document.querySelector('iframe.paper')")?
+    b.wait_for("the PDF is drawn", "document.querySelector('.pdf canvas')")?
     ask_page(mut b, "the PDF arrives whole and with its own rules", """
-        const answer = await fetch(document.querySelector('iframe.paper').src), text = await answer.text()
+        const answer = await fetch(document.querySelector('.viewer').dataset.src), text = await answer.text()
         const rules = answer.headers.get('content-security-policy')
         return answer.headers.get('content-type') === 'application/pdf' && rules.includes("script-src 'none'") && text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF')
         """)?
     b.look("files-pdf")?
-    b.click("files.alone")?
+    preview_alone(mut b)?
 
     b.step("Zoom into a picture and download it")?
     b.click_for("composer.image", .Page("file=fi_"))?
@@ -176,6 +189,7 @@ priv fn look_at_attachments(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.click_for("picture.smaller", .Text("75%"))?
     b.click_for("picture.fit", .Gone("75%"))?
     b.click("files.download")?
+    mark_attachment(mut b)?
 }
 
 /// Opens a page of the files panel by its address.
@@ -201,7 +215,7 @@ priv fn on_disk(w: World, thread: str, path: str, text: str) needs { Drive } fai
 priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Make a file and a folder in the files panel")?
     open_panel(mut b, "files")?
-    b.see("This folder is empty.", "#shelf-view")?
+    b.see("This folder is empty.", "#tree")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.look("files-new")?
     b.click_for("shelf-new.close", .Gone("New file or folder"))?
@@ -218,12 +232,15 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     on_disk(w, thread, "notes.md", "# Harbour\n\nSee [the tide](tide.txt:2).\n\n![Harbour](harbour.png)\n")?
     b.see("Saved.", "#shelf-saved")?
 
+
     b.step("Saving keeps the text when the file changed meanwhile")?
     b.fill("files.text", "# Mine\n")?
     std.sys.write_text(disk(w, thread, "notes.md"), "# Harbour\n\nSee [the tide](tide.txt:2).\n\n![Harbour](harbour.png)\n\nChanged by a model.\n") catch { e => fail Fault.Wrong("cannot change the file: $e") }
-    b.click_for("files.save", .Text("The file changed after you opened it."))?
+    b.click_for("files.save", .Text("This file was changed while you wrote."))?
     if b.value("files.text")? != "# Mine\n" { fail Fault.Wrong("The editor lost the text") }
     b.look("files-changed")?
+    b.click_for("files.theirs", .Gone("This file was changed while you wrote."))?
+    b.see("Changed by a model.", ".cm-content")?
 
     b.step("Upload files, and replace one after a question")?
     b.click_for("files.root", .Page("mode=list"))?
@@ -232,8 +249,7 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     for name in ["tide.txt", "tide.json", "page.html", "drawing.svg", "harbour.png"] { b.see(name, "files.open")? }
     b.look("files-list")?
     put_sample(w, "tide.txt", "low\nhigh at one\nlow again\n")?
-    b.reply = .Some(true)
-    b.attach("shelf.upload", sample_paths(w, ["tide.txt"]))?
+    b.attach("shelf.upload", sample_paths(w, ["tide.txt"]), .Some(true))?
     // This also answers the question of the page.
     b.wait_for("the upload is over", "!document.querySelector('#uploads').childElementCount")?
     on_disk(w, thread, "tide.txt", "low\nhigh at one\nlow again\n")?
@@ -242,7 +258,7 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.fill("files.search", "high at one")?
     b.click_for("files.find", .Text("tide.txt:2"))?
     b.pick("files.hit", "tide.txt:2", .Page("line=2"))?
-    b.see("high at one", ".cl.here")?
+    b.see("high at one", ".cm-here")?
     b.look("files-line")?
 }
 
@@ -254,14 +270,13 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.wait_for("the link leads to the line", "document.querySelector('.panel .md a').getAttribute('href').endsWith('mode=view&path=tide.txt&line=2')")?
     b.look("files-markdown")?
     b.click_for("files.code", .Page("mode=read"))?
-    b.see("# Harbour", ".code")?
-    b.click_for("files.edit", .Page("mode=edit"))?
+    b.see("# Harbour", ".cm-content")?
     b.click_for("files.preview", .Page("mode=view"))?
 
     b.step("A page with a script stays in its frame")?
     open_path(mut b, thread, "view", "page.html")?
     b.wait_for("the frame has a height of its own", "document.querySelector('.frame iframe')?.style.height")?
-    b.wait_for("nothing reached Noe", "window.escaped === undefined && document.title !== 'escaped' && document.querySelector('.frame iframe').getAttribute('sandbox') === 'allow-scripts'")?
+    b.wait_for("nothing reached Ichor", "window.escaped === undefined && document.title !== 'escaped' && document.querySelector('.frame iframe').getAttribute('sandbox') === 'allow-scripts'")?
     ask_page(mut b, "the page has the rules of the frame", """
         const answer = await fetch(document.querySelector('.frame iframe').src), rules = answer.headers.get('content-security-policy')
         await answer.text()
@@ -299,37 +314,38 @@ priv fn move_files(mut b: Browser, w: World, thread: str) needs { Drive } fails 
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "plans")?
     b.click_for("shelf.make-folder", .Page("path=plans"))?
-    b.click_for("files.root", .Page("mode=list&path="))?
-    b.pick("files.more", "tide.txt", .Page("mode=manage"))?
+    b.press_on("right", "files.open", "tide.txt", .Text("Rename, move or delete"))?
+    b.click_for("files.manage", .Page("mode=manage"))?
     b.look("files-manage")?
     b.fill("shelf.to", "notes.md")?
     b.click_for("shelf.move", .Text("There is already something with this name."))?
     b.fill("shelf.to", "plans/tide.txt")?
     b.click_for("shelf.move", .Page("path=plans%2Ftide.txt"))?
-    b.see("high at one", ".code")?
+    b.see("high at one", ".cm-content")?
     on_disk(w, thread, "plans/tide.txt", "low\nhigh at one\nlow again\n")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    manage_open_file(mut b)?
     b.fill("shelf.to", "copy.txt")?
     b.click_for("shelf.copy", .Page("path=copy.txt"))?
     on_disk(w, thread, "copy.txt", "low\nhigh at one\nlow again\n")?
 
     b.step("Delete a file and bring it back")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    manage_open_file(mut b)?
     b.click("shelf.download")?
     b.click_and_answer("shelf.drop", true, .Text("Deleted copy.txt."))?
     on_disk(w, thread, "copy.txt", "")?
     b.look("files-deleted")?
     b.click_for("shelf.undo", .Page("mode=view&path=copy.txt"))?
-    b.see("high at one", ".code")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    b.see("high at one", ".cm-content")?
+    manage_open_file(mut b)?
     b.click_and_answer("shelf.drop", true, .Text("Deleted copy.txt."))?
     b.click_for("shelf.folder", .Page("mode=list"))?
     b.see("notes.md", "files.open")?
     b.gone("copy.txt", "files.open")?
 
     b.step("Download a folder as an archive")?
+    // It is still open. The first click closes it, and either one chooses it.
     b.pick("files.open", "plans", .Page("path=plans"))?
-    b.see("tide.txt", "files.open")?
+    b.pick("files.open", "plans", .Text("tide.txt"))?
     ask_page(mut b, "the archive is a whole one", """
         const answer = await fetch(document.querySelector('[data-c="shelf.pack"]').href), bytes = await answer.arrayBuffer()
         const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
@@ -340,12 +356,17 @@ priv fn move_files(mut b: Browser, w: World, thread: str) needs { Drive } fails 
     b.click_for("files.up", .Page("path=plans"))?
 }
 
+/// Goes to the page about the file that is open.
+priv fn manage_open_file(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("files.menu", .Text("Rename, move or delete"))?
+    b.click_for("files.manage", .Page("mode=manage"))?
+}
+
 priv fn save_by_itself(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Files save by themselves when the setting is on")?
     let here = b.where()?
     b.click_for("side.settings", .Page("/settings"))?
     b.click_for("settings.files", .Page("/settings/files"))?
-    b.look("files-settings")?
     b.click("file-settings.autosave")?
     b.click_for("file-settings.save", .Text("Settings saved."))?
     b.open(here)?
@@ -362,14 +383,16 @@ priv const FILES_TURN_MS: u64 = 120_000
 
 priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("The model reads an attached file, and its new files are listed")?
+    let thread = b.start_thread(w, "-", "A folder for notes", "claude/$model")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    queue_quiet(mut b)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     put_sample(w, "word.txt", "The word is lighthouse.\n")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
+    b.open("${w.origin}/t/$thread?panel=off")?
     b.attach("composer.attach", sample_paths(w, ["word.txt"]))?
     b.fill("composer.text", "Run exactly this shell command once: for i in 1 2 3 4 5 6 7 8 9 10; do printf 'one\\ntwo\\nthree\\n' > note-$$i.txt; done\nThen read the attached file and answer with the word in it, followed by exactly this Markdown link: [third line](note-1.txt:3)")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let usual = b.patience_ms
     b.patience_ms = FILES_TURN_MS
     let done = try b.see("10 files made or changed", ".made")
@@ -379,15 +402,31 @@ priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.look("files-made")?
     b.click_for("made.more", .Text("note-9.txt"))?
     b.pick("made.name", "note-9.txt", .Page("path=note-9.txt"))?
-    b.see("three", ".code")?
+    b.see("three", ".cm-content")?
     b.click_for("made.file", .Page("path=note-1.txt"))?
     b.wait_for("the link of the model opens the line", "[...document.querySelectorAll('.it .md a')].some(a => a.getAttribute('href').endsWith('path=note-1.txt&line=3'))")?
+    b.step("The open file and the tree follow two writes by a live agent")?
+    b.pull("panel.resize", -300.0)?
+    b.see("note-1.txt", "files.open")?
+    b.gone("dock.txt", "#tree")?
+    b.wait_for("remember the open page and its original text", "(window.watching = document.querySelector('#desk .cm-content'))?.value === 'one\\ntwo\\nthree\\n'")?
+    b.fill("composer.text", "In the same folder run this command: printf 'harbour updated\\n' > note-1.txt && printf 'moored\\n' > dock.txt. Then reply only DOCKREADY.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = FILES_TURN_MS
+    defer { b.patience_ms = usual }
+    tool_response(mut b, "DOCKREADY")?
+    b.see("dock.txt", "files.open")?
+    b.see("harbour updated", "#desk .cm-content")?
+    b.wait_for("the page stayed open on note-1.txt", "window.watching && document.querySelector('#desk').dataset.path === 'note-1.txt' && document.querySelector('#desk .cm-content').value === 'harbour updated\\n'")?
+    editor_disk(disk(w, thread, "note-1.txt"), "harbour updated\n")?
+    editor_disk(disk(w, thread, "dock.txt"), "moored\n")?
+    b.proves("t3.files.live")
 }
 
 priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    let home = make_bot(mut b, w, model)?
-    b.step("New, deleted and restored files of a bot are commits")?
-    wait_for_turn(mut b, "Getting started")?
+    b.step("New, deleted and restored files of the workspace God are commits")?
+    let _ = b.call_god(w, "Harbour", "Keep records of the harbour.", "claude/$model")?
+    let home = w.god_page("Harbour")?
     b.open("$home/files")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "files/pier.md")?
@@ -404,13 +443,14 @@ priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("shelf.undo", .Page("/files/files/pier.md"))?
     b.see("Pier", ".drawn")?
     b.open("$home/history")?
-    b.see("Add files/pier.md in Noe")?
-    b.see("Bring back files/pier.md in Noe")?
+    b.see("Add files/pier.md in Ichor")?
+    b.see("Bring back files/pier.md in Ichor")?
     b.open("$home/files/files")?
     b.see("pier.md", "files.file")?
     b.attach("shelf.upload", sample_paths(w, ["harbour.png"]))?
     b.see("harbour.png", "files.file")?
     b.pick("files.file", "harbour.png", .Page("/files/files/harbour.png"))?
+    b.proves("old.bot.files")
     b.wait_for("the picture of the bot", "document.querySelector('.picture-box img')?.naturalWidth")?
     b.look("files-bot-picture")?
 }

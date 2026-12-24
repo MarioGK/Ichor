@@ -1,0 +1,27 @@
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "show_theme", about: "The default theme of the workspace, or an empty id when everyone chooses.")
+pub struct ApiShowTheme { pub workspace: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "set_theme", about: "Make a built-in theme the default in the workspace, or clear the default.")
+pub struct ApiSetTheme { pub id: str = "", pub clear: bool = false, pub workspace: str = "" }
+
+pub fn World.api_theme(mut w: World, q: Req, args: str, change: bool) -> Result<Told, str> needs { Change } {
+    let current = w.pref(.Workspace(q.workspace.clone()), "look.theme")
+    let id = current.clone()
+    if change {
+        let a = read_args<ApiSetTheme>(args)?
+        if a.clear {
+            if !a.id.is_empty() { return .Err("Choose a theme or clear the default.") }
+            id = ""
+        } else {
+            if !is_own_theme(a.id) { return .Err("Choose one of these themes: ${std.text.join([t.id.clone() for t in own_themes()], ", ")}.") }
+            id = a.id.clone()
+        }
+        if id != current { w.default_theme(q.workspace, if id.is_empty() { current } else { id }) }
+    }
+    let name = match w.theme_named(q.user, id) { .Some(t) => t.name.clone(), .None => "No default theme" }
+    .Ok(Told { text: name.clone(), data: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(name)}}" })
+}

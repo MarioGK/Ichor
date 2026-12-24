@@ -1,0 +1,992 @@
+/// Guests, frozen shares, links, copy/export, search, welcome, import and thread options.
+namespace journey
+
+@derive(std.Json)
+priv struct CdpCookie { name: str = "", value: str = "" }
+@derive(std.Json)
+priv struct CdpCookies { cookies: Vec<CdpCookie> = [] }
+
+priv fn views_status(w: World, pass: Pass, method: http.Method, path: str, form: str, want: u64) -> Answered needs { Drive } fails { Fault } {
+    let got = w.direct(pass, method, path, form)?
+    if got.status != want { fail Fault.Wrong("$path answered ${got.status} and not $want: ${brain.short(got.text, 200)}") }
+    got
+}
+
+priv fn views_post_json(w: World, path: str, body: str) -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try {
+                let ask = http.ClientRequest.new(.Post, "${w.origin}$path")
+                    .with_header("Origin", w.origin)?
+                    .with_header("Content-Type", "application/json")?
+                    .with_text_body(body)
+                    .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                let answer = http.Client.execute(ask)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
+            } catch { _ => fail Fault.Wrong("Ichor did not answer to a JSON request to $path") }
+        }
+    }
+}
+
+priv fn cookie_val(header: str) -> str {
+    let first = header.split(";")[0].clone()
+    let cut = first.find("=") ?? return ""
+    first[cut + 1..first.len()].clone()
+}
+
+pub fn views_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Pause servers and prepare two threads")?
+    b.enter(w)?
+    views_welcome_early_steps(mut b, mut w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+
+    // Create two threads: one to share, one that must stay strictly private.
+    let th1 = w.start_thread("-", "Hello from shared thread alpha", views_model(w))?
+    let th2 = w.start_thread("-", "PRIVATE_OTHER_THREAD_SECRET_CONTENT", views_model(w))?
+    // Stop queued turns so threads are idle and ready.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
+
+    shares_and_guests_steps(mut b, mut w, th1, th2)?
+    views_copy_and_links_steps(mut b, mut w)?
+    views_search_and_new_thread_steps(mut b, mut w)?
+    views_mobile_and_links_steps(mut b, mut w)?
+    views_import_and_cli_steps(mut b, mut w)?
+}
+
+priv fn views_model(w: World) -> str {
+    for want in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.Claude] {
+        for (p, m) in w.models {
+            if p == want { return "${p.name()}/$m" }
+        }
+    }
+    if !w.models.is_empty() { return "${w.models[0].0.name()}/${w.models[0].1}" }
+    ""
+}
+
+priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Create a frozen share copy and read it without signing in")?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Hello from shared thread alpha")?
+    b.click_for("thread.menu", .Text("Share frozen copy"))?
+    b.click_for("thread.share", .Text("Expires in days"))?
+    b.look("share-frozen")?
+    b.fill("share.days", "7")?
+    b.click_for("share.create", .Text("Expires in 7 days"))?
+    b.click_for("share.copy", .Text("Copied."))?
+    let share_url1 = decoded<str>(b.ask("document.getElementById('share-url').textContent.trim()")?)?
+    let tok1 = share_url1.split("/s/").get_cloned(1) ?? ""
+    if tok1.is_empty() { fail Fault.Wrong("missing share token in $share_url1") }
+    b.click_for("share-frozen.close", .Gone("Create frozen link"))?
+
+    // Direct unauthenticated GET to /s/<tok1> works, has no scripts, shows message, does not leak private thread.
+    let snap1 = views_status(w, .Nobody, .Get, "/s/$tok1", "", 200)?
+    if !snap1.text.contains("Hello from shared thread alpha") { fail Fault.Wrong("frozen share missing message") }
+    if snap1.text.contains("<script") { fail Fault.Wrong("frozen share must not contain scripts") }
+    if snap1.text.contains("PRIVATE_OTHER_THREAD_SECRET_CONTENT") { fail Fault.Wrong("frozen share leaked other thread") }
+
+    // Create a second frozen share via HTTP API (default 14 days).
+    let made2 = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/share?format=json", "", 200)?
+    let tok2 = std.json.Cursor.new(made2.text).str_or("token", "") catch { _ => "" }
+    if tok2.is_empty() { fail Fault.Wrong("missing second share token: ${made2.text}") }
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 200)?
+    b.proves("old.share.create")
+
+    b.step("List and revoke frozen share links one by one and all at once")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Frozen snapshot links")?
+    b.see("/s/$tok1")?
+    b.see("/s/$tok2")?
+    b.look("settings-shares")?
+    b.pick("shares.copy", "/s/$tok1", .Text("Copied."))?
+    b.pick("shares.revoke", "/s/$tok1", .Text("Revoked"))?
+    b.proves("old.share.list")
+    // First link is now 404, second still 200.
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok1", "", 404)?
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 200)?
+    // Rotate key to revoke all remaining links.
+    b.click_and_answer("shares.rotate", true, .Gone("Active"))?
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 404)?
+    b.proves("old.share.revoke")
+
+    b.step("Turn on guest links and create a single-use guest link")?
+    let guest_events = watch_outside(w, "thread.guest_request")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.click_for("shares.guest-toggle", .Text("Paused"))?
+    b.open("${w.origin}/t/$th1")?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Guest links are turned off"))?
+    b.click_for("guest.settings", .Page("/settings/shares"))?
+    b.click_for("shares.guest-toggle", .Text("Enabled"))?
+
+    b.open("${w.origin}/t/$th1")?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Create guest link"))?
+    b.click_for("guest.create", .Text("Works once, in one browser, for 24 hours"))?
+    b.look("guest-share")?
+    b.click_for("guest.copy", .Text("Copied."))?
+    let guest_url1 = decoded<str>(b.ask("document.getElementById('guest-url').textContent.trim()")?)?
+    let code1 = guest_url1.split("#c=").get_cloned(1) ?? ""
+    if code1.is_empty() { fail Fault.Wrong("missing guest code in $guest_url1") }
+    b.click_for("guest-share.close", .Gone("Works once"))?
+    b.proves("t3.threads.guest.create")
+
+    b.step("Guest opens the link without an account and can only reach this one thread")?
+    // Clear owner cookie and open the guest entry page, typing the code and name.
+    b.cookie(w.origin, "ichor_session", "")?
+    b.open("${w.origin}/guest")?
+    b.fill("guest.code", code1)?
+    b.fill("guest.name", "Alex Guest")?
+    b.click_for("guest.join", .Page("/t/$th1"))?
+    b.see("Hello from shared thread alpha")?
+    b.see("Guest · Alex Guest")?
+    b.look("guest-thread")?
+
+    // Verify the one-time code cannot be used a second time.
+    let reuse = views_post_json(w, "/guest/look", "{\"code\":\"$code1\",\"name\":\"Second\"}")?
+    if !reuse.text.contains("already used") { fail Fault.Wrong("guest link allowed reuse: ${reuse.text}") }
+
+    // Create a second direct guest session on th1? No, test security using the current browser's guest cookie!
+    // Read the browser's guest cookie via CDP Network.getCookies.
+    let cookies_json = b.call("Network.getCookies", "{\"urls\":[${quoted(w.origin)}]}")?
+    let guest_cookie = ""
+    let parsed = std.json.decode<CdpCookies>(cookies_json) catch { _ => CdpCookies {} }
+    for c in parsed.cookies { if c.name == "ichor_session" { guest_cookie = c.value.clone() } }
+    if guest_cookie.is_empty() { fail Fault.Wrong("could not read guest session cookie") }
+
+    // Direct security checks: guest may read th1 & check endpoint, NOTHING else.
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/guest/check/$th1", "", 200)?
+    for blocked_get in ["/", "/t/$th2", "/t/$th1/transcript", "/new?prompt=hi", "/settings", "/settings/secrets", "/settings/shares", "/settings/devices", "/search", "/raw/t/$th1?path=README.md", "/live?on=thread:$th2", "/live?on=thread:$th1"] {
+        let _ = views_status(w, by_cookie(guest_cookie), .Get, blocked_get, "", 403)?
+    }
+    for blocked_post in ["/t/$th1/say", "/t/$th1/rename", "/t/$th1/fork", "/t/$th2/say", "/changes/$th1/commit", "/terminal/$th1/new", "/settings/shares/rotate"] {
+        let _ = views_status(w, by_cookie(guest_cookie), .Post, blocked_post, "text=evil&title=evil", 403)?
+    }
+    b.proves("t3.threads.guest.watch")
+
+    b.step("Guest proposes messages and owner approves or dismisses them")?
+    // Enforce 4,000-character limit via direct request.
+    let long_text = ""
+    for _ in 0..401 { long_text.push("0123456789") }
+    let too_long = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=$long_text", 200)?
+    if !too_long.text.contains("4000") { fail Fault.Wrong("guest message length limit not enforced: ${too_long.text}") }
+
+    // Attach a file to a guest proposal (which will be dismissed and have its file deleted).
+    let sample_file = "${w.folder}/guest_note.txt"
+    std.sys.write_text(sample_file, "guest attached note content") catch { e => fail Fault.Wrong("write sample: $e") }
+    b.attach("guest.attach", [sample_file])?
+    b.wait_for("guest file attached", "document.getElementById('guest-files').innerText.includes('guest_note.txt')")?
+    b.fill("guest.text", "Please check the attached guest note")?
+    b.click_for("guest.propose", .Text("Waiting for approval"))?
+    b.see("Please check the attached guest note", "#guest-proposals")?
+    outside_change(w, guest_events, "thread.guest_request", th1, "actor.type", "guest")?
+
+    // Propose a second and third message (3 pending allowed), fourth is rejected.
+    let _ = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Please+check+the+build+logs", 200)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Third+guest+proposal", 200)?
+    let fourth = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Fourth+too+many", 200)?
+    if !fourth.text.contains("At most 3") { fail Fault.Wrong("guest 3-pending limit not enforced: ${fourth.text}") }
+
+    let guest = Browser.start("${w.folder}/guest-watch", "${b.shots}/guest-watch")?
+    defer Browser.stop(move guest)
+    guest.cookie(w.origin, "ichor_session", guest_cookie)?
+    guest.open("${w.origin}/t/$th1")?
+    guest.wait_for("all three proposals still pending", "document.querySelector('#guest-proposals').innerText.split('Waiting for approval').length === 4")?
+    b.enter(w)?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Alex Guest (guest)", "#guest-requests")?
+    b.see("guest_note.txt", "#guest-requests")?
+    b.click_for("guest.dismiss", .Gone("Please check the attached guest note"))?
+    outside_change(w, guest_events, "thread.guest_request_resolved", th1, "resolution", "dismissed")?
+    b.click_for("guest.approve", .Any)?
+    b.see("Please check the build logs", "#turns")?
+    b.see("Alex Guest (guest)", "#turns")?
+    // Stop the queued turn created by approval so thread stays clean.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    guest.wait_for("live outcomes match the individual requests", "[...document.querySelector('#guest-proposals').children].some(e=>e.innerText.includes('attached guest note') && e.innerText.includes('Dismissed')) && [...document.querySelector('#guest-proposals').children].some(e=>e.innerText.includes('build logs') && e.innerText.includes('Sent'))")?
+    guest.see("Please check the build logs", "#turns")?
+    guest.see("Alex Guest", "#turns .from-guest")?
+    b.include_device(mut guest)?
+    guest.open("about:blank")?
+    b.proves("t3.threads.guest.write")
+    b.proves("t3.card.guest-messages")
+
+    b.step("Pausing guest links blocks access, and Stop sharing ends the link immediately")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Active guest shares")?
+    // Turning the workspace toggle off pauses all active guest links immediately.
+    b.click_for("shares.guest-toggle", .Text("Paused"))?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 403)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/guest/check/$th1", "", 403)?
+    // Turning it back on resumes access.
+    b.click_for("shares.guest-toggle", .Text("Enabled"))?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
+    // Click guest link from settings to open thread, make a new link (which ends old session), then stop from settings & dialog.
+    b.click_for("shares.guest-open", .Page("/t/$th1"))?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Stop sharing"))?
+    b.click_for("guest.stop", .Text("Stopped guest sharing."))?
+    // After Stop sharing, guest cookie is revoked (401).
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 401)?
+    // Create another link and stop it from Settings -> Shared links to cover shares.guest-stop too.
+    b.click_for("guest.create", .Text("Works once, in one browser, for 24 hours"))?
+    b.click_for("guest-share.close", .Gone("Works once"))?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Active guest shares")?
+    b.click_for("shares.guest-stop", .Gone("Active guest shares"))?
+    b.proves("t3.threads.guest.stop")
+}
+
+priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Create a project and two threads for copy, transcript, mention and prompt link checks")?
+    b.enter(w)?
+    let _ = b.call("Browser.grantPermissions", "{\"origin\":${quoted(w.origin)},\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Demo Repo")?
+    b.fill("project.url", "https://github.com/acme/demo")?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/"))?
+    let proj_url = decoded<str>(b.ask("location.pathname")?)?
+    let proj_id = proj_url.replace("/p/", "")
+
+    let res1 = w.command(by_cookie(w.cookie), "/api/start_thread", "{\"project\":\"$proj_id\",\"branch\":\"copy-alpha\",\"base\":\"main\",\"message\":\"Please review **bold** and `code` here.\"}", "")?
+    let th1 = json_at(res1.text, "id")?
+    if !th1.starts_with("th_") { fail Fault.Wrong("missing th1: ${res1.text}") }
+    let th2 = w.start_thread(proj_id, "Mention target beta thread", views_model(w))?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/rename", "title=Copy+Alpha+Thread", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/rename", "title=Mention+Beta+Thread", 204)?
+
+    b.step("Copy message Markdown and rich selection, plus thread id, link, path and reference")?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Please review")?
+    b.look("copy-thread")?
+    // Copy raw Markdown source from the message button.
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("message.copy", .Text("Copied."))?
+    let copied_md = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !copied_md.contains("**bold**") || !copied_md.contains("`code`") { fail Fault.Wrong("message.copy did not copy raw Markdown: $copied_md") }
+
+    // Select rendered rich text and verify copy event populates BOTH text/html and text/plain Markdown.
+    let sel_copy = decoded<str>(b.ask("""
+      (() => {
+        const p = document.querySelector('#main article.mine p');
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const store = {};
+        const dt = { setData: (k, v) => { store[k] = v }, getData: k => store[k] || '' };
+        const ev = new Event('copy', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', { value: dt });
+        p.dispatchEvent(ev);
+        sel.removeAllRanges();
+        return JSON.stringify(store);
+      })()
+    """)?)?
+    if !sel_copy.contains("<strong>bold</strong>") || !sel_copy.contains("**bold**") || !sel_copy.contains("`code`") { fail Fault.Wrong("selection copy did not provide both HTML and Markdown: $sel_copy") }
+    b.proves("t3.threads.copy.message")
+
+    // Copy thread link from thread menu and via Ctrl+Shift+C.
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("thread.menu", .Text("Copy link"))?
+    b.click_for("thread.copy-link", .Text("Copied."))?
+    let copied_link = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_link != "${w.origin}/t/$th1" { fail Fault.Wrong("thread.copy-link copied '$copied_link'") }
+    b.proves("t3.threads.copy.thread-link")
+
+    b.press("Control+Shift+C")?
+    b.wait_for("toast link copied", "document.getElementById('toasts').innerText.includes('Link copied.')")?
+    let ref_link = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if ref_link != "${w.origin}/t/$th1" { fail Fault.Wrong("Ctrl+Shift+C copied '$ref_link'") }
+
+    b.proves("t3.threads.copy.reference")
+
+    b.step("Download transcript and mention a thread via paste, @ completion, chip card and unlinked transcript")?
+    let tr = views_status(w, by_cookie(w.cookie), .Get, "/t/$th1/transcript", "", 200)?
+    if !tr.text.contains("# Copy Alpha Thread") || !tr.text.contains("Please review **bold**") { fail Fault.Wrong("transcript missing content: ${tr.text}") }
+    let _ = views_status(w, .Nobody, .Get, "/t/$th1/transcript", "", 401)?
+    b.click_for("thread.menu", .Text("Download transcript"))?
+    b.click_for("thread.transcript", .Gone("Download transcript"))?
+
+    b.open("${w.origin}/t/$th2")?
+    // Paste thread link into composer -> becomes thread chip.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        area.focus();
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { files: [], getData: t => t === 'text' ? ${quoted("${w.origin}/t/$th1")} : '' }
+        });
+        area.dispatchEvent(ev);
+      })()
+    """)?
+    b.wait_for("pasted link became chip", "document.querySelector('#composer [name=text]').value.includes('ichor:thread/$th1')")?
+    b.proves("t3.export.thread-link")
+
+    // Paste an external unlinked machine thread link -> attaches a .txt transcript file.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        area.focus();
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { files: [], getData: t => t === 'text' ? 'https://unlinked.example/t/th_remote99' : '' }
+        });
+        area.dispatchEvent(ev);
+      })()
+    """)?
+    b.wait_for("unlinked transcript attached", "document.getElementById('images').innerText.includes('thread-th_remote99.txt')")?
+    b.proves("t3.export.transcript")
+
+    // @ completion inserts thread chip, clicking chip opens its card, Open opens it in the right panel.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        if (area.replace) area.replace(0, area.value.length, '@Copy', 'set');
+        else { area.value = '@Copy'; area.selectionStart = area.selectionEnd = 5; }
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+      })()
+    """)?
+    b.wait_for("mention suggestion", "document.getElementById('suggest').innerText.includes('Copy Alpha Thread')")?
+    let _ = b.ask("document.querySelector('#suggest [role=option][data-value=\"$th1\"]')?.click()")?
+    b.wait_for("mention chip inserted", "document.querySelector('#composer [name=text]').value.includes('ichor:thread/$th1')")?
+    let _ = b.ask("document.querySelector('#composer .chp[data-value=\"$th1\"]')?.click()")?
+    b.wait_for("chip card", "!!document.querySelector('#chip-card [data-c=\"chip.open\"]')")?
+    b.click_for("chip.open", .Page("/t/$th1"))?
+    b.proves("t3.threads.mention.thread")
+
+    b.step("Create prompt links from composer and sent message")?
+    b.open("${w.origin}/t/$th1")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click("message.more")?
+    b.click_for("message.prompt-link", .Text("Copied."))?
+    let msg_pl = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !msg_pl.contains("/new?") || !msg_pl.contains("prompt=") { fail Fault.Wrong("message.prompt-link gave '$msg_pl'") }
+
+    b.fill("composer.text", "Audit the release checklist")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
+    b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
+    b.click_for("prompt-link.copy", .Text("Copied."))?
+    let comp_basic = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_basic.contains("/new?prompt=Audit") { fail Fault.Wrong("prompt-link.copy gave '$comp_basic'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
+    b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
+    b.click_for("prompt-link.copy-full", .Text("Copied."))?
+    let comp_full = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_full.contains("repo=") { fail Fault.Wrong("prompt-link.copy-full gave '$comp_full'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
+    b.click_for("composer.prompt-link", .Text("Copy link for this thread"))?
+    b.click_for("prompt-link.copy-thread", .Text("Copied."))?
+    let comp_thread = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_thread.contains("/t/$th1?prompt=") { fail Fault.Wrong("prompt-link.copy-thread gave '$comp_thread'") }
+    b.proves("t3.threads.prompt-link.create")
+
+    b.step("Open prompt link fills the workspace chat composer with invisible char stripping, unknown model fallback and missing repo options")?
+    b.open("${w.origin}/new?prompt=Hello%E2%80%8Bworld&repo=acme/missing-repo&provider=fake&model=ghost")?
+    b.see("Removed 1 invisible character")?
+    b.see("is not available here")?
+    b.see("Repository not found locally")?
+    b.look("prompt-link-open")?
+    let prefilled = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if prefilled != "Helloworld" { fail Fault.Wrong("prompt link prefill expected 'Helloworld', got '$prefilled'") }
+    // Composer targets the workspace's single bot chat (/t/<chat>/say), never a manual new thread!
+    let pl_post = decoded<str>(b.ask("document.getElementById('composer')?.dataset.post || ''")?)?
+    if !pl_post.starts_with("/t/th_") || !pl_post.ends_with("/say") { fail Fault.Wrong("prompt link composer should target workspace chat /t/<id>/say, got '$pl_post'") }
+    b.click_for("prompt-link.clone", .Page("/p?url="))?
+    let clone_val = decoded<str>(b.ask("document.querySelector('[data-c=\"project.url\"]').value")?)?
+    if !clone_val.contains("acme/missing-repo") { fail Fault.Wrong("Clone form did not prefill URL: '$clone_val'") }
+    b.open("${w.origin}/new?prompt=Matched+task&repo=acme/demo")?
+    b.see("Review before sending")?
+    b.proves("t3.threads.prompt-link.open")
+
+    b.step("Copy the ID, branch, path and link of a project thread")?
+    b.open("${w.origin}/t/$th1")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu id", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Branch"))?
+    b.click_for("copy.id", .Text("Copied."))?
+    let copied_id = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_id != th1 { fail Fault.Wrong("copy.id copied '$copied_id' instead of '$th1'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu branch", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Branch"))?
+    b.click_for("copy.branch", .Text("Copied."))?
+    let copied_branch = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_branch != "copy-alpha" { fail Fault.Wrong("copy.branch copied '$copied_branch'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu path", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Path"))?
+    b.click_for("copy.path", .Text("Copied."))?
+    let copied_path = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !copied_path.contains(th1) { fail Fault.Wrong("copy.path copied '$copied_path'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu link", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Link"))?
+    b.click_for("copy.link", .Text("Copied."))?
+    b.proves("t3.threads.copy.other")
+
+    b.step("Thread prompt link prefills empty composer and asks before replacing an existing draft")?
+    let _ = b.ask("localStorage.removeItem('draft:$th2:'); localStorage.removeItem('draft:$th2::more')")?
+    b.open("${w.origin}/t/$th2?prompt=First+draft+prompt")?
+    b.wait_for("empty draft prefilled", "document.querySelector('#composer [name=text]').value === 'First draft prompt'")?
+    b.open("${w.origin}/t/$th2?prompt=Second+prompt+proposal")?
+    b.wait_for("replace/keep note", "!!document.querySelector('[data-c=\"prompt-link.keep\"]')")?
+    b.click_for("prompt-link.keep", .Gone("already have a draft"))?
+    let kept_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if kept_val != "First draft prompt" { fail Fault.Wrong("Keep my draft failed: '$kept_val'") }
+    b.open("${w.origin}/e/local/$th2?prompt=Replaced+draft+prompt")?
+    b.wait_for("replace/keep note 2", "!!document.querySelector('[data-c=\"prompt-link.replace\"]')")?
+    b.click_for("prompt-link.replace", .Gone("already have a draft"))?
+    let rep_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if rep_val != "Replaced draft prompt" { fail Fault.Wrong("Replace draft failed: '$rep_val'") }
+    b.proves("t3.threads.prompt-link.thread")
+    b.proves("t3.composer.open-prompt-link")
+}
+
+priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Search in a long thread across unloaded turns, and search messages with quotes, accents and typos")?
+    b.enter(w)?
+    // Create a thread with 32 turns so turn #1 is outside the initial 30-turn window.
+    let th_long = w.start_thread("-", "ANCIENT_TURN_ONE_MARKER and café nebula lantern exact phrase", views_model(w))?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/rename", "title=Nebula+Archive+Thread", 204)?
+    for n in 2..33 {
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/say", "text=Filler+turn+number+$n+with+nebula+and+lantern+far+apart", 200)?
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+    }
+
+    // Open th_long: ANCIENT_TURN_ONE_MARKER is not initially in the DOM (>30 turns old).
+    b.open("${w.origin}/t/$th_long")?
+    let in_dom_before = decoded<bool>(b.ask("document.getElementById('scroll').innerText.includes('ANCIENT_TURN_ONE_MARKER')")?)?
+    if in_dom_before { fail Fault.Wrong("turn 1 should not be in initial 30-turn DOM window") }
+    // Press Ctrl+F, search for ANCIENT_TURN_ONE_MARKER -> fetches ?all=1 and reveals it!
+    b.press("Control+f")?
+    b.wait_for("find bar opened", "document.getElementById('find-bar').checkVisibility()")?
+    b.fill("find.text", "ANCIENT_TURN_ONE_MARKER")?
+    b.wait_for("loaded older turn via find", "document.getElementById('find-bar').innerText.includes('1 of 1') && document.getElementById('scroll').innerText.includes('ANCIENT_TURN_ONE_MARKER')")?
+    // Also test next/previous over multiple matches and close.
+    b.fill("find.text", "Filler turn")?
+    b.wait_for("multiple matches", "document.getElementById('find-bar').innerText.includes('of 31')")?
+    b.click_for("find.previous", .Any)?
+    b.click_for("find.next", .Any)?
+    b.click_for("find.close", .Gone("of 31"))?
+    b.proves("t3.threads.search.in-thread")
+
+    // Search messages on /search: exact phrase in quotes, accent folding, 1-typo tolerance, and opening with find open!
+    b.open("${w.origin}/search?q=%22nebula+lantern%22&sort=best")?
+    b.see("Nebula Archive Thread")?
+    b.see("ANCIENT_TURN_ONE_MARKER")?
+    // One-typo tolerance (lanterz -> lantern) and accent folding (cafe -> café).
+    b.open("${w.origin}/search?q=cafe+lanterz")?
+    b.see("Nebula Archive Thread")?
+    // Clicking search hit opens thread at that message WITH find bar open!
+    b.click_for("search.hit", .Page("/t/$th_long"))?
+    b.wait_for("find bar auto-opened from search hit", "document.getElementById('find-bar').checkVisibility()")?
+    b.click_for("find.close", .Any)?
+    b.proves("t3.threads.search.messages")
+
+    b.step("Search finds a thread by its title")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Copy Alpha")?
+    b.pick("palette.thread", "Copy Alpha Thread", .Page("/t/"))?
+    b.proves("t3.threads.search.threads")
+
+    b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
+    b.open(w.origin)?
+    b.wait_for("the workspace chat has a composer", "!!document.querySelector('#composer[data-thread^=\"th_\"]')")?
+    let chat_path = decoded<str>(b.ask("location.pathname")?)?
+    b.fill("composer.text", "Draft sync alpha notes")?
+    b.open("${w.origin}$chat_path")?
+    let kept_text = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if kept_text != "Draft sync alpha notes" { fail Fault.Wrong("draft did not persist: text='$kept_text'") }
+    // Simulate cross-tab storage event and verify open composer syncs immediately.
+    let _ = b.ask("""
+      (() => {
+        const k = document.getElementById('composer').dataset.draft;
+        localStorage.setItem(k, 'Cross-tab synced draft');
+        window.dispatchEvent(new StorageEvent('storage', { key: k, newValue: 'Cross-tab synced draft', storageArea: localStorage }));
+      })()
+    """)?
+    b.wait_for("cross-tab draft synced", "document.querySelector('#composer [name=text]').value === 'Cross-tab synced draft'")?
+    // Clear draft cleanly and confirm no sidebar drafts container exists.
+    let _ = b.ask("const a = document.querySelector('#composer [name=text]'); if (a.replace) a.replace(0, a.value.length, '', 'set'); else a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true }))")?
+    if decoded<bool>(b.ask("!!document.getElementById('side-drafts') || !!document.querySelector('[data-c=\"side.new\"]')")?)? {
+        fail Fault.Wrong("removed side-drafts or side.new still present in sidebar")
+    }
+    b.proves("t3.threads.draft.keep")
+
+    b.step("Worktree setup progress card shows failure output, retry, cancel and without-setup")?
+    let setup_model = views_model(w)
+    if setup_model.is_empty() { fail Fault.Missing("The worker needs an approved signed-in provider to dispatch worktree setup") }
+    // Create a tiny real git repo locally with a failing setup command so setup card runs on the real worker!
+    let setup_repo = "${w.folder}/setup-repo"
+    let _ = run_git_init(setup_repo)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Setup Repo")?
+    b.fill("project.url", setup_repo)?
+    b.fill("project.base", "main")?
+    b.fill("project.setup", "echo SETUP_MARKER_FAIL && exit 1")?
+    b.click_for("project.save", .Page("/p/"))?
+    let setup_proj_url = decoded<str>(b.ask("location.pathname")?)?
+    let setup_proj_id = setup_proj_url.replace("/p/", "")
+
+    // Resume servers so real worker runs the setup script, then verify setup card + retry + start without it!
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+
+    let setup_res = views_post_json_auth(w, w.cookie, "/api/threads", "{\"project\":\"$setup_proj_id\",\"title\":\"Run setup script test\",\"model\":\"$setup_model\",\"worktree\":true,\"prompt\":\"Run setup script test\"}")?
+    if setup_res.status != 200 { fail Fault.Wrong("could not start setup test thread: ${setup_res.text}") }
+    let setup_tid = extract_json_field(setup_res.text, "id")
+    b.open("${w.origin}/t/$setup_tid")?
+    b.wait_for("setup failed card shown", "document.getElementById('cards').innerText.includes('The folder could not be prepared') && document.getElementById('cards').innerText.includes('SETUP_MARKER_FAIL')")?
+    b.click_for("setup.retry", .Any)?
+    b.wait_for("setup failed again after retry", "document.getElementById('cards').innerText.includes('The folder could not be prepared')")?
+    b.click_for("setup.without", .Gone("The folder could not be prepared"))?
+    let setup_tid = decoded<str>(b.ask("location.pathname")?)?.replace("/t/", "")
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$setup_tid/stop", "", 204)?
+    b.proves("t3.threads.new.setup-progress")
+
+    b.step("Test /goal command lifecycle and live t3_thread_search agent tool")?
+    let model = views_model(w)
+    if !model.is_empty() {
+        let saved_patience = b.patience_ms
+        b.patience_ms = 60_000
+        // Live /goal test + pause/resume/clear controls.
+        let _ = views_post_json_auth(w, w.cookie, "/api/threads/$th_long/model", "{\"model\":\"$model\"}")?
+        b.open("${w.origin}/t/$th_long")?
+        b.wait_for("the approved model is still selected", "document.querySelector('#head')?.dataset.model === ${quoted(model)}")?
+        b.fill("composer.text", "/goal Say exactly GOAL_REACHED and [GOAL_MET]")?
+        b.press("Enter")?
+        b.wait_for("goal card or met notice", "document.getElementById('turns').innerText.includes('Goal set:')")?
+        b.wait_for("goal met automatically", "document.getElementById('turns').innerText.includes('Goal met:')")?
+
+        // Pause servers so we can cleanly test /goal status, pause, resume, clear and interrupt without burning turns.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Pause", .Text("Resume"))?
+        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+        b.open("${w.origin}/t/$th_long")?
+        b.fill("composer.text", "/goal First paused goal")?
+        b.press("Enter")?
+        b.wait_for("goal card active", "!!document.querySelector('[data-c=\"goal.pause\"]')")?
+        b.click_for("goal.pause", .Text("Goal paused:"))?
+        b.click_for("goal.resume", .Text("Goal resumed:"))?
+        // New goal interrupts running/queued turn!
+        b.fill("composer.text", "/goal Second interrupting goal")?
+        b.press("Enter")?
+        b.wait_for("second goal set", "document.getElementById('turns').innerText.includes('Second interrupting goal')")?
+        b.fill("composer.text", "/goal ")?
+        b.press("Enter")?
+        b.wait_for("goal status shown", "document.getElementById('turns').innerText.includes('Current goal')")?
+        b.click_for("goal.clear", .Text("Goal cleared."))?
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+        b.proves("t3.threads.goal.command")
+
+        // Resume servers for live t3_thread_search agent tool call!
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+        let _ = b.start_thread(w, "-", "Call the t3_thread_search tool with query \"ANCIENT_TURN_ONE_MARKER\" and all_projects true, then reply with the matching thread id only.", model)?
+        b.wait_for("model found thread via t3_thread_search", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('$th_long'))")?
+        b.proves("t3.threads.search.agent-tool")
+        b.patience_ms = saved_patience
+
+        // Pause servers again cleanly.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Pause", .Text("Resume"))?
+        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    }
+}
+
+priv fn run_git_init(dir: str) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "mkdir -p '$dir' && cd '$dir' && git init -b main && git config user.email test@example.com && git config user.name Test && echo hi > README.md && git add README.md && git commit -m init"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git init failed: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("git init failed: ${out.stderr}") }
+    dir.clone()
+}
+
+priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Share a text into a thread")?
+    b.enter(w)?
+    let th_m1 = w.start_thread("-", "Shared things", views_model(w))?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/stop", "", 204)?
+    // Verify Web Share Target (/share-into) puts shared text/URL into a chosen thread (native feature, web form).
+    b.open("${w.origin}/share-into?title=Bug+report&text=Shared+from+phone&url=https://example.com/1")?
+    b.see("Share into a thread")?
+    b.fill("share-into.text", "Shared from phone https://example.com/1")?
+    b.choose("share-into.target", th_m1)?
+    b.click_for("share-into.open", .Page("/t/$th_m1"))?
+
+    b.step("Switch MCP servers and skills per thread via API")?
+    // The skill of workflows is a real one to switch per thread.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/skill", "", 200)?
+    let tools_before = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$th_m1/tools", "", 200)?
+    if !tools_before.text.contains("ichor-workflows") || !tools_before.text.contains("\"enabled\":true") {
+        fail Fault.Wrong("expected ichor-workflows enabled by default: ${tools_before.text}")
+    }
+    let _ = views_status(w, .Nobody, .Get, "/api/threads/$th_m1/tools", "", 401)?
+    let tools_off = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"ichor-workflows\":false}}")?
+    if !tools_off.text.contains("\"enabled\":false") || !tools_off.text.contains("\"override_state\":\"off\"") {
+        fail Fault.Wrong("per-thread override off did not apply: ${tools_off.text}")
+    }
+    let tools_reset = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"ichor-workflows\":null}}")?
+    if !tools_reset.text.contains("\"enabled\":true") || !tools_reset.text.contains("\"override_state\":\"\"") {
+        fail Fault.Wrong("per-thread override reset did not restore default: ${tools_reset.text}")
+    }
+    b.proves("t3.threads.tools.per-thread")
+
+}
+
+priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try {
+                let ask = http.ClientRequest.new(.Post, "${w.origin}$path")
+                    .with_header("Origin", w.origin)?
+                    .with_header("Cookie", "ichor_session=$cookie")?
+                    .with_header("Content-Type", "application/json")?
+                    .with_text_body(body)
+                    .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                let answer = http.Client.execute(ask)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
+            } catch { _ => fail Fault.Wrong("Ichor did not answer to a JSON request to $path") }
+        }
+    }
+}
+
+priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Fresh installation shows Welcome guide leading to creating the first workspace with its repositories")?
+    b.see("Welcome to Ichor")?
+    b.click_for("home.welcome", .Page("/welcome"))?
+    b.see("1. Set up agents")?
+    b.see("2. Create your first workspace")?
+    b.see("3. Import old conversations")?
+    b.see("4. Connect your phone")?
+    b.see("@anthropic-ai/claude-code")?
+    b.see("@openai/codex")?
+    if !views_model(w).is_empty() {
+        b.wait_for("worker reported ready agents on welcome", "document.body.innerText.includes('Ready')")?
+    }
+    b.look("welcome")?
+    b.click("welcome.agent-toggle")?
+
+    // Phone pairing QR code + one-time pairing code generation and copy.
+    b.wait_for("phone QR code present", "!!document.querySelector('[data-qr]')")?
+    b.click_for("welcome.pair", .Text("Phone pairing code"))?
+    let pair_url = decoded<str>(b.ask("document.getElementById('welcome-pair-link')?.textContent || ''")?)?
+    if !pair_url.contains("/pair#c=") { fail Fault.Wrong("welcome pairing link missing /pair#c=: $pair_url") }
+    b.click_for("welcome.pair-copy", .Text("Copied"))?
+    b.proves("t3.threads.welcome.phone")
+
+    // Agent setup controls: Set up all, Cancel if queued, Other ways to sign in, All providers.
+    b.click("welcome.setup-all")?
+    if decoded<bool>(b.ask("!!document.querySelector('[data-c=\"welcome.cancel-all\"]')")?)? {
+        b.click_for("welcome.cancel-all", .Text("Setup cancelled."))?
+    }
+    b.click_for("welcome.other-signin", .Page("/settings/accounts"))?
+    b.open("${w.origin}/welcome")?
+    b.click_for("welcome.providers", .Page("/settings/providers"))?
+    b.open("${w.origin}/welcome")?
+    b.proves("t3.threads.welcome.agents")
+
+    // Home link returns before finishing onboarding, so fresh banner is still shown; dismiss it.
+    b.click_for("welcome.home", .Page("/"))?
+    b.see("Welcome to Ichor")?
+    b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
+    // Before a workspace exists, the home page leads to creating one or adding repositories.
+    b.click_for("home.projects", .Page("/p"))?
+    b.open(w.origin)?
+    b.click_for("home.setup", .Page("/welcome"))?
+
+    // Reopen Welcome from Settings -> About -> Guided setup, create the first workspace with its repository!
+    b.open("${w.origin}/settings/about")?
+    b.click_for("about.onboarding", .Page("/welcome"))?
+    b.fill("welcome.ws-name", "Bryta")?
+    b.fill("welcome.ws-repos", "https://github.com/acme/bryta-web")?
+    b.fill("welcome.ws-base", "main")?
+    b.click_for("welcome.ws-create", .Page("/t/th_"))?
+    b.see("Bryta")?
+    b.open("${w.origin}/welcome")?
+    b.see("Bryta")?
+    b.see("bryta-web")?
+    b.click_for("welcome.open-chat", .Page("/t/th_"))?
+    // Visiting / now opens the workspace's single bot chat directly (no manual New thread page).
+    b.open(w.origin)?
+    b.wait_for("root opens workspace chat", "location.pathname.startsWith('/t/th_') || document.getElementById('head')?.innerText.includes('Bryta')")?
+
+    // Test Start without an agent and Start from /welcome.
+    b.open("${w.origin}/welcome")?
+    b.click_for("welcome.skip", .Page("/t/th_"))?
+    b.open("${w.origin}/welcome")?
+    let start_disabled = decoded<bool>(b.ask("!!document.querySelector('[data-c=\"welcome.start\"]')?.disabled")?)?
+    if !start_disabled {
+        b.click_for("welcome.start", .Page("/t/th_"))?
+    }
+    b.proves("t3.threads.welcome.page")
+}
+
+pub fn extract_ichor_token(html: str) -> str {
+    let parts = html.split("ichor_")
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].clone()
+    let out = "ichor_"
+    for i in 0..rest.len() {
+        let ch = rest.byte(i)
+        if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+            out.push(rest[i..i + 1].clone())
+        } else { break }
+    }
+    out
+}
+
+priv fn run_shell_ok(script: str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", script.clone()]
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("shell helper failed to run") }
+    if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
+}
+
+pub fn run_ichor_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("out/journey/bin/ichor-brain")
+    cmd.args = args.clone()
+    cmd.env = .Some(["ICHOR_ORIGIN=${w.origin}", "ICHOR_TOKEN_FILE=$token_file"])
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("could not run out/journey/bin/ichor-brain") }
+    let code: i64 = match out.status { .Code { code: c } => c.to_i64(), .Signal { number } => 128 + number.to_i64(), _ => 1 }
+    (code, out.stdout, out.stderr)
+}
+
+priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    // Ensure workers are resumed before scanning/importing and CLI tests.
+    let model = views_model(w)
+    open_settings(mut b, "servers", "/settings/servers")?
+    while decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume'))")?)? {
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    }
+
+    b.step("Chat banner offers Set up when a thread's agent is not installed or signed in")?
+    let unconf_res = views_post_json_auth(w, w.cookie, "/api/threads", "{\"title\":\"OpenCode Banner Check\",\"model\":\"opencode/demo\"}")?
+    if unconf_res.status != 200 { fail Fault.Wrong("could not create opencode thread: ${unconf_res.text}") }
+    let unconf_id = extract_json_field(unconf_res.text, "id")
+    b.open("${w.origin}/t/$unconf_id")?
+    b.see("OpenCode")?
+    b.click_for("accounts.setup", .Page("/welcome?agent=opencode"))?
+    b.see("Installer: opencode-ai")?
+    b.wait_for("provider setup is expanded", "document.querySelector('details[data-agent=opencode]')?.open")?
+    b.proves("t3.threads.welcome.from-chat")
+
+    import_project_sessions(mut b, w)?
+    views_cli_steps(mut b, w, model)?
+}
+
+pub fn import_project_sessions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Scan and import Claude Code and Codex CLI projects and conversations from a worker")?
+    let cli_home = "${w.folder}/cli-home"
+    let repos_dir = "${w.folder}/cli-repos"
+    let alpha_repo = "$repos_dir/alpha-app"
+    let alpha_wt = "$repos_dir/alpha-wt"
+    let beta_repo = "$repos_dir/beta-lib"
+    let downloads_dir = "$cli_home/Downloads"
+    run_shell_ok(std.text.join([
+        "mkdir -p '$alpha_repo' '$beta_repo' '$downloads_dir' '$cli_home/.claude/projects/demo' '$cli_home/.codex/sessions/2026'",
+        "git -C '$alpha_repo' init -b main >/dev/null 2>&1",
+        "git -C '$alpha_repo' config user.email test@example.com",
+        "git -C '$alpha_repo' config user.name Test",
+        "echo alpha > '$alpha_repo/README.md'",
+        "git -C '$alpha_repo' add .",
+        "git -C '$alpha_repo' commit -m init >/dev/null 2>&1",
+        "git -C '$alpha_repo' worktree add -b feat-wt '$alpha_wt' >/dev/null 2>&1",
+        "git -C '$beta_repo' init -b main >/dev/null 2>&1",
+        "git -C '$beta_repo' config user.email test@example.com",
+        "git -C '$beta_repo' config user.name Test",
+        "echo beta > '$beta_repo/README.md'",
+        "git -C '$beta_repo' add .",
+        "git -C '$beta_repo' commit -m init >/dev/null 2>&1",
+    ], " && "))?
+    // Claude session 1 in alpha-app (with tool_use that must be stripped)
+    let c1 = std.text.join([
+        "{\"type\":\"summary\",\"summary\":\"Fix login cookies\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\"}",
+        "{\"type\":\"user\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\",\"message\":{\"role\":\"user\",\"content\":\"Why are login cookies dropped?\"}}",
+        "{\"type\":\"assistant\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"name\":\"bash\",\"text\":\"TOOL_SECRET_STRIPPED\"},{\"type\":\"text\",\"text\":\"Set SameSite=Lax on the session cookie.\"}]}}",
+        "",
+    ], "\n")
+    // Claude session 2 in alpha-wt (worktree -> must map to alpha-app main checkout!)
+    let c2 = std.text.join([
+        "{\"type\":\"summary\",\"summary\":\"Refactor router\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\"}",
+        "{\"type\":\"user\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\",\"message\":{\"role\":\"user\",\"content\":\"Split the router handlers cleanly.\"}}",
+        "{\"type\":\"assistant\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\",\"message\":{\"role\":\"assistant\",\"content\":\"Done splitting router handlers.\"}}",
+        "",
+    ], "\n")
+    // Malformed Claude file -> must be counted as broken
+    let broken = "{{{ this is completely invalid jsonl\n"
+    // Include enough earlier user messages to verify that the newest 199 and the first survive.
+    let early = ""
+    for n in 1..=205 {
+        early.push("{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Health check note $n.\"}]}}\n")
+    }
+    // Codex session 1 in alpha-app -> gives alpha-app 3 recent conversations -> preselected!
+    let x1 = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-real-sess-99\",\"cwd\":\"$alpha_repo\",\"title\":\"Add health check\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Add a /healthz endpoint.\"}]}}",
+        early,
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"exec\",\"text\":\"TOOL_CALL_STRIPPED\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Added /healthz returning 200 OK.\"}]}}",
+        "",
+    ], "\n")
+    // Codex session in beta-lib (only 1 conversation -> not preselected, visible via Review all)
+    let xb = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-beta-1\",\"cwd\":\"$beta_repo\",\"title\":\"Beta docs\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Write README for beta-lib.\"}]}}",
+        "",
+    ], "\n")
+    // Codex session in Downloads -> MUST be excluded!
+    let xd = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-dl-1\",\"cwd\":\"$downloads_dir\",\"title\":\"Downloads junk\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Should never be offered.\"}]}}",
+        "",
+    ], "\n")
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/claude-sess-1.jsonl", std.bytes.of_str(c1)) catch { _ => fail Fault.Wrong("write c1 failed") }
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/claude-sess-2.jsonl", std.bytes.of_str(c2)) catch { _ => fail Fault.Wrong("write c2 failed") }
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/broken.jsonl", std.bytes.of_str(broken)) catch { _ => fail Fault.Wrong("write broken failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-1.jsonl", std.bytes.of_str(x1)) catch { _ => fail Fault.Wrong("write x1 failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-beta.jsonl", std.bytes.of_str(xb)) catch { _ => fail Fault.Wrong("write xb failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-dl.jsonl", std.bytes.of_str(xd)) catch { _ => fail Fault.Wrong("write xd failed") }
+
+    // Scan the temporary CLI home on the worker from Settings, Projects.
+    b.open("${w.origin}/settings/projects")?
+    b.fill("import.root", cli_home)?
+    b.click_for("import.scan", .Text("Found 2 project(s)"))?
+    b.see("alpha-app")?
+    b.see("Active repo")?
+    let box_before = decoded<str>(b.ask("document.querySelector('[id^=\"import-box-\"]')?.innerText || ''")?)?
+    if box_before.contains("Downloads") { fail Fault.Wrong("Downloads should be excluded from scan: $box_before") }
+    if box_before.contains("beta-lib") { fail Fault.Wrong("beta-lib (<3 conversations) should wait for Review all: $box_before") }
+    // Click Review all -> beta-lib appears; click again -> back to preselected only.
+    b.click_for("import.review-all", .Text("beta-lib"))?
+    b.click_for("import.review-all", .Gone("beta-lib"))?
+    // Toggle alpha-app checkbox off and back on so import.pick is exercised, then run Pass 1.
+    b.click("import.pick")?
+    b.click("import.pick")?
+    b.proves("t3.threads.import.scan")
+
+    b.click_for("import.run", .Text("Imported 3 conversation(s) (0 skipped, 1 broken)"))?
+    // Verify imported threads via API: titles, messages without tool calls, and real CLI session ID preserved!
+    let list_after = views_status(w, by_cookie(w.cookie), .Get, "/api/threads", "", 200)?
+    if !list_after.text.contains("Fix login cookies") || !list_after.text.contains("Refactor router") || !list_after.text.contains("Add health check") {
+        fail Fault.Wrong("imported threads missing from list: ${list_after.text}")
+    }
+    // Check Add health check thread details for real session ID & stripped tool call.
+    let imported_codex_id = find_thread_id_by_title(list_after.text, "Add health check")
+    if imported_codex_id.is_empty() { fail Fault.Wrong("could not find imported Codex thread id") }
+    let detail_codex = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$imported_codex_id?limit=250", "", 200)?
+    let detail = std.json.Value.parse(detail_codex.text) catch { _ => fail Fault.Wrong("Invalid imported conversation") }
+    let messages = brain.jpart(detail, "messages")
+    if messages.len() != 200 || !detail_codex.text.contains("Add a /healthz endpoint.") || detail_codex.text.contains("Health check note 1.") || !detail_codex.text.contains("Health check note 205.") {
+        fail Fault.Wrong("Import did not retain the first prompt and newest 199 messages")
+    }
+    if !detail_codex.text.contains("codex-real-sess-99") || !detail_codex.text.contains("Added /healthz returning 200 OK.") || detail_codex.text.contains("TOOL_CALL_STRIPPED") {
+        fail Fault.Wrong("imported Codex thread content wrong: ${detail_codex.text}")
+    }
+    // Pass 2: already-imported sessions are skipped and broken file is still counted.
+    b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 1 broken)"))?
+    b.proves("t3.threads.import.conversations")
+    b.step("Import at most 100 new conversations per repository and continue from the next one")?
+    for n in 1..=101 {
+        let meta = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"notes-$n\",\"cwd\":\"$alpha_repo\",\"title\":\"Note $n\"}}"
+        let note = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Check entry $n.\"}]}}"
+        w.write("cli-home/.codex/sessions/2026/note-$n.jsonl", "$meta\n$note\n")?
+    }
+    b.click_for("import.run", .Text("Imported 100 conversation(s) (3 skipped, 1 broken). 1 remaining"))?
+    b.click_for("import.run", .Text("Imported 1 conversation(s) (103 skipped, 1 broken)"))?
+    b.click_for("import.run", .Text("Imported 0 conversation(s) (104 skipped, 1 broken)"))?
+    b.proves("t3.onboarding.import-projects")
+    b.step("Open the imported repository and find its conversations")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "alpha-app", .Page("/p/pr_"))?
+    for title in ["Fix login cookies", "Refactor router", "Add health check"] { b.see(title, "#main")? }
+    b.proves("t3.projects.import-sessions")
+}
+
+priv fn views_cli_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Manage threads from the command line (list, start, show, set-model, send --fresh --wait --json --output-schema)")?
+    // Unauthenticated API request must be rejected with 401.
+    let _ = views_status(w, .Nobody, .Get, "/api/threads", "", 401)?
+    // Mint a real Bearer token via /settings/devices/token.
+    let tok_res = views_status(w, by_cookie(w.cookie), .Post, "/settings/devices/token", "label=CLI+runner&days=7&preset=usual", 200)?
+    let cli_token = extract_ichor_token(tok_res.text)
+    if !cli_token.starts_with("ichor_") { fail Fault.Wrong("could not mint CLI token: ${brain.short(tok_res.text, 200)}") }
+    let token_file = "${w.folder}/cli.token"
+    std.sys.Fs.write(token_file, std.bytes.of_str(cli_token)) catch { _ => fail Fault.Wrong("could not write cli.token") }
+
+    // 1. ichor-brain thread start (--project, --title, --worktree, --branch, --json)
+    let (sc, sout, serr) = run_ichor_cli(w, token_file, ["thread", "start", "--project", "alpha-app", "--title", "CLI Script Thread", "--worktree", "--branch", "main", "--json"])?
+    if sc != 0 { fail Fault.Wrong("cli thread start failed ($sc): $serr") }
+    let cli_tid = extract_json_field(sout, "id")
+    if !cli_tid.starts_with("th_") || !sout.contains("CLI Script Thread") || !sout.contains("alpha-app") {
+        fail Fault.Wrong("cli thread start output unexpected: $sout")
+    }
+    // 2. ichor-brain thread list --json
+    let (lc, lout, lerr) = run_ichor_cli(w, token_file, ["thread", "list", "--json"])?
+    if lc != 0 || !lout.contains(cli_tid) || !lout.contains("CLI Script Thread") {
+        fail Fault.Wrong("cli thread list failed ($lc): $lout $lerr")
+    }
+    // 3. ichor-brain thread set-model
+    let chosen_model = if !model.is_empty() { model.clone() } else { "codex/gpt-6-luna" }
+    let (mc, mout, merr) = run_ichor_cli(w, token_file, ["thread", "set-model", cli_tid.clone(), chosen_model.clone(), "--json"])?
+    if mc != 0 { fail Fault.Wrong("cli thread set-model failed ($mc): $merr") }
+    if !mout.contains(chosen_model.split("/").get_cloned(1) ?? "") { fail Fault.Wrong("cli set-model did not update model: $mout") }
+
+    // 4. ichor-brain thread send (--fresh, --wait, --json, --output-schema) + show (last 10 messages)
+    if !model.is_empty() {
+        let schema = "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}},\"required\":[\"ok\"]}"
+        let (ec, eout, eerr) = run_ichor_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--wait", "--json", "--output-schema", schema, "Reply with the exact JSON {\"ok\":true}"])?
+        if ec != 0 || !eout.contains("\\\"ok\\\"") || !eout.contains("true") {
+            fail Fault.Wrong("cli thread send --wait --output-schema failed ($ec): $eout $eerr")
+        }
+    } else {
+        let (ec, eout, eerr) = run_ichor_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--json", "Hello from CLI"])?
+        if ec != 0 || !eout.contains("Hello from CLI") { fail Fault.Wrong("cli thread send failed ($ec): $eout $eerr") }
+    }
+    let (shc, shout, sherr) = run_ichor_cli(w, token_file, ["thread", "show", cli_tid.clone(), "--json"])?
+    if shc != 0 || !shout.contains(cli_tid) || !shout.contains("\"messages\"") {
+        fail Fault.Wrong("cli thread show failed ($shc): $shout $sherr")
+    }
+    b.proves("t3.threads.cli.thread")
+}
+
+priv fn extract_json_field(json: str, key: str) -> str {
+    let needle = "\"$key\":\""
+    let parts = json.split(needle)
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].clone()
+    let cut = (try rest.find("\"")).ok() ?? rest.len()
+    rest[0..cut].clone()
+}
+
+priv fn find_thread_id_by_title(list_json: str, title: str) -> str {
+    let chunks = list_json.split("{\"id\":\"")
+    for i in 1..chunks.len() {
+        let chunk = chunks[i].clone()
+        if chunk.contains("\"title\":\"$title\"") {
+            let cut = (try chunk.find("\"")).ok() ?? 0
+            return chunk[0..cut].clone()
+        }
+    }
+    ""
+}

@@ -1,0 +1,99 @@
+/// CLI and browser use the same access checks and the same serialized stream.
+/// Never resubmit a write when its outcome is unknown.
+namespace brain
+
+priv fn ops_request(origin: str, token: str, path: str, post: bool = false) -> Option<str> needs { http.Client } {
+    let result: Option<str> = try {
+        let req = http.ClientRequest.new(if post { .Post } else { .Get }, "$origin$path").with_bearer(token)?.with_timeout(http.ClientTimeout { total_ms: 15_000 })
+        let answer = http.Client.execute(req)?
+        if answer.status != 200 { return .None }
+        answer.text()?
+    }
+    result
+}
+
+priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
+    let id = ""
+    let usage = "Usage: ichor-brain doctor [--json] [--strict] [--dry-run] [--remove-backup ID [--fix]]"
+    for i in 1..args.len() {
+        if args[i - 1] == "--remove-backup" { continue }
+        match args[i] {
+            "--remove-backup" => {
+                if !id.is_empty() { std.sys.Stdio.eprintln(usage); return 2 }
+                id = args.get_cloned(i + 1) ?? ""
+                if !backup_id(id) { std.sys.Stdio.eprintln(usage); return 2 }
+            }
+            "--strict" | "--json" | "--dry-run" | "--fix" => ()
+            _ => { std.sys.Stdio.eprintln(usage); return 2 }
+        }
+    }
+    if args.contains("--fix") && id.is_empty() { std.sys.Stdio.eprintln("Choose an old backup with --remove-backup ID first."); return 2 }
+    if !id.is_empty() {
+        let copies = ops_request(origin, token, "/api/backups") ?? ""
+        let .Ok(list) = try std.json.decode<BackupStatus>(copies) else { std.sys.Stdio.eprintln("Cannot read the backup list."); return 2 }
+        let backups = Backups { copies: list.copies.clone() }
+        if !backups.can_prune(id) { std.sys.Stdio.eprintln("Choose an existing backup older than the two most recent ones."); return 2 }
+        if args.contains("--fix") && !args.contains("--dry-run") { return ops_backup_cli("prune", id, origin, token) }
+    }
+    let strict = args.contains("--strict")
+    let json = ops_request(origin, token, "/api/doctor?strict=$strict") ?? ""
+    let report = std.json.decode<OpsReport>(json) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("Could not read the report. Check the address and maintenance token."); return 2 } }
+    let text = ""
+    if args.contains("--json") { text = "$json\n" }
+    else {
+        text.push("Storage: ${report.storage.documents} documents at last backup, ${report.storage.encrypted_bytes} encrypted bytes, ${report.storage.reclaimable_bytes} bytes in older copies. TerraScale manages compaction.\n")
+        if !id.is_empty() { text.push("Dry run: verify the newest copy, then remove $id. Use --fix to apply.\n") }
+        for item in report.checks {
+            let state = if item.ready { "Ready" } else if item.optional { "Optional" } else { "Check" }
+            text.push("$state\t${item.name}\t${item.hint}\n")
+        }
+    }
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => return 2 }
+    if report.ok { 0 } else { 1 }
+}
+
+pub fn ops_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
+    let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
+    if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) || origin.split("://")[1].contains("/") {
+        std.sys.Stdio.eprintln("Use ICHOR_ORIGIN (HTTPS or local) and ICHOR_TOKEN_FILE with a token from Settings, Backups.")
+        return 2
+    }
+    if args[0] == "doctor" { return ops_doctor_cli(args, origin, token) }
+    let backup = args[0] == "backup"
+    let job = if backup { args.get_cloned(1) ?? "" } else { args[0].clone() }
+    let id = args.get_cloned(if backup { 2 } else { 1 }) ?? ""
+    let ok = match job {
+        "create" | "list" => backup && args.len() == 2
+        "verify" => backup && args.len() == 3 && backup_id(id)
+        "drill" | "restore" => !backup && args.len() == 2 && backup_id(id)
+        _ => false
+    }
+    if !ok { std.sys.Stdio.eprintln("Usage: ichor-brain backup list | backup create | backup verify ID | restore ID | drill ID"); return 2 }
+    ops_backup_cli(job, id, origin, token)
+}
+
+priv fn ops_backup_cli(job: str, id: str, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
+    let request = ""
+    if job != "list" {
+        let suffix = if id.is_empty() { "" } else { "/$id" }
+        let answer = ops_request(origin, token, "/api/backups/$job$suffix", true) ?? ""
+        request = std.json.decode<str>(answer) ?? ""
+        if !backup_id(request) { std.sys.Stdio.eprintln("No confirmation. Check Settings, Backups before trying again."); return 2 }
+    }
+    for _ in 0..3600 {
+        let json = ops_request(origin, token, "/api/backups") ?? ""
+        let report = std.json.decode<BackupStatus>(json) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("Cannot read backup status. Check the address and maintenance token."); return 2 } }
+        if job == "list" {
+            for c in report.copies { std.sys.Stdio.write_out("${c.id}\t${c.at}\t${c.count} documents\t${c.bytes} bytes\n") catch { std.sys.IoError { .. } => return 2 } }
+            return 0
+        }
+        if report.request != request { std.sys.Stdio.eprintln("Another operation has started. Check the operations log."); return 2 }
+        if !report.busy {
+            std.sys.Stdio.write_out("${report.status}\n") catch { std.sys.IoError { .. } => return 2 }
+            return if report.status.starts_with("Backup complete.") || report.status.starts_with("Verified ") || report.status.starts_with("Rehearsal passed.") || report.status.starts_with("Restored and checked ") || report.status.starts_with("Removed old backup ") { 0 } else { 1 }
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    std.sys.Stdio.eprintln("Still waiting. Check Settings, Backups before trying again.")
+    2
+}

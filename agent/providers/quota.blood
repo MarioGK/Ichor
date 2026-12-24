@@ -2,19 +2,63 @@
 /// does not.
 namespace agent
 
-priv const QUOTA_MS: u64 = 8_000
+priv const QUOTA_MS: u64 = 20_000
 /// Rounds of 10 seconds between two looks at the same provider.
 priv const QUOTA_ROUNDS: u64 = 60
 
 /// Looks at one provider in one round, so that the server is never silent for long.
-pub fn look_at_quotas(crew: Crew, round: u64, mut known: Vec<wire.Quota>) needs { std.sys.Process, std.sys.Clock } {
+pub fn look_at_quotas(crew: Crew, round: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let provider: wire.Provider = match round % QUOTA_ROUNDS { 1 => .Claude, 2 => .Codex, 3 => .Antigravity, _ => return }
+    read_plan(crew, provider)
+}
+
+/// Asks the program of one provider and keeps its answer in place of the old one.
+priv fn read_plan(crew: Crew, provider: wire.Provider) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let ready = false
     for o in crew.offers.with({ mut all => all.clone() }) { if o.provider == provider && o.signed_in && !o.by_key { ready = true } }
-    known.retain({ q => q.provider != provider })
-    if !ready { return }
-    let found = match provider { .Claude => claude_quotas(crew.setup.data), .Codex => codex_quotas(crew.setup.data), _ => agy_quotas() }
-    known.append_move(move found)
+    let found = if !ready { wire.Plans {} } else { match provider {
+        .Claude => claude_plan(crew.setup)
+        .Codex => codex_plan(crew.setup)
+        _ => wire.Plans { quotas: agy_quotas() }
+    } }
+    // A program that was too slow has not lost its plan. What was heard before stays until its windows are over.
+    if ready && found.quotas.is_empty() && found.credits.is_empty() {
+        let at = wall_ms() / 1000
+        crew.plans.with { mut p => p.quotas.retain({ q => q.provider != provider || q.until == 0 || q.until > at }) }
+        return
+    }
+    crew.plans.with { mut p =>
+        p.quotas.retain({ q => q.provider != provider })
+        p.credits.retain({ c => c.provider != provider })
+        p.quotas.append_cloned(found.quotas)
+        p.credits.append_cloned(found.credits)
+    }
+}
+
+/// Questions about the programs of the providers and not about a folder.
+pub fn asks_programs(what: wire.Question) -> bool { what is .Program(.Offers { .. }) || what is .Program(.Quotas) || what is .Program(.Reset { .. }) }
+
+pub fn ask_programs(crew: Crew, what: wire.Question) -> str needs { Outbox, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    match what {
+        .Program(.Offers { every, only_every }) => {
+            crew.look_every.store(every, .Release)
+            if only_every { return "" }
+            let _ = probe_again(crew)
+            if Outbox.is_open() { Outbox.greet(greeting(crew)) }
+            ""
+        }
+        .Program(.Quotas) => {
+            for p in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity] { read_plan(crew, p) }
+            std.json.encode(crew.plans.with({ mut p => wire.Plans { quotas: p.quotas.clone(), credits: p.credits.clone() } }))
+        }
+        .Program(.Reset { provider, credit, key }) => {
+            if provider != .Codex { fail Refused { text: "Only Codex can use a saved reset from here." } }
+            let said = codex_reset(crew.setup, credit, key)?
+            read_plan(crew, provider)
+            said
+        }
+        _ => fail Refused { text: "This is not a question for a program." }
+    }
 }
 
 /// Starts a program, writes `lines` and returns the first line of its answer that has `mark` in it.
@@ -52,6 +96,11 @@ priv fn percent(v: std.json.Value) -> u64 {
     if n > 0.0 { std.num.min(100, std.f64.round(n).to_u64()) } else { 0 }
 }
 
+/// The length of a window by its name, for programs that do not say it.
+priv fn period_of(name: str) -> u64 {
+    if name.starts_with("5 hours") { 18_000 } else if name.starts_with("7 days") { 604_800 } else { 0 }
+}
+
 priv fn window_name(minutes: u64) -> str {
     if minutes == 0 { return "Limit" }
     if minutes % 1440 == 0 { return if minutes == 1440 { "1 day" } else { "${minutes / 1440} days" } }
@@ -59,12 +108,24 @@ priv fn window_name(minutes: u64) -> str {
     "$minutes minutes"
 }
 
-priv fn claude_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("claude")
+priv fn claude_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let folder = setup.data.clone()
+    let cmd = std.sys.command(cli(setup.env, "claude"))
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]
     cmd.cwd = folder.clone()
-    let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"noe-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"noe-quota\"")
+    let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"ichor-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"ichor-quota\"")
     let limits = field(v, "response.response.rate_limits")
+    let plan = capital(word(v, "response.response.subscription_type"))
+    let credits = claude_grants(limits)
+    for c in mut credits { c.kind = "saved" }
+    let renewal = moment(field(v, "response.response.renews_at"))
+    if renewal > 0 { credits.push(wire.Credit { provider: .Claude, kind: "renews", text: "Plan renewal", until: renewal }) }
+    let extra = field(limits, "extra_usage")
+    if field(extra, "is_enabled").as_bool() ?? false {
+        // Both are cents.
+        let of = field(extra, "monthly_limit").as_f64() ?? 0.0
+        credits.push(wire.Credit { provider: .Claude, kind: "extra", text: "$$${cents(field(extra, "used_credits").as_f64() ?? 0.0)}${if of > 0.0 { " of $$${cents(of)}" } else { "" }} of extra use" })
+    }
     let out: Vec<wire.Quota> = []
     let rows = field(limits, "limits")
     for i in 0..rows.len() {
@@ -73,17 +134,25 @@ priv fn claude_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, s
         let name = claude_window(kind)
         let model = word(r, "scope.model.display_name")
         if model != "" { name.push(", $model") }
-        out.push(wire.Quota { provider: .Claude, name, used: percent(field(r, "percent")), until: moment(field(r, "resets_at")) })
+        out.push(wire.Quota { provider: .Claude, period: period_of(name), name, used: percent(field(r, "percent")), until: moment(field(r, "resets_at")), plan: plan.clone() })
     }
-    if !out.is_empty() { return out }
+    if !out.is_empty() { return wire.Plans { quotas: out, credits } }
     // The same as one field for each window.
     for key in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
         let r = field(limits, key)
         if field(r, "utilization").is_number() {
-            out.push(wire.Quota { provider: .Claude, name: claude_window(key), used: percent(field(r, "utilization")), until: moment(field(r, "resets_at")) })
+            out.push(wire.Quota { provider: .Claude, name: claude_window(key), used: percent(field(r, "utilization")), until: moment(field(r, "resets_at")), period: period_of(claude_window(key)), plan: plan.clone() })
         }
     }
-    out
+    wire.Plans { quotas: out, credits }
+}
+
+priv fn capital(text: str) -> str { if text.is_empty() || text.byte(0) >= 128 { text.clone() } else { "${std.text.upper(text[0..1].clone())}${text[1..text.len()]}" } }
+
+/// 1234.0 as "12.34".
+priv fn cents(n: f64) -> str {
+    let all = if n > 0.0 { std.f64.round(n).to_u64() } else { 0 }
+    "${all / 100}.${if all % 100 < 10 { "0" } else { "" }}${all % 100}"
 }
 
 priv fn claude_window(kind: str) -> str {
@@ -98,18 +167,52 @@ priv fn claude_window(kind: str) -> str {
     }
 }
 
-priv fn codex_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("codex")
+priv fn codex_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let folder = setup.data.clone()
+    let cmd = std.sys.command(cli(setup.env, "codex"))
     cmd.args = ["app-server"]
     cmd.cwd = folder.clone()
-    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"
     let v = ask_program(cmd, lines, "\"id\":2")
     let out: Vec<wire.Quota> = []
     if field(v, "result.rateLimitsByLimitId") is .Object { keys, values } {
         for i in 0..keys.len() { codex_windows(mut out, values[i]) }
     }
     if out.is_empty() { codex_windows(mut out, field(v, "result.rateLimits")) }
-    out
+    let credits: Vec<wire.Credit> = []
+    let saved = field(v, "result.rateLimitResetCredits")
+    let left = count(saved, "availableCount")
+    let rows = field(saved, "credits")
+    for i in 0..rows.len() {
+        let r = rows.at(i) ?? .Null
+        if word(r, "status") != "available" || credits.len() >= left || word(r, "id").is_empty() { continue }
+        credits.push(wire.Credit { provider: .Codex, kind: "reset", text: if word(r, "title") == "" { "Saved reset" } else { word(r, "title") }, id: word(r, "id"), count: 1, until: moment(field(r, "expiresAt")) })
+    }
+    if credits.is_empty() && left > 0 { credits.push(wire.Credit { provider: .Codex, kind: "reset", text: "Saved reset", count: left }) }
+    let money = field(v, "result.rateLimits.credits")
+    if field(money, "unlimited").as_bool() ?? false { credits.push(wire.Credit { provider: .Codex, kind: "extra", text: "Credits without a limit" }) }
+    else if field(money, "hasCredits").as_bool() ?? false { credits.push(wire.Credit { provider: .Codex, kind: "extra", text: "${word(money, "balance")} credits for use after the plan" }) }
+    wire.Plans { quotas: out, credits }
+}
+
+/// Uses one saved reset. Codex takes the same key only once, so a request that is sent again cannot use a second one.
+priv fn codex_reset(setup: Setup, credit: str, key: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let folder = setup.data.clone()
+    let cmd = std.sys.command(cli(setup.env, "codex"))
+    cmd.args = ["app-server"]
+    cmd.cwd = folder.clone()
+    let which = if credit == "" { "" } else { "\"creditId\":${quoted(credit)}," }
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimitResetCredit/consume\",\"params\":{$which\"idempotencyKey\":${quoted(key)}}}\n"
+    let v = ask_program(cmd, lines, "\"id\":2")
+    if v.is_null() { fail Refused { text: "Codex did not answer. Nothing is lost: trying again uses the same reset." } }
+    if !field(v, "error").is_null() { fail Refused { text: "Codex refused: ${clip(word(v, "error.message"), 300)}" } }
+    match word(v, "result.outcome") {
+        "reset" => "The limits have started again."
+        "nothingToReset" => "There was nothing to start again. The reset is still saved."
+        "noCredit" => "There is no saved reset any more."
+        "alreadyRedeemed" => "This reset was used already."
+        _ => fail Refused { text: "Codex could not confirm a reset. Check the plan again." }
+    }
 }
 
 priv fn codex_windows(mut out: Vec<wire.Quota>, limit: std.json.Value) {
@@ -119,7 +222,7 @@ priv fn codex_windows(mut out: Vec<wire.Quota>, limit: std.json.Value) {
         let name = window_name(count(r, "windowDurationMins"))
         let what = word(limit, "limitName")
         if what != "" { name.push(", $what") }
-        out.push(wire.Quota { provider: .Codex, name, used: percent(field(r, "usedPercent")), until: count(r, "resetsAt") })
+        out.push(wire.Quota { provider: .Codex, name, used: percent(field(r, "usedPercent")), until: count(r, "resetsAt"), period: count(r, "windowDurationMins") * 60, plan: capital(word(limit, "planType")) })
     }
 }
 
@@ -128,7 +231,10 @@ priv fn agy_quotas() -> Vec<wire.Quota> needs { std.sys.Process } {
     cmd.args = ["usage", "--json"]
     cmd.timeout_ns = QUOTA_MS * 1_000_000
     let text = try { std.sys.Process.run_status(cmd)?.stdout.clone() } catch { _ => return [] }
-    let groups = field(std.json.Value.parse(text) ?? .Null, "command.data.groups")
+    let data = field(std.json.Value.parse(text) ?? .Null, "command.data")
+    let groups = field(data, "groups")
+    let plan = word(data, "plan")
+    if plan.is_empty() { plan = word(data, "tier") }
     let out: Vec<wire.Quota> = []
     for i in 0..groups.len() {
         let g = groups.at(i) ?? .Null
@@ -137,7 +243,7 @@ priv fn agy_quotas() -> Vec<wire.Quota> needs { std.sys.Process } {
             let b = buckets.at(j) ?? .Null
             let left = field(b, "remaining_fraction").as_f64() ?? 1.0
             let window = match word(b, "window") { "weekly" => "7 days", "5h" => "5 hours", other => other.clone() }
-            out.push(wire.Quota { provider: .Antigravity, name: "$window, ${word(g, "name")}", used: 100 - std.num.min(100, std.f64.round(left * 100.0).to_u64()), until: moment(field(b, "reset_time")) })
+            out.push(wire.Quota { provider: .Antigravity, name: "$window, ${word(g, "name")}", period: period_of(window), used: 100 - std.f64.round(std.num.clamp(left, 0.0, 1.0) * 100.0).to_u64(), until: moment(field(b, "reset_time")), plan: plan.clone() })
         }
     }
     out

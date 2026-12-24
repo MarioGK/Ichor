@@ -1,0 +1,262 @@
+/// Who Ichor is at each forge. A workspace has its own sign-ins, as it has its own accounts of models. A token is encrypted
+/// with `age` like a secret of the vault. Git receives credentials only for the selected host.
+///
+/// The nearest choice wins: that of the repository, of its owner, of the host. Without one the first sign-in for the host
+/// counts, then the token of the vault. Without any only public repositories can be read.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "forge_logins")
+pub struct ForgeLogin {
+    pub id: str,
+    pub workspace: str = "",
+    pub kind: ForgeKind = ForgeKind.GitHub,
+    /// The name in addresses, and where the pages and the interface are.
+    pub host: str = "",
+    pub web: str = "",
+    pub api: str = "",
+    /// The person there.
+    pub name: str = "",
+    pub picture: str = "",
+    /// The token, encrypted.
+    pub sealed: str = "",
+    /// `token` or `app`.
+    pub from: str = "token",
+    /// For the app of GitHub: what renews the token, encrypted, and when the token ends.
+    pub renew: str = "",
+    pub until: u64 = 0,
+    /// Why it does not work any more.
+    pub problem: str = "",
+    pub created: u64 = 0,
+}
+
+/// A choice under this name says which sign-in counts. The value is an id, or `off` for a host.
+pub const FORGE_CHOICE: str = "forge.use."
+
+pub fn forge_web(kind: ForgeKind, host: str) -> str { "https://$host" }
+
+/// The interface for programs that belongs to an address of pages.
+pub fn forge_api(kind: ForgeKind, web: str) -> str {
+    match kind {
+        .GitHub => {
+            let host = host_of_url(web)
+            if host == "github.com" { "https://api.github.com" }
+            else if host.ends_with(".ghe.com") { "https://api.$host" }
+            else { "$web/api/v3" }
+        }
+    }
+}
+
+/// `git.example.com/below/` as the address of a forge, or why it is none.
+pub fn forge_address(text: str) -> Result<str, str> {
+    let t = text.trim()
+    if !t.contains("://") { t = "https://$t" }
+    while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    check_address(t)?
+    .Ok(t)
+}
+
+/// The place in addresses of Ichor: the host, and the folder below it when the forge has one.
+pub fn forge_host(web: str) -> str { std.text.lower(web[(web.find("://") ?? 0) + 3..web.len()]) }
+
+/// The host and the repository of an address that Git can clone, or of a page of a repository.
+pub fn repo_address(url: str) -> Option<(str, str)> {
+    let t = url.trim()
+    let host = ""
+    let rest = ""
+    if t.contains("://") {
+        let from = (t.find("://") ?? 0) + 3
+        let cut = t.find_from("/", from) ?? return .None
+        host = t[from..cut].clone()
+        rest = t[cut + 1..t.len()].clone()
+        // The port of SSH says nothing about the pages.
+        if t.starts_with("ssh://") { host = host[0..host.find(":") ?? host.len()].clone() }
+    } else {
+        // git@host:owner/name
+        let cut = t.find(":") ?? return .None
+        if !t[0..cut].contains("@") { return .None }
+        host = t[0..cut].clone()
+        rest = t[cut + 1..t.len()].clone()
+    }
+    if host.contains("@") { host = host[(host.find("@") ?? 0) + 1..host.len()].clone() }
+    while rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+    if rest.ends_with(".git") { rest = rest[0..rest.len() - 4].clone() }
+    if host.is_empty() || !rest.contains("/") || rest.starts_with("/") || rest.contains("..") || rest.contains(" ") { return .None }
+    plain_address(std.text.lower(host), rest)
+}
+
+priv fn plain_address(host: str, path: str) -> Option<(str, str)> {
+    match host {
+        "ssh.github.com" => .Some(("github.com", path.clone()))
+        _ => .Some((host.clone(), path.clone()))
+    }
+}
+
+pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
+    w.forge_logins.rows.values().filter { l => l.workspace == workspace }
+}
+
+/// What a forge at this host is, when anybody knows.
+pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeKind> {
+    for l in w.forge_logins_in(workspace) { if l.host == host { return .Some(l.kind) } }
+    for k in FORGE_KINDS { if forge_traits(k).home == host { return .Some(k) } }
+    if host.ends_with(".ghe.com") || (!host.is_empty() && host == w.vault_host(workspace, .GitHub)) { return .Some(.GitHub) }
+    .None
+}
+
+pub fn World.forge_choice(w: World, workspace: str, of: str) -> str { w.pref(.Workspace(workspace.clone()), "$FORGE_CHOICE$of") }
+pub fn World.forge_off(w: World, workspace: str, host: str) -> bool { w.forge_choice(workspace, host) == "off" }
+
+/// The readable value of a secret of the vault that everybody in the workspace has.
+priv fn World.vault_word(w: World, workspace: str, name: str) -> str {
+    match w.secret_of(name, "", workspace) { .Some(s) => w.values.get_cloned(s.id) ?? "", .None => "" }
+}
+
+/// The names that the programs of the forges use for a token, and for the host that it belongs to.
+priv fn vault_names(kind: ForgeKind) -> (str, str) {
+    match kind {
+        .GitHub => ("GH_ENTERPRISE_TOKEN", "GH_HOST")
+    }
+}
+
+/// The host that the token of the vault for this kind belongs to.
+priv fn World.vault_host(w: World, workspace: str, kind: ForgeKind) -> str {
+    let place = vault_names(kind).1
+    let named = if place.is_empty() { "" } else { w.vault_word(workspace, place).trim() }
+    if named.contains("://") { named = forge_host(named) }
+    while named.ends_with("/") { named = named[0..named.len() - 1].clone() }
+    std.text.lower(if named.is_empty() { forge_traits(kind).home } else { named })
+}
+
+/// A token of the vault goes only to the host that is named beside it, or else to the public one.
+priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) -> str {
+    if kind == .GitHub && host == "github.com" {
+        let token = w.vault_word(workspace, "GH_TOKEN")
+        return if token.is_empty() { w.vault_word(workspace, "GITHUB_TOKEN") } else { token }
+    }
+    let name = vault_names(kind).0
+    if name.is_empty() || w.vault_host(workspace, kind) != host { return "" }
+    let token = w.vault_word(workspace, name)
+    if kind == .GitHub && token.is_empty() { return w.vault_word(workspace, "GITHUB_ENTERPRISE_TOKEN") }
+    token
+}
+
+/// Where to ask about a repository, and as whom.
+pub fn World.forge_place(w: World, workspace: str, host: str, repo: str) -> Result<ForgePlace, ForgeFault> {
+    if w.forge_off(workspace, host) { return .Err(.Locked("$host is switched off in Settings, Source control.")) }
+    let .Some(kind) = w.forge_kind_at(workspace, host) else { return .Err(.Locked("Ichor does not know what $host is. Sign in to it in Settings, Source control.")) }
+    let all = w.forge_logins_in(workspace).filter { l => l.host == host }
+    let owner = repo[0..repo.find("/") ?? repo.len()].clone()
+    for of in ["$host/$repo", "$host/$owner", host.clone()] {
+        let id = w.forge_choice(workspace, of)
+        if id.is_empty() { continue }
+        for l in all { if l.id == id && w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
+    }
+    for l in all { if w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
+    for l in all { if w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
+    let web = forge_web(kind, host)
+    let p = ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web }
+    p.token = w.vault_token(workspace, kind, host)
+    .Ok(p)
+}
+
+priv fn World.place_as(w: World, l: ForgeLogin) -> ForgePlace {
+    ForgePlace { kind: l.kind, host: l.host.clone(), web: l.web.clone(), api: l.api.clone(), token: w.values.get_cloned(l.id) ?? "", login: l.id.clone(), viewer: l.name.clone() }
+}
+
+/// Every host that this workspace can ask.
+pub fn World.forge_hosts(w: World, workspace: str) -> Vec<str> {
+    let out: Vec<str> = ["github.com"]
+    for k in FORGE_KINDS {
+        let host = w.vault_host(workspace, k)
+        if !out.contains(host) && !w.vault_token(workspace, k, host).is_empty() && w.forge_kind_at(workspace, host).is_some() { out.push(host) }
+    }
+    for l in w.forge_logins_in(workspace) { if !out.contains(l.host) { out.push(l.host.clone()) } }
+    for r in w.forge_repos_in(workspace) { if !out.contains(r.host) && w.forge_kind_at(workspace, r.host).is_some() { out.push(r.host.clone()) } }
+    out
+}
+
+/// A repository that belongs to a project.
+@derive(std.Eq)
+pub struct ProjectRepo { pub project: str, pub name: str, pub host: str, pub repo: str }
+
+pub fn World.forge_repos_in(w: World, workspace: str) -> Vec<ProjectRepo> {
+    let out: Vec<ProjectRepo> = []
+    for p in w.projects.rows.values() {
+        if p.archived || p.workspace != workspace { continue }
+        let .Some(at) = w.repo_at(workspace, p.url) else { continue }
+        out.push(ProjectRepo { project: p.id.clone(), name: p.name.clone(), host: at.0.clone(), repo: at.1.clone() })
+    }
+    out
+}
+
+/// The same as `repo_address`, but a forge that lies in a folder of its host is found too, and so is one that has another
+/// port for its pages than for SSH.
+pub fn World.repo_at(w: World, workspace: str, url: str) -> Option<(str, str)> {
+    let (host, repo) = repo_address(url)?
+    let mounted = w.forge_mount(workspace, host, repo)
+    if mounted.0 != host { return .Some(mounted) }
+    if !url.contains("://") || url.starts_with("ssh://") {
+        let logins = w.forge_logins_in(workspace)
+        if !logins.any({ l => l.host == host }) {
+            for l in logins { if l.host.starts_with("$host:") { return .Some((l.host.clone(), repo)) } }
+        }
+    }
+    .Some((host, repo))
+}
+
+/// Pages, actions and remotes all use the most specific mount in this workspace.
+pub fn World.forge_mount(w: World, workspace: str, host: str, repo: str) -> (str, str) {
+    let best = host.clone()
+    let path = repo.clone()
+    for l in w.forge_logins_in(workspace) {
+        if !l.host.starts_with("$host/") || l.host.len() <= best.len() { continue }
+        let below: str = l.host[host.len() + 1..l.host.len()].clone()
+        if !std.text.lower(repo).starts_with("$below/") || !repo.is_char_boundary(below.len() + 1) { continue }
+        let rest: str = repo[below.len() + 1..repo.len()].clone()
+        if rest.contains("/") { best = l.host.clone(); path = rest }
+    }
+    (best, path)
+}
+
+// --- Signing in ---
+
+/// Reads the tokens at the start, before anything listens.
+pub fn World.open_forges(mut w: World, key_file: str) needs { std.sys.Process, std.sys.Stdio } {
+    for l in w.forge_logins.rows.values() {
+        match unseal(key_file, l.sealed) {
+            .Ok(token) => w.hold_forge(l, token)
+            .Err(why) => std.sys.Stdio.eprintln("the sign-in to ${l.host} cannot be read: $why")
+        }
+    }
+}
+
+/// Keeps a token in memory. From now on it is hidden in everything that agents report.
+priv fn World.hold_forge(mut w: World, l: ForgeLogin, token: str) {
+    w.values.insert(l.id.clone(), token.clone())
+    w.mask_too(token, "TOKEN_OF_${std.text.upper(forge_traits(l.kind).key)}")
+}
+
+/// A token was accepted by the forge: `who` it belongs to. The same person signs in only once for each host.
+pub fn World.keep_forge_login(mut w: World, move l: ForgeLogin, who: ForgePerson, token: str) -> str needs { Change } {
+    let id = new_id("fl")
+    for old in w.forge_logins_in(l.workspace) { if old.host == l.host && old.name == who.login { id = old.id.clone() } }
+    l.id = id.clone()
+    l.name = who.login.clone()
+    l.picture = who.picture.clone()
+    l.created = now()
+    w.hold_forge(l, token)
+    let workspace = l.workspace.clone()
+    w.forge_logins.put(move l)
+    w.touch("forges:$workspace")
+    id
+}
+
+pub fn World.drop_forge_login(mut w: World, id: str) needs { Change } {
+    let .Some(l) = w.forge_logins.rows.get_cloned(id) else { return }
+    w.forge_logins.drop(id)
+    if l.from == "app" { for key in ["client", "slug", "installed"] { w.set_pref(.Workspace(l.workspace.clone()), "github.$key.$id", "") } }
+    let _ = w.values.remove(id)
+    for p in w.prefs_from(.Workspace(l.workspace.clone()), FORGE_CHOICE) { if p.value == id { w.set_pref(.Workspace(l.workspace.clone()), p.name, "") } }
+    w.touch("forges:${l.workspace}")
+}

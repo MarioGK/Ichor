@@ -1,0 +1,135 @@
+/// Deleting threads for good: what was said, the files that were attached, the browser of the thread and, when somebody
+/// wants it, its worktree. The files of a thread without a project stay on its server.
+namespace brain
+
+/// Why this thread cannot be deleted, or empty.
+pub fn World.no_delete(w: World, t: Thread) -> str {
+    if !t.task.is_empty() || w.missions.rows.values().any({ m => m.thread == t.id || m.partner_thread == t.id }) { return "It belongs to a Quest." }
+    if w.bots.find(t.bot) is .Some(b) { if b.main == t.id { return "It is the main conversation of ${b.name}." } }
+    if is_tidy(t) { return "It is a tidy-up." }
+    ""
+}
+
+/// Whether a thread is the last one in its worktree, which can have begun with another thread.
+priv fn World.lone_worktree(w: World, t: Thread, gone: Vec<str>) -> bool {
+    if t.project.is_empty() || t.host.is_empty() || t.branch.is_empty() || is_shared_place(t) || !(w.place_of(t, t.branch) is .Project { .. }) { return false }
+    if w.pref(.Thread(t.id.clone()), "start.mode") == "local" || !t.turn.is_empty() || w.is_preparing(t.id) { return false }
+    for shell in w.shells_of(t.id) { if !shell.ended { return false } }
+    let home = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
+    let shared = false
+    w.threads.rows.for_each({ id, o => if id != t.id && (o.folder == home || id == home) && !gone.contains(id) { shared = true } })
+    !shared
+}
+
+/// Whether the rules of the project remove the worktree without a question.
+priv fn World.tree_goes(w: World, t: Thread) -> bool { w.clean_rules(t.project, t.workspace).deleted }
+
+/// A menu wants to delete: asks when the person wants to be asked, or when there is a worktree to decide about.
+pub fn World.delete_asked(mut w: World, q: Req, ids: Vec<str>) -> Reply needs { Change } {
+    let trees: Vec<str> = []
+    for id in ids {
+        if w.threads.find(id) is .Some(t) { if w.lone_worktree(t, ids) && !w.tree_goes(t) { trees.push("trees/${t.id} on ${match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "its server" }}") } }
+    }
+    if trees.is_empty() && !w.asks_first(q.session, "delete") { return w.delete_chosen(q, ids) }
+    let h = http.HtmlBuf.new()
+    let name = match w.threads.find(ids[0]) { .Some(t) => t.title.clone(), .None => "" }
+    open_ask(mut h, "delete", if ids.len() == 1 { "Delete thread" } else { "Delete ${ids.len()} threads" }, "/threads/forget", ids, q)
+    if ids.len() == 1 { kit.elem(mut h, "b", [("class", "delete-name")], name) }
+    kit.elem(mut h, "p", [], if ids.len() == 1 { "This permanently clears conversation history for this thread." } else { "This permanently clears conversation history for these ${ids.len()} threads." })
+    if !trees.is_empty() {
+        kit.input(mut h, "delete", kit.field(false, "tree", if trees.len() == 1 { "Delete the worktree too?" } else { "Delete the ${trees.len()} worktrees too?" }, std.text.join(trees, ", "), "", "", false))
+    }
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "delete.cancel", "Cancel", "", .Ghost, .Hide("ask-dialog"))
+    kit.button(mut h, "delete.save", "Delete", "trash", .Danger, .Submit)
+    kit.end(mut h)
+    h.raw("</form></div>")
+    .Draw(h.finish().into_str())
+}
+
+pub fn World.delete_chosen(mut w: World, q: Req, ids: Vec<str>) -> Reply needs { Change } {
+    let done: u64 = 0
+    let problem = ""
+    for id in ids {
+        let .Some(t) = w.threads.rows.get_cloned(id) else { continue }
+        let no = w.no_delete(t)
+        if !no.is_empty() {
+            problem = no
+            continue
+        }
+        w.delete_thread(id, (q.field("tree") == "on" || w.tree_goes(t)) && w.lone_worktree(t, ids))
+        done += 1
+    }
+    let left = ids.len() - done
+    let text = if done == 0 { problem.clone() } else { "${if done == 1 { "Deleted" } else { "Deleted $done threads" }}.${if left > 0 { " $left could not be: $problem" } else { "" }}" }
+    if done > 0 && ids.contains(q.field("here")) { return .Offer { text, control: "", label: "", url: "", go: next_page(q.field("next")) } }
+    .Say(text)
+}
+
+/// Everything of a thread goes: also what runs, and the conversations that belong to it.
+pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    w.stop_guest(id)
+    let hidden: Vec<str> = []
+    w.threads.rows.for_each({ key, o => if o.room == id { hidden.push(key.clone()) } })
+    for h in hidden { w.delete_thread(h, false) }
+    // Its order may still wait for the server.
+    if w.turns.rows.get_cloned(t.turn) is .Some(turn) { if turn.state == .Sent || turn.state == .Running { if w.hosts.has(turn.host) { let _ = w.order(turn.host, .Stop { turn: turn.id.clone() }) } } }
+    if !t.host.is_empty() && w.hosts.has(t.host) {
+        // This place has the browser of the thread, and `forget` leaves its other files alone.
+        let place: wire.Place = if tree { w.place_of(t, t.branch) } else { .Beside { thread: id.clone() } }
+        let order = w.order(t.host, .Forget { place })
+        w.looks.insert(order, Look { part: "left:${if tree { "tree" } else { "" }}:${short(t.title, 60)}", host: t.host.clone() })
+    }
+    for item in w.by_thread.remove(id) ?? [] { w.items.drop(item) }
+    let turns: Vec<str> = []
+    w.turns.rows.for_each({ key, x => if x.thread == id { turns.push(key.clone()) } })
+    for x in turns { w.turns.drop(x) }
+    let files: Vec<str> = []
+    w.files.rows.for_each({ key, f => if f.thread == id { files.push(key.clone()) } })
+    for x in files {
+        if w.files.find(x) is .Some(f) { if !f.host.is_empty() && w.reachable(f.host) { w.look(f.host, .Beside { thread: id.clone() }, .Files { work: .Drop { path: x.clone() } }, "gone:$x") } }
+        w.files.drop(x)
+    }
+    let asks: Vec<str> = []
+    w.asks.rows.for_each({ key, a => if a.thread == id { asks.push(key.clone()) } })
+    for x in asks { w.asks.drop(x) }
+    let news: Vec<str> = []
+    w.activity.rows.for_each({ key, a => if a.thread == id && a.mission.is_empty() { news.push(key.clone()) } })
+    for x in news { w.activity.drop(x) }
+    let waits: Vec<str> = []
+    w.watches.rows.for_each({ key, x => if x.thread == id && x.task.is_empty() { waits.push(key.clone()) } })
+    for x in waits { w.watches.drop(x) }
+    for r in w.routines.rows.values() { if r.same_thread && r.thread == id {
+        w.routines.drop(r.id)
+        w.note_bot(r.bot)
+        w.touch_routine(r.id)
+    } }
+    if w.rooms.has(id) { w.rooms.drop(id) }
+    for key in w.partial.keys() { if w.partial.get_view(key) is .Some(p) { if p.thread == id { let _ = w.partial.remove(key) } } }
+    let _ = w.browsers.remove(id)
+    for part in ["title:$id", "copy:$id", "setup:$id", "diff:$id"] { let _ = w.seen.remove(part) }
+    w.drop_prefs(.Thread(id.clone()))
+    if w.moves.has(id) { w.moves.drop(id) }
+    if w.safe_copies.rows.get_cloned(id) is .Some(copy) {
+        w.drop_pack(copy)
+        w.safe_copies.drop(id)
+    }
+    // What it cost stays in the sums of its bot and project until the next start.
+    w.threads.drop(id)
+    if !t.bot.is_empty() {
+        w.touch("bot:${t.bot}")
+        w.touch("bot-agents:${t.bot}")
+    }
+    w.touch("asklist")
+    w.touch("archive:${workspace_key(t.workspace)}")
+    w.touch("side")
+}
+
+/// The server says how it went. A worktree with work that exists nowhere else stays.
+pub fn World.left_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if !part.starts_with("left:") { return }
+    let _ = w.seen.remove(part)
+    if !part.starts_with("left:tree:") || answer.error.is_empty() { return }
+    w.happened(Activity { id: "", kind: .Failure, title: "The worktree of ${part[10..part.len()]} is still there", text: answer.error.clone(), url: "/t" })
+}

@@ -1,0 +1,190 @@
+/// Shared interface for the board and conversation. All IDs refer to existing Ichor documents.
+namespace brain
+
+pub fn World.quest_read_only(w: World, t: Thread) -> bool {
+    if !t.task.is_empty() { return true }
+    if t.agent.is_empty() { return false }
+    match w.mission_of(t) { .Some(m) => !m.asked_in.is_empty(), .None => false }
+}
+
+/// The board supplies the original messages, never a model's paraphrase of them.
+@derive(std.Json)
+pub struct QuestPost {
+    pub field_name: str = "",
+    pub title: str,
+    pub leader_model: str = "",
+    pub bot: str,
+    pub leader: str = "",
+    pub partner: str = "",
+    pub first_part: str = "",
+    pub second_part: str = "",
+    pub words: str,
+    pub result: str,
+    pub done_when: str,
+    pub notes: Vec<str> = [],
+    pub project: str = "",
+    pub requester: str = "",
+    pub room: str = "",
+    pub asked_in: str = "",
+    pub requested_by_turn: str = "",
+    pub large: bool = false,
+    pub checker: str = "",
+}
+
+@derive(std.Json)
+pub struct PartyMember {
+    pub planner: str = "",
+    pub id: str = "", pub name: str = "", pub face: str = "", pub role: str = "",
+    pub model: str = "", pub reason: str = "", pub thread: str = "", pub server: str = "",
+    pub task: str = "", pub title: str = "", pub doing: str = "", pub active: bool = false,
+    pub level: u64 = 1, pub skills: Vec<str> = [], pub history: Vec<str> = [],
+}
+
+/// State is posted, forming, running, trial, delivered, stuck, waiting, paused or stopped.
+/// This is a private workspace view. Room cards must omit threads, servers, notes and evidence.
+@derive(std.Json)
+pub struct QuestState {
+    pub id: str, pub bot: str, pub workspace: str, pub title: str, pub state: str,
+    pub words: str, pub result: str, pub done_when: str, pub requester: str, pub notes: Vec<str>,
+    pub leader: PartyMember, pub party: Vec<PartyMember> = [],
+    pub assignment: str = "", pub claimed_at: u64 = 0,
+    pub partner: Option<PartyMember> = .None, pub first_part: str = "", pub second_part: str = "",
+    pub done: u64 = 0, pub total: u64 = 0, pub needs_go: bool = false,
+    pub problem: str = "", pub report: str = "", pub proof: Vec<Evidence> = [], pub commit: str = "",
+    pub revision: u64 = 0, pub changed: u64 = 0, pub sequence: u64 = 0,
+}
+
+/// The board's post_quest tool resolves note IDs and passes the original text here.
+pub fn World.assign_quest(mut w: World, p: QuestPost) -> Result<str, str> needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(p.bot) else { return .Err("Unknown God.") }
+    if b.archived || !w.is_open(b.workspace) { return .Err("This workspace is closed.") }
+    check_quest_title(p.title)?
+    if p.words.trim().is_empty() || p.result.trim().is_empty() || p.done_when.trim().is_empty() { return .Err("Include the original words, result and acceptance test.") }
+    if !p.project.is_empty() {
+        let .Some(project) = w.projects.find(p.project) else { return .Err("Unknown project.") }
+        if !may_use(b, project) { return .Err("This project is unavailable to the workspace.") }
+    }
+    if !p.room.is_empty() && w.seat_of(p.room, b.id).is_none() { return .Err("This God is not in that room.") }
+    let chat = if p.asked_in.is_empty() { w.main_thread(b.id) } else { p.asked_in.clone() }
+    let .Some(home) = w.threads.rows.get_cloned(chat) else { return .Err("Unknown workspace chat.") }
+    if home.workspace != b.workspace || home.bot != b.id || !home.room.is_empty() || !home.agent.is_empty() || w.mission_of(home).is_some() { return .Err("Use the workspace chat.") }
+    if !p.requested_by_turn.is_empty() || !p.notes.is_empty() {
+        for old in w.missions.rows.values() {
+            if old.bot != b.id || old.project != p.project || old.goal != p.result.trim() { continue }
+            if (!p.notes.is_empty() && old.notes == p.notes) || (p.notes.is_empty() && !p.requested_by_turn.is_empty() && old.requested_by_turn == p.requested_by_turn) { return .Ok(old.id.clone()) }
+        }
+    }
+    w.post_notice(p, home)
+}
+
+/// Append owner notes exactly once. Invalidate the old receipt before the Leader hears the update.
+pub fn World.update_quest(mut w: World, bot: str, id: str, notes: Vec<str>, words: str) -> Result<(), str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+    if bot.is_empty() || m.bot != bot || m.state == .Done || m.state == .Dropped { return .Err("No such open Quest.") }
+    if words.trim().is_empty() { return .Err("Include the owner’s exact words.") }
+    if !notes.is_empty() && notes.all({ key => m.notes.contains(key) }) { return .Ok(()) }
+    let lead = w.threads.rows.get_cloned(m.thread)
+    if m.assignment != "open" && lead.is_none() { return .Err("No Leader for this Quest.") }
+    if lead is .Some(t) && t.is_archived() { return .Err("The Leader’s conversation is archived.") }
+    w.revise(id, "", bot, "Changed the request: $words")
+    let _ = w.missions.edit(id, { mut x =>
+        for key in notes { if !x.notes.contains(key) { x.notes.push(key.clone()) } }
+        x.original.push("\n\nOwner update: $words")
+        x.goal.push("\n$words")
+        if m.state == .Planning { x.state = .Planning }
+    })
+    for thread in [m.thread.clone(), m.partner_thread.clone()] {
+        let .Some(before) = w.threads.rows.get_cloned(thread) else { continue }
+        w.say(thread, .Bot, bot, "The owner changed the request. Update your part of the plan and its checks: $words", [])
+        if !before.turn.is_empty() && w.threads.rows.get_cloned(thread) is .Some(t) && t.queue.len() > before.queue.len() { w.steer(t.id, t.queue[t.queue.len() - 1].id) }
+    }
+    w.touch_mission(id)
+    .Ok(())
+}
+
+priv fn World.party_member(w: World, move x: PartyMember) -> PartyMember {
+    x.face = x.id.clone()
+    if w.agents.find(x.id) is .Some(a) {
+        x.name = a.name.clone()
+        if !a.face.is_empty() { x.face = a.face.clone() }
+        x.skills = a.skills.clone()
+        x.history = a.history.clone()
+        x.level = w.leader_growth(a).level
+    }
+    let .Some(t) = w.threads.find(x.thread) else { return x }
+    x.model = model_key(t.provider, t.model)
+    x.reason = w.pref(.Thread(x.thread.clone()), "quest.model.reason")
+    if w.hosts.find(t.host) is .Some(h) { x.server = h.name.clone() }
+    let .Some(turn) = w.turns.find(t.turn) else { return x }
+    x.active = turn.state == .Running && turn.started > 0
+    if !x.active { x.doing = "Waiting for a server"; return x }
+    if w.by_thread.get_view(x.thread) is .Some(ids) {
+        let n = ids.len()
+        while n > 0 {
+            n -= 1
+            let .Some(i) = w.items.find(ids[n]) else { continue }
+            if i.turn != t.turn { break }
+            if !i.done && !i.purpose.is_empty() { x.doing = short(one_line(i.purpose), 100); break }
+        }
+    }
+    x
+}
+
+pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
+    let m = w.missions.find(id)?
+    .Some(w.quest_state_with(m, w.tasks_of(id)))
+}
+
+pub fn World.quest_state_with(w: World, m: Mission, tasks: Vec<Task>) -> QuestState {
+    let state = match m.state {
+        .Done => "delivered", .Dropped => "stopped", .Paused => "paused"
+        .Planning => if m.assignment == "open" { "posted" } else { "forming" }
+        .Running => "running"
+    }
+    let x = QuestState { id: m.id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.card_title(), state,
+        assignment: m.assignment.clone(), claimed_at: m.claimed_at, first_part: m.first_part.clone(), second_part: m.second_part.clone(),
+        words: m.original.clone(), result: m.goal.clone(), done_when: m.done_when.clone(), requester: m.requester.clone(), notes: m.notes.clone(),
+        leader: w.party_member(PartyMember {
+            thread: m.thread.clone(), id: m.leader.clone(), role: "Leader", name: "Leader", title: m.title.clone(),
+            doing: match m.state {
+                .Planning => "Forming the Party", .Paused => "Paused", .Dropped => "Stopped", .Done => "Delivered"
+                .Running => if !m.problem.is_empty() { m.problem.clone() } else if !m.offer.is_empty() { "Waiting for the God’s review" } else if m.large && !m.approved { "Waiting for go" } else { "Coordinating the Party" }
+            },
+        }),
+        needs_go: w.quest_waits_for_go(m), problem: m.problem.clone(), report: m.report.clone(), commit: m.delivered.clone(), revision: m.revision, changed: m.changed, sequence: m.sequence,
+    }
+    if !m.partner_thread.is_empty() {
+        x.partner = .Some(w.party_member(PartyMember { id: m.partner.clone(), role: "Leader", thread: m.partner_thread.clone(), title: m.second_part.clone(), doing: m.second_part.clone() }))
+    }
+    let checking = false
+    let waiting = false
+    for t in tasks {
+        if t.state == .Dropped { continue }
+        x.total += 1
+        if t.state == .Done { x.done += 1 }
+        if t.state == .NeedsYou { waiting = true }
+        if t.integration { x.proof = t.evidence.clone() }
+        let role = if t.integration { "Integrator" } else if t.person { "Owner" } else if t.role.is_empty() { "Builder" } else { t.role.clone() }
+        let member = if t.agent.is_empty() { t.id.clone() } else { t.agent.clone() }
+        let text = if t.state == .Running { if t.heartbeat.is_empty() { t.title.clone() } else { t.heartbeat.clone() } } else { state_word(t) }
+        x.party.push(w.party_member(PartyMember { planner: t.planner.clone(), thread: t.thread.clone(), id: member, role, name: if t.person { "You" } else { t.title.clone() }, task: t.id.clone(), title: t.title.clone(), doing: text }))
+        if t.state == .Checking { checking = true }
+        if !t.check_thread.is_empty() {
+            x.party.push(w.party_member(PartyMember { thread: t.check_thread.clone(), id: t.check_thread.clone(), role: "Judge", name: "Judge", task: t.id.clone(), title: t.title.clone(), doing: if t.state == .Checking { "Testing ${t.title}" } else { state_word(t) } }))
+        }
+    }
+    if m.state == .Planning || m.state == .Running {
+        if !m.problem.is_empty() && m.push_request.is_empty() { x.state = "stuck" }
+        else if x.needs_go || waiting || !m.push_request.is_empty() { x.state = "waiting" }
+        else if checking { x.state = "trial" }
+    }
+    x
+}
+
+/// Pass the last seen sequence to read later changes, including multiple events in one millisecond.
+pub fn World.quest_events(w: World, id: str, after: u64 = 0) -> Vec<TaskEvent> {
+    let events: Vec<TaskEvent> = []
+    w.task_events.rows.for_each({ _, e => if e.mission == id && (after == 0 || e.sequence > after) { events.push(e.clone()) } })
+    events.sort_by({ a,b => if a.sequence == b.sequence { a.at.cmp(b.at) } else { a.sequence.cmp(b.sequence) } })
+    events
+}

@@ -1,0 +1,398 @@
+/// Snapshots of the files of a thread. A snapshot is a commit that no branch has, under `refs/ichor/snapshots/<thread>/<name>`
+/// in the repository of the folder. Its tree has every file that Git does not ignore, new ones included, and its parent is
+/// the commit that was checked out. Neither the branch nor the index changes.
+///
+/// A folder can have more repositories inside of it, up to two folders deep. Each one keeps snapshots of its own, and the
+/// one around it leaves them out.
+///
+/// For other features: `keep_snapshot`, `find_snapshot`, `restore_snapshot`, `drop_snapshots` and `snapshot_refs`.
+namespace agent
+
+/// A turn waits for the snapshot before it, so that one may only take this long for all repositories together.
+priv const SNAPSHOT_BUDGET: u64 = 5_000_000_000
+priv const SNAPSHOT_REPOS: u64 = 32
+priv const SNAPSHOT_FILES: u64 = 200
+
+/// Where the refs of a thread are. Git keeps them for every worktree of the same clone.
+pub fn snapshot_refs(thread: str) -> str { "refs/ichor/snapshots/$thread" }
+
+/// The thread that a folder belongs to. The folder of a bot has none: its turns are commits.
+pub fn snapshot_thread(place: wire.Place) -> str {
+    match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } => thread.clone(), _ => "" }
+}
+
+// --- Repositories in a folder ---
+
+/// The repositories of a folder by their path in it. The folder itself is the empty path.
+pub fn repos_in(f: Folder) -> Vec<str> needs { std.sys.Fs } {
+    if !f.repos.is_empty() { return f.repos.clone() }
+    let out: Vec<str> = []
+    if !f.base.is_empty() || has("${f.path}/.git") { out.push("") }
+    snapshot_walk(f.path, "", 2, mut out)
+    out
+}
+
+priv fn snapshot_walk(root: str, folder: str, deep: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" }) ?? []) {
+        if e.kind != .Dir || e.name.starts_with(".") || e.name == "node_modules" || out.len() >= SNAPSHOT_REPOS { continue }
+        let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        if has("$root/$path/.git") { out.push(path) } else if deep > 1 { snapshot_walk(root, path, deep - 1, mut out) }
+    }
+}
+
+/// A repository by its path in a folder. Only one that is really there.
+pub fn repo_path(f: Folder, repo: str) -> str needs { std.sys.Fs } fails { Refused } {
+    if !repos_in(f).contains(repo) { fail Refused { text: if repo.is_empty() { "This folder is not a repository." } else { "There is no repository at $repo." } } }
+    if repo.is_empty() { f.path.clone() } else { "${f.path}/$repo" }
+}
+
+// --- Keeping ---
+
+priv fn snapshot_git(setup: Setup, path: str, args: Vec<str>, index: str, until: u64) -> str needs { std.sys.Process, std.sys.Clock } fails { Refused } {
+    let now = std.sys.Clock.now()
+    if until > 0 && now >= until { fail Refused { text: "There was no time left." } }
+    // Commits need a name, and a repository of a person may have none.
+    let all: Vec<str> = ["-c", "user.name=Ichor", "-c", "user.email=ichor@localhost"]
+    all.append_cloned(args)
+    let out = if until > 0 { git_raw(setup, path, all, index, until - now)? } else { git_raw(setup, path, all, index)? }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(if out.stderr.trim().is_empty() { "Git stopped without a reason." } else { out.stderr.trim() }, 2000) } }
+    out.stdout.clone()
+}
+
+/// Every file of a worktree as a tree, with an index of its own. `skip` are folders with repositories in them.
+priv fn snapshot_tree(setup: Setup, path: str, skip: Vec<str>, index: str, until: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    make_folder("${setup.data}/tmp")?
+    let real = snapshot_git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"], "", until)?.trim()
+    // The copy saves reading every file again. A new repository has no index yet.
+    let _ = try std.sys.Fs.copy_file(real, index)
+    let args: Vec<str> = []
+    let rules = "$index.skip"
+    if !skip.is_empty() {
+        // The rules of the person stay, and the folders of the other repositories come after them.
+        let own = (snapshot_git(setup, path, ["config", "--path", "--get", "core.excludesFile"], "", until) ?? "").trim()
+        if own.is_empty() { own = snapshot_usual_rules(setup) }
+        let text = std.sys.Fs.read_text(own) ?? ""
+        for s in skip { text.push("\n/${snapshot_literal(s)}/") }
+        write_file(rules, "$text\n")?
+        args.push("-c")
+        args.push("core.excludesFile=$rules")
+    }
+    args.push("add")
+    args.push("-A")
+    let added = try snapshot_git(setup, path, args, index, until)
+    if !skip.is_empty() { let _ = try std.sys.Fs.remove(rules) }
+    if added is .Err(e) { fail Refused { text: e.text.clone() } }
+    snapshot_git(setup, path, ["write-tree"], index, until)?.trim()
+}
+
+priv fn snapshot_usual_rules(setup: Setup) -> str {
+    let home = ""
+    let config = ""
+    for e in setup.env {
+        if e.starts_with("HOME=") { home = e[5..e.len()].clone() }
+        if e.starts_with("XDG_CONFIG_HOME=") { config = e[16..e.len()].clone() }
+    }
+    if config.is_empty() { "$home/.config/git/ignore" } else { "$config/git/ignore" }
+}
+
+/// A path for a rule of Git, which reads some signs as patterns.
+priv fn snapshot_literal(path: str) -> str {
+    let out = path.replace("\\", "\\\\")
+    for sign in ["*", "?", "["] { out = out.replace(sign, "\\$sign") }
+    out
+}
+
+/// The repositories that lie inside of this one.
+priv fn snapshot_skip(all: Vec<str>, repo: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let head = if repo.is_empty() { "" } else { "$repo/" }
+    for r in all { if r != repo && !r.is_empty() && r.starts_with(head) { out.push(r[head.len()..r.len()].clone()) } }
+    out
+}
+
+priv fn snapshot_index(setup: Setup, path: str) -> str needs { std.sys.Clock } { "${setup.data}/tmp/snap-${digest(path)[0..12]}-${std.sys.Clock.now()}" }
+
+priv fn snapshot_clear(index: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(index)
+    let _ = try std.sys.Fs.remove("$index.lock")
+}
+
+/// Keeps one worktree under a name, and returns the commit. `until` is a time of the clock, and 0 is no limit. The index
+/// file stays and belongs to the caller.
+priv fn snapshot_commit(setup: Setup, path: str, skip: Vec<str>, thread: str, name: str, index: str, until: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(thread)?
+    check_id(name)?
+    let tree = snapshot_tree(setup, path, skip, index, until)?
+    let args: Vec<str> = ["commit-tree", tree, "-m", "Ichor: snapshot $name of thread $thread"]
+    if git_ok(setup, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
+        args.push("-p")
+        args.push(head(setup, path)?)
+    }
+    let made = snapshot_git(setup, path, args, "", until)?.trim()
+    let _ = snapshot_git(setup, path, ["update-ref", "${snapshot_refs(thread)}/$name", made.clone()], "", until)?
+    made
+}
+
+/// Keeps the files of every repository in a folder under a name. For anybody who is about to change them.
+pub fn keep_snapshot(setup: Setup, f: Folder, thread: str, name: str, budget: u64 = 0) -> wire.Snapshot needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let until = if budget == 0 { 0 } else { std.sys.Clock.now() + budget }
+    let repos = repos_in(f)
+    let out = wire.Snapshot { state: if repos.is_empty() { "" } else { "ready" } }
+    for r in repos {
+        let path = if r.is_empty() { f.path.clone() } else { "${f.path}/$r" }
+        let index = snapshot_index(setup, path)
+        let made = try snapshot_commit(setup, path, snapshot_skip(repos, r), thread, name, index, until)
+        snapshot_clear(index)
+        if made is .Ok(_) { out.repos.push(r.clone()) }
+        if made is .Err(e) {
+            let late = until > 0 && std.sys.Clock.now() >= until
+            // One that failed says more than one that was slow.
+            if out.state != "error" { out.state = if late { "missing" } else { "error" } }
+            let why = if late { "It took longer than ${budget / 1_000_000_000} seconds." } else { e.text.clone() }
+            if !out.note.is_empty() { out.note.push("\n") }
+            out.note.push(if r.is_empty() { why } else { "$r: $why" })
+        }
+    }
+    out
+}
+
+// --- Finding ---
+
+/// The commit of a snapshot, or nothing. A fork shows turns of its source, so other threads of the same clone count too.
+pub fn find_snapshot(setup: Setup, path: str, thread: str, name: str) -> str needs { std.sys.Process } {
+    if (try check_id(name)) is .Err(_) { return "" }
+    if (try check_id(thread)) is .Ok(_) {
+        let own = git(setup, path, ["rev-parse", "--verify", "--quiet", "${snapshot_refs(thread)}/$name^{commit}"]) ?? ""
+        if !own.trim().is_empty() { return own.trim() }
+    }
+    let all = git(setup, path, ["for-each-ref", "--format=%(objectname)", "refs/ichor/snapshots/*/$name"]) ?? ""
+    let first = all.trim().split("\n")
+    if first.is_empty() { "" } else { first[0].trim() }
+}
+
+pub fn drop_snapshots(setup: Setup, f: Folder, thread: str, names: Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_id(thread)?
+    for n in names { check_id(n)? }
+    for r in repos_in(f) {
+        let path = if r.is_empty() { f.path.clone() } else { "${f.path}/$r" }
+        for n in names { let _ = git_ok(setup, path, ["update-ref", "-d", "${snapshot_refs(thread)}/$n"]) }
+    }
+}
+
+// --- Putting back ---
+
+/// One repository on its way back. `kept` is how it was right before.
+priv struct GoingBack { repo: str, path: str, index: str, kept: str, target: str }
+
+/// Puts the files of every repository back to the snapshot `name`, or to `other` where that one is missing. Commits stay in
+/// their branch. When one repository fails, all of them get their files back as they were.
+pub fn restore_snapshot(setup: Setup, f: Folder, thread: str, name: str, other: str) -> wire.Restored needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let repos = repos_in(f)
+    if repos.is_empty() { fail Refused { text: "This folder has no repository, so its files were never kept." } }
+    let held = hold(setup, if f.lock.is_empty() { "scratch-${digest(f.path)[0..12]}" } else { f.lock.clone() })?
+    defer std.sys.Fs.close_quiet(move held)
+    let out = wire.Restored { undo: "undo-${wall_ms()}" }
+    let ways: Vec<GoingBack> = []
+    for r in repos {
+        let path = if r.is_empty() { f.path.clone() } else { "${f.path}/$r" }
+        let target = find_snapshot(setup, path, thread, name)
+        if target.is_empty() && !other.is_empty() { target = find_snapshot(setup, path, thread, other) }
+        if target.is_empty() { out.repos.push(wire.RestoredRepo { path: r.clone(), why: "There is no snapshot from that time." }) }
+        else { ways.push(GoingBack { repo: r.clone(), path: path.clone(), index: snapshot_index(setup, path), kept: "", target }) }
+    }
+    if ways.is_empty() { fail Refused { text: "There is no snapshot of the files from that time." } }
+    let problem = ""
+    let moved: u64 = 0
+    // First every folder is kept, so that a failure can take all of it back.
+    for g in mut ways {
+        if !problem.is_empty() { break }
+        problem = try {
+            not_locked(setup, g.path)?
+            g.kept = snapshot_commit(setup, g.path, snapshot_skip(repos, g.repo), thread, out.undo, g.index, 0)?
+            ""
+        } catch { Refused { text } => if g.repo.is_empty() { text } else { "${g.repo}: $text" } }
+    }
+    if problem.is_empty() {
+        for g in ways {
+            moved += 1
+            problem = try { snapshot_move(setup, g.path, g.index, g.target)?; "" } catch { Refused { text } => if g.repo.is_empty() { text } else { "${g.repo}: $text" } }
+            if !problem.is_empty() { break }
+        }
+    }
+    if !problem.is_empty() {
+        for i in 0..moved {
+            let back = try snapshot_move(setup, ways[i].path, ways[i].index, ways[i].kept)
+            if back is .Err(e) { problem.push(" ${ways[i].path} could not get its files back: ${e.text} They are in ${snapshot_refs(thread)}/${out.undo}.") }
+        }
+        for g in ways { snapshot_clear(g.index) }
+        fail Refused { text: "No files were changed. $problem" }
+    }
+    for g in ways {
+        snapshot_clear(g.index)
+        let changed = zero_list(git(setup, g.path, ["diff", "--name-only", "--no-renames", "-z", g.kept.clone(), g.target.clone()]) ?? "")
+        // What was staged belongs to the files from before. Without a commit there is nothing to go back to.
+        if !git_ok(setup, g.path, ["reset", "-q"]) { let _ = git_ok(setup, g.path, ["read-tree", "--empty"]) }
+        out.repos.push(wire.RestoredRepo { path: g.repo.clone(), files: changed.len() })
+    }
+    out.repos.sort_by({ a, b => a.path.cmp(b.path) })
+    out
+}
+
+/// Another program that works in the repository, or one that was killed, leaves this file.
+priv fn not_locked(setup: Setup, path: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let real = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    if has("$real.lock") { fail Refused { text: "Another Git command works in this folder right now, so the files cannot go back. Try again in a moment. If nothing runs there, a command was cut off: delete $real.lock." } }
+}
+
+/// `index` knows every file as it is now, so Git changes only what is different and also removes files that are new.
+priv fn snapshot_move(setup: Setup, path: str, index: str, to: str) needs { std.sys.Process } fails { Refused } {
+    let out = git_raw(setup, path, ["read-tree", "-u", "--reset", to.clone()], index)?
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr.trim(), 2000) } }
+}
+
+// --- Turns ---
+
+/// The snapshot before a turn. It may not delay the turn, and the turn starts without one when it takes too long.
+pub fn snapshot_before(setup: Setup, f: Folder, turn: wire.Turn) -> wire.Snapshot needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let thread = snapshot_thread(turn.place)
+    if thread.is_empty() { return wire.Snapshot {} }
+    keep_snapshot(setup, f, thread, "${turn.id}-before", SNAPSHOT_BUDGET)
+}
+
+/// The snapshot after a turn, and what the turn changed in each repository.
+pub fn snapshot_after(setup: Setup, f: Folder, turn: wire.Turn, before: wire.Snapshot, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let thread = snapshot_thread(turn.place)
+    if thread.is_empty() { return }
+    let after = keep_snapshot(setup, f, thread, "${turn.id}-after")
+    // A repository that the turn made has no snapshot from before, and that is no problem.
+    end.snapshot = if after.state == "ready" && !before.state.is_empty() { before.clone() } else { after.clone() }
+    end.snapshot.repos = after.repos.clone()
+    for r in repos_in(f) {
+        let path = if r.is_empty() { f.path.clone() } else { "${f.path}/$r" }
+        let a = find_snapshot(setup, path, thread, "${turn.id}-before")
+        let b = find_snapshot(setup, path, thread, "${turn.id}-after")
+        if a.is_empty() || b.is_empty() { continue }
+        let files = try { changed_between(setup, path, a, b, own_paths(setup, path, a, b), false)? } catch { Refused { .. } => [] }
+        if files.is_empty() { continue }
+        let more = if files.len() > SNAPSHOT_FILES { files.len() - SNAPSHOT_FILES } else { 0 }
+        files.truncate(SNAPSHOT_FILES)
+        end.repos.push(wire.TurnRepo { path: r.clone(), files, more })
+    }
+}
+
+/// Files that differ between two commits, with their lines. With `only` the others are left out. `calm` does not count
+/// white space.
+pub fn changed_between(setup: Setup, path: str, from: str, to: str, only: Option<Set<str>>, calm: bool) -> Vec<wire.Changed> needs { std.sys.Process } fails { Refused } {
+    let all: Vec<wire.Changed> = []
+    let places: Map<str, u64> = Map.new()
+    let states = zero_list(git(setup, path, ["diff", "--name-status", "--no-renames", "--no-ext-diff", "-z", from.clone(), to.clone()])?)
+    let i: u64 = 0
+    while i + 1 < states.len() {
+        let name = states[i + 1].clone()
+        let take = match only { .Some(o) => o.contains(name), .None => true }
+        if take {
+            places.insert(name.clone(), all.len())
+            all.push(wire.Changed { path: name, status: states[i][0..1].clone() })
+        }
+        i += 2
+    }
+    if all.is_empty() { return all }
+    let args: Vec<str> = ["diff", "--numstat", "--no-renames", "--no-ext-diff", "-z"]
+    if calm { args.push("-w") }
+    args.push(from.clone())
+    args.push(to.clone())
+    for line in zero_list(git(setup, path, args)?) {
+        let part = line.split("\t")
+        if part.len() < 3 { continue }
+        let .Some(at) = places.lookup(part[2]) else { continue }
+        all[at].added = std.num.parse_u64(part[0]) ?? 0
+        all[at].removed = std.num.parse_u64(part[1]) ?? 0
+        if part[0] == "-" || is_binary_name(part[2]) {
+            all[at].added = 0
+            all[at].removed = 0
+            all[at].binary = true
+            all[at].note = binary_note(blob_size(setup, path, from, part[2]), blob_size(setup, path, to, part[2]))
+        }
+    }
+    all
+}
+
+/// Git calls a file text when its beginning looks like it, as that of many a PDF does.
+priv fn is_binary_name(path: str) -> bool {
+    let dot = path.rfind(".") ?? return false
+    let kinds: [str; 34] = [
+        "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "heic", "tif", "tiff", "bmp", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "webm", "mov",
+        "mkv", "ttf", "otf", "woff", "woff2", "zip", "gz", "tgz", "jar", "7z", "sqlite", "docx", "xlsx", "pptx",
+    ]
+    let end = std.text.lower(path[dot + 1..path.len()])
+    kinds.any({ k => k == end })
+}
+
+priv fn blob_size(setup: Setup, path: str, commit: str, file: str) -> Option<u64> needs { std.sys.Process } {
+    let text = git(setup, path, ["cat-file", "-s", "$commit:$file"]) catch { _ => return .None }
+    (try std.num.parse_u64(text.trim())).ok()
+}
+
+/// What there is to say about a file that is not text.
+priv fn binary_note(before: Option<u64>, after: Option<u64>) -> str {
+    match before {
+        .None => match after { .Some(b) => "Binary file added, ${size_words(b)}", .None => "Binary file" }
+        .Some(a) => match after {
+            .None => "Binary file deleted, it had ${size_words(a)}"
+            .Some(b) => if a == b { "Binary file changed, still ${size_words(b)}" } else { "Binary file changed from ${size_words(a)} to ${size_words(b)}" }
+        }
+    }
+}
+
+priv fn size_words(n: u64) -> str { if n < 1000 { "$n bytes" } else if n < 1_000_000 { "${n / 1000}.${n % 1000 / 100} kB" } else { "${n / 1_000_000}.${n % 1_000_000 / 100_000} MB" } }
+
+/// The files that a turn changed itself, when it also moved the branch. A pull, merge or rebase brings in the work of
+/// others, which is not what the turn did. Nothing when the branch stood still: then everything is its own.
+pub fn own_paths(setup: Setup, path: str, from: str, to: str) -> Option<Set<str>> needs { std.sys.Process } {
+    let a = snapshot_parent(setup, path, from)
+    let b = snapshot_parent(setup, path, to)
+    if a.is_empty() || b.is_empty() || a == b { return .None }
+    let out: Set<str> = Set.new()
+    // What was not committed at the start or is not at the end.
+    for pair in [(a.clone(), from.clone()), (b.clone(), to.clone())] {
+        for f in zero_list(git(setup, path, ["diff", "--name-only", "--no-renames", "-z", pair.0.clone(), pair.1.clone()]) ?? "") { let _ = out.insert(f.clone()) }
+    }
+    // Commits that were made here say so in the diary of this worktree. Those that came from elsewhere do not.
+    let since = std.num.parse_u64((git(setup, path, ["show", "-s", "--format=%ct", from.clone()]) ?? "").trim()) ?? 0
+    let made: Set<str> = Set.new()
+    for line in (git(setup, path, ["log", "--walk-reflogs", "--format=%H%x1f%ct%x1f%gs", "HEAD"]) ?? "").lines() {
+        let part = line.split("\x1f")
+        if part.len() < 3 { continue }
+        if (std.num.parse_u64(part[1]) ?? 0) < since { break }
+        if ["commit", "cherry-pick", "revert", "rebase (continue)", "merge"].any({ k => part[2].starts_with(k) }) { let _ = made.insert(part[0].clone()) }
+    }
+    for line in (git(setup, path, ["rev-list", "--parents", "$a..$b"]) ?? "").lines() {
+        let ids = line.trim().split(" ")
+        if !made.contains(ids[0]) { continue }
+        // Of a merge only what differs from both sides was decided here.
+        let show: Vec<str> = if ids.len() > 2 { ["diff-tree", "--cc", "--name-only", "--no-commit-id", "-r", "-z", ids[0].clone()] } else { ["diff-tree", "--root", "--name-only", "--no-commit-id", "--no-renames", "-r", "-z", ids[0].clone()] }
+        for f in zero_list(git(setup, path, show) ?? "") { let _ = out.insert(f.clone()) }
+    }
+    .Some(out)
+}
+
+/// The commit that was checked out when a snapshot was taken.
+priv fn snapshot_parent(setup: Setup, path: str, commit: str) -> str needs { std.sys.Process } { (git(setup, path, ["rev-parse", "--verify", "--quiet", "$commit^1"]) ?? "").trim() }
+
+// --- Questions ---
+
+pub fn snapshot_work(setup: Setup, place: wire.Place, f: Folder, work: wire.SnapshotWork) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let thread = snapshot_thread(place)
+    if thread.is_empty() { fail Refused { text: "The files of a God are kept as commits, not as snapshots." } }
+    match work {
+        .Take { name } => {
+            check_id(name)?
+            std.json.encode(keep_snapshot(setup, f, thread, name))
+        }
+        .Restore { name, other } => std.json.encode(restore_snapshot(setup, f, thread, name, other)?)
+        .Drop { names } => {
+            drop_snapshots(setup, f, thread, names)?
+            ""
+        }
+    }
+}

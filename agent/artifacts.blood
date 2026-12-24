@@ -1,0 +1,71 @@
+/// Git receives a fresh, URL-specific header through its process environment. Never persist it in the clone.
+namespace agent
+
+pub fn artifact_env(setup: Setup, mut env: Vec<str>, remote: str, write: bool) needs { std.sys.Process } fails { Refused } {
+    if wire.artifact_parts(remote).is_none() { return }
+    let request = wire.ArtifactAccess { remote: remote.clone(), write }
+    let answer = service_call("json", "${setup.brain}/agent/artifacts", setup.token, std.json.encode(request), 45)?
+    let key = match answer.get_view("key") { .Some(x) => x.as_str() ?? "", .None => "" }
+    if key.is_empty() || key.contains("\n") || key.contains("\r") {
+        let why = match answer.get_view("problem") { .Some(x) => x.as_str() ?? "", .None => "" }
+        fail Refused { text: if why.is_empty() { "Check Cloudflare Artifacts in Settings, Source control." } else { why } }
+    }
+    env.retain({ e => !e.starts_with("GIT_CONFIG_KEY_") && !e.starts_with("GIT_CONFIG_VALUE_") && !e.starts_with("GIT_CONFIG_COUNT=") && !e.starts_with("GIT_CONFIG_PARAMETERS=") && !e.starts_with("ICHOR_GIT_PASSWORD_") && !e.starts_with("GIT_TRACE") && !e.starts_with("GIT_CURL_VERBOSE=") })
+    env.push("GIT_CONFIG_COUNT=4")
+    env.push("GIT_CONFIG_KEY_0=http.$remote.extraHeader")
+    env.push("GIT_CONFIG_VALUE_0=")
+    env.push("GIT_CONFIG_KEY_1=http.$remote.extraHeader")
+    env.push("GIT_CONFIG_VALUE_1=Authorization: Bearer $key")
+    env.push("GIT_CONFIG_KEY_2=http.followRedirects")
+    env.push("GIT_CONFIG_VALUE_2=false")
+    env.push("GIT_CONFIG_KEY_3=credential.helper")
+    env.push("GIT_CONFIG_VALUE_3=")
+}
+
+/// Local Git commands never contact the coordinator. Resolve the actual push URL, including Git's rewrite rules.
+pub fn artifact_git(setup: Setup, folder: str, args: Vec<str>, mut env: Vec<str>) needs { std.sys.Process } fails { Refused } {
+    if args.is_empty() { return }
+    let write = args[0] == "push"
+    let head = args.len() >= 3 && args[0] == "remote" && args[1] == "set-head"
+    if !write && !head && args[0] != "fetch" && args[0] != "pull" && args[0] != "ls-remote" { return }
+    let name = "origin"
+    if !head {
+        for i in 1..args.len() { if !args[i].starts_with("-") { name = args[i].clone(); break } }
+    }
+    let remote = name.clone()
+    if !name.contains("/") {
+        let get: Vec<str> = ["remote", "get-url"]
+        if write { get.push("--push") }
+        get.push(name)
+        let cmd = std.sys.command("git")
+        cmd.args = get
+        cmd.cwd = folder.clone()
+        cmd.env = .Some(env.clone())
+        cmd.timeout_ns = 10_000_000_000
+        let found = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+        if !(found.status is .Code(0)) { return }
+        remote = found.stdout.trim()
+    }
+    artifact_env(setup, mut env, remote, write)?
+}
+
+/// A fast-forward only pull or a normal push, always on the branch that the person sees.
+pub fn artifact_sync(setup: Setup, path: str, lock: str, remote: str, pull: bool, bot: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if wire.artifact_parts(remote).is_none() { fail Refused { text: "Invalid Artifacts repository." } }
+    let held = hold(setup, lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let branch = git(setup, path, ["branch", "--show-current"])?.trim()
+    if branch.is_empty() { fail Refused { text: "Check out a branch first." } }
+    if !bot {
+        let url = git(setup, path, ["remote", "get-url", "origin"])?.trim()
+        if url != remote { fail Refused { text: "The origin of this project changed. Check its address before syncing." } }
+    }
+    if pull {
+        if !git(setup, path, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "Commit or put away local changes before pulling." } }
+        let _ = git(setup, path, ["fetch", "--quiet", remote.clone(), "refs/heads/$branch"])?
+        let _ = git(setup, path, ["merge", "--ff-only", "FETCH_HEAD"])?
+    } else {
+        let _ = git(setup, path, ["push", "--quiet", remote.clone(), "HEAD:refs/heads/$branch"])?
+    }
+    "${if pull { "Pulled" } else { "Pushed" }} $branch at ${head(setup, path)?}"
+}

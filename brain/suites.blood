@@ -1,0 +1,280 @@
+/// Threads of a project that is a folder: which repositories a thread gets, the commands that lay its folder out, and the
+/// state of each repository in the tab Changes. `agent/suites.blood` does the work.
+namespace brain
+
+/// The folder of a thread for the server.
+pub fn World.suite_of(w: World, t: Thread, p: Project) -> wire.Suite {
+    if w.in_project_folder(t, p) { return wire.Suite { folder: p.folder.clone(), here: true, more: p.more.clone() } }
+    let s = wire.Suite { folder: p.folder.clone(), more: p.more.clone(), bare: !w.policy.layout_enabled(), modules: w.tree_choice(p, "git.modules"), sparse: w.tree_choice(p, "git.sparse") }
+    let original = w.pref(.Thread(t.id.clone()), "suite.folder")
+    if !original.is_empty() && original != p.folder { s.folder = original; s.more = [] }
+    let chosen = w.pref(.Thread(t.id.clone()), "suite.repos")
+    if !chosen.is_empty() { s.chosen = true; s.repos = std.json.decode<Vec<str>>(chosen) ?? [] }
+    s
+}
+
+/// How worktrees are made: the choice of the project or the workspace, and else what the file of the repository says.
+pub fn World.tree_choice(w: World, p: Project, name: str) -> str {
+    let v = w.setting_of(p.id, name)
+    if name == "git.modules" && v == "all" { "" } else { v }
+}
+
+/// The place of one repository of a thread. `path` is empty for the project itself.
+pub fn World.place_in(w: World, t: Thread, path: str) -> wire.Place {
+    let place = w.place_of(t, t.branch)
+    if place is .Project { project, thread, url, base, branch, suite, .. } {
+        if suite.folder.is_empty() { return place }
+        let one = suite.clone()
+        one.one = true
+        one.repo = path.clone()
+        return .Project { project: project.clone(), thread: thread.clone(), url: url.clone(), base: base.clone(), branch: branch.clone(), suite: one }
+    }
+    place
+}
+
+/// The repositories that a new thread can have besides the project itself.
+pub fn World.suite_choices(w: World, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in w.facts_of(id).repos { if r.state == "git" && !r.empty && !r.module && !r.path.is_empty() { out.push(r.path.clone()) } }
+    out
+}
+
+// --- Before the first message ---
+
+/// A folder can choose the repositories and base branch for future worktrees.
+pub fn World.new_suite(w: World, p: Project) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "new-suite"), ("class", "line new-suite")])
+    if !p.archived && !p.folder.is_empty() && !w.suite_choices(p.id).is_empty() {
+        kit.form_open(mut h, "worktrees", "/p/${p.id}/worktrees")
+        w.compose_suite(mut h, p)
+        kit.form_end(mut h, "worktrees", "Save for new worktrees")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
+    let choices = w.suite_choices(p.id)
+    let own = Whose.Project(p.id.clone())
+    let saved = w.pref(own, "suite.repos")
+    let selected = if saved.is_empty() && choices.len() <= wire.SUITE_USUAL { choices.clone() } else { std.json.decode<Vec<str>>(saved) ?? [] }
+    let count = choices.filter { c => selected.contains(c) }.len()
+    kit.open(mut h, "input", [("name", "base"), ("data-c", "composer.branch"), ("aria-label", "Start from branch"), ("title", "Start from branch"), ("autocomplete", "off"), ("spellcheck", "false"), ("class", "quiet base-branch"), ("value", w.pref(own, "suite.base")), ("placeholder", if p.base.is_empty() { "from the main branch" } else { "from ${p.base}" })])
+    kit.button(mut h, "composer.repositories", if count == choices.len() { "All $count repositories" } else if count == 0 { "No other repository" } else { "$count of ${choices.len()} repositories" }, "fork", .Ghost, .Show("composer-repos"))
+    kit.dialog(mut h, "composer-repos", "Repositories for new worktrees")
+    kit.say(mut h, "muted small", "Each new worktree includes the selected repositories. You can add others later in Changes.")
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "composer.find-repository"), ("placeholder", "Find a repository"), ("aria-label", "Find a repository"), ("autocomplete", "off"), ("data-on:input", "ichor.findRepos(el)")])
+    kit.div(mut h, "line")
+    kit.button(mut h, "composer.all-repositories", "All", "", .Plain, .Here("ichor.markRepos(el, true)"))
+    kit.button(mut h, "composer.no-repositories", "None", "", .Plain, .Here("ichor.markRepos(el, false)"))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("class", "repo-checks"), ("data-on:change", "ichor.countRepos(el)")])
+    for c in choices {
+        kit.open(mut h, "label", [("class", "check")])
+        let a: Vec<(str, str)> = [("type", "checkbox"), ("name", "repo"), ("value", c.clone()), ("data-c", "composer.repository")]
+        if selected.contains(c) { a.push(("checked", "")) }
+        kit.open(mut h, "input", a)
+        kit.elem(mut h, "span", [], c)
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+pub fn World.save_worktrees(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
+    if p.archived || p.folder.is_empty() { return .Missing }
+    let base = q.field("base").trim()
+    if !base.is_empty() && !is_branch_name(base) { return .Wrong { form: "worktrees", message: "Enter a valid Git branch name." } }
+    let known = w.suite_choices(p.id)
+    let chosen: Vec<str> = []
+    for f in q.sent {
+        if f.0 != "repo" { continue }
+        if !known.contains(f.1) { return .Wrong { form: "worktrees", message: "The repositories changed. Reload and choose again." } }
+        if !chosen.contains(f.1) { chosen.push(f.1.clone()) }
+    }
+    let usual = if known.len() <= wire.SUITE_USUAL { known.len() } else { 0 }
+    let own = Whose.Project(p.id.clone())
+    w.set_pref(own, "suite.repos", if chosen.len() == usual { "" } else { std.json.encode(chosen) })
+    w.set_pref(own, "suite.base", base)
+    .Say("Saved for new worktrees.")
+}
+
+/// What the person chose for a new thread, before its first message. Returns why that is not possible.
+pub fn World.choose_suite(mut w: World, id: str, p: Project, q: Req) -> str needs { Change } {
+    let base = q.field("base").trim()
+    if !base.is_empty() { w.set_pref(.Thread(id.clone()), "suite.base", short(base, 200)) }
+    let place = q.field("place")
+    if place == "tree" { let _ = w.threads.edit(id, { mut x => { x.folder = ""; x.branch = "" } }) }
+    if place == "here" { let _ = w.threads.edit(id, { mut x => { x.folder = p.id.clone(); x.branch = p.base.clone() } }) }
+    if q.field("repos") == "chosen" && place != "here" {
+        let known = w.suite_choices(p.id)
+        let list: Vec<str> = []
+        for f in q.sent { if f.0 == "repo" && known.contains(f.1) { list.push(f.1.clone()) } }
+        w.set_pref(.Thread(id.clone()), "suite.repos", std.json.encode(list))
+    }
+    ""
+}
+
+/// The branch that a thread of a folder starts from and is compared with.
+pub fn World.suite_base(w: World, t: Thread, p: Project) -> str { w.pref_or(.Thread(t.id.clone()), "suite.base", p.base) }
+
+// --- The commands of the project ---
+
+/// The commands of the file with their exact text. They run by themselves.
+pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project) {
+    let f = w.project_file(p.id)
+    if p.folder.is_empty() || f.create.is_empty() { return }
+    if !w.policy.layout_enabled() {
+        kit.say(mut h, "notice", "${w.policy.organization} has disabled automatic worktree commands.")
+        return
+    }
+    kit.open(mut h, "div", [("class", "card layout-card")])
+    kit.elem(mut h, "h3", [], "Commands that lay out folders")
+    kit.say(mut h, "muted small", "${f.name} has commands that run on ${w.server_name(p.host)} when a thread gets a worktree and when it is removed.")
+    for x in [("Create", f.create.clone()), ("Remove", f.remove.clone())] {
+        if x.1.is_empty() { continue }
+        kit.elem(mut h, "small", [], x.0)
+        kit.elem(mut h, "pre", [("class", "layout-text")], x.1)
+    }
+    kit.end(mut h)
+}
+
+// --- The repositories of a thread ---
+
+pub fn World.has_suite(w: World, t: Thread) -> bool { match w.projects.find(t.project) { .Some(p) => !p.folder.is_empty() && !t.host.is_empty() && (t.bot.is_empty() || !t.agent.is_empty()), .None => false } }
+
+pub fn World.look_at_suite(mut w: World, t: Thread) needs { Change } {
+    if !w.has_suite(t) || w.looks.values().any({ l => l.part == "suite:${t.id}" }) { return }
+    w.look(t.host, w.place_of(t, t.branch), .Agent(.Projects(.Suite)), "suite:${t.id}")
+}
+
+/// The place for them in the tab Changes. They are asked for when it opens.
+pub fn World.suite_part(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if !w.has_suite(t) { return }
+    kit.open(mut h, "div", [("data-init", "@post('/suite/${t.id}/look')")])
+    h.safe(w.draw_suite(t.id))
+    kit.end(mut h)
+}
+
+pub fn World.suite_seen(w: World, id: str) -> wire.SuiteState {
+    match w.seen.get_view("suite:$id") { .Some(a) => std.json.decode<wire.SuiteState>(a.text) ?? wire.SuiteState {}, .None => wire.SuiteState {} }
+}
+
+pub fn World.draw_suite(w: World, id: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "suite"), ("class", "stack")])
+    let s = w.suite_seen(id)
+    let changed: u64 = 0
+    for r in s.repos { if is_touched(r) { changed += 1 } }
+    if w.seen.get_view("suite:$id") is .Some(a) { if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) } }
+    if w.seen.get_view("suite-done:$id") is .Some(a) { kit.say(mut h, if a.error.is_empty() { "muted small" } else { "wrong" }, if a.error.is_empty() { a.text } else { a.error }) }
+    if s.repos.len() > 1 || !s.others.is_empty() || (s.repos.len() == 1 && !s.repos[0].path.is_empty()) {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("class", "grow")], if changed == 0 { "No repository changed" } else if changed == 1 { "1 repository changed" } else { "$changed repositories changed" })
+        kit.button(mut h, "suite.others", "Other repositories…", "fork", .Ghost, .Show("suite-others"))
+        kit.end(mut h)
+        for i in 0..s.repos.len() { if is_touched(s.repos[i]) { w.suite_row(mut h, id, s.repos[i], i) } }
+        kit.dialog(mut h, "suite-others", "Other repositories")
+        for i in 0..s.repos.len() {
+            if is_touched(s.repos[i]) { continue }
+            kit.div(mut h, "line")
+            kit.icon(mut h, "fork/teal")
+            kit.elem(mut h, "span", [("class", "grow")], repo_title(s.repos[i]))
+            kit.elem(mut h, "small", [("class", "muted")], s.repos[i].branch)
+            if !s.repos[i].path.is_empty() && !s.repos[i].module && w.is_own_suite(id) { kit.button(mut h, "suite.part", "Take ${s.repos[i].path} out of this thread", "x", .Icon, .Post("/suite/$id/part/$i")) }
+            kit.end(mut h)
+        }
+        for i in 0..s.others.len() {
+            kit.div(mut h, "line")
+            kit.icon(mut h, "fork/slate")
+            kit.elem(mut h, "span", [("class", "grow muted")], s.others[i])
+            kit.button(mut h, "suite.join", "Add ${s.others[i]}", "plus", .Plain, .Post("/suite/$id/join/$i"))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn is_touched(r: wire.SuiteRepo) -> bool { r.files > 0 || r.ahead > 0 }
+priv fn repo_title(r: wire.SuiteRepo) -> str { if r.path.is_empty() { "The project" } else { r.path.clone() } }
+priv fn World.is_own_suite(w: World, id: str) -> bool { match w.threads.find(id) { .Some(t) => t.folder.is_empty(), .None => false } }
+
+/// One changed repository: its state in the first line, and what can be done with it below.
+priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRepo, i: u64) {
+    kit.open(mut h, "details", [("id", "suite-row-$id-${sha256(r.path)[0..16]}"), ("class", "suite-row"), ("data-repo", r.path.clone()), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "suite.open")])
+    kit.icon(mut h, "fork/teal")
+    kit.elem(mut h, "b", [("class", "grow")], repo_title(r))
+    kit.elem(mut h, "small", [], r.branch)
+    if r.ahead > 0 { kit.elem(mut h, "small", [("title", "Commits that ${r.base} does not have")], "↑${r.ahead}") }
+    if r.behind > 0 { kit.elem(mut h, "small", [("title", "Commits of ${r.base} that are missing here")], "↓${r.behind}") }
+    if r.files > 0 { kit.elem(mut h, "small", [("title", "Files that are not committed")], "${r.files} ${if r.files == 1 { "file" } else { "files" }} +${r.added} −${r.removed}") }
+    kit.close(mut h, "summary")
+    kit.div(mut h, "stack")
+    if r.module { kit.say(mut h, "muted small", "A submodule. The repository around it shows the commit that it points to.") }
+    if r.files > 0 {
+        post_form(mut h, "/suite/$id/commit/$i")
+        kit.open(mut h, "input", [("name", "message"), ("required", ""), ("data-c", "suite.message"), ("placeholder", "Commit message"), ("aria-label", "Commit message for ${repo_title(r)}"), ("autocomplete", "off")])
+        kit.button(mut h, "suite.commit", "Commit", "check", .Plain, .Submit)
+        h.raw("</form>")
+    }
+    kit.div(mut h, "line")
+    kit.button(mut h, "suite.diff", "Changes", "diff", .Plain, .Go(diff_page(id, "working", r.at, "", "")))
+    if r.ahead > 0 && !r.remote.is_empty() && !r.pushed && !r.branch.is_empty() { kit.button(mut h, "suite.push", "Push", "", .Plain, .Post("/suite/$id/push/$i")) }
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.close(mut h, "details")
+}
+
+/// `POST /suite/<thread>/<what>/<number of the repository>`
+pub fn World.suite_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if !w.has_suite(t) { return .Missing }
+    if q.at(2) == "look" { w.look_at_suite(t); return .Done }
+    let s = w.suite_seen(id)
+    let i = std.num.parse_u64(q.at(3)) ?? 9999
+    let place = w.place_of(t, t.branch)
+    let _ = w.seen.remove("suite-done:$id")
+    if q.at(2) == "join" {
+        let .Some(path) = s.others.get_cloned(i) else { return .Missing }
+        w.look(t.host, place, .Agent(.Projects(.Join { path })), "suite-join:$id")
+        return .Done
+    }
+    let .Some(r) = s.repos.get_cloned(i) else { return .Missing }
+    match q.at(2) {
+        "part" => {
+            if !t.turn.is_empty() { return .Say("The model works in this folder. Stop it first, or wait.") }
+            w.look(t.host, place, .Agent(.Projects(.Part { path: r.path.clone() })), "suite-part:$id")
+        }
+        "commit" => {
+            if q.field("message").trim().is_empty() { return .Say("Enter a commit message.") }
+            w.look(t.host, w.place_in(t, r.path), .Commit { message: q.field("message").trim() }, "suite-act:$id")
+        }
+        "push" => w.look(t.host, w.place_in(t, r.path), .Push, "suite-act:$id")
+        _ => return .Missing
+    }
+    .Done
+}
+
+/// Answers of the server about the repositories of a thread.
+pub fn World.suite_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    let (kind, id) = split_part(part)
+    if kind != "suite-act" && kind != "suite-join" && kind != "suite-part" { return }
+    let _ = w.seen.remove(part)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    if answer.error.is_empty() {
+        if kind == "suite-act" { w.seen.insert("suite-done:$id", Answer { text: "Done. ${answer.text}" }); w.look_at_suite(t) } else {
+            w.seen.insert("suite:$id", Answer { text: answer.text.clone(), at: now() })
+            let list: Vec<str> = []
+            for r in w.suite_seen(id).repos { if !r.module && !r.path.is_empty() { list.push(r.path.clone()) } }
+            // The folder is made again with the same ones when it was tidied away.
+            w.set_pref(.Thread(id.clone()), "suite.repos", std.json.encode(list))
+        }
+        w.files_changed(id)
+    } else { w.seen.insert("suite-done:$id", Answer { error: answer.error.clone() }) }
+    w.touch("suite:$id")
+}

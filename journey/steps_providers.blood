@@ -1,0 +1,76 @@
+/// Settings, Providers: the state of every program with its reason, and switching one off. Installing
+/// and updating the programs is in `steps_clis.blood`, so that they run at the same time.
+namespace journey
+
+pub fn providers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    provider_health(mut b, w)?
+}
+
+/// Waits longer than usual, for programs that are downloaded or asked.
+fn provider_wait(mut b: Browser, what: str, condition: str, seconds: u64) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = seconds * 1000
+    let done = try b.wait_for(what, condition)
+    b.patience_ms = usual
+    done?
+}
+
+/// The row of a provider on a server, as JavaScript.
+fn provider_row(server: str, name: str) -> str {
+    "[...[...document.querySelectorAll('#providers > .card')].find(c => c.querySelector('h3').innerText === ${std.json.encode(server)})?.querySelectorAll('.provider-row') ?? []].find(r => r.querySelector('.name').textContent === ${std.json.encode(name)})"
+}
+fn provider_shows(mut b: Browser, server: str, name: str, state: str, seconds: u64) needs { Drive } fails { Fault } {
+    provider_wait(mut b, "$name on $server to be $state", "${provider_row(server, name)}?.querySelector('.badge').textContent === '$state'", seconds)?
+}
+
+/// Opens the page of a provider by the address in its row, because both servers have the same names.
+fn provider_open(mut b: Browser, w: World, server: str, name: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/providers")?
+    let path = b.read("${provider_row(server, name)}?.getAttribute('href') ?? ''")?
+    if path.is_empty() { fail Fault.Wrong("$name is not listed on $server") }
+    b.open("${w.origin}$path")?
+    b.see(name, "#provider h3")?
+}
+
+fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Every server shows the state of each provider with its reason")?
+    open_settings(mut b, "providers", "/settings/providers")?
+    let _ = w.model(.Claude)?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 60)?
+    b.look("providers")?
+    // Nobody is signed in to Codex on the server for bots.
+    provider_shows(mut b, "Bot server", "Codex", "Not signed in", 10)?
+    b.pick("providers.open", "Claude", .Page("/claude"))?
+    b.see("Version", ".provider-facts")?
+    b.wait_for("the version and the time of the check", "/\\d+\\.\\d+\\.\\d+/.test(document.querySelector('.provider-facts').innerText) && document.querySelector('.provider-facts').innerText.includes('Checked')")?
+    b.look("provider")?
+    b.click_for("provider.check", .Text("Checking"))?
+
+    b.step("A provider that is switched off on a server is not offered there")?
+    provider_open(mut b, w, "Work server", "Claude")?
+    b.click_for("provider.switch", .Text("Enable"))?
+    b.see("Disabled", "#provider .badge")?
+    provider_open(mut b, w, "Bot server", "Claude")?
+    b.click_for("provider.switch", .Text("Enable"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("the god cannot get a model of Claude", "document.querySelector('[data-c=\"workspace-model.model\"]') && ![...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/\"]')].some(e => e.value !== 'claude/' && !e.disabled)")?
+    for server in ["Work server", "Bot server"] {
+        provider_open(mut b, w, server, "Claude")?
+        b.click_for("provider.switch", .Text("Disable"))?
+    }
+    b.see("Ready", "#provider .badge")?
+
+    b.step("Only the four providers are there, and all can be looked at again")?
+    b.click_for("provider.back", .Page("/settings/providers"))?
+    b.wait_for("four on each server", "[...document.querySelectorAll('#providers > .card')].length === 2 && [...document.querySelectorAll('#providers > .card')].every(c => [...c.querySelectorAll('.provider-row .name')].map(n => n.textContent).sort().join() === 'Antigravity,Claude,Codex,OpenCode')")?
+    b.proves("t3.providers.health")
+    b.click_for("providers.check", .Text("Checking"))?
+}
+
+/// A new thread with this model, and its short answer.
+fn provider_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
+    turn_begin(mut b, w, model, "Reply with only the word $answer.")?
+    provider_wait(mut b, "the answer $answer", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('$answer'))", 90)?
+    b.turn_over()?
+}

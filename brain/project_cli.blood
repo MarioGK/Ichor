@@ -1,0 +1,164 @@
+/// A client of the same project list as Settings. A named server need not be online:
+/// its folders are inspected on the worker when it connects. The client never opens them.
+namespace brain
+
+@derive(std.Json)
+priv struct ProjectRequest {
+    action: str = "", project: str = "", host: str = "", name: str = "", track: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct ProjectLink { id: str = "", name: str = "", path: str = "", server: str = "", archived: bool = false }
+
+priv fn project_link(p: Project) -> ProjectLink {
+    ProjectLink { id: p.id.clone(), name: p.name.clone(), path: p.folder.clone(), server: p.host.clone(), archived: p.archived }
+}
+
+priv fn cli_project_path(text: str) -> bool {
+    text.starts_with("/") && text != "/" && !text.contains("\n") && !text.contains("\0") && text.trim() == text && std.path.normalize(text) == text
+}
+
+/// The client and the project tools can name folders before the worker has inspected them.
+pub fn tracked_folders(root: str, paths: Vec<str>) -> Result<Vec<str>, str> {
+    let more: Vec<str> = []
+    for path in paths {
+        if !cli_project_path(path) || path == root || (!root.is_empty() && path.starts_with("$root/")) { return .Err("Tracked folders must be outside the project.") }
+        if !more.contains(path) { more.push(path.clone()) }
+        if more.len() > wire.PROJECT_REPOS_MOST { return .Err("A project takes up to ${wire.PROJECT_REPOS_MOST} more folders.") }
+    }
+    .Ok(more)
+}
+
+pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<str, str> needs { Change } {
+    let r = std.json.decode<ProjectRequest>(raw) catch { _ => return .Err("Invalid project request.") }
+    let host = r.host.clone()
+    let creating = r.action == "add" || r.action == "open"
+    if creating || !host.is_empty() {
+        let servers = w.worker_choices(q.workspace).filter { s => host.is_empty() || s.0 == host }
+        if servers.len() != 1 { return .Err("Choose one work server with --server ID.") }
+        host = servers[0].0.clone()
+    }
+    let name = short(one_line(r.name.trim()), 200)
+    let matches: Vec<Project> = []
+    for p in w.projects.rows.values() {
+        if p.workspace != q.workspace || (!host.is_empty() && p.host != host) { continue }
+        if p.folder == r.project || (!creating && (p.id == r.project || p.name == r.project)) { matches.push(p.clone()) }
+    }
+    if matches.len() > 1 { return .Err("Several projects match. Give the project ID or server.") }
+    if creating {
+        if !cli_project_path(r.project) { return .Err("Give an absolute folder on the work server.") }
+        let more = tracked_folders(r.project, r.track)?
+        if matches.is_empty() {
+            let b = wire.Browsed { path: r.project.clone() }
+            let id = w.add_folder(q.workspace, host, b, if name.is_empty() { last_name(r.project) } else { name }, more)?
+            let .Some(p) = w.projects.find(id) else { return .Err("The project was not saved.") }
+            return .Ok(std.json.encode(project_link(p)))
+        }
+    }
+    let .Some(p) = matches.get_cloned(0) else { return .Err("No matching project in this workspace.") }
+    match r.action {
+        "open" | "add" => {
+            if !p.archived && r.action == "add" { return .Err("This folder is the project ${p.name} already.") }
+            p.archived = false
+        }
+        "rename" => { if name.is_empty() { return .Err("Give the new name.") }; p.name = name }
+        "remove" | "archive" => p.archived = true
+        _ => return .Err("Unknown project action.")
+    }
+    let link = project_link(p)
+    w.projects.put(move p)
+    w.touch("side")
+    .Ok(std.json.encode(link))
+}
+
+/// A local command may use the existing installation only after acquiring its usual lock.
+/// No project files are opened here, even with the work server disconnected.
+pub struct ProjectLaunch { pub body: str = "", pub serve: bool = false, token: str = "", json: bool = false }
+
+pub fn World.local_project(mut w: World, start: ProjectLaunch) -> Result<str, str> needs { Change } {
+    let .Some(session) = w.session_with(start.token, true) else { return .Err("The project token is invalid or expired.") }
+    let .Some(user) = w.person_of(session) else { return .Err("The project token is invalid or expired.") }
+    let q = Req { session, user, path: ["api", "projects"], query: [], sent: [("body", start.body.clone())] }
+    if !w.settle_workspace(mut q, "", false, false) { return .Err("No access to this workspace.") }
+    match w.act(q) {
+        .Data(json) => .Ok(json.clone())
+        .ApiError { message, .. } | .Refused(message) => .Err(message.clone())
+        _ => .Err("This project is unavailable.")
+    }
+}
+
+/// The desktop opener gets the link alone. A headless client always gets the printable link.
+pub fn show_project(origin: str, raw: str, json: bool, open: bool) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env } {
+    let link = std.json.decode<ProjectLink>(raw) catch { _ => { std.sys.Stdio.eprintln("Ichor did not return a project."); return 1 } }
+    let url = "$origin/p/${link.id}"
+    std.sys.Stdio.write_out(if json { "$raw\n" } else { "$url\n" }) catch { _ => return 1 }
+    if json || !open { return 0 }
+    let mac = std.os.target() is .MacOs
+    if !mac && std.sys.Env.var_non_empty("DISPLAY").is_none() && std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_none() { return 0 }
+    let cmd = std.sys.command(if mac { "open" } else { "xdg-open" })
+    cmd.args = [url]
+    let env: Vec<str> = []
+    for k in ["HOME", "PATH", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "XDG_CURRENT_DESKTOP", "LANG"] {
+        if std.sys.Env.var(k) is .Some(v) { env.push("$k=$v") }
+    }
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 10_000_000_000
+    if !((try std.sys.Process.run_status(cmd)) is .Ok(out) && out.status is .Code(0)) { std.sys.Stdio.eprintln("Could not open the browser. The project link is above.") }
+    0
+}
+
+pub fn ProjectLaunch.show(start: ProjectLaunch, origin: str, raw: str) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env, http.Client, std.sys.Clock } {
+    if start.serve && !start.json {
+        for _ in 0..100 {
+            let request = http.ClientRequest.get("$origin/_ichor/who").with_timeout(http.ClientTimeout { total_ms: 300 })
+            if (try http.Client.execute(request)).is_ok() { return show_project(origin, raw, false, true) }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    show_project(origin, raw, start.json, false)
+}
+
+/// `project add /path [--track /other] [--server ID]`, `project rename ID NAME`,
+/// `project remove ID` and `app /path`. The result includes a link that works in any signed-in browser.
+pub fn project_cli(args: Vec<str>, origin: str, token: str, mut start: ProjectLaunch) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
+    if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) || origin.split("://")[1].contains("/") {
+        std.sys.Stdio.eprintln("Use a local or HTTPS Ichor address and a token with permission to change settings.")
+        return 2
+    }
+    let app = args[0] == "app" || args[0].starts_with("/")
+    let i: u64 = if !app { 2 } else if args[0] == "app" { 1 } else { 0 }
+    let r = ProjectRequest { action: if app { "open" } else { args.get_cloned(1) ?? "" }, project: args.get_cloned(i) ?? "" }
+    i += 1
+    if r.project.is_empty() || r.project.starts_with("--") { std.sys.Stdio.eprintln("Give a project ID, name or folder."); return 2 }
+    if r.action == "rename" { r.name = args.get_cloned(i) ?? ""; i += 1 }
+    let json = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "--json" { json = true; continue }
+        if i == args.len() { std.sys.Stdio.eprintln("A value is missing after $arg."); return 2 }
+        match arg {
+            "--server" => r.host = args[i].clone()
+            "--track" if r.action == "add" => r.track.push(args[i].clone())
+            "--name" if r.action == "add" => r.name = args[i].clone()
+            _ => { std.sys.Stdio.eprintln("Unknown option $arg."); return 2 }
+        }
+        i += 1
+    }
+    let body = std.json.encode(r)
+    match cli_http(origin, token, "/api/projects", .Some(body.clone())) {
+        .Ok(raw) => show_project(origin, raw, json, r.action == "open")
+        .Err(why) => {
+            // Never treat an HTTP refusal or an unavailable remote service as a local installation.
+            let data = std.sys.Env.var_non_empty("ICHOR_DATA") ?? ""
+            let port = std.sys.Env.var_non_empty("ICHOR_PORT") ?? "8081"
+            if !why.starts_with("Could not reach ") || args[0] == "app" || (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") || data.is_empty() || !(std.sys.Fs.exists("$data/brain.lock") ?? false) || std.sys.Env.var_non_empty("ICHOR_DATABASE").is_none() || std.sys.Env.var_non_empty("ICHOR_TERRASCALE_URL").is_none() {
+                std.sys.Stdio.eprintln(why)
+                return 1
+            }
+            start = ProjectLaunch { body, token: token.clone(), json, serve: args[0].starts_with("/") }
+            0
+        }
+    }
+}

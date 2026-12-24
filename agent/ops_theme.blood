@@ -1,0 +1,26 @@
+namespace agent
+
+/// A port can be reused after a server stops. Bind the preview to the owner
+/// of the socket and its start time, both before and after reading the CSS.
+priv fn theme_process(thread: str, port: u64) -> str needs { std.sys.Fs } {
+    let found = on_port(thread, port)
+    if found.len() != 1 { return "" }
+    let pid = found[0].pid
+    let start = ops_field(ops_stat(pid), 22)
+    if start == 0 { return "" }
+    digest("${read_proc("/proc/sys/kernel/random/boot_id")} $thread $port $pid $start")
+}
+
+pub fn ops_theme(thread: str, port: u64, fingerprint: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_id(thread)?
+    if port < 1024 || port > 65535 { return "null" }
+    let id = theme_process(thread, port)
+    if id.is_empty() || (!fingerprint.is_empty() && id != fingerprint) { return "null" }
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-q", "-fs", "--noproxy", "*", "--max-time", "2", "--max-filesize", "65536", "--max-redirs", "0", "-w", "\\n%{http_code}", "http://127.0.0.1:$port/ichor-theme.css"]
+    cmd.timeout_ns = 3_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "null" }
+    if !(out.status is .Code(0)) || !out.stdout.ends_with("\n200") || theme_process(thread, port) != id { return "null" }
+    let css = out.stdout[0..out.stdout.len() - 4].clone()
+    "{\"fingerprint\":${std.json.encode(id)},\"css\":${std.json.encode(css)}}"
+}

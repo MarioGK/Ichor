@@ -1,0 +1,278 @@
+/// Only operation names from the access rules and fixed error descriptions go
+/// into this stream. No request paths, forms, model text, addresses or tokens.
+namespace brain
+
+@derive(std.Json)
+pub struct OpsSpan {
+    pub trace: str, pub operation: str, pub host: str, pub at: u64, pub ms: u64,
+    pub level: str, pub cause: str, pub input: u64 = 0, pub output: u64 = 0,
+}
+
+pub struct OpsTraces { pub recent: Vec<OpsSpan> = [], pub pending: Vec<OpsSpan> = [] }
+
+priv const OPS_KEEP: u64 = 14 * 86_400_000
+priv const OPS_BLOCK: u64 = 1_000_000
+priv const OPS_CAP: u64 = 20 * OPS_BLOCK
+
+priv fn OpsTraces.add(mut log: OpsTraces, move span: OpsSpan) {
+    if log.recent.len() >= 2000 { log.recent = log.recent.slice(200, log.recent.len()) }
+    log.recent.push(move span)
+}
+
+pub fn World.trace_operation(mut w: World, name: str, host: str, began: u64, cause: str, input: u64 = 0, output: u64 = 0) needs { std.sys.Clock, std.sys.Random } {
+    let at = now()
+    let span = OpsSpan { trace: random_hex(16), operation: name.clone(), host: host.clone(), at,
+        ms: if began == 0 || began > at { 0 } else { at - began }, input, output,
+        level: if cause.is_empty() { "info" } else if cause == "Interrupted" || cause == "Form rejected" { "warning" } else { "error" }, cause: cause.clone() }
+    if w.traces.pending.len() < 2000 { w.traces.pending.push(span.clone()) }
+    w.traces.add(move span)
+}
+
+pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs { std.sys.Clock, std.sys.Random } {
+    if q.at(0) == "settings" && q.at(1) == "telemetry" { return }
+    let rule = w.rule_at(true, q.path)
+    if rule.right == EVERYTHING && rule.path == q.path && rule.words.starts_with("Changed ") { return }
+    let input: u64 = 0
+    for field in q.sent { input += field.0.len() + field.1.len() }
+    let output: u64 = match reply { .Data(text) => text.len(), .Draw(text) => text.len(), .Say(text) => text.len(), _ => 0 }
+    let error = match reply { .Wrong { .. } => "Form rejected", .ApiError { code, .. } => "HTTP $code", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
+    let at = now()
+    if !rule.words.is_empty() { w.usage_record(q.session, "", rule.words, "${at - std.num.min(at, began)} ms") }
+    let host = if q.at(0) == "settings" && (q.at(1) == "diagnostics" || q.at(1) == "exports") && w.hosts.has(q.at(2)) { q.at(2) } else { "" }
+    w.trace_operation("POST /${std.text.join(rule.path, "/")}", host, began, error, input, output)
+}
+
+priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.kind == .File && e.name.ends_with(".jsonl") && (std.num.parse_u64(e.name[0..e.name.len() - 6]) ?? 0) > 0 { files.push(e.name.clone()) }
+    }
+    files.sort_by({ a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } })
+    files
+}
+
+@derive(std.Json)
+priv struct OpsFile { name: str, bytes: u64 }
+
+/// A view of just the rotated logs, never a path supplied by the client.
+pub fn ops_folder(data: str, name: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let dir = "$data/logs"
+    let out: Vec<OpsFile> = []
+    let at = now()
+    for file in ops_segments(dir) {
+        let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
+        if stamp > at || at - stamp >= OPS_KEEP { continue }
+        let size = (std.sys.Fs.stat("$dir/$file") catch { std.sys.IoError { .. } => continue }).len
+        if size > OPS_BLOCK { continue }
+        if file == name {
+            let text = std.sys.Fs.read_text("$dir/$file") catch { std.sys.IoError { .. } => return http.Response.status(404), std.Malformed { .. } => return http.Response.status(422) }
+            return http.Response.text(200, text).with_header("Cache-Control", "no-store").with_header("Content-Disposition", "attachment; filename=$file")
+        }
+        out.push(OpsFile { name: file.clone(), bytes: size })
+    }
+    if !name.is_empty() { return http.Response.status(404) }
+    http.Response.text(200, std.json.encode(out)).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clock } {
+    let log = OpsTraces {}
+    let dir = "$folder/logs"
+    let files = ops_segments(dir)
+    let at = now()
+    let first = files.len()
+    let bytes: u64 = 0
+    while first > 0 {
+        let file = files[first - 1]
+        let st = std.sys.Fs.lstat("$dir/$file") catch { std.sys.IoError { .. } => break }
+        if st.kind != .File || st.len > OPS_CAP - bytes { break }
+        bytes += st.len
+        first -= 1
+    }
+    for i in first..files.len() {
+        let stamp = std.num.parse_u64(files[i][0..files[i].len() - 6]) ?? 0
+        if stamp > at || at - stamp >= OPS_KEEP { continue }
+        for line in (std.sys.Fs.read_text("$dir/${files[i]}") ?? "").lines() {
+            let span = std.json.decode<OpsSpan>(line) catch { std.json.Bad { .. } => continue }
+            if span.at <= at && at - span.at < OPS_KEEP { log.add(move span) }
+        }
+    }
+    log
+}
+
+/// A restart may leave a nearly empty segment. Count bytes, not files.
+priv fn ops_rotate(dir: str, at: u64, active: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+    let files = ops_segments(dir)
+    let total: u64 = 0
+    for i in 0..files.len() {
+        let name = files[files.len() - 1 - i]
+        let stamp = std.num.parse_u64(name[0..name.len() - 6]) ?? at
+        let st = std.sys.Fs.lstat("$dir/$name") catch { std.sys.IoError { .. } => continue }
+        if st.kind != .File { continue }
+        if stamp != active && (st.len > OPS_CAP - total || (stamp <= at && at - stamp >= OPS_KEEP)) {
+            std.sys.Fs.remove("$dir/$name") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot remove an expired diagnostics segment") }
+        } else { total += std.num.min(st.len, OPS_CAP - total) }
+    }
+    total
+}
+
+priv fn ops_expire_logs(dir: str, active: u64, days: u64, manual: bool) -> wire.StorageReport needs { std.sys.Fs, std.sys.Clock } {
+    let r = wire.StorageReport { at: now(), manual }
+    for file in ops_segments(dir) {
+        let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
+        let row = wire.StorageEntry { path: "logs/$file", outcome: "Kept", reason: "Retention off" }
+        let st = std.sys.Fs.lstat("$dir/$file") catch { std.sys.IoError { .. } => { row.outcome = "Failed"; row.reason = "Cannot inspect log"; r.record(move row); continue } }
+        let modified = (std.num.max(0, st.modified.ns) / 1_000_000).to_u64()
+        row.bytes = st.len
+        if stamp == active { row.reason = "Current log" }
+        else if days > 0 && days <= 3650 {
+            let age = if days == 1 { "1 day" } else { "$days days" }
+            if modified >= r.at || r.at - modified < days * 86_400_000 { row.reason = "Younger than $age" }
+            else if st.kind == .File && (try std.sys.Fs.remove("$dir/$file")).is_ok() { row.outcome = "Removed"; row.reason = "Expired after $age" }
+            else { row.outcome = "Failed"; row.reason = "Cannot remove log" }
+        }
+        r.record(move row)
+    }
+    r
+}
+
+pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let dir = "$folder/logs"
+    let began: u64 = 0
+    let size: u64 = 0
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot create the diagnostics folder"); return } }
+    let total = ops_rotate(dir, now(), 0)
+    let next = now() + 3_600_000
+    loop {
+        let ending = stop.load(.Relaxed)
+        let pending: Vec<OpsSpan> = []
+        let clean: Option<(u64, bool)> = .None
+        world.with_mutex { mut w =>
+            pending = std.mem.replace(mut w.traces.pending, [])
+            if w.cleanup.pending {
+                clean = .Some((w.cleanup.days, w.cleanup.manual))
+                w.cleanup.pending = false
+                w.cleanup.running = true
+            }
+        }
+        if clean is .Some((days, manual)) {
+            total = ops_rotate(dir, now(), began)
+            let report = ops_expire_logs(dir, began, days, manual)
+            world.with_mutex { mut w =>
+                w.cleanup.last = .Some(report.clone())
+                w.cleanup.running = false
+            }
+        }
+        for span in pending {
+            let line = "${std.json.encode(span)}\n"
+            if size + line.len() > OPS_BLOCK || span.at >= began + 86_400_000 {
+                began = std.num.max(span.at, began + 1)
+                size = 0
+                total = ops_rotate(dir, span.at, began)
+            }
+            try {
+                let fd = std.sys.Fs.open("$dir/$began.jsonl", .Append)?
+                defer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.write_all(fd, line)?
+                size += line.len()
+                total += line.len()
+            } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not append a diagnostic entry") }
+        }
+        let at = now()
+        if total > OPS_CAP || at >= next {
+            if at >= began + 86_400_000 { began = 0; size = 0 }
+            total = ops_rotate(dir, at, began)
+            next = at + 3_600_000
+        }
+        if ending { break }
+        std.sys.Clock.sleep(std.time.millis(500))
+        continue
+    }
+}
+
+pub fn ops_api(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req) -> http.Response needs { std.sys.Clock } {
+    let rows: Vec<OpsSpan> = []
+    let at = now()
+    let all = q.asked("all") == "true"
+    let host = q.asked("host")
+    world.with_mutex { mut w =>
+        for span in w.traces.recent {
+            if span.at > at || at - span.at >= OPS_KEEP { continue }
+            if !host.is_empty() && host != span.host { continue }
+            if q.at(2) == "logs" && !all && span.level == "info" { continue }
+            rows.push(span.clone())
+        }
+    }
+    http.Response.text(200, std.json.encode(rows)).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+pub fn World.ops_logs_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    kit.card(mut h, "Logs and traces", "The latest 2,000 operations on this installation. Files rotate at 1 MB and expire after 14 days or 20 MB. Only the owner can read them.")
+    let host = q.asked("host")
+    kit.open(mut h, "div", [("id", "ops-logs"), ("data-host", host.clone())])
+    if w.hosts.find(host) is .Some(server) {
+        kit.say(mut h, "hint", "Showing operations for ${server.name}. Downloadable files contain all machines.")
+        kit.button(mut h, "logs.all", "All machines", "", .Ghost, .Go("/settings/logs"))
+    }
+    kit.div(mut h, "ops-actions")
+    kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("ichor.readLogs()"))
+    kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("ichor.exportLogs()"))
+    kit.button(mut h, "logs.folder", "Log files", "", .Plain, .Here("ichor.logFiles()"))
+    h.raw("</div><p role=\"status\"></p><div id=\"ops-files\" class=\"ops-list\"></div><section></section></div></div></div></div>")
+    Page { title: "Logs and traces", main: h.finish() }
+}
+
+priv struct OpsTotal { name: str, calls: u64 = 0, total: u64 = 0, peak: u64 = 0, failed: u64 = 0, interrupted: u64 = 0 }
+
+/// This command runs independently of the server. Read the local stream without
+/// opening the database, vault, network listeners or any agents.
+pub fn ops_summary(folder: str, args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let help = "Usage: ichor-brain trace summary [--since 30m|2h|1d] [--limit 25]"
+    if (args.get_cloned(1) ?? "") != "summary" || args.len() % 2 != 0 { std.sys.Stdio.eprintln(help); return 2 }
+    let since: u64 = OPS_KEEP
+    let limit: u64 = 25
+    let i: u64 = 2
+    while i < args.len() {
+        let word = args[i + 1].clone()
+        if args[i] == "--since" && word.len() >= 2 {
+            let unit: u64 = if word.ends_with("m") { 60_000 } else if word.ends_with("h") { 3_600_000 } else if word.ends_with("d") { 86_400_000 } else { 0 }
+            if unit == 0 { std.sys.Stdio.eprintln(help); return 2 }
+            let n = std.num.parse_u64(word[0..word.len() - 1]) ?? 0
+            since = std.num.min(n, OPS_KEEP / unit) * unit
+        } else if args[i] == "--limit" { limit = std.num.parse_u64(word) ?? 0 }
+        else { std.sys.Stdio.eprintln(help); return 2 }
+        i += 2
+    }
+    if limit == 0 || since == 0 { std.sys.Stdio.eprintln(help); return 2 }
+    let at = now()
+    let first = at
+    let totals: Map<str, OpsTotal> = Map.new()
+    let dir = "$folder/logs"
+    for file in ops_segments(dir) {
+        for line in (std.sys.Fs.read_text("$dir/$file") ?? "").lines() {
+            let s = std.json.decode<OpsSpan>(line) catch { std.json.Bad { .. } => continue }
+            if s.at > at || at - s.at > since { continue }
+            first = std.num.min(first, s.at)
+            let t = totals.remove(s.operation) ?? OpsTotal { name: s.operation.clone() }
+            t.calls += 1
+            t.total += std.num.min(s.ms, OPS_KEEP)
+            t.peak = std.num.max(t.peak, s.ms)
+            if s.cause == "Interrupted" { t.interrupted += 1 } else if !s.cause.is_empty() { t.failed += 1 }
+            totals.insert(s.operation.clone(), move t)
+        }
+    }
+    let rows: Vec<OpsTotal> = []
+    totals.for_each({ _, t => rows.push(t.clone()) })
+    rows.sort_by({ a, b => b.calls.cmp(a.calls) })
+    let out = "calls\tper minute\tmean ms\tpeak ms\tinterrupts\tfailures\toperation\n"
+    for j in 0..std.num.min(limit, rows.len()) {
+        let t = rows[j]
+        out.push("${t.calls}\t${t.calls * 60_000 / std.num.max(at - first, 1000)}\t${t.total / t.calls}\t${t.peak}\t${t.interrupted}\t${t.failed}\t${t.name}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
+    0
+}

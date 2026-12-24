@@ -1,0 +1,131 @@
+/* What a thread shows beyond plain text: rows of commands and tools, groups of steps, Markdown extras, find. */
+.step-foot { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--faint); font-size: 12.5px; }
+.step > summary .what:not(:last-child) { flex-shrink: 0; max-width: 70%; }
+.step > summary .what + code.more { font: 12.5px var(--mono); }
+.step-body > pre.out { resize: vertical; }
+.step-body > pre.out[style*="height"] { max-height: none; }
+/* A finished turn, and steps that belong together: one quiet line each, that opens. */
+.turn-work, .turn-group { min-width: 0; color: var(--muted); }
+.turn-work > summary, .turn-group > summary { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; list-style: none; border-radius: 7px; padding: 2px 6px; margin: 0 -6px; font-size: 13px; }
+.turn-work > summary::-webkit-details-marker, .turn-group > summary::-webkit-details-marker { display: none; }
+.turn-work > summary:hover, .turn-group > summary:hover { background: var(--raised); color: var(--text); }
+.turn-work > summary::after { content: ""; width: 6px; height: 6px; margin: 0 4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); flex: none; }
+.turn-work[open] > summary::after { transform: rotate(45deg); }
+.turn-work > summary { border-bottom: 1px solid var(--line); border-radius: 0; padding-bottom: 6px; }
+.turn-group > summary svg { width: 15px; height: 15px; }
+:is(.turn-work, .turn-group) > summary .what { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.turn-work, .turn-group) > summary .more { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.turn-work > summary .more { flex-grow: 1; }
+.turn-group > summary .what { flex: 0 1 auto; }
+.turn-work-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 0 2px; color: var(--text); }
+.turn-work-body:empty { min-height: 28px; }
+.turn-group-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 420px; overflow: auto; margin-left: 7px; padding: 4px 6px 4px 14px; border-left: 1px solid var(--line); }
+.working .now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.working .clock { flex: none; }
+/* How much of the steps this device shows. A running turn always says that it works, and errors always show. */
+html:is([data-activity="failed"], [data-activity="none"], [data-activity="zen"]):not([data-finding]) :is(.step-row, .turn-group, .turn-work).fine { display: none; }
+html:is([data-activity="none"], [data-activity="zen"]):not([data-finding]) :is(.step-row, .turn-group, .turn-work) { display: none; }
+html[data-activity="zen"]:not([data-finding]) .runs > .it { display: none; }
+/* Under a message */
+.msg-acts { align-items: center; }
+.msg-acts time { color: var(--faint); font-size: 12px; margin-right: 4px; white-space: nowrap; }
+.msg-acts .badge { margin-right: 4px; }
+.msg-acts .did svg { display: none; }
+.msg-acts .did::after { content: "✓"; color: var(--good); font-size: 13px; }
+/* Notes, footnotes, folds and formulas in a written text */
+.md .alert { --tone: var(--blue); border: 1px solid color-mix(in srgb, var(--tone) 34%, var(--bg)); border-left-width: 3px; border-radius: var(--radius); background: color-mix(in srgb, var(--tone) 7%, var(--bg)); padding: 9px 14px; }
+.md .alert.tip { --tone: var(--green); } .md .alert.important, .md .alert.insight { --tone: var(--violet); } .md .alert.warning { --tone: var(--orange); } .md .alert.caution { --tone: var(--bad); }
+.alert-title { display: flex; align-items: center; gap: 7px; color: var(--tone); font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.alert-title svg { width: 15px; height: 15px; color: inherit; }
+.md .alert > :last-child { margin-bottom: 0; }
+.md .footnotes { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.md .footnotes p { display: inline; }
+.md .footnotes :target, .md sup:has(:target), .md :is(h1, h2, h3, h4, h5, h6):target { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); border-radius: 4px; }
+.md .fnref a, .md .back { padding: 0 3px; text-decoration: none; }
+.md kbd { font: 12px var(--mono); padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--raised); }
+.md mark { background: color-mix(in srgb, var(--ask) 30%, var(--bg)); color: inherit; border-radius: 3px; padding: 0 2px; }
+.md details:not(.file) { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; }
+.md details:not(.file) > summary { cursor: pointer; font-weight: 500; }
+.md details[open]:not(.file) > summary { margin-bottom: 8px; }
+.math > math { display: none; }
+.math > .tex, .tex-only { font: var(--code-size) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+html[data-math="on"] .math > math { display: inline math; }
+html[data-math="on"] .math > .tex { display: none; }
+html[data-math="on"] .math.block > math { display: block math; }
+/* Browsers put special letters in the place of a single one, and many devices have no font with them. */
+.math mi { text-transform: none; font-style: italic; }
+.math mi[mathvariant="normal"], .math mtext { font-style: normal; }
+.math.block { overflow-x: auto; overflow-y: hidden; padding: 6px 0; margin: 10px 0; }
+.math mtable.cases mtd, .math mtable.aligned mtd { text-align: left; }
+.math mtable.aligned mtd:nth-child(odd) { text-align: right; }
+.math .boxed { border: 1px solid currentColor; padding: 4px 6px; }
+/* Blocks of code */
+.code-head { gap: 4px; }
+.code-head > svg:first-child { flex: none; width: 14px; height: 14px; margin-right: 3px; }
+.code-head > .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-head .btn.icon { width: 28px; padding: 0; }
+.md .code > pre { white-space: pre; }
+.code-two:not(.as-source) > .code-source, .code-two.as-source > .code-drawn { display: none; }
+.md-inside { padding: 10px 14px; background: var(--bg); color: var(--text); font-family: var(--sans); }
+.md-inside > :first-child { margin-top: 0; } .md-inside > :last-child { margin-bottom: 0; }
+.diagram-note { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--line); }
+.large-view { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); }
+.large-view:popover-open { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.large-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.large-head .num { min-width: 48px; text-align: center; color: var(--muted); font-size: 13px; }
+.large-floor { position: relative; overflow: hidden; cursor: grab; touch-action: none; }
+.large-floor:active { cursor: grabbing; }
+.large-floor svg { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; fill: initial; stroke: initial; stroke-width: initial; }
+.large-floor svg text { stroke: none; font-family: var(--sans); }
+/* Tables: a wide one scrolls, and its sides fade where it goes on */
+.md-scroll { overflow-x: auto; border-radius: inherit; }
+.md-scroll[data-more="right"] { mask-image: linear-gradient(to left, transparent, #000 28px); }
+.md-scroll[data-more="left"] { mask-image: linear-gradient(to right, transparent, #000 28px); }
+.md-scroll[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.md-table > .btn { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; z-index: 1; background: var(--card); }
+.md-table tr:first-child > :last-child { padding-right: 40px; }
+.md-table > .btn { color: var(--faint); } .md-table:is(:hover, :focus-within) > .btn { color: var(--text); }
+/* What tools gave back: files, hits, and pages of Ichor */
+.file-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 24px; color: var(--link); text-decoration: none; font: var(--code-size) var(--mono); }
+.file-link:hover span { text-decoration: underline; }
+.file-link svg { width: 14px; height: 14px; flex: none; }
+.file-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hit-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.hit-file { border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; }
+.hit-file .hit-head { padding: 3px 10px; border-bottom: 1px solid var(--line); }
+.hit-line { display: flex; gap: 12px; align-items: baseline; min-height: 24px; padding: 2px 10px; color: var(--code-out); text-decoration: none; }
+.hit-line:hover { background: var(--raised); }
+.hit-line .num { min-width: 4ch; text-align: right; color: var(--code-count); font: var(--code-size) var(--mono); flex: none; }
+.hit-line code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--code-size) var(--mono); }
+.read-code pre { max-height: 320px !important; }
+.step-link { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; color: var(--link); }
+.step-link svg { width: 14px; height: 14px; }
+.server-sign { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 4px; font-size: 10px; font-weight: 700; background: color-mix(in srgb, currentColor 18%, var(--bg)); }
+.live-out { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* Links that say what they lead to */
+.md a.about-link, .md a.web-link { text-decoration: none; }
+.about-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0 7px; min-height: 24px; vertical-align: bottom; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-size: .94em; }
+.about-link span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-link svg, .web-link svg { width: 14px; height: 14px; flex: none; }
+.md .web-link:hover { text-decoration: underline; }
+.web-link svg, .site-icon { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.md .site-icon { width: 14px; height: 14px; border: 0; border-radius: 3px; }
+.file-link > code { color: inherit; }
+.md .file-link { vertical-align: bottom; }
+.template-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--card); }
+.template-card > svg { width: 20px; height: 20px; flex: none; }
+.file-dialog { width: min(980px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); overflow: auto; }
+/* A line across the thread for something that happened to it */
+.thread-mark { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 12.5px; }
+.thread-mark::before, .thread-mark::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.thread-mark svg { width: 14px; height: 14px; flex: none; }
+/* When the text of an answer appears */
+html[data-stream="paragraphs"] .it.live .md > :last-child:not(:only-child), html[data-stream="paragraphs"] .it.live .md > p:only-child { display: none; }
+html[data-stream="end"] .runs > .it:not(.step-row) { display: none; }
+.thread-mark > .md { max-width: 80%; text-align: center; }
+.thread-mark > .md p { margin: 0; }
+.server-logo { width: 16px; height: 16px; border-radius: 4px; flex: none; object-fit: contain; }
+.draft-files .badge { gap: 5px; height: 26px; padding-right: 2px; }
+.draft-files .badge svg { width: 13px; height: 13px; }
+.draft-files .btn.icon { width: 24px; height: 24px; }

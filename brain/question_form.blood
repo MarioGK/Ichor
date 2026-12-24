@@ -1,0 +1,124 @@
+/// Questions of a running turn: one or several, each with options, one or many choices, and own words. `web/questions.js`
+/// shows them one after the other. Without it all of them are there at once.
+namespace brain
+
+/// What a person answered, as it is kept in `Ask.answer`.
+fn answers_in(text: str) -> Option<Vec<wire.QueryAnswer>> { (try std.json.decode<Vec<wire.QueryAnswer>>(text)).ok() }
+
+pub fn World.questions_act(mut w: World, q: Req, a: Ask, r: wire.Request) -> Reply needs { Change } {
+    if q.at(2) == "dismiss" {
+        w.reply_to(a, wire.Reply {})
+        w.close_request(a.clone(), q.user, "Closed without an answer.")
+        return .Done
+    }
+    if q.at(2) != "answers" { return .Missing }
+    let answers: Vec<wire.QueryAnswer> = []
+    let host = match w.turns.find(a.turn) { .Some(t) => t.host.clone(), .None => "" }
+    let sent: Vec<File> = []
+    for x in r.questions {
+        let said = wire.QueryAnswer { id: x.id.clone(), text: if x.own { q.field("text-${x.id}").trim().clone() } else { "" } }
+        for p in q.sent {
+            if p.0 != "pick-${x.id}" { continue }
+            let .Some(o) = x.options.get_cloned(std.num.parse_u64(p.1) ?? 999) else { return .Missing }
+            said.picked.push(o.label.clone())
+        }
+        if x.own {
+            for p in q.sent {
+                if p.0 != "file-${x.id}" { continue }
+                let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Say("An attached file is gone. Attach it again.") }
+                if f.thread != a.thread || !f.ready || f.sent { return .Say("${f.name} did not arrive. Attach it again.") }
+                said.files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere: f.host != host })
+                sent.push(f)
+            }
+        }
+        // Own words take the place of the one option.
+        if !x.many && !said.text.is_empty() { said.picked = [] }
+        if !x.many && said.picked.len() > 1 { return .Missing }
+        if said.picked.is_empty() && said.text.is_empty() && said.files.is_empty() { return .Say("Answer every question first: ${short(one_line(x.text), 100)}") }
+        answers.push(said)
+    }
+    if sent.len() > wire.ANSWER_FILES { return .Say("Attach up to ${wire.ANSWER_FILES} files to these answers.") }
+    let _ = w.keep_files(sent)
+    w.reply_to(a, wire.Reply { yes: true, answers: answers.clone() })
+    w.close_request(a.clone(), q.user, std.json.encode(answers))
+    .Done
+}
+
+pub fn World.draw_questions(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request) {
+    let many = r.questions.len() > 1
+    kit.open(mut h, "form", [
+        ("class", "questions stack"), ("id", "questions-${a.id}"), ("data-thread", a.thread.clone()), ("data-ignore-morph", ""), ("data-ask", a.id.clone()),
+        ("data-on:submit__prevent", "@post('/asks/${a.id}/answers', {contentType: 'form'})"),
+    ])
+    for i in 0..r.questions.len() {
+        let x = r.questions[i]
+        kit.open(mut h, "fieldset", [("class", "question stack"), ("data-step", "$i")])
+        kit.open(mut h, "legend", [("class", "line")])
+        if !x.header.is_empty() { kit.elem(mut h, "b", [], x.header) }
+        if many { kit.elem(mut h, "span", [("class", "muted small num")], "${i + 1}/${r.questions.len()}") }
+        kit.close(mut h, "legend")
+        kit.div(mut h, "md")
+        kit.markdown(mut h, x.text)
+        kit.end(mut h)
+        for j in 0..x.options.len() {
+            let o = x.options[j]
+            kit.open(mut h, "label", [("class", "line choice")])
+            kit.open(mut h, "input", [("type", if x.many { "checkbox" } else { "radio" }), ("name", "pick-${x.id}"), ("value", "$j"), ("data-c", if x.many { "question.check" } else { "question.pick" })])
+            kit.open(mut h, "span", [("class", "choice-words")])
+            kit.elem(mut h, "b", [], o.label)
+            if !o.about.is_empty() && o.about != o.label { kit.elem(mut h, "span", [("class", "muted")], o.about) }
+            kit.close(mut h, "span")
+            if j < 9 { kit.elem(mut h, "kbd", [("aria-hidden", "true")], "${j + 1}") }
+            kit.close(mut h, "label")
+            if !o.preview.is_empty() {
+                kit.div(mut h, "choice-preview")
+                kit.markdown(mut h, o.preview)
+                kit.end(mut h)
+            }
+        }
+        if x.own {
+            let hint = if x.options.is_empty() { "Your answer" } else { "Type your own answer, or leave this blank to use the selected option" }
+            kit.elem(mut h, "textarea", [("name", "text-${x.id}"), ("rows", "1"), ("data-c", "question.text"), ("aria-label", hint.clone()), ("placeholder", hint)], "")
+            kit.open(mut h, "div", [("class", "line question-files"), ("data-files", x.id.clone())])
+            kit.open(mut h, "input", [("type", "file"), ("multiple", ""), ("hidden", "")])
+            kit.button(mut h, "question.attach", "Attach files", "plus", .Icon, .Here("el.previousElementSibling.click()"))
+            kit.end(mut h)
+        }
+        kit.close(mut h, "fieldset")
+    }
+    kit.div(mut h, "line")
+    if many { kit.button(mut h, "question.back", "Previous", "left", .Plain, .Here("ichor.question(el, -1)")) }
+    if many { kit.button(mut h, "question.next", "Next", "", .Plain, .Here("ichor.question(el, 1)")) }
+    kit.button(mut h, "question.send", "Submit", "send", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+}
+
+/// The questions with all of their options and what was chosen.
+pub fn draw_answered(mut h: http.HtmlBuf, r: wire.Request, answer: str) {
+    let .Some(answers) = answers_in(answer) else {
+        for x in r.questions { kit.markdown(mut h, x.text) }
+        kit.say(mut h, "plain", answer)
+        return
+    }
+    for x in r.questions {
+        kit.div(mut h, "stack")
+        kit.markdown(mut h, x.text)
+        let said = answers.find({ a => a.id == x.id }) ?? wire.QueryAnswer { id: "" }
+        for o in x.options {
+            let on = said.picked.contains(o.label)
+            kit.open(mut h, "div", [("class", if on { "choice chosen" } else { "choice" })])
+            if on { kit.icon(mut h, "check/green") }
+            kit.elem(mut h, "span", [], o.label)
+            if !o.about.is_empty() && o.about != o.label { kit.elem(mut h, "span", [("class", "muted")], o.about) }
+            kit.end(mut h)
+        }
+        if !said.text.is_empty() { kit.say(mut h, "plain chosen", said.text) }
+        if !said.files.is_empty() {
+            kit.div(mut h, "line sent-files")
+            for f in said.files { file_chip(mut h, "asked.file", "/t/${f.thread}?panel=files&file=${f.id}", Shelf { kind: "f", id: f.id.clone() }.raw(""), f.name, bytes_text(f.size)) }
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+}

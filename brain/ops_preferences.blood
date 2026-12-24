@@ -1,0 +1,157 @@
+/// Workspace defaults can travel between installations without any sign-ins,
+/// vault entries, access lists or export destinations. Keep future JSON keys
+/// separate from the settings that this version understands.
+namespace brain
+
+priv fn World.ops_preferences_json(w: World, workspace: str) -> str {
+    let s = w.setting_in(workspace)
+    let fields: Vec<str> = []
+    if s.zone != "UTC" { fields.push("\"timeZone\": ${std.json.encode(s.zone)}") }
+    if s.tidy_hour != 3 { fields.push("\"tidyHour\": ${s.tidy_hour}") }
+    if s.quiet_days != 7 { fields.push("\"quietDays\": ${s.quiet_days}") }
+    if s.enter_steers { fields.push("\"enterSteers\": true") }
+    if s.autosave { fields.push("\"autosave\": true") }
+    if w.pref(.Workspace(workspace.clone()), "go-on") == "off" { fields.push("\"continueAfterRestart\": false") }
+    let extra = w.pref(.Workspace(workspace.clone()), "ops.json.extra")
+    if !extra.is_empty() { fields.push(extra) }
+    if fields.is_empty() { return "{}" }
+    "{\n  ${std.text.join(fields, ",\n  ")}\n}"
+}
+
+priv fn World.ops_apply_json(mut w: World, q: Req) -> Reply needs { Change } {
+    let text = q.field("json")
+    let bad = Reply.Say("Cannot read settings.json. Use a JSON object with unique keys. Nothing changed.")
+    if text.len() > 65_536 { return .Say("settings.json exceeds 64 KiB. Nothing changed.") }
+    if q.field("revision") != sha256(w.ops_preferences_json(q.workspace)) { return .Say("These settings changed elsewhere. Reload before applying your changes.") }
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return bad.clone() }
+    let .Object { keys, values } = v else { return bad.clone() }
+    let known: Set<str> = Set.new()
+    let extra: Vec<str> = []
+    let s = w.setting_in(q.workspace)
+    let old = s.clone()
+    let resume = true
+    s.zone = "UTC"
+    s.tidy_hour = 3
+    s.quiet_days = 7
+    s.enter_steers = false
+    s.autosave = false
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if !known.insert(key.clone()) { return bad.clone() }
+        match key {
+            "timeZone" => s.zone = values[i].as_str() ?? ""
+            "tidyHour" => s.tidy_hour = values[i].as_u64() ?? 24
+            "quietDays" => s.quiet_days = values[i].as_u64() ?? 3651
+            "enterSteers" => s.enter_steers = values[i].as_bool() ?? return bad.clone()
+            "autosave" => s.autosave = values[i].as_bool() ?? return bad.clone()
+            "continueAfterRestart" => resume = values[i].as_bool() ?? return bad.clone()
+            _ => extra.push("${std.json.encode(key)}: ${values[i].encode()}")
+        }
+    }
+    if !w.zones.contains(s.zone) || s.tidy_hour > 23 || s.quiet_days > 3650 { return .Say("Check timeZone, tidyHour (0–23) and quietDays (0–3650) in settings.json. Nothing changed.") }
+    if (w.policy.locked("timeZone") && s.zone != old.zone) || (w.policy.locked("tidyHour") && s.tidy_hour != old.tidy_hour) { return .Say("This setting is locked by ${w.policy.organization}.") }
+    w.settings.put(move s)
+    w.set_pref(.Workspace(q.workspace.clone()), "go-on", if resume { "" } else { "off" })
+    w.set_pref(.Workspace(q.workspace.clone()), "ops.json.extra", std.text.join(extra, ",\n  "))
+    w.quiet_at = 0
+    .Go("/settings/preferences?saved=json")
+}
+
+pub fn World.ops_preferences(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "General")
+    kit.card(mut h, "Continue interrupted turns", "Choose which servers resume work after a restart. Project choices take precedence.")
+    let host = q.asked("host")
+    let options: Vec<(str, str)> = [("", "All connected servers")]
+    let first = ""
+    let mixed = false
+    let available = false
+    let explicit = false
+    for x in w.hosts.rows.values() {
+        let connected = w.online(x.id)
+        options.push((x.id.clone(), x.name.clone()))
+        if !connected { kit.say(mut h, "hint", "${x.name} · offline, unchanged"); continue }
+        if !host.is_empty() && x.id != host { continue }
+        if !w.pref(.Host(x.id.clone()), "go-on").is_empty() { explicit = true }
+        let value = if w.restart_default(q.workspace, x.id) { "on" } else { "off" }
+        if first.is_empty() { first = value.clone() } else if first != value { mixed = true }
+        available = true
+    }
+    kit.form_open(mut h, "scope", "/settings/preferences/show")
+    menu_field(mut h, "Applying settings for")
+    select(mut h, "scope.machine", "host", "Applying settings for", options, host)
+    kit.close(mut h, "label")
+    kit.form_end(mut h, "scope", "Show")
+    if available {
+        let state = if mixed { "Mixed" } else if first == "on" { "On" } else { "Off" }
+        kit.say(mut h, "", "Continue after restart: $state")
+        kit.div(mut h, "ops-actions")
+        for value in ["on", "off"] {
+            if !mixed && first == value { continue }
+            kit.button(mut h, "scope.$value", "Turn $value", "", .Plain, .Post("/settings/preferences/$value/$host"))
+        }
+        if explicit { kit.button(mut h, "scope.inherit", "Use workspace default", "", .Plain, .Post("/settings/preferences/inherit/$host")) }
+        kit.end(mut h)
+    }
+    h.raw("<details open><summary data-c=\"scope.layers\">")
+    kit.icon(mut h, "layers/teal")
+    h.raw(" Where this setting comes from</summary>")
+    let base = w.pref_or(.Workspace(q.workspace.clone()), "go-on", "on")
+    kit.say(mut h, "hint", "Built-in default: On. Workspace settings.json: $base. Server choices override the workspace. Project choices override both.")
+    for x in w.hosts.rows.values() {
+        kit.say(mut h, "small", "${x.name} · ${w.pref_or(.Host(x.id.clone()), "go-on", "default ($base)")}")
+    }
+    let count: u64 = 0
+    for project in w.projects.rows.values() {
+        if project.workspace != q.workspace || project.archived { continue }
+        let value = w.pref(.Project(project.id.clone()), "go-on")
+        if value.is_empty() { continue }
+        count += 1
+        kit.div(mut h, "line")
+        kit.button(mut h, "scope.project", "${project.name} · $value", "folder", .Ghost, .Go("/p/${project.id}"))
+        kit.button(mut h, "scope.reset", "Reset override", "", .Plain, .Post("/settings/preferences/reset/${project.id}"))
+        kit.end(mut h)
+    }
+    if count == 0 { kit.say(mut h, "hint", "No project overrides.") }
+    else { kit.button(mut h, "scope.all", "Reset all overrides", "", .Plain, .Sure { url: "/settings/preferences/reset/all", question: "Use the server setting on all $count projects with overrides?" }) }
+    h.raw("</details>")
+    kit.end(mut h)
+    kit.card(mut h, "Workspace settings.json", "Only changed values are written. Removing a key restores its default: timeZone UTC, tidyHour 3, quietDays 7, continueAfterRestart true, autosave and enterSteers false. Unknown keys are kept. Leave secrets out.")
+    if q.asked("saved") == "json" { kit.say(mut h, "hint", "Applied settings.json to this workspace.") }
+    let text = w.ops_preferences_json(q.workspace)
+    kit.form_open(mut h, "preferences", "/settings/preferences/json")
+    hidden(mut h, "revision", sha256(text))
+    kit.elem(mut h, "textarea", [("name", "json"), ("data-c", "preferences.json"), ("class", "code"), ("rows", "9"), ("spellcheck", "false"), ("aria-label", "Workspace settings.json")], text)
+    kit.div(mut h, "ops-actions")
+    kit.button(mut h, "preferences.import", "Open file", "", .Plain, .Here("ichor.settingsFile(true)"))
+    kit.button(mut h, "preferences.export", "Download", "", .Plain, .Here("ichor.settingsFile(false)"))
+    kit.end(mut h)
+    kit.form_end(mut h, "preferences", "Apply settings")
+    h.raw("</div></div></div>")
+    Page { title: "Server and workspace defaults", main: h.finish() }
+}
+
+pub fn World.ops_preferences_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let action = q.at(2)
+    let host = if action == "show" { q.field("host") } else { q.at(3) }
+    if action == "json" { return w.ops_apply_json(q) }
+    if action == "reset" {
+        for p in w.projects.rows.values() {
+            if !p.archived && p.workspace == q.workspace && (host == "all" || host == p.id) && !w.pref(.Project(p.id.clone()), "go-on").is_empty() { w.set_pref(.Project(p.id.clone()), "go-on", "") }
+        }
+        return .Go("/settings/preferences")
+    }
+    if !host.is_empty() && !w.hosts.has(host) { return .Missing }
+    if action != "show" {
+        if action != "on" && action != "off" && action != "inherit" { return .Missing }
+        let value = if action == "inherit" { "" } else { action.clone() }
+        for id in w.hosts.rows.keys() {
+            if (host.is_empty() || id == host) && w.online(id) { w.set_pref(.Host(id.clone()), "go-on", value) }
+        }
+        w.touch("fleet")
+    }
+    .Go(if host.is_empty() { "/settings/preferences" } else { "/settings/preferences?host=$host" })
+}

@@ -80,8 +80,40 @@ pub fn ticks() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 
 /// A short pause between two looks at a condition.
 pub fn nap(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 
-/// A port that is free now.
-pub fn free_port() -> u16 needs { std.sys.Net } fails { Fault } {
+/// Ports for the programs of the journey. The system never gives these out by itself, and none is given out twice within
+/// this time, also not to a run of another checkout. So a program that ends for a moment gets its port back.
+priv const FIRST_PORT: u64 = 20_000
+priv const PORTS: u64 = 12_000
+priv const PORT_MS: i64 = 40 * 60 * 1000
+
+/// A port for a program of this run.
+pub fn free_port() -> u16 needs { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fault } {
+    let folder = "/tmp/ichor-ports"
+    if (try std.sys.Fs.make_dir_all(folder)).is_ok() {
+        for _ in 0..100 {
+            let port = FIRST_PORT + (std.num.parse_u64_radix(brain.random_hex(4), 16) ?? 0) % PORTS
+            let mine = std.sys.Fs.with_lock("$folder/$port", .ExclusiveNonBlocking) { =>
+                let now = std.sys.Clock.wall().ns / 1_000_000
+                let taken = std.num.parse_i64((std.sys.Fs.read_text("$folder/$port") ?? "").trim()) ?? 0
+                if now < taken + PORT_MS { false } else {
+                    std.sys.write_text("$folder/$port", "$now")?
+                    true
+                }
+            } catch { std.sys.IoError { .. } => false }
+            if mine && port_is_free(port.to_u16()) { return port.to_u16() }
+        }
+    }
+    passing_port()?
+}
+
+pub fn port_is_free(port: u16) -> bool needs { std.sys.Net } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+/// A port that is free now, but anybody can take it.
+pub fn passing_port() -> u16 needs { std.sys.Net } fails { Fault } {
     try {
         let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move fd)

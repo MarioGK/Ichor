@@ -138,14 +138,14 @@ pub fn World.own_zone(w: World, workspace: str) -> str {
 }
 
 /// The date and time on a clock in this zone.
-priv fn World.civil(w: World, zone: str, at: u64) -> std.time.DateTime {
+pub fn World.civil(w: World, zone: str, at: u64) -> std.time.DateTime {
     let t = std.time.Timestamp { ns: at.to_i64() * 1_000_000 }
     match w.zones.get_view(zone) { .Some(tz) => tz.date_time_at(t), .None => std.time.utc(t) }
 }
 
 pub fn World.date_in(w: World, zone: str, at: u64) -> str { std.time.format_date(w.civil(zone, at).date) }
 
-priv fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
+pub fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// "2026-12-23 14:00", for files that are read much later.
 pub fn World.stamp(w: World, zone: str, at: u64) -> str {
@@ -185,20 +185,27 @@ pub fn simple_of(cron: str) -> Simple {
     let f: Vec<str> = []
     for p in cron.split(" ") { if !p.is_empty() { f.push(p.clone()) } }
     let out = Simple {}
+    if f.len() == 2 && f[0] == "every" { out.repeat = "every"; return out }
+    if f.len() == 3 && f[0] == "once" { out.repeat = "once"; out.time = f[2].clone(); return out }
     if f.len() != 5 { return out }
-    if word(f, 2) != "*" || word(f, 3) != "*" { return out }
+    if word(f, 3) != "*" { return out }
     let minute = (try std.num.parse_u64(word(f, 0))).ok()
     let .Some(m) = minute else { return out }
     if m > 59 { return out }
     if word(f, 1) == "*" {
-        if m == 0 && word(f, 4) == "*" { out.repeat = "hourly" }
+        if m == 0 && word(f, 4) == "*" && f[2] == "*" { out.repeat = "hourly" }
         return out
     }
     let .Some(h) = (try std.num.parse_u64(word(f, 1))).ok() else { return out }
     if h > 23 { return out }
     out.time = "${if h < 10 { "0$h" } else { "$h" }}:${if m < 10 { "0$m" } else { "$m" }}"
     let days = word(f, 4)
-    if days == "*" {
+    if f[2] != "*" {
+        if days == "*" && (std.num.parse_u64(f[2]) ?? 0) > 0 { out.repeat = "monthly"; out.day = f[2].clone() }
+    } else if days.contains(",") && days.split(",").all({ d => d.len() == 1 && "0123456".contains(d) }) {
+        out.repeat = "days"
+        out.day = days.clone()
+    } else if days == "*" {
         out.repeat = "daily"
     } else if days == "1-5" {
         out.repeat = "weekdays"
@@ -215,6 +222,14 @@ pub const WEEKDAY_NAMES: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday",
 pub fn describe(cron: str) -> str {
     let s = simple_of(cron)
     match s.repeat {
+        "once" => "Once ${cron[5..cron.len()]}"
+        "every" => "Every ${cron[6..cron.len()]} min"
+        "monthly" => "Monthly on day ${s.day} at ${s.time}"
+        "days" => {
+            let names: Vec<str> = []
+            for day in s.day.split(",") { names.push(WEEKDAY_NAMES[std.num.parse_u64(day) ?? 0].clone()) }
+            "${std.text.join(names, ", ")} at ${s.time}"
+        }
         "hourly" => "Every hour"
         "daily" => "Every day at ${s.time}"
         "weekdays" => "Weekdays at ${s.time}"

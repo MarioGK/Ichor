@@ -1,0 +1,304 @@
+/// Sending a message: what Enter does, commands after a slash, and a connection that breaks. See `steps_composer.blood`.
+namespace journey
+
+pub fn sending_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let thread = composer_ground(mut b, w)?
+    composer_section(mut b, "Ways to send", try composer_ways(mut b, w, thread))
+    composer_section(mut b, "Commands", try composer_commands(mut b, w, thread))
+    composer_section(mut b, "The connection", try composer_connection(mut b, mut w, thread))
+}
+
+priv fn composer_setting(mut b: Browser, w: World, enter: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/composer")?
+    b.choose("composer-settings.enter", enter)?
+    b.click_for("composer-settings.save", .Text("Settings saved."))?
+}
+
+priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Choose what Enter does")?
+    b.open("${w.origin}/settings/composer")?
+    b.look("composer-settings")?
+    if b.value("composer-settings.enter")? != "" { fail Fault.Wrong("Enter does not send before anybody chose something") }
+    composer_setting(mut b, w, "mod")?
+    composer_rest(mut b, thread)?
+    composer_type(mut b, "one")?
+    b.press("Enter")?
+    composer_type(mut b, "two")?
+    composer_is(mut b, "one\ntwo")?
+    b.press("Control+Enter")?
+    b.see("one two", "#turns .mine")?
+    composer_setting(mut b, w, "lines")?
+    composer_rest(mut b, thread)?
+    composer_type(mut b, "alone")?
+    b.press("Enter")?
+    b.see("alone", "#turns .mine")?
+    composer_rest(mut b, thread)?
+    composer_type(mut b, "up\ndown")?
+    b.press("Enter")?
+    composer_is(mut b, "up\ndown\n")?
+    b.press("Control+Enter")?
+    b.see("up down", "#turns .mine")?
+    composer_setting(mut b, w, "")?
+    composer_rest(mut b, thread)?
+    b.fill("composer.text", "hold on")?
+    b.wait_for("a key that is held down and an open input method send nothing", """
+        (e => {
+          for (const more of [{ repeat: true }, { isComposing: true }]) e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more }))
+          return e.value === 'hold on' && !document.querySelector('.sending-now')
+        })(document.querySelector('[data-c="composer.text"]'))
+        """)?
+    b.fill("composer.text", "plain enter\nsecond line")?
+    b.press("Enter")?
+    b.see("plain enter second line", "#turns .mine")?
+    composer_is(mut b, "")?
+    b.proves("t3.composer.send-shortcut")
+    b.proves("t3.threads.queue.multi-line-shortcut")
+
+    b.step("Write plain text without formatting")?
+    b.open("${w.origin}/settings/composer")?
+    b.click("composer-settings.rich")?
+    composer_rest(mut b, thread)?
+    b.wait_for("the field is a plain one", "document.querySelector('[data-c=\"composer.text\"]').localName === 'textarea'")?
+    b.look("composer-plain")?
+    composer_type(mut b, "- a **b**\nc")?
+    composer_is(mut b, "- a **b**\nc")?
+    composer_caret(mut b, 0, 3)?
+    b.press("Control+i")?
+    composer_is(mut b, "- a **b**\nc")?
+    b.fill("composer.text", "")?
+    b.open("${w.origin}/settings/composer")?
+    b.click("composer-settings.rich")?
+    composer_rest(mut b, thread)?
+    b.wait_for("the field formats again", "document.querySelector('[data-c=\"composer.text\"]').localName === 'ichor-editor'")?
+    b.proves("t3.composer.rich-text-off")
+
+    b.step("On a phone Enter begins a line, and a thread opens without the keyboard")?
+    b.wait_for("a device without a mouse", """
+        (() => {
+          const usual = window.matchMedia
+          window.matchMedia = q => q.includes('pointer') ? { matches: false, addEventListener() {}, removeEventListener() {} } : usual.call(window, q)
+          Object.defineProperty(ichor.composer.fine, 'matches', { value: false })
+          return true
+        })()
+        """)?
+    b.fill("composer.text", "one")?
+    b.press("Enter")?
+    composer_type(mut b, "two")?
+    composer_is(mut b, "one\ntwo")?
+    composer_clear(mut b)?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, thread)?
+    b.wait_for("the field has no focus", "!document.querySelector('#composer').contains(document.activeElement)")?
+    b.open("${w.origin}/asks")?
+    composer_visit(mut b, thread)?
+    b.wait_for("with a mouse it has", "document.activeElement?.dataset.c === 'composer.text'")?
+    b.proves("t3.composer.focus-on-open")
+
+    b.step("Keep the thinking level with the God’s model")?
+    let model = "claude/${w.model(.Claude)?}"
+    let chat = b.call_god(w, "Harbor", "Look after the harbor.", model)?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let efforts = b.words_of("[...document.querySelectorAll('[data-c=\"god.level\"]')].map(o => o.value).join(' ')")?
+    for (level, label) in [("low", "Low"), ("medium", "Medium"), ("xhigh", "Extra high"), ("high", "High")] {
+        if !efforts.split(" ").any({ e => e == level }) { fail Fault.Wrong("There is no effort $level: $efforts") }
+        if level != "low" { b.click_for("workspace-model.model", .Text("All models"))? }
+        b.pick("god.level", label, .Text("Saved for the next answer."))?
+        b.open(chat)?
+        b.wait_for("the chat kept the model and the level $level", "(e=>e?.value==='$model' && e.dataset.effort==='$level')(document.querySelector('.god-controls .picker-model'))")?
+    }
+    b.proves("old.composer.effort")
+
+    b.step("Open the God’s model picker in the middle of a draft")?
+    composer_type(mut b, "word /")?
+    b.see("/model", "#suggest")?
+    b.gone("/clear", "#suggest")?
+    composer_type(mut b, "mod")?
+    b.press("Enter")?
+    composer_is(mut b, "word ")?
+    b.wait_for("the picker of models is open", "document.querySelector('#model-picker').matches(':popover-open') && document.querySelector('#model-picker').contains(document.activeElement)")?
+    b.press("Escape")?
+    b.proves("t3.command.model")
+
+    b.step("The soul, a smaller conversation and a skill after a slash")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("skills.write", .Text("Write a skill"))?
+    b.fill("skill-write.name", "knots")?
+    b.fill("skill-write.about", "How to tie a rope to the pier")?
+    b.fill("skill-write.text", "Cross the ends and pull.")?
+    b.click_for("skill-write.save", .Page("/settings/skills/sk_"))?
+    b.open(chat)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/kno")?
+    b.see("/skill:knots", "composer.skill")?
+    b.gone("/soul", "#suggest")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/compa")?
+    b.see("/compact", "composer.provider-command")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/soul")?
+    b.pick("composer.command", "/soul", .Page("/edit/SOUL.md"))?
+}
+
+priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Commands after a slash")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/")?
+    b.see("Commands", "#suggest")?
+    b.see("/clear", "#suggest")?
+    b.see("/fork", "#suggest")?
+    b.look("composer-commands")?
+    composer_type(mut b, "people")?
+    b.see("/aside", "#suggest")?
+    b.gone("/fork", "#suggest")?
+    composer_clear(mut b)?
+    composer_type(mut b, "word /")?
+    b.see("/secret", "#suggest")?
+    b.gone("/model", "#suggest")?
+    b.gone("/clear", "#suggest")?
+    b.press("Escape")?
+
+    b.step("Start a new session, after changing the mind once")?
+    composer_rest(mut b, thread)?
+    b.fill("composer.text", "/clear")?
+    b.pick("composer.command", "/clear", .Text("starts a new session"))?
+    b.look("composer-clear")?
+    b.click_for("composer.keep-session", .Gone("starts a new session"))?
+    b.fill("composer.text", "/clear")?
+    b.pick("composer.command", "/clear", .Text("starts a new session"))?
+    b.fill("composer.text", "A new beginning")?
+    b.press("Enter")?
+    b.see("New session", ".session-line")?
+    b.see("Paint the lighthouse", "#turns .mine")?
+    b.see("A new beginning", "#turns .mine")?
+    b.gone("starts a new session")?
+
+    b.step("Fork with a command, up to the last complete answer")?
+    b.fill("composer.text", "/fork")?
+    b.pick("composer.command", "/fork", .Text("(fork)"))?
+    b.see("(fork)", "#head .title")?
+    b.see("Paint the lighthouse", "#turns .mine")?
+    b.gone("A new beginning", "#turns .mine")?
+
+    b.step("Commands of the old Ichor: a quest with this text, and the servers")?
+    b.fill("composer.text", "Repair the pier /")?
+    composer_clear(mut b)?
+    b.fill("composer.text", "/fleet")?
+    b.pick("composer.command", "/fleet", .Page("/settings/servers"))?
+    b.open(thread)?
+    b.fill("composer.text", "/que")?
+    b.pick("composer.command", "/quest", .Page("panel=missions"))?
+    b.wait_for("the quest can be written", "document.querySelector('#panel [data-c=\"panel-missions.goal\"]')")?
+    close_panel(mut b)?
+    b.proves("old.composer.slash")
+
+    b.step("Write to people without the model, and send it to the model later")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.click_for("composer.more", .Text("Write only to people"))?
+    b.look("composer-more")?
+    b.click_for("composer.aside", .Text("only for people"))?
+    b.click_for("composer.no-aside", .Gone("only for people"))?
+    b.click_for("composer.more", .Text("Write only to people"))?
+    b.click_for("composer.aside", .Text("only for people"))?
+    b.fill("composer.text", "Ask Ada first")?
+    b.press("Enter")?
+    b.see("Ask Ada first", "#turns .mine.aside")?
+    b.gone("Waiting for a server", "#head")?
+    b.look("composer-aside")?
+    b.click_for("message.promote", .Text("Waiting for a server"))?
+    b.gone("Only for people", "#turns")?
+    b.see("Ask Ada first", "#turns .mine")?
+    b.see("Work server is paused.", "#queue")?
+
+    b.step("Stop from the composer")?
+    composer_clear(mut b)?
+    let shown = "(c => document.querySelector('#composer [data-c=\"composer.' + c + '\"]')?.checkVisibility() ?? false)"
+    b.wait_for("Stop is there in place of Send", "$shown('stop') && !$shown('send')")?
+    composer_type(mut b, "a")?
+    b.wait_for("Send is back as soon as something is written", "$shown('send') && !$shown('stop')")?
+    composer_clear(mut b)?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.proves("old.composer.stop")
+
+    b.step("Insert signs with a menu, for phones too")?
+    for (control, sees) in [("composer.insert-mention", "Threads"), ("composer.insert-command", "Commands"), ("composer.insert-skill", "no skills yet")] {
+        composer_clear(mut b)?
+        b.click_for("composer.more", .Text("Write only to people"))?
+        b.click_for(control, .Text(sees.clone()))?
+    }
+    b.size(390, 844)?
+    composer_clear(mut b)?
+    b.click_for("composer.more", .Text("Write only to people"))?
+    b.click_for("composer.insert-command", .Text("Commands"))?
+    b.press("Escape")?
+    b.size(1280, 800)?
+    b.proves("old.composer.quickbar")
+    composer_clear(mut b)?
+    b.click_for("composer.more", .Text("Large composer"))?
+    b.click("composer.expand")?
+    b.wait_for("the field is large", "document.querySelector('ichor-editor').clientHeight > innerHeight / 2")?
+    b.look("composer-large")?
+    b.click_for("composer.more", .Text("Small composer"))?
+    b.click("composer.expand")?
+    b.wait_for("the field is small", "document.querySelector('ichor-editor').clientHeight < 100")?
+    b.fill("composer.text", "a\nb\nc\nd\ne\nf\ng\nh")?
+    b.wait_for("the field grows with its text", "document.querySelector('ichor-editor').clientHeight > 150")?
+    composer_clear(mut b)?
+    b.proves("t3.composer.expand")
+}
+
+priv fn composer_connection(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Letters without a focus go to the composer")?
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.wait_for("nothing has the focus", "(document.activeElement.blur(), document.activeElement === document.body)")?
+    composer_type(mut b, "hello")?
+    composer_is(mut b, "hello")?
+    b.wait_for("nothing has the focus", "(document.activeElement.blur(), document.activeElement === document.body)")?
+    b.wait_for("a paste arrives too", """
+        (() => {
+          const data = new DataTransfer()
+          data.setData('text/plain', ' there')
+          document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+          return true
+        })()
+        """)?
+    composer_is(mut b, "hello there")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.press("x")?
+    // The first one empties the search, and the second one closes it.
+    b.press("Escape")?
+    b.press("Escape")?
+    b.gone("Find or open")?
+    composer_is(mut b, "hello there")?
+    b.proves("t3.composer.typing-focus")
+
+    b.step("A message has a limit")?
+    b.wait_for("a very long text", "(e => { e.value = 'word '.repeat(24001); return e.value.length === 120005 })(document.querySelector('ichor-editor'))")?
+    b.see("5 characters too long", "#composer-notes")?
+    b.wait_for("it cannot be sent", "document.querySelector('[data-c=\"composer.send\"]').disabled")?
+    b.look("composer-too-long")?
+    composer_clear(mut b)?
+    b.gone("too long", "#composer-notes")?
+    b.proves("t3.composer.length-limit")
+
+    b.step("The composer says when Ichor is not there, and loses nothing")?
+    b.expect_offline(true)
+    w.stop_brain()?
+    b.fill("composer.text", "Still here")?
+    b.see("Ichor does not answer. Connecting again…", "#composer-notes")?
+    b.wait_for("nothing can be sent", "document.querySelector('[data-c=\"composer.send\"]').disabled && document.querySelector('[data-c=\"composer.send\"]').title === 'Not connected'")?
+    b.look("composer-away")?
+    b.press("Enter")?
+    composer_is(mut b, "Still here")?
+    w.start_brain()?
+    b.click("note.retry")?
+    b.gone("Ichor does not answer", "#composer-notes")?
+    b.wait_for("it can be sent again", "!document.querySelector('[data-c=\"composer.send\"]').disabled")?
+    b.expect_offline(false)
+    b.fill("composer.text", "Back again")?
+    b.press("Enter")?
+    // The live connection brings it, so that one is open again too.
+    b.wait_for("the message is there", "[...document.querySelectorAll('#turns .mine, #queue .queued:not(.sending-now)')].some(e => e.innerText.includes('Back again'))")?
+    b.proves("t3.composer.not-connected")
+}

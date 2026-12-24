@@ -1,0 +1,156 @@
+/// Owner-only usage records. These stay in memory and are never an input to
+/// the agent's independent, opt-in OpenTelemetry exporter.
+namespace brain
+
+pub struct LocalUsage {
+    pub tools: Map<str, u64> = Map.new(),
+    pub id: str = "", pub lock: wire.UsageLock = wire.UsageLock {},
+    pub machines: Map<str, wire.UsageLock> = Map.new(),
+    pub events: Vec<UsageEvent> = [], pub errors: Vec<UsageError> = [],
+}
+
+pub struct UsageEvent { pub at: u64, pub who: str, pub name: str, pub detail: str }
+pub struct UsageError { pub at: u64, pub kind: str, pub frames: str, pub fingerprint: str, pub count: u64 = 1, pub launch: bool }
+
+pub fn usage_open(data: str) -> LocalUsage needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+    let path = "$data/installation-id"
+    let id = (std.sys.Fs.read_text(path) ?? "").trim()
+    let valid = id.len() == 32
+    for i in 0..id.len() { if std.enc.hex_nibble(id.byte(i)).is_none() { valid = false } }
+    if !valid { id = random_hex(16); std.sys.Fs.write_atomic(path, id)? }
+    LocalUsage { id, lock: wire.usage_lock() }
+}
+
+priv fn usage_rank(level: str) -> u64 { match level { "full" => 2, "minimal" => 1, _ => 0 } }
+
+priv fn World.usage_limit(w: World, host: str) -> wire.UsageLock {
+    if w.policy.denies("telemetry") { return wire.UsageLock { level: "off", source: w.policy.organization.clone() } }
+    let policy = w.local_usage.lock
+    if host.is_empty() || !policy.source.is_empty() { return policy.clone() }
+    w.local_usage.machines.get_cloned(host) ?? wire.UsageLock {}
+}
+
+pub fn World.usage_level(w: World, session: str, host: str = "") -> str {
+    let policy = w.usage_limit(host)
+    if !policy.source.is_empty() { return policy.level.clone() }
+    let of: Whose = if host.is_empty() { .Device(session.clone()) } else { .Host(host.clone()) }
+    w.pref_or(of, "usage.level", "minimal")
+}
+
+pub fn World.usage_record(mut w: World, session: str, host: str, name: str, detail: str) needs { std.sys.Clock } {
+    let level = w.usage_level(session, host)
+    if level == "off" { return }
+    let who = sha256("${w.local_usage.id}:$session:$host")[0..16].clone()
+    if w.local_usage.events.len() >= 500 { w.local_usage.events = w.local_usage.events.slice(50, 500) }
+    w.local_usage.events.push(UsageEvent { who, at: now(), name: name.clone(), detail: if level == "full" { detail.clone() } else { "" } })
+}
+
+priv fn World.usage_error(mut w: World, q: Req) -> Reply needs { std.sys.Clock } {
+    if w.usage_level(q.session) != "full" { return .Done }
+    let kind = q.field("kind")
+    match kind { "Error" | "TypeError" | "SyntaxError" | "ReferenceError" | "RangeError" | "EvalError" | "URIError" | "AggregateError" | "DOMException" => (), _ => return .Done }
+    let frames: Vec<str> = []
+    let raw = q.field("frames")
+    if raw.len() > 512 { return .Done }
+    for item in raw.split(",") {
+        let pair = item.split(":")
+        if pair.len() != 2 || frames.len() == 8 { break }
+        if !w.local_scripts.contains(pair[0]) { continue }
+        let line = std.num.parse_u64(pair[1]) ?? 0
+        if line > 0 && line <= 9_999_999 { frames.push("${pair[0]}:$line") }
+    }
+    let where = std.text.join(frames, ", ")
+    let launch = q.field("launch") == "yes"
+    let fingerprint = sha256("$kind:$where:$launch")[0..16].clone()
+    let at = now()
+    w.local_usage.errors.retain({ e => e.at + 604_800_000 > at })
+    for e in mut w.local_usage.errors {
+        if e.fingerprint == fingerprint { e.count += 1; e.at = at; return .Done }
+    }
+    if w.local_usage.errors.len() < 200 { w.local_usage.errors.push(UsageError { at, kind, frames: where, fingerprint, launch }) }
+    .Done
+}
+
+pub fn World.usage_action(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "error" { return w.usage_error(q) }
+    if !q.can(EVERYTHING) { return .Missing }
+    let level = q.at(2)
+    if level == "clear" { w.local_usage.events.clear(); w.local_usage.errors.clear(); w.local_usage.tools = Map.new(); return .Go("/settings/telemetry") }
+    if !w.usage_limit("").source.is_empty() || (level != "off" && level != "minimal" && level != "full") { return .Missing }
+    let hosts = w.hosts.rows.keys()
+    let raise = usage_rank(level) > usage_rank(w.usage_level(q.session))
+    for host in hosts {
+        if w.online(host) && w.usage_limit(host).source.is_empty() && usage_rank(level) > usage_rank(w.usage_level(q.session, host)) { raise = true }
+    }
+    if raise && q.at(3) != "confirmed" { return .Say("Review the change before increasing collection.") }
+    w.set_pref(.Device(q.session.clone()), "usage.level", level)
+    for host in hosts {
+        if w.online(host) && w.usage_limit(host).source.is_empty() { w.set_pref(.Host(host.clone()), "usage.level", level) }
+    }
+    .Go("/settings/telemetry")
+}
+
+priv fn usage_copy(mut h: http.HtmlBuf, target: str, label: str) {
+    kit.elem(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-copy-usage", target.clone()), ("data-c", "usage.copy-$target")], label)
+}
+
+pub fn World.usage_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    kit.card(mut h, "Local usage", "Only the owner can see these records. They stay in this Ichor until restart or deletion. Operational logs and optional OpenTelemetry exports have separate controls.")
+    kit.say(mut h, "hint", "Off records nothing here. Minimal (default) records actions and turn outcomes with hashed IDs. Full adds durations, model names and browser error locations. Prompts, file contents and error messages are excluded.")
+    let current = w.usage_level(q.session)
+    let lock = w.usage_limit("").source
+    kit.say(mut h, "ops-wrap", "This browser: $current")
+    if !lock.is_empty() { kit.say(mut h, "hint", "Locked by $lock") }
+    let lowest = usage_rank(current)
+    for server in w.hosts.rows.values() {
+        let active = w.online(server.id)
+        let source = w.usage_limit(server.id).source
+        let level = w.usage_level(q.session, server.id)
+        let note = if !active { " · offline, unchanged" } else if !source.is_empty() { " · locked by $source" } else { "" }
+        if active && source.is_empty() { lowest = std.num.min(lowest, usage_rank(level)) }
+        kit.say(mut h, "ops-wrap", "${server.name}: $level$note")
+    }
+    if lock.is_empty() {
+        kit.div(mut h, "ops-actions")
+        for level in ["off", "minimal", "full"] {
+            let url = "/settings/telemetry/$level"
+            let title = match level { "off" => "Off", "minimal" => "Minimal", _ => "Full" }
+            let action: kit.Act = if usage_rank(level) > lowest { .Sure { question: "Increase local usage collection to $level for this browser and connected servers?", url: "$url/confirmed" } } else { .Post(url) }
+            kit.button(mut h, "usage.$level", title, "", if current == level { .Main } else { .Plain }, action)
+        }
+        kit.end(mut h)
+    }
+    kit.elem(mut h, "p", [("class", "hint")], "Installation ID")
+    kit.elem(mut h, "code", [("id", "installation"), ("class", "ops-wrap")], w.local_usage.id)
+    usage_copy(mut h, "installation", "Copy ID")
+    kit.end(mut h)
+    kit.card(mut h, "Browser errors", "Startup and runtime errors in the past seven days, grouped by error class and location.")
+    kit.open(mut h, "div", [("id", "errors"), ("class", "ops-wrap")])
+    let found = false
+    for e in w.local_usage.errors {
+        if e.at + 604_800_000 <= now() { continue }
+        found = true
+        let stage = if e.launch { "Startup" } else { "Runtime" }
+        kit.say(mut h, "", "${w.stamp("UTC", e.at)} UTC · $stage · ${e.kind} · ${e.count}× · ${e.fingerprint} · ${e.frames}")
+    }
+    if !found { kit.say(mut h, "hint", "No browser errors recorded.") }
+    kit.end(mut h)
+    if found { usage_copy(mut h, "errors", "Copy report") }
+    kit.end(mut h)
+    kit.card(mut h, "Recent usage", "Up to 500 events on this installation.")
+    kit.button(mut h, "usage.clear", "Delete local records", "", .Plain, .Sure { question: "Delete all local usage and browser error records?", url: "/settings/telemetry/clear" })
+    kit.open(mut h, "div", [("id", "usage-events"), ("class", "ops-wrap")])
+    let i = w.local_usage.events.len()
+    while i > 0 {
+        i -= 1
+        let e = w.local_usage.events[i]
+        kit.say(mut h, "", "${w.stamp("UTC", e.at)} UTC · ${e.who} · ${e.name} ${e.detail}")
+    }
+    h.raw("</div></div></div></div>")
+    Page { title: "Local usage", main: h.finish() }
+}

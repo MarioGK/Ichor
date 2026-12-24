@@ -1,0 +1,546 @@
+/// The source for these checks is the per-model usage the worker returned, before display rules and rounding.
+namespace journey
+
+fn published_rates(w: World) -> brain.PublicPrices needs { Drive } fails { Fault } {
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if p.id != "workspace-" { continue }
+        for entry in p.values {
+            if entry.name == "usage.prices" { return std.json.decode<brain.PublicPrices>(entry.value) ?? fail Fault.Wrong("Unreadable public price list") }
+        }
+    }
+    brain.PublicPrices {}
+}
+
+fn usage_rate(prices: brain.PublicPrices, model: str) -> wire.ListPrice fails { Fault } {
+    let name = brain.price_name(model)
+    for p in prices.list { if p.model == name { return p.clone() } }
+    for p in brain.LIST { if p.0 == name { return wire.ListPrice { model: name.clone(), input: p.1, cached: p.2, output: p.3 } } }
+    fail Fault.Wrong("No rate for $model")
+}
+
+priv fn expected_charge(u: wire.Used, p: wire.ListPrice) -> u64 {
+    if u.micros > 0 { return u.micros }
+    let name = brain.price_name(u.model)
+    let written = std.num.min(u.input, u.written)
+    let reads = if p.cached == 0 { p.input } else { p.cached }
+    let amount = u.cached * reads / 1_000_000 + u.output * p.output / 1_000_000
+    if p.written > 0 { return amount + (u.input - written) * p.input / 1_000_000 + written * p.written / 1_000_000 }
+    let extra = if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { (written * p.input / 1_000_000) / 4 } else { 0 }
+    amount + u.input * p.input / 1_000_000 + extra
+}
+
+fn recorded_usage(mut b: Browser, w: World, thread: str, count: u64) -> Vec<wire.Used> needs { Drive } fails { Fault } {
+    b.open("${w.origin}/t/$thread")?
+    let prices = published_rates(w)?
+    let rows: Vec<wire.Used> = []
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread != thread { continue }
+        if t.ended == 0 || t.used.len() != 1 { fail Fault.Wrong("Expected one provider report for ${t.id}, got ${t.used.len()}") }
+        let u = t.used[0].clone()
+        if u.output == 0 || u.input + u.cached == 0 || u.model.is_empty() { fail Fault.Wrong("Missing provider usage for ${t.id}") }
+        let total = u.input + u.cached + u.output
+        let charge = expected_charge(u, usage_rate(prices, u.model)?)
+        let detail = if t.model == u.model { "" } else { "Chosen: ${t.model}. " }
+        detail.push("${u.input} input, ${u.cached} from the cache, ${u.output} output")
+        if u.thinking > 0 { detail.push(", of which ${u.thinking} thinking") }
+        if charge > 0 { detail.push(" · $$${brain.plain_dollars(charge)}") }
+        let cost = "#turn-${t.id} .turn-cost"
+        let actual = b.read("document.querySelector('$cost')?.title ?? ''")?
+        if actual != detail { fail Fault.Wrong("${t.id}: provider usage implies '$detail', details show '$actual'") }
+        b.see("${u.model} · ${kit.tokens(total)} tokens · ${brain.money(charge)}", cost)?
+        rows.push(u)
+    }
+    if rows.len() != count { fail Fault.Wrong("Expected $count finished turns in $thread, found ${rows.len()}") }
+    rows
+}
+
+fn usage_tile_check(mut b: Browser, title: str, expected: str) needs { Drive } fails { Fault } {
+    let actual = b.read("[...document.querySelectorAll('#usage .tile')].find(e=>e.firstElementChild.textContent === ${quoted(title)})?.querySelector('b')?.textContent ?? ''")?
+    if actual != expected { fail Fault.Wrong("$title: expected $expected, saw $actual") }
+}
+
+priv fn expected_usage(rows: Vec<wire.Used>, prices: brain.PublicPrices) -> brain.CostSum fails { Fault } {
+    let result = brain.CostSum {}
+    for u in rows {
+        let rate = usage_rate(prices, u.model)?
+        result.input += u.input
+        result.output += u.output
+        result.cached += u.cached
+        result.thinking += u.thinking
+        result.micros += expected_charge(u, rate)
+        if rate.cached > 0 && rate.input > rate.cached { result.saved += u.cached * (rate.input - rate.cached) / 1_000_000 }
+    }
+    result
+}
+
+priv fn check_bar(mut b: Browser, name: str, amount: brain.CostSum, total: brain.CostSum, cost: bool) needs { Drive } fails { Fault } {
+    let fraction = if cost { amount.micros * 1000 / total.micros } else { amount.tokens() * 1000 / total.tokens() }
+    let words = "${brain.money(amount.micros)} · ${kit.tokens(amount.tokens())} tokens · ${fraction / 10}.${fraction % 10}%"
+    let bar = "[...document.querySelectorAll('#usage .cost-bar')].find(e => e.querySelector('.grow').textContent === ${quoted(name)})?.querySelector('.num')"
+    let actual = b.read("($bar)?.textContent ?? ''")?
+    if actual != words { fail Fault.Wrong("$name: expected $words, got $actual") }
+    let kinds = "${amount.input} input, ${amount.cached} from the cache, ${amount.output} output"
+    if !b.read("($bar).title")?.starts_with(kinds) { fail Fault.Wrong("Wrong token split for $name, expected $kinds") }
+}
+
+priv fn check_model_table(mut b: Browser, amount: brain.CostSum, rate: wire.ListPrice) needs { Drive } fails { Fault } {
+    for (name, tokens, price) in [("Input", amount.input, rate.input), ("Input from the cache", amount.cached, if rate.cached == 0 { rate.input } else { rate.cached }), ("Output", amount.output, rate.output)] {
+        let expected = "$name|${brain.money(price)}|${kit.tokens(tokens)}|${brain.money(tokens * price / 1_000_000)}"
+        let actual = b.read("[...document.querySelectorAll('#usage .day-table tbody tr')].find(r=>r.cells[0].textContent === ${quoted(name)})?.innerText.split('\\t').join('|') ?? ''")?
+        if actual != expected { fail Fault.Wrong("Expected $expected, got $actual") }
+    }
+    check_bar(mut b, "Standard", amount, amount, true)?
+}
+
+/// Group two real conversations, including a provider whose CLI does not calculate the bill itself.
+fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
+    b.step("Reconcile model and provider shares against both conversations")?
+    let second_prov = if (try w.model(.Antigravity)).is_ok() { wire.Provider.Antigravity } else { wire.Provider.Codex }
+    let key = "${second_prov.name()}/${w.model(second_prov)?}"
+    workspace_model(mut b, w, key)?
+    let id = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", key)?
+    modelx_over(mut b)?
+    let second_turns = recorded_usage(mut b, w, id, 1)?
+    let prices = published_rates(w)?
+    let a = expected_usage(claude, prices)?
+    let c = expected_usage(second_turns, prices)?
+    if c.saved == 0 {
+        b.open("${w.origin}/t/$id")?
+        b.fill("composer.text", "Reply only with the word Meteor. Use no tool.")?
+        b.click_for("composer.send", .Sends("/say"))?
+        let usual = b.patience_ms
+        b.patience_ms = 120_000
+        let again = try b.wait_for("the second turn on the other provider is over", "document.querySelectorAll('.turn-cost').length === 2")
+        b.patience_ms = usual
+        again?
+        second_turns = recorded_usage(mut b, w, id, 2)?
+        c = expected_usage(second_turns, prices)?
+    }
+    let total = a
+    total.add(c)
+    let first = claude[0].model.clone()
+    let second = second_turns[0].model.clone()
+    let second_title = second_prov.title()
+    if first == second || a.micros == 0 || c.micros == 0 { fail Fault.Wrong("Expected two different models with positive charges") }
+    for (view, days) in [("cost", 1u64), ("tokens", 7u64)] {
+        b.open("${w.origin}/settings/usage?view=$view&days=$days")?
+        for (name, amount) in [(first.clone(), a), (second.clone(), c), ("Claude", a), (second_title.clone(), c)] { check_bar(mut b, name, amount, total, view == "cost")? }
+        usage_tile_check(mut b, "Sessions", "2")?
+        if view == "tokens" {
+            for (label, count) in [("Processed", total.tokens()), ("Read anew", total.input), ("From the cache", total.cached), ("Output", total.output)] { usage_tile_check(mut b, label, kit.tokens(count))? }
+        } else { usage_tile_check(mut b, "Cost", brain.money(total.micros))? }
+    }
+    b.open("${w.origin}/settings/usage?view=cost&days=7")?
+    b.click("usage.days")?
+    let expected_day = "Today|${kit.tokens(total.input)}|${kit.tokens(total.cached)}|${kit.tokens(total.output)}|${brain.money(total.micros)}"
+    let actual_day = b.read("[...document.querySelectorAll('#usage .day-table tbody tr')].find(r=>r.cells[0].textContent === 'Today')?.innerText.split('\\t').join('|') ?? ''")?
+    if actual_day != expected_day { fail Fault.Wrong("Daily table: expected $expected_day, got $actual_day") }
+    b.proves("t3.usage.page")
+    b.proves("old.usage.page")
+    usage_export_proof(mut b, claude, second_prov.name(), second_turns, prices)?
+    for (name, amount) in [(first.clone(), a), (second.clone(), c)] {
+        b.open("${w.origin}/settings/usage?view=cost&days=1")?
+        b.pick("usage.model", name, .Page("model="))?
+        check_model_table(mut b, amount, usage_rate(prices, name)?)?
+    }
+    b.proves("t3.usage.breakdown")
+
+    b.step("Combine filter and mapping rules to verify evaluation order")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.fill("usage-rule.model", first)?
+    b.click_for("usage-rule.save", .Text("Leave out $first"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", second)?
+    b.click_for("usage-rule.save", .Text("Count $first as $second"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("exclusion runs before mapping", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, c, c, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(c.tokens()))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Leave out $first"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count only")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.click_for("usage-rule.save", .Text("Count only claude-*"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("inclusion runs before mapping", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, a, a, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(a.tokens()))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+    b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
+    b.proves("t3.usage.filter-models")
+
+    b.step("Join the two active models and check that every token still counts once")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", second)?
+    b.click_for("usage-rule.save", .Text("Count $first as $second"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("only the combined target model", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, total, total, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(total.tokens()))?
+    usage_tile_check(mut b, "Sessions", "2")?
+    b.look("usage-joined")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+    b.proves("t3.usage.map-model")
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    usage_tile_check(mut b, "Saved by the cache", brain.money(total.saved))?
+    if c.saved > 0 {
+        b.click_for("usage.prices", .Page("view=prices"))?
+        b.click_for("usage-rule.open", .Text("Save rule"))?
+        b.choose("usage-rule.what", "Count as")?
+        b.fill("usage-rule.model", first)?
+        b.fill("usage-rule.to", "harbor-9")?
+        b.click_for("usage-rule.save", .Text("Count $first as harbor-9"))?
+        b.click_for("usage.cost", .Page("view=cost"))?
+        usage_tile_check(mut b, "Saved by the cache", brain.money(c.saved))?
+        b.see("Without ${kit.tokens(a.cached)} tokens that have no price", "#usage .tile")?
+        b.click_for("usage.prices", .Page("view=prices"))?
+        b.click_for("usage-rule.remove", .Gone("Count $first"))?
+        b.proves("t3.usage.cache-savings")
+    }
+    usage_prices_proof(mut b, mut w, claude, second_turns, prices, a, c)?
+    own_price_comparison(mut b, w, work_thread, claude, c, prices)?
+}
+
+/// Verifies a per-server custom price changes charges on that server while leaving another server's price untouched.
+priv fn own_price_comparison(mut b: Browser, w: World, work_thread: str, claude: Vec<wire.Used>, c: brain.CostSum, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
+    b.step("Apply a custom price to one server and compare against another server's unchanged price")?
+    let key = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, key)?
+    let bot_home = b.call_god(w, "Orchard", "Reply briefly with one word.", key)?
+    let bot_thread = bot_home.split("/t/")[1].split("?")[0].clone()
+    b.open(bot_home)?
+    b.fill("composer.text", "Reply only with the word Spruce. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let ok = try b.see("Spruce", "#turns .it .md")
+    b.patience_ms = usual
+    ok?
+    modelx_over(mut b)?
+    let bot_turns = recorded_usage(mut b, w, bot_thread, 1)?
+    let bot_host = ""
+    let work_host = ""
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread == bot_thread && bot_host.is_empty() { bot_host = t.host.clone() }
+        if t.thread == work_thread && work_host.is_empty() { work_host = t.host.clone() }
+    }
+    if bot_host.is_empty() || work_host.is_empty() || bot_host == work_host {
+        fail Fault.Wrong("Expected distinct hosts for Bot server ($bot_host) and Work server ($work_host)")
+    }
+    let model = claude[0].model.clone()
+    let bot_rate = usage_rate(prices, bot_turns[0].model)?
+    let bot_charge = expected_charge(bot_turns[0], bot_rate)
+    let work_orig = expected_charge(claude[0], usage_rate(prices, model)?)
+
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.model", model)?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("$model · Work server"))?
+
+    let work_custom_0: u64 = 0
+    let work_custom_total: u64 = 0
+    for i in 0..claude.len() {
+        let u = claude[i]
+        let written = std.num.min(u.input, u.written)
+        let charge = (u.input - written) * 10 + written * 12 + u.cached + u.output * 50
+        if i == 0 { work_custom_0 = charge }
+        work_custom_total += charge
+    }
+    if work_custom_0 == work_orig { fail Fault.Wrong("Custom rate matched original rate; cannot distinguish") }
+
+    b.open("${w.origin}/t/$work_thread")?
+    b.see(brain.money(work_custom_0), ".turn-cost")?
+    b.open("${w.origin}/t/$bot_thread")?
+    b.see(brain.money(bot_charge), ".turn-cost")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    usage_tile_check(mut b, "Cost", brain.money(work_custom_total + bot_charge + c.micros))?
+
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.pick("price.remove", "Use the list price", .Gone("$model · Work server"))?
+    b.open("${w.origin}/t/$work_thread")?
+    b.see(brain.money(work_orig), ".turn-cost")?
+    b.proves("t3.usage.own-prices")
+}
+
+priv fn cost_decimal(micros: u64) -> str {
+    let frac = "${1_000_000 + micros % 1_000_000}"
+    "${micros / 1_000_000}.${frac[1..7]}"
+}
+
+priv fn usage_export_proof(mut b: Browser, claude: Vec<wire.Used>, second_name: str, second_turns: Vec<wire.Used>, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
+    b.step("Compare CSV and JSON lines exports against every recorded turn")?
+    let expected: Vec<str> = []
+    for (prov, list) in [("claude", claude.clone()), (second_name.clone(), second_turns.clone())] {
+        for u in list {
+            let charge = expected_charge(u, usage_rate(prices, u.model)?)
+            expected.push("$prov|${u.model}|${u.input}|${u.cached}|${u.output}|${cost_decimal(charge)}")
+        }
+    }
+    expected.sort()
+    let csv_rows = b.read("fetch(document.querySelector('[data-c=\"usage.export-csv\"]').href).then(r => r.text()).then(t => { const ls = t.trim().split('\\n'); if (!ls[0].startsWith('ended,thread,title')) return 'BAD_HEAD'; return ls.slice(1).map(l => { const c = l.split(','); const n = c.length; return [c[n-8], c[n-7], c[n-5], c[n-4], c[n-3], c[n-1]].join('|'); }).sort().join('\\n'); })")?
+    let want = std.text.join(expected, "\n")
+    if csv_rows != want { fail Fault.Wrong("CSV export mismatch:\nexpected:\n$want\ngot:\n$csv_rows") }
+    let json_rows = b.read("fetch(document.querySelector('[data-c=\"usage.export-jsonl\"]').href).then(r => r.text()).then(t => t.trim().split('\\n').map(l => { const x = JSON.parse(l); return [x.provider, x.model, x.input, x.cached, x.output, Number(x.cost_usd).toFixed(6)].join('|'); }).sort().join('\\n'))")?
+    if json_rows != want { fail Fault.Wrong("JSONL export mismatch:\nexpected:\n$want\ngot:\n$json_rows") }
+    b.click("usage.export-csv")?
+    b.click("usage.export-jsonl")?
+    b.proves("old.usage.export")
+}
+
+/// Verifies fetched public rates change charges, provider-reported costs win over conflicting list rates,
+/// and unavailable upstream fetches fall back to the cached public list before recovering.
+priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>, second_turns: Vec<wire.Used>, prices: brain.PublicPrices, a: brain.CostSum, c: brain.CostSum) needs { Drive } fails { Fault } {
+    b.step("Verify fetched public rates, provider-cost precedence, and unavailable cached fallback")?
+    let first = claude[0].model.clone()
+    let second = second_turns[0].model.clone()
+    let reported: u64 = 0
+    for u in claude {
+        if u.micros == 0 { fail Fault.Missing("Claude did not report a provider cost to compare against list rates") }
+        reported += u.micros
+    }
+    let conflict: Option<wire.ListPrice> = .None
+    let fetched_only: Option<wire.ListPrice> = .None
+    for p in prices.list {
+        if p.input == 0 || p.output == 0 { continue }
+        if conflict is .None && p.model != first && p.input >= 4_000_000 {
+            let list_total: u64 = 0
+            for u in claude { list_total += expected_charge(wire.Used { micros: 0, ..u.clone() }, p) }
+            if list_total != reported { conflict = .Some(p.clone()) }
+        }
+        if fetched_only is .None && !brain.LIST.any({ x => x.0 == p.model }) && p.model != second {
+            let alt_charge: u64 = 0
+            for u in second_turns { alt_charge += expected_charge(wire.Used { model: p.model.clone(), ..u.clone() }, p) }
+            if alt_charge > 0 && alt_charge != c.micros { fetched_only = .Some(p.clone()) }
+        }
+    }
+    let .Some(high) = conflict else { fail Fault.Wrong("No conflicting public model rate found") }
+    let .Some(pub_only) = fetched_only else { fail Fault.Wrong("No fetched-only public model rate found") }
+
+    // 1. Conflicting provider-reported cost wins over list rate.
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", high.model)?
+    b.click_for("usage-rule.save", .Text("Count $first as ${high.model}"))?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    let total = a
+    total.add(c)
+    check_bar(mut b, high.model, a, total, true)?
+    usage_tile_check(mut b, "Cost", brain.money(total.micros))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+
+    // 2. A fetched public-only rate prices a turn that has no built-in LIST entry or provider cost.
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", second)?
+    b.fill("usage-rule.to", pub_only.model)?
+    b.click_for("usage-rule.save", .Text("Count $second as ${pub_only.model}"))?
+    let alt = brain.CostSum {}
+    for u in second_turns {
+        alt.input += u.input
+        alt.cached += u.cached
+        alt.output += u.output
+        alt.thinking += u.thinking
+        alt.micros += expected_charge(wire.Used { model: pub_only.model.clone(), ..u.clone() }, pub_only)
+    }
+    let alt_total = a
+    alt_total.add(alt)
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    check_bar(mut b, pub_only.model, alt, alt_total, true)?
+    usage_tile_check(mut b, "Cost", brain.money(alt_total.micros))?
+
+    // 3. Unavailable upstream reports the error while keeping cached fetched rates active, then recovers to fresh.
+    let caddy = caddy_here()
+    if caddy.is_empty() { fail Fault.Missing("Caddy is not installed.") }
+    let port = free_port()?
+    let folder = "${w.folder}/prices-down"
+    make_folder(folder)?
+    std.sys.write_text("$folder/Caddyfile", "{\n admin off\n auto_https off\n}\nhttp://127.0.0.1:$port {\n respond 503\n}\n") catch { e => fail Fault.Wrong("cannot write Caddyfile: $e") }
+    let down = Program.start("Unavailable price list", caddy, ["run", "--adapter", "caddyfile", "--config", "$folder/Caddyfile"], bare_env(w.folder), w.folder, "$folder/caddy.log")?
+    let prev_env = w.agent_env.clone()
+    let checked = try {
+        down.wait_for_port(port, 15_000)?
+        w.stop_agents()?
+        w.agent_env.push("ICHOR_PRICE_LIST_URL=http://127.0.0.1:$port/prices.json")
+        w.start_agents_again()?
+        b.open("${w.origin}/fleet")?
+        b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+        b.open("${w.origin}/settings/usage?view=prices")?
+        b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+        let end = ticks() + 30_000
+        while !b.sees("The public list cannot be read:")? {
+            if ticks() > end { fail Fault.Wrong("Price list error never appeared: ${b.read("document.querySelector('#price-state')?.innerText ?? ''")?}") }
+            nap(500)
+            b.open(b.where()?)?
+        }
+        b.see("Ichor uses the cached list from", "#price-state")?
+        b.open("${w.origin}/settings/usage?view=cost&days=1")?
+        check_bar(mut b, pub_only.model, alt, alt_total, true)?
+        usage_tile_check(mut b, "Cost", brain.money(alt_total.micros))?
+    }
+    w.agent_env = prev_env
+    Program.stop(move down)
+    w.stop_agents()?
+    w.start_agents_again()?
+    checked?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected after recovery", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+    let end2 = ticks() + 60_000
+    while !b.sees("prices of the public list, fresh, read just now")? {
+        if ticks() > end2 { fail Fault.Wrong("Price list did not recover to fresh: ${b.read("document.querySelector('#price-state')?.innerText ?? ''")?}") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+    b.click_for("usage-rule.remove", .Gone("Count $second"))?
+    b.proves("t3.usage.prices")
+}
+
+/// Computes exact current and prior 24-hour token totals from recorded turns and outside history.
+priv fn trend_totals(w: World) -> (u64, u64) needs { Drive } fails { Fault } {
+    let at = brain.now()
+    let from = at / 3_600_000 * 3_600_000 - 23 * 3_600_000
+    let long: u64 = 24 * 3_600_000
+    let current: u64 = 0
+    let prior: u64 = 0
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.ended == 0 || t.ended + long < from { continue }
+        let tokens: u64 = 0
+        for u in brain.used_in(t) { tokens += u.input + u.cached + u.output }
+        if t.ended < from { prior += tokens } else { current += tokens }
+    }
+    let seen: Set<str> = Set.new()
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if !p.id.starts_with("host-") { continue }
+        for entry in p.values {
+            if entry.name != "usage.outside-found" || entry.value.is_empty() { continue }
+            let found = std.json.decode<brain.OutsideUse>(entry.value) ?? continue
+            let own: Vec<str> = []
+            for r in found.rows {
+                let key = "${r.provider}|${r.session}|${r.used.model}|${r.day}|${r.speed}"
+                if seen.contains(key) { continue }
+                own.push(key)
+                if r.last + long < from { continue }
+                let tokens = r.used.input + r.used.cached + r.used.output
+                if r.last < from { prior += tokens } else { current += tokens }
+            }
+            for k in own { let _ = seen.insert(k.clone()) }
+        }
+    }
+    (current, prior)
+}
+
+/// Verifies exact computed positive and negative percentage trends against the prior 24-hour window.
+fn usage_trend_proof(mut b: Browser, w: World, real: str, text: str, home: str, today: str, yesterday: str) needs { Drive } fails { Fault } {
+    b.step("Compute exact increase and decrease percentages against the prior 24 hours")?
+    let (now1, before1) = trend_totals(w)?
+    if before1 == 0 || now1 <= before1 { fail Fault.Wrong("Expected positive trend totals, got now=$now1 before=$before1") }
+    let up = ((now1 - before1) * 100 + before1 / 2) / before1
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("+$up% against the 24 hours before", "#usage .tile")?
+
+    let copies = std.num.clamp(now1 / before1 + 2, 2u64, 20u64)
+    let session = real[real.len() - 42..real.len() - 6].clone()
+    for i in 0..copies {
+        let tag = "prev$i"
+        let old = text.replace(today, yesterday)
+        for w0 in ["req_", "msg_"] { old = old.replace(w0, "$w0$tag") }
+        old = old.replace(session, "$tag${session[tag.len()..session.len()]}")
+        std.sys.write_text("$home/.claude/projects/closed/$tag.jsonl", old) catch { e => fail Fault.Wrong("cannot write prior conversation $tag: $e") }
+    }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let end = ticks() + 60_000
+    let pair = trend_totals(w)?
+    while pair.1 <= pair.0 {
+        if ticks() > end { fail Fault.Wrong("Prior 24-hour totals did not exceed current totals: now=${pair.0} before=${pair.1}") }
+        nap(1000)
+        pair = trend_totals(w)?
+    }
+    let (now2, before2) = pair
+    let down = ((before2 - now2) * 100 + before2 / 2) / before2
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("−$down% against the 24 hours before", "#usage .tile")?
+    b.proves("old.usage.trend")
+}
+
+/// Checks that a Quest page displays the exact token and dollar sum of every finished turn across all its threads.
+pub fn check_quest_cost(mut b: Browser, w: World, quest_id: str, expected_model: str = "") needs { Drive } fails { Fault } {
+    let found: Option<brain.Mission> = .None
+    for row in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(row) ?? continue
+        if m.id == quest_id { found = .Some(m); break }
+    }
+    let .Some(m) = found else { fail Fault.Wrong("Missing Quest $quest_id") }
+    let task_ids: Set<str> = Set.new()
+    for row in w.documents("tasks")? {
+        let k = std.json.decode<brain.Task>(row) ?? continue
+        if k.mission == quest_id { let _ = task_ids.insert(k.id.clone()) }
+    }
+    let threads: Map<str, brain.Thread> = Map.new()
+    for row in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(row) ?? continue
+        threads.insert(t.id.clone(), t)
+    }
+    let quest_threads: Set<str> = Set.new()
+    threads.for_each({ id, t =>
+        let cur = t.clone()
+        for _ in 0..16 {
+            if cur.id == m.thread || cur.id == m.partner_thread || (!cur.task.is_empty() && task_ids.contains(cur.task)) {
+                let _ = quest_threads.insert(id.clone())
+                break
+            }
+            if cur.parent.is_empty() { break }
+            let .Some(parent) = threads.get_cloned(cur.parent) else { break }
+            cur = parent
+        }
+    })
+    let prices = published_rates(w)?
+    let total = brain.CostSum {}
+    let counted: u64 = 0
+    for row in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(row) ?? continue
+        if turn.ended == 0 || !quest_threads.contains(turn.thread) { continue }
+        if !expected_model.is_empty() && brain.model_key(turn.provider, turn.model) != expected_model {
+            fail Fault.Wrong("Quest $quest_id turn ${turn.id} ran on ${brain.model_key(turn.provider, turn.model)}, expected $expected_model")
+        }
+        for u in brain.used_in(turn) {
+            let rate = usage_rate(prices, u.model)?
+            total.input += u.input
+            total.cached += u.cached
+            total.output += u.output
+            total.thinking += u.thinking
+            total.micros += expected_charge(u, rate)
+        }
+        counted += 1
+    }
+    if counted == 0 || total.tokens() == 0 { fail Fault.Wrong("Quest $quest_id recorded no finished turns with tokens") }
+    if total.tokens() <= total.output { fail Fault.Wrong("Quest $quest_id total tokens (${total.tokens()}) did not include input/cached beyond output (${total.output})") }
+    b.open("${w.origin}/m/$quest_id")?
+    let want_tokens = "${kit.tokens(total.tokens())} tokens"
+    let want_cost = brain.money(total.micros)
+    let want_kinds = "${total.input} input, ${total.cached} from the cache, ${total.output} output"
+    b.wait_for("quest head matches exact turn sum", "((h) => { if (!h) return false; const tok = h.querySelector('.mission-tokens'); const cost = h.querySelector('.mission-cost'); return tok?.textContent.trim() === ${quoted(want_tokens)} && (tok?.title || '').startsWith(${quoted(want_kinds)}) && (${if total.micros > 0 { "cost?.textContent.trim() === ${quoted(want_cost)}" } else { "true" }}); })(document.querySelector('#mission-head'))")?
+}

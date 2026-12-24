@@ -1,0 +1,55 @@
+namespace brain
+
+/// Record only the local order id and a category. The original arguments
+/// can contain credentials, private messages or repository contents.
+pub fn World.record_unknown(mut w: World, host: str, order: str, part: str) needs { std.sys.Clock, store.Db } {
+    if part.starts_with("background:") || part.starts_with("diagnostics:") { return }
+    let kind = match part.split(":")[0] {
+        "otlp" => "OpenTelemetry request"
+        "storage" => "Storage cleanup"
+        "ops-service" => "Agent service operation"
+        "setup" => "Provider setup"
+        _ => "Agent operation"
+    }
+    w.set_pref(.Host(host.clone()), "unknown.$order", "${w.stamp("UTC", now())} UTC · $kind")
+}
+
+pub fn World.uncertain_orders(w: World, mut h: http.HtmlBuf, user: str) {
+    for host in w.hosts.rows.values() {
+        let entries = w.prefs_from(.Host(host.id.clone()), "unknown.")
+        if entries.is_empty() { continue }
+        kit.card(mut h, "Unconfirmed operations · ${host.name}", "This agent restarted before it reported a result. Ichor did not repeat these orders. Check the effect on the machine or destination before deciding whether to run the action again.")
+        for entry in entries {
+            let id = entry.name[8..].clone()
+            kit.say(mut h, "ops-wrap", "${entry.value} · $id")
+            let proposal = w.pref(.Person(user.clone()), "proposal.$id")
+            let url = "/settings/checks/review/${host.id}/$id"
+            if (try std.json.decode<OrderEffect>(proposal)).ok() is .Some(row) {
+                kit.say(mut h, "ops-wrap", "Proposed result: ${row.outcome} · ${row.reason}")
+                url.push("?proposal=${sha256(proposal)}")
+            }
+            kit.button(mut h, "checks.reviewed", "Mark reviewed", "", .Plain, .Sure { question: "Close this item after checking the result? This does not run the operation again.", url })
+        }
+        kit.end(mut h)
+    }
+}
+
+pub fn World.review_order(mut w: World, q: Req) -> Reply needs { store.Db, std.sys.Clock } {
+    let of = Whose.Host(q.at(3))
+    let name = "unknown.${q.at(4)}"
+    if !w.hosts.has(q.at(3)) || w.pref(of, name).is_empty() { return .Missing }
+    let owner = Whose.Person(q.user.clone())
+    let key = "proposal.${q.at(4)}"
+    let proposal = w.pref(owner, key)
+    // A replacement submitted after the page opened requires a fresh review.
+    if !proposal.is_empty() || !q.asked("proposal").is_empty() {
+        if q.asked("proposal") != sha256(proposal) { return .Say("The proposed result changed. Refresh and check it again.") }
+        let row = std.json.decode<OrderEffect>(proposal) catch { _ => return .Missing }
+        if row.host != q.at(3) || row.id != q.at(4) || row.about != w.pref(of, name) { return .Missing }
+        row.reviewed = now()
+        w.set_pref(of, "reviewed.${row.id}", std.json.encode(row))
+        w.set_pref(owner, key, "")
+    }
+    w.set_pref(of, name, "")
+    .Go("/settings/checks")
+}

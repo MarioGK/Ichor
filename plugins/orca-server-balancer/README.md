@@ -19,9 +19,9 @@ same project on several servers is recognized by its Git remote. A project whose
 there, and the page says so.
 
 ```sh
-git clone https://github.com/MarioGK/Noe
+git clone https://github.com/MarioGK/Ichor
 orca-ide plugin system on
-orca-ide plugin dev load Noe/plugins/orca-server-balancer
+orca-ide plugin dev load Ichor/plugins/orca-server-balancer
 ```
 
 The last command lists what the plugin may do and prints the same command with `--approve` to run it. The plugin runs with

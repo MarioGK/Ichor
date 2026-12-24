@@ -1,0 +1,458 @@
+/// Settings, Usage: views, periods, prices, rules and files, after one real turn.
+namespace journey
+
+pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Ichor")?
+    b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Prices for a single server")
+    b.end_feature(try price_steps(mut b, w))
+    b.feature("Counting turns")
+    b.end_feature(try usage_turn_steps(mut b, mut w))
+    b.feature("Speed premium")
+    b.end_feature(try premium_steps(mut b, w))
+    b.feature("Work outside Ichor")
+    usagex_outside_steps(mut b, mut w)?
+}
+
+priv fn price_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Discard a change and retry four rates on just one server")?
+    let page = "${w.origin}/settings/usage?view=prices"
+    b.open(page)?
+    b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.input", "99")?
+    b.click_for("price-form.close", .Gone("Save price"))?
+    b.click_for("price.open", .Text("Save price"))?
+    if !b.value("price.input")?.is_empty() || !b.value("price.host")?.is_empty() { fail Fault.Wrong("Closing kept the unsaved rates") }
+    b.choose("price.host", "Work server")?
+    b.fill("price.model", "claude-opus-5-6")?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "bad")?
+    b.click_for("price.save", .Text("Write the output as a number"))?
+    if b.value("price.written")? != "12" { fail Fault.Wrong("A failed save lost the rates") }
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("claude-opus-5-6 · Work server"))?
+    b.open(page)?
+    b.see("$$10.00 · $$1.00 · $$50.00 · $$12.00 kept", "#usage")?
+    b.pick("price.remove", "Use the list price", .Gone("claude-opus-5-6 · Work server"))?
+    b.open(page)?
+    b.gone("$$12.00 kept", "#usage")?
+    b.click("price.list")?
+    b.see("claude-opus-5-6", ".day-table")?
+}
+
+priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("One turn to count")?
+    b.open(w.origin)?
+    let model = w.model(.Claude)?
+    workspace_model(mut b, w, "claude/$model")?
+    let thread = b.start_thread(w, "-", "Reply only with the word Lantern. Use no tool.", "claude/$model")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let answered = try b.see("Lantern", "#turns .it .md")
+    b.patience_ms = usual
+    answered?
+    // The second turn surely reads from the cache.
+    b.fill("composer.text", "Reply only with the word Beacon. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 120_000
+    let again = try b.wait_for("the second turn is over", "document.querySelectorAll('.turn-cost').length === 2")
+    b.patience_ms = usual
+    again?
+    let turns = recorded_usage(mut b, w, thread, 2)?
+    b.wait_for("the turn names the model that ran", "document.querySelector('.turn-cost')?.innerText.includes('claude-haiku') && document.querySelector('.turn-cost').title.startsWith('Chosen: haiku.')")?
+    b.proves("t3.models.actual-model")
+    b.proves("t3.usage.turn-cost")
+
+    b.step("Ctrl and U opens the usage, and keys change view and period")?
+    b.press("Control+u")?
+    b.wait_for("the usage", "location.pathname === '/settings/usage' && document.querySelector('#usage[data-view=cost]')")?
+    b.see("Cost", "#usage .tile")?
+    b.press("t")?
+    b.wait_for("the tokens", "document.querySelector('#usage[data-view=tokens]')")?
+    for name in ["Processed", "From the cache", "Read anew", "Output", "Sessions"] { b.see(name, "#usage .tile")? }
+    b.press("Control+Shift+1")?
+    b.wait_for("24 hours by hour", "document.querySelectorAll('svg.chart g').length === 24 && location.search.includes('days=1')")?
+    b.press("Control+Shift+2")?
+    b.wait_for("7 days", "document.querySelectorAll('svg.chart g').length === 7")?
+    b.press("Control+Shift+4")?
+    b.wait_for("90 days", "document.querySelectorAll('svg.chart g').length === 90")?
+    b.press("Control+Shift+3")?
+    b.wait_for("30 days", "document.querySelectorAll('svg.chart g').length === 30")?
+    b.press("l")?
+    b.wait_for("the limits", "document.querySelector('#usage[data-view=limits]')")?
+    b.press("c")?
+    b.wait_for("the cost", "document.querySelector('#usage[data-view=cost]')")?
+    b.press("Escape")?
+    b.wait_for("the view before", "document.querySelector('#usage[data-view=limits]')")?
+    b.proves("t3.usage.keys")
+
+    b.step("Cost and tokens of a chosen period, with the change against the time before")?
+    b.open("${w.origin}/settings/usage")?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.click_for("usage.day", .Page("days=1"))?
+    b.click_for("usage.week", .Page("days=7"))?
+    b.see("Nothing in the 7 days before", "#usage .tile")?
+    b.wait_for("a bar in the color of Claude", "document.querySelector('svg.chart g:last-of-type .day.h-clay')")?
+    b.see("Claude", ".chart-names")?
+    b.see("2 turns", "#usage .tile")?
+    b.look("usage-cost")?
+    b.click_for("usage.quarter", .Page("days=90"))?
+    b.click_for("usage.month", .Page("days=30"))?
+    b.click_for("usage.tokens", .Page("view=tokens"))?
+    b.look("usage-tokens")?
+    b.open("${w.origin}/settings/usage")?
+    b.wait_for("the page remembers what was open", "document.querySelector('#usage[data-view=tokens]') && document.querySelector('[data-c=\"usage.month\"]').getAttribute('aria-pressed') === 'true'")?
+
+    b.step("One model with its price by kind, and the share of each")?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.see("100.0%", ".cost-bar")?
+    let ran = b.read("document.querySelector('[data-c=\"usage.model\"]').innerText")?
+    b.fill("usage.find", "never-appears-777")?
+    b.gone(ran, ".cost-bar")?
+    b.fill("usage.find", "haiku")?
+    b.see(ran, ".cost-bar")?
+    b.fill("usage.find", "")?
+    b.click_for("usage.model", .Page("model="))?
+    b.see(ran, "#usage h2")?
+    for name in ["Input", "Input from the cache", "Output"] { b.see(name, "#usage .day-table")? }
+    b.see("Standard", ".cost-bar")?
+    b.look("usage-model")?
+    b.click_for("usage.back", .Text("Providers"))?
+    b.proves("old.usage.by-model")
+
+    b.step("Download every turn as CSV and as JSON lines")?
+    let csv = b.read("fetch(document.querySelector('[data-c=\"usage.export-csv\"]').href).then(r => r.text())")?
+    let lines = csv.trim().lines()
+    if lines.len() < 2 || !lines[0].starts_with("ended,thread,title") || !lines[1].contains("claude,$ran") { fail Fault.Wrong("The CSV has not the turn: ${lines[0]}") }
+    let json = b.read("fetch(document.querySelector('[data-c=\"usage.export-jsonl\"]').href).then(r => r.text()).then(t => String(t.trim().split('\\n').map(l => JSON.parse(l)).every(x => x.provider === 'claude' && x.output > 0 && x.cost_usd > 0)))")?
+    if json != "true" { fail Fault.Wrong("The JSON lines have not the turn") }
+    b.click("usage.export-csv")?
+    b.click("usage.export-jsonl")?
+    b.click("usage.days")?
+    b.see("Today", ".day-table")?
+
+    b.step("Leave a model out, and count one as another")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.look("usage-rule")?
+    b.click_for("usage-rule.save", .Text("Choose a provider or write a model."))?
+    b.choose("usage-rule.provider", "claude")?
+    b.fill("usage-rule.model", ran)?
+    b.click_for("usage-rule.save", .Text("Leave out $ran of Claude"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.gone(ran, ".cost-bar")?
+    b.see("1 rule changes what counts.")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Leave out $ran"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count only")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.click_for("usage-rule.save", .Text("Count only claude-*"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
+    b.see(ran, ".cost-bar")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", ran)?
+    b.fill("usage-rule.to", "harbor-9")?
+    b.click_for("usage-rule.save", .Text("Count $ran as harbor-9"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
+    b.see("harbor-9", ".cost-bar")?
+    b.gone(ran, ".cost-bar")?
+
+    b.step("What has no price is named with its number, and gets one")?
+    b.see("2 turns have tokens without a price: harbor-9")?
+    usage_tile_check(mut b, "Saved by the cache", "Unavailable")?
+    b.look("usage-no-price")?
+    b.click_for("usage.set-price", .Page("view=prices"))?
+    b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.model", "harbor-9")?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("harbor-9 · Work server"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.gone("without a price")?
+    let savings: u64 = 0
+    let charged: u64 = 0
+    for u in turns {
+        savings += u.cached * (10 - 1)
+        charged += (u.input - u.written) * 10 + u.written * 12 + u.cached + u.output * 50
+    }
+    if savings == 0 { fail Fault.Missing("The live turns had no cache reads") }
+    usage_tile_check(mut b, "Saved by the cache", brain.money(savings))?
+    usage_tile_check(mut b, "Cost", brain.money(charged))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("price.remove", .Gone("$$12.00 kept"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
+    b.see("2 turns have tokens without a price: harbor-9")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count $ran"))?
+
+    b.step("Read the public list of prices")?
+    b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+    let end = ticks() + 60_000
+    while !b.sees("prices of the public list, fresh, read just now")? {
+        if ticks() > end { fail Fault.Wrong("The public list was not read: ${b.read("document.querySelector('#price-state').innerText")?}") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+    b.look("usage-prices")?
+    usage_comparison(mut b, mut w, thread, turns)?
+}
+
+/// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
+priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Ichor asks before it reads histories of programs")?
+    let model = w.model(.Claude)?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    while b.read("String(!!document.querySelector('[data-c=\"usage-rule.remove\"]'))")? == "true" {
+        b.click_for("usage-rule.remove", .Sends("/settings/usage/unrule"))?
+        b.open("${w.origin}/settings/usage?view=prices")?
+    }
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("Count work in terminals too?")?
+    b.look("usage-consent")?
+    b.click_for("outside.none", .Gone("Count work in terminals too?"))?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("Work outside of Ichor")?
+    let before = outside_sessions(mut b, w)?
+
+    b.step("A conversation in a terminal counts, and those of Ichor do not count twice")?
+    let folder = "${w.folder}/terminal-work"
+    make_folder(folder)?
+    let c = std.sys.command(here("out/journey/tools/claude")?)
+    c.cwd = folder.clone()
+    let home = "${w.folder}/workers"
+    let env = bare_env(home)
+    for name in ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] { if std.sys.Env.var_non_empty(name) is .Some(value) { env.push("$name=$value") } }
+    // One file that nobody can read.
+    make_folder("$home/.claude/projects/closed")?
+    std.sys.write_text("$home/.claude/projects/closed/closed.jsonl", "{}\n") catch { e => fail Fault.Wrong("cannot write the closed file: $e") }
+    let shut = std.sys.command("chmod")
+    shut.args = ["000", "$home/.claude/projects/closed/closed.jsonl"]
+    let _ = std.sys.Process.run_status(shut) catch { e => fail Fault.Wrong("cannot close the file: $e") }
+    c.env = .Some(env)
+    c.args = ["-p", "--model", model.clone(), "Reply only with the word Anchor."]
+    c.timeout_ns = 90_000_000_000
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("Claude Code did not run in the terminal: $e") }
+    if !out.stdout.contains("Anchor") { fail Fault.Wrong("Claude Code did not answer in the terminal") }
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click("outside.claude")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    let end = ticks() + 60_000
+    while outside_sessions(mut b, w)? != before + 1 {
+        if ticks() > end { fail Fault.Wrong("The conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after $before") }
+        nap(1000)
+    }
+    b.see("Outside of Ichor", ".cost-bar")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("1 file cannot be read.")?
+    b.look("usage-outside")?
+
+    b.step("The same history folder on two machines counts once, and Codex outside Ichor counts too")?
+    let real = ""
+    let real_dir = ""
+    let real_name = ""
+    for p in std.sys.Fs.list("$home/.claude/projects") ?? [] {
+        if p.name.contains("terminal-work") {
+            for f in std.sys.Fs.list("$home/.claude/projects/${p.name}") ?? [] {
+                if f.name.ends_with(".jsonl") {
+                    real = "$home/.claude/projects/${p.name}/${f.name}"
+                    real_dir = p.name.clone()
+                    real_name = f.name.clone()
+                }
+            }
+        }
+    }
+    let text = std.sys.Fs.read_text(real) ?? ""
+    if text.is_empty() { fail Fault.Wrong("the conversation in the terminal has no file") }
+    let term_session = real[real.len() - 42..real.len() - 6].clone()
+    let bots_proj = "${w.folder}/bots/.claude/projects/$real_dir"
+    make_folder(bots_proj)?
+    std.sys.write_text("$bots_proj/$real_name", text) catch { e => fail Fault.Wrong("cannot copy history to Bot server: $e") }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let dedup_end = ticks() + 60_000
+    while outside_host_hits(w, term_session)? < 2 {
+        if ticks() > dedup_end { fail Fault.Wrong("Bot server and Work server did not both scan the shared Claude history") }
+        nap(1000)
+    }
+    if outside_sessions(mut b, w)? != before + 1 { fail Fault.Wrong("Shared history folder counted twice across two machines") }
+
+    let codex_counted = false
+    if (try w.model(.Codex)) is .Ok(codex_model) {
+        if (try std.sys.Fs.resolve("out/journey/tools/codex")) is .Ok(codex_bin) {
+            let cx = std.sys.command(codex_bin)
+            cx.args = ["exec", "--skip-git-repo-check", "--model", codex_model.clone(), "--output-last-message", "$home/codex-outside.txt", "Reply only with the word Compass."]
+            cx.cwd = folder.clone()
+            let cenv = bare_env(home)
+            let tools = std.sys.Fs.resolve("out/journey/tools") ?? ""
+            for i in 0..cenv.len() { if cenv[i].starts_with("PATH=") { cenv[i] = "PATH=$tools:${cenv[i][5..]}" } }
+            cx.env = .Some(move cenv)
+            cx.timeout_ns = 90_000_000_000
+            let cout = std.sys.Process.run_status(cx) catch { e => fail Fault.Wrong("Codex did not run in the terminal: $e") }
+            if cout.status is .Code(0) && (std.sys.Fs.read_text("$home/codex-outside.txt") ?? "").contains("Compass") {
+                b.open("${w.origin}/settings/usage?view=prices")?
+                b.click("outside.codex")?
+                b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+                let cx_end = ticks() + 60_000
+                while outside_sessions(mut b, w)? != before + 2 {
+                    if ticks() > cx_end { fail Fault.Wrong("The Codex conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after ${before + 1}") }
+                    nap(1000)
+                }
+                codex_counted = true
+            }
+        }
+    }
+    if codex_counted { b.proves("t3.usage.outside-usage") }
+
+    b.step("How long the numbers stay, and the change against the time before")?
+    let today = std.time.format_rfc3339(std.time.Timestamp { ns: brain.now().to_i64() * 1_000_000 })[0..10].clone()
+    let yesterday = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    let winter = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 200 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    let ancient = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 400 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    for (then, name) in [(yesterday.clone(), "yesterday"), (winter.clone(), "winter"), (ancient.clone(), "ancient")] {
+        let old = text.replace(today, then)
+        for w0 in ["req_", "msg_"] { old = old.replace(w0, "$w0$name") }
+        let session = real[real.len() - 42..real.len() - 6].clone()
+        old = old.replace(session, "$name${session[name.len()..session.len()]}")
+        std.sys.write_text("$home/.claude/projects/closed/$name.jsonl", old) catch { e => fail Fault.Wrong("cannot write the old conversation: $e") }
+    }
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("The oldest day is $today.")?
+    b.choose("outside.keep", "365")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    limits_wait(mut b, "The oldest day is $winter.") catch { _ => {
+        b.open("${w.origin}/settings/usage?view=prices")?
+        limits_wait(mut b, "The oldest day is $winter.")?
+    } }
+    b.gone("The oldest day is $ancient.")?
+    b.choose("outside.keep", "36500")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    limits_wait(mut b, "The oldest day is $ancient.") catch { _ => {
+        b.open("${w.origin}/settings/usage?view=prices")?
+        limits_wait(mut b, "The oldest day is $ancient.")?
+    } }
+    b.choose("outside.keep", "92")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    limits_wait(mut b, "The oldest day is $yesterday.")?
+    b.gone("The oldest day is $winter.")?
+    b.gone("The oldest day is $ancient.")?
+    b.see("What turns in Ichor used is kept for good.")?
+    if outside_sessions(mut b, w)? < before + 1 { fail Fault.Wrong("Changing outside retention dropped internal or current sessions") }
+    b.proves("t3.usage.retention")
+    usage_trend_proof(mut b, w, real, text, home, today, yesterday)?
+
+    b.step("Unreadable files, unpriced turns and a stopped server are named together and clear when fixed")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.fill("usage-rule.to", "harbor-9")?
+    b.click_for("usage-rule.save", .Text("Count claude-* as harbor-9"))?
+    w.stop_workers()?
+    let gone = ticks() + 70_000
+    b.open("${w.origin}/settings/usage?view=limits")?
+    while !b.sees("1 server does not answer: Work server.")? {
+        if ticks() > gone { fail Fault.Wrong("The limits do not name Work server when it stops") }
+        nap(2000)
+        b.open(b.where()?)?
+    }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.see("Work server looked")?
+    b.see("1 file cannot be read.")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    b.see("tokens without a price: harbor-9")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count claude-*"))?
+    let reopen = std.sys.command("chmod")
+    reopen.args = ["644", "$home/.claude/projects/closed/closed.jsonl"]
+    let _ = try std.sys.Process.run_status(reopen)
+    let _ = try std.sys.Fs.remove("$home/.claude/projects/closed/closed.jsonl")
+    w.start_workers()?
+    b.open("${w.origin}/fleet")?
+    let usual_fleet = b.patience_ms
+    b.patience_ms = 60_000
+    let back = try b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")
+    b.patience_ms = usual_fleet
+    back?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let clear_end = ticks() + 60_000
+    while b.sees("cannot be read")? {
+        if ticks() > clear_end { fail Fault.Wrong("The unreadable file warning never cleared") }
+        nap(1000)
+        b.open("${w.origin}/settings/usage?view=prices")?
+    }
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.gone("does not answer")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    b.gone("without a price")?
+    b.proves("t3.usage.errors")
+
+    b.step("Without the permission it is gone")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click("outside.claude")?
+    if codex_counted { b.click("outside.codex")? }
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    b.proves("t3.usage.access-consent")
+    if outside_sessions(mut b, w)? != before { fail Fault.Wrong("The history still counts without a permission") }
+}
+
+priv fn outside_host_hits(w: World, session: str) -> u64 needs { Drive } fails { Fault } {
+    let hosts: u64 = 0
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if !p.id.starts_with("host-") { continue }
+        for entry in p.values {
+            if entry.name != "usage.outside-found" || entry.value.is_empty() { continue }
+            let found = std.json.decode<brain.OutsideUse>(entry.value) ?? continue
+            if found.rows.any({ r => r.session == session }) { hosts += 1 }
+        }
+    }
+    hosts
+}
+
+/// The number on the tile Sessions of the last 24 hours.
+priv fn outside_sessions(mut b: Browser, w: World) -> u64 needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    std.num.parse_u64(b.read("[...document.querySelectorAll('#usage .tile')].find(e => e.innerText.startsWith('Sessions')).querySelector('b').innerText")?) ?? 0
+}
+
+/// A turn with a faster speed. Its model stands for one whose surcharge is in the public list.
+priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The surcharge for a fast turn is listed apart")?
+    b.open(w.origin)?
+    let model = w.model(.Codex)?
+    workspace_model(mut b, w, "codex/$model")?
+    let _ = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", "codex/${w.model(.Codex)?}")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let done = try b.wait_for("the turn finishes or hits a limit", "(document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')) || document.body.innerText.includes('has reached its limit') || document.body.innerText.includes('has used up')")
+    b.patience_ms = usual
+    done?
+    if b.sees("has reached its limit")? || b.sees("has used up")? { fail Fault.Missing("Codex reached its usage limit.") }
+    b.open("${w.origin}/settings/usage?view=cost")?
+    if !b.sees("Fast", ".cost-bar")? { fail Fault.Missing("The approved model did not report a speed surcharge.") }
+    let ran = b.read("[...document.querySelectorAll('[data-c=\"usage.model\"]')].find(e => e.innerText.includes('luna')).innerText")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", ran)?
+    b.fill("usage-rule.to", "claude-opus-5-5")?
+    b.click_for("usage-rule.save", .Text("as claude-opus-5-5"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.wait_for("a surcharge", "((t) => t && !t.includes('$$0\\n') && /\\$[0-9.]*[1-9]/.test(t))([...document.querySelectorAll('#usage .tile')].find(e => e.innerText.startsWith('Premium'))?.innerText)")?
+    b.look("usage-premium")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("as claude-opus-5-5"))?
+}

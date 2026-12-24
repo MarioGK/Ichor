@@ -1,0 +1,31 @@
+/// Choices of a person for the programs of this server, and what they are about.
+namespace agent
+
+/// What a person chose for this server. The brain sends it with the programs.
+pub fn Crew.choice(c: Crew, name: str) -> str {
+    c.programs.with({ mut p => choice_in(p.choices, name) })
+}
+priv fn choice_in(list: Vec<wire.Pair>, name: str) -> str {
+    for x in list { if x.name == name { return x.value.clone() } }
+    ""
+}
+
+/// The id of Claude in Chrome in the store of Chrome.
+priv const CHROME_CLAUDE: str = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
+
+/// Whether a browser of this machine has the extension with which Claude Code uses it.
+pub fn has_chrome_claude(env: Vec<str>) -> bool needs { std.sys.Fs } {
+    let home = ""
+    for e in env { if e.starts_with("HOME=") { home = clip_head(e, 5) } }
+    let mac = std.os.target() is .MacOs
+    let root = if mac { "$home/Library/Application Support" } else { "$home/.config" }
+    let folders: Vec<str> = if mac { ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Arc/User Data", "Vivaldi", "com.operasoftware.Opera"] }
+        else { ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser", "vivaldi", "opera"] }
+    for f in folders {
+        for p in std.sys.Fs.list("$root/$f") ?? [] {
+            if (p.name == "Default" || p.name.starts_with("Profile ")) && has("$root/$f/${p.name}/Extensions/$CHROME_CLAUDE") { return true }
+        }
+        if has("$root/$f/Extensions/$CHROME_CLAUDE") { return true }
+    }
+    false
+}

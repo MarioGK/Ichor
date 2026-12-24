@@ -1,6 +1,4 @@
 /* Notifications and the activity feed. */
-.btn.activity-mark { padding: 0 9px; gap: 5px; }
-.activity-mark .num { color: var(--busy); font-size: 12px; }
 .side-pair { display: flex; align-items: center; }
 .side-pair > .item { flex: 1; min-width: 0; }
 .list > .activity-row { align-items: flex-start; }

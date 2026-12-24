@@ -152,7 +152,7 @@ priv fn start(mut h: http.HtmlBuf, seen: Option<Answer>) -> Option<str> {
 /// Where a file is, each folder as a link.
 priv fn crumbs(mut h: http.HtmlBuf, b: Bot, path: str) {
     kit.div(mut h, "crumbs grow")
-    kit.elem(mut h, "a", [("href", "/b/${b.id}/files"), ("data-c", "files.crumb")], b.name)
+    kit.elem(mut h, "a", [("href", "/b/${b.id}/files"), ("data-c", "files.crumb"), ("translate", "no")], b.name)
     let so_far = ""
     for part in path.split("/") {
         if part.is_empty() { continue }
@@ -205,7 +205,7 @@ priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer
         kit.div(mut h, "file-row")
         kit.open(mut h, "a", [("href", file_url(b.id, "files", if path.is_empty() { e.name.clone() } else { "$path/${e.name}" })), ("data-c", if e.folder { "files.folder" } else { "files.file" })])
         kit.icon(mut h, kit.file_sign(e.name, e.folder))
-        kit.elem(mut h, "span", [("class", "grow name")], e.name)
+        kit.elem(mut h, "span", [("class", "grow name"), ("translate", "no")], e.name)
         if e.folder { if about_folder(path, e.name) is .Some(text) { kit.elem(mut h, "span", [("class", "muted small")], text) } }
         else { kit.elem(mut h, "span", [("class", "muted small num")], size_text(e.size)) }
         kit.close(mut h, "a")
@@ -263,6 +263,22 @@ priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
     kit.close(mut h, "section")
 }
 
+/// Characters of SOUL.md that reach a turn.
+priv const SOUL_MOST: u64 = 40_000
+priv const SOUL_TEMPLATE: str = """
+    # Who I am
+
+    ## My role
+    I take care of ...
+
+    ## How I work
+    - I ask when something important is unclear, and decide small things myself.
+    - I say what I checked and what I did not check.
+
+    ## My limits
+    - I never ...
+    """
+
 priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>) {
     if start(mut h, seen) is .Some(text) {
         // Somebody may be typing, so a second drawing leaves this alone.
@@ -271,17 +287,39 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         hidden(mut h, "was", sha256(text))
         kit.div(mut h, "line")
         crumbs(mut h, b, path)
+        if path.ends_with(".md") { kit.button(mut h, "files.preview", "Preview", "eye", .Ghost, .Here("@post('/b/${b.id}/preview', {contentType: 'form'})")) }
         kit.button(mut h, "files.cancel", "Cancel", "", .Ghost, .Go(file_url(b.id, "files", path)))
         kit.button(mut h, "files.save", "Save", "", .Main, .Submit)
         kit.end(mut h)
-        kit.open(mut h, "textarea", [("name", "text"), ("class", "code editor"), ("data-c", "files.text"), ("aria-label", path.clone()), ("spellcheck", "false")])
+        let attrs: Vec<(str, str)> = [("name", "text"), ("class", "code editor"), ("data-c", "files.text"), ("aria-label", path.clone()), ("spellcheck", "false")]
+        // What the agent puts into every turn, see `own_words` there.
+        if path == "SOUL.md" { attrs.push(("data-most", "$SOUL_MOST")) }
+        if path == "memory/INDEX.md" { attrs.push(("data-most-lines", "200")) }
+        if path == "SOUL.md" && text.trim().len() < 20 { kit.button(mut h, "files.template", "Fill in a template", "", .Ghost, .Here("ichor.fillText('files.text', ${std.json.encode(SOUL_TEMPLATE)})")) }
+        kit.elem(mut h, "small", [("class", "length-line")], "")
+        kit.open(mut h, "textarea", attrs)
         // HTML drops the first line break of a text area.
         h.raw("\n")
         h.text(text)
         kit.close(mut h, "textarea")
         kit.end(mut h)
+        // Outside of the editor, because nothing in there is drawn again.
+        h.raw("<div id=\"editor-preview\"></div>")
     }
     kit.end(mut h)
+}
+
+/// The text of the editor as people read it, below the field.
+pub fn preview_of(text: str) -> str {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "editor-preview"), ("class", "card md-preview")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "muted small grow")], "Preview")
+    kit.button(mut h, "files.preview-close", "Close the preview", "x", .Icon, .Here("document.getElementById('editor-preview').replaceWith(Object.assign(document.createElement('div'), { id: 'editor-preview' }))"))
+    kit.end(mut h)
+    kit.markdown(mut h, text)
+    kit.end(mut h)
+    h.finish().into_str()
 }
 
 priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<Answer>) needs { std.sys.Clock } {
@@ -290,7 +328,7 @@ priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<A
         kit.div(mut h, "list history")
         for c in commits {
             kit.div(mut h, "")
-            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit")], c.title)
+            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit"), ("translate", "no")], c.title)
             let thread = after_word(c.body, "Thread: ")
             if w.threads.has(thread) { kit.elem(mut h, "a", [("class", "muted small link"), ("href", "/t/$thread"), ("data-c", "history.thread")], "Conversation") }
             // Git counts in seconds.

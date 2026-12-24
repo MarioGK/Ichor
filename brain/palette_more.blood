@@ -1,0 +1,86 @@
+/// What else the palette finds: views that a person saved, and everything that is inside of the pages of Settings.
+namespace brain
+
+// --- Saved views ---
+
+@derive(std.Json, std.Eq)
+priv struct SavedView { url: str = "", name: str = "" }
+priv const MOST_VIEWS: u64 = 50
+
+/// Kept for each person and workspace, so all of their devices have them.
+priv fn World.views_of(w: World, q: Req) -> Vec<SavedView> {
+    let text = w.pref(.Person(q.user.clone()), "views.${workspace_key(q.workspace)}")
+    if text.is_empty() { return [] }
+    std.json.decode<Vec<SavedView>>(text) catch { std.json.Bad { .. } => [] }
+}
+
+/// The name and the sign of a thread, project, bot or mission of this workspace.
+priv fn World.view_name(w: World, workspace: str, url: str) -> Option<(str, str)> {
+    let parts = url.split("/")
+    if parts.len() != 3 { return .None }
+    let id = parts[2].clone()
+    match parts[1].clone() {
+        "t" => match w.threads.find(id) { .Some(t) if t.workspace == workspace => .Some((w.chat_name(t), "chat/blue")), _ => .None }
+        "p" => match w.projects.find(id) { .Some(p) if p.workspace == workspace => .Some((p.name.clone(), "folder/teal")), _ => .None }
+        "b" => match w.bots.find(id) { .Some(b) if b.workspace == workspace => .Some((b.name.clone(), "god/ichor")), _ => .None }
+        "m" => match w.missions.find(id) { .Some(m) if m.workspace == workspace => .Some((m.title.clone(), "quest/orange")), _ => .None }
+        _ => .None
+    }
+}
+
+/// `POST /palette/view?url=...` saves a page, and with `away=1` takes it out again.
+pub fn World.keep_view(mut w: World, q: Req) -> Reply needs { store.Db } {
+    let url = q.asked("url")
+    let list = w.views_of(q).filter { v => v.url != url }
+    let away = q.asked("away") == "1"
+    if !away {
+        let .Some(name) = w.view_name(q.workspace, url) else { return .Say("Open a thread, project, God or quest first.") }
+        if list.len() >= MOST_VIEWS { return .Say("There is room for $MOST_VIEWS views.") }
+        list.push(SavedView { url: url.clone(), name: name.0 })
+    }
+    w.set_pref(.Person(q.user.clone()), "views.${workspace_key(q.workspace)}", if list.is_empty() { "" } else { std.json.encode(list) })
+    .Say(if away { "View removed." } else { "View saved." })
+}
+
+pub fn World.saved_views(w: World, mut out: Vec<PaletteRow>, q: Req) {
+    let list = w.views_of(q)
+    let here = q.field("at")
+    if w.view_name(q.workspace, here).is_some() {
+        let coded = ""
+        std.url.encode_component(mut coded, here)
+        let have = list.any({ v => v.url == here })
+        out.push(PaletteRow { control: "palette.keep-view", name: if have { "Remove this page" } else { "Save this page" }, sign: if have { "x" } else { "plus/blue" }, act: "post:/palette/view?url=$coded${if have { "&away=1" } else { "" }}", under: "Saved views" })
+    }
+    for v in list {
+        // A name can change, and a thing can be gone.
+        let .Some(now) = w.view_name(q.workspace, v.url) else { continue }
+        out.push(PaletteRow { control: "palette.view", name: now.0.clone(), sign: now.1.clone(), url: v.url.clone(), under: "Saved views" })
+    }
+}
+
+// --- Settings ---
+
+/// Everything with a name on the pages of Settings that this session may see: accounts, models, servers, secrets (only their
+/// names), tools, skills, people, routines, events and workspaces.
+pub fn World.settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
+    w.ops_settings_found(mut found, q)
+    if q.can("access.read") {
+        for u in w.users.rows.values() { settings_row(mut found, u.email, "Person", "/settings/people") }
+        for email in w.setting().allowed { if !w.users.rows.values().any({ u => u.email == email }) { settings_row(mut found, email, "Person", "/settings/people") } }
+    }
+    for id in w.workspace_ids() { if w.may_enter(q.user, id) && !w.is_bare(id) { settings_row(mut found, w.workspace_name(id), "Workspace", "/settings/workspaces/${workspace_key(id)}") } }
+    if !q.can("diagnostics.read") { return }
+    for m in w.all_models(q.workspace) { settings_row(mut found, m.name, "Model", "/settings/models") }
+    for p in ["Claude", "Codex", "Antigravity", "OpenCode"] { settings_row(mut found, p, "Accounts", "/settings/accounts") }
+    for x in w.hosts.rows.values() { settings_row(mut found, x.name, "Server", "/settings/servers") }
+    for x in w.secrets.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Secret", "/settings/secrets") } }
+    for x in w.connections.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Tools", "/settings/tools") } }
+    for x in w.skills.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Skill", "/settings/skills") } }
+    for x in w.routines.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Routine", "/settings/routines") } }
+    for x in w.rules.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Event", "/settings/events") } }
+    for x in w.hooks.rows.values() { if x.workspace == q.workspace { settings_row(mut found, x.name, "Webhook", "/settings/events") } }
+}
+
+priv fn settings_row(mut found: Vec<PaletteRow>, name: str, what: str, url: str) {
+    if !name.is_empty() { found.push(PaletteRow { control: "palette.setting", name: name.clone(), sign: "gear/slate", note: what.clone(), url: url.clone(), under: "In Settings" }) }
+}

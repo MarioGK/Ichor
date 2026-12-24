@@ -1,0 +1,212 @@
+/// Addresses that speak like OpenAI, an OpenCode server at an address, and the time that a slow program gets. The address is
+/// the gateway of this machine, which has the same cheap model as every other step.
+namespace journey
+
+pub fn endpoints_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    let (url, key) = endpoint_gate(w)
+    endpoint_own(mut b, w, url, key)?
+    endpoint_server(mut b, w, url, key)?
+    endpoint_time(mut b, mut w)?
+}
+
+/// The gateway with its key, as the agents have it.
+priv fn endpoint_gate(w: World) -> (str, str) {
+    let (url, key) = ("", "")
+    for e in w.claude_env {
+        if e.starts_with("ANTHROPIC_BASE_URL=") { url = e[19..e.len()].clone() }
+        if e.starts_with("ANTHROPIC_AUTH_TOKEN=") { key = e[21..e.len()].clone() }
+    }
+    (url, key)
+}
+
+priv const ENDPOINT_MODEL: str = "claude-haiku-5-5"
+
+priv fn endpoint_add(mut b: Browser, w: World, name: str, url: str, key: str, models: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/providers/endpoints")?
+    b.click_for("endpoints.add", .Text("How menus call it"))?
+    b.fill("endpoint.name", name)?
+    b.fill("endpoint.url", url)?
+    if !key.is_empty() { b.fill("endpoint.value", key)? }
+    if !models.is_empty() { b.fill("endpoint.models", models)? }
+}
+
+priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive } fails { Fault } {
+    b.step("An address that does not answer says so")?
+    open_settings(mut b, "providers", "/settings/providers")?
+    b.click_for("providers.endpoints", .Page("/settings/providers/endpoints"))?
+    b.see("No endpoints yet", "#endpoints")?
+    endpoint_add(mut b, w, "Nobody", "http://127.0.0.1:9/v1", "", "")?
+    b.look("add-endpoint")?
+    b.click_for("add-endpoint.close", .Gone("How menus call it"))?
+    endpoint_add(mut b, w, "Nobody", "http://127.0.0.1:9/v1", "", "")?
+    b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
+    provider_wait(mut b, "the reason", "document.querySelector('#endpoints').innerText.includes('This server does not reach http://127.0.0.1:9/v1.')", 60)?
+    b.click_and_answer("endpoints.remove", true, .Text("No endpoints yet"))?
+
+    b.step("An own endpoint names its models, and one of them works in OpenCode")?
+    let _ = w.model(.Claude)?
+    if key.is_empty() { fail Fault.Missing("This machine has no address with a key that speaks like OpenAI") }
+    // The exact name of the cheap model, which the gateway wants to have.
+    let allowed = std.sys.command(here("scripts/live-test-model.sh")?)
+    allowed.args = ["claude", ENDPOINT_MODEL.clone()]
+    let said = std.sys.Process.run(allowed) catch { _ => fail Fault.Wrong("scripts/live-test-model.sh does not allow $ENDPOINT_MODEL") }
+    if said.stdout.trim() != ENDPOINT_MODEL { fail Fault.Wrong("scripts/live-test-model.sh names another model") }
+    w.vault()?
+    endpoint_add(mut b, w, "House gateway", "$url/v1", key, "")?
+    b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
+    provider_wait(mut b, "the models of the address", "(t => t.includes('Ready') && t.includes('with a key') && t.includes('$ENDPOINT_MODEL'))(document.querySelector('#endpoints').innerText)", 60)?
+    b.look("endpoints")?
+    b.click_for("endpoints.ask", .Sends("/ask"))?
+    provider_wait(mut b, "the models once more", "(t => t.includes('Ready') && t.includes('$ENDPOINT_MODEL'))(document.querySelector('#endpoints').innerText)", 60)?
+    if b.read("document.documentElement.outerHTML")?.contains(key) { fail Fault.Wrong("The page shows the key") }
+    if !w.places_with(key)?.is_empty() { fail Fault.Wrong("The key is written down readable") }
+    endpoint_turn(mut b, w, "House gateway", "Chat Completions")?
+
+    b.step("The same address with Responses, and with model names that a person wrote")?
+    b.open("${w.origin}/settings/providers/endpoints")?
+    b.click_and_answer("endpoints.remove", true, .Text("No endpoints yet"))?
+    endpoint_add(mut b, w, "Second gateway", "$url/v1", key, ENDPOINT_MODEL)?
+    b.choose("endpoint.api", "Responses")?
+    b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
+    b.see("Responses · with a key · 1 model", "#endpoints")?
+    b.click_for("endpoints.back", .Page("/settings/providers"))?
+    endpoint_answer(mut b, w, "Second gateway", "Celadon")?
+    b.proves("old.providers.custom-endpoint")
+}
+
+/// The cheap model of an endpoint, as the menu for the god of the workspace has it.
+priv fn endpoint_choose(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/workspaces")?
+    let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.dataset.name.includes('$name'))"
+    // This page is drawn once, so it is opened again until a server has looked.
+    let end = ticks() + 90_000
+    while b.read("$row?.value ?? ''")?.is_empty() {
+        if ticks() > end { fail Fault.Wrong("The menu does not have the model of $name") }
+        nap(1500)
+        b.open("${w.origin}/settings/workspaces")?
+    }
+    b.read("$row.value")?
+}
+
+priv fn endpoint_answer(mut b: Browser, w: World, name: str, word: str) needs { Drive } fails { Fault } {
+    turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Reply with only the word $word.")?
+    turn_says(mut b, "the answer $word", word, 120)?
+    b.turn_over()?
+}
+
+/// OpenCode with a command, a new file and its memory.
+priv fn endpoint_turn(mut b: Browser, w: World, name: str, how: str) needs { Drive } fails { Fault } {
+    turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. At the end reply only with the output of the command.")?
+    turn_says(mut b, "the output of the command", "teal-57", 120)?
+    b.turn_over()?
+    b.wait_for("the command as a step", "document.querySelector('#turns').textContent.includes('echo teal-')")?
+    b.fill("composer.text", "Use no tools. Which word was before the dash in that output? Reply with only that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the memory of OpenCode", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('TEAL'))", 120)?
+    b.turn_over()?
+    b.proves("t3.providers.opencode")
+}
+
+/// A server of OpenCode that somebody started, with a password and a provider of its own.
+priv fn endpoint_server(mut b: Browser, w: World, url: str, key: str) needs { Drive } fails { Fault } {
+    b.step("Turns use an OpenCode server at an address")?
+    let port = free_port()?
+    let password = "a-password-for-the-journey"
+    let home = "${w.folder}/server-home"
+    cli_run("""
+        mkdir -p '$home/work'; printf '%s' '{"provider":{"house":{"npm":"@ai-sdk/openai-compatible","name":"House","options":{"baseURL":"$url/v1","apiKey":"{env:HOUSE_KEY}"},"models":{"$ENDPOINT_MODEL":{"name":"House Haiku"}}}}}' > '$home/house.json'
+        """, "the settings of the server cannot be written")?
+    let env = bare_env(home)
+    for line in ["OPENCODE_CONFIG=$home/house.json", "OPENCODE_PASSWORD=$password", "HOUSE_KEY=$key"] { env.push(line.clone()) }
+    let server = Program.start("The OpenCode server", here("out/journey/tools/opencode")?, ["serve", "--hostname", "127.0.0.1", "--port", "$port"], move env, "$home/work", "${w.folder}/opencode-server.log")?
+    let done = try endpoint_server_steps(mut b, w, port.to_u64(), password)
+    Program.stop(move server)
+    done?
+}
+
+priv fn endpoint_server_steps(mut b: Browser, w: World, port: u64, password: str) needs { Drive } fails { Fault } {
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "http://127.0.0.1:$port")?
+    b.fill("opencode.value", "not-this-one")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "a wrong password does not work", "document.querySelector('.provider-note')?.innerText.includes('rejected the password')", 120)?
+    b.fill("opencode.value", password)?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "the server answers", "document.querySelector('#provider .badge').innerText === 'Ready'", 120)?
+    b.see("Turns use the server at http://127.0.0.1:$port", "#provider")?
+    b.see("It runs on Work server itself.", "#provider")?
+    b.look("opencode-server")?
+    if !w.places_with(password)?.is_empty() { fail Fault.Wrong("The password is written down readable") }
+    // A server names a hundred models and more, and only some of them are on at first.
+    b.open("${w.origin}/settings/models")?
+    b.fill("models.find", "house/$ENDPOINT_MODEL")?
+    let line = "[...document.querySelectorAll('#models-opencode .model')].find(e => e.innerText.includes('House Haiku') && e.innerText.includes('house/$ENDPOINT_MODEL'))"
+    provider_wait(mut b, "the model of the server", "!!$line", 30)?
+    if b.read("$line.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked')")? != "true" { b.pick("models.switch", "House Haiku", .Sends("/settings/models/switch"))? }
+    b.wait_for("it is on", "$line.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked') === 'true'")?
+    provider_answer(mut b, w, "opencode/house/$ENDPOINT_MODEL", "Vermilion")?
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    b.gone("Turns use the server at", "#provider")?
+    endpoint_service(mut b, w)?
+    b.proves("t3.providers.opencode-external")
+}
+
+/// The service of OpenCode on the worker itself, with a port of its own. It is known by the home folder of the worker, so
+/// the one of a person on this machine is never touched.
+priv fn endpoint_service(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Restart the OpenCode service of a server from its page")?
+    let port = free_port()?
+    let home = "${w.folder}/workers"
+    let program = here("out/journey/tools/opencode")?
+    cli_run("'$program' service set port $port; '$program' service start", "the OpenCode service does not start", bare_env(home))?
+    let done = try endpoint_service_steps(mut b, w, port.to_u64())
+    cli_run("'$program' service stop", "the OpenCode service does not stop", bare_env(home))?
+    done?
+}
+
+/// The process that listens at a port.
+priv fn endpoint_listener(port: u64) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "ss -ltnpH 'sport = :$port' | grep -o 'pid=[0-9]*' | head -1"]
+    let out = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("ss cannot be started: $e") }
+    (std.bytes.to_str(out.stdout) ?? "").trim().clone()
+}
+
+priv fn endpoint_service_steps(mut b: Browser, w: World, port: u64) needs { Drive } fails { Fault } {
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "http://127.0.0.1:$port")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "the button for the service", "document.querySelector('[data-c=\"provider.restart\"]')", 60)?
+    let before = endpoint_listener(port)?
+    if before.is_empty() { fail Fault.Wrong("Nothing listens at the port of the service") }
+    b.click_and_answer("provider.restart", true, .Sends("/restart"))?
+    let end = ticks() + 60_000
+    loop {
+        let after = endpoint_listener(port)?
+        if !after.is_empty() && after != before { break }
+        if ticks() > end { fail Fault.Wrong("The service is still the same process") }
+        nap(300)
+    }
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    b.gone("Turns use the server at", "#provider")?
+}
+
+/// A real program that needs longer than its limit, and then gets more.
+priv fn endpoint_time(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A slow program gets more time with a variable of the server")?
+    w.stop_agents()?
+    w.agent_env = ["ICHOR_OPENCODE_PROBE_TIMEOUT_MS=50"]
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "OpenCode", "Error", 60)?
+    w.stop_agents()?
+    w.agent_env = ["ICHOR_OPENCODE_PROBE_TIMEOUT_MS=60000"]
+    w.start_agents_again()?
+    provider_wait(mut b, "OpenCode answered in time", "(r => r && /\\d+\\.\\d+/.test(r.querySelector('.provider-version')?.textContent ?? '') && r.querySelector('.badge').textContent !== 'Error')(${provider_row("Work server", "OpenCode")})", 90)?
+    b.proves("t3.providers.probe-timeouts")
+}

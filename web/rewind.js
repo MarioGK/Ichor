@@ -1,35 +1,39 @@
 // The keys of the composer, and dragging in the queue. Everything listens on the document, because these parts are
 // drawn again while the page is open.
 {
-  const way = value => {
-    const field = document.querySelector('#composer [name=way]')
-    if (field) field.value = value
+  // Earlier messages for the arrow keys, newest first. `at` is the one that the composer shows. Older ones come on the way.
+  let recalled = null, asking = false
+  async function older(list) {
+    const thread = location.pathname.match(/^\/t\/[\w-]+/)?.[0]
+    if (!thread || asking) return null
+    asking = true
+    const answer = await fetch(thread + "/recall", { method: 'POST', body: new URLSearchParams({ from: list.length }) }).catch(() => null)
+    const page = answer?.ok ? new DOMParser().parseFromString(await answer.text(), 'text/html').querySelector('#recall') : null
+    asking = false
+    return page && { list: [...list, ...[...page.children].map(e => e.textContent)], more: page.hasAttribute('data-more') }
   }
-
-  // Earlier messages for the arrow keys, newest first. `at` is the one that the composer shows.
-  let recalled = null
   async function step(area, by) {
     if (!recalled) {
-      const thread = location.pathname.match(/^\/t\/[\w-]+/)?.[0]
-      if (!thread) return
-      const answer = await fetch(thread + '/recall', { method: 'POST', body: new URLSearchParams() }).catch(() => null)
-      if (!answer?.ok || area.value) return
-      const page = new DOMParser().parseFromString(await answer.text(), 'text/html')
-      recalled = { list: [...page.querySelectorAll('#recall li')].map(e => e.textContent), at: -1 }
+      const first = await older([])
+      if (!first || area.value) return
+      recalled = { ...first, at: -1 }
+    }
+    if (by > 0 && recalled.more && recalled.at + 1 >= recalled.list.length) {
+      const mine = recalled, next = await older(mine.list)
+      if (!next || recalled !== mine) return
+      Object.assign(recalled, next)
     }
     const at = Math.min(recalled.at + by, recalled.list.length - 1)
     if (at < -1) return
     recalled.at = at
     area.value = recalled.list[at] ?? ''
     area.setSelectionRange(area.value.length, area.value.length)
-    area.dispatchEvent(new Event('input', { bubbles: true }))
+    if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
   document.addEventListener('keydown', e => {
     const area = e.target
-    if (!area.matches?.('#composer textarea') || e.isComposing) return
-    // With Ctrl, Enter does the other one of waiting and steering.
-    if (e.key === 'Enter') way(e.ctrlKey || e.metaKey ? 'other' : '')
+    if (!area.matches?.('#composer [name=text]') || e.isComposing) return
     if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
     // A recalled message that was changed is a new one, and the arrows move in it as usual.
     if (recalled && area.value !== (recalled.list[recalled.at] ?? '')) recalled = null
@@ -39,11 +43,9 @@
     step(area, e.key === 'ArrowUp' ? 1 : -1)
   }, true)
 
-  document.addEventListener('click', e => { if (e.target.closest?.('[data-c="composer.send"]')) way('') }, true)
   // The menu of a waiting message has done its work after one choice.
   document.addEventListener('click', e => e.target.closest?.('#queue .menu .item')?.closest('.menu').hidePopover())
   document.addEventListener('sent', () => {
-    way('')
     recalled = null
     document.querySelector('.draft-files')?.remove()
   }, true)

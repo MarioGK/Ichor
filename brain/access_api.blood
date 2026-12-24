@@ -1,0 +1,32 @@
+/// These JSON changes go through World.act so that the session follows the turn,
+/// including a message that joins an existing queue. Preserve the CLI's HTTP errors.
+namespace brain
+
+pub fn World.api_change(mut w: World, q: Req) -> Reply needs { Change } {
+    let raw = q.field("body")
+    if q.path == ["api", "projects"] {
+        return match w.folder_project_request(q, raw) {
+            .Ok(json) => .Data(json.clone())
+            .Err(why) => .ApiError { code: 422, message: why.clone() }
+        }
+    }
+    let id = q.at(2)
+    let result = match q.at(3) {
+        "" if id.is_empty() => w.api_threads_start(q, raw)
+        "send" => w.api_threads_send(q, id, raw)
+        "model" => w.api_threads_model(q, id, raw)
+        "tools" => {
+            let changes = std.json.decode<ToolOverridesReq>(raw) catch { std.json.Bad { .. } => return .ApiError { code: 400, message: "Invalid tool settings." } }
+            let rights = w.rights_in(q.session, q.workspace)
+            if (!changes.servers.is_empty() && !rights.contains("accounts.manage")) || (!changes.skills.is_empty() && !rights.contains("settings.write")) {
+                return .Refused("Missing permission to change tools or skills.")
+            }
+            let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+            if t.workspace != q.workspace { return .Missing }
+            w.apply_thread_tool_overrides(t, changes)
+            return .Data(std.json.encode(w.thread_tools_state(t)))
+        }
+        _ => return .Missing
+    }
+    match result { .Ok(json) => .Data(json.clone()), .Err((code, why)) => .ApiError { code, message: why.clone() } }
+}

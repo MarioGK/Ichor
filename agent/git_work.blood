@@ -1,0 +1,87 @@
+/// Answers `AgentTask.Git`. Work that can take long runs beside the turns and not in the short line, see `queue_git`.
+namespace agent
+
+pub fn is_long(w: wire.GitWork) -> bool { match w { .Prepare { .. } | .Sweep { .. } | .Go { .. } | .Pull | .Fetch | .Bring { .. } => true, _ => false } }
+
+/// What will happen, so that a page can show all steps from the beginning.
+priv fn steps_of(work: wire.GitWork) -> Vec<wire.GitStep> {
+    let names: Vec<str> = match work {
+        .Prepare { .. } => [STEP_PROJECT, STEP_FETCH, STEP_FILES, STEP_MODULES]
+        .Sweep { .. } => ["Worktrees"]
+        .Go { go } => {
+            let l: Vec<str> = []
+            if !go.branch.is_empty() { l.push(STEP_BRANCH.clone()) }
+            if go.commit { l.push(STEP_COMMIT.clone()) }
+            if go.push { l.push(STEP_PUSH.clone()) }
+            l
+        }
+        _ => []
+    }
+    let out: Vec<wire.GitStep> = []
+    for n in names { out.push(wire.GitStep { name: n.clone() }) }
+    out
+}
+
+pub fn git_work(setup: Setup, stopping: std.sync.Atomic<bool>, order: str, place: wire.Place, work: wire.GitWork) -> str needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let list = std.sync.Mutex.new<Vec<wire.GitStep>>(steps_of(work))
+    defer drop_steps(move list)
+    defer drop_cancel(setup, order)
+    tell_git(setup, stopping, order, place, work, list)?
+}
+
+priv fn tell_git(setup: Setup, stopping: std.sync.Atomic<bool>, order: str, place: wire.Place, work: wire.GitWork, list: std.sync.Mutex<Vec<wire.GitStep>>) -> str needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let said = try {
+        provide { TellSteps(setup.data, order, stopping, list) } {
+            // It can be cancelled while it waits.
+            if Steps.stopped() { fail Refused { text: CANCELLED } }
+            do_git(setup, place, work)?
+        }
+    }
+    if is_long(work) {
+        let why = if said is .Err(e) { e.text.clone() } else { "" }
+        let last = list.with({ mut l =>
+            for s in mut l { if s.state == "run" { s.state = if why.is_empty() { "done" } else { "fail" }; s.detail = clip(why, 1000); s.ended = wall_ms() } }
+            l.clone()
+        })
+        // News on the way can get lost. This one is kept until the brain has it, and goes before the answer.
+        Report.say(.Progress { order: order.clone(), steps: last })
+    }
+    match said { .Ok(text) => text.clone(), .Err(e) => fail e.clone() }
+}
+
+priv fn drop_steps(move m: std.sync.Mutex<Vec<wire.GitStep>>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+priv fn do_git(setup: Setup, place: wire.Place, work: wire.GitWork) -> str needs { Steps, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    match work {
+        .Prepare { how } => prepare_tree(setup, place, how)?
+        .Sweep { trees, known, keep, dry, captures, logs } => sweep(setup, trees, known, keep, dry, captures, logs)?
+        .State { fetch } => git_state(setup, place, fetch)?
+        .Branches { search, skip, fetch } => git_branches(setup, place, search, skip, fetch)?
+        _ => {
+            let f = folder_of(setup, place)?
+            if f.base.is_empty() { fail Refused { text: "This folder is not a repository." } }
+            if work is .Digest { paths } { return git_digest(setup, f, paths)? }
+            let held = hold(setup, f.lock)?
+            defer std.sys.Fs.close_quiet(move held)
+            change_git(setup, f, work)?
+        }
+    }
+}
+
+priv fn change_git(setup: Setup, f: Folder, work: wire.GitWork) -> str needs { Steps, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    match work {
+        .Switch { name, new, from } => return switch_branch(setup, f, name, new, from)?
+        .Rename { from, to } => return rename_branch(setup, f, from, to)?
+        .Stage { paths, on } => stage_files(setup, f, paths, on)?
+        .Discard { paths } => return discard_files(setup, f, paths)?
+        .Regain { commit, paths } => regain_files(setup, f, commit, paths)?
+        .Go { go } => return go_git(setup, f, go)?
+        .Pull => return pull_branch(setup, f)?
+        .Fetch => { let _ = git_live(setup, f.path, fetch_args(["--progress", "--prune"])) catch { e => fail explained(e) } }
+        .Settle { path, side } => settle_file(setup, f, path, side)?
+        .Bring { branch } => return bring_branch(setup, f, branch)?
+        .Middle { how } => end_middle(setup, f, how)?
+        _ => fail Refused { text: "This server does not know the question." }
+    }
+    ""
+}

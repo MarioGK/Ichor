@@ -1,4 +1,4 @@
-/// Machines that Noe makes and removes itself, at Agent 37. This file decides what should happen and never waits for a
+/// Machines that Ichor makes and removes itself, at Agent 37. This file decides what should happen and never waits for a
 /// network. `elastic_cloud.blood` carries it out, one step at a time, and `elastic_page.blood` shows it.
 ///
 /// Every step is written down before it is done, and every step can be done twice. So a brain that stops at any moment
@@ -83,17 +83,17 @@ pub struct Machine {
     pub created: u64 = 0,
 }
 
-/// What all pools share. The only document has the id `noe`.
+/// What all pools share. The only document has the id `ichor`.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "elastic")
 pub struct Elastic {
     pub id: str,
     /// The key of Agent 37, encrypted like the secrets.
     pub key: str = "",
-    /// Marks the machines of this Noe in the list of Agent 37, so that it never touches others.
+    /// Marks the machines of this Ichor in the list of Agent 37, so that it never touches others.
     pub mark: str = "",
     pub stopped: u64 = 0,
-    /// The image that new machines get, such as `noe-worker@3`, and the one before it.
+    /// The image that new machines get, such as `ichor-worker@3`, and the one before it.
     pub image: str = "",
     pub before: str = "",
     /// A snapshot of an untouched machine with the image `ready_for`. New machines start from it in two seconds instead
@@ -133,12 +133,12 @@ pub struct Cloud {
     pub wanted: Set<str> = Set.new(),
     /// Open questions about work to save, for each machine.
     pub saving: Map<str, Vec<str>> = Map.new(),
-    /// Instances with the mark of this Noe that it does not know.
+    /// Instances with the mark of this Ichor that it does not know.
     pub leftovers: Vec<str> = [],
     /// Machines that were not in the list, to ask for one by one.
     pub missing: Vec<str> = [],
-    /// How everything that Noe makes at Agent 37 is called. The journey takes another name, so that it finds its own.
-    pub name: str = "noe",
+    /// How everything that Ichor makes at Agent 37 is called. The journey takes another name, so that it finds its own.
+    pub name: str = "ichor",
     /// The files that an image is made from.
     pub dockerfile: str = "",
     pub boot: str = "",
@@ -162,13 +162,13 @@ priv const MACHINE_MONTH_MS: u64 = 2_628_000_000
 pub fn compute_price(cpu: u64, memory: u64) -> u64 { cpu * 800_000 + memory * 700_000 }
 pub fn disk_price(disk: u64) -> u64 { disk * 80_000 }
 
-pub fn World.elastic(w: World) -> Elastic { w.elastics.rows.get_cloned("noe") ?? Elastic { id: "noe" } }
+pub fn World.elastic(w: World) -> Elastic { w.elastics.rows.get_cloned("ichor") ?? Elastic { id: "ichor" } }
 
 /// Reads the key and the files of the image. Runs at start, before anything listens.
 pub fn World.open_elastic(mut w: World, key_file: str, web: str, name: str) needs { Change, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     let e = w.elastic()
     if e.mark.is_empty() {
-        e.mark = "noe-${random_hex(8)}"
+        e.mark = "ichor-${random_hex(8)}"
         w.elastics.put(e.clone())
     }
     w.cloud.began = now()
@@ -242,12 +242,13 @@ pub fn World.runs_on(w: World, host: str) -> bool {
 priv fn World.host_busy(w: World, host: str) -> bool {
     let busy = w.runs_on(host)
     w.terminals.for_each({ _, t => if t.host == host { busy = true } })
+    w.shells.rows.for_each({ id, s => if s.host == host { if w.shell_states.get_view(id) is .Some(x) { if x.busy { busy = true } } } })
     w.looks.for_each({ _, l => if l.host == host && !l.part.starts_with("park:") { busy = true } })
     busy
 }
 
 /// Whether a turn waits that can only run on this server.
-priv fn World.waits_for(w: World, host: str) -> bool {
+pub fn World.waits_for(w: World, host: str) -> bool {
     // It could not take the turn, and would only cost money.
     if w.is_full(host) { return false }
     let waits = false
@@ -296,7 +297,7 @@ priv fn World.machine_pool_for(w: World, t: Thread) -> Option<MachinePool> {
     found
 }
 
-/// Whether a machine can run the turns of a thread, with the accounts that its workspace has in Noe.
+/// Whether a machine can run the turns of a thread, with the accounts that its workspace has in Ichor.
 priv fn World.machine_can(w: World, h: Host, t: Thread) -> bool { w.offers_provider(h, t.workspace, t.provider) }
 
 /// Machines are there, and none of them can run this thread. More of them would not help.
@@ -304,7 +305,8 @@ priv fn World.nobody_can(w: World, pool: str, t: Thread) -> bool {
     let ready: u64 = 0
     let good: u64 = 0
     w.machines.rows.for_each({ _, m =>
-        if m.pool == pool && m.state == .Ready {
+        // One that belongs to another workspace says nothing about this thread.
+        if m.pool == pool && m.state == .Ready && w.serves(m.host, t.workspace) {
             ready += 1
             if w.hosts.find(m.host) is .Some(h) { if w.machine_can(h, t) { good += 1 } }
         }
@@ -413,6 +415,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
         let shared = false
         w.threads.rows.for_each({ _, x => if x.folder == t.id { shared = true } })
         let known = w.last_n(t.id) > 0
+        let own = w.own_branch(t)
         // The next model gets the conversation as text, see `World.recall_for`.
         let _ = w.threads.edit(t.id, { mut x =>
             x.host = ""
@@ -422,7 +425,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
             x.epoch += 1
             x.context = 0
             if known { x.aside = if x.aside.is_empty() { ON_ANOTHER_MACHINE } else { "${x.aside}\n$ON_ANOTHER_MACHINE" } }
-            if !shared && x.branch == "noe/${x.id}" { x.branch = "" }
+            if !shared && x.branch == own { x.branch = "" }
         })
         let _ = w.seen.remove("setup:${t.id}")
         let _ = w.seen.remove("copy:${t.id}")
@@ -431,6 +434,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
     let terminals: Vec<str> = []
     w.terminals.for_each({ key, t => if t.host == m.host { terminals.push(key.clone()) } })
     for t in terminals { let _ = w.terminals.remove(t) }
+    w.drop_shells_on(m.host)
     let looks: Vec<str> = []
     w.looks.for_each({ key, l => if l.host == m.host { looks.push(key.clone()) } })
     for l in looks { let _ = w.looks.remove(l) }
@@ -627,7 +631,7 @@ priv fn World.save_machine(mut w: World, m: Machine) needs { Change } {
         let folder = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
         let part = "park:${m.id}:$folder"
         if parts.contains(part) { continue }
-        let place = w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() })
+        let place = w.place_of(t, w.own_branch(t))
         parts.push(part.clone())
         w.look(m.host, place, .Park, part)
     }
@@ -708,7 +712,7 @@ priv fn World.grow(mut w: World, p: MachinePool, at: u64) -> bool needs { Change
         if turn.not_before > at || turn.queued + 2 * MACHINE_SECOND > at { continue }
         let mine = match w.machine_pool_for(t) { .Some(x) => x.id == p.id, .None => false }
         if !mine || w.mission_host(t).is_some() || w.pick_host(t).is_some() { continue }
-        if w.nobody_can(p.id, t) { locked = .Some(t.provider) } else { need += 1 }
+        if w.nobody_can(p.id, t) { locked = .Some(t.provider.clone()) } else { need += 1 }
     }
     if locked is .Some(provider) {
         let why = "Turns wait for ${name_of(provider)}, and their workspace has no account for it. Add one in Settings, Accounts."

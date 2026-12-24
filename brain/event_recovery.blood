@@ -1,0 +1,75 @@
+/// Opt-in recovery uses the repository hook from a signed delivery. The forge queue performs all network I/O.
+namespace brain
+
+pub struct DeliveryCheck { pub hook: str, pub repo: str, pub number: u64, pub since: u64, pub at: u64, pub known: Set<str> = Set.new() }
+pub struct RecoveredEvent { pub key: str, pub event: HookEvent }
+
+pub fn World.check_deliveries(mut w: World, at: u64) needs { std.sys.Clock } {
+    for k in w.hooks.rows.values() {
+        if !k.reconcile || k.paused || k.kind != .GitHub || !w.is_open(k.workspace) || (w.event_checks.get_cloned(k.id) ?? 0) > at { continue }
+        // Overlap checks: a delivery may not yet be listed when GitHub first tries the webhook.
+        let since = if k.last_check > 300_000 { k.last_check - 300_000 } else { 0 }
+        let check = DeliveryCheck { hook: k.id.clone(), repo: k.github_repo.clone(), number: k.github_hook, since: std.num.max(k.created, since), at }
+        w.event_receipts.rows.for_each({ key, receipt => if receipt.hook == k.id { let _ = check.known.insert(key.clone()) } })
+        if w.forge_want(ForgeJob { workspace: k.workspace.clone(), work: .Missed(check) }) { w.event_checks.insert(k.id.clone(), at + 300_000) }
+    }
+}
+
+pub fn missed_deliveries(p: ForgePlace, c: DeliveryCheck) -> Result<Vec<RecoveredEvent>, ForgeFault> needs { Outside } {
+    if p.kind != .GitHub || p.token.is_empty() || !is_repo(c.repo) || c.number == 0 { return .Err(.Refused("Connect GitHub with permission to read webhooks.")) }
+    let path = "/repos/${url_path(c.repo)}/hooks/${c.number}"
+    let config = jpart(forge_get(p, path)?, "config")
+    if !jtext(config, "url").ends_with("/hook/${c.hook}") { return .Err(.Refused("This GitHub webhook no longer points here.")) }
+    let out: Vec<RecoveredEvent> = []
+    let next = "$path/deliveries?per_page=100"
+    let seen: Set<str> = Set.new()
+    while !next.is_empty() {
+        if !seen.insert(next.clone()) { return .Err(.Broken("GitHub repeated a page of deliveries.")) }
+        let page = forge_send(p,ForgeAsk { path: next.clone() })?
+        if page.status != 200 { return .Err(forge_refusal(p,page,now())) }
+        let list = std.json.Value.parse(page.body) ?? .Null
+        if !list.is_array() { return .Err(.Broken("GitHub returned an invalid list of deliveries.")) }
+        if recovery_page(p,c,path,list,mut out)? { break }
+        next = ""
+        for link in header_in(page.headers,"link").split(",") {
+            if !link.contains("rel=\"next\"") { continue }
+            let url = link.trim().split(">").get_cloned(0) ?? ""
+            if !url.starts_with("<${p.api}$path/deliveries?") { return .Err(.Broken("Unexpected GitHub delivery page address.")) }
+            next = url[1..url.len()].clone()
+        }
+    }
+    out.reverse()
+    .Ok(out)
+}
+
+priv fn recovery_page(p: ForgePlace, c: DeliveryCheck, path: str, list: std.json.Value, mut out: Vec<RecoveredEvent>) -> Result<bool,ForgeFault> needs { Outside } {
+    let past = false
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { continue }
+        let key = jtext(row, "guid")
+        let sent = jtime(row, "delivered_at")
+        if sent > 0 && sent < c.since { past = true; continue }
+        if key.is_empty() || sent == 0 || sent >= c.at || c.known.contains(sha256("${c.hook}:$key")) { continue }
+        let detail = forge_get(p, "$path/deliveries/${jnumber(row, "id")}")?
+        if jtext(detail, "guid") != key { return .Err(.Broken("GitHub returned a different delivery.")) }
+        let text = std.json.Value.encode(jdeep(detail, "request.payload"))
+        let .Some(event) = read_github(jtext(row, "event"), text) else { continue }
+        if event.repo != c.repo { continue }
+        event.sent = sent
+        event.request.body = text.clone()
+        out.push(RecoveredEvent { key, event })
+    }
+    .Ok(past)
+}
+
+pub fn World.recovered(mut w: World, c: DeliveryCheck, list: Vec<RecoveredEvent>, error: str) needs { Change } {
+    let .Some(k) = w.hooks.rows.get_cloned(c.hook) else { return }
+    if !k.reconcile || k.paused || k.github_hook != c.number || !w.is_open(k.workspace) || w.policy.denies("webhookTasks") { return }
+    let count: u64 = 0
+    for d in list { if w.take_event(k, d.key, sha256(d.event.request.body), d.event) { count += 1 } }
+    let _ = w.hooks.edit(k.id, { mut x =>
+        x.checked = if error.is_empty() { "Recovered $count missed GitHub deliveries. Checks every five minutes." } else { error.clone() }
+        if error.is_empty() { x.last_check = c.at }
+    })
+    w.touch("events-hooks:${k.workspace}")
+}

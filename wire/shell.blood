@@ -1,0 +1,83 @@
+/// Terminals in the folder of a thread. The shell belongs to a small program of its own on the worker, so it goes on while
+/// the brain or the agent restarts.
+namespace wire
+
+/// What to do with a terminal.
+@derive(std.Json)
+pub enum ShellDo {
+    /// Starts it, or joins it when it runs already.
+    Open { start: ShellStart },
+    /// What a person typed or did with the mouse, in order.
+    Hands { hands: Vec<Hand> },
+    Resize { cols: u16, rows: u16 },
+    /// Somebody looks. Screens follow for the next minute. A page that has just opened begins `again`, and `all` asks for
+    /// every line that is kept.
+    Look { all: bool = false, again: bool = false },
+    /// Forgets the screen and every line above it.
+    Clear,
+    /// Ends the shell and everything that it started.
+    Close,
+    /// End the command and keep the final screen for a later status request.
+    Stop,
+}
+
+@derive(std.Json)
+pub struct ShellStart {
+    pub thread: str = "",
+    /// Runs this and ends. Empty is a shell to type in.
+    pub command: str = "",
+    pub report_output: bool = false,
+    /// The shell to use. Empty is the one of the server.
+    pub program: str = "",
+    pub cols: u16 = 80,
+    pub rows: u16 = 24,
+}
+
+@derive(std.Json)
+pub enum Hand {
+    Text { text: str },
+    /// A key by its name in the browser, such as `ArrowUp`, `F5` or `c`.
+    Key { key: str, ctrl: bool = false, alt: bool = false, shift: bool = false },
+    Paste { text: str },
+    /// `what` is `down`, `up`, `move`, or `wheel` with `button` 0 for up and 1 for down. Places count from 0.
+    Mouse { what: str, button: u64 = 0, row: u64, col: u64, ctrl: bool = false, alt: bool = false, shift: bool = false },
+    /// A click in the command line moves the cursor there.
+    Goto { row: u64, col: u64 },
+}
+
+/// What a terminal shows. `lines` are lines above the screen that are new, from number `from` up to `end`. A page that has
+/// fewer lines than `from` asks for all of them.
+@derive(std.Json, std.Eq)
+pub struct ShellView {
+    pub id: str = "",
+    /// Nobody looks: only the state below counts.
+    pub quiet: bool = false,
+    pub html: str = "",
+    pub lines: str = "",
+    pub from: u64 = 0,
+    pub end: u64 = 0,
+    /// Throw away the lines that you have.
+    pub reset: bool = false,
+    /// The program takes the mouse, or has the whole screen.
+    pub mouse: bool = false,
+    pub full: bool = false,
+    /// It wants to know what was pasted.
+    pub paste: bool = false,
+    /// The last lines as text, when it ended.
+    pub tail: str = "",
+    pub state: ShellState = ShellState {},
+}
+
+@derive(std.Json, std.Eq)
+pub struct ShellState {
+    /// The program in front, such as `zsh` or `vite`.
+    pub program: str = "",
+    /// Something else than the shell runs.
+    pub busy: bool = false,
+    /// Where the shell is, and the folder of the thread.
+    pub folder: str = "",
+    pub root: str = "",
+    pub ended: bool = false,
+    /// How it ended.
+    pub code: i64 = 0,
+}
