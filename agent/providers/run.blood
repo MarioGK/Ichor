@@ -148,6 +148,7 @@ fn Live.line(mut l: Live, job: Job, line: str) needs { Report, std.sys.Clock, st
         .Codex => l.codex_event(job, v),
         .Antigravity => l.agy_event(job, v),
         .OpenCode => l.open_event(v),
+        .Other { .. } => {}
     }
 }
 
@@ -180,6 +181,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                     .Claude => { l.claude_message(quoted(text)); "sent" }
                     .Antigravity => l.agy_prompt(text, ""),
                     .OpenCode => l.open_steer(job, text),
+                    .Other { .. } => ""
                 }
                 l.steers[i].way = if id == "" { .Refused } else { .Sent }
                 l.steers[i].id = id
@@ -225,6 +227,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Codex => "Codex",
         .Antigravity => "Antigravity",
         .OpenCode => "OpenCode",
+        .Other { .. } => p.title()
     }
     let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
     if job.turn.fork != "" {
@@ -236,6 +239,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Codex => l.play(job, notes, l.codex_command(job), name),
         .Antigravity => l.play(job, notes, l.agy_command(job), name),
         .OpenCode => l.open_run(job, notes, name),
+        .Other { .. } => l.end.error = "This server cannot run $name.",
     }
     l.close_usage()
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }

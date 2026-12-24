@@ -708,7 +708,7 @@ priv fn World.grow(mut w: World, p: MachinePool, at: u64) -> bool needs { Change
         if turn.not_before > at || turn.queued + 2 * MACHINE_SECOND > at { continue }
         let mine = match w.machine_pool_for(t) { .Some(x) => x.id == p.id, .None => false }
         if !mine || w.mission_host(t).is_some() || w.pick_host(t).is_some() { continue }
-        if w.nobody_can(p.id, t) { locked = .Some(t.provider) } else { need += 1 }
+        if w.nobody_can(p.id, t) { locked = .Some(t.provider.clone()) } else { need += 1 }
     }
     if locked is .Some(provider) {
         let why = "Turns wait for ${name_of(provider)}, and their workspace has no account for it. Add one in Settings, Accounts."

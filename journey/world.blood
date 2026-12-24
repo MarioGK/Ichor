@@ -477,7 +477,7 @@ priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
         let c = std.sys.command("scripts/live-test-model.sh")
         c.args = [name.clone(), model.clone()]
         let out = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("scripts/live-test-model.sh does not allow $name $model") }
-        w.models.push((provider, out.stdout.trim()))
+        w.models.push((provider.clone(), out.stdout.trim()))
     }
 }
 

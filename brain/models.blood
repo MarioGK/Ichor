@@ -56,8 +56,8 @@ pub fn World.default_model(w: World, workspace: str) -> (wire.Provider, str) {
     let s = w.setting()
     if (workspace.is_empty() && !s.model.is_empty()) || w.has_provider(workspace, s.provider) { return (s.provider, s.model.clone()) }
     // Nobody signed in to that one here, so the first provider that works is a better start.
-    for p in model_providers() { if w.has_provider(workspace, p) { return (p, "") } }
-    (s.provider, "")
+    for p in model_providers() { if w.has_provider(workspace, p) { return (p.clone(), "") } }
+    (s.provider.clone(), "")
 }
 
 /// An empty key takes the default away. The default model is always on.
@@ -72,7 +72,7 @@ pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { s
         let s = w.setting()
         s.model = ""
         if chosen is .Some(m) {
-            s.provider = m.0
+            s.provider = m.0.clone()
             s.model = m.1.clone()
         }
         w.settings.put(move s)
@@ -104,7 +104,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
                     let place = at.lookup(id) ?? out.len()
                     if place == out.len() {
                         at.insert(id.clone(), place)
-                        out.push(ModelRow { key: model_key(p, id), provider: p, id: id.clone(), name: id.clone() })
+                        out.push(ModelRow { key: model_key(p, id), provider: p.clone(), id: id.clone(), name: id.clone() })
                     }
                     if o.signed_in { out[place].servers += 1 }
                     // An agent from before the details sends only the ids.
@@ -120,7 +120,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
         let offered = out.len() - from
         for key in kept {
             let .Some(m) = split_model(key) else { continue }
-            if m.0 == p && !at.contains(m.1) { out.push(ModelRow { key: key.clone(), provider: p, id: m.1.clone(), name: m.1.clone() }) }
+            if m.0 == p && !at.contains(m.1) { out.push(ModelRow { key: key.clone(), provider: p.clone(), id: m.1.clone(), name: m.1.clone() }) }
         }
         let picked = false
         for i in from..out.len() { if out[i].pick { picked = true } }
@@ -165,7 +165,7 @@ pub fn World.model_named(w: World, workspace: str, name: str) -> Result<(wire.Pr
     let menu = w.menu_models(workspace)
     let keys: Vec<str> = []
     for m in menu {
-        if m.key == want { return .Ok((m.provider, m.id.clone())) }
+        if m.key == want { return .Ok((m.provider.clone(), m.id.clone())) }
         keys.push(m.key.clone())
     }
     // Before the first server connects there is nothing to compare with.
@@ -175,7 +175,7 @@ pub fn World.model_named(w: World, workspace: str, name: str) -> Result<(wire.Pr
 
 /// Like `model_named`, but what is chosen already may stay, also when it is off or not offered right now.
 pub fn World.model_or_same(w: World, workspace: str, name: str, provider: wire.Provider, model: str) -> Result<(wire.Provider, str), str> {
-    if name == model_key(provider, model) { return .Ok((provider, model.clone())) }
+    if name == model_key(provider, model) { return .Ok((provider.clone(), model.clone())) }
     w.model_named(workspace, name)
 }
 

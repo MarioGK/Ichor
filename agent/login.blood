@@ -17,6 +17,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider)
         .Codex => ("codex", ["login", "--device-auth"]),
         .Antigravity => ("agy", []),
         .OpenCode => ("opencode", ["auth", "login"]),
+        .Other { .. } => fail Refused { text: "Noe cannot sign in to ${provider.title()} on this server." }
     }
     let env: Vec<(str, str)> = []
     // The browser is the one of the person, not one on this server.
@@ -157,6 +158,7 @@ fn login_link(provider: wire.Provider, text: str) -> str {
         .Codex => ["https://auth.openai.com/"],
         .Antigravity => ["https://accounts.google.com/"],
         .OpenCode => ["https://"],
+        .Other { .. } => ["https://"],
     }
     let found = ""
     let lines = text.split("\n")

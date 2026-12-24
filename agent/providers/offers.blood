@@ -28,6 +28,7 @@ fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs 
             let dir = std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"
             "$dir/opencode/auth.json"
         }
+        .Other { .. } => return false
     }
     std.sys.Fs.exists(file) ?? false
 }
@@ -54,7 +55,7 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
     let result: Vec<wire.Offer> = []
     for i in 0..providers.len() {
         if std.sys.which(programs[i], .BinaryOnly).is_none() { continue }
-        let offer = wire.Offer { provider: providers[i], forks: true }
+        let offer = wire.Offer { provider: providers[i].clone(), forks: true }
         if outputs.len() == commands.len() {
             offer.version = outputs[i].stdout.trim()
             let status = outputs[i + 4].stdout.trim()
@@ -77,6 +78,7 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
                     offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth")
                     offer.details = open_models(outputs[8].stdout, outputs[9].stdout)
                 }
+                .Other { .. } => {}
             }
         }
         if outputs.len() != commands.len() || outputs[i + 4].status is .Code { code: 124 } || outputs[i + 4].status is .Code { code: 137 } {

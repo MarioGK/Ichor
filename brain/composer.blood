@@ -30,9 +30,9 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
         if !w.reserved(thread) { thread = new_id("th") }
         if w.bots.find(wanted.bot) is .Some(b) {
             wanted.host = b.host.clone()
-            if !b.model.is_empty() { wanted.provider = b.provider }
+            if !b.model.is_empty() { wanted.provider = b.provider.clone() }
         }
-        if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0 }
+        if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0.clone() }
     } else {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
         wanted = t

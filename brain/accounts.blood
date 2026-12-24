@@ -41,9 +41,9 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
             for i in 0..o.details.len() { known.insert(o.details[i].id.clone(), i) }
             let details: Vec<wire.Model> = []
             for id in ids { details.push(match known.lookup(id) { .Some(i) => o.details[i].clone(), .None => wire.Model { id: "" } }) }
-            out.push(wire.Offer { provider: o.provider, version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, details })
+            out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, details })
         } else if own { out.push(o.clone()) }
-        else { out.push(wire.Offer { provider: o.provider, version: o.version.clone(), forks: o.forks }) }
+        else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks }) }
     }
     out
 }
@@ -184,7 +184,7 @@ priv fn World.keep_offers(mut w: World, workspace: str) needs { Change } {
     for p in all_providers() {
         let old = w.pool_offer(workspace, p)
         if p == .OpenCode {
-            if !w.service_names(workspace).is_empty() { offers.push(old ?? wire.Offer { provider: p, signed_in: true }) }
+            if !w.service_names(workspace).is_empty() { offers.push(old ?? wire.Offer { provider: p.clone(), signed_in: true }) }
             continue
         }
         // Nothing was heard yet, so what was true before still counts.
@@ -203,7 +203,7 @@ priv fn World.keep_offers(mut w: World, workspace: str) needs { Change } {
         if !works { continue }
         // Only `agy` knows the names of its models, so a server is asked for them.
         if p == .Antigravity { if old is .Some(o) { models = o.models.clone() } }
-        offers.push(wire.Offer { provider: p, signed_in: true, models })
+        offers.push(wire.Offer { provider: p.clone(), signed_in: true, models })
     }
     if offers != w.workspace_doc(workspace).offers { w.edit_workspace(workspace, { mut x => x.offers = offers.clone() }) }
     w.touch("accounts")
@@ -224,7 +224,7 @@ priv fn World.ask_models(mut w: World, workspace: str) needs { Change } {
             let sign_in = ""
             if o.provider == .Antigravity { for a in pool.accounts { if a.provider == .Antigravity && !a.off { sign_in = a.sign_in.clone() } } }
             if o.provider == .Antigravity && sign_in.is_empty() { break }
-            w.look(h.id, .Login { provider: o.provider }, .Models { keys: w.service_names(workspace), sign_in }, "acmodels:${workspace_key(workspace)}:${name_of(o.provider)}")
+            w.look(h.id, .Login { provider: o.provider.clone() }, .Models { keys: w.service_names(workspace), sign_in }, "acmodels:${workspace_key(workspace)}:${name_of(o.provider)}")
             asked = true
             break
         }
@@ -508,12 +508,12 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
         "start" | "retry" => {
             let old = pool.sign_in.clone()
             let provider = provider_of(q.at(3))
-            if what == "retry" { if old is .Some(s) { provider = .Some(s.provider); name = s.name.clone() } }
+            if what == "retry" { if old is .Some(s) { provider = .Some(s.provider.clone()); name = s.name.clone() } }
             if old is .Some(s) { if !s.state.is_empty() && !s.done { wishes.push(.Cancel { state: s.state.clone() }) } }
             match provider {
                 .Some(p) if p != .OpenCode => {
-                    pool.sign_in = .Some(PoolSignIn { user: q.user.clone(), provider: p, name: name.clone() })
-                    wishes.push(.Start { provider: p, name: name.clone() })
+                    pool.sign_in = .Some(PoolSignIn { user: q.user.clone(), provider: p.clone(), name: name.clone() })
+                    wishes.push(.Start { provider: p.clone(), name: name.clone() })
                 }
                 _ => reply = .Missing
             }

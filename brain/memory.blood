@@ -199,7 +199,7 @@ pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
             }
         }
         if session.is_empty() { return Source {} }
-        return Source { host: turn.host.clone(), provider: turn.provider, session, mark: turn.mark.clone(), turn: turn.id.clone(), n }
+        return Source { host: turn.host.clone(), provider: turn.provider.clone(), session, mark: turn.mark.clone(), turn: turn.id.clone(), n }
     }
     Source {}
 }

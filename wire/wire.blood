@@ -6,8 +6,7 @@ namespace wire
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum Role { Bots, Workers }
 
-@derive(Copy, std.Json, std.Eq, std.Show)
-pub enum Provider { Claude, Codex, Antigravity, OpenCode }
+// `Provider` is in `provider.blood`.
 
 /// One thing the brain wants from an agent. The brain repeats an order until the agent confirms its id.
 @derive(std.Json)

@@ -32,7 +32,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     let host = ""
     if w.bots.find(n.bot) is .Some(b) {
         if !b.model.is_empty() {
-            provider = b.provider
+            provider = b.provider.clone()
             model = b.model.clone()
         }
         if !b.effort.is_empty() { effort = b.effort.clone() }
@@ -41,13 +41,13 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     }
     if w.agents.find(n.agent) is .Some(a) {
         if !a.model.is_empty() {
-            provider = a.provider
+            provider = a.provider.clone()
             model = a.model.clone()
         }
         if !a.effort.is_empty() { effort = a.effort.clone() }
     }
     if !n.host.is_empty() { host = n.host.clone() }
-    if n.provider is .Some(p) { provider = p }
+    if n.provider is .Some(p) { provider = p.clone() }
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
     effort = w.fit_effort(workspace, model_key(provider, model), effort)
@@ -56,7 +56,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     w.threads.put(Thread {
         id: id.clone(), workspace, title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
         bot: n.bot.clone(), agent: n.agent.clone(), project: n.project.clone(), parent: n.parent.clone(),
-        task: n.task.clone(), checks: n.checks, folder: n.folder.clone(), provider, model, effort, host, created: at, updated: at,
+        task: n.task.clone(), checks: n.checks, folder: n.folder.clone(), provider: provider.clone(), model, effort, host, created: at, updated: at,
     })
     w.touch("side")
     id
@@ -84,7 +84,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
         id: item.clone(), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author, from: from.clone(),
         text: text.clone(), files: files.clone(), at,
     })
-    w.turns.put(Turn { id: turn.clone(), thread: thread.clone(), provider: t.provider, model: t.model.clone(), prompt: item, queued: at })
+    w.turns.put(Turn { id: turn.clone(), thread: thread.clone(), provider: t.provider.clone(), model: t.model.clone(), prompt: item, queued: at })
     let _ = w.threads.edit(thread, { mut x =>
         x.turn = turn.clone()
         x.state = .Queued
@@ -135,7 +135,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
 
 /// The server for a new bot, also one that is not connected right now.
 pub fn World.host_for_bot(w: World, bot: str, workspace: str, provider: wire.Provider) -> Option<str> needs { std.sys.Clock } {
-    if w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: bot.clone(), provider }) is .Some(h) { return .Some(h) }
+    if w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: bot.clone(), provider: provider.clone() }) is .Some(h) { return .Some(h) }
     for h in w.hosts.rows.values() {
         if h.role == .Bots && !h.paused && !w.online(h.id) && w.offers_provider(h, workspace, provider) { return .Some(h.id.clone()) }
     }
@@ -184,7 +184,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let _ = w.order(host, .Turn { turn: wire.Turn {
-        id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider, model: t.model.clone(), effort: t.effort.clone(),
+        id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
         account: t.workspace.clone(), gate, sign_in, prompt: "${recall.before}${message.text}", system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
@@ -404,7 +404,7 @@ pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { 
     let .Some(old) = w.turns.rows.get_cloned(turn) else { return }
     let id = new_id("tu")
     w.turns.put(Turn {
-        id: id.clone(), thread: thread.clone(), provider: old.provider, model: old.model.clone(), prompt: old.prompt.clone(),
+        id: id.clone(), thread: thread.clone(), provider: old.provider.clone(), model: old.model.clone(), prompt: old.prompt.clone(),
         queued: now(), not_before: at,
     })
     let _ = w.threads.edit(thread, { mut x =>

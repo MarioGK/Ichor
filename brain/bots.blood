@@ -14,7 +14,7 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
         return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
     }
     let bot = Bot {
-        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
+        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0.clone(), model: model.1.clone(),
         effort: w.fit_effort(workspace, form.model, form.effort), host, created: now(),
     }
     w.bots.put(bot.clone())
@@ -195,7 +195,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
             let _ = w.bots.edit(id, { mut x =>
                 x.name = form.name.clone()
                 x.purpose = form.purpose.clone()
-                x.provider = model.0
+                x.provider = model.0.clone()
                 x.model = model.1.clone()
                 x.effort = effort.clone()
                 x.projects = projects.clone()
@@ -272,7 +272,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
         let effort = w.fit_effort(b.workspace, if form.model.is_empty() { model_key(b.provider, b.model) } else { form.model }, form.effort)
         w.agents.put(Agent {
             id: if adding { new_id("ag") } else { old.id.clone() }, name: form.name.clone(), instructions: form.instructions.clone(),
-            provider: model.0, model: model.1.clone(), effort, created: if adding { now() } else { old.created }, ..old.clone()
+            provider: model.0.clone(), model: model.1.clone(), effort, created: if adding { now() } else { old.created }, ..old.clone()
         })
     }
     w.touch("bot-agents:${b.id}")

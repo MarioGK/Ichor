@@ -35,7 +35,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     // Without a project the lead and its workers share one folder.
     if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
-        lead.provider = .Some(m.0)
+        lead.provider = .Some(m.0.clone())
         lead.model = m.1.clone()
     }
     let thread = w.create_thread(lead)
@@ -351,12 +351,12 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
         if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
         if n.bot.is_empty() {
             if w.threads.find(m.thread) is .Some(lead) {
-                n.provider = .Some(lead.provider)
+                n.provider = .Some(lead.provider.clone())
                 n.model = lead.model.clone()
             }
         }
         if split_model(t.model) is .Some(x) {
-            n.provider = .Some(x.0)
+            n.provider = .Some(x.0.clone())
             n.model = x.1.clone()
         }
         thread = w.create_thread(n)
@@ -400,7 +400,7 @@ priv fn World.task_text(w: World, t: Task) -> str {
 /// Who tries to prove the work wrong: the model that a person chose, or one of another provider, or another model. It
 /// must run on the server that has the files.
 priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (wire.Provider, str) {
-    let same = (work.provider, work.model.clone())
+    let same = (work.provider.clone(), work.model.clone())
     if plain { return same }
     let .Some(host) = w.hosts.find(work.host) else { return same }
     let offers = w.offers_on(host, m.workspace)
@@ -420,7 +420,7 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
     let who = w.checker_for(m, work, plain)
     let thread = w.create_thread(NewThread {
         title: "Check ${t.n}. ${t.title}", workspace: m.workspace.clone(), task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
-        host: work.host.clone(), provider: .Some(who.0), model: who.1.clone(),
+        host: work.host.clone(), provider: .Some(who.0.clone()), model: who.1.clone(),
     })
     let _ = w.threads.edit(thread, { mut x => x.branch = work.branch.clone() })
     let _ = w.tasks.edit(t.id, { mut x =>

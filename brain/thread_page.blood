@@ -78,12 +78,8 @@ pub fn select(mut h: http.HtmlBuf, control: str, name: str, label: str, options:
     kit.close(mut h, "select")
 }
 
-pub fn name_of(p: wire.Provider) -> str {
-    match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "opencode" }
-}
-pub fn provider_of(name: str) -> Option<wire.Provider> {
-    match name { "claude" => .Some(.Claude), "codex" => .Some(.Codex), "antigravity" => .Some(.Antigravity), "opencode" => .Some(.OpenCode), _ => .None }
-}
+pub fn name_of(p: wire.Provider) -> str { p.name() }
+pub fn provider_of(name: str) -> Option<wire.Provider> { wire.provider_named(name) }
 
 /// "claude/haiku" as provider and model.
 pub fn split_model(text: str) -> Option<(wire.Provider, str)> {
@@ -282,7 +278,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         let n = NewThread { workspace: q.workspace.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project") }
         if split_model(q.field("model")) is .Some(m) {
-            n.provider = .Some(m.0)
+            n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
         }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
@@ -305,7 +301,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if split_model(q.field("model")) is .Some(m) {
                 if m.0 == t.provider || w.last_n(id) == 0 {
                     let _ = w.threads.edit(id, { mut x =>
-                        x.provider = m.0
+                        x.provider = m.0.clone()
                         x.model = m.1.clone()
                     })
                 } else {

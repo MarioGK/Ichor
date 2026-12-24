@@ -188,7 +188,7 @@ pub fn bounded_used(list: Vec<wire.Used>) -> Vec<wire.Used> {
 
 pub fn bounded_quotas(list: Vec<wire.Quota>) -> Vec<wire.Quota> {
     let out: Vec<wire.Quota> = []
-    for q in list { if out.len() < 30 { out.push(wire.Quota { provider: q.provider, name: short(q.name, 80), used: std.num.min(q.used, 100), until: std.num.min(q.until, 100_000_000_000) }) } }
+    for q in list { if out.len() < 30 { out.push(wire.Quota { provider: q.provider.clone(), name: short(q.name, 80), used: std.num.min(q.used, 100), until: std.num.min(q.until, 100_000_000_000) }) } }
     out
 }
 

@@ -4,9 +4,7 @@ namespace brain
 
 pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false }
 
-pub fn title_of(p: wire.Provider) -> str {
-    match p { .Claude => "Claude", .Codex => "Codex", .Antigravity => "Antigravity", .OpenCode => "OpenCode" }
-}
+pub fn title_of(p: wire.Provider) -> str { p.title() }
 
 priv fn World.offer_of(w: World, host: str, provider: wire.Provider) -> Option<wire.Offer> {
     let h = w.hosts.rows.get_cloned(host)?
@@ -38,7 +36,7 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     let h = http.HtmlBuf.new()
     let title = "Sign in on ${host.name}"
     let provider: Option<wire.Provider> = .None
-    if w.terminals.get_view(id) is .Some(term) { if term.user == q.user && term.host == host.id { if term.login is .Some(l) { provider = .Some(l.provider) } } }
+    if w.terminals.get_view(id) is .Some(term) { if term.user == q.user && term.host == host.id { if term.login is .Some(l) { provider = .Some(l.provider.clone()) } } }
     if provider is .Some(p) { title = "Sign in to ${title_of(p)} on ${host.name}" }
     bar(mut h, title)
     kit.button(mut h, "login.back", "Servers", "", .Ghost, .Go("/fleet"))
@@ -122,10 +120,10 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
         let old: Vec<str> = []
         w.terminals.for_each({ key, t => if t.user == q.user && t.login.is_some() { old.push(key.clone()) } })
         for key in old {
-            if w.terminals.remove(key) is .Some(t) { let _ = w.order(t.host, .Terminal { id: key.clone(), place: .Login { provider }, what: .Close }) }
+            if w.terminals.remove(key) is .Some(t) { let _ = w.order(t.host, .Terminal { id: key.clone(), place: .Login { provider: provider.clone() }, what: .Close }) }
         }
         id = new_id("pty")
-        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(SignIn { provider }) })
+        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(SignIn { provider: provider.clone() }) })
         let _ = w.order(host, .Terminal { id: id.clone(), place: .Login { provider }, what: .Open { cols: 80, rows: 24 } })
         return .Go("/fleet/$host/login/$id")
     }
@@ -143,7 +141,7 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
         "write" => q.field("text")
         _ => return .Missing
     }
-    let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider }, what: .Write { text } })
+    let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider.clone() }, what: .Write { text } })
     .Done
 }
 

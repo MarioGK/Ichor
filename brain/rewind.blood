@@ -179,7 +179,7 @@ priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> s
     let source = w.memory_at(t, n)
     let id = w.create_thread(NewThread {
         title: "${t.title} (fork)", workspace: t.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: t.project.clone(),
-        parent: if t.agent.is_empty() { "" } else { t.parent.clone() }, provider: .Some(t.provider), model: t.model.clone(), effort: t.effort.clone(),
+        parent: if t.agent.is_empty() { "" } else { t.parent.clone() }, provider: .Some(t.provider.clone()), model: t.model.clone(), effort: t.effort.clone(),
     })
     let count: u64 = 0
     for old in w.items_to(t, n) {
@@ -267,7 +267,7 @@ pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, m
         if !here && !name.is_empty() { return "${name_of(provider)} is not signed in on $name, where the files of this thread are." }
     }
     let _ = w.threads.edit(t.id, { mut x =>
-        x.provider = provider
+        x.provider = provider.clone()
         x.model = model.clone()
         x.session = ""
         x.source = Source {}
@@ -392,14 +392,14 @@ pub fn World.ask_title(mut w: World, thread: str) needs { Change } {
         if !o.signed_in || !o.forks { continue }
         let m = cheap_model(o, t)
         if m.is_empty() { continue }
-        if found is .None || o.provider == t.provider { found = .Some((o.provider, m)) }
+        if found is .None || o.provider == t.provider { found = .Some((o.provider.clone(), m)) }
     }
     let .Some(with) = found else { return }
     let .Some((gate, token, sign_in)) = w.pass_for(t.host, t.workspace, with.0) else { return }
     let prompt = "Write a title for this conversation, at most six words, in the language of the person. Say what it is about. Answer with the title alone, without quotes and without a period.\n\n<person>\n${short(asked, 3000)}\n</person>\n<answer>\n${short(answered, 2000)}\n</answer>"
     let part = "title:$thread"
     w.seen.insert(part.clone(), Answer {})
-    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0, model: with.1.clone(), account: t.workspace.clone(), prompt, gate, token, sign_in }, part)
+    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0.clone(), model: with.1.clone(), account: t.workspace.clone(), prompt, gate, token, sign_in }, part)
 }
 
 priv fn World.take_title(mut w: World, thread: str, text: str) needs { Change } {

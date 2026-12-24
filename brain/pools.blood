@@ -72,7 +72,7 @@ pub struct PoolJob { pub workspace: str, pub port: u64, pub wish: PoolWish }
 
 priv const LOOK_MS: u64 = 10_000
 
-pub fn pool_provider(p: wire.Provider) -> str { match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "" } }
+pub fn pool_provider(p: wire.Provider) -> str { match p { .Claude => "claude", .Codex => "codex", .Antigravity => "antigravity", .OpenCode => "", .Other { .. } => "" } }
 
 /// Gives every workspace the number of its program.
 pub fn World.give_pools(mut w: World) needs { store.Db } {
@@ -223,7 +223,7 @@ priv fn pool_accounts(config: Config, job: PoolJob) -> PoolNews needs { http.Cli
         let f = files.at(i) ?? .Null
         let provider: wire.Provider = match pool_word(f, "provider") { "claude" => .Claude, "codex" => .Codex, "antigravity" => .Antigravity, _ => continue }
         let name = pool_word(f, "name")
-        let a = PoolAccount { name: name.clone(), provider, email: pool_word(f, "email"), off: pool_field(f, "disabled").as_bool() ?? false, limits: quota_limits(provider, pool_field(pool_field(f, "quota"), "signals")) }
+        let a = PoolAccount { name: name.clone(), provider: provider.clone(), email: pool_word(f, "email"), off: pool_field(f, "disabled").as_bool() ?? false, limits: quota_limits(provider, pool_field(pool_field(f, "quota"), "signals")) }
         if a.email.is_empty() { a.email = name.replace(".json", "") }
         if !a.off && (pool_field(f, "unavailable").as_bool() ?? false) {
             let back = pool_time(pool_word(f, "next_retry_after"))
@@ -257,7 +257,7 @@ priv fn quota_limits(provider: wire.Provider, signals: std.json.Value) -> Vec<wi
         let n = std.num.parse_f64(signal_word(signals, k.0)) catch { _ => continue }
         // Claude sends a share, Codex a percentage.
         let percent = std.num.clamp(if provider == .Claude { n * 100.0 } else { n }, 0.0, 100.0)
-        out.push(wire.Quota { provider, name: k.2.clone(), used: percent.to_u64(), until: bounded(std.num.parse_u64(signal_word(signals, k.1)) ?? 0) })
+        out.push(wire.Quota { provider: provider.clone(), name: k.2.clone(), used: percent.to_u64(), until: bounded(std.num.parse_u64(signal_word(signals, k.1)) ?? 0) })
     }
     out
 }

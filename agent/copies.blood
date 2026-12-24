@@ -126,7 +126,7 @@ pub fn think(setup: Setup, order: str, what: wire.Question) -> str
     make_folder(folder)?
     defer { let _ = try std.sys.Fs.remove_tree(folder) }
     let turn = wire.Turn {
-        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider, model: model.clone(),
+        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider: provider.clone(), model: model.clone(),
         account: account.clone(), prompt: prompt.clone(), gate, token: token.clone(), sign_in: sign_in.clone(),
     }
     let google = gate_google(setup, turn)?
