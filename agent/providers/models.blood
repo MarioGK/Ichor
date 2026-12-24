@@ -188,7 +188,7 @@ fn agy_models(text: str) -> Vec<wire.Model> {
 /// Whether a list of what a model takes has recordings in it.
 pub fn takes_audio(list: std.json.Value) -> bool {
     for i in 0..list.len() { if (list.at(i) ?? .Null).as_str() == .Some("audio") { return true } }
-    list.get("audio") is .Some(v) && (v.as_bool() ?? false)
+    (list.get("audio") ?? .Null).as_bool() ?? false
 }
 
 /// `names` has one `provider/model` in each line. `known` is the answer of its server about the same models. The server
