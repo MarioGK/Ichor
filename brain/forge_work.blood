@@ -554,7 +554,7 @@ priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct
             if !off.is_empty() { forge_set_labels(p, x, all.filter { l => off.contains(l.name) }, false)? }
         }
         .Reviewers { on, off } => {
-            for part in [(on, true), (off, false)] {
+            for part in [(on.clone(), true), (off.clone(), false)] {
                 if part.0.is_empty() { continue }
                 let list: Vec<PullReviewer> = []
                 for name in part.0 {

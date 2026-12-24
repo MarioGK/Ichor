@@ -85,7 +85,7 @@ priv fn hub_publish_steps(mut b: Browser, w: World, cloned: bool, git: bool) nee
     if !cloned { fail Fault.Missing("The GitHub clone step did not finish.") }
     if user != repo.split("/")[0] || user == org || brain.project_repo_name(org) != org || std.text.lower(org) == "mariogk" { fail Fault.Wrong("Publishing needs a test repository under the test user and a separate test organization.") }
     if !git { fail Fault.Missing("Git on the test worker needs its GitHub sign-in.") }
-    for owner in [user, org] {
+    for owner in [user.clone(), org] {
         let name = "noe-journey-${brain.random_hex(8)}"
         b.open("${w.origin}/p?add=new")?
         b.fill("newproject.name", name)?
