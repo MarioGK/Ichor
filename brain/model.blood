@@ -651,6 +651,8 @@ pub struct Evidence { pub kind: str = "", pub text: str = "", pub link: str = ""
 @store.Doc(name: "task_events")
 pub struct TaskEvent {
     pub id: str,
+    /// A workspace discussion uses the same event log as the Quest timeline.
+    pub tavern: Option<TavernPost> = Option.None,
     pub sequence: u64 = 0,
     pub mission: str = "",
     pub task: str = "",
