@@ -27,6 +27,9 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.patience_ms = usual
     b.look("texts")?
     b.choose("texts.model-small", "claude/$model")?
+    b.choose("texts.model-voice", "claude/$model")?
+    b.choose("texts.branch", "prefix")?
+    b.fill("texts.prefix", "harbor")?
     b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Walnut.")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open("${w.origin}/settings/texts")?
@@ -36,6 +39,8 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.choose("texts.place", "Only Meadow")?
     b.wait_for("the page of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
     b.look("texts-project")?
+    b.choose("texts.branch", "own")?
+    b.fill("texts.rules.branch", "The name is always garden/ followed by the word tree and one word about the task, separated by a hyphen.")?
     b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Copper.")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
 
@@ -48,6 +53,9 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     modelx_title(mut b, "Walnut")?
     let first = b.where()?
     b.proves("t3.generate.title")
+    open_panel(mut b, "changes")?
+    b.wait_for("a branch with the chosen prefix and task", "/harbor\\/[^\\s]*(lake|pond)/i.test(document.querySelector('#diff')?.innerText)")?
+    close_panel(mut b)?
 
     b.step("A thread of the other project follows the rules of that project")?
     b.open("${w.origin}/p")?
@@ -57,6 +65,10 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_title(mut b, "Copper")?
     b.proves("t3.generate.title-rules")
+    open_panel(mut b, "changes")?
+    b.see("garden/tree-", "#diff")?
+    close_panel(mut b)?
+    b.proves("t3.generate.branch")
 
     b.step("Look for a new title, also after a person wrote one")?
     b.open(first)?
@@ -73,6 +85,17 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.generate.title-again")
     b.proves("t3.threads.title.instructions")
     b.proves("t3.textgen.titles")
+
+    b.step("Clean up a dictated draft without sending it")?
+    b.open(w.origin)?
+    b.fill("composer.text", "um the ship is ready to sail /clean-dictation")?
+    b.see("/clean-dictation", "#suggest")?
+    b.press("Enter")?
+    b.patience_ms = 90_000
+    let cleaned = try b.wait_for("the draft has punctuation", "/^The ship is ready to sail[.!]$/.test(document.querySelector('#composer [name=text]').value.trim()) && location.pathname === '/'")
+    b.patience_ms = usual
+    cleaned?
+    b.fill("composer.text", "")?
 
     b.step("Add a service with a key, read its models and test it")?
     let _ = w.model(.Claude)?
@@ -198,6 +221,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     texts_again(mut b, thread.split("?")[0].clone())?
     modelx_title(mut b, "Walnut")?
     b.proves("t3.generate.model")
+    b.proves("t3.textgen.model")
 
     b.step("Own rules for commits, in the style of a person")?
     b.open("${w.origin}/settings/texts")?

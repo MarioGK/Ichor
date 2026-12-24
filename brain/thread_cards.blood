@@ -46,7 +46,8 @@ pub fn World.thread_card_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
         }
         "without-setup" => {
             w.end_setup(id)
-            let _ = w.threads.edit(id, { mut x => x.branch = "noe/$id" })
+            let branch = w.initial_branch(id)
+            let _ = w.threads.edit(id, { mut x => x.branch = branch.clone() })
             if t.turn.is_empty() { if !(w.cut_turn(t) is .None) { return w.go_on_act(Req { path: ["t", id.clone(), "retry"], ..q.clone() }, w.threads.rows.get_cloned(id) ?? t.clone()) } }
             w.dispatch()
         }
@@ -117,7 +118,7 @@ priv fn World.setup_card(w: World, mut h: http.HtmlBuf, t: Thread) {
     let host = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "" }
     let command = match runs { .Some(s) => s.command.clone(), .None => p.setup.clone() }
     let path = match runs { .Some(s) => match w.shell_states.get_view(s.id) { .Some(x) => x.root.clone(), .None => "" }, .None => w.pref(.Thread(t.id.clone()), "setup.path") }
-    for f in [("Project", p.name.clone()), ("Server", host), ("Branch", "noe/${t.id}"), ("Base", w.pref_or(.Thread(t.id.clone()), "start.base", p.base)), ("Folder", path), ("Command", command)] {
+    for f in [("Project", p.name.clone()), ("Server", host), ("Branch", w.initial_branch(t.id)), ("Base", w.pref_or(.Thread(t.id.clone()), "start.base", p.base)), ("Folder", path), ("Command", command)] {
         if f.1.is_empty() { continue }
         kit.elem(mut h, "dt", [], f.0)
         kit.elem(mut h, "dd", [], f.1)

@@ -328,6 +328,29 @@
   noe.commands.effort = effort
   noe.slash.model = () => { if (box()) document.getElementById('model-picker').showPopover() }
 
+  noe.slash['clean-dictation'] = async form => {
+    const field = form.querySelector('[name=text]'), before = field.value
+    if (!before.trim()) return noe.say('Write or dictate a draft first.')
+    const ask = async data => {
+      const response = await fetch('/settings/texts/voice', { method: 'POST', body: new URLSearchParams(data) })
+      if (!response.ok) throw new Error()
+      return response.json()
+    }
+    noe.say('Cleaning up dictation…')
+    try {
+      let result = await ask({ text: before, project: box()?.dataset.project || '' })
+      const until = Date.now() + 90000
+      while (!result.error && result.ticket && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        result = await ask({ ticket: result.ticket })
+      }
+      if (!field.isConnected || field.value !== before) return
+      if (result.error || !result.text) return noe.say(result.error || 'The model did not answer. Your draft is unchanged.')
+      field.setRangeText(result.text, 0, before.length, 'end')
+      if (field.localName === 'textarea') field.dispatchEvent(new Event('input', { bubbles: true }))
+    } catch { noe.say('Could not clean up dictation. Your draft is unchanged.') }
+  }
+
   noe.slash['usage-limits'] = async () => {
     const answer = await fetch('/settings/usage/snapshot', { method: 'POST', body: new URLSearchParams({ model: field('model')?.value ?? '' }) })
     if (!answer.ok) return

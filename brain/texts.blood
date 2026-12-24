@@ -43,7 +43,7 @@ pub struct TextService {
 /// Who writes a text.
 priv enum TextWriter {
     Service { service: TextService, model: str, host: str },
-    Program { host: str, provider: wire.Provider, model: str, effort: str },
+    Program { host: str, provider: wire.Provider, model: str, effort: str, options: Vec<wire.Pair> = [] },
 }
 
 priv const TEXT_KINDS: [(str, str, str); 4] = [
@@ -64,15 +64,15 @@ pub fn World.text_choice(w: World, workspace: str, project: str, name: str, usua
 // --- Who writes ---
 
 /// The chosen model with its effort: `provider/model`, `service:<id>/<model>`, or nothing.
-priv fn World.text_model(w: World, kind: TextKind, workspace: str, project: str) -> (str, str) {
+priv fn World.text_model(w: World, kind: TextKind, workspace: str, project: str) -> (str, str, Vec<wire.Pair>) {
     for of in [Whose.Project(project.clone()), Whose.Workspace(workspace.clone())] {
         if of is .Project(id) { if id.is_empty() { continue } }
         for name in [text_kind_word(kind), "small"] {
             let model = w.pref(of, "texts.model.$name")
-            if !model.is_empty() { return (model, w.pref(of, "texts.effort.$name")) }
+            if !model.is_empty() { return (model, w.pref(of, "texts.effort.$name"), std.json.decode<Vec<wire.Pair>>(w.pref(of, "texts.options.$name")) ?? []) }
         }
     }
-    ("", "")
+    ("", "", [])
 }
 
 /// The cheapest model of a provider. OpenCode takes keys that cost money for each word, so it only uses the model that the
@@ -97,7 +97,7 @@ pub fn World.text_hosts(w: World, wanted: str) -> Vec<Host> needs { std.sys.Cloc
 
 priv fn World.text_writer(w: World, job: TextJob) -> Option<TextWriter> needs { std.sys.Clock } {
     let hosts = w.text_hosts(job.host)
-    let (key, effort) = w.text_model(job.kind, job.workspace, job.project)
+    let (key, effort, options) = w.text_model(job.kind, job.workspace, job.project)
     if split_service(key) is .Some(x) {
         // A service that is gone or off leaves its work to the usual model.
         if w.text_service(job.workspace, x.0) is .Some(s) { if !s.off && !hosts.is_empty() { return .Some(.Service { service: s, model: x.1.clone(), host: hosts[0].id.clone() }) } }
@@ -105,7 +105,7 @@ priv fn World.text_writer(w: World, job: TextJob) -> Option<TextWriter> needs { 
     if split_model(key) is .Some(m) {
         for h in hosts {
             for o in w.offers_on(h, job.workspace) {
-                if o.provider == m.0 && o.signed_in && o.forks { return .Some(.Program { host: h.id.clone(), provider: m.0, model: m.1.clone(), effort: w.fit_effort(job.workspace, key, effort) }) }
+                if o.provider == m.0 && o.signed_in && o.forks { return .Some(.Program { host: h.id.clone(), provider: m.0, model: m.1.clone(), effort: w.fit_effort(job.workspace, key, effort), options: w.fit_options(job.workspace, key, options) }) }
             }
         }
     }
@@ -139,10 +139,10 @@ pub fn World.write_text(mut w: World, job: TextJob) -> str needs { Change } {
             w.seen.insert(job.part.clone(), Answer {})
             w.look(host, .Packs, w.service_question(service, model, job.prompt), job.part)
         }
-        .Program { host, provider, model, effort } => {
+        .Program { host, provider, model, effort, options } => {
             let .Some((gate, token, sign_in)) = w.pass_for(host, job.workspace, provider) else { return "No account of ${title_of(provider)} has quota right now." }
             w.seen.insert(job.part.clone(), Answer {})
-            w.look(host, .Packs, .Think { endpoints: w.endpoints_for(job.workspace, provider, model), provider, model: model.clone(), effort: effort.clone(), account: job.workspace.clone(), prompt: job.prompt.clone(), gate, token, sign_in }, job.part)
+            w.look(host, .Packs, .Think { endpoints: w.endpoints_for(job.workspace, provider, model), provider, model: model.clone(), effort: effort.clone(), options: options.clone(), account: job.workspace.clone(), prompt: job.prompt.clone(), gate, token, sign_in }, job.part)
         }
     }
     ""
@@ -309,7 +309,7 @@ pub fn World.branch_prefix(w: World, workspace: str, project: str) -> str {
 pub fn World.branch_name(w: World, workspace: str, project: str, answer: str) -> str {
     let line = written_title(answer).replace("`", "")
     let mode = w.text_choice(workspace, project, "branch", "prefix")
-    if mode == "own" { return if git_takes(line) { line } else { "" } }
+    if mode == "own" { return if git_takes(line) { branch_words(line, true) } else { "" } }
     let words = branch_words(line, false)
     if words.is_empty() { return "" }
     if mode == "meaning" { words } else { "${w.branch_prefix(workspace, project)}$words" }

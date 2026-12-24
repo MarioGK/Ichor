@@ -244,7 +244,7 @@ pub enum Question {
     Copy { from: Place, committed: bool = false },
     /// One short answer of a model without tools and without a folder, for example a title. The accounts are those of
     /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
-    Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "", endpoints: Vec<Endpoint> = [] },
+    Think { provider: Provider, model: str, effort: str = "", options: Vec<Pair> = [], account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "", endpoints: Vec<Endpoint> = [] },
     /// The same from a service with a key of its own, without the program of a provider. `kind` is `anthropic` or
     /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has. The kind
     /// `json` only fetches what is at the address, `hub` the accounts of a CLIProxyAPI, `openrouter` makes a key from the code of a sign-in (`key`) and its proof (`model`), and `prices` reads the public list of prices there: `Vec<ListPrice>`.

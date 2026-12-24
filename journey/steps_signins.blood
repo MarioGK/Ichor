@@ -856,7 +856,8 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("profile-key.save", .Text("Key saved"))?
     for (path, picker) in [("/", "composer.model"), ("/settings", "settings.model")] {
         b.open("${w.origin}$path")?
-        b.wait_for("both accounts in $picker", "['North coast · haiku','South coast · haiku'].every(label=>[...document.querySelector('[data-c=\"$picker\"]').options].some(o=>o.text===label))")?
+        let entries = if picker == "composer.model" { "[...document.querySelectorAll('[data-c=\"picker.row\"]')].map(o=>o.dataset.name)" } else { "[...document.querySelector('[data-c=\"$picker\"]').options].map(o=>o.text)" }
+        b.wait_for("both accounts in $picker", "['North coast · haiku','South coast · haiku'].every(label=>$entries.includes(label))")?
     }
     b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
     b.step("Hide the account email on both screen sharing surfaces until explicitly revealed")?
@@ -880,7 +881,7 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.step("Choose this account in the composer and see its accent in Usage")?
     b.open("${w.origin}/")?
     b.choose("composer.model", "claude@Coast_1-work/haiku")?
-    b.wait_for("the selected account and accent", "(()=>{let el=document.querySelector('#composer [name=model]');return el.selectedOptions[0].text.includes('North coast') && el.selectedOptions[0].dataset.accent==='teal' && getComputedStyle(el).borderInlineStartWidth==='4px'})()")?
+    b.wait_for("the selected account and accent", "(()=>{let el=document.querySelector('.picker-model');return el.innerText.includes('North coast') && el.style.borderInlineStart.includes('--teal') && getComputedStyle(el).borderInlineStartWidth==='4px'})()")?
     b.look("signin-picker")?
     b.open("${w.origin}/settings/usage")?
     b.see("North coast")?
@@ -903,16 +904,16 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.choose("profile.enabled", "off")?
     b.click_for("profile-project.save", .Text("Coastal walk · off"))?
     b.open(project)?
-    b.wait_for("project hides its disabled profile", "document.querySelector('#composer [name=model]') && !document.querySelector('#composer option[value*=Coast_1]')")?
+    b.wait_for("project hides its disabled profile", "document.querySelector('#composer [name=model]') && !document.querySelector('.picker-row button[value*=Coast_1]')")?
     b.open("${w.origin}/")?
-    b.wait_for("the workspace still offers the profile", "!!document.querySelector('optgroup:not([hidden]) option[value*=Coast_1]')")?
+    b.wait_for("the workspace still offers the profile", "!!document.querySelector('.picker-side:not([hidden])[value*=Coast_1]')")?
     b.choose("composer.project", "Coastal walk")?
-    b.wait_for("changing project changes model availability", "!!document.querySelector('optgroup[hidden][disabled] option[value*=Coast_1]')")?
+    b.wait_for("changing project changes model availability", "document.querySelector('.picker-side[hidden][value*=Coast_1]') && document.querySelector('.picker-row[hidden] button[disabled][value*=Coast_1]')")?
     b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
     if b.value("profile.project")? != coastal { b.choose("profile.project", coastal)? }
     b.click_for("profile-project.save", .Text("Coastal walk · workspace default"))?
     b.open(project)?
-    b.wait_for("reset restored the project model", "!!document.querySelector('#composer option[value*=Coast_1]')")?
+    b.wait_for("reset restored the project model", "!!document.querySelector('.picker-row button[value*=Coast_1]')")?
     b.proves("t3.accounts.project-override")
     b.step("A paused worker keeps a thread with its chosen account until it is switched off")?
     b.open("${w.origin}/settings/servers")?
@@ -925,7 +926,7 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let thread = b.where()?
     b.open(thread)?
     if b.value("composer.model")? != "claude@Coast_1-work/haiku" { fail Fault.Wrong("The thread forgot its selected account") }
-    let reason = b.read("document.querySelector('#composer option[value*=Second_Claude]')?.closest('optgroup[disabled]')?.title ?? 'No disabled group in composer'")?
+    let reason = b.read("document.querySelector('.picker-row button[value*=Second_Claude][aria-disabled=true]')?.title ?? 'No disabled account in composer'")?
     if !reason.contains("current turn") { fail Fault.Wrong("The other account did not explain the wait: $reason") }
     b.open("${w.origin}/settings/accounts")?
     b.pick("profile.switch", "North coast", .Text("Switch on"))?
@@ -939,7 +940,7 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("Key saved")?
     b.proves("t3.accounts.display-name")
     b.open("${w.origin}/")?
-    b.wait_for("off account absent", "!document.querySelector('option[value*=Coast_1]')")?
+    b.wait_for("off account absent", "!document.querySelector('.picker-row button[value*=Coast_1]')")?
     b.open("${w.origin}/settings/accounts")?
     b.pick("profile.switch", "North coast", .Text("Switch off"))?
     b.pick("profile.edit", "North coast", .Text("Key saved"))?

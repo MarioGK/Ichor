@@ -123,14 +123,17 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
 priv fn ops_quota_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Change the plan display on this browser and restore its default")?
     open_settings(mut b, "usage", "/settings/usage")?
-    b.see("What is left of the plans")?
-    let read = "(direction => [...document.querySelectorAll('svg.meter')].filter(m=>m.getAttribute('aria-label').startsWith(direction+' of ')).map(m=>{const amount=Number(m.querySelector('.fill')?.getAttribute('width')||0)/10; return m.parentElement.innerText.toLowerCase().includes(amount+'% '+direction.toLowerCase())?amount:-1}))"
+    b.click_for("usage.limits", .Page("view=limits"))?
+    b.wait_for("the default is remaining", "document.querySelector('#usage.shows-left')")?
+    let read = "(direction => [...document.querySelectorAll('#limits .limit-window')].map(m=>{const bar=m.querySelector('i.as-'+direction.toLowerCase()), amount=parseInt(bar.style.width); return getComputedStyle(bar).display!=='none' && m.innerText.includes(amount+'% '+direction.toLowerCase())?amount:-1}))"
     let left = b.read("JSON.stringify($read('Left'))")?
-    b.click_for("usage.direction", .Text("What was used of the plans"))?
+    b.choose("limits.shows", "used")?
+    b.wait_for("used", "document.querySelector('#usage.shows-used')")?
     b.open("${w.origin}/settings/usage")?
-    b.see("Show remaining")?
+    b.wait_for("used after reload", "document.querySelector('#usage.shows-used')")?
     let used = b.read("JSON.stringify($read('Used'))")?
-    b.click_for("usage.direction", .Text("What is left of the plans"))?
+    b.choose("limits.shows", "left")?
+    b.wait_for("remaining", "document.querySelector('#usage.shows-left')")?
     if left == "[]" { fail Fault.Missing("No connected provider reported a plan quota to compare the percentages and bars") }
     b.wait_for("the numbers and bars agree and add to 100 percent", "$read('Left').length === $used.length && $left.every((v,i)=>v>=0 && v+$used[i]===100 && v===$read('Left')[i])")?
     b.proves("t3.settings.usage-direction")

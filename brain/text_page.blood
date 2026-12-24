@@ -8,7 +8,7 @@ priv const TEXT_RULES: u64 = 8000
 priv const TEXT_USES: [(str, str, str); 3] = [
     ("small", "Titles and small texts", "Used for everything below that has no model of its own.")
     ("git", "Commits, pull requests and branches", "")
-    ("voice", "Cleaning up dictation", "")
+    ("voice", "Cleaning up dictation", "Type /clean-dictation at the end of a draft to add punctuation and remove filler words.")
 ]
 
 pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
@@ -42,6 +42,15 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         let efforts: Vec<(str, str)> = [("", "Usual effort")]
         if !model.is_empty() && !model.starts_with("service:") { for e in w.efforts_of(q.workspace, model) { efforts.push((e.clone(), effort_word(e))) } }
         if efforts.len() > 1 { select(mut h, "texts.effort-$kind", "effort.$kind", "Effort for ${std.text.lower(label)}", efforts, w.pref(at, "texts.effort.$kind")) }
+        if !model.is_empty() && !model.starts_with("service:") {
+            let kept = std.json.decode<Vec<wire.Pair>>(w.pref(at, "texts.options.$kind")) ?? []
+            for k in w.knobs_of(q.workspace, model) {
+                let values: Vec<(str, str)> = [("", "${k.name}: usual")]
+                if k.choices.is_empty() { values.append_move([("on", "${k.name}: on"), ("off", "${k.name}: off")]) }
+                else { for c in k.choices { values.push((c.id.clone(), "${k.name}: ${c.name}")) } }
+                select(mut h, "texts.option", "choice.$kind.${k.id}", k.name, values, wire.option_of(kept, k.id))
+            }
+        }
         kit.end(mut h)
         if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
         kit.close(mut h, "label")
@@ -64,8 +73,8 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     text_choice_field(mut h, "template", "Template for pull requests", [("on", "Fill in the one of the repository"), ("off", "Leave it out")], w.pref(at, "texts.template"), inherit)
     kit.end(mut h)
 
-    kit.card(mut h, "Names of branches", "")
-    text_choice_field(mut h, "branch", "Name", [("prefix", "A fixed beginning and the task"), ("meaning", "The kind of work and the task, such as fix/login-error"), ("own", "By the rules below")], w.pref(at, "texts.branch"), inherit)
+    kit.card(mut h, "Names of branches", "A short part of the thread ID keeps names unique.")
+    text_choice_field(mut h, "branch", "Name", [("thread", "Thread ID"), ("prefix", "A fixed beginning and the task"), ("meaning", "The kind of work and the task, such as fix/login-error"), ("own", "By the rules below")], w.pref(at, "texts.branch"), inherit)
     kit.input(mut h, "texts", kit.Field { name: "prefix", label: "Fixed beginning", value: w.pref(at, "texts.prefix"), hint: "Empty is ${if inherit { "the one of the workspace" } else { "noe" }}. A single - is none." })
     kit.input(mut h, "texts", kit.Field { name: "rules.branch", label: "Own rules", value: w.pref(at, "texts.rules.branch"), kind: "area", hint: "For example: the number of the ticket, then two words." })
     kit.end(mut h)
@@ -258,6 +267,7 @@ pub fn World.service_answered(mut w: World, part: str, answer: Answer) needs { C
 pub fn World.texts_act(mut w: World, q: Req) -> Reply needs { Change } {
     let what = q.at(2)
     if what == "save" { return w.save_texts(q) }
+    if what == "voice" { return w.clean_dictation(q) }
     if what == "openrouter" { return w.openrouter_start(q) }
     if what == "service" && !q.asked("grant").is_empty() && q.sent.is_empty() { return w.openrouter_waits(q) }
     if what == "service" { return w.save_service(q) }
@@ -292,8 +302,13 @@ priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
         if model.is_empty() || model.starts_with("service:") || split_model(model) is .None { effort = "" }
         w.set_pref(of, "texts.model.$kind", model)
         w.set_pref(of, "texts.effort.$kind", w.fit_effort(q.workspace, model, effort))
+        let options: Vec<wire.Pair> = []
+        let prefix = "choice.$kind."
+        for field in q.sent { if field.0.starts_with(prefix) && !field.1.is_empty() { options.push(wire.Pair { name: field.0[prefix.len()..].clone(), value: field.1.clone() }) } }
+        let kept = w.fit_options(q.workspace, model, options)
+        w.set_pref(of, "texts.options.$kind", if kept.is_empty() { "" } else { std.json.encode(kept) })
     }
-    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("next", "on|off"), ("branch", "prefix|meaning|own")] {
+    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("next", "on|off"), ("branch", "thread|prefix|meaning|own")] {
         let value = q.field(name)
         if !value.is_empty() && !all.split("|").contains(value) { return .Wrong { form: "texts", message: "Choose one of the options." } }
         w.set_pref(of, "texts.$name", value)

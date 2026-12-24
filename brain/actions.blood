@@ -138,7 +138,8 @@ pub fn World.shell_done(mut w: World, s: Shell, tail: str) needs { Change } {
 
 /// The folder is ready, also a new one on another server.
 priv fn World.setup_over(mut w: World, thread: str) needs { store.Db } {
-    let _ = w.threads.edit(thread, { mut x => if x.branch.is_empty() { x.branch = "noe/$thread" } })
+    let name = w.initial_branch(thread)
+    let _ = w.threads.edit(thread, { mut x => if x.branch.is_empty() { x.branch = name.clone() } })
     w.set_pref(.Thread(thread.clone()), "move.setup", "")
     w.touch("cards:$thread")
 }

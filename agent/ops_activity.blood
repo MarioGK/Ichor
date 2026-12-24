@@ -21,7 +21,9 @@ pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watc
         else if plan.low && power.low_power == "yes" { "low power" } else if plan.battery && power.power == "Battery" { "on battery" } else { "" }
     let sleep = if plan.awake { state.sleep.clone() } else { "Off" }
     if !reason.is_empty() { return "Paused: $reason. Keep awake: $sleep." }
-    if state.checked + std.num.clamp(plan.providers, 1, 60) * 60_000 <= at {
+    let interval = crew.look_every.load(.Acquire)
+    let seconds = if interval == 300 { std.num.clamp(plan.providers, 1, 60) * 60 } else { interval }
+    if seconds > 0 && state.checked + seconds * 1000 <= at {
         crew.orders.with { mut o => o.refresh_offers = true }
         crew.programs.with { mut p => p.due = true; p.background.checked = at }
     }
