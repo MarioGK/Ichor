@@ -536,7 +536,7 @@ t3.appearance.theme-search	dropped	Install community themes from Open VSX	Search
 t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
 t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
-t3.appearance.time-format	open	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
+t3.appearance.time-format	proven	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
 t3.appearance.word-wrap	proven	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
 t3.approval.card	dropped	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
 t3.approval.feedback	dropped	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
@@ -984,7 +984,7 @@ t3.labs.delete-old-tool-calls	proven	Delete old tool calls	Default off: above 1 
 t3.labs.guest-links	dropped	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
 t3.labs.thread-groups	dropped	Switch for thread groups	Default off; and tint the background of a group in its color.
 t3.labs.workflows	dropped	Switch for workflows	Default off: durable workflows from the folder of the server run only while it is on; number of skipped runs kept, 0 to 10,000, default 500.
-t3.language.formats	open	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
+t3.language.formats	proven	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
 t3.language.interface	dropped	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
 t3.language.push-language	dropped	Notifications in own language	Texts of toasts and notifications use the chosen language.
 t3.licenses.page	proven	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
