@@ -382,7 +382,7 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.open("${w.origin}/fleet")?
     let usual_fleet = b.patience_ms
     b.patience_ms = 60_000
-    let back = try b.wait_for("Work server is back online", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
+    let back = try b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")
     b.patience_ms = usual_fleet
     back?
     b.open("${w.origin}/settings/usage?view=prices")?

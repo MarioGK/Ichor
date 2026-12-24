@@ -517,15 +517,15 @@ priv fn check_calendar_bars(mut b: Browser, addr: brain.LimitAddress, sessions: 
             let raw = b.read("((l) => { if (!l) return ''; const bar = l.querySelector('.calendar-bar.live'); const emp = l.querySelector('.calendar-empty'); return [bar?.style.left || '', bar?.style.width || '', emp?.style.left || ''].join('|'); })([...document.querySelectorAll('.calendar-lane')].find(x => x.querySelector('.calendar-name')?.innerText.includes(${quoted(lane_label)})))")?
             let parts = raw.split("|")
             if parts.len() < 3 { fail Fault.Wrong("Missing calendar lane for $lane_label") }
-            let got_left = std.num.parse_f64(parts[0].replace("%", "")) catch { _ => -1.0 }
-            let got_width = std.num.parse_f64(parts[1].replace("%", "")) catch { _ => -1.0 }
+            let got_left = std.num.parse_f64(parts[0].replace("%", "")) catch { std.Malformed { .. } => -1.0 }
+            let got_width = std.num.parse_f64(parts[1].replace("%", "")) catch { std.Malformed { .. } => -1.0 }
             if std.f64.abs(got_left - exp_left) > 0.8 || std.f64.abs(got_width - exp_width) > 0.8 {
                 fail Fault.Wrong("Calendar bar $lane_label: got left=${parts[0]} width=${parts[1]}, expected left=$exp_left width=$exp_width")
             }
             let p = brain.pace_of(q, at)
             if p.out_at >= from && p.out_at < to && p.out_at > 0 {
                 let exp_emp = (p.out_at - from).to_f64() * 100.0 / span.to_f64()
-                let got_emp = std.num.parse_f64(parts[2].replace("%", "")) catch { _ => -1.0 }
+                let got_emp = std.num.parse_f64(parts[2].replace("%", "")) catch { std.Malformed { .. } => -1.0 }
                 if std.f64.abs(got_emp - exp_emp) > 0.8 {
                     fail Fault.Wrong("Calendar exhaustion marker $lane_label: got left=${parts[2]}, expected $exp_emp")
                 }

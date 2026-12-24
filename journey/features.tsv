@@ -450,7 +450,7 @@ old.tools.worker-context	open	Workers know the conversation	A worker gets the re
 old.usage.by-model	proven	Usage by model with a filter	Table with search.
 old.usage.export	proven	Download the usage	CSV and JSON lines.
 old.usage.page	proven	Usage and cost	Records, input, cached input, output and cost for 24 hours, 7, 30 or 90 days, with a chart by day.
-old.usage.trend	open	Change against the time before	Percent more or less than the days before.
+old.usage.trend	proven	Change against the time before	Percent more or less than the days before.
 old.vault.delete	open	Delete a secret	By HTTP and CLI.
 old.vault.mask	open	Values hidden in everything	Values of the vault are replaced in answers, logs and tool results.
 old.vault.rotate	open	Change the key of the vault	New key with a time in which both work; needs the password.
@@ -1158,7 +1158,7 @@ t3.models.effort	dropped	Reasoning effort per model	Each model offers its own le
 t3.models.fallback	dropped	Fallback model when usage is over	A second model for new threads when the provider of the default is out of usage. A notice says until when and lets you go back to the default or dismiss it.
 t3.models.favorites	proven	Favorite models	A star on each model; favorites are a tab of their own in every picker and are shared by all devices.
 t3.models.hide	proven	Hide models from the picker	A switch per model, Enable all and Disable all, a filter field and counts of favorites and hidden ones. Custom models always show.
-t3.models.manifest	open	New models without an update of T3	The catalog of models with names, options and prices is fetched in the background from a manifest, and new ones get a badge.
+t3.models.manifest	proven	New models without an update of T3	The catalog of models with names, options and prices is fetched in the background from a manifest, and new ones get a badge.
 t3.models.mention	dropped	Name a model for a delegate with @	@opus or @opus:opencode in a prompt adds a chip that tells the agent which model and account to use for its helper.
 t3.models.order	proven	Put models in an own order	Move up and Move down (or drag) per model and account; the picker follows it.
 t3.models.persistent	dropped	Persistent reasoning of Codex	Persistent under Reasoning lets Codex work longer on one task; shown only when the account has it.
@@ -1167,7 +1167,7 @@ t3.models.picker-keys	dropped	Model picker by keyboard	Shortcuts: open the picke
 t3.models.project-models	dropped	Models of one project	OpenCode models from the opencode.json of a project load when its picker opens.
 t3.models.prompt-suggestion	proven	Suggested next prompt	After a turn Claude and Codex predict the next message; it stands in the empty composer and Tab takes it. A setting turns it off.
 t3.models.provider-options	dropped	Other options a provider reports	Any select or switch that a provider advertises (agent, mode, variant, service tier) shows in the options menu and is sent with the turn.
-t3.models.refresh	open	Read models and state again now	Refresh asks all providers for version, sign-in and models at once and shows when it was checked. The interval can be set in seconds, 0 is off.
+t3.models.refresh	proven	Read models and state again now	Refresh asks all providers for version, sign-in and models at once and shows when it was checked. The interval can be set in seconds, 0 is off.
 t3.models.several-models	dropped	Send one prompt to several models	Choose models with a checkmark; the prompt starts one thread per model. A failed one can be restored to the composer.
 t3.models.speed	dropped	Fast and Ultrafast speed	Models with service tiers show a speed choice (Standard, Fast, Ultrafast) for Claude, Codex and Pi; it is a part of the selection and costs a premium that Usage lists apart.
 t3.models.thinking-switch	dropped	Thinking on or off	Claude models with the option have a Thinking switch.
@@ -1958,7 +1958,7 @@ t3.update.recovery	proven	Recover when the new version fails	If the app cannot s
 t3.update.server	proven	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
 t3.update.track	proven	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
 t3.usage.access-consent	proven	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.
-t3.usage.breakdown	open	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.
+t3.usage.breakdown	proven	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.
 t3.usage.cache-savings	open	What the cache saved	Difference to the full input price, or Unavailable or partial when a rate is missing.
 t3.usage.cliproxy-hub	open	Limits of a CLIProxyAPI hub	Add hub with address and management key pools its Codex, Claude and Grok accounts in Limits.
 t3.usage.errors	proven	Say what could not be counted	Unreadable files, machines that did not answer and tokens without a price are named with a number.

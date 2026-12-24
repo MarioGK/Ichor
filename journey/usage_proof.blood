@@ -150,7 +150,6 @@ fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<
     b.step("Combine filter and mapping rules to verify evaluation order")?
     b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("usage-rule.open", .Text("Save rule"))?
-    b.choose("usage-rule.what", "Leave out")?
     b.fill("usage-rule.model", first)?
     b.click_for("usage-rule.save", .Text("Leave out $first"))?
     b.click_for("usage-rule.open", .Text("Save rule"))?
@@ -384,7 +383,7 @@ priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>,
         w.agent_env.push("ICHOR_PRICE_LIST_URL=http://127.0.0.1:$port/prices.json")
         w.start_agents_again()?
         b.open("${w.origin}/fleet")?
-        b.wait_for("a server is back online", "document.querySelector('#fleet .dot.good')")?
+        b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
         b.open("${w.origin}/settings/usage?view=prices")?
         b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
         let end = ticks() + 30_000
@@ -404,7 +403,7 @@ priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>,
     w.start_agents_again()?
     checked?
     b.open("${w.origin}/fleet")?
-    b.wait_for("a server is back online after recovery", "document.querySelector('#fleet .dot.good')")?
+    b.wait_for("both servers are connected after recovery", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
     let end2 = ticks() + 60_000
