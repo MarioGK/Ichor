@@ -1,0 +1,27 @@
+namespace noe
+
+@derive(cli.Command)
+pub enum ThemeCommand {
+    @cli.Command(help: "Publish a theme file or choose a built-in theme for the workspace")
+    Set { @cli.Command(positional: true, help: "Theme id, .json file, or - for standard input") theme: str, workspace: Option<str>, json: bool },
+    @cli.Command(help: "Clear the workspace default")
+    Clear { workspace: Option<str>, json: bool },
+    @cli.Command(help: "Show the workspace default")
+    Show { workspace: Option<str>, json: bool },
+}
+
+pub fn theme(c: ThemeCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    let (op, ws, raw) = match c {
+        .Set { theme, workspace, json } => {
+            if theme == "-" { a.text("file", read_input()?) }
+            else if theme.ends_with(".json") { a.text("file", std.sys.Fs.read_text(theme) catch { _ => fail trouble("Cannot read the theme file $theme.") }) }
+            else { a.text("id", theme) }
+            ("set_theme", workspace.clone(), json)
+        }
+        .Clear { workspace, json } => { a.flag("clear", true); ("set_theme", workspace.clone(), json) }
+        .Show { workspace, json } => ("show_theme", workspace.clone(), json)
+    }
+    a.maybe("workspace", ws)
+    show(run(known_login(), op, a.json())?, raw, ["name", "id"])?
+}

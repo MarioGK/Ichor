@@ -41,7 +41,11 @@ priv fn World.workflow_list(w: World, ws: str, a: WorkflowTool) -> Result<str, s
 }
 
 pub fn World.workflow_tool(mut w: World, by: Caller, a: WorkflowTool) -> Result<str, str> needs { Change } {
-    let ws = by.thread.workspace.clone()
+    w.workflow_command(by.thread.workspace, .Some(by.clone()), a)
+}
+
+/// The CLI has a signed-in person and no running turn. It never borrows a turn from the workspace.
+pub fn World.workflow_command(mut w: World, ws: str, caller: Option<Caller>, a: WorkflowTool) -> Result<str, str> needs { Change } {
     let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
     if !w.flows_enabled(ws) || !w.rights_in(w.tool_session, ws).contains("diagnostics.read") { return .Err("Workflows are unavailable.") }
     if a.action == "list" || a.action == "questions" { return w.workflow_list(ws, a) }
@@ -59,11 +63,11 @@ pub fn World.workflow_tool(mut w: World, by: Caller, a: WorkflowTool) -> Result<
         let values = w.flow_store(ws).values.filter({ p => p.name.starts_with(a.key) })
         return .Ok(w.mask(std.json.encode(values)))
     }
-    let req = Req { user, session: w.tool_session.clone(), workspace: ws.clone(), path: ["settings", "flows", a.action.clone(), a.run.clone()], sent: [], query: [] }
+    let req = Req { user: user.clone(), session: w.tool_session.clone(), workspace: ws.clone(), path: ["settings", "flows", a.action.clone(), a.run.clone()], sent: [], query: [] }
     let retry = !a.request_id.is_empty() && (a.action == "signal" || a.action == "start")
     if a.request_id.len() > 128 { return .Err("Use at most 128 bytes for request_id.") }
-    let key = "workflow.${a.action}.${sha256(a.request_id)}"
-    let of = Whose.Thread(by.thread.id.clone())
+    let key = "workflow.${a.action}.${sha256(if caller.is_some() { a.request_id.clone() } else { "$user:${a.request_id}" })}"
+    let of = match caller { .Some(by) => Whose.Thread(by.thread.id.clone()), .None => Whose.Workspace(ws.clone()) }
     if retry { let old = w.pref(of, key); if !old.is_empty() { return .Ok(old) } }
     match a.action {
         "store_set" | "store_delete" => {
@@ -77,6 +81,20 @@ pub fn World.workflow_tool(mut w: World, by: Caller, a: WorkflowTool) -> Result<
             req.sent = [("payload", a.value.clone())]
         }
         "read" | "resume" | "cancel" | "withdraw" | "signal" => {
+            if a.action == "signal" && caller.is_none() && a.run.is_empty() {
+                if a.workflow.is_empty() || a.channel.is_empty() || !a.wait.is_empty() { return .Err("Give the workflow and channel or the run and wait.") }
+                if (try std.json.Value.parse(a.value)).is_err() { return .Err("Give a JSON signal.") }
+                let ids: Vec<str> = []
+                for r in w.flow_runs.rows.values() {
+                    if r.workspace != ws || r.name != a.workflow || r.ended != 0 { continue }
+                    if r.steps.any({ s => s.kind == "wait" && s.state == "waiting" && (std.json.decode<FlowOptions>(s.options) ?? FlowOptions {}).channel == a.channel }) { ids.push(r.id.clone()) }
+                }
+                if ids.is_empty() { return .Err("No run of this workflow is waiting on that channel.") }
+                for id in ids { w.flow_signal(ws, id, a.channel, a.value, false) }
+                let result = "Signal sent to ${ids.len()} runs."
+                if retry { w.set_pref(of, key, result) }
+                return .Ok(result)
+            }
             let .Some(r) = w.flow_runs.rows.get_cloned(a.run) else { return .Err("No such run.") }
             if r.workspace != ws { return .Err("No such run.") }
             if a.action == "read" {
@@ -93,8 +111,10 @@ pub fn World.workflow_tool(mut w: World, by: Caller, a: WorkflowTool) -> Result<
                     let step = r.steps[at].clone()
                     if a.action == "withdraw" {
                         let .Some(q) = w.asks.find(step.ask) else { return .Err("The question is no longer open.") }
-                        if step.kind != "ask" || q.answered > 0 || !w.tool_answer_from_person(by, a.wait) { return .Err("A person must name an unanswered question to withdraw it.") }
+                        if step.kind != "ask" || q.answered > 0 { return .Err("That question is not open.") }
+                        if caller is .Some(by) { if !w.tool_answer_from_person(by, a.wait) { return .Err("A person must name an unanswered question to withdraw it.") } }
                         r.steps[at].due = now()
+                        r.steps[at].error = short(a.reason.trim(), 300)
                         w.save_flow_run(r)
                         return .Ok("The question will time out unanswered.")
                     }

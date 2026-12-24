@@ -47,6 +47,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
+    list.append_move(w.report_tools(by))
     if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
     if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
     list.append_move(w.thread_tool_entries(by))
@@ -72,6 +73,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if w.delegate_tool(by, name, args) is .Some(done) { return done }
     if w.device_tool(by, name, args) is .Some(done) { return done }
     if w.look_tool(by, name, args) is .Some(done) { return done }
+    if w.report_tool(by, name, args) is .Some(done) { return done }
     match name {
         "t3_tool_search" => match read_args<McpSearch>(args) { .Ok(a) => w.mcp_search(by, a.query), .Err(e) => .Err(e.clone()) }
         "run_command" | "command_status" | "command_stop" => w.mcp_command(by, name, args)
@@ -167,7 +169,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         return http.Response.status(400)
     }
     if what == "tools" {
-        let list = mcp_short_list(w.tools_for(by))
+        let list = if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
     let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
@@ -178,6 +180,12 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+    if w.wants_few(by.thread.workspace) {
+        match few_call(w.tools_for(by), call.name, call.args) {
+            .Say(c) => return http.Response.json(200, c)
+            .Run(name, args) => { call.name = name.clone(); call.args = args.clone() }
+        }
+    }
     if call.name == "tool_call" {
         // Some ACP clients decode the JSON argument string before handing the request to MCP.
         let wrapper = std.json.Value.parse(call.args) ?? .Null
@@ -193,24 +201,29 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     }
     if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }
     if call.name == "mcp_catalog" { return http.Response.json(200, w.mcp_catalog(by, w.mask(call.args))) }
-    if call.name == "request_secret" && !is_tidy(by.thread) {
-        let asked: Result<str, str> = match read_args<RequestSecret>(call.args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }
-        return http.Response.json(200, match asked { .Ok(id) => wire.Called { text: "", wait: id.clone() }, .Err(e) => wire.Called { text: e.clone(), failed: true } })
+    http.Response.json(200, w.any_tool(by, call.name, call.args, turn.tool_session))
+}
+
+/// One call, whichever feature or MCP server the tool belongs to.
+pub fn World.any_tool(mut w: World, by: Caller, name: str, args: str, session: str) -> wire.Called needs { Change } {
+    if name == "request_secret" && !is_tidy(by.thread) {
+        let asked: Result<str, str> = match read_args<RequestSecret>(args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }
+        return match asked { .Ok(id) => wire.Called { text: "", wait: id.clone() }, .Err(e) => wire.Called { text: e.clone(), failed: true } }
     }
     // Only tools of MCP servers have this in their names.
-    if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
-    if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
-    if w.issue_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
-    if w.project_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
+    if name.contains("__") { return w.call_connection(by, name, w.mask(args)) }
+    if w.pull_call(by, name, w.mask(args)) is .Some(done) { return done }
+    if w.issue_call(by, name, w.mask(args)) is .Some(done) { return done }
+    if w.project_call(by, name, w.mask(args)) is .Some(done) { return done }
     w.tool_wait = ""
-    let previous = std.mem.replace(mut w.tool_session, turn.tool_session.clone())
-    let done = w.use_tool(by, call.name, w.mask(call.args))
+    let previous = std.mem.replace(mut w.tool_session, session.clone())
+    let done = w.use_tool(by, name, w.mask(args))
     w.tool_session = previous
     // The tool has begun to wait for something, and the agent asks for its answer.
-    if done is .Ok(_) && !w.tool_wait.is_empty() { return http.Response.json(200, wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") }) }
+    if done is .Ok(_) && !w.tool_wait.is_empty() { return wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") } }
     match done {
-        .Ok(text) => http.Response.json(200, wire.Called { text: text.clone() })
-        .Err(text) => http.Response.json(200, wire.Called { text: text.clone(), failed: true })
+        .Ok(text) => wire.Called { text: text.clone() }
+        .Err(text) => wire.Called { text: text.clone(), failed: true }
     }
 }
 

@@ -57,12 +57,12 @@ priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sy
     }
 }
 
-/// Twelve tasks for MCP servers, six for forges, four for issues and one that tries the addresses of Noe. One place starts them all, because the compiler takes only one such loop.
-priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process } {
-    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i < 22 { serve_issues(world, stop) } else { provide { HaltWhen(stop) } { check_ways(world, config, stop) } }
+/// Twelve tasks for MCP servers and six for forges, four for issues and three for outgoing webhooks and one for address checks. One place starts them all, because the compiler takes only one such loop.
+priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process, http.HostLookup } {
+    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i < 22 { serve_issues(world, stop) } else if i == 22 { provide { HaltWhen(stop) } { check_ways(world, config, stop) } } else { serve_hooks_out(world, config, stop) }
 }
 
-priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client, http.HostLookup } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
     let oauth = std.json.decode<OAuthFile>(secret_file("NOE_OAUTH_FILE")) ?? OAuthFile {}
     let config = Config {
         port: (std.num.parse_u64(setting("NOE_PORT", "8081")) ?? 8081).to_u16(),
@@ -81,6 +81,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         pool_base: std.num.parse_u64(setting("NOE_POOL_BASE", "21400")) ?? 21400,
         push: setting("NOE_PUSH_URL", "http://127.0.0.1:8792"),
         github: setting("NOE_GITHUB_URL", ""),
+        webhook_hosts: setting("NOE_WEBHOOK_HOSTS", ""), webhook_retry_ms: std.num.parse_u64(setting("NOE_WEBHOOK_RETRY_MS", "")) ?? 30_000,
         ports: ports_template(setting("NOE_PORTS", "")), ports_at: (std.num.parse_u64(setting("NOE_PORTS_PORT", "8083")) ?? 8083).to_u16(),
     }
     config.read_files()?
@@ -119,6 +120,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.compact_from = (try std.num.parse_u64(setting("NOE_COMPACT_FROM", ""))).ok() ?? COMPACT_FROM
         loaded.compact_kept = ((try std.num.parse_u64(setting("NOE_COMPACT_SECONDS", ""))).ok() ?? COMPACT_KEPT / 1000) * 1000
         loaded.forging.every = std.num.clamp(std.num.parse_u64(setting("NOE_PULL_WATCH_SECONDS", "120")) ?? 120, 1, 86_400) * 1000
+        loaded.setting_problems = wrong_settings()
+        for p in loaded.setting_problems { std.sys.Stdio.eprintln(p) }
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }
@@ -192,7 +195,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             defer elastic.join_ok()
             // Calls to MCP servers and forges wait for a network, so they have tasks of their own.
             let callers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-            for i in 0..23 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
+            for i in 0..26 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
             provide { Web(world, config, lines), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {

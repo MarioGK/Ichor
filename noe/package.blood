@@ -1,0 +1,6 @@
+Package {
+    name: "noe"
+    version: "0.1.0"
+    entry: "noe.main"
+    deps: [Dep { name: "wire" }]
+}

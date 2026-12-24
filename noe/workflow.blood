@@ -1,0 +1,79 @@
+namespace noe
+
+@derive(cli.Command)
+pub enum WorkflowCommand {
+    @cli.Command(help: "Start with JSON input. Repeat the same key to get the original run.")
+    Start { @cli.Command(positional: true) workflow: str, input: Option<str>, key: Option<str>, json: bool },
+    @cli.Command(help: "List recent runs, newest first")
+    List { status: Option<str>, tag: Option<str>, subject: Option<str>, @cli.Command(default: "20") limit: u64, before: Option<str>, json: bool },
+    @cli.Command(help: "Show steps, state and result")
+    Show { @cli.Command(positional: true) run: str, json: bool },
+    @cli.Command(help: "Resume a paused run or retry now")
+    Resume { @cli.Command(positional: true) run: str, json: bool },
+    @cli.Command(help: "Cancel a run and record why")
+    Cancel { @cli.Command(positional: true) run: str, reason: str, json: bool },
+    @cli.Command(help: "List open questions")
+    Questions { kind: Option<str>, json: bool },
+    @cli.Command(help: "Send JSON to a run and wait or to a workflow and channel")
+    Signal { @cli.Command(positional: true) value: str, run: Option<str>, wait: Option<str>, workflow: Option<str>, channel: Option<str>, id: Option<str>, json: bool },
+    @cli.Command(help: "Close a question without an answer")
+    Withdraw { run: str, wait: str, reason: Option<str>, json: bool },
+    @cli.Command(help: "Show webhook triggers")
+    Hooks { json: bool },
+    @cli.Command(help: "Read or change saved values")
+    Store { cmd: WorkflowStore },
+}
+
+@derive(cli.Command)
+pub enum WorkflowStore {
+    List { @cli.Command(positional: true) prefix: Option<str>, json: bool },
+    Set { @cli.Command(positional: true) key: str, @cli.Command(positional: true) value: str, json: bool },
+    Delete { @cli.Command(positional: true) key: str, json: bool },
+}
+
+pub fn workflow(c: WorkflowCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    let (name, raw): (str, bool) = match c {
+        .Start { workflow, input, key, json } => {
+            a.text("workflow", workflow)
+            a.maybe("value", input)
+            if key is .Some(k) && k.trim().is_empty() { fail trouble("Give a nonempty key.") }
+            a.maybe("request_id", key)
+            ("start", json)
+        }
+        .List { status, tag, subject, limit, before, json } => {
+            a.maybe("status", status)
+            a.maybe("tag", tag)
+            a.maybe("subject", subject)
+            a.number("limit", limit)
+            a.maybe("before", before)
+            ("list", json)
+        }
+        .Show { run, json } => { a.text("run", run); ("read", json) }
+        .Resume { run, json } => { a.text("run", run); ("resume", json) }
+        .Cancel { run, reason, json } => { a.text("run", run); a.text("reason", reason); ("cancel", json) }
+        .Questions { kind, json } => { a.maybe("kind", kind); ("questions", json) }
+        .Signal { value, run, wait, workflow, channel, id, json } => {
+            if run.is_some() != wait.is_some() || workflow.is_some() != channel.is_some() || run.is_some() == workflow.is_some() { fail trouble("Give --run with --wait or --workflow with --channel.") }
+            if value.is_empty() { fail trouble("Give a JSON value.") }
+            a.text("value", value)
+            a.maybe("run", run)
+            a.maybe("wait", wait)
+            a.maybe("workflow", workflow)
+            a.maybe("channel", channel)
+            a.maybe("request_id", id)
+            ("signal", json)
+        }
+        .Withdraw { run, wait, reason, json } => { a.text("run", run); a.text("wait", wait); a.maybe("reason", reason); ("withdraw", json) }
+        .Hooks { json } => ("hooks", json)
+        .Store { cmd } => match cmd {
+            .List { prefix, json } => { a.maybe("key", prefix); ("store", json) }
+            .Set { key, value, json } => { a.text("key", key); a.maybe("value", .Some(value.clone())); ("store_set", json) }
+            .Delete { key, json } => { a.text("key", key); ("store_delete", json) }
+        }
+    }
+    a.text("action", name)
+    let body = run(known_login(), "workflow", a.json())?
+    if name == "store" { return show(body, raw, ["name", "value"])? }
+    show(body, raw, ["text"])?
+}

@@ -330,7 +330,7 @@ pub fn World.usual_address(w: World) -> str {
 pub fn World.knows_origin(w: World, origin: str) -> bool { !origin.is_empty() && w.addresses().any({ a => a.url == origin }) }
 
 /// An address without a path, or why it cannot be one.
-priv fn World.read_address(w: World, text: str) -> Result<str, str> {
+pub fn World.read_address(w: World, text: str) -> Result<str, str> {
     let url = std.text.ascii_lower_str(text.trim())
     while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
     let secure = url.starts_with("https://")

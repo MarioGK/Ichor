@@ -230,7 +230,7 @@ priv fn request(method: http.Method, url: str, key: str) -> (u64, str) needs { h
 
 // --- The programs ---
 
-/// Builds the programs of this checkout, both at the same time, and returns what went wrong. `NOE_JOURNEY_BUILT=1` uses
+/// Builds the programs of this checkout, all at the same time, and returns what went wrong. `NOE_JOURNEY_BUILT=1` uses
 /// the ones that are there.
 pub fn build_programs() -> Vec<str> needs { Drive, std.tasks.Tasks } {
     if std.sys.Env.var_non_empty("NOE_JOURNEY_BUILT").is_some() { return [] }
@@ -238,7 +238,8 @@ pub fn build_programs() -> Vec<str> needs { Drive, std.tasks.Tasks } {
     scope {
         let brain = fork { provide { std.sys.Env.Snapshot } { build_program("brain") } }
         let agent = fork { provide { std.sys.Env.Snapshot } { build_program("agent") } }
-        for problem in [brain.join_ok(), agent.join_ok()] { if !problem.is_empty() { wrong.push(problem.clone()) } }
+        let noe = fork { provide { std.sys.Env.Snapshot } { build_program("noe") } }
+        for problem in [brain.join_ok(), agent.join_ok(), noe.join_ok()] { if !problem.is_empty() { wrong.push(problem.clone()) } }
     }
     wrong
 }
@@ -662,6 +663,28 @@ pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
     }
 }
 
+/// A command of a script: JSON, and an id with which a repeat does nothing.
+pub fn World.command(w: World, pass: Pass, path: str, json: str, id: str) -> Answered needs { Drive } fails { Fault } { w.command_from(pass, w.origin, path, json, id)? }
+
+/// The same with another origin, as the page of a stranger has one.
+pub fn World.command_from(w: World, pass: Pass, origin: str, path: str, json: str, id: str = "") -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            try {
+                let ask = http.ClientRequest.new(.Post, "${w.origin}$path").with_header("Origin", origin)?.with_timeout(http.ClientTimeout { total_ms: 60_000 })
+                match pass {
+                    .Cookie(word) => { ask = (move ask).with_header("Cookie", "noe_session=$word")? }
+                    .Token(word) => { ask = (move ask).with_bearer(word)? }
+                    .Nobody => {}
+                }
+                if !id.is_empty() { ask = (move ask).with_header("Idempotency-Key", id)? }
+                let answer = http.Client.execute((move ask).with_text_body(json).with_header("Content-Type", "application/json")?)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, place: answer.header("www-authenticate") ?? "" }
+            } catch { _ => fail Fault.Wrong("Noe did not answer to a command to $path") }
+        }
+    }
+}
+
 /// Ends the server for work, as if its machine was gone. `start_workers` brings it back with its folders.
 pub fn World.stop_workers(mut w: World) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }
@@ -863,6 +886,16 @@ priv fn without_refresh(text: str) -> str {
 pub fn World.model(w: World, provider: wire.Provider) -> str fails { Fault } {
     for (p, model) in w.models { if p == provider { return model.clone() } }
     fail Fault.Missing("$provider is not signed in on this machine, or NOE_SKIP_MODELS is set")
+}
+
+/// What Claude Code needs to reach a model from a home folder of its own: the gateway, or a copy of the sign-in.
+pub fn World.claude_settings(w: World) -> Vec<str> needs { Drive } fails { Fault } {
+    if w.claude_env.is_empty() {
+        let text = std.sys.Fs.read_text("${w.folder}/workers/.claude/.credentials.json") catch { _ => fail Fault.Missing("Claude Code is not signed in on this machine") }
+        make_folder("${w.folder}/outside/.claude")?
+        w.write("outside/.claude/.credentials.json", text)?
+    }
+    w.claude_env.clone()
 }
 
 // --- The end ---

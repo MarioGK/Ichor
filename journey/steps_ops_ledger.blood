@@ -1,6 +1,6 @@
 namespace journey
 
-pub fn ops_unknown_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn ops_unknown_steps(mut b: Browser, mut w: World, script: bool = false) needs { Drive } fails { Fault } {
     b.step("Stop the worker after a real request arrived but before its result is known")?
     // Start without the previous collector's environment lock.
     w.stop_workers()?
@@ -34,9 +34,19 @@ pub fn ops_unknown_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     w.restart_brain()?
     b.open("${w.origin}/settings/checks")?
     b.see("OpenTelemetry request · or_")?
-    b.click_and_answer("checks.reviewed", true, .Gone("OpenTelemetry request · or_"))?
+    if script {
+        let effects = w.noe_ends(0, ["ledger", "quarantined", "--json"])?
+        let id = json_at(effects, "0.id")?
+        if !id.starts_with("or_") { fail Fault.Wrong("The interrupted operation is missing") }
+        let _ = w.noe_says(["ledger", "effects"], id)?
+        let _ = w.noe_says(["ledger", "show", id.clone()], "OpenTelemetry request")?
+        let _ = w.noe_ends(1, ["ledger", "resolve", id.clone(), "--outcome", "lost", "--reason", "Receiver closed"])?
+        let _ = w.noe_says(["ledger", "resolve", id.clone(), "--outcome", "failed", "--reason", "Receiver closed"], "failed")?
+        let _ = w.noe_says(["ledger", "show", id.clone()], "Receiver closed")?
+        if w.noe_ends(0, ["ledger", "quarantined"])?.contains(id) { fail Fault.Wrong("Still awaiting review") }
+    } else { b.click_and_answer("checks.reviewed", true, .Gone("OpenTelemetry request · or_"))? }
     b.open("${w.origin}/settings/checks")?
     b.gone("OpenTelemetry request · or_")?
     if (try std.sys.Net.accept_nonblocking(listener)) is .Ok(fd) { std.sys.Net.close_quiet(move fd); fail Fault.Wrong("The interrupted HTTP request was sent twice") }
-    b.proves("old.ops.ledger")
+    if script { b.proves("old.cli.ledger") } else { b.proves("old.ops.ledger") }
 }

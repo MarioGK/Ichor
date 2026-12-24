@@ -49,7 +49,7 @@ pub fn all_parts() -> Vec<str> {
         "texts",
         "flows",
         "tools",
-        "cli",
+        "cli", "apps", "outside",
         "terminal",
         "editor", "editing", "finding", "filelinks", "previews", "papers",
         "browserx",
@@ -451,6 +451,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "cli" => {
             b.feature("Noe for other programs")
             let done = try cli_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "apps" => {
+            b.feature("Programs of others")
+            let done = try apps_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "outside" => {
+            b.feature("Reports and events")
+            let done = try reports_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "terminal" => terminal_day(mut b, mut w)

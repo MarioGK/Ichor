@@ -256,7 +256,7 @@ priv fn World.link_seen(mut w: World, link: str, thread: str, said: Result<str, 
 }
 
 /// Ends a link here, and with `tell` also over there.
-priv fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
+pub fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
     if tell { if w.linking.words.get_cloned(l.id) is .Some(word) { w.link_job(.Leave { url: l.url.clone(), word }) } }
     let _ = w.linking.words.remove(l.id)
     w.set_pref(.Workspace(l.workspace.clone()), "links.pulls.${l.id}", "")
@@ -414,7 +414,7 @@ pub fn World.link_ask_act(mut w: World, q: Req, a: Ask) -> Option<Reply> needs {
 }
 
 /// The address of a Noe without a path. An address without a scheme gets `https`.
-priv fn link_address(text: str) -> Result<str, str> {
+pub fn link_address(text: str) -> Result<str, str> {
     let t = text.trim()
     if t.is_empty() { return .Err("Enter the address of the other Noe.") }
     let url = origin_of(if t.contains("://") { t.clone() } else { "https://$t" })
@@ -422,7 +422,7 @@ priv fn link_address(text: str) -> Result<str, str> {
     .Ok(url)
 }
 
-priv fn World.start_links(mut w: World, user: str, workspace: str, list: Vec<(str, str)>, back_level: str) needs { Change } {
+pub fn World.start_links(mut w: World, user: str, workspace: str, list: Vec<(str, str)>, back_level: str) needs { Change } {
     let tries: Vec<LinkTry> = []
     for x in list {
         let id = random_hex(6)

@@ -147,6 +147,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.see("2 tools", "#connectionlist")?
     b.proves("t3.mcp.edit-remove")
     b.look("connections")?
+    b.proves("old.mcp.registry")
 
     b.step("Give a server only to some")?
     for name in ["Orchard", "Garden"] {

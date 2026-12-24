@@ -74,10 +74,11 @@ jobs:
       - run: |
           mkdir -p out
           blood build agent.main -o "out/noe-agent-$BLOOD_HOST"
+          blood build noe.main -o "out/noe-$BLOOD_HOST"
       - uses: actions/upload-artifact@v4
         with:
           name: agent-${{ matrix.os }}
-          path: out/noe-agent-*
+          path: out/noe-*
 
   release:
     needs: [checks, test, agent]
@@ -96,6 +97,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
-          sha256sum noe-agent-* > SHA256SUMS
+          sha256sum noe-* > SHA256SUMS
           gh release create "agent-$GITHUB_SHA" --target "$GITHUB_SHA" --title "Agent ${GITHUB_SHA:0:12}" \
-            --notes "Noe agents for $GITHUB_SHA" noe-agent-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../web/agent.sh
+            --notes "Noe agents for $GITHUB_SHA" noe-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../web/agent.sh ../install/noe.sh

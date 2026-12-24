@@ -1,0 +1,93 @@
+/// A check of the whole installation, how long requests take, and an agent that looks into a problem with Noe.
+namespace journey
+
+pub fn doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The check names wrong settings and files that cannot be read")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    // Sign-ins that are over, as they pile up in months.
+    let at = brain.now()
+    let old: Vec<(str, brain.Session)> = []
+    for _ in 0..3 { old.push((brain.random_hex(32), brain.Session { id: "", user: PERSON, until: at - 86_400_000, seen: at - 2_000_000_000 })) }
+    w.write_people([], old)?
+    w.brain_env.push("NOE_LEAST_DISK_GB=plenty")
+    w.start_brain()?
+    b.enter(w)?
+    let found = w.noe(["doctor", "--dry-run"])?
+    if found.code != 1 { fail Fault.Wrong("With a file that cannot be read it ended with ${found.code}: ${found.out}") }
+    for part in ["NOE_LEAST_DISK_GB is \"plenty\" and has to be a whole number", "NOE_OAUTH_FILE names the file ${w.folder}/no-oauth.json, which cannot be read", "TerraScale answers.", "3 sign-ins", "A repair would do this:"] {
+        if !found.out.contains(part) { fail Fault.Wrong("The check does not say \"$part\": ${found.out}") }
+    }
+    b.proves("old.cli.config-file")
+
+    b.step("A look changes nothing, a no neither, and --fix repairs without a question")?
+    let still = w.noe(["doctor", "--dry-run", "--fix"])?
+    if !still.out.contains("3 sign-ins") { fail Fault.Wrong("The look has repaired something: ${still.out}") }
+    let no = w.noe(["doctor"], "no\n")?
+    if !no.err.contains("Write yes") || !w.noe(["doctor", "--dry-run"])?.out.contains("3 sign-ins") { fail Fault.Wrong("It did not ask, or a no has repaired something: ${no.err}") }
+    let fixed = w.noe(["doctor", "--fix"])?
+    if !fixed.out.contains("Repaired: 3 documents") { fail Fault.Wrong("Nothing was repaired: ${fixed.out}") }
+    let clean = w.noe(["doctor", "--json"])?
+    if !clean.out.contains("Nothing is left over.") { fail Fault.Wrong("Something is still left: ${clean.out}") }
+    b.proves("t3.cli.doctor")
+
+    b.step("Requests by kind, with their rate and time")?
+    for _ in 0..12 { let _ = w.direct(by_cookie(w.cookie), .Get, "/rooms")? }
+    let sums = w.noe_ends(0, ["trace", "summary", "--since", "30m", "--limit", "3", "--json"])?
+    must_be("A fourth kind", json_at(sums, "3.name")?, "")?
+    if (std.num.parse_u64(json_at(sums, "0.count")?) ?? 0) < (std.num.parse_u64(json_at(sums, "2.count")?) ?? 0) { fail Fault.Wrong("The busiest is not first: $sums") }
+    let table = w.noe_says(["trace", "summary", "--limit", "100"], "GET /rooms")?
+    if !table.contains("p95 ms") { fail Fault.Wrong("The table has no times: $table") }
+    b.proves("t3.cli.trace")
+}
+
+/// `noe triage` in a real terminal, which `script` makes, while Noe does not answer.
+pub fn triage_terminal_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("In a terminal, also while Noe does not run")?
+    let model = w.model(.Claude)?
+    b.open("about:blank")?
+    let settings = w.claude_settings()?
+    w.stop_brain()?
+    let done = try w.triage_in_terminal(model, settings)
+    w.start_brain()?
+    b.enter(w)?
+    done?
+    b.proves("t3.cli.triage")
+    b.proves("t3.feedback.triage-terminal")
+}
+
+priv fn World.triage_in_terminal(w: World, model: str, settings: Vec<str>) needs { Drive } fails { Fault } {
+    let none = w.noe(["triage", "--agent", "grok"])?
+    if none.code != 1 || !none.err.contains("grok is not installed here") { fail Fault.Wrong("An unknown agent was taken: ${none.err}") }
+    let tools = std.sys.Fs.resolve("out/journey/tools") catch { _ => fail Fault.Missing("Claude Code is not installed") }
+    let noe = std.sys.Fs.resolve("out/journey/bin/noe-noe") catch { _ => fail Fault.Wrong("The program noe was not built") }
+    let home = "${w.folder}/person"
+    // Claude Code asks about a folder and its colors the first time. A person has answered that long ago.
+    std.sys.write_text("$home/.claude.json", "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"projects\":{\"$home/.config/noe/triage\":{\"hasTrustDialogAccepted\":true}}}") catch { e => fail Fault.Wrong("cannot write the settings: $e") }
+    let c = std.sys.command("script")
+    c.args = ["-qefc", "stty cols 160 rows 50; exec '$noe' triage --agent claude --model $model 'This is a test: read the playbook file, change nothing, and then only answer with the word LANTERN-77'", "$home/terminal.log"]
+    c.cwd = home.clone()
+    let env = bare_env(home)
+    env.append_cloned(settings)
+    env.push("TERM=xterm-256color")
+    for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=$tools:${env[i][5..]}" } }
+    c.env = .Some(move env)
+    c.stdout = .Null
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions.piped()) catch { e => fail Fault.Wrong("script does not start: $e") }
+    let end = ticks() + 120_000
+    let good = false
+    while !good && ticks() < end {
+        // The words of the person stand there too, so the answer is the second place.
+        good = (std.sys.Fs.read_text("$home/terminal.log") ?? "").split("LANTERN-77").len() > 2
+        nap(300)
+    }
+    std.sys.IoChild.abort(move child)
+    let playbook = std.sys.Fs.read_text("$home/.config/noe/triage/playbook.md") ?? ""
+    if !playbook.contains("Noe does not answer there now") || !playbook.contains("# Looking into a problem with Noe") { fail Fault.Wrong("The playbook does not say that Noe is off: ${brain.short(playbook, 500)}") }
+    let kept = cookie_like(w)?
+    if !kept.is_empty() && playbook.contains(kept) { fail Fault.Wrong("The playbook has the token in it") }
+    if !good { fail Fault.Wrong("The agent did not answer in the terminal: ${brain.short(std.sys.Fs.read_text("$home/terminal.log") ?? "", 1500)}") }
+}
+
+/// The token that `noe` has kept for the person.
+priv fn cookie_like(w: World) -> str needs { Drive } fails { Fault } { json_at(std.sys.Fs.read_text("${w.folder}/person/.config/noe/login.json") ?? "{}", "token")? }

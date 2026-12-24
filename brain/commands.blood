@@ -57,6 +57,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "go.pulls", group: "Go to", name: "Pull requests", keys: [("g l", "")], act: "go:/pulls", words: "pr merge requests reviews", sign: "pull/green" },
         Command { id: "go.missions", group: "Go to", name: "Missions", keys: [("g m", "")], act: "go:/m", words: "workflows", sign: "flag/orange" },
         Command { id: "go.ports", group: "Go to", name: "Forwarded ports", act: "go:/ports", words: "tunnel localhost address dev server", sign: "out/sky" },
+        Command { id: "chats.import", group: "Go to", name: "Import conversations", act: "go:/settings/import", words: "claude codex sessions history bring in chats", sign: "down/teal" },
+        Command { id: "apps.connect", group: "Go to", name: "Use Noe in another app", act: "go:/settings/apps?connect=1", words: "mcp claude codex chatgpt connect outside agent", sign: "layers/teal" },
         Command { id: "go.settings", group: "Go to", name: "Settings", keys: [("g s", "")], act: "go:/settings", sign: "gear/slate" },
         Command { id: "usage.open", group: "Usage", name: "Usage", keys: [("mod+u", FREE), ("g a", "")], act: "go:/settings/usage", words: "cost tokens limits money analytics", sign: "chart/green" },
         Command { id: "usage.cost", group: "Usage", name: "Show cost", keys: [("c", "usagePageOpen")], act: "click:usage.cost", quiet: true },

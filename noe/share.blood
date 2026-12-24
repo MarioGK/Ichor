@@ -1,0 +1,41 @@
+namespace noe
+
+@derive(cli.Command)
+pub enum ShareCommand {
+    @cli.Command(help: "Print a new read-only URL once. Anyone with the link can use it.")
+    Create { thread: str, @cli.Command(default: "14") expires_days: u64, json: bool },
+    @cli.Command(help: "Show links, including expired and revoked ones")
+    List { workspace: Option<str>, json: bool },
+    @cli.Command(help: "End access to a copy")
+    Revoke { @cli.Command(positional: true) id: str, json: bool },
+}
+
+pub fn share(c: ShareCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let a = Args {}
+    match c {
+        .Create { thread, expires_days, json } => {
+            if expires_days < 1 || expires_days > 90 { fail trouble("Choose an expiry from 1 to 90 days.") }
+            let lookup = Args {}
+            lookup.text("thread", thread)
+            lookup.number("messages", 1)
+            let read = std.json.Value.parse(run(l, "read_thread", lookup.json())?) ?? .Null
+            let id = text_of(part_of(read, "thread"), "id")
+            if id.is_empty() { fail trouble("No thread was returned.") }
+            a.number("days", expires_days)
+            let v = std.json.Value.parse(act(l, "/t/$id/share?format=json", a)?) ?? .Null
+            let data = part_of(v, "data")
+            if text_of(data, "url").is_empty() { fail trouble("No link was returned.") }
+            show(data.encode(), json, ["id", "url", "expires"])?
+        }
+        .List { workspace, json } => {
+            a.maybe("workspace", workspace)
+            show(run(l, "list_shares", a.json())?, json, ["id", "status", "thread", "title", "expires"])?
+        }
+        .Revoke { id, json } => {
+            if !id.starts_with("sh_") || id.contains("/") || id.contains("?") { fail trouble("Give a share id from noe share list.") }
+            let body = act(l, "/settings/shares/$id/revoke", a)?
+            say(if json { body } else { "Revoked $id." })?
+        }
+    }
+}

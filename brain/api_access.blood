@@ -1,0 +1,175 @@
+/// Links that work once, tokens and waiting programs, for scripts. The same rules hold as on Settings, Devices: nobody
+/// gives away more than the session has that asks.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_links", about: "Lists the links for signing in that nobody has used yet.")
+pub struct ApiListLinks {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "make_link", about: "Makes a link that signs one more device in as you. It works once.")
+pub struct ApiMakeLink {
+    @kit.Args(about: "What the device is called") pub label: str = "",
+    @kit.Args(about: "Minutes until it ends, from 1 to 1440. Without it 10.") pub minutes: u64 = 10,
+    @kit.Args(about: "Without it `usual`.", choices: "usual|read") pub rights: str = "usual",
+    @kit.Args(about: "Another address of this Noe for the link") pub address: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "revoke_link", about: "Takes back a link that nobody has used.")
+pub struct ApiRevokeLink { @kit.Args(about: "Id of the link", required: true) pub link: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_sessions", about: "Lists every device and token that is signed in as you.")
+pub struct ApiListSessions {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "make_token", about: "Makes a token for a script. It is shown only now.")
+pub struct ApiMakeToken {
+    @kit.Args(about: "What it is for", required: true) pub label: str = "",
+    @kit.Args(about: "Ends when unused for so many days, from 1 to 365. Without it 90.") pub days: u64 = 90,
+    @kit.Args(about: "Names of rights. Without them the usual ones.") pub rights: Vec<str> = [],
+    @kit.Args(about: "True for a token that only reads") pub read_only: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "revoke_session", about: "Signs a device or a token out at once.")
+pub struct ApiRevokeSession { @kit.Args(about: "Id of the device or token", required: true) pub session: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_waiting", about: "Lists programs that show a code and wait for somebody to approve them.")
+pub struct ApiListWaiting {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "answer_waiting", about: "Approves or declines a program that shows this code.")
+pub struct ApiAnswerWaiting {
+    @kit.Args(about: "The code that the program shows", required: true) pub code: str = "",
+    @kit.Args(about: "What it may do. Without it `person`, everything that you may.", choices: "read|supervised|edits|auto|full|person") pub level: str = "person",
+    @kit.Args(about: "True to decline it") pub decline: bool = false,
+}
+
+pub fn api_access_ops() -> Vec<ApiOp> {
+    [
+        api_op("list_links", ApiListLinks.entry(), "access.read")
+        api_op("make_link", ApiMakeLink.entry(), "access.write", "Made a link for a device")
+        api_op("revoke_link", ApiRevokeLink.entry(), "access.write", "Took a link back")
+        api_op("list_sessions", ApiListSessions.entry(), "access.read")
+        api_op("make_token", ApiMakeToken.entry(), "access.write", "Made a token")
+        api_op("revoke_session", ApiRevokeSession.entry(), "access.write", "Signed out a device")
+        api_op("list_waiting", ApiListWaiting.entry(), "access.read")
+        api_op("answer_waiting", ApiAnswerWaiting.entry(), "access.write", "Answered a program that waits")
+    ]
+}
+
+pub fn World.api_access_do(mut w: World, q: Req, name: str, args: str) -> Option<Result<Told, str>> needs { Change } {
+    .Some(match name {
+        "list_links" => .Ok(w.api_list_links(q))
+        "make_link" => w.api_make_link(q, args)
+        "revoke_link" => w.api_revoke_link(q, args)
+        "list_sessions" => .Ok(w.api_list_sessions(q))
+        "make_token" => w.api_make_token(q, args)
+        "revoke_session" => w.api_revoke_session(q, args)
+        "list_waiting" => .Ok(w.api_list_waiting())
+        "answer_waiting" => w.api_answer_waiting(q, args)
+        _ => return .None
+    })
+}
+
+@derive(std.Json)
+priv struct ApiLink { id: str, label: str, rights: str, made: str, until: str }
+
+priv fn World.api_list_links(w: World, q: Req) -> Told needs { std.sys.Clock } {
+    let list: Vec<ApiLink> = []
+    let lines: Vec<str> = []
+    for p in w.open_pairings("device", q.user) {
+        lines.push("${p.key()}  ${if p.label.is_empty() { "no name" } else { p.label }}  ${p.rights.len()} rights  until ${audit_time(p.until)}")
+        list.push(ApiLink { id: p.key(), label: p.label.clone(), rights: "${p.rights.len()} of ${RIGHTS.len()}", made: audit_time(p.made), until: audit_time(p.until) })
+    }
+    Told { text: if lines.is_empty() { "No open links." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) }
+}
+
+@derive(std.Json)
+priv struct ApiMadeLink { id: str, code: str, link: str, until: str }
+
+priv fn World.api_make_link(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiMakeLink>(args)?
+    if a.minutes < 1 || a.minutes > 1440 { return .Err("A link lives from 1 to 1440 minutes.") }
+    let g = w.grant_from(Req { sent: [("preset", if a.rights == "read" { "read" } else { "usual" })], ..q.clone() })?
+    let origin = if a.address.trim().is_empty() { w.origin.clone() } else { w.read_address(a.address)? }
+    let until = now() + a.minutes * 60_000
+    let code = w.add_pairing(Pairing { id: "", kind: "device", user: q.user.clone(), label: short(one_line(a.label.trim()), 60), limited: g.limited, rights: g.rights, within: g.within, only: g.only, ends: g.ends, until })
+    let made = ApiMadeLink { id: sha256(code)[0..16].clone(), code: code.clone(), link: pair_link(origin, code), until: audit_time(until) }
+    .Ok(Told { text: "${made.link}\nCode ${shown_code(made.code)}, until ${made.until}. It works once.", data: std.json.encode(made) })
+}
+
+priv fn World.api_revoke_link(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiRevokeLink>(args)?
+    match w.revoke_pairing("device", q.user, a.link.trim()) { .Some(_) => .Ok(Told { text: "Taken back." }), .None => .Err("There is no open link ${a.link}.") }
+}
+
+@derive(std.Json)
+priv struct ApiSession { id: str, name: str, kind: str, rights: str, level: str, address: str, last_used: str, until: str, this_one: bool }
+
+priv fn World.api_list_sessions(w: World, q: Req) -> Told needs { std.sys.Clock } {
+    let list: Vec<ApiSession> = []
+    let lines: Vec<str> = []
+    for s in w.sessions_of(q.user) {
+        let kind = if s.kind.is_empty() { "browser" } else { s.kind.clone() }
+        lines.push("${s.key()}  $kind  ${s.name()}  ${s.rights_text()}  last used ${audit_time(s.seen)}${if s.id == q.session { "  (this one)" } else { "" }}")
+        list.push(ApiSession { id: s.key(), name: s.name(), kind, rights: s.rights_text(), level: w.app_level(s.id), address: s.ip.clone(), last_used: audit_time(s.seen), until: audit_time(s.until), this_one: s.id == q.session })
+    }
+    Told { text: std.text.join(lines, "\n"), data: std.json.encode(list) }
+}
+
+priv fn World.api_make_token(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiMakeToken>(args)?
+    if a.label.trim().is_empty() { return .Err("Say what the token is for.") }
+    if a.days < 1 || a.days > 365 { return .Err("A token lives from 1 to 365 days without use.") }
+    let sent: Vec<(str, str)> = [("preset", if a.read_only { "read" } else if a.rights.is_empty() { "usual" } else { "chosen" })]
+    for r in a.rights {
+        if !all_rights().contains(r) { return .Err("There is no right $r. The rights are: ${std.text.join(all_rights(), ", ")}.") }
+        sent.push(("right", r.clone()))
+    }
+    let g = w.grant_from(Req { sent, ..q.clone() })?
+    let word = w.open_session(NewSession { user: q.user.clone(), kind: "token", label: short(one_line(a.label.trim()), 80), limited: g.limited, rights: g.rights, within: g.within, only: g.only, ends: g.ends, days: a.days })
+    .Ok(Told { text: word.clone(), data: "{\"id\":\"${sha256(word)[0..16]}\",\"token\":\"$word\"}" })
+}
+
+priv fn World.api_revoke_session(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiRevokeSession>(args)?
+    for s in w.sessions_of(q.user) {
+        if s.key() != a.session.trim() { continue }
+        w.close_session(s.id)
+        return .Ok(Told { text: "Signed out ${s.name()}." })
+    }
+    .Err("There is no device or token ${a.session}.")
+}
+
+@derive(std.Json)
+priv struct ApiWaiting { code: str, name: str, since: str }
+
+priv fn World.api_list_waiting(w: World) -> Told needs { std.sys.Clock } {
+    let list: Vec<ApiWaiting> = []
+    let lines: Vec<str> = []
+    let at = now()
+    w.apps.asks.for_each({ _, a => if !a.device.is_empty() && a.done is .Open && a.at + APP_ASK_MS > at {
+        lines.push("${shown_code(a.word)}  ${a.name}  since ${audit_time(a.at)}")
+        list.push(ApiWaiting { code: shown_code(a.word), name: a.name.clone(), since: audit_time(a.at) })
+    } })
+    Told { text: if lines.is_empty() { "Nothing waits." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) }
+}
+
+priv fn World.api_answer_waiting(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiAnswerWaiting>(args)?
+    // An app must not make another one that may do more than itself.
+    if w.app_ceiling(q.session) != .Full { return .Err("This app may not approve programs.") }
+    let id = w.ask_with_word(a.code)
+    if id.is_empty() { return .Err("No program waits with the code ${short(a.code, 20)}.") }
+    if a.decline {
+        let _ = w.answer_app(id, .None)?
+        return .Ok(Told { text: "Declined." })
+    }
+    let g = w.app_grant(q.session, a.level, "")?
+    let _ = w.answer_app(id, .Some(g))?
+    .Ok(Told { text: "Approved. The program is signed in now." })
+}

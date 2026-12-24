@@ -1,0 +1,128 @@
+/// Events for programs outside of Noe: polls, streams and signed webhooks.
+namespace journey
+
+pub fn outside_events(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } fails { Fault } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
+    defer std.sys.Net.close_quiet(move listener)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(listener) catch { e => fail Fault.Wrong("no port: $e") }}/hook"
+    let memory = std.sync.Mutex.new<HookMemory>(HookMemory {})
+    defer drop_ear(move memory)
+    let done = std.sync.Atomic.new<bool>(false)
+    let ended: Result<(), Fault> = .Ok(())
+    scope {
+        let server = fork { serve_ear(listener, memory, done) }
+        defer server.join_ok()
+        defer done.store(true, .Release)
+        ended = try event_steps_outside(mut b, mut w, base, memory)
+    }
+    ended?
+}
+priv fn drop_ear(move m: std.sync.Mutex<HookMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+priv fn event_ask(w: World, token: str, method: str, params: str) -> str needs { Drive } fails { Fault } {
+    let got = w.command(by_token(token), "/mcp", "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}", "")?
+    if got.status != 200 { fail Fault.Wrong("$method answered ${got.status}: ${brain.short(got.text, 300)}") }
+    got.text.clone()
+}
+
+/// Starts a thread and takes it back before a server has it, so that a turn ends without a model.
+priv fn short_turn(w: World, token: str, words: str) -> str needs { Drive } fails { Fault } {
+    let made = w.command(by_token(token), "/api/start_thread", "{\"message\":\"$words\"}", "")?
+    let id = json_at(made.text, "id")?
+    let _ = w.command(by_token(token), "/api/stop_thread", "{\"thread\":\"$id\"}", "")?
+    id
+}
+
+priv fn hook_heard(memory: std.sync.Mutex<HookMemory>, what: str, count: u64) -> Vec<HookGot> needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    loop {
+        let all: Vec<HookGot> = memory.with({ mut m => m.got.clone() })
+        if all.len() >= count { return all }
+        if ticks() > end { fail Fault.Wrong("waited 15 seconds: $what. There are ${all.len()} messages and not $count") }
+        nap(50)
+        continue
+    }
+}
+
+priv const EAR_SECRET: str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+
+priv fn event_steps_outside(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<HookMemory>) needs { Drive } fails { Fault } {
+    b.step("No server takes work, so turns end without a model")?
+    b.open("about:blank")?
+    w.brain_env.push("NOE_WEBHOOK_HOSTS=127.0.0.1")
+    w.brain_env.push("NOE_WEBHOOK_RETRY_MS=400")
+    w.restart_brain()?
+    b.enter(w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Listener&days=5&preset=usual")?
+    let at = made.text.find("noe_") catch { _ => fail Fault.Wrong("There is no token: ${made.text}") }
+    let token = made.text[at..at + 68].clone()
+
+    b.step("The kinds of events, and what happened since the last question")?
+    let kinds = event_ask(w, token, "events/list", "{}")?
+    for name in ["thread.run_settled", "thread.needs_input", "thread.guest_request", "pr.watch_wake", "workflow.run_started", "workflow.run_ended"] { if !kinds.contains("\"$name\"") { fail Fault.Wrong("The kind $name is missing") } }
+    let start = json_at(event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":null}")?, "result.cursor")?
+    let first = short_turn(w, token, "The first of three")?
+    let news = event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":\"$start\"}")?
+    must_be("The thread", json_at(news, "result.events.0.data.threadId")?, first)?
+    must_be("The outcome", json_at(news, "result.events.0.data.outcome")?, "cancelled")?
+    must_be("Something is lost", json_at(news, "result.truncated")?, "false")?
+    let next = json_at(news, "result.cursor")?
+    must_be("An event comes twice", json_at(event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":\"$next\"}")?, "result.events.0.eventId")?, "")?
+    must_be("A place from before a restart", json_at(event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":\"1.1\"}")?, "result.truncated")?, "true")?
+    let other = event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":\"$start\",\"arguments\":{\"threadIds\":[\"th_other\"]}}")?
+    must_be("An event of another thread", json_at(other, "result.events.0.eventId")?, "")?
+
+    b.step("A stream says that it lives, repeats what was missed, and beats")?
+    let c = std.sys.command("curl")
+    c.args = ["-sN", "--max-time", "4", "-H", "Authorization: Bearer $token", "-H", "Content-Type: application/json", "-d", "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"events/stream\",\"params\":{\"name\":\"thread.run_settled\",\"cursor\":\"$start\",\"heartbeatMs\":1000}}", "${w.origin}/mcp"]
+    let flow = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("curl does not start: $e") }
+    let said = std.text.from_utf8_lossy(flow.stdout.view_of())
+    for part in ["notifications/events/active", first, "notifications/events/heartbeat", "\"io.modelcontextprotocol/subscriptionId\":9"] { if !said.contains(part) { fail Fault.Wrong("The stream lacks $part: ${brain.short(said, 800)}") } }
+
+    b.step("A webhook needs https, a public address, a good secret and an answer")?
+    for bad in ["http://example.com/hook", "https://10.0.0.1/hook", "https://127.0.0.2/hook"] {
+        let no = event_ask(w, token, "events/subscribe", "{\"name\":\"thread.run_settled\",\"delivery\":{\"mode\":\"webhook\",\"url\":\"$bad\",\"secret\":\"$EAR_SECRET\"}}")?
+        must_be("The answer to $bad", json_at(no, "error.code")?, "-32602")?
+    }
+    must_be("A short secret", json_at(event_ask(w, token, "events/subscribe", "{\"name\":\"thread.run_settled\",\"delivery\":{\"mode\":\"webhook\",\"url\":\"$base\",\"secret\":\"whsec_c2hvcnQ=\"}}")?, "error.code")?, "-32602")?
+    memory.with({ mut m => m.deaf = true })
+    must_be("A receiver that does not repeat the word", json_at(event_ask(w, token, "events/subscribe", "{\"name\":\"thread.run_settled\",\"delivery\":{\"mode\":\"webhook\",\"url\":\"$base?deaf\",\"secret\":\"$EAR_SECRET\"}}")?, "error.data.reason")?, "challenge_failed")?
+    memory.with({ mut m =>
+        m.deaf = false
+        m.got = []
+    })
+
+    b.step("Signed events, one after the other, again after a failure, for an hour at most")?
+    let sub = event_ask(w, token, "events/subscribe", "{\"name\":\"thread.run_settled\",\"ttlMs\":90000000,\"delivery\":{\"mode\":\"webhook\",\"url\":\"$base\",\"secret\":\"$EAR_SECRET\"}}")?
+    must_be("The lease", json_at(sub, "result.ttlMs")?, "3600000")?
+    let hello = hook_heard(memory, "the question of the start", 1)?
+    if !hello[0].is_signed(EAR_SECRET) || !hello[0].id.starts_with("msg_verification_") { fail Fault.Wrong("The question is not signed: ${hello[0].sign}") }
+    memory.with({ mut m => m.fail = 1 })
+    let second = short_turn(w, token, "The second of three")?
+    let third = short_turn(w, token, "The last of three")?
+    let all = hook_heard(memory, "two events and one repeat", 4)?
+    if all[1].id != all[2].id || !all[1].body.contains(second) || !all[3].body.contains(third) { fail Fault.Wrong("The order is wrong: ${all[1].body} ${all[2].body} ${all[3].body}") }
+    for g in all { if !g.is_signed(EAR_SECRET) || g.lease != json_at(sub, "result.id")? { fail Fault.Wrong("A message has a wrong signature or subscription") } }
+    if all[1].is_signed("whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") { fail Fault.Wrong("Every secret fits") }
+
+    b.step("Missions tell when they begin and end")?
+    let from = json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\",\"cursor\":null}")?, "result.cursor")?
+    let begun = w.command(by_token(token), "/api/do/m", "{\"goal\":\"Count the boats\"}", "")?
+    let mission = json_at(begun.text, "url")?.replace("/m/", "")
+    must_be("The mission", json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\",\"cursor\":\"$from\"}")?, "result.events.0.data.workflowRunId")?, mission)?
+
+    b.step("When the access of the app ends, its webhook hears it last")?
+    memory.with({ mut m => m.got = [] })
+    b.open("${w.origin}/settings/devices")?
+    b.click_and_answer("devices.revoke", true, .Gone("Listener"), "Listener")?
+    let last = hook_heard(memory, "the end of the subscription", 1)?
+    if !last[0].id.starts_with("msg_terminated_") || !last[0].body.contains("-32024") { fail Fault.Wrong("The last message is ${last[0].body}") }
+
+    b.step("The servers take work again")?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+}

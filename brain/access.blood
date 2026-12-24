@@ -196,6 +196,7 @@ pub fn World.session_with(w: World, word: str, token: bool) -> Option<str> needs
 pub fn World.close_session(mut w: World, id: str) needs { store.Db } {
     let .Some(s) = w.sessions.rows.get_cloned(id) else { return }
     w.sessions.drop(id)
+    w.drop_prefs(.Device(id.clone()))
     w.touch_sessions(s.user)
 }
 
@@ -220,7 +221,10 @@ pub fn World.use_session(mut w: World, id: str, agent: str, ip: str) needs { Cha
 /// How exactly the time of the last use is known.
 priv const USED_MS: u64 = 300_000
 
-pub fn World.touch_sessions(mut w: World, user: str) { w.touch("sessions:${person_key(user)}") }
+pub fn World.touch_sessions(mut w: World, user: str) {
+    w.touch("sessions:${person_key(user)}")
+    w.touch("apps:${person_key(user)}")
+}
 
 /// What a session may do in a workspace: the rights of the role of its person, without what the session does not have.
 pub fn World.rights_in(w: World, session: str, workspace: str) -> Vec<str> needs { std.sys.Clock } {
@@ -261,9 +265,16 @@ priv fn rule(address: str, right: str, words: str = "") -> AccessRule {
 /// `*` is one part of an address, and `**` is all the rest. The first line that fits counts, so the narrow ones come first.
 /// Other features add their lines above the mark at the end.
 pub fn access_rules() -> Vec<AccessRule> {
-    [
+    let all: Vec<AccessRule> = [
         // What belongs to the person who asks.
         rule("POST /auth/logout", OWN)
+        rule("GET /api", OWN)
+        rule("POST /reports/*/send", "threads.write", "Filed a report about Noe")
+        rule("POST /reports/**", "threads.write", "Declined a report about Noe")
+        rule("GET /settings/reports", "servers.manage")
+        rule("POST /settings/reports/**", "servers.manage", "Changed when agents file reports")
+        rule("POST /mcp", OWN)
+        rule("POST /connect/*", "access.write", "Connected an app")
         rule("POST /notify/**", OWN)
         rule("POST /activity/**", OWN)
         rule("POST /palette/**", OWN)
@@ -305,6 +316,11 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/devices/*/deny", "access.write", "Turned a new device away")
         rule("POST /settings/devices/approval", "people.write", "Changed whether new devices need approval")
         rule("POST /settings/devices/**", "access.write")
+        rule("GET /settings/import", "servers.manage")
+        rule("POST /settings/import/scan/*", "servers.manage")
+        rule("POST /settings/import/**", "servers.manage", "Imported conversations")
+        rule("GET /settings/apps", "access.read")
+        rule("POST /settings/apps/**", "access.write", "Made a one-time code for an app")
         rule("GET /settings/people", "access.read")
         rule("POST /settings/add", "people.write", "Let a person in")
         rule("POST /settings/remove", "people.write", "Removed a person")
@@ -653,6 +669,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /api/fleet/spend", "settings.write", "Sent charges of another program")
         // New lines go above this one.
     ]
+    all.append_move(api_rules())
+    all
 }
 
 priv fn AccessRule.fits(r: AccessRule, post: bool, path: Vec<str>) -> bool {
@@ -684,6 +702,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
         "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
         "menu" => if id == "t" || id == "file" || id == "link" { next } else { "" }
         "asks" => match w.asks.find(id) { .Some(a) => a.thread.clone(), .None => "" }
+        "reports" => match w.reports.find(id) { .Some(r) => r.thread.clone(), .None => "" }
         _ => ""
     }
 }
@@ -701,6 +720,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     if s.kind == "guest" { return w.guest_refusal(s, q.path, post) }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }
+    if post && w.app_only_ops(q.session, q.path) { return .Some("This app may only use the tools of Noe. A person can give it full access.") }
     let have = w.rights_in(q.session, q.workspace)
     if rule.right == OWN || have.contains(rule.right) { return .None }
     .Some(w.why_not(q, s, rule.right))
@@ -728,7 +748,8 @@ priv fn topic_right(kind: str) -> str {
         "mine" | "devices" | "look" | "keys" | "keylist" => OWN
         "browse" => "settings.write"
         "project" | "clone" => "threads.read"
-        "sessions" => "access.read"
+        "sessions" | "apps" => "access.read"
+        "chat-import" | "reports" => "servers.manage"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"

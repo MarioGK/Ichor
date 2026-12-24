@@ -194,6 +194,7 @@ priv fn World.dismiss_guest_proposal(mut w: World, p: GuestProposal) needs { Cha
         x.decided = at
         x.files = []
     })
+    w.outside_milestone(Milestone { name: "thread.guest_request_resolved", thread: p.thread.clone(), actor: "user", more: [("requestId", p.id.clone()), ("resolution", "dismissed")] })
 }
 
 /// Whether this thread has unapproved guest proposals waiting for the owner.
@@ -286,6 +287,7 @@ pub fn World.guest_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
             })
             for fid in p.files { let _ = w.files.edit(fid, { mut x => x.sent = true }) }
             w.say(t.id, .Person, "guest:${p.name}", p.text, p.files)
+            w.outside_milestone(Milestone { name: "thread.guest_request_resolved", thread: t.id.clone(), actor: "user", more: [("requestId", pid.clone()), ("resolution", "sent")] })
             w.touch("guest-requests:${t.id}")
             w.touch("guest-proposals:${t.id}")
             w.touch("side")
@@ -631,6 +633,7 @@ pub fn World.guest_submit_act(mut w: World, q: Req) -> Reply needs { Change } {
     for f in files { fids.push(f.id.clone()) }
     let guest_name = match w.sessions.find(q.session) { .Some(s) => s.label.clone(), .None => "Guest" }
     let id = new_id("gp")
+    w.outside_milestone(Milestone { name: "thread.guest_request", thread: thread.clone(), actor: "guest", more: [("requestId", id.clone())] })
     w.guest_proposals.put(GuestProposal {
         id, workspace: t.workspace.clone(), thread: thread.clone(), session: q.session.clone(),
         name: guest_name, text, files: fids, status: "pending", at: now(),

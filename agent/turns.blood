@@ -136,6 +136,8 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
         let cur_path = env_get(env, "PATH")
         env = with_env(env, "PATH", if cur_path.is_empty() { dev_bin } else { "$dev_bin:$cur_path" })
     }
+    // Scripts find their own thread and its folder.
+    env = with_env(env, "NOE_FOLDER", folder.path)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
     env = endpoint_env(env, turn.endpoints)
     let launch: Vec<str> = []

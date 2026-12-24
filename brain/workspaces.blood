@@ -82,7 +82,7 @@ pub fn World.may_enter(w: World, user: str, workspace: str) -> bool {
 }
 
 /// The workspace that a browser gets: the one it wants, or the first one that is open to the person.
-priv fn World.place_for(w: World, session: str, user: str, wanted: str) -> Option<str> {
+pub fn World.place_for(w: World, session: str, user: str, wanted: str) -> Option<str> {
     if w.session_enters(session, user, wanted) { return .Some(wanted.clone()) }
     for id in w.workspace_ids() { if w.session_enters(session, user, id) { return .Some(id.clone()) } }
     .None
@@ -121,6 +121,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "asks" => match w.asks.find(id) { .Some(a) => if a.thread.is_empty() { .Some(a.workspace.clone()) } else { w.workspace_of_thread(a.thread) }, .None => .None }
+        "reports" => match w.reports.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "image" => w.workspace_of_file(id)
         "page" => match w.items.find(id) { .Some(i) => w.workspace_of_thread(i.thread), .None => .None }
         "settings" => {
@@ -150,10 +151,10 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "linked" => return match w.links.find(split_part(rest).0) { .Some(l) => .Some(l.workspace.clone()), .None => .None }
         "noes" => return .Some(workspace_id(rest))
         "details" => w.workspace_of_thread(id)
-        "sidelist" | "archive" | "welcome" | "import" | "simulators" => .Some(workspace_id(id))
+        "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "simulators" => .Some(workspace_id(id))
         // These name the workspace itself.
         "endpoints" => .Some(workspace_id(id))
-        "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "reports" | "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
         "flows" => .Some(id.clone())
         "forges" | "pulls" | "pull" => .Some(id.clone())
         "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
@@ -270,7 +271,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
     match kind {
         // These belong to one person.
         "screen" | "mine" | "browse" | "reach" => return id == sha256(user)
-        "devices" | "look" | "notice" | "sessions" | "keys" | "keylist" | "joins" => return id == person_key(user)
+        "devices" | "look" | "notice" | "sessions" | "apps" | "keys" | "keylist" | "joins" => return id == person_key(user)
         "orders" => return false
         "details" => if split_part(rest).1 != person_key(user) { return false }
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }

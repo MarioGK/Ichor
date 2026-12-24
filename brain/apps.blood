@@ -1,0 +1,389 @@
+/// Programs of others sign in here: OAuth 2.1 for MCP clients, and the same page for the command line `noe`.
+///
+/// An app names itself and its address to return to (`/oauth/register`), and gets a client id that contains just that, so
+/// nothing is kept for strangers. `/oauth/authorize` and `/oauth/device` make a request that lives for ten minutes, and
+/// sends the browser to `/connect/<id>`. There a person who is signed in, or somebody with a one-time code, chooses a
+/// level. The app then gets a token: a session of the kind `agent` with the rights of that level, for 30 days.
+///
+/// Everything here but the session is only in memory. A restart of the brain means to begin the sign-in again.
+namespace brain
+
+/// How long a request, a code and a one-time code live, and a sign-in of an app.
+pub const APP_ASK_MS: u64 = 600_000
+priv const APP_CODE_MS: u64 = 60_000
+pub const APP_DAYS: u64 = 30
+/// At most so many open requests, and requests of strangers in a minute.
+priv const APP_ASKS: u64 = 500
+priv const APP_RATE: u64 = 240
+pub const APP_BYTES: u64 = 16_384
+
+/// What a person can allow an app. The level is also the most that a thread which it starts may do by itself.
+pub struct AppLevel { pub id: str, pub name: str, pub about: str, pub rights: Vec<str> }
+
+pub fn app_levels() -> Vec<AppLevel> {
+    let work: Vec<str> = ["threads.read", "threads.write", "files.read", "diagnostics.read"]
+    let full: Vec<str> = work.clone()
+    for r in ["files.write", "git.write", "source.write", "settings.write", "browser.use"] { full.push(r.clone()) }
+    [
+        AppLevel { id: "read", name: "Read only", about: "Reads projects, threads and models. Cannot start, write or change anything.", rights: ["threads.read", "diagnostics.read"] }
+        AppLevel { id: "supervised", name: "Supervised", about: "Starts threads that ask before commands and changes of files.", rights: work.clone() }
+        AppLevel { id: "edits", name: "Auto-accept edits", about: "Threads change files by themselves and ask before anything else.", rights: work.clone() }
+        AppLevel { id: "auto", name: "Auto", about: "Threads decide by themselves and ask when something looks risky.", rights: work.clone() }
+        AppLevel { id: "full", name: "Full access", about: "Threads run commands and change files without asking. The app also manages projects, routines and missions.", rights: full }
+    ]
+}
+/// Only for the command line of the person, which stands for them.
+pub fn cli_level() -> AppLevel { AppLevel { id: "person", name: "Everything that I may do", about: "For your own computer. Secrets, servers and people too, as far as you may.", rights: usual_rights() } }
+
+pub fn app_level_named(id: str) -> Option<AppLevel> {
+    for l in app_levels() { if l.id == id { return .Some(l.clone()) } }
+    if id == "person" { .Some(cli_level()) } else { .None }
+}
+
+/// The level of a session. Empty for browsers and plain tokens.
+pub fn World.app_level(w: World, session: str) -> str { w.pref(.Device(session.clone()), "app.level") }
+
+/// The most that threads may do by themselves when this session starts them or writes to them. Only apps have a limit.
+pub fn World.app_ceiling(w: World, session: str) -> wire.Mode {
+    match w.app_level(session) { "read" | "supervised" => .Ask, "edits" => .Edits, "auto" => .Auto, _ => .Full }
+}
+
+/// Why an app may not work with this thread, or empty. Otherwise it could do more through a thread than it may itself.
+pub fn World.app_stops_at(w: World, session: str, t: Thread) -> str {
+    let (most, its) = (w.app_ceiling(session), w.mode_of(t))
+    if its.rank() <= most.rank() { "" } else { "This thread has the permission \"${mode_name(its)}\", and this app only \"${mode_name(most)}\". A person can connect the app again with another level." }
+}
+
+/// An app below full access uses the operations and nothing else: pages could give a thread more permission.
+pub fn World.app_only_ops(w: World, session: str, path: Vec<str>) -> bool {
+    let first = path.get_cloned(0) ?? ""
+    let operation = first == "api" && path.len() == 2 && w.api_named(path[1]).is_some()
+    w.app_ceiling(session) != .Full && !operation && first != "mcp"
+}
+
+/// What was allowed: whose sign-in it is and what it may.
+pub struct AppGrant { pub user: str, pub level: str, pub rights: Vec<str>, pub within: Vec<str>, pub ends: u64 = 0 }
+
+pub enum AppState { Open, Granted(AppGrant), Denied }
+
+/// A sign-in that somebody started. `device` is the SHA-256 of the word that a program without an own address shows.
+pub struct AppAsk {
+    pub id: str, pub name: str, pub at: u64,
+    pub client: str = "", pub redirect: str = "", pub challenge: str = "", pub state: str = "",
+    pub device: str = "", pub word: str = "", pub polled: u64 = 0,
+    pub done: AppState = AppState.Open,
+}
+pub struct AppCode { pub grant: AppGrant, pub client: str, pub name: str, pub redirect: str, pub challenge: str, pub at: u64 }
+/// A one-time code that approves a sign-in in a browser where nobody is signed in.
+pub struct AppPass { pub grant: AppGrant, pub until: u64 }
+
+pub struct AppDesk {
+    pub asks: Map<str, AppAsk> = Map.new(),
+    pub codes: Map<str, AppCode> = Map.new(),
+    pub passes: Map<str, AppPass> = Map.new(),
+    pub minute: u64 = 0,
+    pub count: u64 = 0,
+}
+
+/// Strangers come here, so the length and the rate are checked before anything is read.
+pub fn World.app_door(mut w: World, req: http.Request) -> Option<(u16, str)> needs { std.sys.Clock } {
+    let minute = now() / 60_000
+    if w.apps.minute != minute {
+        w.apps.minute = minute
+        w.apps.count = 0
+    }
+    w.apps.count += 1
+    if w.apps.count > APP_RATE { return .Some((429, "Too many sign-ins in one minute.")) }
+    let size = std.num.parse_u64(req.header("content-length") ?? "") ?? 0
+    if size > APP_BYTES || req.header("transfer-encoding").is_some() { return .Some((413, "The request is too long.")) }
+    .None
+}
+
+priv fn World.tidy_apps(mut w: World) needs { std.sys.Clock } {
+    let at = now()
+    for id in w.apps.asks.keys() { if w.apps.asks.get_view(id) is .Some(a) { if a.at + APP_ASK_MS < at { let _ = w.apps.asks.remove(id) } } }
+    for id in w.apps.codes.keys() { if w.apps.codes.get_view(id) is .Some(c) { if c.at + APP_CODE_MS < at { let _ = w.apps.codes.remove(id) } } }
+    for id in w.apps.passes.keys() { if w.apps.passes.get_view(id) is .Some(p) { if p.until < at { let _ = w.apps.passes.remove(id) } } }
+}
+
+// --- Who asks ---
+
+@derive(std.Json)
+priv struct AppClient { n: str = "", r: Vec<str> = [] }
+
+priv fn client_word(c: AppClient) -> str { "noe-${std.enc.base64_str(std.json.encode(c), .UrlNoPad)}" }
+priv fn read_client(id: str) -> Option<AppClient> {
+    if !id.starts_with("noe-") || id.len() > 6000 { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id[4..id.len()]), .UrlNoPad) catch { _ => return .None }
+    let text = std.text.from_utf8(bytes) catch { _ => return .None }
+    let c = std.json.decode<AppClient>(text) catch { _ => return .None }
+    .Some(c)
+}
+
+/// Whether an address may get a code: https, a program on the same computer, or the own scheme of an app.
+priv fn good_redirect(url: str) -> bool {
+    if url.is_empty() || url.len() > 1000 || url.contains("#") || host_of_url(url).contains("@") { return false }
+    for i in 0..url.len() { if url.byte(i) <= 32 || url.byte(i) == 127 || url.byte(i) == '"' || url.byte(i) == '\\' { return false } }
+    let at = (try url.find("://")).ok() ?? return false
+    let scheme = std.text.ascii_lower_str(url[0..at].clone())
+    match scheme {
+        "https" => host_of_url(url).len() > 0
+        "http" => app_is_local(url)
+        "javascript" | "data" | "file" | "blob" | "vbscript" | "about" | "ftp" | "ws" | "wss" => false
+        _ => scheme.len() > 1
+    }
+}
+
+/// Exactly this computer, and at most a port behind it. `http://127.evil.example` and `http://localhost:1@evil.example`
+/// look alike and lead somewhere else.
+priv fn app_is_local(url: str) -> bool {
+    let host = host_of_url(url)
+    for name in ["127.0.0.1", "localhost", "[::1]"] {
+        if host == name { return true }
+        if !host.starts_with("$name:") { continue }
+        let port = host[name.len() + 1..host.len()].clone()
+        let n: Option<u64> = try std.num.parse_u64(port)
+        if n is .Some(p) { return p > 0 && p < 65_536 }
+    }
+    false
+}
+
+/// A program on the same computer takes any free port, so the port is not compared there.
+priv fn same_redirect(known: str, asked: str) -> bool {
+    if known == asked { return true }
+    if !app_is_local(known) || !app_is_local(asked) { return false }
+    known.replace(host_of_url(known), "").len() > 0 && no_port(known) == no_port(asked)
+}
+priv fn no_port(url: str) -> str {
+    let host = host_of_url(url)
+    let cut = host.len()
+    if (try host.find("]:")).ok() is .Some(at) { cut = at + 1 } else if !host.starts_with("[") { cut = (try host.find(":")).ok() ?? host.len() }
+    url.replace(host, host[0..cut])
+}
+
+// --- The addresses ---
+
+priv fn oauth_error(status: u16, code: str, text: str) -> http.Response { api_json(status, "{\"error\":${std.json.encode(code)},\"error_description\":${std.json.encode(text)}}") }
+
+/// Where a client finds everything else.
+pub fn well_known(config: Config, what: str) -> http.Response {
+    let o = config.origin
+    match what {
+        "oauth-protected-resource" => api_json(200, "{\"resource\":${std.json.encode("$o/mcp")},\"authorization_servers\":[${std.json.encode(o)}],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Noe\"}")
+        "oauth-authorization-server" | "openid-configuration" => api_json(200, "{\"issuer\":${std.json.encode(o)},\"authorization_endpoint\":${std.json.encode("$o/oauth/authorize")},\"token_endpoint\":${std.json.encode("$o/oauth/token")},\"registration_endpoint\":${std.json.encode("$o/oauth/register")},\"revocation_endpoint\":${std.json.encode("$o/oauth/revoke")},\"device_authorization_endpoint\":${std.json.encode("$o/oauth/device")},\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"$DEVICE_GRANT\"],\"code_challenge_methods_supported\":[\"S256\"],\"token_endpoint_auth_methods_supported\":[\"none\"],\"authorization_response_iss_parameter_supported\":true}")
+        _ => http.Response.status(404)
+    }
+}
+priv const DEVICE_GRANT: str = "urn:ietf:params:oauth:grant-type:device_code"
+
+pub fn oauth_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, req: http.Request, what: str, query: Vec<(str, str)>, post: bool) -> http.Response needs { Change } {
+    let body = std.bytes.to_str(req.body_bytes()) ?? ""
+    if what == "authorize" && !post { return authorize(world, config, query) }
+    if !post { return http.Response.status(405) }
+    match what {
+        "register" => register_app(body)
+        "device" => {
+            let form = http.Form.parse(body)
+            let name = http.Form.get_cloned(form, "client_name") ?? "A program"
+            start_device(world, config, name)
+        }
+        "token" => {
+            let form = http.Form.parse(body)
+            let done = http.Response.status(500)
+            world.with_mutex { mut w =>
+                w.tidy_apps()
+                done = w.give_token(config, form)
+            }
+            done
+        }
+        "revoke" => {
+            let token = http.Form.get_cloned(http.Form.parse(body), "token") ?? ""
+            world.with_mutex { mut w => if w.session_with(token, true) is .Some(id) { w.close_session(id) } }
+            http.Response.empty(200)
+        }
+        _ => http.Response.status(404)
+    }
+}
+
+priv fn register_app(body: str) -> http.Response needs { std.sys.Clock } {
+    let v = std.json.Value.parse(body) catch { _ => return oauth_error(400, "invalid_client_metadata", "The body is no JSON.") }
+    let urls: Vec<str> = []
+    match jpart(v, "redirect_uris") { .List { items } => { for i in 0..items.len() { urls.push(items[i].as_str() ?? "") } }, _ => {} }
+    if urls.is_empty() || urls.len() > 10 || !urls.all({ u => good_redirect(u) }) { return oauth_error(400, "invalid_redirect_uri", "An address to return to needs https, or a program on the same computer.") }
+    let name = short(one_line(jtext(v, "client_name").trim()), 80)
+    let c = AppClient { n: if name.is_empty() { "An app without a name" } else { name }, r: urls.clone() }
+    api_json(201, "{\"client_id\":${std.json.encode(client_word(c))},\"client_id_issued_at\":${now() / 1000},\"client_name\":${std.json.encode(c.n)},\"redirect_uris\":${std.json.encode(urls)},\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}")
+}
+
+/// The answer to the app, in the address that it named. `iss` tells it who answers.
+priv fn back_to(origin: str, a: AppAsk, fields: Vec<(str, str)>) -> str {
+    let url = a.redirect.clone()
+    url.push(if url.contains("?") { "&" } else { "?" })
+    for f in fields {
+        url.push("${f.0}=")
+        std.url.encode_component(mut url, f.1)
+        url.push("&")
+    }
+    if !a.state.is_empty() {
+        url.push("state=")
+        std.url.encode_component(mut url, a.state)
+        url.push("&")
+    }
+    url.push("iss=")
+    std.url.encode_component(mut url, origin)
+    url
+}
+
+priv fn authorize(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, query: Vec<(str, str)>) -> http.Response needs { Change } {
+    let get = [http.Form.get_cloned(query, "client_id") ?? "", http.Form.get_cloned(query, "redirect_uri") ?? "", http.Form.get_cloned(query, "code_challenge") ?? "", http.Form.get_cloned(query, "resource") ?? ""]
+    // Without a known app and address nobody is sent anywhere.
+    let .Some(client) = read_client(get[0]) else { return http.Response.html(400, app_notice(config, "This app is not known", "It has to register first. Remove the connection in the app and add it again.")) }
+    let redirect = if get[1].is_empty() && client.r.len() == 1 { client.r[0].clone() } else { get[1].clone() }
+    if !good_redirect(redirect) || !client.r.any({ r => same_redirect(r, redirect) }) { return http.Response.html(400, app_notice(config, "This sign-in does not fit", "${client.n} wants to go back to an address that it did not name before.")) }
+    let ask = AppAsk { id: random_hex(16), name: client.n.clone(), at: now(), client: sha256(get[0]), redirect, challenge: get[2].clone(), state: http.Form.get_cloned(query, "state") ?? "" }
+    if http.Form.get_cloned(query, "response_type") != .Some("code") { return went_back(config, ask, "unsupported_response_type") }
+    if ask.challenge.len() != 43 || http.Form.get_cloned(query, "code_challenge_method") != .Some("S256") { return went_back(config, ask, "invalid_request") }
+    if !get[3].is_empty() && get[3] != "${config.origin}/mcp" && get[3] != config.origin && get[3] != "${config.origin}/" { return went_back(config, ask, "invalid_target") }
+    let kept = false
+    world.with_mutex { mut w =>
+        w.tidy_apps()
+        if w.apps.asks.len() < APP_ASKS {
+            w.apps.asks.insert(ask.id.clone(), ask.clone())
+            kept = true
+        }
+    }
+    if !kept { return went_back(config, ask, "temporarily_unavailable") }
+    http.Response.empty(302).with_header("Location", "/connect/${ask.id}")
+}
+priv fn went_back(config: Config, ask: AppAsk, code: str) -> http.Response { http.Response.empty(302).with_header("Location", back_to(config.origin, ask, [("error", code.clone())])) }
+
+/// Letters that nobody mixes up: without 0, 1, I, L and O.
+priv const PLAIN_SIGNS: str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+priv fn plain_code(n: u64) -> str needs { std.sys.Random } {
+    let out = ""
+    while out.len() < n {
+        let two = random_hex(1)
+        let at = (std.num.parse_u64_radix(two, 16) ?? 255)
+        // Leaving the rest out keeps every sign as likely as the others.
+        if at >= 248 { continue }
+        out.push(PLAIN_SIGNS[at % 31..at % 31 + 1])
+    }
+    out
+}
+priv fn clean_word(text: str) -> str { std.text.ascii_upper_str(text.replace("-", "").replace(" ", "").trim().clone()) }
+pub fn shown_code(code: str) -> str { if code.len() == 12 { "${code[0..4]}-${code[4..8]}-${code[8..12]}" } else { "${code[0..4]}-${code[4..code.len()]}" } }
+
+/// For a program that cannot open an address of its own, such as `noe` over SSH.
+priv fn start_device(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, name: str) -> http.Response needs { Change } {
+    let secret = random_hex(32)
+    let ask = AppAsk { id: random_hex(16), name: short(one_line(name.trim()), 80), at: now(), device: sha256(secret), word: plain_code(8) }
+    let kept = false
+    world.with_mutex { mut w =>
+        w.tidy_apps()
+        if w.apps.asks.len() < APP_ASKS {
+            w.apps.asks.insert(ask.id.clone(), ask.clone())
+            kept = true
+        }
+    }
+    if !kept { return oauth_error(503, "temporarily_unavailable", "Too many sign-ins are open. Try again in some minutes.") }
+    api_json(200, "{\"device_code\":\"$secret\",\"user_code\":\"${shown_code(ask.word)}\",\"verification_uri\":${std.json.encode("${config.origin}/connect")},\"verification_uri_complete\":${std.json.encode("${config.origin}/connect/${ask.id}")},\"expires_in\":${APP_ASK_MS / 1000},\"interval\":1}")
+}
+
+priv fn World.give_token(mut w: World, config: Config, form: Vec<(str, str)>) -> http.Response needs { Change } {
+    let get = [http.Form.get_cloned(form, "grant_type") ?? "", http.Form.get_cloned(form, "code") ?? "", http.Form.get_cloned(form, "client_id") ?? "", http.Form.get_cloned(form, "code_verifier") ?? "", http.Form.get_cloned(form, "redirect_uri") ?? "", http.Form.get_cloned(form, "device_code") ?? ""]
+    if get[0] == "authorization_code" {
+        // A code works once, also when the rest is wrong.
+        let .Some(c) = w.apps.codes.remove(sha256(get[1])) else { return oauth_error(400, "invalid_grant", "This code was used already or is too old.") }
+        let proven = std.enc.base64_str(std.crypto.sha256(get[3]), .UrlNoPad) == c.challenge
+        if !proven || c.client != sha256(get[2]) || (!get[4].is_empty() && get[4] != c.redirect) { return oauth_error(400, "invalid_grant", "This code belongs to another sign-in.") }
+        return w.app_token(c.grant, c.name)
+    }
+    if get[0] == DEVICE_GRANT {
+        let want = sha256(get[5])
+        for id in w.apps.asks.keys() {
+            let .Some(a) = w.apps.asks.get_cloned(id) else { continue }
+            if a.device.is_empty() || a.device != want { continue }
+            match a.done {
+                .Open => return oauth_error(400, "authorization_pending", "Nobody has approved it yet.")
+                .Denied => {
+                    let _ = w.apps.asks.remove(id)
+                    return oauth_error(400, "access_denied", "The sign-in was declined.")
+                }
+                .Granted(g) => {
+                    let _ = w.apps.asks.remove(id)
+                    return w.app_token(g, a.name)
+                }
+            }
+        }
+        return oauth_error(400, "expired_token", "This sign-in is too old. Start again.")
+    }
+    oauth_error(400, "unsupported_grant_type", "Use a code or a device code.")
+}
+
+priv fn World.app_token(mut w: World, g: AppGrant, name: str) -> http.Response needs { Change } {
+    let ends = now() + APP_DAYS * 86_400_000
+    if g.ends > 0 { ends = std.num.min(ends, g.ends) }
+    let word = w.open_session(NewSession { user: g.user.clone(), kind: "agent", label: name.clone(), limited: true, rights: g.rights.clone(), within: g.within.clone(), days: APP_DAYS, ends })
+    w.set_pref(.Device(sha256(word)), "app.level", g.level)
+    w.touch("apps:${person_key(g.user)}")
+    api_json(200, "{\"access_token\":\"$word\",\"token_type\":\"Bearer\",\"expires_in\":${(ends - now()) / 1000},\"scope\":${std.json.encode(g.level)}}")
+}
+
+// --- Approving ---
+
+/// What a person can give away: the rights of the level, without what this session does not have itself.
+pub fn World.app_grant(w: World, session: str, level: str, within: str) -> Result<AppGrant, str> {
+    let .Some(me) = w.sessions.rows.get_cloned(session) else { return .Err("You are not signed in.") }
+    let .Some(l) = app_level_named(level) else { return .Err("Choose what the app may do.") }
+    let rights = l.rights.clone()
+    if me.limited { rights.retain({ r => me.rights.contains(r) }) }
+    if rights.is_empty() || !me.only.is_empty() { return .Err("This browser may not give that away.") }
+    let places = me.within.clone()
+    if !within.is_empty() {
+        if !w.session_enters(session, me.user, workspace_id(within)) { return .Err("There is no workspace like that.") }
+        places = [within.clone()]
+    }
+    .Ok(AppGrant { user: me.user.clone(), level: l.id.clone(), rights, within: places, ends: me.ends })
+}
+
+/// A code for a browser in which nobody is signed in. Only its SHA-256 is kept.
+pub fn World.make_pass(mut w: World, g: AppGrant) -> str needs { std.sys.Clock, std.sys.Random } {
+    w.tidy_apps()
+    let code = plain_code(12)
+    w.apps.passes.insert(sha256(code), AppPass { grant: g.clone(), until: now() + APP_ASK_MS })
+    code
+}
+
+/// The answer to `/connect/<id>`. Returns the address to go to, or empty when the program is somewhere else.
+pub fn World.answer_app(mut w: World, id: str, grant: Option<AppGrant>) -> Result<str, str> needs { Change } {
+    w.tidy_apps()
+    let .Some(a) = w.apps.asks.get_cloned(id) else { return .Err("This sign-in is too old. Start again in the app.") }
+    if !(a.done is .Open) { return .Err("This sign-in was answered already.") }
+    if !a.device.is_empty() {
+        a.done = match grant { .Some(g) => AppState.Granted(g.clone()), .None => AppState.Denied }
+        w.apps.asks.insert(id.clone(), a)
+        return .Ok("")
+    }
+    let _ = w.apps.asks.remove(id)
+    let .Some(g) = grant else { return .Ok(back_to(w.origin, a, [("error", "access_denied")])) }
+    let code = random_hex(32)
+    w.apps.codes.insert(sha256(code), AppCode { grant: g.clone(), client: a.client.clone(), name: a.name.clone(), redirect: a.redirect.clone(), challenge: a.challenge.clone(), at: now() })
+    .Ok(back_to(w.origin, a, [("code", code)]))
+}
+
+/// The grant of a one-time code. It works once.
+pub fn World.take_pass(mut w: World, code: str) -> Option<AppGrant> needs { std.sys.Clock } {
+    w.tidy_apps()
+    let p = w.apps.passes.remove(sha256(clean_word(code)))?
+    // The person may have been removed since then.
+    if !w.users.has(p.grant.user) { return .None }
+    .Some(p.grant.clone())
+}
+
+/// The request with a code that a person typed.
+pub fn World.ask_with_word(w: World, word: str) -> str {
+    let want = clean_word(word)
+    let found = ""
+    w.apps.asks.for_each({ id, a => if !a.word.is_empty() && a.word == want { found = id.clone() } })
+    found
+}

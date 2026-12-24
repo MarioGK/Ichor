@@ -173,6 +173,7 @@ priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<s
         title: short(one_line(a.title.trim()), 80), bot: bot.clone(), agent: agent.id.clone(), project, parent: by.thread.id.clone(), plan: if a.plan { "on" } else { "" },
     })
     w.say(id, .Bot, bot, task, [])
+    w.mark_way(id, "thread:${by.thread.id}")
     let waits = match w.threads.rows.get_cloned(id) { .Some(t) => t.state == .Queued, .None => false }
     .Ok("${agent.name} has the task in the thread $id. ${if waits { "No server is free yet, so it starts by itself as soon as one is. " } else { "" }}The result arrives here as a message. Do not wait for it: go on with something else, or end your turn.")
 }
@@ -200,6 +201,7 @@ priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Resu
     // A plan that waited begins with the words of the bot.
     if t.turn.is_empty() { w.set_mode(t.id, "", "") }
     w.say(t.id, .Bot, by.thread.bot, a.text.trim(), [])
+    w.mark_way(t.id, "thread:${by.thread.id}")
     if t.turn.is_empty() { return .Ok("The thread continues with your message. Its answer arrives here as a message.") }
     // It works right now, so the message goes straight in instead of waiting for the end.
     let begun = match w.turns.find(t.turn) { .Some(x) => x.state != .Queued, .None => false }
@@ -323,7 +325,7 @@ priv fn World.message_bot(mut w: World, by: Caller, a: MessageBot) -> Result<str
 // What the tools share.
 
 /// Messages, not thoughts or tool calls.
-priv fn is_message(i: Item) -> bool { i.kind == .Text || i.kind == .Failure || i.kind == .Notice }
+pub fn is_message(i: Item) -> bool { i.kind == .Text || i.kind == .Failure || i.kind == .Notice }
 
 /// Who the model in a thread is.
 pub fn World.voice_of(w: World, t: Thread) -> str { w.name_from(if t.agent.is_empty() { t.bot } else { t.agent }) }

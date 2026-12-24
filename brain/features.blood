@@ -203,6 +203,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
         "rooms" => w.rooms_act(q)
+        "reports" => w.reports_act(q)
         _ => .Missing
     }
 }
@@ -296,6 +297,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if is_pull_topic(topic) { return [topic.clone()] }
     if topic.starts_with("sidelist:") || topic.starts_with("details:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
+    if topic.starts_with("apps:") || topic.starts_with("reports:") || topic.starts_with("chat-import:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if is_issue_topic(topic) { return [topic.clone()] }
     if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }

@@ -35,6 +35,10 @@ pub struct Config {
     pub data: str = "data",
     /// Where the brain reaches the API of GitHub: the local Caddy. Empty: it never asks.
     pub github: str = "",
+    /// Machines that may get webhooks although they are near or without https, for a test. And the pause before a webhook is
+    /// sent again.
+    pub webhook_hosts: str = "",
+    pub webhook_retry_ms: u64 = 30_000,
     /// Where people reach the ports of threads, with a star for the name of the port, such as `https://*.apps.example.com`,
     /// and the port on which the brain listens for them. Empty: nobody can. See `port_gate.blood`.
     pub ports: str = "",
@@ -42,7 +46,8 @@ pub struct Config {
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.
-pub struct Login { pub verifier: str, pub at: u64 }
+/// `to` is the page to go on with, when it is not the first one.
+pub struct Login { pub verifier: str, pub at: u64, pub to: str = "" }
 pub const LOGIN_MS: u64 = 600_000
 
 /// A browser that is not used for so long has to sign in again.

@@ -246,6 +246,20 @@ pub struct World {
     pub over: OverState = OverState {},
     /// How the servers are connected. See `host_state.blood`.
     pub fleet: FleetState = FleetState {},
+    /// What agents say about Noe itself. See `reports.blood`.
+    pub reports: store.Table<Report>,
+    /// Noe for other programs: the operations, the last answers, and calls that wait, by connection. See `api.blood`.
+    pub api: Vec<ApiOp> = api_ops(),
+    pub api_done: ApiDone = ApiDone {},
+    pub api_waits: Map<u64, ApiWait> = Map.new(),
+    /// Apps that sign in right now. See `apps.blood`.
+    pub apps: AppDesk = AppDesk {},
+    /// Events for programs outside. See `outside_milestones.blood`.
+    pub events_out: EventHub = EventHub {},
+    /// Mistakes in the settings of the brain. See `checkup.blood`.
+    pub setting_problems: Vec<str> = [],
+    /// See `traces.blood`.
+    pub request_times: Traces = Traces {},
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
@@ -279,6 +293,7 @@ pub fn collections() -> Vec<str> {
         "members", "audit",
         "moves", "safe_copies",
         "thread_groups",
+        "reports",
         "shells", "actions", "port_shares",
         "pairings",
         "children",
@@ -321,6 +336,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,
+        reports: store.Table.load()?,
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         pairings: store.Table.load()?,
         children: store.Table.load()?,

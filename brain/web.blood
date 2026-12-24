@@ -12,9 +12,12 @@ priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; s
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", voice: str = "" }
 
-pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
+pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random, http.HostLookup } {
     let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
     defer close_lives(move lives)
+    // When each request began, for `traces.blood`.
+    let spans: std.sync.Mutex<Map<u64, (u64, bool, str)>> = std.sync.Mutex.new<Map<u64, (u64, bool, str)>>(Map.new())
+    defer close_spans(move spans)
     let logins: std.sync.Mutex<Map<str, Login>> = std.sync.Mutex.new<Map<str, Login>>(Map.new())
     defer close_logins(move logins)
     let relays: std.sync.Mutex<Relays> = std.sync.Mutex.new<Relays>(Relays {})
@@ -30,6 +33,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
     }
     /// Only who is known may send something large, so this looks before the body is read.
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        spans.with { mut l => l.insert(meta.conn_id.raw(), (std.sys.Clock.now(), meta.route_id == POST, std.bytes.to_str(req.path()) ?? "")) }
         if meta.route_id != POST {
             if (req.header("content-length") ?? "0") == "0" && req.header("transfer-encoding").is_none() { return .Proceed }
             return .Reply(http.Response.status(400))
@@ -46,12 +50,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let refused: Option<(u16, str)> = .None
         world.with_mutex { mut w =>
             if path.starts_with("/hook/") { refused = w.hook_door(path, req) }
+            if path.starts_with("/oauth/") || path.starts_with("/connect/") { refused = w.app_door(req) }
             // A machine that asks to join has nothing to show yet, so it may only send very little.
             if path.starts_with("/join/") && (std.num.parse_u64(req.header("content-length") ?? "") ?? JOIN_BYTES + 1) > JOIN_BYTES { refused = .Some((413, "The request is too large.")) }
-            known = if path.starts_with("/hook/") || path.starts_with("/join/") || (path == "/link/redeem" && (std.num.parse_u64(req.header("content-length") ?? "") ?? 99_999) < 8000) { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else if token.is_empty() { w.session_with(cookie, false).is_some() } else { w.session_with(token, true).is_some() }
+            known = if path.starts_with("/hook/") || path.starts_with("/join/") || path.starts_with("/oauth/") || path.starts_with("/connect/") || (path == "/link/redeem" && (std.num.parse_u64(req.header("content-length") ?? "") ?? 99_999) < 8000) { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else if token.is_empty() { w.session_with(cookie, false).is_some() } else { w.session_with(token, true).is_some() }
         }
         if refused is .Some(no) { return .Reply(http.Response.text(no.0, no.1)) }
-        if known { .Proceed } else { .Reply(http.Response.status(401)) }
+        if known { .Proceed } else { .Reply(if path == "/mcp" { mcp_locked(config) } else { http.Response.status(401) }) }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
@@ -90,6 +95,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 if !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
                 return .Reply(pair_call(world, config, second, std.bytes.to_str(req.body_bytes()) ?? "", sender_of(req), req.header("user-agent") ?? "", if own.is_empty() { "" } else { sha256(own) }))
+            }
+            ".well-known" => return .Reply(well_known(config, second))
+            "oauth" => return .Reply(oauth_call(world, config, req, second, query, meta.route_id == POST))
+            "mcp" => return mcp_call(world, config, req, query, sender_of(req), meta.route_id == POST, meta.conn_id.raw())
+            "connect" => {
+                let word = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
+                if meta.route_id == POST && !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
+                let mine = ""
+                world.with_mutex { mut w => mine = w.session_with(word, false) ?? "" }
+                return .Reply(connect_call(world, config, req, second, query, mine, meta.route_id == POST))
             }
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             // Another Noe shows a code and gets its token, and a person comes from there.
@@ -203,8 +218,33 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 return .Reply(open_page("location.assign(\"/\")").with_header("Set-Cookie", gone))
             }
         }
+        // Programs. They get JSON, and what they may do is decided in the same place, see `api.blood`.
+        let scripted = first == "api" && second == "do" && meta.route_id == POST
+        let separate = match second {
+            "backups" | "work-items" | "diagnostics" | "releases" | "doctor" | "projects" | "fleet" => true
+            "threads" => q.at(3) != "mcp"
+            _ => false
+        }
+        if first == "api" && !scripted && !separate {
+            let shown = workspace_id(req.header("x-noe-workspace") ?? "")
+            return api_call(world, Req { workspace: shown, ..q.clone() }, req, meta.route_id == POST, meta.conn_id.raw())
+        }
+        let repeat = if scripted { req.header("idempotency-key") ?? "" } else { "" }
+        if scripted {
+            q.path = settings_path(q.path.slice(2, q.path.len()))
+            first = q.at(0)
+            second = q.at(1)
+            if first == "put" || first == "shelf" || first == "api" || first == "auth" { return .Reply(api_error(422, "wrong", "This address takes no commands.")) }
+            if !(req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
+                match api_fields(std.bytes.to_str(req.body_bytes()) ?? "") {
+                    .Ok(fields) => { q.sent = fields.clone() }
+                    .Err(why) => return .Reply(api_error(422, "wrong", why))
+                }
+            }
+        }
         let fine = false
         world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST, early) }
+        if !fine && scripted { return .Reply(api_reply(.Missing)) }
         if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.", "/")) }) }
         let voice = Voice {}
         world.with_mutex { mut w => voice = w.voice_for(q.user, q.device, q.wanted) }
@@ -214,7 +254,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             refused = w.refusal(q, meta.route_id == POST)
             if refused is .Some(why) { if meta.route_id == POST { w.audit_refused(q, why) } }
         }
-        if refused is .Some(why) { return .Reply(if meta.route_id == POST { answer(.Refused(why), config.words, voice) } else { http.Response.html(403, login_page(config, why, "/")) }) }
+        if refused is .Some(why) { return .Reply(if scripted { api_reply(.Refused(why)) } else if meta.route_id == POST { answer(.Refused(why), config.words, voice) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if meta.route_id == POST {
             if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
             if first == "settings" && second == "updates" && q.at(2) == "track" { return .Reply(answer(ops_switch_track(world, config, q), config.words, voice)) }
@@ -247,7 +287,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 let result: Result<str, str> = .Err("Invalid project request.")
                 world.with_mutex { mut w =>
                     let before = w.audit_before(q)
-                    result = w.api_project(q, raw)
+                    result = w.folder_project_request(q, raw)
                     if result.is_ok() { w.audit_after(q, before, .Done) }
                 }
                 return .Reply(match result { .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"), .Err(why) => http.Response.text(422, why) })
@@ -292,11 +332,24 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q), config.words, voice)) }
             let held: Option<(str, Vec<str>)> = .None
             world.with_mutex { mut w => held = w.hold_keys(mut q) }
-            if held is .Some(k) { return .Reply(keys_card(k.0, k.1)) }
+            if held is .Some(k) { return .Reply(if scripted { api_error(422, "wrong", "There is a key in the text: ${std.text.join(k.1, ", ")}. Put it into the vault and write its name instead.") } else { keys_card(k.0, k.1) }) }
             let reply: Reply = .Done
-            world.with_mutex { mut w => reply = w.act(q) }
+            let result: Option<http.Response> = .None
+            let key = if repeat.is_empty() { "" } else { api_retry_key(q, repeat, std.bytes.to_str(req.body_bytes()) ?? "") }
+            world.with_mutex { mut w =>
+                if !key.is_empty() && w.refusal(q, true).is_none() {
+                    if w.api_known(session, key) is .Some(x) { result = .Some(api_json(x.0, x.1)); return }
+                }
+                reply = w.act(q)
+                if scripted {
+                    let done = api_reply(reply)
+                    if done.body is .Text(text) { w.api_keep(session, key, done.status, text) }
+                    result = .Some(done)
+                }
+            }
             // The change may have removed a person, a server, or ended a guest link.
             if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
+            if result is .Some(done) { return .Reply(done) }
             return .Reply(answer(reply, config.words, voice))
         }
         if first == "api" && second == "threads" {
@@ -451,6 +504,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let begun: Option<(u64, bool, str)> = .None
+        spans.with { mut l => begun = l.remove(meta.conn_id.raw()) }
+        if begun is .Some(x) {
+            let took = (std.sys.Clock.now() - x.0) / 1000
+            let failed = head.status >= 500
+            world.with_mutex { mut w => w.trace(Span { name: w.span_name(x.1, x.2), at: now(), us: took, failed }) }
+        }
         shield(mut head, config.is_https())
         let topics: Vec<str> = []
         let mark = ""
@@ -468,7 +528,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         // page that is up to date does not move when its connection opens.
         world.with_mutex { mut w => for t in topics { if w.missed(t, mark) { for part in w.parts_of(t) { w.touch(part) } } } }
     }
-    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { passage_pull(world, relays, meta.conn_id.raw(), mut out) }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        if api_pull(world, meta.conn_id.raw(), mut out) is .Some(step) { return step }
+        if events_pull(world, meta.conn_id.raw(), mut out) is .Some(step) { return step }
+        passage_pull(world, relays, meta.conn_id.raw(), mut out)
+    }
     fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
         let host = hosts.with({ mut l => l.remove(meta.conn_id.raw()) }) ?? ""
         if host.is_empty() { return .Some(move conn) }
@@ -479,6 +543,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
     }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         passage_over(relays, meta.conn_id.raw())
+        spans.with { mut l => let _ = l.remove(meta.conn_id.raw()) }
+        world.with_mutex { mut w =>
+            let _ = w.api_waits.remove(meta.conn_id.raw())
+            let _ = w.events_out.streams.remove(meta.conn_id.raw())
+        }
         let was: Option<Live> = .None
         lives.with { mut l => was = l.remove(meta.conn_id.raw()) }
         if was is .Some(x) { if !x.session.is_empty() { world.with_mutex { mut w =>
@@ -489,6 +558,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
     }
 }
 
+priv fn close_spans(move m: std.sync.Mutex<Map<u64, (u64, bool, str)>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_lives(move m: std.sync.Mutex<Map<u64, Live>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_relays(move m: std.sync.Mutex<Relays>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_hosts(move m: std.sync.Mutex<Map<u64, str>>) { let _ = std.sync.Mutex.into_inner(move m) }
@@ -567,7 +637,7 @@ priv fn page_in(words: Words, voice: Voice, html: http.SafeHtml) -> http.Respons
 }
 
 /// Turns the answer of a feature into something Datastar understands.
-priv fn answer(reply: Reply, words: Words, voice: Voice) -> http.Response {
+pub fn answer(reply: Reply, words: Words, voice: Voice) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
@@ -666,7 +736,9 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
                 for id in old { let _ = l.remove(id) }
             }
             if l.len() >= 20_000 { l.clear() }
-            l.insert(state.clone(), Login { verifier: verifier.clone(), at })
+            // Only a sign-in of an app goes on at its own page.
+            let to = http.Form.get_cloned(query, "to") ?? ""
+            l.insert(state.clone(), Login { verifier: verifier.clone(), at, to: if to.starts_with("/connect/") { to } else { "" } })
         }
         let kept = http.Cookie.format(config.cookie("noe_login"), state, config.cookie_options(LOGIN_MS / 1000)) ?? ""
         return http.Response.empty(302).with_header("Location", url).with_header("Set-Cookie", kept)
@@ -688,7 +760,7 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
         world.with_mutex { mut w => done = w.enter(config, person, req.header("user-agent") ?? "", sender_of(req)) }
         return match done {
             .Ok(cookie) => {
-                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", session_cookie(config, cookie))
+                http.Response.empty(302).with_header("Location", if l.to.is_empty() { "/" } else { l.to }).with_header("Set-Cookie", session_cookie(config, cookie))
             }
             .Err(why) => http.Response.html(403, login_page(config, why))
         }

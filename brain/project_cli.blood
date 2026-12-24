@@ -18,7 +18,7 @@ priv fn cli_project_path(text: str) -> bool {
     text.starts_with("/") && text != "/" && !text.contains("\n") && !text.contains("\0") && text.trim() == text && std.path.normalize(text) == text
 }
 
-pub fn World.api_project(mut w: World, q: Req, raw: str) -> Result<str, str> needs { Change } {
+pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<str, str> needs { Change } {
     let r = std.json.decode<ProjectRequest>(raw) catch { _ => return .Err("Invalid project request.") }
     let host = r.host.clone()
     let creating = r.action == "add" || r.action == "open"

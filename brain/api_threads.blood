@@ -1,0 +1,498 @@
+/// Threads for other programs: start, write, wait, read, configure, settle and stop.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "start_thread", about: "Starts a thread with a first message and returns its id. The answer comes later: call wait_thread, then read_thread.")
+pub struct ApiStartThread {
+    @kit.Args(about: "The whole task or question", required: true) pub message: str = "",
+    @kit.Args(about: "Id, name or Git address of the project to work in. Without one the thread gets an empty folder.") pub project: str = "",
+    @kit.Args(about: "A short title. Without one the first words are the title until a model finds a better one.") pub title: str = "",
+    @kit.Args(about: "True to let a model write the title from the first message now") pub generate_title: bool = false,
+    @kit.Args(about: "provider/model, as list_models shows them. Without one it is the default model.") pub model: str = "",
+    @kit.Args(about: "Settings of the model as id=value, for example effort=high") pub options: Vec<str> = [],
+    @kit.Args(about: "Branch that the worktree begins at. Without it the base branch of the project.") pub base: str = "",
+    @kit.Args(about: "Name for the new branch") pub branch: str = "",
+    @kit.Args(about: "A JSON schema. The answer is then data that fits it, and wait_thread returns it as `data`.") pub schema: str = "",
+    @kit.Args(about: "Id or name of a bot to talk to") pub bot: str = "",
+    @kit.Args(about: "What the thread may do without asking. Without it the usual one of its place, and never more than you may.", choices: "ask|edits|auto|full") pub mode: str = "",
+    @kit.Args(about: "Id or name of the workspace, when there is no project or bot") pub workspace: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "send_message", about: "Writes to a thread. When it has an open question, the text is the answer to it. While it works, the message waits for the end of the turn.")
+pub struct ApiSendMessage {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(required: true) pub message: str = "",
+    @kit.Args(about: "True to let the model begin with a fresh memory") pub fresh: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "wait_thread", about: "Waits until a thread has finished, failed or needs a person, and returns its state and the last answer. After the time is over it returns the state `running`; then call it again.")
+pub struct ApiWaitThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(about: "Seconds to wait, from 0 to 300. Without it 45.") pub seconds: Option<u64> = Option.None,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_thread", about: "Shows the state of a thread and its last messages.")
+pub struct ApiReadThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(about: "How many messages, from 1 to 200. Without it 10.") pub messages: u64 = 10,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_threads", about: "Lists threads, newest first, with their state. `needs_input` means that a person has to answer.")
+pub struct ApiListThreads {
+    @kit.Args(about: "Id, name or Git address of a project") pub project: str = "",
+    @kit.Args(about: "Id or name of a bot") pub bot: str = "",
+    @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
+    @kit.Args(about: "Which ones. Without it `active`.", choices: "active|settled|archived|all") pub show: str = "active",
+    @kit.Args(about: "At most so many, up to 500. Without it 50.") pub limit: u64 = 50,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "stop_thread", about: "Stops what a thread does right now.")
+pub struct ApiStopThread { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "configure_thread", about: "Shows the model and the options of a thread, or changes them. A running turn keeps its model, and another provider has to wait for its end.")
+pub struct ApiConfigureThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(about: "provider/model") pub model: str = "",
+    @kit.Args(about: "Settings of the model as id=value, for example effort=high") pub options: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "settle_thread", about: "Files a finished thread away. A new message brings it back.")
+pub struct ApiSettleThread { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "unsettle_thread", about: "Brings a settled thread back into the list.")
+pub struct ApiUnsettleThread { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "rename_thread", about: "Gives a thread another title.")
+pub struct ApiRenameThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(required: true) pub title: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "search", about: "Finds projects, threads and pages of Settings by their names, and messages by their words.")
+pub struct ApiSearch {
+    @kit.Args(about: "Words to find", required: true) pub q: str = "",
+    @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_models", about: "Lists the models that a thread can use, favorites first, with their levels of effort.")
+pub struct ApiListModels { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
+
+pub fn api_thread_ops() -> Vec<ApiOp> {
+    [
+        api_op("list_threads", ApiListThreads.entry(), "threads.read")
+        api_op("start_thread", ApiStartThread.entry(), "threads.write", "Started a thread")
+        api_op("send_message", ApiSendMessage.entry(), "threads.write", "Wrote a message")
+        api_op("wait_thread", ApiWaitThread.entry(), "threads.read")
+        api_op("read_thread", ApiReadThread.entry(), "threads.read")
+        api_op("stop_thread", ApiStopThread.entry(), "threads.write", "Stopped a turn")
+        api_op("configure_thread", ApiConfigureThread.entry(), "threads.write", "Changed the model of a thread")
+        api_op("settle_thread", ApiSettleThread.entry(), "threads.write", "Settled a thread")
+        api_op("unsettle_thread", ApiUnsettleThread.entry(), "threads.write", "Reopened a thread")
+        api_op("rename_thread", ApiRenameThread.entry(), "threads.write", "Renamed a thread")
+        api_op("search", ApiSearch.entry(), "threads.read")
+        api_op("list_models", ApiListModels.entry(), "threads.read")
+    ]
+}
+
+pub fn World.api_thread_do(mut w: World, q: Req, name: str, args: str, way: str) -> Option<Result<Told, str>> needs { Change } {
+    .Some(match name {
+        "list_threads" => w.api_list_threads(q, args)
+        "start_thread" => w.api_start_thread(q, args, way)
+        "send_message" => w.api_send_message(q, args, way)
+        "wait_thread" => w.api_wait_thread(args)
+        "read_thread" => w.api_read_thread(args)
+        "stop_thread" => w.api_stop_thread(args)
+        "configure_thread" => w.api_configure_thread(args)
+        "settle_thread" => w.api_settle_thread(args, .Settle)
+        "unsettle_thread" => w.api_settle_thread(args, .Reopen)
+        "rename_thread" => w.api_rename_thread(args)
+        "search" => w.api_search(q, args)
+        "list_models" => w.api_list_models(q)
+        _ => return .None
+    })
+}
+
+// --- What programs see ---
+
+@derive(std.Json)
+pub struct ApiThread {
+    pub id: str, pub title: str, pub state: str, pub project: str, pub project_name: str, pub bot: str, pub model: str, pub effort: str, pub branch: str,
+    pub settled: bool, pub archived: bool, pub url: str, pub created: str, pub updated: str,
+}
+
+@derive(std.Json)
+pub struct ApiMessage {
+    pub id: str,
+    /// user, agent or system.
+    pub created_by: str,
+    /// How it got here: web, api, cli, mcp, provider or server.
+    pub creation_source: str,
+    pub sender_thread_id: Option<str>,
+    pub text: str,
+    pub at: str,
+}
+
+/// idle, queued, running, needs_input or failed.
+pub fn World.api_state(w: World, t: Thread) -> str {
+    if !w.open_asks(t.id).is_empty() { return "needs_input" }
+    match t.state { .Running => "running", .Queued => "queued", .Asking => "needs_input", .Failed => "failed", .Idle => "idle" }
+}
+
+pub fn World.api_thread(w: World, t: Thread) -> ApiThread {
+    ApiThread {
+        id: t.id.clone(), title: t.title.clone(), state: w.api_state(t), project: t.project.clone(), project_name: match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" },
+        bot: t.bot.clone(), model: "${name_of(t.provider)}/${t.model}", effort: t.effort.clone(), branch: t.branch.clone(), settled: t.settled, archived: t.is_archived(),
+        url: "${w.origin}/t/${t.id}", created: audit_time(t.created), updated: audit_time(t.updated),
+    }
+}
+
+priv fn World.api_find_thread(w: World, id: str) -> Result<Thread, str> {
+    match w.threads.rows.get_cloned(id_of_link(id.trim())) { .Some(t) => .Ok(t.clone()), .None => .Err("There is no thread $id.") }
+}
+
+/// Settings of a model as `id=value`. Returns the effort, the only one that every program has.
+priv fn World.api_effort(w: World, workspace: str, key: str, options: Vec<str>) -> Result<Option<str>, str> {
+    let effort: Option<str> = .None
+    for o in options {
+        let at = (try o.find("=")).ok() ?? return .Err("Write an option as id=value, for example effort=high.")
+        let id = o[0..at].trim()
+        let value = std.text.lower(o[at + 1..o.len()].trim())
+        if id != "effort" && id != "reasoningEffort" { return .Err("There is no option $id. Models have the option effort.") }
+        if !value.is_empty() && w.fit_effort(workspace, key, value).is_empty() { return .Err("This model has no effort $value. list_models shows the ones it has.") }
+        effort = .Some(value)
+    }
+    .Ok(effort)
+}
+
+// --- What programs do ---
+
+priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiStartThread>(args)?
+    if a.message.trim().is_empty() { return .Err("The message is empty.") }
+    if a.generate_title && !a.title.trim().is_empty() { return .Err("Choose a title or let a model write one, not both.") }
+    let n = NewThread { workspace: q.workspace.clone(), title: short(one_line(a.title.trim()), 512) }
+    if !a.project.trim().is_empty() {
+        let .Some(p) = w.api_project(q, a.project.trim()) else { return .Err("There is no project ${a.project}.") }
+        if p.archived { return .Err("The project ${p.name} is archived.") }
+        n.project = p.id.clone()
+    }
+    if !a.bot.trim().is_empty() {
+        let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${a.bot}.") }
+        if b.archived { return .Err("The bot ${b.name} is not in use any more.") }
+        n.bot = b.id.clone()
+        if w.app_ceiling(q.session) != .Full { return .Err("Bots work with full permission, and this app has less.") }
+    }
+    let most = w.app_ceiling(q.session)
+    let mode = w.first_mode(q.workspace, n.project)
+    if mode.rank() > most.rank() { mode = most }
+    if !a.mode.trim().is_empty() {
+        let .Some(m) = mode_of_key(std.text.lower(a.mode.trim())) else { return .Err("The mode is ask, edits, auto or full.") }
+        if m.rank() > most.rank() { return .Err("This app may start threads with \"${mode_name(most)}\" at most.") }
+        mode = m
+    }
+    n.mode = mode_key(mode)
+    if !a.model.trim().is_empty() {
+        let m = w.model_named(q.workspace, a.model)?
+        n.provider = .Some(m.0.clone())
+        n.model = m.1.clone()
+    }
+    if w.api_effort(q.workspace, a.model.trim(), a.options)? is .Some(e) { n.effort = e.clone() }
+    for name in [a.base.trim(), a.branch.trim()] { if !name.is_empty() && (n.project.is_empty() || !is_branch_name(name)) { return .Err(if n.project.is_empty() { "A branch needs a project." } else { "This is no name of a branch: ${short(name, 80)}" }) } }
+    if !a.schema.trim().is_empty() {
+        let problem = shape_problem(a.schema)
+        if !problem.is_empty() { return .Err(problem) }
+    }
+    let id = w.create_thread(n)
+    if !a.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", a.base.trim()) }
+    if !a.branch.trim().is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = a.branch.trim() }) }
+    if !a.schema.trim().is_empty() { w.ask_for_data(id, a.schema.trim()) }
+    w.speak(id, q.user, a.message, [])
+    w.mark_way(id, way)
+    if a.generate_title { if w.threads.rows.get_cloned(id) is .Some(t) { let _ = w.title_again(t) } }
+    let t = w.api_find_thread(id)?
+    .Ok(Told { text: "Started the thread $id. ${if t.state == .Queued { "It waits for a server. " } else { "" }}wait_thread tells when it has finished.", data: std.json.encode(w.api_thread(t)) })
+}
+
+@derive(std.Json)
+priv struct ApiSent { thread: str, state: str, queued: bool, answered: bool }
+
+priv fn World.api_send_message(mut w: World, q: Req, args: str, way: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiSendMessage>(args)?
+    let t = w.api_find_thread(a.thread)?
+    if a.message.trim().is_empty() { return .Err("The message is empty.") }
+    if t.is_archived() { return .Err("This thread is archived and takes no messages. Unarchive it first.") }
+    let stop = w.app_stops_at(q.session, t)
+    if !stop.is_empty() { return .Err(stop) }
+    let answered = false
+    let asks = w.open_asks(t.id)
+    if !asks.is_empty() {
+        if a.fresh { return .Err("This thread waits for an answer. Answer its question first, without a fresh memory.") }
+        let ask = asks[0].clone()
+        if !ask.secret.is_empty() { return .Err("This thread asks for the secret ${ask.secret}. Set it with set_secret or on the page, so that it does not get into the conversation.") }
+        let problem = w.api_answer(q, ask, a.message.trim())
+        if !problem.is_empty() { return .Err(problem) }
+        answered = true
+    } else {
+        if a.fresh { w.fresh_memory(t.id) }
+        w.speak(t.id, q.user, a.message, [])
+    }
+    w.mark_way(t.id, way)
+    let after = w.api_find_thread(t.id)?
+    let queued = after.queue.len() > t.queue.len()
+    .Ok(Told {
+        text: if answered { "The question is answered, and the thread goes on." } else if queued { "The thread works right now. The message comes after this turn." } else { "The thread goes on with your message." }
+        data: std.json.encode(ApiSent { thread: t.id.clone(), state: w.api_state(after), queued, answered })
+    })
+}
+
+/// Answers what a thread waits for. A request for permission can only be declined this way: the words say why.
+priv fn World.api_answer(mut w: World, q: Req, a: Ask, text: str) -> str needs { Change } {
+    let .Some(r) = a.request else {
+        if !a.fields.is_empty() { return "This thread waits for values that must not get into the conversation. A person enters them on its page." }
+        let _ = w.answer_ask(a.clone(), q.user, text)
+        return ""
+    }
+    if r.kind != .Question {
+        w.reply_to(a, wire.Reply { text: text.clone() })
+        w.close_request(a.clone(), q.user, "Declined: $text")
+        return ""
+    }
+    if r.questions.len() != 1 { return "This thread asks ${r.questions.len()} questions at once. Answer them on its page." }
+    let x = r.questions[0].clone()
+    let sent: Vec<(str, str)> = [("text-${x.id}", text.clone())]
+    for i in 0..x.options.len() { if std.text.lower(x.options[i].label) == std.text.lower(text) { sent = [("pick-${x.id}", "$i")] } }
+    if !x.own && sent[0].0.starts_with("text-") {
+        let names: Vec<str> = []
+        for o in x.options { names.push(o.label.clone()) }
+        return "Answer with one of: ${std.text.join(names, ", ")}."
+    }
+    match w.questions_act(Req { path: ["asks", a.id.clone(), "answers"], sent, ..q.clone() }, a, r) { .Say(why) => why.clone(), .Missing => "This question is gone.", _ => "" }
+}
+
+/// What Git takes as the name of a branch, without the forms that mean something else on a command line.
+pub fn is_branch_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 200 || name.starts_with("-") || name.starts_with("/") || name.ends_with("/") || name.ends_with(".lock") || name.ends_with(".") || name.contains("..") || name.contains("//") || name.contains("@{") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' { return false }
+    }
+    true
+}
+
+/// Writes down through which door the newest message of a thread came.
+pub fn World.mark_way(mut w: World, thread: str, way: str) needs { store.Db } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if !t.queue.is_empty() {
+        let last = t.queue.len() - 1
+        let _ = w.threads.edit(thread, { mut x => if x.queue.len() > last { x.queue[last].way = way.clone() } })
+        return
+    }
+    if w.turns.rows.get_cloned(t.turn) is .Some(turn) { let _ = w.items.edit(turn.prompt, { mut i => i.way = way.clone() }) }
+}
+
+@derive(std.Json)
+priv struct ApiWaited { thread: ApiThread, outcome: str, reply: str, error: str, question: str,
+    /// The JSON that fits the schema of the request, as text.
+    data: str,
+}
+
+/// How a thread stands for somebody who waits: completed, failed, stopped, needs_input or running.
+pub fn World.api_waited(w: World, t: Thread) -> str {
+    if !w.open_asks(t.id).is_empty() { return "needs_input" }
+    if !t.turn.is_empty() { return "running" }
+    match w.last_turn(t.id) {
+        .Some(turn) => match turn.state { .Finished => "completed", .Stopped => "stopped", .Failed | .Quota => "failed", _ => "running" }
+        .None => "completed"
+    }
+}
+
+priv fn World.api_wait_thread(w: World, args: str) -> Result<Told, str> {
+    let a = read_args<ApiWaitThread>(args)?
+    let t = w.api_find_thread(a.thread)?
+    let outcome = w.api_waited(t)
+    let turn = w.last_turn(t.id)
+    let reply = match turn { .Some(x) => if outcome == "running" { "" } else { w.last_answer(t.id, x.id) }, .None => "" }
+    let error = match turn { .Some(x) => if outcome == "failed" { x.error.clone() } else { "" }, .None => "" }
+    let asks = w.open_asks(t.id)
+    let question = if asks.is_empty() { "" } else { asks[0].question.clone() }
+    let text = match outcome {
+        "running" => "The thread still works. Call wait_thread again."
+        "needs_input" => "The thread waits for an answer: $question"
+        "failed" => "The thread failed. $error"
+        "stopped" => "The thread was stopped. $reply"
+        _ => reply.clone()
+    }
+    .Ok(Told { text, data: std.json.encode(ApiWaited { thread: w.api_thread(t), outcome, reply, error, question, data: if turn.is_none() { "" } else { w.data_of(t.id) } }) })
+}
+
+/// Until when a call may wait, or nothing when it is of a kind that answers at once.
+pub fn World.api_must_wait(w: World, name: str, args: str) -> Option<u64> needs { std.sys.Clock } {
+    if name != "wait_thread" { return .None }
+    let .Ok(a) = read_args<ApiWaitThread>(args) else { return .None }
+    .Some(now() + std.num.min(a.seconds ?? 45, 300) * 1000)
+}
+pub fn World.api_is_busy(w: World, args: str) -> bool {
+    let .Ok(a) = read_args<ApiWaitThread>(args) else { return false }
+    match w.api_find_thread(a.thread) { .Ok(t) => w.api_waited(t) == "running", .Err(_) => false }
+}
+
+@derive(std.Json)
+priv struct ApiRead { thread: ApiThread, messages: Vec<ApiMessage>, more: bool }
+
+priv fn World.api_read_thread(w: World, args: str) -> Result<Told, str> {
+    let a = read_args<ApiReadThread>(args)?
+    let t = w.api_find_thread(a.thread)?
+    let most = std.num.clamp(a.messages, 1, 200)
+    let all: Vec<ApiMessage> = []
+    let more = false
+    let ids = w.shown_items(t.id)
+    let at = ids.len()
+    while at > 0 {
+        at -= 1
+        let .Some(i) = w.items.find(ids[at]) else { continue }
+        if !is_message(i) || i.text.trim().is_empty() { continue }
+        if all.len() == most {
+            more = true
+            break
+        }
+        all.push(w.api_message(i))
+    }
+    all.reverse()
+    let text = "${t.title}\n${w.api_state(t)}, ${name_of(t.provider)}/${t.model}, ${w.origin}/t/${t.id}"
+    for m in all { text.push("\n\n[${m.created_by}] ${m.at}\n${m.text}") }
+    .Ok(Told { text, data: std.json.encode(ApiRead { thread: w.api_thread(t), messages: all, more }) })
+}
+
+priv fn World.api_message(w: World, i: Item) -> ApiMessage {
+    let sender: Option<str> = if i.way.starts_with("thread:") { .Some(i.way[7..i.way.len()].clone()) } else { .None }
+    ApiMessage {
+        id: i.id.clone(), created_by: match i.author { .Person => "user", .Model | .Bot => "agent", .Noe => "system" }
+        creation_source: if sender.is_some() { "mcp" } else if !i.way.is_empty() { i.way.clone() } else { match i.author { .Person => "web", .Model => "provider", .Bot => "mcp", .Noe => "server" } }
+        sender_thread_id: sender, text: i.text.clone(), at: audit_time(i.at),
+    }
+}
+
+priv fn World.api_list_threads(w: World, q: Req, args: str) -> Result<Told, str> {
+    let a = read_args<ApiListThreads>(args)?
+    if a.show != "active" && a.show != "settled" && a.show != "archived" && a.show != "all" { return .Err("`show` is active, settled, archived or all.") }
+    let project = match w.api_project(q, a.project.trim()) { .Some(p) => p.id.clone(), .None => "" }
+    let bot = match w.api_bot(q, a.bot.trim()) { .Some(b) => b.id.clone(), .None => "" }
+    let found: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t =>
+        let shown = match a.show { "all" => true, "archived" => t.is_archived(), "settled" => t.settled && !t.is_archived(), _ => !t.settled && !t.is_archived() }
+        if shown && t.workspace == q.workspace && t.room.is_empty() && (project.is_empty() || t.project == project) && (bot.is_empty() || t.bot == bot) { found.push(t.clone()) }
+    })
+    found.sort_by({ x, y => y.updated.cmp(x.updated) })
+    found.truncate(std.num.clamp(a.limit, 1, 500))
+    let list: Vec<ApiThread> = []
+    let lines: Vec<str> = []
+    for t in found {
+        let x = w.api_thread(t)
+        lines.push("${x.id}  ${if x.state == "needs_input" { "needs input" } else { x.state }}  ${one_line(x.title)}${if x.project_name.is_empty() { "" } else { "  (${x.project_name})" }}")
+        list.push(x)
+    }
+    .Ok(Told { text: if lines.is_empty() { "No threads." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+}
+
+priv fn World.api_stop_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
+    let t = w.api_find_thread(read_args<ApiStopThread>(args)?.thread)?
+    if t.turn.is_empty() { return .Ok(Told { text: "It does not work at the moment.", data: "{\"stopping\":false}" }) }
+    w.stop(t.id)
+    .Ok(Told { text: "It stops now.", data: "{\"stopping\":true}" })
+}
+
+priv fn World.api_configure_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiConfigureThread>(args)?
+    let t = w.api_find_thread(a.thread)?
+    let next = (t.provider.clone(), t.model.clone())
+    if !a.model.trim().is_empty() { next = w.model_or_same(t.workspace, a.model.trim(), t.provider, t.model)? }
+    let effort = w.api_effort(t.workspace, model_key(next.0, next.1), a.options)?
+    if next.0 != t.provider {
+        if !t.turn.is_empty() { return .Err("It works right now, so only the model can change and not the provider. Wait for the end of the turn or stop it.") }
+        let problem = w.change_provider(t, next.0, next.1)
+        if !problem.is_empty() { return .Err(problem) }
+    }
+    let keep = w.fit_effort(t.workspace, model_key(next.0, next.1), effort ?? t.effort)
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.model = next.1.clone()
+        x.effort = keep.clone()
+    })
+    w.touch("head:${t.id}")
+    let after = w.api_thread(w.api_find_thread(t.id)?)
+    .Ok(Told { text: "${after.model}${if after.effort.is_empty() { "" } else { ", effort ${after.effort}" }}", data: std.json.encode(after) })
+}
+
+priv fn World.api_settle_thread(mut w: World, args: str, step: Step) -> Result<Told, str> needs { Change } {
+    let t = w.api_find_thread(read_args<ApiSettleThread>(args)?.thread)?
+    if step is .Settle && !t.turn.is_empty() { return .Err("It still works. Stop it first, or wait for its end.") }
+    let no = w.take_step(t.id, step)
+    if !no.is_empty() { return .Err(no) }
+    .Ok(Told { text: if step is .Settle { "Settled." } else { "It is back in the list." }, data: std.json.encode(w.api_thread(w.api_find_thread(t.id)?)) })
+}
+
+priv fn World.api_rename_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiRenameThread>(args)?
+    let t = w.api_find_thread(a.thread)?
+    let title = short(one_line(a.title.trim()), 512)
+    if title.is_empty() { return .Err("The title is empty.") }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.title = title.clone()
+        x.named = true
+    })
+    w.touch("head:${t.id}")
+    w.touch("side")
+    .Ok(Told { text: "Renamed.", data: std.json.encode(w.api_thread(w.api_find_thread(t.id)?)) })
+}
+
+@derive(std.Json)
+priv struct ApiFound { kind: str, name: str, id: str, url: str, text: str }
+
+/// Fifty results at most: projects, pages of Settings, then threads.
+priv const API_FOUND: u64 = 50
+
+priv fn World.api_search(w: World, q: Req, args: str) -> Result<Told, str> needs { std.sys.Clock } {
+    let a = read_args<ApiSearch>(args)?
+    let term = plain_text(a.q.trim())
+    if term.len() < 2 { return .Err("Write at least two letters to search for.") }
+    let out: Vec<ApiFound> = []
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived && plain_text(p.name).contains(term) { out.push(ApiFound { kind: "project", name: p.name.clone(), id: p.id.clone(), url: "${w.origin}/p/${p.id}", text: p.url.clone() }) } }
+    for s in settings_pages() { if !s.1.is_empty() && plain_text(s.0).contains(term) { out.push(ApiFound { kind: "setting", name: s.0.clone(), id: s.1.clone(), url: "${w.origin}${s.1}", text: "" }) } }
+    let known: Set<str> = Set.new()
+    for x in w.search_for(Search { text: a.q.clone(), workspace: .Some(q.workspace.clone()), session: q.session.clone(), limit: 200 }).hits {
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        if t.workspace != q.workspace || !known.insert(t.id.clone()) { continue }
+        let words = match w.items.find(x.item) { .Some(i) => short(one_line(i.text), 200), .None => "" }
+        out.push(ApiFound { kind: "thread", name: t.title.clone(), id: t.id.clone(), url: "${w.origin}/t/${t.id}${if x.item.is_empty() { "" } else { "?at=${x.item}#i-${x.item}" }}", text: words })
+    }
+    out.truncate(API_FOUND)
+    let lines: Vec<str> = []
+    for x in out { lines.push("${x.kind}  ${x.id}  ${one_line(x.name)}${if x.text.is_empty() { "" } else { "\n    ${x.text}" }}") }
+    .Ok(Told { text: if lines.is_empty() { "Nothing found." } else { std.text.join(lines, "\n") }, data: std.json.encode(out) })
+}
+
+@derive(std.Json)
+priv struct ApiModel { model: str, name: str, usual: bool, favorite: bool, efforts: Vec<str> }
+
+priv fn World.api_list_models(w: World, q: Req) -> Result<Told, str> {
+    let list: Vec<ApiModel> = []
+    let lines: Vec<str> = []
+    let first = w.default_model(q.workspace)
+    let usual = model_key(first.0, first.1)
+    for m in w.menu_models(q.workspace) {
+        let efforts = w.efforts_of(q.workspace, m.key)
+        lines.push("${m.key}${if m.key == usual { "  (usual)" } else { "" }}${if m.star { "  *" } else { "" }}${if efforts.is_empty() { "" } else { "  effort: ${std.text.join(efforts, " ")}" }}")
+        list.push(ApiModel { model: m.key.clone(), name: w.model_name(q.workspace, m.key), usual: m.key == usual, favorite: m.star, efforts })
+    }
+    .Ok(Told { text: if lines.is_empty() { "No server offers a model yet." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+}

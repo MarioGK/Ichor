@@ -1,0 +1,68 @@
+/// Outside clients name the Noe thread explicitly. Use the normal forge queues and their schemas;
+/// never offer the tools which send messages or claim to be the running agent.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "manage_task", about: "Add or replace a mission task with a title and a completion criterion, or drop one with a reason.")
+pub struct ApiManageTask {
+    @kit.Args(required: true) pub mission: str = "",
+    @kit.Args(required: true, choices: "add|edit|drop") pub action: str = "",
+    pub task: str = "", pub title: str = "", pub detail: str = "", pub done_when: str = "",
+    pub after: str = "", pub who: str = "", pub repositories: str = "", pub model: str = "", pub reason: str = "",
+}
+
+pub fn api_source_ops() -> Vec<ApiOp> {
+    let ops: Vec<ApiOp> = [api_op("manage_task", ApiManageTask.entry(), "settings.write", "Managed a mission task")]
+    for entry in [ListIssues.entry(), ReadIssue.entry(), CreateIssue.entry(), CommentOnIssue.entry(), SetIssueState.entry(), LinkIssue.entry(), UnlinkIssue.entry(), ListThreadIssues.entry(),
+        LinkPullRequest.entry(), UnlinkPullRequest.entry(), ListThreadPulls.entry(), WatchPullRequest.entry(), UnwatchPullRequest.entry(), PullRequestCreate.entry(), PullRequestUpdate.entry(),
+        PullRequestRead.entry(), PullRequestList.entry(), PullRequestRespond.entry(), PullRequestMerge.entry(), CiLogs.entry(), CiRerun.entry()] {
+        let v = std.json.Value.parse(entry) ?? .Null
+        let name = jtext(v, "name")
+        let fields: Vec<(str, str, bool)> = [kit.arg<str>("thread", "Noe thread id in the project", "", true)]
+        let required = std.json.decode<Vec<str>>(jdeep(v, "inputSchema.required").encode()) ?? []
+        if jdeep(v, "inputSchema.properties") is .Object { keys, values } {
+            for i in 0..keys.len() { fields.push((if keys[i] == "thread" { "review_thread" } else { keys[i].clone() }, values[i].encode(), required.contains(keys[i]))) }
+        }
+        let read = among(["list_issues", "read_issue", "list_thread_issues", "list_thread_pull_requests", "pull_request_read", "pull_request_list", "ci_logs"], name)
+        ops.push(api_op(name, kit.tool_entry(name, jtext(v, "description"), fields), if read { "threads.read" } else { "source.write" }, if read { "" } else { "Used $name" }))
+    }
+    ops
+}
+
+pub fn World.api_source(mut w: World, q: Req, name: str, args: str) -> Result<Told, str> needs { Change } {
+    if name == "manage_task" {
+        let a = read_args<ApiManageTask>(args)?
+        if !w.missions.has(a.mission) || a.mission == "work" { return .Err("Give a mission id.") }
+        let path: Vec<str> = match a.action {
+            "add" => ["m", a.mission.clone(), "add"]
+            "edit" | "drop" => ["m", a.mission.clone(), "task", a.task.clone(), a.action.clone()]
+            _ => return .Err("Choose add, edit or drop.")
+        }
+        return match w.act(Req { path, sent: api_fields(args)?, ..q.clone() }) {
+            .Go(url) => .Ok(Told { text: url.clone(), data: "{\"url\":${std.json.encode(url)}}" })
+            .Wrong { message, .. } | .Refused(message) | .Say(message) => .Err(message.clone())
+            _ => .Err("The mission or task was not found.")
+        }
+    }
+    let v = std.json.Value.parse(args) ?? .Null
+    let .Some(t) = w.threads.rows.get_cloned(id_of_link(jtext(v, "thread"))) else { return .Err("Name a thread of the project.") }
+    if t.workspace != q.workspace || !q.can("threads.read") { return .Err("This conversation is unavailable.") }
+    if name == "pull_request_create" && !q.can("git.write") { return .Err("Opening a pull request requires Git access.") }
+    let by = Caller { thread: t, turn: new_id("outside") }
+    let entries = w.issue_tools(by)
+    entries.append_move(w.pull_tools(by))
+    if !entries.any({ e => tool_name(e) == name }) { return .Err("This operation isn't available in that project.") }
+    let parts: Vec<str> = []
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "thread" { continue }
+            let key = if keys[i] == "review_thread" { "thread" } else { keys[i].clone() }
+            parts.push("${std.json.encode(key)}:${values[i].encode()}")
+        }
+    }
+    let input = "{${std.text.join(parts, ",")}}"
+    let called = w.issue_call(by, name, input) ?? w.pull_call(by, name, input) ?? return .Err("Unknown operation.")
+    if called.failed { return .Err(called.text.clone()) }
+    if !called.wait.is_empty() { return .Ok(Told { text: "", pending: .Some((called.wait.clone(), by)) }) }
+    .Ok(Told { text: called.text.clone(), data: "{\"text\":${std.json.encode(called.text)}}" })
+}

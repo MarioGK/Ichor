@@ -1,0 +1,245 @@
+/// Projects, workspaces, bots and servers for other programs.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_workspaces", about: "Lists the workspaces that you may enter, and your role there.")
+pub struct ApiListWorkspaces {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_projects", about: "Lists the projects of a workspace with their ids, Git addresses and base branches.")
+pub struct ApiListProjects {
+    @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
+    @kit.Args(about: "True to list archived ones too") pub archived: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "show_project", about: "Shows one project with its address, base branch, setup command and the number of its threads.")
+pub struct ApiShowProject { @kit.Args(about: "Id, name or Git address of the project", required: true) pub project: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_project", about: "Adds a project: a Git repository that servers clone for each thread.")
+pub struct ApiAddProject {
+    @kit.Args(required: true) pub name: str = "",
+    @kit.Args(about: "Address that Git can clone", required: true) pub url: str = "",
+    @kit.Args(about: "Base branch. Without it main.") pub base: str = "main",
+    @kit.Args(about: "Command that prepares each new worktree") pub setup: str = "",
+    @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "change_project", about: "Changes a project. Fields that you leave out stay as they are.")
+pub struct ApiChangeProject {
+    @kit.Args(about: "Id, name or Git address of the project", required: true) pub project: str = "",
+    pub name: Option<str> = Option.None,
+    pub url: Option<str> = Option.None,
+    pub base: Option<str> = Option.None,
+    pub setup: Option<str> = Option.None,
+    pub archived: Option<bool> = Option.None,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "remove_project", about: "Removes a project. While it has threads it is only archived and they stay, unless `force` deletes them for good.")
+pub struct ApiRemoveProject {
+    @kit.Args(about: "Id, name or Git address of the project", required: true) pub project: str = "",
+    @kit.Args(about: "True to delete its threads too") pub force: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_bots", about: "Lists the bots of a workspace.")
+pub struct ApiListBots { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
+
+pub fn api_project_ops() -> Vec<ApiOp> {
+    [
+        api_op("list_workspaces", ApiListWorkspaces.entry(), OWN)
+        api_op("list_projects", ApiListProjects.entry(), "threads.read")
+        api_op("show_project", ApiShowProject.entry(), "threads.read")
+        api_op("add_project", ApiAddProject.entry(), "settings.write", "Added a project")
+        api_op("change_project", ApiChangeProject.entry(), "settings.write", "Changed a project")
+        api_op("remove_project", ApiRemoveProject.entry(), "settings.write", "Removed a project")
+        api_op("list_bots", ApiListBots.entry(), "threads.read")
+    ]
+}
+
+pub fn World.api_project_do(mut w: World, q: Req, name: str, args: str) -> Option<Result<Told, str>> needs { Change } {
+    .Some(match name {
+        "list_workspaces" => w.api_list_workspaces(q)
+        "list_projects" => w.api_list_projects(q, args)
+        "show_project" => w.api_show_project(q, args)
+        "add_project" => w.api_add_project(q, args)
+        "change_project" => w.api_change_project(q, args)
+        "remove_project" => w.api_remove_project(q, args)
+        "list_bots" => w.api_list_bots(q)
+        _ => return .None
+    })
+}
+
+/// A project by its id, its name or its Git address, first in the workspace of the request. `git@host:a/b` and
+/// `https://host/a/b.git` are the same repository.
+pub fn World.api_project(w: World, q: Req, name: str) -> Option<Project> {
+    if name.is_empty() { return .None }
+    if w.projects.rows.get_cloned(name) is .Some(p) { return if w.session_enters(q.session, q.user, p.workspace) { .Some(p) } else { .None } }
+    let want = std.text.lower(name)
+    let repo = repo_address(name)
+    let best: Option<Project> = .None
+    for p in w.projects.rows.values() {
+        if !w.session_enters(q.session, q.user, p.workspace) { continue }
+        let same = std.text.lower(p.name) == want || p.folder == name || p.url == name || (repo.is_some() && repo_address(p.url) == repo)
+        if !same { continue }
+        if p.workspace == q.workspace && !p.archived { return .Some(p.clone()) }
+        if best.is_none() { best = .Some(p.clone()) }
+    }
+    best
+}
+
+pub fn World.api_bot(w: World, q: Req, name: str) -> Option<Bot> {
+    if name.is_empty() { return .None }
+    let want = std.text.lower(name)
+    let best: Option<Bot> = .None
+    for b in w.bots.rows.values() {
+        if !w.session_enters(q.session, q.user, b.workspace) || (b.id != name && std.text.lower(b.name) != want) { continue }
+        if b.id == name || (b.workspace == q.workspace && !b.archived) { return .Some(b.clone()) }
+        if best.is_none() { best = .Some(b.clone()) }
+    }
+    best
+}
+
+pub fn World.api_routine(w: World, q: Req, name: str) -> Option<Routine> {
+    let want = std.text.lower(name)
+    for r in w.routines.rows.values() {
+        if (r.id == name || (r.workspace == q.workspace && std.text.lower(r.name) == want)) && w.session_enters(q.session, q.user, r.workspace) { return .Some(r.clone()) }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct ApiWorkspace { id: str, name: str, role: str }
+
+priv fn World.api_list_workspaces(w: World, q: Req) -> Result<Told, str> {
+    let list: Vec<ApiWorkspace> = []
+    let lines: Vec<str> = []
+    for id in w.workspace_ids() {
+        if !w.session_enters(q.session, q.user, id) { continue }
+        let x = ApiWorkspace { id: workspace_key(id), name: w.workspace_name(id), role: (w.rank_in(q.user, id) ?? Rank.Viewer).word() }
+        lines.push("${x.id}  ${x.name}  (${x.role})")
+        list.push(x)
+    }
+    .Ok(Told { text: std.text.join(lines, "\n"), data: std.json.encode(list) })
+}
+
+@derive(std.Json)
+priv struct ApiProject { id: str, name: str, url: str, base: str, setup: str, archived: bool, threads: u64, workspace: str, page: str, folder: str, server: str, track: Vec<str> }
+
+priv fn World.api_project_row(w: World, p: Project) -> ApiProject {
+    let n: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.project == p.id { n += 1 } })
+    ApiProject { id: p.id.clone(), name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone(), archived: p.archived, threads: n, workspace: workspace_key(p.workspace), page: "${w.origin}/p/${p.id}", folder: p.folder.clone(), server: p.host.clone(), track: p.more.clone() }
+}
+
+priv fn World.api_list_projects(w: World, q: Req, args: str) -> Result<Told, str> {
+    let a = read_args<ApiListProjects>(args)?
+    let list: Vec<ApiProject> = []
+    let lines: Vec<str> = []
+    for p in w.projects.rows.values() {
+        if p.workspace != q.workspace || (p.archived && !a.archived) { continue }
+        lines.push("${p.id}  ${p.name}  ${p.url}  (${p.base})${if p.archived { "  archived" } else { "" }}")
+        list.push(w.api_project_row(p))
+    }
+    .Ok(Told { text: if lines.is_empty() { "No projects." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+}
+
+priv fn World.api_show_project(w: World, q: Req, args: str) -> Result<Told, str> {
+    let a = read_args<ApiShowProject>(args)?
+    let .Some(p) = w.api_project(q, a.project.trim()) else { return .Err("There is no project ${a.project}.") }
+    let row = w.api_project_row(p)
+    .Ok(Told { text: "${row.name} (${row.id})\n${row.url}, base ${row.base}, ${row.threads} threads${if row.archived { ", archived" } else { "" }}", data: std.json.encode(row) })
+}
+
+/// Uses the form of the page, so that both have the same rules.
+priv fn World.api_save_project(mut w: World, q: Req, p: Project) -> Result<str, str> needs { Change } {
+    let form: Vec<(str, str)> = [("name", p.name.clone()), ("url", p.url.clone()), ("base", p.base.clone()), ("setup", p.setup.clone())]
+    let path: Vec<str> = if p.id.is_empty() { ["p"] } else { ["p", p.id.clone()] }
+    match w.project_act(Req { path, sent: form, ..q.clone() }, true) {
+        .Go(url) => .Ok(url.replace("/p/", ""))
+        .Wrong { message, .. } => .Err(message.clone())
+        .Say(text) => .Err(text.clone())
+        _ => .Err("The project was not saved.")
+    }
+}
+
+priv fn World.api_add_project(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiAddProject>(args)?
+    if w.api_project(q, a.url.trim()) is .Some(old) { if old.workspace == q.workspace && !old.archived { return .Err("There is already a project with this address: ${old.name} (${old.id}).") } }
+    let id = w.api_save_project(q, Project { id: "", name: a.name.trim(), url: a.url.trim(), base: a.base.trim(), setup: a.setup.trim() })?
+    let .Some(p) = w.projects.rows.get_cloned(id) else { return .Err("The project was not saved.") }
+    .Ok(Told { text: "Added ${p.name} with the id ${p.id}.", data: std.json.encode(w.api_project_row(p)) })
+}
+
+priv fn World.api_change_project(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiChangeProject>(args)?
+    let .Some(p) = w.api_project(q, a.project.trim()) else { return .Err("There is no project ${a.project}.") }
+    if !p.folder.is_empty() {
+        if a.url.is_some() || a.base.is_some() || a.setup.is_some() { return .Err("Change the repository in the project folder on its server.") }
+        if a.name is .Some(x) {
+            p.name = short(one_line(x.trim()), 200)
+            if p.name.is_empty() { return .Err("Give the new name.") }
+        }
+        if a.archived is .Some(on) { p.archived = on }
+        let row = w.api_project_row(p)
+        w.projects.put(move p)
+        w.touch("side")
+        return .Ok(Told { text: "Changed ${row.name}.", data: std.json.encode(row) })
+    }
+    if a.name is .Some(x) { p.name = x.trim() }
+    if a.url is .Some(x) { p.url = x.trim() }
+    if a.base is .Some(x) { p.base = x.trim() }
+    if a.setup is .Some(x) { p.setup = x.trim() }
+    if a.archived is .Some(on) {
+        p.archived = on
+        let _ = w.projects.edit(p.id, { mut x => x.archived = on })
+        w.touch("side")
+    }
+    if !p.archived { let _ = w.api_save_project(q, p)? }
+    let now_there = w.projects.rows.get_cloned(p.id) ?? p
+    .Ok(Told { text: if now_there.archived { "${now_there.name} is archived." } else { "Changed ${now_there.name}." }, data: std.json.encode(w.api_project_row(now_there)) })
+}
+
+@derive(std.Json)
+priv struct ApiRemoved { project: str, removed: bool, archived: bool, deleted_threads: u64, kept_threads: u64 }
+
+priv fn World.api_remove_project(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
+    let a = read_args<ApiRemoveProject>(args)?
+    let .Some(p) = w.api_project(q, a.project.trim()) else { return .Err("There is no project ${a.project}.") }
+    let ids: Vec<str> = []
+    w.threads.rows.for_each({ id, t => if t.project == p.id { ids.push(id.clone()) } })
+    let gone: u64 = 0
+    if a.force {
+        for id in ids {
+            let .Some(t) = w.threads.rows.get_cloned(id) else { continue }
+            if !w.no_delete(t).is_empty() { continue }
+            w.delete_thread(id, false)
+            gone += 1
+        }
+    }
+    let kept = ids.len() - gone
+    let whole = kept == 0
+    if whole {
+        w.drop_project(p.id)
+    } else { let _ = w.projects.edit(p.id, { mut x => x.archived = true }) }
+    w.touch("side")
+    let text = if whole { "Removed ${p.name}${if gone > 0 { " and its $gone threads" } else { "" }}." } else { "Archived ${p.name}. It has $kept ${if kept == 1 { "thread" } else { "threads" }}, which stay${if a.force { " because they belong to missions or bots" } else { ". Use force to delete them too" }}." }
+    .Ok(Told { text, data: std.json.encode(ApiRemoved { project: p.id.clone(), removed: whole, archived: !whole, deleted_threads: gone, kept_threads: kept }) })
+}
+
+@derive(std.Json)
+priv struct ApiBot { id: str, name: str, purpose: str, model: str, paused: bool, main_thread: str }
+
+priv fn World.api_list_bots(w: World, q: Req) -> Result<Told, str> {
+    let list: Vec<ApiBot> = []
+    let lines: Vec<str> = []
+    for b in w.bots.rows.values() {
+        if b.workspace != q.workspace || b.archived { continue }
+        lines.push("${b.id}  ${b.name}${if b.paused { "  paused" } else { "" }}  ${short(one_line(b.purpose), 80)}")
+        list.push(ApiBot { id: b.id.clone(), name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), paused: b.paused, main_thread: b.main.clone() })
+    }
+    .Ok(Told { text: if lines.is_empty() { "No bots." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+}

@@ -244,6 +244,7 @@ pub fn World.pause_mission(mut w: World, id: str, by: str) needs { Change } {
     let _ = w.missions.edit(id, { mut m => m.state = .Paused })
     w.note(id, "", "state", by, "Paused.")
     w.mission_milestone(id, "mission.ended", "paused", "")
+    w.milestone_mission(id, "workflow.run_paused", [("reason", "Somebody paused it.")])
 }
 
 /// Goes on after a pause, or after the mission was given up.
@@ -256,6 +257,7 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
         m.ended = 0
     })
     w.note(id, "", "state", by, "Goes on.")
+    w.milestone_mission(id, "workflow.run_resumed", [])
     // A lead that was stopped or had no quota starts again only with a message. Without one the problem comes right back.
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     if w.is_busy(m.thread) { return }
@@ -285,6 +287,7 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
     })
     w.note(m.id, "", "state", by, "Given up.")
     w.mission_milestone(m.id, "mission.ended", "dropped", "")
+    w.milestone_mission(m.id, "workflow.run_ended", [("outcome", "cancelled")])
     // The bot that asked for it would wait for a report that never comes.
     if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "${w.name_from(by)} gave up the mission [${m.title}](/m/${m.id}). There is no report.", []) }
 }

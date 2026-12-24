@@ -1,0 +1,151 @@
+/// How `noe` reaches the brain: the address and the token of the person, and one request. The program `curl` makes the
+/// connection, because Blood's TLS is not audited. The token goes to its input and is never on a command line.
+namespace noe
+
+/// Who is signed in, and where.
+@derive(std.Json)
+pub struct Login { pub address: str = "", pub token: str = "" }
+
+/// Why a command did not work, and the status that `noe` ends with: 1 for a failure, 2 when a person has to do something.
+pub struct Trouble { pub text: str, pub code: u8 = 1 }
+
+pub struct Answer { pub status: u64, pub body: str }
+
+pub fn trouble(text: str) -> Trouble { Trouble { text: text.clone() } }
+
+/// `NOE_URL` and `NOE_API_TOKEN` go before the file, for scripts and for a second Noe.
+pub fn known_login() -> Login needs { std.sys.Env, std.sys.Fs } {
+    let l = std.json.decode<Login>(std.sys.Fs.read_text(login_file()) ?? "") ?? Login {}
+    if std.sys.Env.var_non_empty("NOE_URL") is .Some(url) {
+        // A token belongs to one address and is never sent to another one.
+        if clean_address(url) != l.address { l = Login { address: clean_address(url) } }
+    }
+    if std.sys.Env.var_non_empty("NOE_API_TOKEN") is .Some(token) { l.token = token.trim().clone() }
+    l
+}
+
+pub fn settings_folder() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"
+    "$base/noe"
+}
+priv fn login_file() -> str needs { std.sys.Env } { "${settings_folder()}/login.json" }
+
+pub fn clean_address(text: str) -> str {
+    let url = text.trim().clone()
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    if !url.contains("://") && !url.is_empty() { url = "${if url.starts_with("localhost") || url.starts_with("127.") { "http" } else { "https" }}://$url" }
+    url
+}
+
+/// Only its owner can read the file: it is made in a folder that nobody else may enter.
+pub fn keep_login(l: Login) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let folder = settings_folder()
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(folder) ?? ".")?
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
+        let part = "$folder/login.part"
+        let _ = try std.sys.Fs.remove(part)
+        std.sys.write_text(part, "")?
+        private_file(part)?
+        std.sys.write_text(part, std.json.encode(l))?
+        std.sys.Fs.rename(part, login_file())?
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble("Cannot write $path: $kind")
+        Trouble { text, code } => fail Trouble { text, code }
+    }
+}
+
+pub fn forget_login() needs { std.sys.Env, std.sys.Fs } { let _ = try std.sys.Fs.remove(login_file()) }
+
+priv fn private_file(path: str) needs { std.sys.Process } fails { Trouble } {
+    let c = std.sys.command("chmod")
+    c.args = ["600", path.clone()]
+    let out = std.sys.Process.run_status(c) catch { _ => fail trouble("The program chmod is missing.") }
+    if !(out.status is .Code(0)) { fail trouble("Cannot protect $path.") }
+}
+
+priv const MARK: str = "\nnoe-status:"
+
+/// One request. `body` is JSON and empty for a GET.
+pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind: str = "application/json") -> Answer needs { std.sys.Process } fails { Trouble } {
+    if l.address.is_empty() { fail Trouble { text: "You are not signed in. Run: noe login <address>", code: 2 } }
+    let set = "url = \"${quoted("${l.address}$path")}\"\nrequest = \"$method\"\ngloboff\nsilent\nproto = \"=http,https\"\nconnect-timeout = 15\nmax-time = $seconds\nuser-agent = \"noe\"\nheader = \"Expect:\"\nheader = \"Accept: application/json\"\nwrite-out = \"\\nnoe-status:%{http_code}\"\n"
+    if !l.token.is_empty() { set.push("header = \"Authorization: Bearer ${quoted(l.token)}\"\n") }
+    if method != "GET" { set.push("header = \"Content-Type: $kind\"\ndata-binary = \"${quoted(if body.is_empty() { "{}" } else { body })}\"\n") }
+    let c = std.sys.command("curl")
+    // Without `-q` curl would read settings from the home folder.
+    c.args = ["-q", "-K", "-"]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(c, options) catch { _ => fail trouble("The program curl is missing. noe needs it to reach ${l.address}.") }
+    let _ = try child.write_all(std.bytes.of_str(set).view_of())
+    child.close_stdin()
+    let came = std.bytes.Bytes.new()
+    loop {
+        // Curl ends by itself after `max-time`, so this only bridges the quiet.
+        let got = child.read_stdout_within(mut came, 1_000_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        if got == 0 { break }
+        continue
+    }
+    std.sys.IoChild.abort(move child)
+    let text = std.text.from_utf8_lossy(came.view_of())
+    let at = last_of(text, MARK)
+    let status = if at < text.len() { std.num.parse_u64(text[at + MARK.len()..text.len()].trim()) ?? 0 } else { 0 }
+    if status == 0 { fail trouble("Noe does not answer at ${l.address}.") }
+    Answer { status, body: text[0..at].clone() }
+}
+
+/// A request of the sign-in, which has the form of OAuth.
+pub fn post_form(l: Login, path: str, form: str) -> Answer needs { std.sys.Process } fails { Trouble } { send(Login { address: l.address.clone() }, "POST", path, form, 30, "application/x-www-form-urlencoded")? }
+pub fn form_word(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+priv fn last_of(text: str, part: str) -> u64 {
+    let found = text.len()
+    let from: u64 = 0
+    while (try text.find_from(part, from)).ok() is .Some(at) {
+        found = at
+        from = at + 1
+    }
+    found
+}
+
+/// A value inside quotes in the settings of curl.
+priv fn quoted(text: str) -> str { text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") }
+
+pub fn part_of(v: std.json.Value, key: str) -> std.json.Value { match v.get_view(key) { .Some(x) => x.to_owned(), .None => .Null } }
+pub fn text_of(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" } }
+
+/// Does one operation of Noe, see `brain/api.blood`, and returns the JSON of its answer.
+pub fn run(l: Login, name: str, args: str, seconds: u64 = 60) -> str needs { std.sys.Process } fails { Trouble } {
+    let a = send(l, "POST", "/api/$name", args, seconds)?
+    if a.status == 200 { return a.body }
+    if a.status == 401 { fail Trouble { text: "Your sign-in is over or was revoked. Run: noe login ${l.address}", code: 2 } }
+    let why = text_of(std.json.Value.parse(a.body) ?? .Null, "error")
+    fail trouble(if why.is_empty() { "Noe answered with the status ${a.status}." } else { hide_tokens(why) })
+}
+
+/// No message ever shows a token, whoever wrote it.
+pub fn hide_tokens(text: str) -> str {
+    let out = text.clone()
+    let from: u64 = 0
+    while (try out.find_from("noe_", from)).ok() is .Some(at) {
+        let end = at + 4
+        while end < out.len() && ((out.byte(end) >= '0' && out.byte(end) <= '9') || (out.byte(end) >= 'a' && out.byte(end) <= 'f')) { end += 1 }
+        if end - at > 24 { out = "${out[0..at]}[hidden]${out[end..out.len()]}" }
+        from = at + 4
+    }
+    out
+}
+
+/// Builds the JSON of the arguments. What is empty is left out.
+pub struct Args { priv parts: Vec<str> = [] }
+pub fn Args.text(mut a: Args, name: str, value: str) { if !value.is_empty() { a.parts.push("${std.json.encode(name)}:${std.json.encode(value)}") } }
+pub fn Args.maybe(mut a: Args, name: str, value: Option<str>) { if value is .Some(v) { a.parts.push("${std.json.encode(name)}:${std.json.encode(v)}") } }
+pub fn Args.flag(mut a: Args, name: str, on: bool) { if on { a.parts.push("${std.json.encode(name)}:true") } }
+pub fn Args.number(mut a: Args, name: str, n: u64) { a.parts.push("${std.json.encode(name)}:$n") }
+pub fn Args.list(mut a: Args, name: str, list: Vec<str>) { if !list.is_empty() { a.parts.push("${std.json.encode(name)}:${std.json.encode(list)}") } }
+pub fn Args.json(a: Args) -> str { "{${std.text.join(a.parts, ",")}}" }

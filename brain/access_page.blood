@@ -6,6 +6,9 @@ pub fn World.access_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     if q.at(0) != "settings" { return .None }
     match q.at(1) {
         "devices" => .Some(w.devices_page(q))
+        "apps" => .Some(w.apps_page(q))
+        "reports" => .Some(w.reports_page(q))
+        "import" => .Some(w.import_page(q))
         "audit" => .Some(w.audit_page(q))
         _ => .None
     }
@@ -13,6 +16,9 @@ pub fn World.access_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
 
 pub fn World.access_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     match kind {
+        "chat-import" => .Some(Drawn { topic: "chat-import:$id", html: w.draw_import(workspace_id(id)) })
+        "reports" => .Some(Drawn { topic: "reports:$id", html: w.draw_reports(id) })
+        "apps" => .Some(Drawn { topic: "apps:$id", html: w.draw_apps(w.person_by_key(id)) })
         "sessions" => .Some(Drawn { topic: "sessions:$id", html: w.draw_sessions(w.person_by_key(id)) })
         "links" => .Some(Drawn { topic: "sessions:$id", html: w.draw_links(w.person_by_key(id)) })
         _ => .None
@@ -23,6 +29,9 @@ pub fn World.access_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
     if q.at(0) != "settings" { return .None }
     match q.at(1) {
         "devices" => .Some(w.approval_act(q) ?? w.devices_act(q))
+        "apps" => .Some(w.apps_act(q))
+        "reports" => .Some(w.reports_act(q))
+        "import" => .Some(w.chat_import_act(q))
         "people" => .Some(w.people_act(q))
         _ => .None
     }

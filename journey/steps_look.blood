@@ -70,7 +70,7 @@ priv fn look_again(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn style_is(mut b: Browser, what: str, css: str, name: str, value: str) needs { Drive } fails { Fault } {
     b.wait_for(what, "(e => e && getComputedStyle(e)[${std.json.encode(name)}] === ${std.json.encode(value)})(document.querySelector(${std.json.encode(css)}))")?
 }
-priv fn token_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
+pub fn token_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
     b.wait_for("--$name is $value", "(p => { document.body.append(p); p.style.color = 'var(--$name)'; const c = getComputedStyle(p).color; p.style.color = '$value'; const same = c === getComputedStyle(p).color; p.remove(); return same })(document.createElement('i'))")?
 }
 priv fn mark_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {

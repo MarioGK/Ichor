@@ -23,7 +23,7 @@ priv fn is_words(name: str) -> bool { name != "as-is" && !name.contains("/") && 
 
 /// The values of the vault that are long enough to be recognized in what a person writes. The names of the others count
 /// too, so that no new key gets one of them.
-priv fn World.known_values(w: World) -> Vec<wire.Pair> {
+pub fn World.known_values(w: World) -> Vec<wire.Pair> {
     let out: Vec<wire.Pair> = []
     for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: if m.0.len() >= 8 { m.0.clone() } else { "" } }) }
     for s in w.secrets.rows.values() { out.push(wire.Pair { name: s.name.clone(), value: "" }) }

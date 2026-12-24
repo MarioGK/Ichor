@@ -38,7 +38,10 @@ priv const ANSWER_BYTES: u64 = 20_000_000
 
 /// One request.
 /// `method` goes before `post` when it is not empty.
-pub struct CurlAsk { pub url: str, pub method: str = "", pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000 }
+pub struct CurlAsk { pub url: str, pub method: str = "", pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000,
+    /// The machine to connect to, when the name must not decide. And how much of the answer is read, 0 for all.
+    pub at: str = "", pub most: u64 = 0,
+}
 
 /// A request that runs. The head arrives first, then the body in pieces.
 priv struct Curl {
@@ -71,6 +74,19 @@ priv fn curl_start(ask: CurlAsk) -> Result<Curl, str> needs { Outside } {
     options.stderr = .Null
     let child = std.sys.spawn_io(cmd, options) catch { _ => return .Err("The program curl is not installed beside the brain.") }
     let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Noe\"\nheader = \"Expect:\"\n"
+    if !ask.at.is_empty() {
+        let host = host_of_url(ask.url)
+        let port = if ask.url.starts_with("https://") { "443" } else { "80" }
+        let name = host.clone()
+        if (try host.find("]")).ok() is .Some(end) {
+            name = host[0..end + 1].clone()
+            if end + 2 < host.len() { port = host[end + 2..host.len()].clone() }
+        } else if (try host.find(":")).ok() is .Some(end) {
+            name = host[0..end].clone()
+            port = host[end + 1..host.len()].clone()
+        }
+        set.push("connect-to = \"${curl_text("$name:$port:${if ask.at.contains(":") { "[${ask.at}]" } else { ask.at }}:$port")}\"\n")
+    }
     for h in ask.headers { set.push("header = \"${curl_text("${h.0}: ${h.1}")}\"\n") }
     if !ask.method.is_empty() {
         set.push("request = \"${curl_text(ask.method)}\"\n")
@@ -175,7 +191,9 @@ priv fn Curl.event(mut c: Curl) -> Option<(str, str)> needs { std.sys.Clock, Hal
 /// Makes a request and waits for the whole answer.
 pub fn curl(ask: CurlAsk) -> Result<CurlAnswer, str> needs { Outside } {
     let c = match curl_start(ask) { .Ok(x) => move x, .Err(why) => return .Err(why) }
-    let body = c.rest()
+    // Whoever sends without an end is not read to the end.
+    if ask.most > 0 { while c.came.len() - c.at <= ask.most && c.more() {} }
+    let body = if ask.most > 0 { std.text.from_utf8_lossy(c.came.view_of()[c.at..std.num.min(c.came.len(), c.at + ask.most + 1)]) } else { c.rest() }
     let out = CurlAnswer { status: c.status, headers: c.headers.clone(), body }
     c.stop()
     .Ok(out)

@@ -39,7 +39,7 @@ priv fn Share.is_active(s: Share, gen: u64, at: u64) -> bool {
     s.revoked == 0 && s.gen == gen && s.expires > at
 }
 
-priv fn Share.status_word(s: Share, gen: u64, at: u64) -> str {
+pub fn Share.status_word(s: Share, gen: u64, at: u64) -> str {
     if s.revoked > 0 || s.gen != gen { "Revoked" }
     else if s.expires <= at { "Expired" }
     else { "Active" }

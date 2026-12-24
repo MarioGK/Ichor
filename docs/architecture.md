@@ -22,6 +22,7 @@ workspace.blood
 ├── kit/       parts of pages, Markdown, patches, HTML frames, @derive(kit.Form) and @derive(kit.Args)
 ├── brain/     data, engine, features, pages
 ├── agent/     connection, provider adapters, folders, Git, terminals
+├── noe/       the command line `noe` for people and scripts, see [other-programs.md](other-programs.md)
 ├── journey/   the end-to-end test
 └── web/       styles, Datastar and a little JavaScript
 ```

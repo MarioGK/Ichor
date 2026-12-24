@@ -26,11 +26,11 @@ old.agents.stop	open	Stop an agent	Stop ends the running turn and the commands t
 old.agents.strip	open	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	open	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
 old.agents.working-count	open	Number of working agents in the menu	The menu entry Agents shows how many work right now.
-old.api.health	open	Health and version addresses	/_noe/livez, /_noe/readyz and /_noe/version answer without a session.
-old.api.http-commands	open	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Noe-Csrf, with a clientCommandId so that a repeat does nothing.
-old.api.mcp-endpoint	open	Noe as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
+old.api.health	proven	Health and version addresses	/_noe/livez, /_noe/readyz and /_noe/version answer without a session.
+old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Noe-Csrf, with a clientCommandId so that a repeat does nothing.
+old.api.mcp-endpoint	proven	Noe as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
 old.api.rest	open	JSON interface for projects	With a session: read the checklist, add, triage and start work items, attach and remove repositories, thread tree and start, soul, rules, routines, skills, subscriptions, model defaults, fleet snapshot.
-old.api.search	open	Search over HTTP	GET /api/search?q= gives up to 50 projects, threads and settings as JSON.
+old.api.search	proven	Search over HTTP	GET /api/search?q= gives up to 50 projects, threads and settings as JSON.
 old.audit.commands	open	Every shell command recorded	Agent threads and the audit log keep each command with its result. The chat of the bot leaves them out.
 old.audit.export	proven	Download the audit log	/audit export gives up to 10,000 entries as JSON lines.
 old.audit.log	open	Audit log of the workspace	Each control such as created, approved, server paired, secret set or shell command is stored with person, target, result and time. Settings shows it as a searchable list.
@@ -86,17 +86,17 @@ old.cli.image	open	Images for sandboxes	noe image list, build, promote, verify-l
 old.cli.init	open	Set up a node with a wizard	noe init writes noe.toml, folders and keys for a role.
 old.cli.ledger	open	Look at uncertain effects	noe ledger effects, show, quarantined, resolve.
 old.cli.mcp	open	MCP servers	noe mcp list, add, remove, matrix (which program supports what).
-old.cli.mission	open	Missions: list and add	noe mission list, add a goal to the checklist of a project.
-old.cli.none	open	A command line for people and scripts	The program noe has groups of commands, each with --json, exit codes and secrets hidden in error messages.
+old.cli.mission	proven	Missions: list and add	noe mission list, add a goal to the checklist of a project.
+old.cli.none	proven	A command line for people and scripts	The program noe has groups of commands, each with --json, exit codes and secrets hidden in error messages.
 old.cli.peer	dead	Peers of the mesh	noe peer list, show, invite, approve, revoke and noe join.
-old.cli.project	open	Projects: list, show, archive	noe project list, show, archive.
+old.cli.project	proven	Projects: list, show, archive	noe project list, show, archive.
 old.cli.repo	open	Repositories: list, attach, remove	noe repo list, attach <project> <alias> <address>, remove.
-old.cli.routine	open	Routines: list and run	noe routine list, run.
+old.cli.routine	proven	Routines: list and run	noe routine list, run.
 old.cli.sandbox	open	Sandboxes and budget	noe sandbox list, wake, sleep, delete, budget.
 old.cli.secret	open	Secrets from standard input	noe secret list, set (value only from standard input), delete, rotate, grants, revoke-grant.
 old.cli.share	open	Share links	noe share create for a thread (the link is printed once), list, revoke.
 old.cli.skill	open	Skills with approval by digest	noe skill list, approve a version by its SHA-256, verify all.
-old.cli.soul	open	Guidance of a bot	noe soul show, add-rule.
+old.cli.soul	proven	Guidance of a bot	noe soul show, add-rule.
 old.cli.team	open	Models of a workspace	noe team list, create, models.
 old.cli.up	open	Start, stop and look at the server	noe up (--bind, --port, --public-port, --role, --open-browser), noe down (--timeout-seconds, default 15), noe status.
 old.cli.voice	open	Test the speech service	noe voice test-proxy.
@@ -586,7 +586,7 @@ t3.ci.checks	open	See the checks	All checks with state (pending, action required
 t3.ci.fix	proven	Fix failing checks	'Fix failing checks' puts the failed checks into the message of this or a new thread.
 t3.ci.logs	open	Read logs of a failed job	ci_logs gives the last lines (1 to 2000) of failing checks or of one by name. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
 t3.ci.rerun	open	Run checks again	ci_rerun starts the failing checks or one by name again. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
-t3.cli.auth	open	t3 auth pairing, session, connect-device	Create, list and revoke one-time pairing codes (--ttl, --label, --base-url), issue, list and revoke bearer sessions with scopes, approve and revoke waiting devices.
+t3.cli.auth	proven	t3 auth pairing, session, connect-device	Create, list and revoke one-time pairing codes (--ttl, --label, --base-url), issue, list and revoke bearer sessions with scopes, approve and revoke waiting devices.
 t3.cli.browser	open	t3 browser open and setup	open shows a URL in the browser of the thread (used as BROWSER in terminals of threads); setup prepares sandbox, libraries and fonts on Linux once.
 t3.cli.doctor	open	t3 doctor	Checks database size and settings files, names an unreadable file, reclaims space; --dry-run shows, --fix repairs without asking.
 t3.cli.environment	open	t3 environment name, link, list, unlink	Names the installation on every device or links another one with an address, pairing code and access level (default approval-required); list says whether each answers now.
@@ -601,7 +601,7 @@ t3.cli.thread-show-list	open	t3 thread show and list	show prints state and the l
 t3.cli.thread-start	open	t3 thread start	t3 thread start <project id or path> <message or -> prints the thread id. Options --title, --generate-title, --provider with --model, --option id=value (repeatable), --worktree <base>, --branch, --wait, --json, --output-schema. - reads the message from stdin.
 t3.cli.trace	open	t3 trace summary	Counts, rates and latency per span from the local trace file, busiest first; --since 30m, --limit.
 t3.cli.triage	open	t3 triage	Starts Claude Code, Codex or Antigravity in the terminal with a playbook that diagnoses a T3 problem; --agent, --model.
-t3.cli.usage	open	t3 usage limits, tokens, cost	Prints one JSON object from cached data: limits with remaining percent, reset times and notices; tokens and cost per day and model with --since and --until (UTC days, inclusive, default today), unpriced records and cache savings. Never refreshes or spends anything.
+t3.cli.usage	proven	t3 usage limits, tokens, cost	Prints one JSON object from cached data: limits with remaining percent, reset times and notices; tokens and cost per day and model with --since and --until (UTC days, inclusive, default today), unpriced records and cache savings. Never refreshes or spends anything.
 t3.cli.workflow	open	t3 workflow commands	start (--input JSON, --key), list (--status, --tag, --subject, --limit, --before), show, resume, cancel --reason, questions --kind, signal (--run with --wait, or --workflow with --channel, --id), withdraw, hooks, store list, set, delete.
 t3.command.clear	open	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
 t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads the session to OpenAI and shows its id with Copy ID.
@@ -775,13 +775,13 @@ t3.environments.version-shown	open	Version and system of each machine	Each machi
 t3.environments.wsl	open	Agents inside Windows WSL	Choose a distro and run its server beside or instead of the Windows one; paths are translated and the state of WSL is explained.
 t3.export.thread-link	proven	Copy a link to the thread	Ctrl/Cmd+Shift+C copies a link that opens the thread and pastes as a chip.
 t3.export.transcript	proven	Thread as a transcript file	A thread can become a text file with who said what, used when it is dropped where it cannot be read.
-t3.feedback.agent-report	open	Agent reports a problem with the app	t3_feedback: when the person asks, a card shows exactly what will be sent (kind, expected, actual, workaround, outline of turns, optional conversation up to 16 KB) with Send and Decline; private data is removed before.
+t3.feedback.agent-report	proven	Agent reports a problem with the app	t3_feedback: when the person asks, a card shows exactly what will be sent (kind, expected, actual, workaround, outline of turns, optional conversation up to 16 KB) with Send and Decline; private data is removed before.
 t3.feedback.agent-report-mode	open	When agents may report	Off, When I ask (default) or Automatic (without text, at most 10 an hour).
-t3.feedback.history	open	Saved reports	Each report is kept on the machine; t3 feedback list [--json] shows them, t3 feedback files one from a script.
+t3.feedback.history	proven	Saved reports	Each report is kept on the machine; t3 feedback list [--json] shows them, t3 feedback files one from a script.
 t3.feedback.mode	open	Agent feedback: off, on request, automatic	Setting per machine. On request (default) needs a click, Automatic lets agents report tool failures by themselves without conversation text (10 an hour), Off removes the tool.
 t3.feedback.provider-feedback	open	Send feedback to OpenAI	/feedback <text> in a Codex thread uploads the conversation and the Codex logs to OpenAI and answers with an id.
-t3.feedback.report-card	open	Agent feedback with a preview card	Asked for it, the agent files a report: kind (bug, confusing, missing_capability, wrong_docs, other), subject, expected, actual, workaround (300 characters each). A card shows exactly what is sent; Send or Decline; 'Include the conversation' adds up to 16 KB of text instead of an outline. Names, paths, remotes and secrets are removed first.
-t3.feedback.report-list	open	List of reports that were sent	t3 feedback list, also as JSON; a copy of each stays on the machine.
+t3.feedback.report-card	proven	Agent feedback with a preview card	Asked for it, the agent files a report: kind (bug, confusing, missing_capability, wrong_docs, other), subject, expected, actual, workaround (300 characters each). A card shows exactly what is sent; Send or Decline; 'Include the conversation' adds up to 16 KB of text instead of an outline. Names, paths, remotes and secrets are removed first.
+t3.feedback.report-list	proven	List of reports that were sent	t3 feedback list, also as JSON; a copy of each stays on the machine.
 t3.feedback.star	open	Ask for a star	A card asks once for a star on GitHub, stars with the own account, and can be dismissed for all devices.
 t3.feedback.triage	open	Let an agent look into a problem	Triage an issue in the palette opens a thread without project with a playbook: read logs and state, look at the source of the installed version, search known issues, draft an issue; asks before it changes or posts anything.
 t3.feedback.triage-terminal	open	Triage when the app does not start	t3 triage starts Claude Code, Codex or Antigravity in the terminal with the same playbook.
@@ -1127,7 +1127,7 @@ t3.outside.approve-access	open	Approve an outside app with a level	The first con
 t3.outside.cli-mcp-url	open	Print the MCP address	t3 mcp url, --json tells whether it goes through T3 Connect.
 t3.outside.cli-project	open	Projects from scripts	t3 project add, remove, rename, list.
 t3.outside.cli-thread	open	Threads from scripts	t3 thread start, send, show, configure, settle, unsettle, list with --wait, --json, --worktree, --provider, --model, --option, --fresh; exit code 1 for failed, 2 for needs input.
-t3.outside.copy-url	open	Copy the MCP address	Settings, Sharing and access shows the address to copy; it needs https or localhost.
+t3.outside.copy-url	proven	Copy the MCP address	Settings, Sharing and access shows the address to copy; it needs https or localhost.
 t3.outside.events	open	Events for outside agents	MCP Events: poll, stream or subscribe with an HTTPS webhook (lease up to 1 hour, last 1000 events in memory) to turns, approvals, guests, pull request watches and workflow events.
 t3.outside.import-cli-sessions	open	Import chats of the CLIs	Scans the machine for sessions of Claude, Codex and Pi, grouped by project folder with number and last use; a project's chats are imported as threads that can go on. Repeats are skipped.
 t3.outside.mcp-events	open	Events for other agents	Outside agents poll, stream or get signed webhooks for turns, approvals, guests, pull requests and workflows; leases up to 1 hour, last 1,000 events.

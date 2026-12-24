@@ -312,7 +312,7 @@ pub fn World.steer(mut w: World, thread: str, waiting: str) needs { Change } {
         w.looks.insert(order, Look { part: "steer:$thread:$item", host: turn.host.clone() })
         w.add_item(Item {
             id: item, thread: thread.clone(), turn: turn.id.clone(), n: w.next_n(thread), author: q.author,
-            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), steer: .Waits, at: now(), tool_session: q.tool_session.clone(),
+            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), way: q.way.clone(), steer: .Waits, at: now(), tool_session: q.tool_session.clone(),
         })
     }
     w.unqueue(thread, waiting)
@@ -492,7 +492,10 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         return
     }
     if falls is .Some(to) { w.fall_back(turn, to); return }
-    if next is .Some(q) { w.start_waiting(turn.thread, q) }
+    if next is .Some(q) {
+        w.start_waiting(turn.thread, q)
+        if !q.way.is_empty() { w.mark_way(turn.thread, q.way) }
+    }
     if end.cut_off && !waiting_for_person { w.note_cut(id) } else if state == .Finished { w.note_whole(turn.thread) }
     w.dispatch()
 }

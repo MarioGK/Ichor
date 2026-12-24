@@ -1,0 +1,274 @@
+/// Noe as an MCP server: apps that sign in, what each level may do, and how a person sees and ends their access.
+namespace journey
+
+/// The answers of an app that is no program: this file speaks OAuth and MCP itself, as a client does.
+priv struct AppClientSide { id: str, verifier: str, back: str }
+
+priv fn app_ask(w: World, token: str, method: str, params: str, want: u64 = 200) -> str needs { Drive } fails { Fault } {
+    let got = w.command(if token.is_empty() { .Nobody } else { by_token(token) }, "/mcp", "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}", "")?
+    if got.status != want { fail Fault.Wrong("/mcp answered ${got.status} and not $want to $method: ${brain.short(got.text, 300)}") }
+    if want == 401 && !got.place.contains("resource_metadata=\"${w.origin}/.well-known/oauth-protected-resource") { fail Fault.Wrong("It does not say where to sign in: ${got.place}") }
+    got.text.clone()
+}
+
+priv fn app_tool(w: World, token: str, tool: str, args: str) -> str needs { Drive } fails { Fault } { app_ask(w, token, "tools/call", "{\"name\":\"$tool\",\"arguments\":$args}")? }
+
+/// Registers an app and returns the address that it opens in the browser of its person.
+priv fn app_begin(w: World, name: str) -> (AppClientSide, str) needs { Drive } fails { Fault } {
+    let meta = w.direct(.Nobody, .Get, "/.well-known/oauth-protected-resource/mcp")?
+    must_be("The resource", json_at(meta.text, "resource")?, "${w.origin}/mcp")?
+    let server = w.direct(.Nobody, .Get, "/.well-known/oauth-authorization-server")?
+    must_be("The address to register", json_at(server.text, "registration_endpoint")?, "${w.origin}/oauth/register")?
+    let back = "${w.origin}/_noe/livez"
+    let made = w.command(.Nobody, "/oauth/register", "{\"client_name\":\"$name\",\"redirect_uris\":[\"$back\"]}", "")?
+    if made.status != 201 { fail Fault.Wrong("The app could not register: ${made.status} ${made.text}") }
+    let c = AppClientSide { id: json_at(made.text, "client_id")?, verifier: "${brain.random_hex(24)}", back }
+    let url = "${w.origin}/oauth/authorize?response_type=code&code_challenge_method=S256&state=my-state&client_id=${c.id}&code_challenge=${std.enc.base64_str(std.crypto.sha256(c.verifier), .UrlNoPad)}&redirect_uri="
+    std.url.encode_component(mut url, c.back)
+    url.push("&resource=")
+    std.url.encode_component(mut url, "${w.origin}/mcp")
+    (c, url)
+}
+
+/// Changes the code in the address of the browser into a token.
+priv fn app_finish(mut b: Browser, w: World, c: AppClientSide) -> str needs { Drive } fails { Fault } {
+    b.wait_for("the app has its code", "location.search.includes('code=')")?
+    let at = b.where()?
+    if !at.contains("state=my-state") || !at.contains("iss=") { fail Fault.Wrong("The answer lacks the state or the issuer: $at") }
+    let code = b.read("new URL(location.href).searchParams.get('code')")?
+    let wrong = w.direct(.Nobody, .Post, "/oauth/token", "grant_type=authorization_code&code=${brain.random_hex(32)}&client_id=${c.id}&code_verifier=${c.verifier}")?
+    if wrong.status != 400 { fail Fault.Wrong("A made-up code answered ${wrong.status}") }
+    let got = w.direct(.Nobody, .Post, "/oauth/token", "grant_type=authorization_code&code=$code&client_id=${c.id}&code_verifier=${c.verifier}")?
+    if got.status != 200 { fail Fault.Wrong("There is no token: ${got.status} ${got.text}") }
+    let again = w.direct(.Nobody, .Post, "/oauth/token", "grant_type=authorization_code&code=$code&client_id=${c.id}&code_verifier=${c.verifier}")?
+    if again.status != 400 { fail Fault.Wrong("The code works twice") }
+    let days = (std.num.parse_u64(json_at(got.text, "expires_in")?) ?? 0) / 3600
+    if days < 29 * 24 || days > 30 * 24 { fail Fault.Wrong("The sign-in does not last 30 days: ${got.text}") }
+    json_at(got.text, "access_token")?
+}
+
+pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The address of the MCP server, to copy")?
+    b.open("${w.origin}/")?
+    open_settings(mut b, "other-apps", "/settings/apps")?
+    b.see("No app is connected")?
+    must_be("The address", b.value("apps.address.text")?, "${w.origin}/mcp")?
+    b.click_for("apps.address.copy", .Text("Copied"))?
+    b.look("apps")?
+    b.proves("t3.outside.copy-url")
+
+    b.step("Nobody gets in without a sign-in, and is told where to do it")?
+    let _ = app_ask(w, "", "tools/list", "{}", 401)?
+    for back in ["http://evil.example/back", "http://127.evil.example/back", "http://localhost:1@evil.example/back", "https://good.example@evil.example/back", "javascript:alert(1)", "https://good.example/back#here"] {
+        let evil = w.command(.Nobody, "/oauth/register", "{\"client_name\":\"Evil\",\"redirect_uris\":[\"$back\"]}", "")?
+        if evil.status != 400 { fail Fault.Wrong("The address $back was taken: ${evil.status}") }
+    }
+
+    b.step("The first connection opens a page with five levels")?
+    let (reader, url) = app_begin(w, "Night owl")?
+    b.open(url)?
+    b.see("Connect Night owl?")?
+    b.see("Approve only what you have just started yourself.")?
+    b.wait_for("five levels, and Auto is chosen", "[...document.querySelectorAll('.level b')].map(e => e.textContent).join() === 'Read only,Supervised,Auto-accept edits,Auto,Full access' && document.querySelector('[name=level]:checked').value === 'auto'")?
+    b.look("connect")?
+    b.pick("connect.level", "read", .Any)?
+    b.wait_for("the button works a moment later", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
+    b.click_for("connect.approve", .Page("/_noe/livez"))?
+    let reads = app_finish(mut b, w, reader)?
+
+    b.step("An app that only reads gets only tools for reading, and everything else is refused")?
+    let hello = app_ask(w, reads, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"owl\",\"version\":\"1\"}}")?
+    must_be("The name of the server", json_at(hello, "result.serverInfo.name")?, "noe")?
+    let tools = app_ask(w, reads, "tools/list", "{}")?
+    if !tools.contains("\"list_threads\"") || tools.contains("\"start_thread\"") { fail Fault.Wrong("The tools do not fit the level: ${brain.short(tools, 600)}") }
+    let no = app_tool(w, reads, "start_thread", "{\"message\":\"Hello\"}")?
+    if json_at(no, "result.isError")? != "true" || !no.contains("Write in threads") { fail Fault.Wrong("It was not refused: $no") }
+    let list = app_tool(w, reads, "list_projects", "{}")?
+    if !list.contains("Dunes") { fail Fault.Wrong("The projects are missing: $list") }
+    let direct = w.direct(by_token(reads), .Post, "/p", "name=No&url=https://example.com/n.git&base=main")?
+    if direct.status != 403 { fail Fault.Wrong("The app could use a page to change something: ${direct.status}") }
+
+    b.step("A supervised app starts only threads that ask, and cannot get more through a page")?
+    let (careful, asks) = app_begin(w, "Careful")?
+    b.open(asks)?
+    b.pick("connect.level", "supervised", .Any)?
+    b.wait_for("the button works a moment later", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
+    b.click_for("connect.approve", .Page("/_noe/livez"))?
+    let some = app_finish(mut b, w, careful)?
+    let much = app_tool(w, some, "start_thread", "{\"message\":\"Hello\",\"mode\":\"full\"}")?
+    if json_at(much, "result.isError")? != "true" || !much.contains("Ask first") { fail Fault.Wrong("It could start a thread with full permission: $much") }
+    let free = json_at(w.command(by_cookie(w.cookie), "/api/start_thread", "{\"message\":\"Not for apps\",\"mode\":\"full\"}", "")?.text, "id")?
+    let through = app_tool(w, some, "send_message", "{\"thread\":\"$free\",\"message\":\"Do this\"}")?
+    if json_at(through, "result.isError")? != "true" { fail Fault.Wrong("It wrote to a thread that may do more: $through") }
+    for path in ["/t/$free/say", "/t/$free/mode", "/api/do/t/$free/say"] {
+        let got = w.direct(by_token(some), .Post, path, "text=Do this&mode=full")?
+        if got.status != 403 { fail Fault.Wrong("$path answered ${got.status} to a supervised app") }
+    }
+    let _ = w.command(by_cookie(w.cookie), "/api/stop_thread", "{\"thread\":\"$free\"}", "")?
+
+    b.step("Declining sends the app back without a code")?
+    let (_, second) = app_begin(w, "Pushy")?
+    b.open(second)?
+    b.click_for("connect.deny", .Page("error=access_denied"))?
+    b.proves("t3.outside.approve-access")
+
+    b.step("Settings lists the app with its level and its last use, and ends its access")?
+    b.open("${w.origin}/settings/apps")?
+    b.wait_for("name, level, use and end", "/Night owl[^]*Read only · Last used just now · until 20/.test(document.querySelector('#apps').innerText)")?
+    b.look("apps-connected")?
+    b.click_and_answer("apps.revoke", false, .Any)?
+    b.see("Night owl", "#apps")?
+    b.click_and_answer("apps.revoke", true, .Gone("Night owl"))?
+    let _ = app_ask(w, reads, "tools/list", "{}", 401)?
+    b.proves("t3.outside.revoke")
+
+    b.step("The guide from the palette, with a code for a browser without a sign-in")?
+    b.press("Control+k")?
+    b.fill("palette.search", "another app")?
+    b.pick("palette.command", "Use Noe in another app", .Page("/settings/apps"))?
+    b.see("Show the steps", "#connect-app")?
+    b.look("connect-app")?
+    b.click_for("connect-app.close", .Gone("Show the steps"))?
+    b.click_for("apps.connect", .Text("Show the steps"))?
+    b.choose("apps.app", "chatgpt")?
+    b.click_for("apps.save", .Text("Add custom MCP server"))?
+    b.wait_for("a link that opens ChatGPT", "document.querySelector('[data-c=\"guide.open\"]').href.startsWith('https://chatgpt.com/')")?
+    b.open("${w.origin}/settings/apps?connect=1")?
+    b.pick("apps.level", "full", .Any)?
+    b.click_for("apps.save", .Text("The code works once"))?
+    b.wait_for("the commands of Claude Code with this address", "[...document.querySelectorAll('[data-c=\"guide.command.text\"]')].map(e => e.value).join('|') === 'claude mcp add --transport http noe ${w.origin}/mcp|claude mcp login noe'")?
+    b.wait_for("the end of the code", "/until \\d\\d:\\d\\d/.test(document.querySelector('.guide').innerText)")?
+    b.look("app-guide")?
+    b.click_for("guide.address.copy", .Text("Copied"))?
+    b.click_for("guide.command.copy", .Any)?
+    b.click_for("guide.code.copy", .Any)?
+    let code = b.value("guide.code.text")?
+
+    b.step("The code approves an app where nobody is signed in, once")?
+    b.cookie(w.origin, "noe_session", "nobody")?
+    let (full, third) = app_begin(w, "Day shift")?
+    b.open(third)?
+    b.see("One-time code from", "")?
+    b.look("connect-code")?
+    b.fill("connect.code", "AAAA-BBBB-CCCC")?
+    b.wait_for("the button works", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
+    b.click_for("connect.approve", .Text("This code is wrong"))?
+    b.fill("connect.code", code)?
+    b.click_for("connect.approve", .Page("/_noe/livez"))?
+    let works = app_finish(mut b, w, full)?
+    let (_, fourth) = app_begin(w, "Latecomer")?
+    b.open(fourth)?
+    b.fill("connect.code", code)?
+    b.wait_for("the button works", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
+    b.click_for("connect.approve", .Text("used already"))?
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.proves("t3.outside.setup-dialog")
+    b.proves("t3.outside.mcp-guide")
+
+    b.step("Three tools that find all others")?
+    let few = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", "")?
+    if few.text.contains("\"list_threads\"") || !few.text.contains("\"search_tool\"") { fail Fault.Wrong("The short list is wrong: ${few.text}") }
+    let found = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_tool\",\"arguments\":{\"query\":\"\"}}}", "")?
+    let lines = json_at(found.text, "result.content.0.text")?.lines()
+    if lines.len() != 16 || !lines[0].contains("page 1 of ") { fail Fault.Wrong("A page does not have 15 tools: ${found.text}") }
+    let explained = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"explain_tool\",\"arguments\":{\"name\":\"start_thread\"}}}", "")?
+    if !explained.text.contains("inputSchema") { fail Fault.Wrong("The arguments are missing: ${explained.text}") }
+    let ran = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_tool\",\"arguments\":{\"name\":\"list_projects\",\"arguments\":\"{}\"}}}", "")?
+    if !ran.text.contains("Dunes") { fail Fault.Wrong("The tool did not run: ${ran.text}") }
+    let whole = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_tool\",\"arguments\":{\"query\":\"thread start\",\"schema\":true}}}", "")?
+    if !whole.text.contains("start_thread") || !whole.text.contains("inputSchema") { fail Fault.Wrong("The arguments do not come on request: ${whole.text}") }
+
+    b.step("Agents of a workspace get the short list too, when somebody wants it")?
+    b.open("${w.origin}/settings/tools")?
+    b.choose("connections.list", "short")?
+    b.see("Agents find the tools now by themselves.")?
+    let model = w.model(.Claude)?
+    let asked = w.command(by_cookie(w.cookie), "/api/start_thread", "{\"message\":\"Rename this conversation to Short list. Find the tool of noe for that with search_tool and run it with execute_tool. Then say DONE.\",\"model\":\"claude/$model\"}", "")?
+    let id = json_at(asked.text, "id")?
+    let done = w.command(by_cookie(w.cookie), "/api/wait_thread", "{\"thread\":\"$id\",\"seconds\":120}", "")?
+    must_be("The title", json_at(done.text, "thread.title")?, "Short list")?
+    b.open("${w.origin}/settings/tools")?
+    b.choose("connections.list", "all")?
+    b.see("Agents get the list of all tools.")?
+    b.proves("old.mcp.search-tool")
+}
+
+/// The real Claude Code as the outside agent: it finds the tools by itself and works in Noe with them.
+pub fn outside_claude_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Claude Code starts a thread in Noe, waits for it and reads the answer")?
+    let model = w.model(.Claude)?
+    let pass = w.direct(by_cookie(w.cookie), .Post, "/settings/apps/guide", "app=claude-code&level=full")?
+    let from = pass.text.find("aria-label=\"One-time code\"") catch { _ => fail Fault.Wrong("There is no code: ${pass.text}") }
+    let value = pass.text.find_from("value=\"", from) catch { _ => fail Fault.Wrong("There is no code") }
+    let (client, url) = app_begin(w, "Claude Code")?
+    b.cookie(w.origin, "noe_session", "nobody")?
+    b.open(url)?
+    b.fill("connect.code", pass.text[value + 7..value + 21])?
+    b.wait_for("the button works", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
+    b.click_for("connect.approve", .Page("/_noe/livez"))?
+    let token = app_finish(mut b, w, client)?
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    let said = w.claude_with_noe(model, token, "Use only the tools of the MCP server noe. Start a thread with the title Relay, the model claude/$model and the message: Answer with the one word COMPASS and nothing else. Wait for it with wait_thread until its outcome is completed. Then answer with the id of the thread and its reply.")?
+    if !said.contains("COMPASS") || !said.contains("th_") { fail Fault.Wrong("Claude Code answered: $said") }
+    b.open("${w.origin}/t")?
+    b.see("Relay")?
+    let shown = app_tool(w, token, "list_threads", "{}")?
+    if !shown.contains("Relay") { fail Fault.Wrong("The thread is not in the list: $shown") }
+
+    b.step("The app goes on with the thread, and stops one")?
+    let id = json_at(shown, "result.structuredContent.items.0.id")?
+    let sent = app_tool(w, token, "send_message", "{\"thread\":\"$id\",\"message\":\"Count from 1 to 400, each number in words on its own line.\"}")?
+    must_be("The state", json_at(sent, "result.structuredContent.thread")?, id)?
+    let stopped = app_tool(w, token, "stop_thread", "{\"thread\":\"$id\"}")?
+    if !stopped.contains("stopping") { fail Fault.Wrong("It did not stop: $stopped") }
+    let after = app_tool(w, token, "wait_thread", "{\"thread\":\"$id\",\"seconds\":60}")?
+    must_be("The outcome", json_at(after, "result.structuredContent.outcome")?, "stopped")?
+    let read = app_tool(w, token, "read_thread", "{\"thread\":\"$id\",\"messages\":20}")?
+    if !read.contains("\"creation_source\":\"mcp\"") { fail Fault.Wrong("The way of the message is not mcp: ${brain.short(read, 600)}") }
+
+    b.step("The person of a thread uses its own tools over MCP")?
+    let path = "/api/threads/$id/mcp"
+    let begun = w.command(by_cookie(w.cookie), path, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", "")?
+    must_be("The name", json_at(begun.text, "result.serverInfo.name")?, "noe")?
+    let three = w.command(by_cookie(w.cookie), path, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", "")?
+    for name in ["search_tool", "explain_tool", "execute_tool"] { if !three.text.contains("\"$name\"") { fail Fault.Wrong("$name is missing") } }
+    let named = w.command(by_cookie(w.cookie), path, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_tool\",\"arguments\":{\"name\":\"list_projects\"}}}", "")?
+    if !named.text.contains("pr_") { fail Fault.Wrong("The tool did not run: ${named.text}") }
+    let long = w.command(by_cookie(w.cookie), path, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\",\"params\":{\"x\":\"${"0123456789abcdef".repeat(4200)}\"}}", "")?
+    if long.status != 413 { fail Fault.Wrong("More than 64 KiB answered ${long.status}") }
+    let nobody = w.command(.Nobody, path, "{}", "")?
+    if nobody.status != 401 { fail Fault.Wrong("Without a session it answered ${nobody.status}") }
+    b.proves("old.api.mcp-endpoint")
+
+    b.step("An outside app manages tasks, issues and pull requests in a local Forgejo project")?
+    w.vault()?
+    let server = ForgeServer.start(w.folder, "forgejo")?
+    let worked = try app_forge_changes(mut b, w, token, server, model)
+    server.stop()
+    worked?
+    b.proves("t3.outside.mcp-server")
+}
+
+priv fn app_forge_changes(mut b: Browser, w: World, token: str, server: ForgeServer, model: str) needs { Drive } fails { Fault } {
+    let why = forge_ready(server.folder, server.port)
+    if !why.is_empty() { fail Fault.Wrong(why) }
+    b.open("${w.origin}/settings/source")?
+    forge_sign_in(mut b, server, "ann")?
+    let project = json_at(app_tool(w, token, "add_project", "{\"name\":\"Garden\",\"url\":\"${server.web}/bob/garden.git\"}")?, "result.structuredContent.id")?
+    let started = app_tool(w, token, "start_thread", "{\"project\":\"$project\",\"message\":\"Answer only READY.\",\"model\":\"claude/$model\"}")?
+    let thread = json_at(started, "result.structuredContent.id")?
+    if !thread.starts_with("th_") { fail Fault.Wrong("Could not start a project thread: $started") }
+    let _ = app_tool(w, token, "wait_thread", "{\"thread\":\"$thread\",\"seconds\":60}")?
+    let refused = app_tool(w, token, "create_issue", "{\"title\":\"Without a project\"}")?
+    must_be("Missing thread refused", json_at(refused, "result.isError")?, "true")?
+    let issue = app_tool(w, token, "create_issue", "{\"thread\":\"$thread\",\"title\":\"Water the tulips\"}")?
+    if json_at(issue, "result.isError")? == "true" { fail Fault.Wrong("Creating an issue: $issue") }
+    server.wait_for("ann", "/repos/bob/garden/issues?type=issues", "Water the tulips")?
+    let changed = app_tool(w, token, "pull_request_update", "{\"thread\":\"$thread\",\"number\":1,\"title\":\"Plant roses beside the tulips\"}")?
+    if json_at(changed, "result.isError")? == "true" { fail Fault.Wrong("Updating a pull request: $changed") }
+    server.wait_for("ann", "/repos/bob/garden/pulls/1", "Plant roses beside the tulips")?
+    let mission = json_at(w.command(by_cookie(w.cookie), "/api/do/m", "{\"goal\":\"Plan a garden\",\"project\":\"$project\",\"model\":\"claude/$model\"}", "")?.text, "url")?.replace("/m/", "")
+    let task = app_tool(w, token, "manage_task", "{\"mission\":\"$mission\",\"action\":\"add\",\"title\":\"Choose the bulbs\",\"done_when\":\"Bulbs identified\",\"who\":\"you\"}")?
+    if !app_tool(w, token, "show_mission", "{\"mission\":\"$mission\"}")?.contains("Choose the bulbs") { fail Fault.Wrong("Could not add the task: $task") }
+    let _ = w.command(by_cookie(w.cookie), "/api/do/m/$mission/stop", "{}", "")?
+}

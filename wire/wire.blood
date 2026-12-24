@@ -256,6 +256,8 @@ pub enum Question {
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },
+    /// Conversations of Claude Code and Codex on this server that Noe has not made. See `chats.blood`.
+    Chats { work: ChatWork },
     /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
     Publish { ask: Publish },
     /// Sessions and services of an agent that speaks ACP. See `provider.blood`.

@@ -48,6 +48,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
     w.note(id, "", "state", user, "The mission started.")
     w.mission_milestone(id, "mission.started", "started", n.goal)
+    w.milestone_mission(id, "workflow.run_started", [])
     w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, n.goal, [])
     id
 }
@@ -284,6 +285,7 @@ pub fn World.needs_person(mut w: World, t: Task, why: str) needs { Change } {
     })
     w.note(t.mission, t.id, "question", "noe", why)
     w.activity_mission(t.mission, t.id, .Blocked, why)
+    w.milestone_mission(t.mission, "workflow.run_paused", [("reason", why.clone())])
 }
 
 /// The worker cannot do this task as it is planned. The lead has to change the plan.
@@ -573,7 +575,9 @@ priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
 }
 
 priv fn World.set_problem(mut w: World, mission: str, why: str) needs { Change } {
+    let was = match w.missions.find(mission) { .Some(m) => !m.problem.is_empty(), .None => false }
     let _ = w.missions.edit(mission, { mut x => x.problem = why.clone() })
+    if was != !why.is_empty() { if why.is_empty() { w.milestone_mission(mission, "workflow.run_resumed", []) } else { w.milestone_mission(mission, "workflow.run_paused", [("reason", why.clone())]) } }
     if why.is_empty() { w.touch_mission(mission) } else {
         w.note(mission, "", "question", "noe", why)
         w.activity_mission(mission, "", .Blocked, why)
@@ -600,6 +604,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
     w.note(id, "", "state", by, "The mission is done.")
     w.note_mission(id)
     w.activity_mission(id, "", .Done, report)
+    w.milestone_mission(id, "workflow.run_ended", [("outcome", "completed")])
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "The mission [${m.title}](/m/$id) is done.\n\n${quoted(short(report, 6000))}", []) }
 }

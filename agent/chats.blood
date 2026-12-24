@@ -1,0 +1,189 @@
+/// Finds the conversations that Claude Code, Pi and Codex keep on this server and reads them. It only reads, and it leaves out
+/// those that Noe has made itself.
+namespace agent
+
+/// The newest files that are looked at, and how much of each one is read to know what it is.
+priv const CHAT_FILES: u64 = 3000
+priv const CHAT_HEAD: u64 = 262_144
+/// A file above this size is not read, and at most so much text of one goes to the brain.
+priv const CHAT_FILE: u64 = 200_000_000
+priv const CHAT_TEXT: u64 = 1_500_000
+
+priv struct ChatFile { provider: wire.Provider, path: str, file: str, at: u64 }
+
+priv fn chat_root(setup: Setup, provider: wire.Provider) -> str {
+    let home = ""
+    let own = ""
+    for e in setup.env {
+        if e.starts_with("HOME=") { home = e[5..e.len()].clone() }
+        if provider == .Claude && e.starts_with("CLAUDE_CONFIG_DIR=") { own = e[18..e.len()].clone() }
+        if provider == .Codex && e.starts_with("CODEX_HOME=") { own = e[11..e.len()].clone() }
+        if provider.name() == "pi" && e.starts_with("PI_CODING_AGENT_DIR=") { own = e[20..e.len()].clone() }
+    }
+    if provider.name() == "pi" { return if own.is_empty() { "$home/.pi/agent/sessions" } else { "$own/sessions" } }
+    if provider == .Claude { "${if own.is_empty() { "$home/.claude" } else { own }}/projects" } else { "${if own.is_empty() { "$home/.codex" } else { own }}/sessions" }
+}
+
+pub fn chats(setup: Setup, work: wire.ChatWork) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    match work {
+        .Scan => std.json.encode(scan_chats(setup))
+        .Read { provider, file } => std.json.encode(read_chat(setup, provider, file)?)
+    }
+}
+
+priv fn chat_files(root: str, below: str, provider: wire.Provider, deep: u64, mut out: Vec<ChatFile>) needs { std.sys.Fs } {
+    let folder = if below.is_empty() { root.clone() } else { "$root/$below" }
+    for e in std.sys.Fs.list(folder) ?? [] {
+        let name = if below.is_empty() { e.name.clone() } else { "$below/${e.name}" }
+        if e.name.ends_with(".jsonl") {
+            let s = std.sys.Fs.stat("$root/$name") catch { _ => continue }
+            if s.len > 0 && s.len <= CHAT_FILE { out.push(ChatFile { provider: provider.clone(), path: "$root/$name", file: name, at: (s.modified.ns / 1_000_000).to_u64() }) }
+        } else if deep > 0 && !e.name.contains(".") { chat_files(root, name, provider, deep - 1, mut out) }
+    }
+}
+
+priv fn head_of(path: str) -> str needs { std.sys.Fs } {
+    let b = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        let _ = try std.sys.Fs.read_at(fd, 0, CHAT_HEAD, mut b)
+        std.sys.Fs.close_quiet(move fd)
+    } catch { _ => return "" }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// What one line of a conversation says: who, the words, and when. Nothing for tool calls and notes of the program.
+priv fn chat_line(provider: wire.Provider, v: std.json.Value) -> Option<wire.ChatMessage> {
+    let at = chat_time(v)
+    if provider.name() == "pi" {
+        if jword(v, "type") != "message" { return .None }
+        let m = v.get_view("message")?
+        let role = jword(m.to_owned(), "role")
+        if role != "assistant" && role != "user" { return .None }
+        let text = parts_text(m.get_view("content")?.to_owned(), "text")
+        if text.trim().is_empty() || is_program_note(text) { return .None }
+        return .Some(wire.ChatMessage { person: role == "user", text, at })
+    }
+    if provider == .Claude {
+        let kind = jword(v, "type")
+        if kind != "user" && kind != "assistant" { return .None }
+        // Side conversations of helpers and what the program adds by itself.
+        if jyes(v, "isSidechain") || jyes(v, "isMeta") { return .None }
+        let .Some(m) = v.get_view("message") else { return .None }
+        let text = ""
+        if m.get_view("content") is .Some(c) { text = parts_text(c.to_owned(), "text") }
+        if text.trim().is_empty() || is_program_note(text) { return .None }
+        return .Some(wire.ChatMessage { person: kind == "user", text, at })
+    }
+    if jword(v, "type") != "response_item" { return .None }
+    let .Some(p) = v.get_view("payload") else { return .None }
+    let part = p.to_owned()
+    if jword(part, "type") != "message" { return .None }
+    let role = jword(part, "role")
+    if role != "user" && role != "assistant" { return .None }
+    let text = ""
+    if part.get_view("content") is .Some(c) { text = parts_text(c.to_owned(), if role == "user" { "input_text" } else { "output_text" }) }
+    if text.trim().is_empty() || is_program_note(text) { return .None }
+    .Some(wire.ChatMessage { person: role == "user", text, at })
+}
+
+/// The programs put notes for the model into messages of the person, always between signs like these.
+priv fn is_program_note(text: str) -> bool {
+    let t = text.trim()
+    for start in ["<command-", "<local-command", "<system-reminder>", "<environment_context>", "<user_instructions>", "<permissions", "# AGENTS.md", "<INSTRUCTIONS>", "Caveat: The messages below"] { if t.starts_with(start) { return true } }
+    false
+}
+
+priv fn jword(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" } }
+priv fn jyes(v: std.json.Value, key: str) -> bool { match v.get_view(key) { .Some(x) => x.as_bool() ?? false, .None => false } }
+priv fn chat_time(v: std.json.Value) -> u64 {
+    let t = std.time.parse_rfc3339(jword(v, "timestamp")) catch { _ => return 0 }
+    (t.ns / 1_000_000).to_u64()
+}
+priv fn parts_text(c: std.json.Value, kind: str) -> str {
+    match c {
+        .Str { value } => value.clone()
+        .List { items } => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { if jword(items[i], "type") == kind { out.push(jword(items[i], "text")) } }
+            std.text.join(out, "\n\n")
+        }
+        _ => ""
+    }
+}
+
+/// The folder, the id and the title of a conversation, from its beginning.
+priv fn chat_facts(f: ChatFile) -> (str, wire.Chat) needs { std.sys.Fs } {
+    let folder = ""
+    let c = wire.Chat { provider: f.provider.clone(), file: f.file.clone(), at: f.at }
+    for line in head_of(f.path).split("\n") {
+        let v = std.json.Value.parse(line) catch { _ => continue }
+        if f.provider == .Claude {
+            if folder.is_empty() { folder = jword(v, "cwd") }
+            if c.id.is_empty() { c.id = jword(v, "sessionId") }
+        } else if f.provider.name() == "pi" && jword(v, "type") == "session" {
+            folder = jword(v, "cwd")
+            c.id = jword(v, "id")
+        } else if jword(v, "type") == "session_meta" {
+            if v.get_view("payload") is .Some(p) {
+                let part = p.to_owned()
+                folder = jword(part, "cwd")
+                c.id = jword(part, "id")
+            }
+        }
+        if c.title.is_empty() { if chat_line(f.provider, v) is .Some(m) { if m.person { c.title = first_line_of(m.text) } } }
+        if !folder.is_empty() && !c.id.is_empty() && !c.title.is_empty() { break }
+    }
+    (folder, c)
+}
+
+priv fn first_line_of(text: str) -> str {
+    for l in text.lines() { if !l.trim().is_empty() { return clip(l.trim(), 120) } }
+    ""
+}
+
+priv fn scan_chats(setup: Setup) -> Vec<wire.ChatFolder> needs { std.sys.Fs, std.sys.Process } {
+    let files: Vec<ChatFile> = []
+    chat_files(chat_root(setup, .Claude), "", .Claude, 1, mut files)
+    chat_files(chat_root(setup, .Codex), "", .Codex, 3, mut files)
+    let pi = wire.Provider.Other { id: "pi" }
+    chat_files(chat_root(setup, pi), "", pi, 1, mut files)
+    files.sort_by({ a, b => b.at.cmp(a.at) })
+    files.truncate(CHAT_FILES)
+    let folders: Map<str, wire.ChatFolder> = Map.new()
+    for f in files {
+        let (folder, c) = chat_facts(f)
+        // What Noe has started is a thread already.
+        if folder.is_empty() || c.id.is_empty() || c.id.contains(":") || c.title.is_empty() || folder.starts_with("${setup.data}/") || folder == setup.data { continue }
+        let one = folders.remove(folder) ?? wire.ChatFolder { path: folder.clone(), remote: remote_of(setup, folder) }
+        one.chats.push(c)
+        folders.insert(folder, move one)
+    }
+    let out = folders.values()
+    out.sort_by({ a, b => b.chats[0].at.cmp(a.chats[0].at) })
+    out
+}
+
+priv fn read_chat(setup: Setup, provider: wire.Provider, file: str) -> wire.ChatText needs { std.sys.Fs } fails { Refused } {
+    if !file.ends_with(".jsonl") { fail Refused { text: "This is no conversation." } }
+    let path = inside(chat_root(setup, provider), file)?
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Refused { text: "This conversation cannot be read any more." } }
+    let out = wire.ChatText {}
+    let size: u64 = 0
+    for line in text.split("\n") {
+        if line.is_empty() { continue }
+        let v = std.json.Value.parse(line) catch { _ => continue }
+        if provider.name() == "pi" && jword(v, "type") == "session" { out.id = jword(v, "id") }
+        if provider == .Claude { if out.id.is_empty() { out.id = jword(v, "sessionId") } } else if jword(v, "type") == "session_meta" { if v.get_view("payload") is .Some(p) { out.id = jword(p.to_owned(), "id") } }
+        let .Some(m) = chat_line(provider, v) else { continue }
+        // Answers come in pieces. One after the other from the same side is one message.
+        if size + m.text.len() > CHAT_TEXT {
+            out.cut = true
+            break
+        }
+        size += m.text.len()
+        let last = out.messages.len()
+        if last > 0 && out.messages[last - 1].person == m.person { out.messages[last - 1].text.push("\n\n${m.text}") } else { out.messages.push(m) }
+    }
+    out
+}

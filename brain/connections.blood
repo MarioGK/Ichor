@@ -748,6 +748,11 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
         for key in ids { w.test_connection(key) }
         return .Done
     }
+    if id == "list" {
+        let short_list = q.field("list") == "short"
+        w.set_pref(.Workspace(q.workspace.clone()), "tools.list", if short_list { "short" } else { "" })
+        return .Say(if short_list { "Agents find the tools now by themselves. It counts from their next turn on." } else { "Agents get the list of all tools." })
+    }
     if id == "add" || id == "paste" {
         let form = if id == "add" { "connection-add" } else { "connection-paste" }
         let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form, message: why } }

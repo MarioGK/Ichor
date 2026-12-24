@@ -1,0 +1,87 @@
+/// How long requests take. Each one is a span with the kind of its address, never with an id or a text. The last ones are
+/// only in memory. `noe trace summary` and pages about the state of Noe read them.
+namespace brain
+
+pub struct Span { pub name: str, pub at: u64, pub us: u64, pub failed: bool }
+priv const SPANS_KEPT: u64 = 20_000
+
+/// The newest spans in a ring.
+pub struct Traces { pub spans: Vec<Span> = [], pub next: u64 = 0 }
+
+pub fn World.trace(mut w: World, move s: Span) {
+    if w.request_times.spans.len() < SPANS_KEPT {
+        w.request_times.spans.push(move s)
+        return
+    }
+    w.request_times.spans[w.request_times.next] = move s
+    w.request_times.next = (w.request_times.next + 1) % SPANS_KEPT
+}
+
+/// The kind of an address: `POST /t/*/say`. What no rule knows is one kind, so that nobody can fill the list.
+pub fn World.span_name(w: World, post: bool, path: str) -> str {
+    let parts: Vec<str> = []
+    for p in path.split("/") { if !p.is_empty() { parts.push(p.clone()) } }
+    let way = if post { "POST" } else { "GET" }
+    let first = parts.get_cloned(0) ?? ""
+    match first { "web" | "_noe" | "agent" | "hook" | "auth" | "oauth" | "mcp" | "connect" | "pair" | "live" | "model" => return "$way /$first", _ => () }
+    let r = w.rule_at(post, settings_path(parts))
+    if r.right == EVERYTHING { "$way other" } else { "$way /${std.text.join(r.path, "/")}" }
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "trace_summary", about: "Counts the requests to Noe by kind, busiest first, with their rate, their time and their failures. Only the last ones are known, since the brain started.")
+pub struct ApiTraceSummary {
+    @kit.Args(about: "Only the last minutes. Without it everything that is known.") pub minutes: u64 = 0,
+    @kit.Args(about: "At most so many kinds. Without it 25.") pub limit: u64 = 25,
+}
+pub fn api_trace_ops() -> Vec<ApiOp> { [api_op("trace_summary", ApiTraceSummary.entry(), "diagnostics.read")] }
+
+@derive(std.Json)
+pub struct SpanSum { pub name: str, pub count: u64, pub per_minute: f64, pub average_ms: f64, pub p50_ms: f64, pub p95_ms: f64, pub longest_ms: f64, pub failed: u64 }
+
+pub fn World.span_sums(w: World, since: u64, limit: u64) -> Vec<SpanSum> needs { std.sys.Clock } {
+    let times: Map<str, Vec<u64>> = Map.new()
+    let bad: Map<str, u64> = Map.new()
+    let first = now()
+    for s in w.request_times.spans {
+        if s.at < since { continue }
+        first = std.num.min(first, s.at)
+        let list = times.remove(s.name) ?? []
+        list.push(s.us)
+        times.insert(s.name.clone(), move list)
+        if s.failed { bad.insert(s.name.clone(), (bad.get_cloned(s.name) ?? 0) + 1) }
+    }
+    let span = std.num.max(now() - std.num.max(first, since), 1000)
+    let out: Vec<SpanSum> = []
+    for name in times.keys() {
+        let list = times.remove(name) ?? []
+        list.sort()
+        let n = list.len()
+        let sum: u64 = 0
+        for x in list { sum += x }
+        out.push(SpanSum {
+            name: name.clone(), count: n, per_minute: n.to_f64() * 60_000.0 / span.to_f64(), average_ms: ms_of(sum / n), p50_ms: ms_of(list[n / 2]), p95_ms: ms_of(list[std.num.min(n * 95 / 100, n - 1)]),
+            longest_ms: ms_of(list[n - 1]), failed: bad.get_cloned(name) ?? 0,
+        })
+    }
+    out.sort_by({ a, b => b.count.cmp(a.count) })
+    out.truncate(limit)
+    out
+}
+priv fn ms_of(us: u64) -> f64 { us.to_f64() / 1000.0 }
+
+/// Two digits behind the point are enough for a table.
+priv fn short_ms(x: f64) -> str {
+    let n = (x * 100.0).to_u64()
+    "${n / 100}.${if n % 100 < 10 { "0" } else { "" }}${n % 100}"
+}
+
+pub fn World.api_trace_do(w: World, name: str, args: str) -> Option<Result<Told, str>> needs { std.sys.Clock } {
+    if name != "trace_summary" { return .None }
+    let a = match read_args<ApiTraceSummary>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
+    let since = if a.minutes == 0 { 0 } else { now() - std.num.min(a.minutes, 100_000) * 60_000 }
+    let list = w.span_sums(since, std.num.clamp(a.limit, 1, 500))
+    let lines: Vec<str> = []
+    for s in list { lines.push("${s.name}  ${s.count} times, ${short_ms(s.per_minute)} a minute, half under ${short_ms(s.p50_ms)} ms, 95 % under ${short_ms(s.p95_ms)} ms, longest ${short_ms(s.longest_ms)} ms, ${s.failed} failed") }
+    .Some(.Ok(Told { text: if lines.is_empty() { "Nothing in this time." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) }))
+}

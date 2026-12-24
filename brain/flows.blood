@@ -96,7 +96,8 @@ pub fn World.flow_start(mut w: World, f: Flow, payload: str, parent: str, subjec
     id
 }
 
-pub fn World.save_flow_run(mut w: World, move r: FlowRun) needs { store.Db } {
+pub fn World.save_flow_run(mut w: World, move r: FlowRun) needs { store.Db, std.sys.Clock } {
+    w.milestone_flow(r)
     let prune = r.state == "skipped" && r.parent.is_empty()
     let flow = r.flow.clone()
     let ws = r.workspace.clone()

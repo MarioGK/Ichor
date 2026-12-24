@@ -139,6 +139,12 @@ priv fn World.cost_of(w: World, u: wire.Used) -> Option<u64> {
 }
 
 /// "$1.20". Small sums keep a digit more.
+/// What the cache has saved: the price of the same tokens when they are read anew, without what they did cost.
+pub fn World.cache_saving(w: World, u: wire.Used) -> u64 {
+    let .Some(r) = w.rate_of(u.model) else { return 0 }
+    if r.input > r.cached { times(u.cached, r.input - r.cached) } else { 0 }
+}
+
 pub fn money(micros: u64) -> str {
     if micros == 0 { return "$$0" }
     if micros < 500 { return "under $$0.001" }
@@ -194,14 +200,14 @@ pub fn bounded_quotas(list: Vec<wire.Quota>) -> Vec<wire.Quota> {
 
 /// The tokens of a turn by model. Turns from before Noe kept them by model have only sums, and Codex counted what came
 /// from the cache as input too.
-priv fn used_in(t: Turn) -> Vec<wire.Used> {
+pub fn used_in(t: Turn) -> Vec<wire.Used> {
     if !t.used.is_empty() { return t.used.clone() }
     if t.input_tokens + t.output_tokens + t.cached_tokens == 0 { return [] }
     let input = if t.provider == .Codex { t.input_tokens - std.num.min(t.input_tokens, t.cached_tokens) } else { t.input_tokens }
     [wire.Used { model: t.model.clone(), input, cached: t.cached_tokens, output: t.output_tokens }]
 }
 
-priv fn World.tally_used(w: World, u: wire.Used) -> CostSum {
+pub fn World.tally_used(w: World, u: wire.Used) -> CostSum {
     let t = CostSum { input: u.input, cached: u.cached, output: u.output, thinking: u.thinking }
     match w.cost_of(u) { .Some(m) => { t.micros = m }, .None => { t.unpriced = t.tokens() } }
     t

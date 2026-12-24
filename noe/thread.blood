@@ -1,0 +1,313 @@
+/// `noe thread` and `noe project`.
+namespace noe
+
+@derive(cli.Command)
+pub enum ThreadCommand {
+    @cli.Command(help: "Start a thread and print its id")
+    Start {
+        @cli.Command(positional: true, help: "Id, name or folder of the project, or - for no project")
+        project: str,
+        @cli.Command(positional: true, help: "The message, or - to read it from standard input", allow_hyphen_values: true)
+        message: str,
+        @cli.Command(help: "A title that stays") title: Option<str>,
+        @cli.Command(help: "Let a model write the title now", conflicts: "title") generate_title: bool,
+        @cli.Command(help: "claude, codex, antigravity or opencode. Needs --model") provider: Option<str>,
+        @cli.Command(help: "Name of the model, or provider/model") model: Option<str>,
+        @cli.Command(help: "Setting of the model, such as effort=high. May repeat", value_name: "ID=VALUE") option: Vec<str>,
+        @cli.Command(help: "Begin the worktree at this branch", value_name: "BASE") worktree: Option<str>,
+        @cli.Command(help: "Name for the new branch") branch: Option<str>,
+        @cli.Command(help: "ask, edits, auto or full") mode: Option<str>,
+        @cli.Command(help: "A file with a JSON schema, or the schema itself. The answer is then data that fits it") output_schema: Option<str>,
+        @cli.Command(help: "Id or name of a bot to talk to") bot: Option<str>,
+        @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
+        @cli.Command(help: "Wait for the end and print the answer") wait: bool,
+        json: bool,
+    },
+    @cli.Command(help: "Write to a thread, or answer its open question")
+    Send {
+        @cli.Command(positional: true, help: "Id of the thread") thread: str,
+        @cli.Command(positional: true, help: "The message, or - to read it from standard input", allow_hyphen_values: true) message: str,
+        @cli.Command(help: "Let the model begin with a fresh memory") fresh: bool,
+        @cli.Command(help: "Wait for the end and print the answer") wait: bool,
+        json: bool,
+    },
+    @cli.Command(help: "Show the state and the last messages of a thread")
+    Show {
+        @cli.Command(positional: true, help: "Id of the thread. Without it the one of this shell, from NOE_THREAD") thread: Option<str>,
+        @cli.Command(help: "How many messages", default: "10") messages: u64,
+        json: bool,
+    },
+    @cli.Command(help: "List threads, newest first")
+    List {
+        @cli.Command(positional: true, help: "Id, name or folder of a project") project: Option<str>,
+        @cli.Command(help: "Which ones", complete: "active settled archived all", default: "active") show: str,
+        @cli.Command(help: "At most so many", default: "50") limit: u64,
+        @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
+        json: bool,
+    },
+    @cli.Command(help: "Wait until a thread has finished and print the answer")
+    Wait { @cli.Command(positional: true, help: "Id of the thread") thread: str, json: bool },
+    @cli.Command(help: "Stop what a thread does right now")
+    Stop { @cli.Command(positional: true, help: "Id of the thread") thread: str, json: bool },
+    @cli.Command(help: "Show or change the provider, the model and the options of a thread")
+    Configure {
+        @cli.Command(positional: true, help: "Id of the thread") thread: str,
+        @cli.Command(help: "claude, codex, antigravity or opencode. Needs --model") provider: Option<str>,
+        @cli.Command(help: "Name of the model, or provider/model") model: Option<str>,
+        @cli.Command(help: "Setting of the model, such as effort=high. May repeat", value_name: "ID=VALUE") option: Vec<str>,
+        json: bool,
+    },
+    @cli.Command(help: "File a finished thread away")
+    Settle { @cli.Command(positional: true, help: "Id of the thread") thread: str, json: bool },
+    @cli.Command(help: "Bring a settled thread back")
+    Unsettle { @cli.Command(positional: true, help: "Id of the thread") thread: str, json: bool },
+}
+
+@derive(cli.Command)
+pub enum ProjectCommand {
+    @cli.Command(help: "Add a project by its Git address, or by a folder that is a clone of it")
+    Add {
+        @cli.Command(positional: true, help: "Git address or folder") place: str,
+        @cli.Command(help: "Its name. Without it the name of the repository") title: Option<str>,
+        @cli.Command(help: "Base branch") base: Option<str>,
+        @cli.Command(help: "Command that prepares each new worktree") setup: Option<str>,
+        @cli.Command(help: "Work server for an absolute folder, even while offline") server: Option<str>,
+        @cli.Command(help: "Another absolute folder on the work server. May repeat") track: Vec<str>,
+        @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
+        json: bool,
+    },
+    @cli.Command(help: "List projects")
+    List {
+        @cli.Command(help: "Archived ones too") archived: bool,
+        @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
+        json: bool,
+    },
+    @cli.Command(help: "Show one project")
+    Show { @cli.Command(positional: true, help: "Id, name or folder") project: str, json: bool },
+    @cli.Command(help: "Give a project another name")
+    Rename { @cli.Command(positional: true, help: "Id, name or folder") project: str, @cli.Command(positional: true) title: str, json: bool },
+    @cli.Command(help: "Archive a project. Its threads stay")
+    Archive { @cli.Command(positional: true, help: "Id, name or folder") project: str, json: bool },
+    @cli.Command(help: "Remove a project. While it has threads it is only archived")
+    Remove {
+        @cli.Command(positional: true, help: "Id, name or folder") project: str,
+        @cli.Command(help: "Delete its threads too, for good") force: bool,
+        json: bool,
+    },
+}
+
+/// The answer of `git` in a folder, or empty.
+priv fn git(folder: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let c = std.sys.command("git")
+    c.args = ["-C", folder.clone()]
+    for a in args { c.args.push(a.clone()) }
+    c.stderr = .Null
+    let out = std.sys.run_bytes(c, 100_000) catch { _ => return "" }
+    if out.status is .Code(0) { std.text.from_utf8_lossy(out.stdout.view_of()).trim().clone() } else { "" }
+}
+
+/// A folder on this computer stands for the address that it was cloned from.
+pub fn place(text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    if text.contains("://") || !(std.sys.Fs.exists(text) ?? false) { return text.clone() }
+    let url = git(text, ["remote", "get-url", "origin"])
+    if url.is_empty() && text.starts_with("/") { return text.clone() }
+    if url.is_empty() { fail trouble("The folder $text is no clone with a remote named origin.") }
+    url
+}
+
+/// `--provider codex --model x` and `--model codex/x` are the same.
+priv fn model_word(provider: Option<str>, model: Option<str>) -> str fails { Trouble } {
+    let name = model ?? ""
+    match provider {
+        .Some(p) => {
+            if name.is_empty() { fail trouble("--provider needs --model.") }
+            if name.starts_with("$p/") { name.clone() } else { "$p/$name" }
+        }
+        .None => name.clone()
+    }
+}
+
+priv fn message_of(text: str) -> str needs { std.sys.Stdio } fails { Trouble } {
+    let whole = if text == "-" { read_input()? } else { text.clone() }
+    if whole.trim().is_empty() { fail trouble("The message is empty.") }
+    whole
+}
+
+pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let a = Args {}
+    match c {
+        .Start { project, message, title, generate_title, provider, model, option, worktree, branch, mode, output_schema, bot, workspace, wait, json } => {
+            a.text("message", message_of(message)?)
+            if project != "-" { a.text("project", place(project)?) }
+            a.maybe("title", title)
+            a.flag("generate_title", generate_title)
+            a.text("model", model_word(provider, model)?)
+            a.list("options", option)
+            a.maybe("base", worktree)
+            a.maybe("branch", branch)
+            a.maybe("mode", mode)
+            if output_schema is .Some(s) { a.text("schema", if s.trim().starts_with("{") { s.clone() } else { std.sys.Fs.read_text(s) catch { _ => fail trouble("The file $s cannot be read.") } }) }
+            a.maybe("bot", bot)
+            a.maybe("workspace", workspace)
+            let body = run(l, "start_thread", a.json())?
+            let id = text_of(std.json.Value.parse(body) ?? .Null, "id")
+            if wait { return wait_for(l, id, json)? }
+            say(if json { body } else { id })?
+        }
+        .Send { thread, message, fresh, wait, json } => {
+            a.text("thread", thread)
+            a.text("message", message_of(message)?)
+            a.flag("fresh", fresh)
+            let body = run(l, "send_message", a.json())?
+            if wait { return wait_for(l, thread, json)? }
+            if json { return say(body)? }
+            let v = std.json.Value.parse(body) ?? .Null
+            say(if part_of(v, "answered").as_bool() ?? false { "Answered." } else if part_of(v, "queued").as_bool() ?? false { "Queued. The thread works right now." } else { "Sent." })?
+        }
+        .Show { thread, messages, json } => {
+            let id = thread ?? (std.sys.Env.var_non_empty("NOE_THREAD") ?? "")
+            if id.is_empty() { fail trouble("Name a thread.") }
+            a.text("thread", id)
+            a.number("messages", messages)
+            let body = run(l, "read_thread", a.json())?
+            if json { return say(body)? }
+            let v = std.json.Value.parse(body) ?? .Null
+            say(row(part_of(v, "thread"), ["title"]))?
+            say(row(part_of(v, "thread"), ["state", "model", "effort", "project_name", "url"]))?
+            match part_of(v, "messages") {
+                .List { items } => { for i in 0..items.len() { say("\n[${text_of(items[i], "created_by")}] ${text_of(items[i], "at")}\n${text_of(items[i], "text")}")? } }
+                _ => {}
+            }
+            0
+        }
+        .List { project, show: which, limit, workspace, json } => {
+            if project is .Some(p) { a.text("project", place(p)?) }
+            a.text("show", which)
+            a.number("limit", limit)
+            a.maybe("workspace", workspace)
+            let body = run(l, "list_threads", a.json())?
+            if json { return say(body)? }
+            let lines: Vec<str> = []
+            match std.json.Value.parse(body) ?? .Null {
+                .List { items } => { for i in 0..items.len() { lines.push("${text_of(items[i], "id")}  ${text_of(items[i], "state").replace("_", " ")}  ${row(items[i], ["title", "project_name"])}") } }
+                _ => {}
+            }
+            say(if lines.is_empty() { "No threads." } else { std.text.join(lines, "\n") })?
+        }
+        .Wait { thread, json } => wait_for(l, thread, json)?
+        .Stop { thread, json } => {
+            a.text("thread", thread)
+            let body = run(l, "stop_thread", a.json())?
+            say(if json { body } else if body.contains("true") { "It stops now." } else { "It does not work at the moment." })?
+        }
+        .Configure { thread, provider, model, option, json } => {
+            a.text("thread", thread)
+            a.text("model", model_word(provider, model)?)
+            a.list("options", option)
+            show(run(l, "configure_thread", a.json())?, json, ["model", "effort"])?
+        }
+        .Settle { thread, json } => {
+            a.text("thread", thread)
+            let body = run(l, "settle_thread", a.json())?
+            say(if json { body } else { "Settled." })?
+        }
+        .Unsettle { thread, json } => {
+            a.text("thread", thread)
+            let body = run(l, "unsettle_thread", a.json())?
+            say(if json { body } else { "It is back in the list." })?
+        }
+    }
+}
+
+/// Waits for the end of the turn. The brain answers after some seconds at the latest, so a lost connection is noticed.
+priv fn wait_for(l: Login, thread: str, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    a.text("thread", thread)
+    a.number("seconds", 25)
+    loop {
+        let body = run(l, "wait_thread", a.json(), 60)?
+        let v = std.json.Value.parse(body) ?? .Null
+        let outcome = text_of(v, "outcome")
+        if outcome == "running" { continue }
+        if json { say(body)? }
+        match outcome {
+            "completed" => {
+                // Somebody who asked for data gets the data and no words around it.
+                if !json { say(if text_of(v, "data").is_empty() { text_of(v, "reply") } else { text_of(v, "data") })? }
+                return 0
+            }
+            "needs_input" => fail Trouble { text: "The thread waits for an answer: ${text_of(v, "question")}", code: 2 }
+            "stopped" => fail trouble("The thread was stopped.")
+            _ => fail trouble("The thread failed. ${text_of(v, "error")}")
+        }
+    }
+}
+
+pub fn project(c: ProjectCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let l = known_login()
+    let a = Args {}
+    match c {
+        .Add { place: where, title, base, setup, workspace, server, track, json } => {
+            if server.is_some() || !track.is_empty() {
+                if base.is_some() || setup.is_some() || workspace.is_some() { fail trouble("Server folders use the current workspace and the repository's own settings.") }
+                a.text("action", "add")
+                a.text("project", where)
+                a.maybe("name", title)
+                a.maybe("host", server)
+                a.list("track", track)
+                return show(run(l, "projects", a.json())?, json, ["id"])?
+            }
+            let url = place(where)?
+            a.text("url", url)
+            a.text("name", title ?? repo_name(url))
+            let branch = match base { .Some(x) => x.clone(), .None => "" }
+            if branch.is_empty() && url != where { branch = git(where, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace("origin/", "") }
+            a.text("base", branch)
+            a.maybe("setup", setup)
+            a.maybe("workspace", workspace)
+            show(run(l, "add_project", a.json())?, json, ["id"])?
+        }
+        .List { archived, workspace, json } => {
+            a.flag("archived", archived)
+            a.maybe("workspace", workspace)
+            let body = run(l, "list_projects", a.json())?
+            if json { return say(body)? }
+            let lines: Vec<str> = []
+            match std.json.Value.parse(body) ?? .Null {
+                .List { items } => { for i in 0..items.len() { lines.push("${row(items[i], ["id", "name", "url", "base"])}${if part_of(items[i], "archived").as_bool() ?? false { "  archived" } else { "" }}") } }
+                _ => {}
+            }
+            say(if lines.is_empty() { "No projects." } else { std.text.join(lines, "\n") })?
+        }
+        .Show { project, json } => {
+            a.text("project", place(project)?)
+            show(run(l, "show_project", a.json())?, json, ["id", "name", "server", "folder", "track", "url", "base", "setup", "threads", "page"])?
+        }
+        .Rename { project, title, json } => {
+            a.text("project", place(project)?)
+            a.text("name", title)
+            show(run(l, "change_project", a.json())?, json, ["id", "name"])?
+        }
+        .Archive { project, json } => {
+            a.text("project", place(project)?)
+            a.flag("archived", true)
+            let body = run(l, "change_project", a.json())?
+            say(if json { body } else { "Archived." })?
+        }
+        .Remove { project, force, json } => {
+            a.text("project", place(project)?)
+            a.flag("force", force)
+            let body = run(l, "remove_project", a.json())?
+            if json { return say(body)? }
+            let v = std.json.Value.parse(body) ?? .Null
+            say(if part_of(v, "removed").as_bool() ?? false { "Removed." } else { "Archived, because it has threads. --force deletes them too." })?
+        }
+    }
+}
+
+priv fn repo_name(url: str) -> str {
+    let words = url.replace(":", "/").split("/")
+    let last = words[words.len() - 1].clone()
+    if last.ends_with(".git") { last[0..last.len() - 4].clone() } else { last }
+}

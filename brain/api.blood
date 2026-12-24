@@ -1,0 +1,424 @@
+/// Noe for other programs. One table of operations (`api_ops`) is behind three doors: JSON at `/api/<operation>`, the MCP
+/// server at `/mcp`, and the command line `noe`, which uses the first one.
+///
+/// Every call goes through `World.api_run`: it finds the workspace of the thing that the call is about, asks
+/// `World.refusal` as every other change does, and writes the audit log. An operation is a struct with
+/// `@derive(std.Json, kit.Args)`, a function `fn World.api_<name>(...) -> Result<Told, str>`, a line in the list of its
+/// file and an arm in its match. `POST /api/do/<address>` makes any change that a page can make.
+namespace brain
+
+/// What an operation answers: words for people and models, and the same as JSON for programs.
+pub struct Told { pub text: str, pub data: str = "{}", pub pending: Option<(str, Caller)> = Option.None }
+
+pub enum ApiFault {
+    /// The session may not do this.
+    Refused(str),
+    /// There is no such thing, or it is in a workspace that the session may not enter.
+    Missing(str),
+    Wrong(str),
+}
+pub fn ApiFault.text(f: ApiFault) -> str { match f { .Refused(t) | .Missing(t) | .Wrong(t) => t.clone() } }
+pub fn ApiFault.status(f: ApiFault) -> u16 { match f { .Refused(_) => 403, .Missing(_) => 404, .Wrong(_) => 422 } }
+priv fn ApiFault.code(f: ApiFault) -> str { match f { .Refused(_) => "refused", .Missing(_) => "missing", .Wrong(_) => "wrong" } }
+
+pub struct ApiOp {
+    pub name: str,
+    /// Name, description and arguments, as `tools/list` of MCP wants them.
+    pub entry: str,
+    pub right: str,
+    /// For the audit log. Empty when it only reads.
+    pub words: str = "",
+}
+pub fn api_op(name: str, entry: str, right: str, words: str = "") -> ApiOp { ApiOp { name: name.clone(), entry: entry.clone(), right: right.clone(), words: words.clone() } }
+
+/// Every feature with operations adds its list here, and its match in `World.api_do`.
+pub fn api_ops() -> Vec<ApiOp> {
+    let all: Vec<ApiOp> = []
+    all.append_move(api_thread_ops())
+    all.append_move(api_project_ops())
+    all.push(api_op("list_repositories", ApiRepos.entry(), "threads.read"))
+    all.append_move(api_report_ops())
+    all.append_move(api_work_ops())
+    all.append_move(api_access_ops())
+    all.append_move(api_check_ops())
+    all.append_move(api_trace_ops())
+    all.append_move(api_link_ops())
+    all.append_move(api_event_ops())
+    all.push(api_op("list_shares", ApiShares.entry(), "access.read"))
+    all.push(api_op("show_theme", ApiShowTheme.entry(), "threads.read"))
+    all.push(api_op("set_theme", ApiSetTheme.entry(), "settings.write", "Changed the default theme"))
+    all.push(api_op("workflow", WorkflowTool.entry(), "settings.write", "Used a workflow"))
+    all.append_move(api_source_ops())
+    all.push(api_op("ledger_effects", ApiEffects.entry(), "servers.manage"))
+    all.push(api_op("resolve_effect", ApiResolveEffect.entry(), "servers.manage", "Recorded the outcome of an unconfirmed order"))
+    all
+}
+
+priv fn World.api_do(mut w: World, q: Req, name: str, args: str, way: str) -> Result<Told, str> needs { Change } {
+    if w.api_thread_do(q, name, args, way) is .Some(done) { return done }
+    if w.api_project_do(q, name, args) is .Some(done) { return done }
+    if name == "list_repositories" { return w.api_repos(q, args) }
+    if w.api_report_do(q, name, args) is .Some(done) { return done }
+    if w.api_work_do(q, name, args) is .Some(done) { return done }
+    if w.api_access_do(q, name, args) is .Some(done) { return done }
+    if w.api_check_do(name) is .Some(done) { return done }
+    if w.api_trace_do(name, args) is .Some(done) { return done }
+    if w.api_link_do(q, name, args) is .Some(done) { return done }
+    if w.api_event_do(q, name, args) is .Some(done) { return done }
+    if name == "list_shares" { return .Ok(w.api_shares(q)) }
+    if name == "show_theme" || name == "set_theme" { return w.api_theme(q, args, name == "set_theme") }
+    if name == "workflow" {
+        let a = read_args<WorkflowTool>(args)?
+        let text = w.workflow_command(q.workspace, .None, a)?
+        if a.action == "store" { return .Ok(Told { text: text.clone(), data: text }) }
+        let id = if a.action == "start" { text.replace("Started /settings/flows/run/", "") } else { a.run.clone() }
+        let data = "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(text)}}"
+        return .Ok(Told { text, data })
+    }
+    if name == "ledger_effects" || name == "resolve_effect" { return w.api_ledger(args, name == "resolve_effect") }
+    w.api_source(q, name, args)
+}
+
+/// The lines for `access_rules`, so that the rights of an operation are looked up where all others are.
+pub fn api_rules() -> Vec<AccessRule> {
+    let out: Vec<AccessRule> = []
+    for op in api_ops() { out.push(AccessRule { post: true, path: ["api", op.name.clone()], right: op.right.clone(), words: op.words.clone() }) }
+    out
+}
+
+/// Answers to commands with an id of their own, so that a repeat does nothing.
+pub struct ApiDone { pub ids: Vec<str> = [], pub answers: Map<str, (u16, str)> = Map.new() }
+priv const API_KEPT: u64 = 1000
+
+pub fn World.api_known(w: World, session: str, id: str) -> Option<(u16, str)> { if id.is_empty() { .None } else { w.api_done.answers.get_cloned("$session $id") } }
+pub fn World.api_keep(mut w: World, session: str, id: str, status: u16, body: str) {
+    if id.is_empty() { return }
+    let key = "$session $id"
+    if !w.api_done.answers.contains(key) { w.api_done.ids.push(key.clone()) }
+    w.api_done.answers.insert(key, (status, body.clone()))
+    if w.api_done.ids.len() > API_KEPT { if (try w.api_done.ids.remove(0)).ok() is .Some(old) { let _ = w.api_done.answers.remove(old) } }
+}
+
+/// A retry key cannot recover another operation's result, even in the same session. Bind it to
+/// the effective rights too, so a role change invalidates previous replies.
+pub fn api_retry_key(q: Req, id: str, body: str) -> str {
+    if id.is_empty() { return "" }
+    let parts: Vec<str> = [id.clone(), q.workspace.clone(), std.json.encode(q.path), std.json.encode(q.rights), sha256(body)]
+    for pair in q.query { parts.push(pair.0.clone()); parts.push(pair.1.clone()) }
+    sha256(std.json.encode(parts))
+}
+
+// --- One call ---
+
+/// Does one operation for a session. `args` is a JSON object, and `way` says through which door it came.
+pub fn World.api_run(mut w: World, asked: Req, name: str, args: str, way: str) -> Result<Told, ApiFault> needs { Change } {
+    let .Some(op) = w.api_named(name) else { return .Err(.Missing("There is no operation named ${short(name, 60)}.")) }
+    let given = std.json.Value.parse(if args.trim().is_empty() { "{}" } else { args }) catch { _ => return .Err(.Wrong("The arguments are no JSON object.")) }
+    if !given.is_object() { return .Err(.Wrong("The arguments are no JSON object.")) }
+    let q = Req { path: ["api", name.clone()], sent: [], ..asked.clone() }
+    if w.api_settle(mut q, given) is .Err(why) {
+        // Without the right nobody learns whether the thing exists.
+        if w.refusal(q, true) is .Some(no) { return .Err(.Refused(no)) }
+        return .Err(.Missing(why))
+    }
+    if w.refusal(q, true) is .Some(why) {
+        if !op.words.is_empty() { w.audit_note(q, op.words, w.api_target(given), "Refused: ${short(why, 160)}", true) }
+        return .Err(.Refused(why))
+    }
+    let strange = unknown_args(op, given)
+    if !strange.is_empty() { return .Err(.Wrong("$name has no argument named ${short(strange, 60)}. ${args_words(op)}")) }
+    if !op.words.is_empty() {
+        // A key in a text must not get into a conversation. On a page a person is asked what to do with it.
+        let known = w.known_values()
+        if !wire.hide_keys(args, known).found.is_empty() { return .Err(.Wrong("There is a key in the text. Put it into the vault with set_secret and write its name instead.")) }
+    }
+    let target = w.api_target(given)
+    let previous = std.mem.replace(mut w.tool_session, q.session.clone())
+    let done = w.api_do(q, name, if op.words.is_empty() { args } else { wire.hide_known(args, w.known_values()) }, way)
+    w.tool_session = previous
+    if !op.words.is_empty() { w.audit_note(q, op.words, target, match done { .Ok(_) => "Done", .Err(why) => short(why, 200) }, done.is_err()) }
+    match done {
+        .Ok(told) => .Ok(told.clone())
+        .Err(why) => .Err(.Wrong(why.clone()))
+    }
+}
+
+pub fn World.api_named(w: World, name: str) -> Option<ApiOp> {
+    for op in w.api { if op.name == name { return .Some(op.clone()) } }
+    .None
+}
+
+priv fn api_text(given: std.json.Value, name: str) -> str { jtext(given, name).trim() }
+
+/// Puts the request into the workspace of the thing that it names, or into the one that `workspace` says.
+priv fn World.api_settle(mut w: World, mut q: Req, given: std.json.Value) -> Result<(), str> needs { std.sys.Clock } {
+    let at: Option<str> = .None
+    let named = false
+    let before = q.workspace.clone()
+    for name in ["thread", "bot", "project", "mission", "routine", "server"] {
+        let id = id_of_link(api_text(given, name))
+        if id.is_empty() || name == "server" { continue }
+        let found: Option<str> = match name {
+            "thread" => w.workspace_of_thread(id)
+            "project" => match w.api_project(q, id) { .Some(p) => .Some(p.workspace.clone()), .None => .None }
+            "bot" => match w.api_bot(q, id) { .Some(b) => .Some(b.workspace.clone()), .None => .None }
+            "mission" => match w.missions.find(id) { .Some(m) => .Some(m.workspace.clone()), .None => .None }
+            _ => match w.api_routine(q, id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+        }
+        let .Some(place) = found else {
+            w.api_place(mut q, before)
+            return .Err("There is no $name ${short(id, 80)}.")
+        }
+        if at is .Some(other) { if other != place { return .Err("The $name $id is in another workspace.") } }
+        at = .Some(place)
+        named = true
+    }
+    let wanted = api_text(given, "workspace")
+    if !named && !wanted.is_empty() {
+        let .Some(id) = w.api_workspace(q, wanted) else {
+            w.api_place(mut q, before)
+            return .Err("There is no workspace ${short(wanted, 80)}.")
+        }
+        at = .Some(id)
+    }
+    let place = match at { .Some(x) => x.clone(), .None => w.place_for(q.session, q.user, q.workspace) ?? q.workspace }
+    let enters = w.session_enters(q.session, q.user, place)
+    w.api_place(mut q, place)
+    if enters { .Ok(()) } else { .Err("There is nothing like that, or it is in a workspace that you may not enter.") }
+}
+
+priv fn World.api_place(w: World, mut q: Req, workspace: str) needs { std.sys.Clock } {
+    q.workspace = workspace.clone()
+    q.rights = w.rights_in(q.session, workspace)
+}
+
+/// Programs like to pass on the whole address: `https://noe.example/t/th_1` or `/t/th_1` is `th_1`.
+pub fn id_of_link(text: str) -> str {
+    for part in ["/t/", "/m/", "/b/"] {
+        if (try text.find(part)).ok() is .Some(at) {
+            let end = at + 3
+            while end < text.len() && text.byte(end) != '?' && text.byte(end) != '#' && text.byte(end) != '/' { end += 1 }
+            return text[at + 3..end].clone()
+        }
+    }
+    text.clone()
+}
+
+/// A workspace by its id, its key or its name.
+pub fn World.api_workspace(w: World, q: Req, name: str) -> Option<str> {
+    let want = std.text.lower(name)
+    for id in w.workspace_ids() {
+        if !w.session_enters(q.session, q.user, id) { continue }
+        if workspace_key(id) == name || std.text.lower(w.workspace_name(id)) == want { return .Some(id.clone()) }
+    }
+    .None
+}
+
+/// What the audit log says that a call was about.
+priv fn World.api_target(w: World, given: std.json.Value) -> str {
+    if w.threads.find(id_of_link(api_text(given, "thread"))) is .Some(t) { return t.title.clone() }
+    for name in ["name", "project", "bot", "mission", "title", "message", "text"] {
+        let text = api_text(given, name)
+        if !text.is_empty() { return short(text, 80) }
+    }
+    ""
+}
+
+// --- Arguments ---
+
+priv fn arg_kinds(op: ApiOp) -> Vec<(str, str)> {
+    let schema = std.json.Value.parse(op.entry) ?? .Null
+    let out: Vec<(str, str)> = []
+    match jdeep(schema, "inputSchema.properties") {
+        .Object { keys, values } => { for i in 0..keys.len() { out.push((keys[i].clone(), jtext(values[i], "type"))) } }
+        _ => {}
+    }
+    out
+}
+
+priv fn args_words(op: ApiOp) -> str {
+    let names: Vec<str> = []
+    for k in arg_kinds(op) { names.push(k.0.clone()) }
+    if names.is_empty() { "It takes no arguments." } else { "It takes: ${std.text.join(names, ", ")}." }
+}
+
+priv fn unknown_args(op: ApiOp, given: std.json.Value) -> str {
+    let kinds = arg_kinds(op)
+    match given {
+        .Object { keys, .. } => { for i in 0..keys.len() { if !kinds.any({ k => k.0 == keys[i] }) { return keys[i].clone() } } }
+        _ => {}
+    }
+    ""
+}
+
+/// Fields of a form or of an address as the JSON that an operation takes. What is no number stays a text, so that the
+/// error names it.
+pub fn api_args(op: ApiOp, fields: Vec<(str, str)>) -> str {
+    let kinds = arg_kinds(op)
+    let parts: Vec<str> = []
+    let done: Vec<str> = []
+    for f in fields {
+        if done.contains(f.0) { continue }
+        done.push(f.0.clone())
+        let kind = ""
+        for k in kinds { if k.0 == f.0 { kind = k.1.clone() } }
+        let read: Option<u64> = try std.num.parse_u64(f.1)
+        let number = read.is_some()
+        let value = match kind {
+            "integer" => if number { f.1.clone() } else { std.json.encode(f.1) }
+            "boolean" => if f.1 == "true" || f.1 == "1" || f.1 == "on" { "true" } else { "false" }
+            "array" => {
+                let all: Vec<str> = []
+                for x in fields { if x.0 == f.0 { all.push(x.1.clone()) } }
+                std.json.encode(all)
+            }
+            _ => std.json.encode(f.1)
+        }
+        parts.push("${std.json.encode(f.0)}:$value")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// A JSON object as the fields of a form, for `/api/do`.
+pub fn api_fields(body: str) -> Result<Vec<(str, str)>, str> {
+    let given = std.json.Value.parse(if body.trim().is_empty() { "{}" } else { body }) catch { _ => return .Err("The body is no JSON object.") }
+    let out: Vec<(str, str)> = []
+    match given {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                match values[i] {
+                    .List { items } => { for k in 0..items.len() { out.push((keys[i].clone(), field_text(items[k]))) } }
+                    _ => { if !(values[i] is .Null) { out.push((keys[i].clone(), field_text(values[i]))) } }
+                }
+            }
+        }
+        _ => return .Err("The body is no JSON object.")
+    }
+    .Ok(out)
+}
+priv fn field_text(v: std.json.Value) -> str { match v { .Str { value } => value.clone(), .Bool { value } => if value { "on" } else { "" }, _ => v.encode() } }
+
+// --- The door for JSON ---
+
+pub fn api_json(status: u16, body: str) -> http.Response { http.Response.text(status, body.clone()).with_content_type("application/json") }
+pub fn api_error(status: u16, code: str, text: str) -> http.Response { api_json(status, "{\"error\":${std.json.encode(text)},\"code\":${std.json.encode(code)}}") }
+
+/// `GET /api` lists the operations, `POST /api/<operation>` does one, and one that only reads also answers to `GET`.
+pub fn api_call(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, req: http.Request, post: bool, conn: u64) -> http.Outcome needs { Change } {
+    let name = q.at(1)
+    if name.is_empty() {
+        let list: Vec<str> = []
+        let denied: Option<str> = .None
+        world.with_mutex { mut w =>
+            denied = w.refusal(q, post)
+            if denied.is_none() { for op in w.api { list.push("{\"right\":${std.json.encode(op.right)},\"reads\":${op.words.is_empty()},\"operation\":${op.entry}}") } }
+        }
+        if denied is .Some(why) { return .Reply(api_error(403, "refused", why)) }
+        return .Reply(api_json(200, "[${std.text.join(list, ",")}]"))
+    }
+    if name == "threads" && q.at(3) == "mcp" { return if post { mcp_thread_call(world, q, q.at(2), std.bytes.to_str(req.body_bytes()) ?? "", conn) } else { .Reply(http.Response.status(405)) } }
+    let found: Option<ApiOp> = .None
+    world.with_mutex { mut w => found = w.api_named(name) }
+    let .Some(op) = found else { return .Reply(api_error(404, "missing", "There is no operation named ${short(name, 60)}. GET /api lists them.")) }
+    if !post && !op.words.is_empty() { return .Reply(api_error(405, "wrong", "$name changes something, so it needs POST.")) }
+    let body = std.bytes.to_str(req.body_bytes()) ?? ""
+    let form = (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded")
+    let args = if !post { api_args(op, q.query) } else if form { api_args(op, http.Form.parse(body)) } else { body }
+    let key = req.header("idempotency-key") ?? ""
+    let wait = ApiWait { q: q.clone(), name: name.clone(), args, way: "api", until: 0 }
+    let answer: Option<http.Response> = .None
+    world.with_mutex { mut w =>
+        let id = ""
+        if !key.is_empty() && post && !op.words.is_empty() {
+            let principal = q.clone()
+            let given = std.json.Value.parse(wait.args) ?? .Null
+            if w.api_settle(mut principal, given).is_ok() && w.refusal(principal, true).is_none() {
+                id = api_retry_key(principal, key, wait.args)
+                if w.api_known(q.session, id) is .Some(old) {
+                    answer = .Some(api_json(old.0, old.1))
+                    return
+                }
+            }
+        }
+        if w.api_must_wait(wait.name, wait.args) is .Some(until) { if w.api_is_busy(wait.args) {
+            // Whoever may not see the thread hears so at once.
+            if w.api_run(q, name, wait.args, "api") is .Ok(_) {
+                w.api_waits.insert(conn, ApiWait { until, ..wait.clone() })
+                return
+            }
+        } }
+        let done = w.api_run(q, name, wait.args, "api")
+        if w.await_source(conn, wait, done) { return }
+        let (status, text) = api_outcome(done)
+        w.api_keep(q.session, id, status, text)
+        answer = .Some(api_json(status, text))
+    }
+    if answer is .Some(a) { return .Reply(a) }
+    json_stream()
+}
+
+pub fn api_outcome(done: Result<Told, ApiFault>) -> (u16, str) {
+    match done {
+        .Ok(told) => (200, told.data.clone())
+        .Err(f) => (f.status(), "{\"error\":${std.json.encode(f.text())},\"code\":${std.json.encode(f.code())}}")
+    }
+}
+
+/// A call that waits for a thread. Its connection stays open, and `api_pull` looks again and again.
+pub struct ApiWait {
+    pub q: Req,
+    pub name: str,
+    pub args: str,
+    pub way: str,
+    pub until: u64,
+    /// The id of a request of MCP, as JSON. Its answer gets the form that MCP wants.
+    pub rpc: str = "",
+    /// A call to an MCP server that runs in the background, and the thread that it is for. See `mcp_thread_call`.
+    pub call: str = "",
+    pub by: Option<Caller> = Option.None,
+}
+
+pub fn World.await_source(mut w: World, conn: u64, wait: ApiWait, done: Result<Told, ApiFault>) -> bool needs { std.sys.Clock } {
+    let .Ok(told) = done else { return false }
+    let .Some(pending) = told.pending else { return false }
+    let q = Req { path: ["api", wait.name.clone()], workspace: pending.1.thread.workspace.clone(), ..wait.q.clone() }
+    w.api_waits.insert(conn, ApiWait { q, until: now() + 300_000, call: pending.0.clone(), by: .Some(pending.1.clone()), ..wait.clone() })
+    true
+}
+
+/// Writes the answer of a call that waits, once there is one. `.None` when this connection waits for nothing.
+pub fn api_pull(world: std.sync.Shared<std.sync.Mutex<World>>, conn: u64, mut out: std.bytes.Bytes) -> Option<http.PullStep> needs { Change } {
+    let step: Option<http.PullStep> = .None
+    world.with_mutex { mut w =>
+        let .Some(x) = w.api_waits.get_cloned(conn) else { return }
+        step = .Some(.Wait)
+        if !x.call.is_empty() {
+            let .Some(text) = w.waited_call(x) else { return }
+            let _ = w.api_waits.remove(conn)
+            out.push_str(text)
+            step = .Some(.Done)
+            return
+        }
+        if w.api_is_busy(x.args) && now() < x.until && w.person_of(x.q.session).is_some() { return }
+        let _ = w.api_waits.remove(conn)
+        let done = w.api_run(x.q, x.name, x.args, x.way)
+        out.push_str(if x.rpc.is_empty() { api_outcome(done).1 } else { mcp_result(x.rpc, done) })
+        step = .Some(.Done)
+    }
+    step
+}
+
+/// The answer of a change of a page, for a program that made it through `/api/do`.
+pub fn api_reply(reply: Reply) -> http.Response {
+    match reply {
+        .Done => api_json(200, "{\"ok\":true}")
+        .Go(url) | .Leave(url) => api_json(200, "{\"ok\":true,\"url\":${std.json.encode(url)}}")
+        .Say(text) => api_json(200, "{\"ok\":true,\"message\":${std.json.encode(text)}}")
+        .Offer { text, .. } => api_json(200, "{\"ok\":true,\"message\":${std.json.encode(text)}}")
+        .Draw(html) => api_json(200, "{\"ok\":true,\"html\":${std.json.encode(html)}}")
+        .Data(json) => api_json(200, "{\"ok\":true,\"data\":$json}")
+        .Wrong { message, .. } => api_error(422, "wrong", message)
+        .Missing => api_error(404, "missing", "There is nothing like that.")
+        .Refused(why) => api_error(403, "refused", why)
+    }
+}

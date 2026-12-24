@@ -113,6 +113,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     kit.input(mut h, "project", kit.Field { name: "protected", label: "Protected paths", value: std.text.join(w.protected_paths(id), "\n"), kind: "area", hint: "One in each line, such as .github/workflows/**. Models may not change them, and a branch that does is not published." })
     w.ops_project_fields(mut h, p)
     kit.form_end(mut h, "project", "Save")
+    if !p.archived && q.can("settings.write") { w.repo_settings(mut h, p) }
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
     .Some(Page { title: p.name.clone(), on: ["strip:$id"], main: h.finish() })
@@ -132,7 +133,7 @@ priv fn World.project_row(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.close(mut h, "a")
 }
 
-pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
+pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply needs { Change } {
     let id = q.at(1)
     let p = Project { id: new_id("pr"), workspace: q.workspace.clone(), created: now() }
     if !id.is_empty() {
@@ -140,6 +141,7 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         p = old.clone()
     }
     if !id.is_empty() && q.at(2) == "instructions" { return w.save_project_words(id, q.field("text")) }
+    if !id.is_empty() && q.at(2) == "repos" { return w.repo_act(q, p) }
     if !id.is_empty() && q.at(2) == "archive" {
         p.archived = true
     } else {
@@ -152,13 +154,13 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         let protected = q.field("protected").replace("\r", "").trim().clone()
         let problem = protected_problem(protected)
         if !problem.is_empty() { return .Wrong { form: "project", message: problem } }
-        if !id.is_empty() && !w.ops_save_project(q, id) { return .Wrong { form: "project", message: "Check project choices. Days must be between 0 and 3650, or blank." } }
-        if !id.is_empty() { w.set_pref(.Project(p.id.clone()), PROTECTED_PREF, protected) }
+        if !basic && !id.is_empty() && !w.ops_save_project(q, id) { return .Wrong { form: "project", message: "Check project choices. Days must be between 0 and 3650, or blank." } }
+        if !basic && !id.is_empty() { w.set_pref(.Project(p.id.clone()), PROTECTED_PREF, protected) }
         p.name = f.name.clone()
         p.url = f.url.clone()
         p.base = f.base.clone()
         p.setup = f.setup.clone()
-        if !id.is_empty() {
+        if !basic && !id.is_empty() {
             w.keep_mode_field(.Project(p.id.clone()), q.field("mode"))
             w.ops_group_choice(.Project(p.id.clone()), q)
             w.set_pref(.Project(p.id.clone()), "project.workspace-mode", match q.field("workspace_mode") { "worktree" | "local" => q.field("workspace_mode"), _ => "" })
