@@ -1,9 +1,0 @@
-# The upstream is HTTPS in production (HTTP/2) and HTTP/1.1 for terrascale-local.
-(database-transport) {
-	transport http {
-		versions 1.1 2
-		keepalive 10m
-		keepalive_idle_conns_per_host 8
-		keepalive_interval 30s
-	}
-}

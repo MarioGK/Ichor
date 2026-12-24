@@ -1,4 +1,0 @@
-/* Settings, Import: conversations of other programs. */
-.import-folder { display: grid; gap: 8px; }
-.import-folder b { overflow-wrap: anywhere; }
-.import-folder select { max-width: 100%; min-width: 0; flex: 1; }

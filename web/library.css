@@ -1,9 +1,0 @@
-#library-preview { min-width: 0; grid-template-columns: minmax(0, 1fr); }
-#library-preview .line { align-items: flex-start; padding-block: 6px; border-bottom: 1px solid var(--line); }
-#library-preview summary { padding-block: 6px; cursor: pointer; overflow-wrap: anywhere; }
-#library-preview pre { padding: 12px; max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-#library-preview details[open] { flex-basis: 100%; }
-#library-preview .muted { overflow-wrap: anywhere; max-width: 100%; }
-#form-library textarea { min-height: 9rem; }
-#form-library-entry textarea { min-height: 8rem; height: 10rem; }
-#form-library-entry, #form-library-scan { margin-block: 12px; }
