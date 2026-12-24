@@ -589,6 +589,8 @@ pub struct End {
     pub files: Vec<str> = [],
     /// Unix seconds when a used-up quota comes back.
     pub retry_at: u64 = 0,
+    /// The provider named no time, so `retry_at` is only a guess.
+    pub guessed: bool = false,
     /// Keys that the bot wrote into files. Their names are in the files now.
     pub found: Vec<Found> = [],
     /// Files that only Ichor writes, which the bot changed or deleted.

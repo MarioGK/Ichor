@@ -19,6 +19,22 @@ pub fn World.wait_for_limit(mut w: World, thread: str, at: u64) -> u64 needs { s
     if w.goes_on_after_limit(workspace) { at } else { NEVER }
 }
 
+/// Minutes until the next tries when a provider refuses and does not say until when. The last one repeats.
+priv const TRY_AGAIN: Vec<u64> = [2, 5, 15]
+priv const TRIES: str = "limits.tries"
+
+/// When the limit of a provider ends, in milliseconds. A refusal without a time is tried again after a while that grows.
+pub fn World.limit_ends(mut w: World, thread: str, end: wire.End) -> u64 needs { store.Db, std.sys.Clock } {
+    if !end.guessed { w.limit_over(thread); return end.retry_at * 1000 }
+    let of: Whose = .Thread(thread.clone())
+    let tries = std.num.parse_u64(w.pref(of, TRIES)) ?? 0
+    w.set_pref(of, TRIES, "${tries + 1}")
+    now() + TRY_AGAIN[std.num.min(tries, TRY_AGAIN.len() - 1)] * 60_000
+}
+
+/// The provider answered again, or named a time.
+pub fn World.limit_over(mut w: World, thread: str) needs { store.Db } { if !w.pref(.Thread(thread.clone()), TRIES).is_empty() { w.set_pref(.Thread(thread.clone()), TRIES, "") } }
+
 /// Before a turn is sent: limits that a person set for the whole provider hold it back.
 pub fn World.held_by_limit(mut w: World, turn: Turn, t: Thread) -> bool needs { Change } {
     if w.pref(.Thread(t.id.clone()), SKIP) == turn.id { return false }

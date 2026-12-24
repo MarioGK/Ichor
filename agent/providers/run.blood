@@ -128,7 +128,7 @@ fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
     } else if msg.contains("quota") || msg.contains("limitexceeded") || msg.contains("resource exhausted") || msg.contains("usage_limit") || msg.contains("usage limit") || msg.contains("rate_limit") || msg.contains("rate limit") || msg.contains("hit your limit") || msg.contains("resource_exhausted") {
         l.end.result = .Quota
         l.end.error = "The provider has reached its limit."
-        if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }
+        if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300; l.end.guessed = true }
         if msg.contains("workspace") && msg.contains("limit") { l.end.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."; l.end.retry_at = 0; l.end.result = .Failed }
     } else {
         let plain = plain_error(l.provider, reason)

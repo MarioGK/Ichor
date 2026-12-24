@@ -179,7 +179,9 @@ pub fn World.thread_transfer(mut w: World, by: Caller, a: ThreadTransfer) -> Res
         }
         "merge_back" => {
             let .Some(s) = w.fork_source(t) else { return .Err("This thread is no fork, or the thread that it came from is gone.") }
-            let why = w.merge_back(t, s)
+            // A model can bring back its own copy. What it did before this turn goes along.
+            let from = if t.id == by.thread.id { Thread { turn: "", ..t.clone() } } else { t.clone() }
+            let why = w.merge_back(from, s)
             if why.is_empty() { .Ok("Done. The model of \"${s.title}\" (${s.id}) reads it with the next message there.") } else { .Err(why) }
         }
         "status" => {

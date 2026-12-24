@@ -1,7 +1,7 @@
 /* Pictures of projects, and the pages where they are added and changed. */
 .picon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; flex: none; object-fit: contain; overflow: hidden; --pc: var(--teal); color: var(--pc); }
 .picon svg { width: 16px; height: 16px; }
-.picon.letters { background: color-mix(in srgb, var(--pc) 16%, var(--bg)); font-size: 9px; line-height: 1; font-weight: 700; letter-spacing: -.02em; }
+.picon.letters { color: var(--pc); background: color-mix(in srgb, var(--pc) 16%, var(--bg)); font-size: 9px; line-height: 1; font-weight: 700; letter-spacing: -.02em; }
 .picon.emoji { font-size: 14px; line-height: 1; }
 .picon.large { width: 30px; height: 30px; border-radius: 8px; }
 .picon.large svg { width: 22px; height: 22px; }
