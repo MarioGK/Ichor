@@ -24,14 +24,25 @@ pub fn World.profile_gate(w: World, t: Thread, host: str) -> bool {
     w.goes_through(host, t.workspace, t.provider)
 }
 
-pub fn World.profile_lock(w: World, thread: str, target: str, home: str, provider: wire.Provider) -> str {
-    let .Some(t) = w.threads.find(thread) else { return "" }
-    if w.pref(.Thread(thread.clone()), "account.profile") == target { return "" }
-    if !t.turn.is_empty() { return "Wait for the current turn to finish before changing accounts." }
-    if !t.session.is_empty() && t.provider == provider {
-        let before = match w.selected_profile(t) { .Some(a) => a.home.clone(), .None => "" }
-        if before != home { return "This account uses a different config folder. Start a new thread to use it." }
+/// A provider can resume a conversation only in the same config folder. A removed
+/// profile has no known folder; never assume it was the default.
+pub fn World.same_profile_home(w: World, workspace: str, before: str, after: str) -> bool {
+    if before == after { return true }
+    let homes: Vec<str> = []
+    for id in [before.clone(), after.clone()] {
+        if id.is_empty() { homes.push(""); continue }
+        let .Some(a) = w.account_profile(workspace, id) else { return false }
+        homes.push(a.home.clone())
     }
+    homes[0] == homes[1]
+}
+
+pub fn World.profile_lock(w: World, thread: str, target: str, provider: wire.Provider) -> str {
+    let .Some(t) = w.threads.find(thread) else { return "" }
+    let before = w.pref(.Thread(thread.clone()), "account.profile")
+    if before == target || t.provider != provider { return "" }
+    if !t.turn.is_empty() { return "Wait for the current turn to finish before changing accounts." }
+    if !t.session.is_empty() && !w.same_profile_home(t.workspace, before, target) { return "This account uses a different config folder. Choose it in workspace settings to start a new session." }
     ""
 }
 
@@ -41,7 +52,7 @@ pub fn World.profile_problem(w: World, workspace: str, thread: str, project: str
         if split_model(base) is .Some(m) {
             if !w.policy.allows(m.0) { return "${w.policy.organization} has disabled ${m.0.title()}." }
             if w.model_choices_of(workspace).providers_off.contains(m.0.name()) { return "${m.0.title()} is switched off for this workspace." }
-            return w.profile_lock(thread, "", "", m.0)
+            return w.profile_lock(thread, "", m.0)
         }
         return ""
     }
@@ -52,7 +63,7 @@ pub fn World.profile_problem(w: World, workspace: str, thread: str, project: str
     if a.provider != m.0 || (!a.models.is_empty() && !a.models.contains(m.1)) { return "Choose a model of ${a.label()}." }
     if !w.profile_enabled(a, project) { return "${a.label()} is switched off here." }
     if !w.profile_ready(workspace, a) { return "Sign in to ${a.label()} in Settings, Accounts." }
-    w.profile_lock(thread, id, a.home, m.0)
+    w.profile_lock(thread, id, a.provider)
 }
 
 pub fn World.account_choice(w: World, workspace: str, owner: str, provider: wire.Provider, model: str) -> str {
@@ -92,7 +103,7 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
         if exceptions.is_empty() && !w.profile_enabled(a, m.project) { continue }
         let models = w.profile_models(a, rows)
         if models.is_empty() { continue }
-        let reason = w.profile_lock(m.thread, a.id, a.home, a.provider)
+        let reason = w.profile_lock(m.thread, a.id, a.provider)
         if m.control == "workspace-model.model" {
             picker_profile(mut h, m, a, models, rows, reason, exceptions)
             continue

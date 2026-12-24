@@ -51,7 +51,12 @@ pub fn World.chat_choice(mut w: World, q: Req) -> Reply needs { Change } {
         if !paused { w.dispatch() }
         return .Data("{\"paused\":$paused}")
     }
-    let problem = w.set_god_pick(q.workspace, q.field("model"), q.field("effort"))
+    let key = q.field("model")
+    if split_model(key) is .Some(m) {
+        let reason = w.profile_lock(t.id, profile_choice(key).0, m.0)
+        if !reason.is_empty() { return .Data("{\"error\":${std.json.encode(reason)}}") }
+    }
+    let problem = w.set_god_pick(q.workspace, key, q.field("effort"))
     .Data("{\"error\":${std.json.encode(problem)}}")
 }
 

@@ -210,6 +210,7 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
     if !a.model.trim().is_empty() {
         let m = w.model_named(q.workspace, a.model, n.project)?
         n.provider = .Some(m.0.clone())
+        n.profile = profile_choice(a.model.trim()).0
         n.model = m.1.clone()
     }
     if w.api_effort(q.workspace, a.model.trim(), a.options)? is .Some(e) { n.effort = e.clone() }
@@ -430,13 +431,23 @@ priv fn World.api_configure_thread(mut w: World, args: str) -> Result<Told, str>
     let a = read_args<ApiConfigureThread>(args)?
     let t = w.api_writable_thread(a.thread)?
     let next = (t.provider.clone(), t.model.clone())
-    if !a.model.trim().is_empty() { next = w.model_or_same(t.workspace, a.model.trim(), t.provider, t.model, t.project)? }
+    let profile = w.pref(.Thread(t.id.clone()), "account.profile")
+    if !a.model.trim().is_empty() {
+        next = w.model_or_same(t.workspace, a.model.trim(), t.provider, t.model, t.project)?
+        let requested = profile_choice(a.model.trim()).0
+        if profile != requested {
+            let reason = w.profile_problem(t.workspace, t.id, t.project, a.model.trim())
+            if !reason.is_empty() { return .Err(reason) }
+            profile = requested
+        }
+    }
     let effort = w.api_effort(t.workspace, model_key(next.0, next.1), a.options)?
     if next.0 != t.provider {
         if !t.turn.is_empty() { return .Err("It works right now, so only the model can change and not the provider. Wait for the end of the turn or stop it.") }
-        let problem = w.change_provider(t, next.0, next.1)
+        let problem = w.change_provider(t, next.0, next.1, profile)
         if !problem.is_empty() { return .Err(problem) }
     }
+    if !a.model.trim().is_empty() { w.set_pref(.Thread(t.id.clone()), "account.profile", profile) }
     let keep = w.fit_effort(t.workspace, model_key(next.0, next.1), effort ?? t.effort)
     let _ = w.threads.edit(t.id, { mut x =>
         x.model = next.1.clone()

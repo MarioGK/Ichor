@@ -106,9 +106,9 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
         if m.key == pick.key { there = true }
         let facts = model_facts(m)
         if w.public_models.get_view(price_name(m.id)) is .Some(p) { facts.push(" · Public price: ${money(p.input)} input, ${money(p.output)} output per million tokens") }
-        picker_row(mut h, m, facts, if spent_in(sources, m.provider, m.id, now()) is .Some(_) { "Limit reached" } else if w.is_new_model(m) { "New" } else { "" }, m.key == pick.key)
+        picker_row(mut h, m, facts, if spent_in(sources, m.provider, m.id, now()) is .Some(_) { "Limit reached" } else if w.is_new_model(m) { "New" } else { "" }, m.key == pick.key, w.profile_lock(thread, "", m.provider))
     }
-    w.profile_options(mut h, ModelMenu { control: "workspace-model.model", workspace: workspace.clone(), project: project.clone(), chosen: pick.key.clone() })
+    w.profile_options(mut h, ModelMenu { control: "workspace-model.model", workspace: workspace.clone(), thread: thread.clone(), project: project.clone(), chosen: pick.key.clone() })
     if !there && profile_choice(pick.key).0.is_empty() {
         let gone = ModelRow { key: pick.key.clone(), provider: match shown { .Some(m) => m.0.clone(), .None => first.0.clone() }, id: pick.key.clone(), name: w.model_name(workspace, pick.key), efforts: w.efforts_of(workspace, pick.key), knobs: w.knobs_of(workspace, pick.key) }
         picker_row(mut h, gone, "No server offers it right now, or it is switched off. Choose another one.", "Unavailable", true)

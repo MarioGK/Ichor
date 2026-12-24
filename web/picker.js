@@ -55,6 +55,7 @@
     const offered = levels(row)
     if (!offered.includes(effort.value)) effort.value = ''
     button.value = field('model').value
+    button.style.borderInlineStart = row.dataset.accent ? `4px solid var(--${row.dataset.accent})` : ''
     button.dataset.effort = effort.value
     const level = button.querySelector('.picker-level'), at = offered.indexOf(effort.value)
     // As bars when somebody wants that, see `look.effort`. Without a chosen level there is only the word.
@@ -74,7 +75,10 @@
     }))
     button.querySelector('.picker-name').textContent = row.dataset.name
     button.querySelector('.picker-sign').replaceChildren(row.querySelector('svg').cloneNode(true))
-    for (const r of rows()) r.setAttribute('aria-selected', String(r === row))
+    for (const r of rows()) {
+      r.setAttribute('aria-selected', String(r === row))
+      r.style.borderInlineStart = r.dataset.accent ? `4px solid var(--${r.dataset.accent})` : ''
+    }
   }
 
   // --- The list ---

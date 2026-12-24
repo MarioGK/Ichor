@@ -70,7 +70,7 @@ pub fn World.apply_bot_model(mut w: World, thread: str) needs { Change } {
     if !problem.is_empty() { w.tell_thread(thread, "$problem Keeping ${t.provider.title()} for now.") }
     else {
         w.keep_options(thread, [])
-        if t.provider == provider && old_profile != profile && !t.session.is_empty() {
+        if t.provider == provider && !t.session.is_empty() && !w.same_profile_home(t.workspace, old_profile, profile) {
             w.fresh_memory(thread)
         }
         if t.state == .Queued && !t.turn.is_empty() {

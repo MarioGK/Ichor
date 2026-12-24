@@ -271,7 +271,7 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
             kit.open(mut h, "optgroup", [("label", here.clone())])
             group = here
         }
-        model_option(mut h, x.key, model_label(x), x.efforts, m.chosen, w.profile_lock(m.thread, "", "", x.provider))
+        model_option(mut h, x.key, model_label(x), x.efforts, m.chosen, w.profile_lock(m.thread, "", x.provider))
     }
     if !group.is_empty() { kit.close(mut h, "optgroup") }
     w.profile_options(mut h, m)
