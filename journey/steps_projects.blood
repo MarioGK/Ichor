@@ -122,7 +122,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.press("Enter")?
     b.see("River guide", "terminal.keys")?
     b.look("terminal-output")?
-    b.click_for("terminal.close", .Sends("/close"))?
+    b.click_for(if b.controls()?.contains("terminal.close-tab") { "terminal.close-tab" } else { "terminal.close" }, .Sends("/close"))?
     b.see("Open terminal", "#panel")?
     close_panel(mut b)?
 

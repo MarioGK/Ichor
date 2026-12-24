@@ -1405,11 +1405,11 @@ t3.relay.new-device-notice	open	Notice about a new sign-in	A toast says 'New dev
 t3.relay.relay-status	open	Service status of remote access	A command and page say how other devices reach the host: tunnel, LAN, Tailscale, service, with the first problem and its fix (t3 status, t3 connect status, --json).
 t3.relay.remote-anywhere	open	Reach the app from anywhere	T3 Connect makes the host reachable from every signed-in device through a managed tunnel without opening ports.
 t3.relay.turn-on	open	Turn the tunnel on and off	Switch T3 Connect, with sign-in, download of cloudflared shown in steps, link, reachability check and a sentence for each problem.
-t3.review-comments.collect	open	Collect comments before sending	Comments of many files wait as chips in the message, can be edited or removed, and go together with your text.
+t3.review-comments.collect	proven	Collect comments before sending	Comments of many files wait as chips in the message, can be edited or removed, and go together with your text.
 t3.review-comments.dictate	open	Dictate a comment	Comment fields take speech.
-t3.review-comments.line	open	Comment on a line of a diff	Select a line and write; the comment goes to the agent with path, side and line.
+t3.review-comments.line	proven	Comment on a line of a diff	Select a line and write; the comment goes to the agent with path, side and line.
 t3.review-comments.on-file	proven	Comment on lines of a file	In a workspace file a selection offers Comment and Quote in the message.
-t3.review-comments.range	open	Comment on several lines	Drag over lines; the comment covers the range and carries the code of it.
+t3.review-comments.range	proven	Comment on several lines	Drag over lines; the comment covers the range and carries the code of it.
 t3.schedules.create	open	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
 t3.schedules.examples	open	Start from an example	The empty page offers ready tasks and explains how a run works.
 t3.schedules.fixed-time	open	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
@@ -1606,7 +1606,7 @@ t3.threads.draft.keep	open	Drafts are kept	Text, files, context, model and works
 t3.threads.draft.list	open	Drafts in the sidebar	Unsent new threads are listed on top with their first words, project and age; a thread with an unsent text has a mark; menu: Copy path or branch, Project settings, "Discard draft" with undo
 t3.threads.fork.agent-tool	open	Agent forks a thread	t3_thread_transfer with action fork, a source point (default the latest stable run) makes a thread with the same setup and starts no turn; action status lists the transfers of context
 t3.threads.fork.files	proven	Files of a fork	In T3 Code a fork works in the same worktree and branch as its source
-t3.threads.fork.from-response	open	Fork from a response	Button "Fork from this response" under an answer makes a new thread "<title> fork" with the conversation up to that turn and opens it. Works for completed, waiting, failed, interrupted and cancelled turns, also while a later turn runs. A fork row links both ways
+t3.threads.fork.from-response	proven	Fork from a response	Button "Fork from this response" under an answer makes a new thread "<title> fork" with the conversation up to that turn and opens it. Works for completed, waiting, failed, interrupted and cancelled turns, also while a later turn runs. A fork row links both ways
 t3.threads.fork.links	open	Fork and source link to each other	Rows "Forked from conversation" with "Open source conversation" in the fork and "Conversation fork" with "Open fork" in the source; both also show in Lineage and in the group
 t3.threads.fork.memory	open	Memory of a fork	Providers that can fork copy their own session at that turn (Claude, Codex, OpenCode, Pi, Kiro). Others, and unclean ends of a turn, get the history as text within the budget. The fork inherits model, modes, branch, worktree, tool switches and linked pull requests, but not pins, snooze, guest link, watches or title jobs
 t3.threads.fork.merge-back	open	Merge the result of a fork back	"Merge back to <title>" in Lineage and the tool t3_thread_transfer (merge_back): the source thread gets what the fork did since it parted, at most the handoff budget, with its next message ("Context merged back. Your next message will include it."). Needs a completed run; both threads in one project. It merges the conversation, not the files

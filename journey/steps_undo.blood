@@ -839,7 +839,7 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.step("A turn that starts a subagent opens the tab with subagents")?
     b.fill("composer.text", "Call the Noe tool delegate_task once with the model claude/${w.model(.Claude)?} and the task: Reply with the word fern. Then end your turn at once with the word elm.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("the tab with subagents is open", "document.querySelector('#panel [data-c=\"panel.agents\"][aria-current=page]')")?
+    b.wait_for("the tab with subagents is open", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
     b.wait_for("everything is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 }
 
@@ -942,7 +942,12 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open(source)?
     b.see("sleep 12", "item.command")?
     b.fill("composer.text", "/fork")?
-    b.pick("composer.command", "/fork", .Text("(fork)"))?
+    b.read("(() => { window.calls = []; const f = window.fetch; window.fetch = (to, o) => { if (`${to}`.includes('fork')) window.calls.push(to + ' ' + new Error().stack.replace(/\\s+/g, ' ')); return f(to, o) }; return '' })()")?
+    b.wait_for("the command is offered", "document.querySelector('#suggest [data-run=fork]')")?
+    b.read("(document.querySelector('#suggest [data-run=fork]').click(), '')")?
+    nap(3000)
+    let calls = b.read("window.calls.join(' ### ')")?
+    if calls.contains("###") || !calls.contains("/t/th_") { fail Fault.Wrong("The command sent: $calls") }
     b.see("MAPLE", "#turns")?
     b.gone("sleep 12", "#turns")?
     b.proves("t3.threads.fork.slash-command")
