@@ -36,6 +36,8 @@ pub fn all_parts() -> Vec<str> {
         "acp",
         "clis",
         "acpwork",
+        "turns",
+        "endpoints",
         "signins",
         "modelx",
         "texts",
@@ -162,6 +164,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "acp" => {
             b.feature("Agents that speak ACP")
             let done = try acp_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "turns" => {
+            b.feature("What happens in a turn")
+            let done = try turns_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "endpoints" => {
+            b.feature("Own endpoints")
+            let done = try endpoints_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "acpwork" => {

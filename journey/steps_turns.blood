@@ -1,0 +1,205 @@
+/// What happens in a turn beside the conversation: workflows, commands that make room for a message, files in the form that a
+/// model reads, limits, plain errors, and a machine that stays awake. Real turns with the cheap models.
+namespace journey
+
+pub fn turns_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    turn_makes_room(mut b, w)?
+    turn_workflow(mut b, w)?
+    turn_documents(mut b, w)?
+    turn_awake(mut b, w)?
+    turn_limits(mut b, mut w)?
+    turn_errors(mut b, mut w)?
+}
+
+/// Waits until the model has written this.
+fn turn_says(mut b: Browser, what: str, text: str, seconds: u64 = 90) needs { Drive } fails { Fault } {
+    provider_wait(mut b, what, "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.toLowerCase().includes(${std.json.encode(std.text.lower(text))}))", seconds)?
+}
+fn turn_begin(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+}
+
+priv fn turn_makes_room(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A message to a running turn moves its command to the background")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    turn_begin(mut b, w, haiku, "Run the command `sleep 151; echo slow` with the Bash tool in the foreground, then reply only: done.")?
+    provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 151')", 60)?
+    // Claude Code can free a command some seconds after it began.
+    nap(5000)
+    let begun = ticks()
+    b.fill("composer.text", "Forget the command and leave it alone. Reply now with only the word amber.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    if b.sees("amber", "#queue")? { b.click_for("queue.steer", .Sends("/steer"))? }
+    turn_says(mut b, "the answer while the command still sleeps", "amber", 60)?
+    if ticks() - begun > 100_000 { fail Fault.Wrong("The model read the message only after the command") }
+    b.proves("t3.providers.steer-background")
+    if b.sees("Stop", "#head")? { b.click_for("thread.stop", .Gone("Stop"))? }
+}
+
+priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A workflow of Claude shows its phases and agents, and Stop ends only the workflow")?
+    let model = w.model(.Claude)?
+    turn_begin(mut b, w, "claude/$model", """
+        I ask for a workflow explicitly: use the Workflow tool now. Its script has meta with the name "colors", a description and the phases [{title:"Pick"},{title:"Join"}]. In the phase Pick it runs two agents in parallel, both with model "$model": one with the prompt "Answer only: red" and the label "red", one with the prompt "Run the command sleep 173 and then answer only: blue" and the label "blue". In the phase Join it returns both. When the workflow is over or was stopped, reply only: finished.
+        """.trim().clone())?
+    provider_wait(mut b, "the workflow in the list of subagents", "(t => t.includes('Workflow colors') && t.includes('Pick: red') && t.includes('Pick: blue'))(document.querySelector('#turns').textContent + (document.querySelector('#team')?.textContent ?? '') + (document.querySelector('#queue')?.textContent ?? ''))", 120)?
+    if !b.sees("Pick: red", "#team")? { open_panel(mut b, "subagents")? }
+    b.wait_for("the phase, the agents and their states", "(t => t.includes('Workflow colors') && t.includes('Pick: red') && t.includes('Pick: blue'))(document.querySelector('#team').textContent)")?
+    b.look("workflow")?
+    b.see("Stop", "#head")?
+    b.click_for("aside.stop", .Sends("/stop-work/"))?
+    // The turn itself goes on and says so.
+    turn_says(mut b, "the turn goes on after its workflow was stopped", "finished", 120)?
+    b.gone("Stop", "#head")?
+    b.wait_for("the agent that ran is stopped, and the finished one stays done", "document.querySelector('#team').textContent.includes('Stopped') && document.querySelector('#team').textContent.includes('Done')")?
+    b.proves("t3.providers.claude-workflows")
+    close_panel(mut b)?
+}
+
+/// A PDF with one line of text, made by hand.
+priv fn turn_pdf(path: str, line: str) needs { Drive } fails { Fault } {
+    let body = "BT /F1 24 Tf 72 700 Td ($line) Tj ET"
+    let parts: Vec<str> = [
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Length ${body.len()} >>\nstream\n$body\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    let out = "%PDF-1.4\n"
+    let places: Vec<u64> = []
+    for i in 0..parts.len() {
+        places.push(out.len())
+        out.push("${i + 1} 0 obj\n${parts[i]}\nendobj\n")
+    }
+    let table = out.len()
+    out.push("xref\n0 ${parts.len() + 1}\n0000000000 65535 f \n")
+    for p in places {
+        let n = "$p"
+        while n.len() < 10 { n = "0$n" }
+        out.push("$n 00000 n \n")
+    }
+    out.push("trailer\n<< /Size ${parts.len() + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n")
+    std.sys.write_text(path, out) catch { e => fail Fault.Wrong("cannot write $path: $e") }
+}
+
+/// A recording with three beeps and silence between them, as WAV.
+priv fn turn_beeps(path: str) needs { Drive } fails { Fault } {
+    let sound = std.bytes.Bytes.new()
+    for i in 0..4 {
+        for _ in 0..9600 { sound.push_u16_le(0) }
+        if i == 3 { break }
+        // A square wave of about 890 Hz.
+        for n in 0..6400 { sound.push_u16_le(if n / 9 % 2 == 0 { 9000 } else { 56536 }) }
+    }
+    let size = sound.len().to_u32()
+    let out = std.bytes.Bytes.new()
+    out.push_str("RIFF")
+    out.push_u32_le(size + 36)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(16000)
+    out.push_u32_le(32000)
+    out.push_u16_le(2)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(size)
+    out.push_bytes(sound.view_of())
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out)) catch { e => fail Fault.Wrong("cannot write $path: $e") }
+}
+
+priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A PDF, a text and a Word file reach the model as documents")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    let place = "${w.folder}/papers"
+    cli_run("""
+        mkdir -p '$place/x/word' '$place/x/_rels'; cd '$place'
+        printf 'The second word is walnut.\\n' > second.txt
+        printf '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' > 'x/[Content_Types].xml'
+        printf '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>' > x/_rels/.rels
+        printf '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>The third word is</w:t></w:r><w:r><w:t xml:space="preserve"> juniper &amp; nothing else.</w:t></w:r></w:p></w:body></w:document>' > x/word/document.xml
+        cd x; python3 -I -c "import zipfile,os; z=zipfile.ZipFile('../third.docx','w'); [z.write(os.path.join(d,f),os.path.relpath(os.path.join(d,f),'.')) for d,_,fs in os.walk('.') for f in fs]; z.close()"
+        """, "the files cannot be made")?
+    turn_pdf("$place/first.pdf", "The first word is marzipan.")?
+    b.open("${w.origin}/?model=$haiku")?
+    b.attach("composer.attach", ["$place/first.pdf", "$place/second.txt", "$place/third.docx"])?
+    b.see("third.docx", "#composer")?
+    // Without a tool the model knows only what came with the message.
+    b.fill("composer.text", "Use no tools at all. Each of the three files names one word. Reply with only these three words.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    for word in ["marzipan", "walnut", "juniper"] { turn_says(mut b, "the word $word of its file", word)? }
+    b.gone("Stop", "#head")?
+    if b.read("String(document.querySelectorAll('#turns [data-c=\"item.command\"], #turns [data-c=\"item.tool\"]').length)")? != "0" { fail Fault.Wrong("The model opened the files with a tool, so nothing says that they came with the message") }
+
+    b.step("A recording reaches Antigravity as sound")?
+    let gemini = "antigravity/${w.model(.Antigravity)?}"
+    turn_beeps("$place/beeps.wav")?
+    b.open("${w.origin}/?model=$gemini")?
+    b.attach("composer.attach", ["$place/beeps.wav"])?
+    b.see("beeps.wav", "#composer")?
+    b.fill("composer.text", "Use no tools. Listen to the attached recording. How many separate beeps are in it? Reply with only the number as a word.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    turn_says(mut b, "the number of beeps", "three")?
+    b.gone("Stop", "#head")?
+    b.proves("t3.providers.attachments")
+}
+
+/// Whether the session manager of this machine says that Noe holds it awake.
+priv fn turn_held() -> bool needs { Drive } {
+    let c = std.sys.command("systemd-inhibit")
+    c.args = ["--list", "--no-pager"]
+    let out = std.sys.run_bytes(c, 1_000_000) catch { _ => return false }
+    (std.bytes.to_str(out.stdout) ?? "").contains("An agent works")
+}
+
+priv fn turn_awake(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The machine stays awake while a turn runs, and no longer")?
+    let c = std.sys.command("systemd-inhibit")
+    c.args = ["--what=sleep:idle", "--who=Journey", "--why=A look", "true"]
+    let works = try { std.sys.run_bytes(c, 100_000)?.status is .Code(0) } catch { _ => false }
+    if !works { fail Fault.Missing("This machine has no session manager that can keep it awake") }
+    let haiku = "claude/${w.model(.Claude)?}"
+    turn_begin(mut b, w, haiku, "Run the command `sleep 14; echo woke` with the Bash tool in the foreground, then reply only: done.")?
+    let end = ticks() + 40_000
+    while !turn_held() { if ticks() > end { fail Fault.Wrong("Nothing keeps the machine awake while a turn runs") }; nap(300) }
+    b.gone("Stop", "#head")?
+    let after = ticks() + 40_000
+    while turn_held() { if ticks() > after { fail Fault.Wrong("The machine is still kept awake after the last turn") }; nap(300) }
+    b.proves("t3.providers.keep-awake")
+}
+
+priv fn turn_limits(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A turn that changes nothing for too long ends, and the next message goes on")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    w.stop_agents()?
+    w.agent_env = ["NOE_IDLE_STEPS=4", "NOE_STEPS=9"]
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
+    turn_begin(mut b, w, haiku, "Remember the word quartz. Then run these commands one after the other, each in a call of its own and never two in one message: echo 1, echo 2, echo 3, echo 4, echo 5, echo 6, echo 7, echo 8, echo 9, echo 10, echo 11, echo 12.")?
+    provider_wait(mut b, "which limit it was", "document.querySelector('#turns').innerText.includes('Noe stopped this turn. It made 4 steps in a row that changed nothing.')", 120)?
+    b.look("turn-limit")?
+    b.fill("composer.text", "Use no tools. Which word did I ask you to remember? Reply with only that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the memory of the stopped turn", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('QUARTZ'))", 90)?
+    turn_begin(mut b, w, haiku, "Write the files 1.txt to 12.txt one after the other with the Write tool, each in a call of its own and never two in one message, with the text hi. Reply only: ready.")?
+    provider_wait(mut b, "the limit for a whole turn", "document.querySelector('#turns').innerText.includes('Noe stopped this turn. It made 9 steps, which is the limit for one turn.')", 120)?
+    b.proves("old.providers.step-limit")
+}
+
+priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A key that is refused is explained with the next step")?
+    let haiku = "claude/${w.model(.Claude)?}"
+    if w.claude_env.is_empty() { fail Fault.Missing("This machine reaches Claude with a sign-in and not with a key") }
+    w.stop_agents()?
+    w.agent_env = ["ANTHROPIC_AUTH_TOKEN=not-a-key"]
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
+    turn_begin(mut b, w, haiku, "Reply with only the word never.")?
+    provider_wait(mut b, "the plain reason", "document.querySelector('#turns').innerText.includes('did not accept the key or sign-in of this server')", 240)?
+}
