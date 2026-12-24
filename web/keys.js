@@ -277,7 +277,7 @@
   // A part of the main page that a script adds: now, and on each page that comes. `noe.js` has started the first page already.
   noe.onMain = f => {
     noe.features.main.push(f)
-    if (byId('main')) f(byId('main'), [])
+    if (byId('main')) f(byId('main'), ending.main)
   }
   noe.early = []
   noe.run = run

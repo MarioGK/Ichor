@@ -1,5 +1,22 @@
 namespace wire
 
+/// Only the level and the name of its source travel from an agent.
+@derive(std.Json)
+pub struct UsageLock { pub level: str = "", pub source: str = "" }
+
+pub fn usage_lock() -> UsageLock needs { std.sys.Env } {
+    for name in ["NOE_TELEMETRY_POLICY", "DO_NOT_TRACK", "T3CODE_TELEMETRY_ENABLED", "T3CODE_TELEMETRY_TIER", "CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL"] {
+        let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
+        if name == "T3CODE_TELEMETRY_ENABLED" && value != "false" && value != "0" { continue }
+        if name == "DO_NOT_TRACK" && value != "1" { continue }
+        let level = if name == "NOE_TELEMETRY_POLICY" || name == "T3CODE_TELEMETRY_TIER" {
+            match value { "minimal" => "minimal", "full" => "full", _ => "off" }
+        } else { "off" }
+        return UsageLock { level, source: name.clone() }
+    }
+    UsageLock {}
+}
+
 /// URLs are visible settings. Headers and credentials may only come from the
 /// agent environment and must never be stored in the database or an order.
 pub fn otlp_address(url: str) -> bool {

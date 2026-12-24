@@ -42,6 +42,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     if q.at(1) == "logs" { return .Some(w.ops_logs_page()) }
     if q.at(1) == "updates" { return .Some(w.ops_updates()) }
     if q.at(1) == "checks" { return .Some(w.ops_doctor(q)) }
+    if q.at(1) == "telemetry" { return .Some(w.usage_page(q)) }
     if q.at(1) == "exports" { return w.ops_export_page(q) }
     if q.at(1) == "elastic" { return .Some(w.elastic_page(q)) }
     if q.at(1) == "models" { return .Some(w.models_page(q)) }
@@ -56,6 +57,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     settings_tabs(mut h, tab)
     if tab == "General" {
         w.policy_notice(mut h)
+        if q.can(EVERYTHING) { kit.button(mut h, "settings.local-usage", "Privacy and local usage", "", .Plain, .Go("/settings/telemetry")) }
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")
         h.raw("<label>Default model ")
@@ -91,6 +93,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "updates" { return w.ops_update_request(q.at(2)) }
     if q.at(1) == "checks" && q.at(2) == "repair" { return w.ops_repair(q) }
     if q.at(1) == "exports" { return w.ops_export_act(q) }
+    if q.at(1) == "telemetry" { return w.usage_action(q) }
     if q.at(1) == "elastic" { return w.elastic_act(q) }
     if q.at(1) == "models" { return w.models_act(q) }
     if q.at(1) == "usage" { return w.prices_act(q) }

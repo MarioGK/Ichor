@@ -95,6 +95,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.peer_chain = (try std.num.parse_u64(setting("NOE_BOT_MESSAGES", ""))).ok() ?? PEER_CHAIN
         loaded.backups = backup_list(config)
         loaded.traces = ops_read_traces(config.data)
+        loaded.local_usage = usage_open(config.data)?
+        for entry in std.sys.Fs.list(config.web)? { if entry.name.ends_with(".js") { loaded.local_scripts.push(entry.name.clone()) } }
         loaded.notices = std.sys.Fs.read_text("${config.web}/THIRD_PARTY_NOTICES.md") ?? (std.sys.Fs.read_text("${config.web}/../THIRD_PARTY_NOTICES.md") ?? "")
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.

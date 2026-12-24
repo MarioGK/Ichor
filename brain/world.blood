@@ -117,6 +117,8 @@ pub struct World {
     pub notices: str = "",
     pub vault_ready: bool = false,
     pub next_otlp: u64 = 0,
+    pub local_usage: LocalUsage = LocalUsage {},
+    pub local_scripts: Vec<str> = [],
     pub traces: OpsTraces = OpsTraces {},
     /// The version of the files of the page. See `assets.blood`.
     pub web_files: str = "",

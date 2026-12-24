@@ -307,6 +307,7 @@ pub enum Said {
 
 @derive(std.Json)
 pub struct Hello {
+    pub usage_lock: UsageLock = UsageLock {},
     pub version: str,
     pub system: str,
     /// What this server can run, with the models of each provider.

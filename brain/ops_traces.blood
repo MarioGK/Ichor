@@ -28,12 +28,15 @@ pub fn World.trace_operation(mut w: World, name: str, host: str, began: u64, cau
 }
 
 pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs { std.sys.Clock, std.sys.Random } {
+    if q.at(0) == "settings" && q.at(1) == "telemetry" { return }
     let rule = w.rule_at(true, q.path)
     if rule.right == EVERYTHING && rule.path == q.path && rule.words.starts_with("Changed ") { return }
     let input: u64 = 0
     for field in q.sent { input += field.0.len() + field.1.len() }
     let output: u64 = match reply { .Data(text) => text.len(), .Draw(text) => text.len(), .Say(text) => text.len(), _ => 0 }
     let error = match reply { .Wrong { .. } => "Form rejected", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
+    let at = now()
+    if !rule.words.is_empty() { w.usage_record(q.session, "", rule.words, "${at - std.num.min(at, began)} ms") }
     w.trace_operation("POST /${std.text.join(rule.path, "/")}", "", began, error, input, output)
 }
 

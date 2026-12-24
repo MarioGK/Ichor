@@ -34,12 +34,18 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Worker diagnostics")
     let resources = try ops_monitor(mut b, w)
     b.end_feature(move resources)
+    b.feature("Operations log")
+    let logs = try ops_log_steps(mut b, w)
+    b.end_feature(move logs)
     b.feature("Installation checks")
     let checks = try ops_doctor_steps(mut b, w)
     b.end_feature(move checks)
     b.feature("Local export destinations")
     let exporting = try ops_otlp_steps(mut b, w)
     b.end_feature(move exporting)
+    b.feature("Local usage")
+    let usage = try ops_usage_steps(mut b, w)
+    b.end_feature(move usage)
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
@@ -53,6 +59,37 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+}
+
+priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Raise usage collection only after confirmation, then lower and clear it immediately")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.local-usage", .Text("This browser: minimal"))?
+    b.see("Work server: minimal")?
+    b.see("Bot server: minimal")?
+    b.see("Managed a database backup", "#usage-events")?
+    b.click_for("usage.copy-installation", .Text("Copied."))?
+    let id = b.read("navigator.clipboard.readText()")?
+    if id.len() != 32 || id != (std.sys.Fs.read_text("${w.folder}/brain/data/installation-id") ?? "") { fail Fault.Wrong("Installation ID was not saved locally") }
+    b.click_and_answer("usage.full", false, .Any)?
+    b.see("This browser: minimal")?
+    b.click_and_answer("usage.full", true, .Text("This browser: full"))?
+    b.see("Work server: full")?
+    b.see("Bot server: full")?
+    b.wait_for("Full on this device", "document.body.dataset.localUsage === 'full'")?
+    b.look("local-usage")?
+    b.click_for("usage.minimal", .Text("Work server: minimal"))?
+    b.click_for("usage.off", .Text("This browser: off"))?
+    b.see("Work server: off")?
+    b.see("Bot server: off")?
+    b.click_and_answer("usage.clear", true, .Gone("Managed a database backup"))?
+    b.click_for("settings.general", .Text("Tidy hour"))?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.click_for("settings.local-usage", .Text("This browser: off"))?
+    b.wait_for("no event collected while off", "document.querySelector('#usage-events').childElementCount === 0")?
+    b.click_and_answer("usage.minimal", true, .Text("This browser: minimal"))?
+    b.proves("t3.telemetry.level")
+    b.proves("t3.telemetry.own-id")
 }
 
 priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -177,7 +214,11 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !answer.contains("already gone") { fail Fault.Wrong("Accepted a stale identity") }
     b.see("Server (", "#ops-totals")?
     b.proves("t3.diagnostics.process-signal")
+}
+
+priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Read local warnings, open the trace of the damaged backup and inspect the log over HTTP")?
+    b.open("${w.origin}/settings/diagnostics")?
     b.click_for("diagnostics.logs", .Text("Most common failures"))?
     b.see("Verification failed.", "#ops-logs")?
     b.see("backup.create", "#ops-logs")?
@@ -273,7 +314,7 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("side.new", .Text("What should happen?"))?
     b.fill("composer.text", "An unfinished message for later")?
     b.expect_offline(true)
-    w.brain_env = ["NOE_VERSION=journey-restart"]
+    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full"]
     w.restart_brain()?
     let normal = b.patience_ms
     b.patience_ms = 60_000
@@ -282,6 +323,14 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.wait_for("unsent text", "document.querySelector('#composer [name=text]')?.value === 'An unfinished message for later'")?
     b.expect_offline(false)
     b.proves("old.ops.auto-refresh")
+    b.step("Do Not Track locks local collection off even when Full is configured")?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.click_for("settings.local-usage", .Text("Locked by DO_NOT_TRACK"))?
+    b.see("This browser: off")?
+    b.see("Work server: off")?
+    b.wait_for("locked level has no raise control", "!document.querySelector('[data-c=\"usage.full\"]') && document.body.dataset.localUsage === 'off'")?
+    b.proves("t3.telemetry.locks")
+    b.proves("t3.telemetry.levels")
     open_settings(mut b, "backups", "/settings/backups")?
     b.see("documents ·")?
 }

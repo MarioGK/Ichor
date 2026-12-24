@@ -1,5 +1,5 @@
 // Only the current page owns samples. Remove the timer and outstanding fetch on navigation.
-noe.features.main.push((root, ending) => {
+noe.onMain((root, ending) => {
   const view = root.querySelector('#ops-monitor')
   if (!view) return
   const $ = s => view.querySelector(s)
@@ -133,7 +133,7 @@ noe.features.main.push((root, ending) => {
   refresh()
 })
 
-noe.features.main.push((root, ending) => {
+noe.onMain((root, ending) => {
   const view = root.querySelector('#ops-logs')
   if (!view) return
   const status = view.querySelector('[role=status]'), list = view.querySelector('section')

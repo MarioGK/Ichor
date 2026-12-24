@@ -10,6 +10,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("telemetry.js", files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     // Nothing is painted before this ran: it puts the draft into its field and a thread at its end.
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
@@ -43,6 +44,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     let body: Vec<(str, str)> = [("data-diff", w.diff_words(q.user)), ("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}"], w.mark()))]
     w.limits_of(mut body, q)
     body.push(("data-noe-version", w.version.clone()))
+    body.push(("data-local-usage", w.usage_level(q.session)))
     kit.open(mut h, "body", body)
     // The first thing that Tab reaches.
     kit.elem(mut h, "a", [("class", "skip"), ("href", "#main"), ("data-c", "skip")], "Skip to the content")
@@ -57,6 +59,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     for t in p.on { on.push(topic_in(t, q.workspace)) }
     w.live_tag(mut h, "live", on)
     kit.open(mut h, "main", [
+        ("data-local-usage", w.usage_level(q.session)),
         ("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q)), ("data-area", if in_settings(q) { "/settings" } else { "" }),
         ("data-on:click", "$$side = false"), ("data-project", match about { .Some(a) => if a.kind == "project" { a.id.clone() } else if a.thread is .Some(t) { t.project.clone() } else { "" }, .None => "" }),
     ])
