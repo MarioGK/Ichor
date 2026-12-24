@@ -149,6 +149,11 @@ priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
 /// Chooses a model, unless the page has kept it from the last thread.
 pub fn queue_model(mut b: Browser, model: str) needs { Drive } fails { Fault } { if b.value("composer.model")? != model { b.choose("composer.model", model)? } }
 
+/// Uses "Send now" of one waiting message.
+priv fn queue_send_now(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("Send now of \"$text\" was pressed", "(e => e && (e.click(), true))([...document.querySelectorAll('#queue .queued')].find(e => e.querySelector(':scope > .grow').textContent.trim() === ${std.json.encode(text)})?.querySelector('[data-c=\"queue.steer\"]'))")?
+}
+
 /// Whether a control can be seen.
 pub fn queue_shows(mut b: Browser, control: str, yes: bool) needs { Drive } fails { Fault } {
     b.wait_for("$control is ${if yes { "there" } else { "not there" }}", "!!document.querySelector('[data-c=\"$control\"]')?.getClientRects().length === $yes")?
