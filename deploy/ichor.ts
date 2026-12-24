@@ -64,7 +64,7 @@ if (what === "state") {
     }
     await Bun.sleep(3_000)
   }
-} else if (["go", "push", "stop", "pause", "resume", "again", "change", "add", "model"].includes(what)) {
+} else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model"].includes(what)) {
   const [id, ...words] = rest
   console.log(line(await api<Quest>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
 } else if (what === "live") {
@@ -81,6 +81,7 @@ ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of i
 ichor watch Q                    follow a quest until it is delivered (exit 0) or needs somebody (exit 3)
 ichor quest Q                    everything about a quest, as JSON
 ichor go|push|stop|pause|resume|again Q
+ichor anyway Q                   start a quest now without waiting for overlapping quests
 ichor change Q TEXT              ask for another plan
 ichor add Q TEXT                 add something to a running quest
 ichor model Q MODEL              choose another model for a waiting quest

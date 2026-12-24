@@ -34,7 +34,7 @@ function idle(p: Project) {
   const quests = all("quest").filter(q => q.project === p.id)
   const ids = new Set(quests.map(q => q.id))
   const god = get("project", p.id)?.god
-  return !(god && !god.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing"].includes(q.state))
+  return !(god && !god.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing", "going"].includes(q.state))
     && !all("task").some(t => t.state === "running" && ids.has(t.quest)) && !all("routine").some(r => r.project === p.id && r.state === "running")
 }
 

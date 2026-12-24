@@ -68,7 +68,7 @@ function quests(p: Project, room?: string) {
   return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const why = oneLine(q.why)
-      const plan = ["asking", "push?", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
+      const plan = ["asking", "push?", "going", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
       return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${plan ? ` — ${plan}` : ""}`
     })
 }

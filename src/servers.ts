@@ -101,7 +101,7 @@ export const allowed = (p: Project, s: Server) => p.rule === "any" || p.servers.
 type Work = { quest?: string; run: Run }
 /** Everything that works now, with the quest it belongs to. */
 function work(): Work[] {
-  const over = (id: string) => ["delivered", "stopped", "stuck", "paused"].includes(get("quest", id)?.state ?? "")
+  const over = (id: string) => ["delivered", "stopped", "stuck", "paused", "going"].includes(get("quest", id)?.state ?? "")
   const list: { quest?: string; run?: Run }[] = [
     ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})].map(run => ({ run }))),
     ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),

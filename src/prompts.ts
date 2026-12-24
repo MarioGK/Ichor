@@ -90,10 +90,13 @@ Finished tasks stay with their numbers (${x.done.map(t => t.n).join(", ") || "no
 ${json(PLAN_JSON)}`
 }
 
-export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string }) => {
+export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string }) => {
   const questBranch = x.questBranch ?? x.base.replace(/^origin\//, "")
   const parked = x.parked
     ? `Unfinished work of an earlier try is already on this branch (${x.base}). Look at what is there, bring in origin/${questBranch} if it moved on, and go on from there.${x.conflict ? ` (Commits on origin/${x.conflict} conflicted with the parked work and were left out; inspect them if needed.)` : ""}`
+    : undefined
+  const changed = x.afterQuests?.length
+    ? `${x.afterQuests.length === 1 ? `Quest ${x.afterQuests[0]}` : `Quests ${x.afterQuests.slice(0, -1).join(", ")} and ${x.afterQuests.at(-1)}`} changed the same files since this plan was made. Look at the code as it is now before changing it.`
     : undefined
   const shots = t.role === "scout" ? ""
     : `\nIf you changed something visible, you may save up to 3 pictures under $HOME/ichor/shots/ (never commit them) and name them in "shots" as {"file":"/absolute/path.png","what":"what it shows"}. Leave "shots" empty when nothing visible changed.`
@@ -108,7 +111,7 @@ ${part("The person's own words, also what was added later:", bullets(q.words))}
 Your task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("What the tasks before found:", x.before.join("\n"))}${part("Files sent with the quest:", x.files)}${part("Unfinished work from an earlier try:", parked)}${part("The try before did not work:", t.why)}
+${part("Since this plan was made:", changed)}${part("What the tasks before found:", x.before.join("\n"))}${part("Files sent with the quest:", x.files)}${part("Unfinished work from an earlier try:", parked)}${part("The try before did not work:", t.why)}
 ${t.role === "scout" ? "Change nothing and push nothing: your summary is your result, so put everything others need into it."
     : `Do only this task, completely. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${x.branch}
 Never push to another branch.`}${shots}
@@ -143,9 +146,10 @@ Quest: ${q.title}
 ${q.goal}
 ${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Files sent with the quest:", x.files)}
 It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+Where something is visible, look at it and save pictures under $HOME/ichor/shots/ (never commit them), named in "shots" as [{"file":"/absolute/path.png","what":"what it shows"}]. Leave "shots" empty when nothing visible changed.
 "learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
 
-${json(`{"passed":true,"evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
 

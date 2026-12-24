@@ -30,7 +30,7 @@ type Machine = Server & { rented: NonNullable<Server["rented"]> }
 const machines = () => all("server").filter((s): s is Machine => !!s.rented)
 const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "making"
 /** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
-const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?") && q.leader?.thread === r.thread))
+const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
 const settings = (): Settings => get("settings", "main") ?? { id: "main", rent: defaults }
 const rent = () => ({ ...defaults, ...settings().rent })
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
