@@ -1690,7 +1690,7 @@ t3.threads.queue.edit	proven	Edit a waiting message	"Edit in the composer" loads
 t3.threads.queue.hold-after-stop	proven	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
 t3.threads.queue.interrupt	proven	Stop the turn and send this message	Delivery "restart": the running turn is interrupted and the message starts at once
 t3.threads.queue.multi-line-shortcut	proven	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
-t3.threads.queue.offline-outbox	open	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
+t3.threads.queue.offline-outbox	proven	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
 t3.threads.queue.remove	proven	Remove a waiting message	"Remove from queue"
 t3.threads.queue.reorder	open	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
 t3.threads.queue.resume	proven	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
