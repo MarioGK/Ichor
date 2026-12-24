@@ -31,10 +31,7 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     defer undo_patience(mut b, usual)
 
     b.step("Go on with a turn that a person stopped, and start it again")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Run the shell command sleep 9 now. When it is done, reply with the word cedar in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run the shell command sleep 9 now. When it is done, reply with the word cedar in capital letters only.", model)?
     b.see("sleep 9", "item.command")?
     b.click_for("thread.stop", .Text("This turn was interrupted."))?
     b.look("undo-interrupted")?
@@ -55,9 +52,7 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.fill("project.name", "Late garden")?
     b.fill("project.url", "${w.folder}/garden")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Late garden", "Reply with the word maple in capital letters only.", model)?
     b.see("There is no repository at this address", "#turns")?
     b.see("This turn failed.", "#turns")?
     undo_ground(w)?
@@ -174,10 +169,14 @@ priv fn undo_text(folder: str, name: str) -> str needs { Drive } { std.sys.Fs.re
 
 priv fn undo_same(what: str, has: str, want: str) fails { Fault } { if has != want { fail Fault.Wrong("$what is \"$has\" and not \"$want\"") } }
 
+priv fn undo_command(command: str, word: str) -> str {
+    "Run exactly this shell command, once, and nothing else: $command\nThen reply with the word $word in capital letters only."
+}
+
 /// Lets the model run one command and waits until it is done.
 priv fn undo_do(mut b: Browser, command: str, word: str) needs { Drive } fails { Fault } {
-    b.fill("composer.text", "Run exactly this shell command, once, and nothing else: $command\nThen reply with the word $word in capital letters only.")?
-    if b.where()?.contains("/t/th_") { b.click_for("composer.send", .Sends("/say"))? } else { b.click_for("composer.send", .Page("/t/th_"))? }
+    b.fill("composer.text", undo_command(command, word))?
+    b.click_for("composer.send", .Sends("/say"))?
     undo_said(mut b, word)?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 }
@@ -188,9 +187,9 @@ priv fn undo_kept(mut b: Browser, w: World, model: str) -> str needs { Drive } f
     b.fill("project.name", "Garden")?
     b.fill("project.url", "${w.folder}/garden")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md", "maple")?
-    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let thread = b.start_thread(w, "Garden", undo_command("echo mint > herbs.txt && rm old.txt && echo roses >> plan.md", "maple"), model)?
+    undo_said(mut b, "maple")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let tree = undo_tree(w, thread)?
     let refs = undo_git(w, tree, ["for-each-ref", "--format=%(refname)", "refs/ichor/snapshots/$thread"])?.split("\n")
     if refs.len() != 2 || !refs[0].ends_with("-after") || !refs[1].ends_with("-before") { fail Fault.Wrong("the snapshots are ${std.text.join(refs, ", ")}") }
@@ -349,10 +348,10 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("project.name", "Garden")?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md && printf 'P\\0NG1234567' > photo.png", "maple")?
+    let thread = b.start_thread(w, "Garden", undo_command("echo mint > herbs.txt && rm old.txt && echo roses >> plan.md && printf 'P\\0NG1234567' > photo.png", "maple"), model)?
+    undo_said(mut b, "maple")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
-    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
     let tree = undo_tree(w, thread)?
     let card = b.words_of("document.querySelector('.changed').innerText")?
     undo_has("the card", card.replace("\n", " "), ["4 files changed", "+2", "herbs.txt", "old.txt", "deleted", "plan.md", "photo.png", "binary"], [])?
@@ -818,86 +817,40 @@ priv fn undo_mark(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fa
 
 // --- Forks ---
 
+/// The model is inherited by the copy. There is no model picker on a thread.
+priv fn undo_fork_model(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let id = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let end = ticks() + 20_000
+    loop {
+        for row in w.documents("threads")? {
+            let t = std.json.decode<brain.Thread>(row) ?? continue
+            if t.id == id { return undo_same("the model of the fork", brain.model_key(t.provider, t.model), model)? }
+        }
+        if ticks() > end { fail Fault.Wrong("The fork $id was not saved") }
+        nap(300)
+        continue
+    }
+}
+
 pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
 
-    b.step("One message to several models, and the ones that fail stay chosen")?
-    b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open(w.origin)?
-    b.wait_for("without a project there is no such choice", "!document.querySelector('[data-c=\"composer.several\"]').checkVisibility()")?
+    b.step("A fork and its source link to each other")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Garden")?
     b.fill("project.url", "${w.folder}/garden")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    let project = b.where()?
-    b.fill("composer.text", "Plan the hedge")?
-    b.wait_for("Shift and a click on the menu of models opens the list too", """
-        (() => {
-          document.querySelector('#composer [data-c="composer.model"]').dispatchEvent(new MouseEvent('mousedown', { shiftKey: true, bubbles: true, cancelable: true }))
-          const open = document.querySelector('#several').matches(':popover-open')
-          document.querySelector('#several').hidePopover()
-          return open
-        })()
-        """)?
-    b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
-    b.look("undo-several")?
-    let names = b.words_of("[...document.querySelectorAll('[data-c=\"composer.several-model\"]')].map(e => e.value).join('|')")?.split("|")
-    let two: Vec<str> = []
-    let unsigned = ""
-    for n in names { if n.ends_with("/") { unsigned = n.clone() } else if two.len() < 2 && n.starts_with("claude/") { two.push(n.clone()) } }
-    if two.len() < 2 || unsigned.is_empty() { fail Fault.Missing("this needs two models of Claude and a provider without a sign-in") }
-    for n in [two[0].clone(), two[1].clone(), unsigned.clone()] { b.wait_for("$n is chosen", "(e => { if (!e.checked) e.click(); return e.checked })(document.querySelector('[data-c=\"composer.several-model\"][value=${std.json.encode(n)}]'))")? }
-    close_menus(mut b)?
-    b.click_for("composer.send", .Text("2 threads started. One model could not start."))?
-    undo_same("the message that came back", b.read("document.querySelector('#composer [name=text]').value")?, "Plan the hedge")?
-    undo_same("what stays chosen", b.read("[...document.querySelectorAll('#several input:checked')].map(e => e.value).join('|')")?, unsigned)?
-    if b.where()? != project { fail Fault.Wrong("The page did not stay") }
-    b.wait_for("two threads", "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].filter(e => e.innerText.includes('Plan the hedge')).length === 2")?
-    // The database gets them a moment later.
-    let end = ticks() + b.patience_ms
-    loop {
-        let models: Set<str> = Set.new()
-        for d in w.documents("threads")? { if d.contains("Plan the hedge") { for n in two { if d.contains("\"model\":\"${n[7..n.len()]}\"") { let _ = models.insert(n.clone()) } } } }
-        if models.len() == 2 { break }
-        if ticks() > end { fail Fault.Wrong("The two threads do not have the two models") }
-        nap(300)
-        continue
-    }
-    b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
-    b.wait_for("nothing is chosen", "(e => { e.click(); return !e.checked })(document.querySelector('#several input:checked'))")?
-    close_menus(mut b)?
-    b.proves("t3.threads.fork.several-models")
-    b.proves("t3.composer.multiple-models")
-    b.proves("t3.models.several-models")
-    // These two never run: they have models that no test may use.
-    for _ in 0..2 {
-        b.open("${w.origin}/t")?
-        b.read("(() => { const l = [...document.querySelectorAll('#side a[data-c=\"side.thread\"]')].find(e => e.innerText.includes('Plan the hedge') && e.querySelector('.dot.busy, .dot.wait')); if (l) window.next = l.getAttribute('href'); return window.next ?? '' })()")?
-        b.open("${w.origin}${b.read("window.next ?? [...document.querySelectorAll('#side a[data-c=\"side.thread\"]')].find(e => e.innerText.includes('Plan the hedge')).getAttribute('href')")?}")?
-        b.click_for("thread.stop", .Gone("Waiting for a server"))?
-        b.click_for("thread.menu", .Text("Settle"))?
-        b.click_for("thread.settle", .Text("Settled."))?
-    }
-    b.open("${w.origin}/fleet")?
-    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
-
-    b.step("A fork and its source link to each other")?
     let model = "claude/${w.model(.Claude)?}"
     let usual = b.patience_ms
     b.patience_ms = 90_000
     defer undo_patience(mut b, usual)
-    b.open(project)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Garden", "The secret color is teal. Reply with the word maple in capital letters only.", model)?
     undo_said(mut b, "maple")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let source = b.where()?
-    b.wait_for("the thread is pinned", "(async () => { await ichor.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
-    b.wait_for("its row is in the section on top", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'pinned'")?
     // The fork is made while a later turn runs, and gets only what was finished.
     b.fill("composer.text", "Run the shell command sleep 90 now. When it is done, reply with the word birch in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -911,8 +864,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.where()? != source { fail Fault.Wrong("The fork does not lead to its source") }
     b.click_for("fork.open", .Text("Forked from conversation"))?
     let fork = b.where()?
-    b.wait_for("the fork is not pinned", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'active'")?
-    undo_same("the model of the fork", b.value("composer.model")?, model)?
+    undo_fork_model(mut b, w, model)?
     b.proves("t3.threads.fork.from-response")
 
     b.step("The command makes a fork up to the last finished answer")?
@@ -926,8 +878,6 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.command.fork")
     b.open(source)?
     b.click_for("thread.stop", .Text("This turn was interrupted."))?
-    b.wait_for("the source is unpinned", "(async () => { await ichor.post('/threads/unpin', { thread: location.pathname.split('/').pop() }); return true })()")?
-    b.wait_for("the group contains the source and both copies", "document.querySelectorAll('#side .side-group .side-line[data-thread]').length === 3")?
 
     b.step("The fork remembers, and its result goes back into the source")?
     b.open(fork)?
@@ -943,6 +893,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.where()? != source { fail Fault.Wrong("Related threads do not lead to the source") }
     b.click_for("thread.menu", .Text("Related threads"))?
     b.click_for("thread.related", .Text("Forks"))?
+    b.wait_for("both forks appear in Related threads", "new Set([...document.querySelectorAll('#lineage [data-c=\"lineage.open\"]')].map(e => e.href)).size === 2")?
     b.proves("t3.threads.fork.links")
     b.open(fork)?
     b.click_for("thread.menu", .Text("Related threads"))?
@@ -973,19 +924,19 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let before = w.documents("threads")?.len()
     b.fill("composer.text", "Use the Ichor tool thread_transfer with the action fork and the title Agent copy. Then use it with the action status. Answer only with the number of forks that status lists.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("Agent copy", "#side")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     open_work(mut b)?
     b.pick("item.tool", "status", .Text("after message"))?
     b.wait_for("status lists the new fork and its source point", "[...document.querySelectorAll('#turns .step-body')].some(e => /Agent copy.*after message [1-9]/.test(e.textContent))")?
     let end = ticks() + 20_000
     while w.documents("threads")?.len() != before + 1 { if ticks() > end { fail Fault.Wrong("The agent did not make exactly one thread") }; nap(300) }
-    b.open_thread("Agent copy")?
-    b.see("Forked from conversation")?
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Forks"))?
+    b.pick("lineage.open", "Agent copy", .Text("Forked from conversation"))?
     b.wait_for("nothing runs there", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.see("otter", "#turns")?
     b.gone("Then use it with the action status", "#turns")?
-    undo_same("the model of the copy", b.value("composer.model")?, model)?
+    undo_fork_model(mut b, w, model)?
     b.proves("t3.threads.fork.agent-tool")
 }
 
@@ -1001,10 +952,7 @@ pub fn undo_repo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     defer undo_patience(mut b, usual)
 
     b.step("Without a repository new files are listed, and an edit shows its patch in the conversation")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Use your Write tool to make the file note.txt in the current folder with the two lines first and second. Then use your Edit tool to replace second by third. Then reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Use your Write tool to make the file note.txt in the current folder with the two lines first and second. Then use your Edit tool to replace second by third. Then reply with the word maple in capital letters only.", model)?
     undo_said(mut b, "maple")?
     b.see("note.txt", ".made")?
     open_work(mut b)?

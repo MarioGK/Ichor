@@ -1,5 +1,5 @@
 /// What belongs to forks besides making them: links between a fork and its source, bringing the work of a fork back into
-/// the conversation it parted from, the same message to several models, and the tool for models. Making a fork is in
+/// the conversation it parted from, and the tool for models. Making a fork is in
 /// `rewind.blood`.
 ///
 /// The choices of the fork keep `fork.from`, the thread it came from, and `fork.count`, how many items it began with. The
