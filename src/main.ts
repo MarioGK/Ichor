@@ -9,7 +9,7 @@ import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
 import * as rooms from "./rooms.ts"
-import { watchServers } from "./servers.ts"
+import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import type { Change, Project, Quest, Server, Settings, Tier } from "./types.ts"
 import html from "./web/index.html"
@@ -202,7 +202,7 @@ const stateOf = (p?: Project) => ({
   version,
   projects: p ? [p] : all("project"),
   quests: all("quest").filter(q => !p || q.project === p.id),
-  servers: all("server"),
+  servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
 })
 /** What of a workspace is there now, as the events name it. */
 const present = (p: Project) => Object.entries(rooms.docsFor(OWNER)).flatMap(([kind, docs]) =>

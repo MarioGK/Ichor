@@ -22,7 +22,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
     await Bun.sleep(2_000)
   }
 }
-type State = { version: string; projects: Project[]; quests: Quest[]; servers: Server[] }
+type State = { version: string; projects: Project[]; quests: Quest[]; servers: (Server & { working: number })[] }
 type Full = Quest & { tasks: Task[] }
 const line = (q: Quest) => `Q${q.n} ${q.state}${q.why ? ` (${q.why})` : ""}: ${q.title}`
 const theProject = async (name: string) => (await api<State>("/api/state")).projects.find(p => p.id === name || p.name.toLowerCase() === name.toLowerCase()) ?? fail(`There is no workspace named ${name}.`)
@@ -32,7 +32,7 @@ const waits = ["asking", "push?", "stuck", "paused", "delivered", "stopped"]
 if (what === "state") {
   const s = await api<State>("/api/state")
   console.log(`Ichor ${s.version.slice(0, 9)}`)
-  for (const x of s.servers) console.log(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
+  for (const x of s.servers) console.log(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
   for (const p of s.projects) { console.log(p.name); for (const q of s.quests.filter(q => q.project === p.id && !["delivered", "stopped"].includes(q.state))) console.log(`  ${line(q)}`) }
 } else if (what === "say") {
   const [name, ...words] = rest, text = words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
