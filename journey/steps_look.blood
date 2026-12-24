@@ -11,6 +11,10 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done0 = try look_mode_steps(mut b, w)
     b.end_feature(move done0)
     look_again(mut b, w)?
+    b.feature("The brand")
+    let brand = try look_brand_steps(mut b, w)
+    b.end_feature(move brand)
+    look_again(mut b, w)?
     b.feature("Fonts, sizes and private data")
     let done1 = try look_text_steps(mut b, w)
     b.end_feature(move done1)
@@ -76,6 +80,42 @@ pub fn token_is(mut b: Browser, name: str, value: str) needs { Drive } fails { F
 }
 priv fn mark_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
     b.wait_for("the mark $name is \"$value\"", "(document.documentElement.getAttribute('$name') ?? '') === '$value'")?
+}
+
+/// Five pages with their pictures. The journey itself looks at the contrast of every text on them.
+priv fn look_brand_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let pages: [(str, str); 5] = [("start", "/"), ("chat", "/t/$LOOK_THREAD"), ("servers", "/settings/servers"), ("appearance", "/settings/look"), ("signin", "/pair")]
+    for (name, address) in pages {
+        b.open("${w.origin}$address")?
+        b.look("brand-$name")?
+    }
+}
+
+/// How well a color of the look is read on another one, as the browser draws both.
+priv fn brand_contrast(ink: str, on: str) -> str {
+    "((a, b) => { const c = document.createElement('canvas').getContext('2d'), light = name => { const i = document.createElement('i'); i.style.color = 'var(--' + name + ')'; document.body.append(i); c.fillStyle = getComputedStyle(i).color; i.remove(); c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }; const x = light(a), y = light(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05) })('$ink', '$on')"
+}
+
+priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Crimson everywhere, on black and on white, and what went wrong has a sign of its own")?
+    look_brand_pages(mut b, w)?
+    b.open("${w.origin}/settings/look")?
+    token_is(mut b, "accent", "#ff4a60")?
+    for mode in ["Dark", "Light"] {
+        if b.value("look.mode")? != std.text.lower(mode) { b.choose("look.mode", mode)? }
+        look_kept(mut b)?
+        for pair in [("accent", "bg"), ("accent", "active"), ("link", "raised"), ("accent-ink", "accent-deep"), ("accent-ink", "accent-hover"), ("bad", "raised"), ("ask", "raised"), ("good", "raised")] {
+            b.wait_for("${pair.0} is read on ${pair.1} in the mode $mode", "${brand_contrast(pair.0, pair.1)} >= 4.5")?
+        }
+    }
+    b.look("brand-light")?
+    b.choose("look.mode", "Dark")?
+    look_kept(mut b)?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "journey@example.com")?
+    b.click_for("settings.add", .Text("Enter a different email address."))?
+    b.wait_for("words with the triangle, and not in crimson", "(e => { const sign = getComputedStyle(e, '::before'); return sign.maskImage.includes('svg') && sign.width === '11px' && getComputedStyle(e).color === 'rgb(255, 139, 77)' })([...document.querySelectorAll('.wrong')].find(e => e.textContent.includes('different')))")?
+    b.look("brand-wrong")?
 }
 
 priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
