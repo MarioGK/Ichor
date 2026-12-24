@@ -19,10 +19,10 @@ pub fn World.mcp_discover(mut w: World, q: Req) -> Reply needs { Change } {
     if !thread.is_empty() {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
         if t.workspace != q.workspace || t.host.is_empty() || t.project.is_empty() { return .Missing }
-        w.look(t.host, w.place_of(t, t.branch), .DiscoverMcp, "$key:${t.host}:$thread")
+        w.look(t.host, w.place_of(t, t.branch), .Agent(.DiscoverMcp), "$key:${t.host}:$thread")
     } else {
         for x in w.hosts.rows.values() {
-            if w.reachable(x.id) { w.look(x.id, .Scratch { thread: "discovery" }, .DiscoverMcp, "$key:${x.id}:home") }
+            if w.reachable(x.id) { w.look(x.id, .Scratch { thread: "discovery" }, .Agent(.DiscoverMcp), "$key:${x.id}:home") }
         }
     }
     w.touch("connectionlist:${q.workspace}")

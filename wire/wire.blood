@@ -127,6 +127,9 @@ pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 
 @derive(std.Json)
 pub enum AgentTask {
+    AppRequest { call: LocalCall },
+    ModelFile { name: str, args: str, protected: Vec<str> },
+    DiscoverMcp,
     /// Inspect just the agent's own process tree, without opening a workspace.
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
     /// Prepare a local file for a message without sending its bytes through the brain.
@@ -204,9 +207,6 @@ pub enum Question {
     Skill { url: str = "", branch: str = "", folder: str = "" },
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
-    AppRequest { call: LocalCall },
-    ModelFile { name: str, args: str, protected: Vec<str> },
-    DiscoverMcp,
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },

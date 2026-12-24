@@ -155,7 +155,7 @@ pub fn World.mcp_app_act(mut w: World, q: Req, t: Thread) -> Reply needs { Chang
         run.method = method.clone()
         let part = "mcp-app:$call"
         w.connecting.open.insert(call.clone(), owner.clone())
-        w.look(t.host, w.place_of(t, t.branch), .AppRequest { call: run }, part)
+        w.look(t.host, w.place_of(t, t.branch), .Agent(.AppRequest { call: run }), part)
         if w.seen.get_cloned(part) is .Some(a) { w.mcp_app_answer(part, a) }
     } else {
         w.connecting.open.insert(call.clone(), owner.clone())

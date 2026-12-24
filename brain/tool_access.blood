@@ -39,7 +39,10 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "forget_link" | "ask_for_link" => "access.write"
             "list_linked_noes" => "access.read"
             "manage_mcp_server" => "accounts.manage"
-            "prepare_attachment" => "files.read"
+            "prepare_attachment" | "list_files" | "read_file" | "search" => "files.read"
+            "write_file" | "edit_file" | "delete_file" => "files.write"
+            "workspace_info" => "diagnostics.read"
+            "run_command" | "command_status" | "command_stop" => "terminals.use"
             "manage_project" | "create_rule" | "change_rule" | "delete_rule" => "settings.write"
             _ => "threads.write"
         }

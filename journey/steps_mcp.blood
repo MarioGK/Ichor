@@ -56,9 +56,44 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Interactive MCP apps")
     let app = try mcp_counter_steps(mut b, w, address, memory)
     b.end_feature(move app)
+    b.feature("Worker files and commands")
+    let worker = try mcp_worker_steps(mut b, w)
+    b.end_feature(move worker)
     b.feature("Command servers")
     b.patience_ms = 120_000
     mcp_program_steps(mut b, w, "claude/${w.model(.Claude)?}")?
+}
+
+priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("the tool returned $word", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(${std.json.encode(word)}))")?
+}
+
+priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.patience_ms = 150_000
+    b.step("Run a command on the selected work server and follow it after the turn")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Use only the noe MCP tool run_command (find it with t3_tool_search and invoke via tool_call if needed). Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server' and wait_seconds 0. Reply only with the returned command id. Do not wait or use Bash.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?.split("/t/")[1].clone()
+    let file = "${w.folder}/workers/data/scratch/$thread/inventory.txt"
+    mcp_tool_result(mut b, "on ho_workers: running")?
+    b.wait_for("the first turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if (std.sys.Fs.read_text(file) ?? "").trim() != "guava" { fail Fault.Wrong("The command did not run in the selected worker folder") }
+    b.step("Read the output, stop the process, and check its exit")?
+    b.fill("composer.text", "Only use noe MCP tools. Call command_status with no arguments, then command_stop with the running id, then command_status with that id and wait_seconds 10. Reply STOPPED after it exits.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    mcp_tool_result(mut b, "Sent stop for")?
+    mcp_tool_result(mut b, "on ho_workers: exited with")?
+    b.wait_for("the command turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.step("Find and edit a worker file, and reject a whole batch when one replacement fails")?
+    b.fill("composer.text", "Use ONLY noe MCP tools (t3_tool_search and tool_call if needed). In order list_files, search for GUAVA, read_file inventory.txt, write_file stock.txt with content 'fresh guava', edit_file stock.txt with edits [{old_text:'fresh',new_text:'ripe'},{old_text:'guava',new_text:'pears'}]. Then try edit_file stock.txt with edits [{old_text:'ripe',new_text:'raw'},{old_text:'absent',new_text:'bad'}]. That failure is expected, do not retry. Delete inventory.txt with delete_file and reply DONE.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    mcp_tool_result(mut b, "inventory.txt:1: guava")?
+    mcp_tool_result(mut b, "Text not found. Nothing changed.")?
+    mcp_tool_result(mut b, "Deleted inventory.txt.")?
+    b.wait_for("the file turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if (std.sys.Fs.exists(file) ?? true) || (std.sys.Fs.read_text("${w.folder}/workers/data/scratch/$thread/stock.txt") ?? "").trim() != "ripe pears" { fail Fault.Wrong("Unexpected files after the worker finished") }
 }
 
 priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
@@ -192,10 +227,12 @@ priv fn mcp_program_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("orchard__choose", "#turns .it .md")?
     b.see("basket_id", "#turns .it .md")?
+    mcp_tool_result(mut b, "basket_id")?
     b.wait_for("the search is finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     if (std.sys.Fs.read_text(log) ?? "").trim() != "start" { fail Fault.Wrong("Listing tools started a second command") }
+    b.proves("t3.mcp.long-tool-search")
     b.step("A running command asks a question and receives the answer")?
-    b.fill("composer.text", "Call orchard__choose with basket_id 42 once. Reply with the full text returned by that tool.")?
+    b.fill("composer.text", "Use the noe MCP tool tool_call with name orchard__choose and arguments '{\"basket_id\":42}' once. Reply with the full text returned by that tool.")?
     b.click_for("composer.send", .Text("Which size of basket?"))?
     b.fill("question.text", "giant")?
     b.click_for("question.send", .Text("Both regions match: giant basket 42 of plums"))?
@@ -227,7 +264,11 @@ for line in sys.stdin:
     if 'id' not in msg: continue
     i=msg['id']
     if msg.get('method')=='initialize': say(i,result=dict(protocolVersion='2025-06-18',capabilities=dict(tools={}),serverInfo=dict(name='orchard',version='1')))
-    elif msg.get('method')=='tools/list': say(i,result=dict(tools=[dict(name='choose',description='Select a basket',inputSchema=dict(type='object',properties=dict(basket_id=dict(type='integer')),required=['basket_id']))]))
+    elif msg.get('method')=='tools/list':
+        catalogue=[dict(name='aisle_'+str(n),description='Read aisle '+str(n),inputSchema=dict(type='object',properties={})) for n in range(70)]
+        say(i,result=dict(tools=catalogue+[dict(name='choose',description='Select a basket',inputSchema=dict(type='object',properties=dict(basket_id=dict(type='integer')),required=['basket_id']))]))
+    elif msg.get('method')=='tools/call' and msg['params']['name'].startswith('aisle_'):
+        say(i,result=dict(content=[dict(type='text',text=msg['params']['name'])]))
     elif msg.get('method')=='tools/call':
         say('size',method='elicitation/create',params=dict(message='Which size of basket?',requestedSchema=dict(type='object',properties=dict(size=dict(type='string')),required=['size'])))
         choice=json.loads(next(sys.stdin))['result'].get('content',{}).get('size','no')
