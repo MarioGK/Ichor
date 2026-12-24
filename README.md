@@ -4,13 +4,18 @@
 
 One God for each of your projects. You write what you want; it makes quests of it. A Leader plans, a party builds side by side on all your servers, a judge tests, and the result goes to the main branch.
 
-Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): every agent is a thread there. Ichor only decides who does what, and where. TypeScript on [Bun](https://bun.sh), one process, one SQLite file, no build step.
+Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): every agent is a thread there. Ichor only decides who does what, and where. TypeScript on [Bun](https://bun.sh), one process, no build step. The data is at [TerraScale](https://terrascale.tech), and live in every open page.
 
 ```sh
 bun install
-bun run dev                     # http://127.0.0.1:4100, reloads while you write
-bun run ship "what changed"     # check, commit, push; main goes live by itself
-deploy/install.sh ADDRESS       # once on the machine that runs it
+bun run dev                     # http://127.0.0.1:4100, reloads while you write; without TS_KEY the data stays in a local file
+bun run check                   # types, and a start with an empty home
+bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
+bun deploy/ichor.ts help        # Ichor on the command line
 ```
+
+- **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
+- **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
+- **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.
