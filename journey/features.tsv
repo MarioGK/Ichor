@@ -288,7 +288,7 @@ old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code g
 old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy and link; several accounts.
 old.providers.custom-endpoint	proven	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
 old.providers.defaults	proven	Default models for three uses	One for bots, one for coding, one for summaries.
-old.providers.edit	open	Rename, pause and delete an account	Display name, on or off, delete after a question.
+old.providers.edit	proven	Rename, pause and delete an account	Display name, on or off, delete after a question.
 old.providers.fallback	proven	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
 old.providers.install	open	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
@@ -1346,7 +1346,7 @@ t3.providers.image-generation	open	Images made by Codex	Pictures that Codex gene
 t3.providers.install-cli	proven	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
 t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
 t3.providers.kiro	open	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
-t3.providers.load-balancing	open	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
+t3.providers.load-balancing	proven	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	open	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
 t3.providers.native-subagents	open	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
 t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
