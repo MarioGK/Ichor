@@ -457,10 +457,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     release_servers(mut b)?
     let model = flow_model(mut b,w,true)?
     quest_home(mut b,w,"Pilot","Watch the harbor for a test.",model)?
-    b.open(w.god_page("Pilot")?)?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", EVENT_ORDERS)?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.tell_god(w.god_page("Pilot")?, EVENT_ORDERS)?
     let talk = b.where()?
 
     b.step("It waits for checks and for a webhook, and has a rule")?
@@ -570,10 +567,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
         b.click_for("routines.save",.Text("Past runs"))?
         pages.push(b.where()?)
     }
-    b.open(w.god_page("Pilot")?)?
-    b.choose("bot.where","new")?
-    b.fill("bot.text","Use Ichor delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
-    b.click_for("bot.send",.Page("/t/th_"))?
+    b.tell_god(w.god_page("Pilot")?, "Use Ichor delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
     wait_long(mut b,"the bot has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
     b.open(pages[0])?
     b.see("After each answer of the God", "#routine")?
@@ -590,11 +584,8 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     b.see("Waiting for new activity", "#routine")?
     b.proves("old.routines.idle")
     b.step("Pilot can start its own routine by id")?
-    b.open(w.god_page("Pilot")?)?
-    b.choose("bot.where","new")?
     let id = pages[1].replace("${w.origin}/routines/", "")
-    b.fill("bot.text","Use Ichor run_routine exactly once with id $id, then answer only CALLED.")?
-    b.click_for("bot.send",.Page("/t/th_"))?
+    b.tell_god(w.god_page("Pilot")?, "Use Ichor run_routine exactly once with id $id, then answer only CALLED.")?
     wait_long(mut b,"the bot started a run", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('Started /t/th_'))")?
     b.open(pages[1])?
     b.click_for("routines.thread", .Page("/t/th_"))?

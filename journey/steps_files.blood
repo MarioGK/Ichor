@@ -405,7 +405,6 @@ priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fa
 priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     let home = make_bot(mut b, w, model)?
     b.step("New, deleted and restored files of a bot are commits")?
-    wait_for_turn(mut b, BOT)?
     b.open("$home/files")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "files/pier.md")?

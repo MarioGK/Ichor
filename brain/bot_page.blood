@@ -18,7 +18,7 @@ pub struct AgentForm {
 }
 
 @derive(kit.Form)
-pub struct ForkForm { @kit.Form(required: true, hint: "It starts with the same files and agents. Its changes stay apart until you take them over.") pub name: str = "" }
+pub struct ForkForm { @kit.Form(required: true, hint: "It starts with the same files and Leaders. Its changes stay apart until you take them over.") pub name: str = "" }
 
 /// Model choices belong to workspace settings.
 priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, value: T, workspace: str, none: str, none_is: str) {
@@ -41,7 +41,8 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     match tab {
         "Home" => {
             on.push("bot:${b.id}")
-            w.bot_composer(mut h, b)
+            // A person writes to a God in its chat. Only a copy, which has no place in the menu, has a field here.
+            if !b.fork_of.is_empty() { w.bot_composer(mut h, b) }
             h.safe(w.draw_bot_home(b))
         }
         "Agents" => {
@@ -67,10 +68,10 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     kit.end(mut h)
     kit.end(mut h)
     if tab == "Agents" {
-        kit.dialog(mut h, "new-agent", "New agent")
+        kit.dialog(mut h, "new-agent", "New Leader")
         kit.form_open(mut h, "agent-new", "/b/${b.id}/agents/new")
         w.inputs(mut h, "agent-new", AgentForm {}, b.workspace, "Model of the God", model_key(b.provider, b.model))
-        kit.form_end(mut h, "agent-new", "Create agent")
+        kit.form_end(mut h, "agent-new", "Create Leader")
         kit.end(mut h)
     }
     .Some(Page { title: b.name.clone(), on, main: h.finish() })
@@ -82,18 +83,19 @@ priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) needs { s
     h.safe(w.draw_face(b))
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
-    if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New agent", "plus", .Plain, .Show("new-agent")) }
+    if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New Leader", "plus", .Plain, .Show("new-agent")) }
     kit.button(mut h, "bot.fork", "Fork", "fork", .Plain, .Show("fork-bot"))
     kit.end(mut h)
     // The God of a workspace has its pages among the settings of the workspace.
     let god = match w.god_of(b.workspace) { .Some(x) => x.id == b.id, .None => false }
-    if god { return w.workspace_tabs(mut h, b.workspace, if tab == "Agents" { "Leaders" } else { tab }) }
+    let shown = if tab == "Agents" { "Leaders" } else { tab }
+    if god { return w.workspace_tabs(mut h, b.workspace, shown) }
     let home = "/b/${b.id}"
-    let tabs: Vec<(str, str)> = [("Home", home.clone()), ("Agents", "$home/agents"), ("Rules", "$home/rules"), ("Files", "$home/files"), ("History", "$home/history")]
+    let tabs: Vec<(str, str)> = [("Home", home.clone()), ("Leaders", "$home/agents"), ("Rules", "$home/rules"), ("Files", "$home/files"), ("History", "$home/history")]
     if !b.fork_of.is_empty() { tabs.push(("Compare", "$home/compare")) }
     tabs.push(("Settings", "$home/settings"))
     kit.div(mut h, "bot-tabs")
-    kit.tabs(mut h, "bot.tab", tabs, tab)
+    kit.tabs(mut h, "bot.tab", tabs, shown)
     kit.end(mut h)
     kit.dialog(mut h, "fork-bot", "Fork ${b.name}")
     kit.form(mut h, "bot-fork", "$home/fork", ForkForm { name: "${b.name} 2" }, "Fork")
@@ -141,8 +143,8 @@ pub fn World.draw_bots(w: World, workspace: str) -> http.SafeHtml needs { std.sy
 
 // Home.
 
-/// Writes to the main conversation or starts a new one. It is outside of the parts that are drawn again, so nothing
-/// that a person types gets lost.
+/// Writes to the one chat of a copy. It is outside of the parts that are drawn again, so nothing that a person types gets
+/// lost.
 priv fn World.bot_composer(w: World, mut h: http.HtmlBuf, b: Bot) {
     kit.open(mut h, "form", [("class", "composer"), ("data-on:submit__prevent", "@post('/b/${b.id}/say', {contentType: 'form'})")])
     let hint = "Write to ${b.name}"
@@ -151,8 +153,6 @@ priv fn World.bot_composer(w: World, mut h: http.HtmlBuf, b: Bot) {
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
     ], "")
     kit.div(mut h, "composer-foot")
-    let places: Vec<(str, str)> = [("main", if w.threads.find(b.main) is .Some(t) { short(t.title, 40) } else { "Main conversation" }), ("new", "New conversation")]
-    select(mut h, "bot.where", "where", "Conversation", places, "main")
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "bot.send", "Send", "send", .Main, .Submit)
     kit.end(mut h)
@@ -269,7 +269,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
 }
 
 priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
-    kit.card(mut h, "Agent", "")
+    kit.card(mut h, "Leader", "")
     kit.form_open(mut h, "agent-edit", "/b/${b.id}/agents/${a.id}/save")
     w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: w.account_choice(b.workspace, a.id, a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the God", model_key(b.provider, b.model))
     kit.form_end(mut h, "agent-edit", "Save")

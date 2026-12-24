@@ -48,12 +48,9 @@ priv fn botwork_long() -> str {
     s.trim()
 }
 
-/// Writes to a bot in a conversation of its own.
+/// Writes to a God in its one chat.
 priv fn botwork_say(mut b: Browser, home: str, text: str) needs { Drive } fails { Fault } {
-    b.open(home)?
-    b.fill("bot.text", text)?
-    b.choose("bot.where", "new")?
-    b.click_for("bot.send", .Page("/t/"))?
+    b.tell_god(home, text)?
 }
 
 priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault } {
@@ -112,7 +109,7 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     botwork_say(mut b, home, "What does a cat drink? Answer in one short sentence.")?
     queue_later(mut b, "RED", "#turns .it .md")?
     queue_quiet(mut b)?
-    b.gone("BLUE", "#turns .it .md")?
+    b.wait_for("the last answer follows the rule that is on", "![...document.querySelectorAll('#turns .it .md')].at(-1).innerText.includes('BLUE')")?
     b.open("$home/rules")?
     b.click_and_answer("rule.delete", true, .Gone("BLUE"))?
     botwork_say(mut b, home, "PING")?
@@ -337,9 +334,7 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.proves("old.bot.skills-list")
 
     b.step("A person takes a conversation over, and others wait until it is given back")?
-    b.open(miller)?
-    b.fill("bot.text", "Run the shell command `sleep 529` in the foreground.")?
-    b.click_for("bot.send", .Page("/t/"))?
+    b.tell_god(miller, "Run the shell command `sleep 529` in the foreground.")?
     queue_later(mut b, "sleep 529", "item.command")?
     let talk = b.where()?
     b.click_for("thread.menu", .Text("Take over from the God"))?

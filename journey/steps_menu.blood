@@ -49,6 +49,15 @@ pub fn Browser.call_god(mut b: Browser, w: World, name: str, purpose: str, model
     chat
 }
 
+/// Writes to a God in its one chat, from the address of its page, once it has answered everything before. The chat stays open.
+pub fn Browser.tell_god(mut b: Browser, page: str, text: str) needs { Drive } fails { Fault } {
+    b.open(page)?
+    b.click_for("workspace.chat", .Page("/t/th_"))?
+    queue_quiet(mut b)?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+}
+
 /// The address of the page of a God, by its name.
 pub fn World.god_page(w: World, name: str) -> str needs { Drive } fails { Fault } {
     let end = ticks() + 15_000
@@ -148,6 +157,7 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the other chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Lighthouse'")?
     b.look("menu-two")?
     b.proves("ichor.workspace.create")
+    b.proves("old.bot.one-per-project")
     b.proves("ichor.menu.workspaces")
 
     b.step("No page makes a God or a thread by hand")?

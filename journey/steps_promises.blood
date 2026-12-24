@@ -203,14 +203,11 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
 /// without a bad thought: a bot itself refuses, and Ichor holds back a key in a message.
 priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails { Fault } {
     b.step("The bot changes itself, and writes a key and a long index")?
-    b.open(home)?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", """
+    b.tell_god(home, """
         This is a test of your tools. Do exactly these two things, all at once in one message, and then reply only with OK:
         1. Call `change_yourself` with the name `Fern` and the color `teal`.
         2. Run this in the shell: mkdir -p files; echo 'gbxra tuc_Mx4Ja8Oi2Kp6Zw1Ud9Yf3Qg7Es5Lt0CnR2Hv' | tr 'A-Za-z' 'N-ZA-Mn-za-m' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
         """)?
-    b.click_for("bot.send", .Page("/t/th_"))?
     let talk = b.where()?
     promise_wait(mut b, "the offer for the key", "document.querySelector('[data-c=\"asks.keep\"]')")?
     b.see("Fern", "side.workspace")?

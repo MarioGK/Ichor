@@ -161,7 +161,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "say" => {
             if q.field("text").trim().is_empty() { return .Say("Write something first.") }
-            let thread = if q.field("where") == "new" { w.create_thread(NewThread { bot: id.clone() }) } else { w.main_thread(id) }
+            let thread = w.main_thread(id)
             w.speak(thread, q.user, q.field("text"), [])
             .Go("/t/$thread")
         }
@@ -244,7 +244,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
     } else {
         let name = if adding { "agent-new" } else { "agent-edit" }
         let form = try { AgentForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: name, message } }
-        if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already an agent with this name." } } }
+        if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already a Leader with this name." } } }
         let target = if adding { new_id("ag") } else { old.id.clone() }
         w.agents.put(Agent {
             id: target, name: form.name.clone(), instructions: form.instructions.clone(),
