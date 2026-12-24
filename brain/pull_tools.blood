@@ -368,7 +368,7 @@ pub fn do_pull_tool(p: ForgePlace, t: PullTool) -> Result<PullToolNews, ForgeFau
         .Merge { ask, how, clean } => {
             if ask.expected_head.is_empty() { return .Err(.Refused("Name the commit that you read as expected_head.")) }
             if ask.stack { merge_stack(p, x, ask.expected_head, how, clean)? } else {
-                merge_one(p, x, MergeWish { how, sha: ask.expected_head.clone(), auto: ask.auto }, clean)?
+                merge_one(p, x, MergeWish { how: how.clone(), sha: ask.expected_head.clone(), auto: ask.auto }, clean)?
                 if ask.auto { "$name merges by itself as soon as its checks pass." } else { "Merged $name into ${x.base}." }
             }
         }

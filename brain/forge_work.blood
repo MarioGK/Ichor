@@ -54,6 +54,9 @@ pub struct PullSeen {
     pub pull: Pull = Pull {},
     pub time: PullTimeline = PullTimeline {},
     pub checks: Vec<PullCheck> = [],
+    /// What decides about merging, and the stack that it belongs to, from the bottom to the top. See `merge_forge.blood`.
+    pub merging: PullMerging = PullMerging {},
+    pub stack: Vec<Pull> = [],
     /// The commit that the readers see. The pull request itself can be further.
     pub shown: str = "",
     /// The changes by commit, and those of all under an empty name.
@@ -121,6 +124,17 @@ pub enum PullAct {
     Reviewers { who: Vec<str>, on: bool },
     Review(PullVerdict),
     Viewed { paths: Vec<str>, on: bool },
+    /// `clean` takes credits of agents out of the message.
+    Merge { wish: MergeWish, clean: bool },
+    /// The layer with the commit of the wish and every open one below it.
+    MergeStack { wish: MergeWish, clean: bool },
+    StopAuto,
+    LeaveQueue,
+    UpdateBranch { rebase: bool },
+    DeleteBranch,
+    Revert,
+    ApproveRuns,
+    Rerun { check: str },
 }
 
 /// The same work is never done twice at the same time.
@@ -296,7 +310,7 @@ pub enum ForgeNews {
     Person(str),
     Listed(PullList),
     Row(Pull),
-    Whole { pull: Pull, time: PullTimeline, checks: Vec<PullCheck>, viewed: Vec<(str, bool)> },
+    Whole { pull: Pull, time: PullTimeline, checks: Vec<PullCheck>, viewed: Vec<(str, bool)>, merging: PullMerging = PullMerging {}, stack: Vec<Pull> = [] },
     Changed(PullFiles),
     File(PullFile),
     Names(Vec<ForgeLabel>),
@@ -307,6 +321,8 @@ pub enum ForgeNews {
     Now(PullNow),
     Opened { pull: Pull, fresh: bool },
     Said(PullToolNews),
+    /// Done, with words of its own for the person.
+    Told(str),
     Done,
 }
 
@@ -371,7 +387,11 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Fill { row } => .Ok(.Row(forge_fill(p, row)?))
         .Read { at } => {
             let x = forge_pull(p, at.repo, at.number)?
-            .Ok(.Whole { time: forge_timeline(p, x)?, checks: forge_checks(p, at.repo, x.head_sha)?, viewed: forge_viewed(p, x)?, pull: x })
+            let time = forge_timeline(p, x)?
+            let merging = forge_merging(p, x, time)?
+            // Without a sign-in every question counts, and nobody can merge.
+            let stack: Vec<Pull> = if p.token.is_empty() || x.state != .Open { [] } else { forge_stack(p, x)? }
+            .Ok(.Whole { time, checks: forge_checks(p, at.repo, x.head_sha)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
         }
         .Files { at, commit, more } => .Ok(.Changed(forge_files(p, seen_pull(p, at, seen)?, commit, more)?))
         .Held { at, commit, path } => .Ok(.File(read_held(p, seen_pull(p, at, seen)?, seen, commit, path)?))
@@ -446,6 +466,19 @@ priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct
         }
         .Review(v) => forge_review(p, x, v)?
         .Viewed { paths, on } => forge_mark_viewed(p, x, paths, on)?
+        .Merge { wish, clean } => merge_one(p, forge_pull(p, x.repo, x.number)?, wish, clean)?
+        .MergeStack { wish, clean } => return .Ok(.Told(merge_stack(p, forge_pull(p, x.repo, x.number)?, wish.sha, wish.how, clean)?))
+        .StopAuto => forge_stop_auto(p, x)?
+        .LeaveQueue => forge_leave_queue(p, x)?
+        .UpdateBranch { rebase } => forge_update_branch(p, x, rebase)?
+        .DeleteBranch => forge_delete_branch(p, forge_pull(p, x.repo, x.number)?)?
+        .Revert => return .Ok(.Told("Opened #${forge_revert(p, x)?}, which takes this one back."))
+        .ApproveRuns => return .Ok(.Told("${forge_approve_runs(p, x)?} workflows run now."))
+        .Rerun { check } => {
+            let out: Vec<str> = []
+            for r in forge_rerun(p, x, check)? { out.push(if r.1.is_empty() { "${r.0} runs again." } else { "${r.0}: ${r.1}" }) }
+            return .Ok(.Told(std.text.join(out, " ")))
+        }
     }
     .Ok(.Done)
 }
@@ -512,7 +545,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             w.touch_pull_lists(ws)
         }
         .Fill { .. } => if got is .Row(x) { w.put_row(ws, x) }
-        .Read { at } => if got is .Whole { pull, time: story, checks, viewed } {
+        .Read { at } => if got is .Whole { pull, time: story, checks, viewed, merging, stack } {
             let place = w.forge_place(ws, at.host, at.repo)
             let bare = false
             w.edit_seen(ws, at) { mut s =>
@@ -524,6 +557,8 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
                 s.pull = pull.clone()
                 s.time = story.clone()
                 s.checks = checks.clone()
+                s.merging = merging.clone()
+                s.stack = stack.clone()
                 s.viewed = viewed.clone()
                 if s.shown.is_empty() { s.shown = pull.head_sha.clone() }
                 s.heard = time
@@ -576,7 +611,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
                 return
             }
             if act is .Review(_) { w.clear_notes(j.user, ws, at) }
-            w.forge_say(j.user, j.form, true, act_word(act))
+            w.forge_say(j.user, j.form, true, match got { .Told(text) => text.clone(), _ => act_word(act) })
             // The list and the page show it as soon as the forge says so itself.
             let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
         }
@@ -591,6 +626,11 @@ priv fn act_word(act: PullAct) -> str {
         .Resolve { on, .. } => if on { "Resolved." } else { "Opened again." }
         .Review(v) => match v.verdict { "approve" => "Approved.", "changes" => "Changes requested.", _ => "Review sent." }
         .Labels { .. } => "Labels changed."
+        .Merge { wish, .. } => if wish.auto { "Merges by itself when the checks pass." } else { "Merged." }
+        .StopAuto => "Does not merge by itself any more."
+        .LeaveQueue => "Out of the merge queue."
+        .UpdateBranch { .. } => "The branch is up to date."
+        .DeleteBranch => "Deleted the branch."
         .Reviewers { on, .. } => if on { "Asked for a review." } else { "Request taken back." }
         .Change(c) => match c { .Close => "Closed.", .Reopen => "Opened again.", .Ready => "Ready for review.", .Draft => "This is a draft now.", .Merge { .. } => "Merged.", _ => "Saved." }
         _ => ""
