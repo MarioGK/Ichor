@@ -114,10 +114,12 @@ pub fn World.flow_finish(mut w: World, mut r: FlowRun, state: str, why: str) nee
     r.retry = 0
     r.attempts = 0
     if state != "done" {
-        for step in r.steps {
+        for step in mut r.steps {
             if step.state == "done" { continue }
             if !step.thread.is_empty() { w.stop(step.thread) }
             if !step.ask.is_empty() { w.asks.drop(step.ask); w.touch_asks("") }
+            step.state = "cancelled"
+            step.ended = now()
         }
         let children: Vec<FlowRun> = []
         w.flow_runs.rows.for_each({ _, child => if child.parent == r.id && child.ended == 0 && child.ending.is_empty() { children.push(child.clone()) } })
@@ -152,7 +154,8 @@ priv fn World.flow_send(mut w: World, workspace: str, data: FlowInput) needs { C
         let token = random_hex(32)
         let revision = w.flow_store(workspace).revision
         w.flow_leases.insert(data.id.clone(), FlowLease { hash: sha256(token), revision, until: at + 30_000 })
-        w.look(h.id, .Scratch { thread: data.id.clone() }, .Workflow { token, data: std.json.encode(data) }, "flow-call:${data.id}")
+        let request = "flow-call:${data.id}:${sha256(token)}"
+        w.look(h.id, .Scratch { thread: data.id.clone() }, .Workflow { token, data: std.json.encode(data) }, request)
         return
     }
 }
@@ -198,8 +201,9 @@ pub fn World.flow_tick(mut w: World) needs { Change } {
 
 pub fn World.flow_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     let _ = w.seen.remove(part)
-    let id = split_part(part).1
+    let (id, hash) = split_part(split_part(part).1)
     let .Some(lease) = w.flow_leases.get_cloned(id) else { return }
+    if hash != lease.hash { return }
     let reply = FlowCall { error: answer.error.clone() }
     if answer.error.is_empty() {
         let (token, text) = split_part(answer.text)
@@ -212,7 +216,7 @@ pub fn World.flow_answer(mut w: World, part: str, answer: Answer) needs { Change
         f.checking = false
         f.problem = reply.error.clone()
         if f.problem.is_empty() {
-            if reply.name.is_empty() || reply.name.len() > 100 || reply.version == 0 { f.problem = "Give the workflow a name and version." }
+            if reply.name.is_empty() || reply.name.len() > 100 || reply.version == 0 || reply.limit > 500 || reply.places > 500 { f.problem = "Give the workflow a name, version and limits up to 500." }
             if w.flow_named(f.workspace, reply.name) is .Some(other) { if other.id != f.id { f.problem = "This workflow name is already in use." } }
             if !reply.schedule.is_empty() && w.next_schedule(reply.schedule, w.own_zone(f.workspace), now()).is_none() { f.problem = "Invalid workflow schedule." }
         }
@@ -249,6 +253,12 @@ pub fn World.flow_answer(mut w: World, part: str, answer: Answer) needs { Change
     } else if !reply.stopped.is_empty() {
         w.flow_finish(mut r, "stopped", reply.stopped)
     } else if !reply.calls.is_empty() {
+        if reply.calls.len() > 50 || r.steps.len() > 1000 {
+            r.state = "paused"
+            r.problem = "Limit this run to 1,000 steps and 50 parallel operations."
+            w.save_flow_run(r)
+            return
+        }
         r.batch += 1
         r.state = "waiting"
         for call in reply.calls {

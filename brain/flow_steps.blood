@@ -18,7 +18,7 @@ priv fn flow_step_done(mut s: FlowStep, value: str) needs { std.sys.Clock } {
 }
 
 pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: u64) needs { Change } {
-    let s = call.clone()
+    let s = FlowStep { name: call.name.clone(), kind: call.kind.clone(), options: call.options.clone(), error: call.error.clone() }
     let at = now()
     let existing = r.steps.find_index({ x => x.name == call.name })
     if existing is .Some(i) {
@@ -128,7 +128,7 @@ pub fn World.flow_signal(mut w: World, workspace: str, run: str, channel: str, v
 pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } {
     let ready = true
     for s in mut r.steps {
-        if s.state == "done" { continue }
+        if s.state == "done" || s.state == "cancelled" { continue }
         if s.state == "backoff" && s.due <= at { s.state = "retry" }
         if s.state == "retry" || s.state == "validate" { r.state = if r.ending.is_empty() { "running" } else { "cleanup" }; continue }
         if s.state == "backoff" { ready = false; continue }
