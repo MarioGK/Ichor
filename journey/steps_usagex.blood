@@ -42,7 +42,6 @@ priv fn price_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("$$12.00 kept", "#usage")?
     b.click("price.list")?
     b.see("claude-opus-5-6", ".day-table")?
-    b.proves("t3.usage.own-prices")
 }
 
 priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -206,7 +205,7 @@ priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
         b.open(b.where()?)?
     }
     b.look("usage-prices")?
-    usage_comparison(mut b, mut w, turns)?
+    usage_comparison(mut b, mut w, thread, turns)?
 }
 
 /// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
@@ -225,7 +224,7 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     let folder = "${w.folder}/terminal-work"
     make_folder(folder)?
     let c = std.sys.command(here("out/journey/tools/claude")?)
-    c.cwd = folder
+    c.cwd = folder.clone()
     let home = "${w.folder}/workers"
     let env = bare_env(home)
     for name in ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] { if std.sys.Env.var_non_empty(name) is .Some(value) { env.push("$name=$value") } }
@@ -252,14 +251,62 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.click_for("usage.prices", .Page("view=prices"))?
     b.see("1 file cannot be read.")?
     b.look("usage-outside")?
+
+    b.step("The same history folder on two machines counts once, and Codex outside Ichor counts too")?
+    let real = ""
+    let real_dir = ""
+    let real_name = ""
+    for p in std.sys.Fs.list("$home/.claude/projects") ?? [] {
+        if p.name.contains("terminal-work") {
+            for f in std.sys.Fs.list("$home/.claude/projects/${p.name}") ?? [] {
+                if f.name.ends_with(".jsonl") {
+                    real = "$home/.claude/projects/${p.name}/${f.name}"
+                    real_dir = p.name.clone()
+                    real_name = f.name.clone()
+                }
+            }
+        }
+    }
+    let text = std.sys.Fs.read_text(real) ?? ""
+    if text.is_empty() { fail Fault.Wrong("the conversation in the terminal has no file") }
+    let term_session = real[real.len() - 42..real.len() - 6].clone()
+    let bots_proj = "${w.folder}/bots/.claude/projects/$real_dir"
+    make_folder(bots_proj)?
+    std.sys.write_text("$bots_proj/$real_name", text) catch { e => fail Fault.Wrong("cannot copy history to Bot server: $e") }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let dedup_end = ticks() + 60_000
+    while outside_host_hits(w, term_session)? < 2 {
+        if ticks() > dedup_end { fail Fault.Wrong("Bot server and Work server did not both scan the shared Claude history") }
+        nap(1000)
+    }
+    if outside_sessions(mut b, w)? != before + 1 { fail Fault.Wrong("Shared history folder counted twice across two machines") }
+
+    let codex_model = w.model(.Codex)?
+    let codex_bin = std.sys.Fs.resolve("out/journey/tools/codex") catch { _ => fail Fault.Missing("Codex is not installed") }
+    let cx = std.sys.command(codex_bin)
+    cx.args = ["exec", "--skip-git-repo-check", "--model", codex_model.clone(), "--output-last-message", "$home/codex-outside.txt", "Reply only with the word Compass."]
+    cx.cwd = folder.clone()
+    let cenv = bare_env(home)
+    let tools = std.sys.Fs.resolve("out/journey/tools") ?? ""
+    for i in 0..cenv.len() { if cenv[i].starts_with("PATH=") { cenv[i] = "PATH=$tools:${cenv[i][5..]}" } }
+    cx.env = .Some(move cenv)
+    cx.timeout_ns = 180_000_000_000
+    let cout = std.sys.Process.run_status(cx) catch { e => fail Fault.Wrong("Codex did not run in the terminal: $e") }
+    if !(cout.status is .Code(0)) || !(std.sys.Fs.read_text("$home/codex-outside.txt") ?? "").contains("Compass") {
+        fail Fault.Wrong("Codex did not answer in the terminal: ${cout.status}")
+    }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click("outside.codex")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    let cx_end = ticks() + 60_000
+    while outside_sessions(mut b, w)? != before + 2 {
+        if ticks() > cx_end { fail Fault.Wrong("The Codex conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after ${before + 1}") }
+        nap(1000)
+    }
     b.proves("t3.usage.outside-usage")
 
     b.step("How long the numbers stay, and the change against the time before")?
-    // The same conversation as if it had been a day and a half ago, and 200 days ago.
-    let real = ""
-    for p in std.sys.Fs.list("$home/.claude/projects") ?? [] { if p.name.contains("terminal-work") { for f in std.sys.Fs.list("$home/.claude/projects/${p.name}") ?? [] { if f.name.ends_with(".jsonl") { real = "$home/.claude/projects/${p.name}/${f.name}" } } } }
-    let text = std.sys.Fs.read_text(real) ?? ""
-    if text.is_empty() { fail Fault.Wrong("the conversation in the terminal has no file") }
     let today = std.time.format_rfc3339(std.time.Timestamp { ns: brain.now().to_i64() * 1_000_000 })[0..10].clone()
     let yesterday = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
     let winter = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 200 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
@@ -297,24 +344,74 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.proves("t3.usage.retention")
     usage_trend_proof(mut b, w, real, text, home, today, yesterday)?
 
-    b.step("Without the permission it is gone")?
-    b.click_for("usage.prices", .Page("view=prices"))?
-    b.click("outside.claude")?
-    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
-    b.proves("t3.usage.access-consent")
-    if outside_sessions(mut b, w)? != before { fail Fault.Wrong("The history still counts without a permission") }
-
-    b.step("A server that does not answer is named")?
+    b.step("Unreadable files, unpriced turns and a stopped server are named together and clear when fixed")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.fill("usage-rule.to", "harbor-9")?
+    b.click_for("usage-rule.save", .Text("Count claude-* as harbor-9"))?
     w.stop_workers()?
     let gone = ticks() + 70_000
     b.open("${w.origin}/settings/usage?view=limits")?
-    while !b.sees("1 server does not answer: ")? {
-        if ticks() > gone { fail Fault.Wrong("The limits do not name the server that is gone") }
+    while !b.sees("1 server does not answer: Work server.")? {
+        if ticks() > gone { fail Fault.Wrong("The limits do not name Work server when it stops") }
         nap(2000)
         b.open(b.where()?)?
     }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.see("Work server looked")?
+    b.see("1 file cannot be read.")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    b.see("tokens without a price: harbor-9")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count claude-*"))?
+    let reopen = std.sys.command("chmod")
+    reopen.args = ["644", "$home/.claude/projects/closed/closed.jsonl"]
+    let _ = try std.sys.Process.run_status(reopen)
+    let _ = try std.sys.Fs.remove("$home/.claude/projects/closed/closed.jsonl")
     w.start_workers()?
+    b.open("${w.origin}/fleet")?
+    let usual_fleet = b.patience_ms
+    b.patience_ms = 60_000
+    let back = try b.wait_for("Work server is back online", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
+    b.patience_ms = usual_fleet
+    back?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let clear_end = ticks() + 60_000
+    while b.sees("cannot be read")? {
+        if ticks() > clear_end { fail Fault.Wrong("The unreadable file warning never cleared") }
+        nap(1000)
+        b.open("${w.origin}/settings/usage?view=prices")?
+    }
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.gone("does not answer")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    b.gone("without a price")?
     b.proves("t3.usage.errors")
+
+    b.step("Without the permission it is gone")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click("outside.claude")?
+    b.click("outside.codex")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    b.proves("t3.usage.access-consent")
+    if outside_sessions(mut b, w)? != before { fail Fault.Wrong("The history still counts without a permission") }
+}
+
+priv fn outside_host_hits(w: World, session: str) -> u64 needs { Drive } fails { Fault } {
+    let hosts: u64 = 0
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if !p.id.starts_with("host-") { continue }
+        for entry in p.values {
+            if entry.name != "usage.outside-found" || entry.value.is_empty() { continue }
+            let found = std.json.decode<brain.OutsideUse>(entry.value) ?? continue
+            if found.rows.any({ r => r.session == session }) { hosts += 1 }
+        }
+    }
+    hosts
 }
 
 /// The number on the tile Sessions of the last 24 hours.

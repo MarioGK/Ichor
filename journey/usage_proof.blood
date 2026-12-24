@@ -92,7 +92,7 @@ priv fn check_model_table(mut b: Browser, amount: brain.CostSum, rate: wire.List
 }
 
 /// Group two real conversations, including a provider whose CLI does not calculate the bill itself.
-fn usage_comparison(mut b: Browser, mut w: World, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
+fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
     b.step("Reconcile model and provider shares against both conversations")?
     let key = "codex/${w.model(.Codex)?}"
     workspace_model(mut b, w, key)?
@@ -192,6 +192,74 @@ fn usage_comparison(mut b: Browser, mut w: World, claude: Vec<wire.Used>) needs 
     b.click_for("usage-rule.remove", .Gone("Count $first"))?
     b.proves("t3.usage.cache-savings")
     usage_prices_proof(mut b, mut w, claude, codex, prices, a, c)?
+    own_price_comparison(mut b, w, work_thread, claude, c, prices)?
+}
+
+/// Verifies a per-server custom price changes charges on that server while leaving another server's price untouched.
+priv fn own_price_comparison(mut b: Browser, w: World, work_thread: str, claude: Vec<wire.Used>, c: brain.CostSum, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
+    b.step("Apply a custom price to one server and compare against another server's unchanged price")?
+    let key = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, key)?
+    let bot_home = b.call_god(w, "Orchard", "Reply briefly with one word.", key)?
+    let bot_thread = bot_home.split("/t/")[1].split("?")[0].clone()
+    b.open(bot_home)?
+    b.fill("composer.text", "Reply only with the word Spruce. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let ok = try b.see("Spruce", "#turns .it .md")
+    b.patience_ms = usual
+    ok?
+    modelx_over(mut b)?
+    let bot_turns = recorded_usage(mut b, w, bot_thread, 1)?
+    let bot_host = ""
+    let work_host = ""
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread == bot_thread && bot_host.is_empty() { bot_host = t.host.clone() }
+        if t.thread == work_thread && work_host.is_empty() { work_host = t.host.clone() }
+    }
+    if bot_host.is_empty() || work_host.is_empty() || bot_host == work_host {
+        fail Fault.Wrong("Expected distinct hosts for Bot server ($bot_host) and Work server ($work_host)")
+    }
+    let model = claude[0].model.clone()
+    let bot_rate = usage_rate(prices, bot_turns[0].model)?
+    let bot_charge = expected_charge(bot_turns[0], bot_rate)
+    let work_orig = expected_charge(claude[0], usage_rate(prices, model)?)
+
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.model", model)?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("$model · Work server"))?
+
+    let work_custom_0: u64 = 0
+    let work_custom_total: u64 = 0
+    for i in 0..claude.len() {
+        let u = claude[i]
+        let written = std.num.min(u.input, u.written)
+        let charge = (u.input - written) * 10 + written * 12 + u.cached + u.output * 50
+        if i == 0 { work_custom_0 = charge }
+        work_custom_total += charge
+    }
+    if work_custom_0 == work_orig { fail Fault.Wrong("Custom rate matched original rate; cannot distinguish") }
+
+    b.open("${w.origin}/t/$work_thread")?
+    b.see(brain.money(work_custom_0), ".turn-cost")?
+    b.open("${w.origin}/t/$bot_thread")?
+    b.see(brain.money(bot_charge), ".turn-cost")?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    usage_tile_check(mut b, "Cost", brain.money(work_custom_total + bot_charge + c.micros))?
+
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.pick("price.remove", "Use the list price", .Gone("$model · Work server"))?
+    b.open("${w.origin}/t/$work_thread")?
+    b.see(brain.money(work_orig), ".turn-cost")?
+    b.proves("t3.usage.own-prices")
 }
 
 priv fn cost_decimal(micros: u64) -> str {
