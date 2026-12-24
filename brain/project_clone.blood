@@ -15,7 +15,10 @@ pub struct CloneState {
     pub wrong: str = "",
     /// Files that Git ignores, to copy from this project afterwards.
     pub from: str = "",
+    pub source_folder: str = "",
+    pub source_remote: str = "",
     pub files: Vec<str> = [],
+    pub copying: bool = false,
 }
 
 /// After so many seconds without a word it says `stalled`.
@@ -206,7 +209,16 @@ pub fn World.clone_act(mut w: World, q: Req) -> Reply needs { Change } {
     if sub.split("/").any({ x => x == ".." || std.text.lower(x) == ".git" }) { return .Wrong { form: "clone", message: "The folder has to be in the repository." } }
     let order = clone_order(f, q.field("way"), text, w.forge_ssh_first(q.workspace, f.host))
     let s = CloneState { url: order.0, other: order.1, to: q.field("to").trim(), sub }
-    if w.projects.find(q.field("from")) is .Some(p) { if p.workspace == q.workspace { s.from = p.id.clone(); for x in q.sent { if x.0 == "ignored" { s.files.push(x.1.clone()) } } } }
+    for x in q.sent { if x.0 == "ignored" && !s.files.contains(x.1) { s.files.push(x.1.clone()) } }
+    if !s.files.is_empty() {
+        if !q.can("files.read") || !q.can("files.write") { return .Refused("Copying ignored files requires permission to read and write files.") }
+        let .Some(p) = w.projects.find(q.field("from")) else { return .Missing }
+        if p.workspace != q.workspace || p.folder.is_empty() || p.archived { return .Missing }
+        if p.host == host || text != w.facts_of(p.id).remote || s.files.len() > 200 { return .Wrong { form: "clone", message: "Copy files only to another server with the same repository. Select up to 200 files." } }
+        s.from = p.id.clone()
+        s.source_folder = p.folder.clone()
+        s.source_remote = text.clone()
+    }
     match w.clone_project(q.workspace, host, f, s) { .Ok(id) => .Go("/p/$id"), .Err(why) => .Wrong { form: "clone", message: why.clone() } }
 }
 
@@ -249,9 +261,32 @@ pub fn World.tick_clones(mut w: World) needs { Change } {
         if w.is_cloning(p.id) { if w.clone_of(p.id) is .Some(s) { if s.wrong.is_empty() { list.push((p.clone(), s)) } } }
     }
     for x in list {
+        if x.1.copying {
+            if !w.looks.values().any({ l => l.part == "ignored-read:${x.0.id}:${x.1.id}" || l.part == "ignored-kept:${x.0.id}:${x.1.id}" }) { w.copy_after_clone(x.0, x.1) }
+            continue
+        }
         if w.looks.values().any({ l => l.part == "clone-look:${x.0.id}:${x.1.id}" || l.part == "clone-began:${x.0.id}:${x.1.id}" }) || !w.reachable(x.0.host) { continue }
         w.look(x.0.host, .Packs, .Agent(.Projects(.CloneLook { id: x.1.id.clone(), sub: x.1.sub.clone() })), "clone-look:${x.0.id}:${x.1.id}")
     }
+}
+
+/// Keep the first message queued until the worker has installed the selected files.
+/// A restart repeats the read; the receiving worker never replaces a file.
+priv fn World.copy_after_clone(mut w: World, p: Project, s: CloneState) needs { Change } {
+    let part = "ignored-read:${p.id}:${s.id}"
+    if w.projects.rows.get_cloned(s.from) is .Some(from) && from.workspace == p.workspace && !from.archived && !from.folder.is_empty() && from.folder == s.source_folder && w.facts_of(from.id).remote == s.source_remote {
+        w.look(from.host, .Packs, .Agent(.Projects(.ReadIgnored { folder: from.folder.clone(), paths: s.files.clone() })), part)
+        if !w.seen.contains(part) { return }
+        let _ = w.seen.remove(part)
+    }
+    w.clone_finished(p, s, "The source is unavailable. The selected files were not copied.")
+}
+
+priv fn World.clone_finished(mut w: World, p: Project, s: CloneState, warning: str) needs { Change } {
+    w.keep_clone(p.id, .None)
+    w.seen.insert("cloned:${p.id}", Answer { text: s.to.clone(), error: warning.clone(), at: now() })
+    w.ask_facts(p)
+    w.dispatch()
 }
 
 pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Change } {
@@ -260,14 +295,22 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
     match kind { "clone-began" | "clone-look" | "ignored-read" | "ignored-kept" => {}, _ => return }
     let _ = w.seen.remove(part)
     let .Some(p) = w.projects.rows.get_cloned(id) else { return }
-    if kind == "ignored-kept" { w.ask_facts(p); return }
-    if kind == "ignored-read" {
-        let files = std.json.decode<Vec<wire.CopiedFile>>(answer.text) ?? []
-        if !files.is_empty() { w.look(p.host, .Packs, .Agent(.Projects(.WriteIgnored { folder: p.folder.clone(), files })), "ignored-kept:$id") }
-        return
-    }
     let .Some(s) = w.clone_of(id) else { return }
     if s.id != attempt || !s.wrong.is_empty() { return }
+    if s.copying {
+        if kind == "ignored-read" && answer.error.is_empty() {
+            let files = std.json.decode<Vec<wire.CopiedFile>>(answer.text) ?? []
+            if files.len() == s.files.len() && files.all({ f => s.files.contains(f.path) }) {
+                let next = "ignored-kept:$id:$attempt"
+                w.look(p.host, .Packs, .Agent(.Projects(.WriteIgnored { folder: p.folder.clone(), files })), next)
+                if !w.seen.contains(next) { return }
+                let _ = w.seen.remove(next)
+            }
+        }
+        let complete = kind == "ignored-kept" && answer.error.is_empty() && answer.text == "${s.files.len()}"
+        w.clone_finished(p, s, if complete { "" } else { "Some selected files could not be copied. Existing files were kept." })
+        return
+    }
     if !answer.error.is_empty() { s.wrong = answer.error.clone(); w.keep_clone(id, .Some(s)); return }
     if kind == "clone-began" {
         s.to = answer.text.clone()
@@ -291,17 +334,16 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
         return
     }
     w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: "" })), "clone-gone:$id")
-    w.keep_clone(id, .None)
-    w.seen.insert("cloned:$id", Answer { text: s.to.clone(), at: now() })
-    w.touch_clone(id)
-    w.ask_facts(p)
-    if !s.files.is_empty() { if w.projects.rows.get_cloned(s.from) is .Some(from) { w.look(from.host, .Packs, .Agent(.Projects(.ReadIgnored { folder: from.folder.clone(), paths: s.files.clone() })), "ignored-read:$id") } }
-    w.dispatch()
+    if s.files.is_empty() { w.clone_finished(p, s, ""); return }
+    s.copying = true
+    w.keep_clone(id, .Some(s.clone()))
+    w.copy_after_clone(p, s)
 }
 
 /// The state of a clone, on the page of its project and in its settings.
 pub fn World.clone_card(w: World, mut h: http.HtmlBuf, p: Project) needs { std.sys.Clock } {
     if w.clone_of(p.id) is .Some(s) {
+        if s.copying { kit.say(mut h, "muted small", "Copying the selected files…"); return }
         let c = match w.seen.get_view("cloning:${p.id}") { .Some(a) => std.json.decode<wire.Cloning>(a.text) ?? wire.Cloning {}, .None => wire.Cloning {} }
         kit.open(mut h, "div", [("class", "card clone-card"), ("role", "status"), ("data-stage", if s.wrong.is_empty() { c.stage.clone() } else { "failed" })])
         if s.wrong.is_empty() {
@@ -330,6 +372,7 @@ pub fn World.clone_card(w: World, mut h: http.HtmlBuf, p: Project) needs { std.s
     if w.seen.get_view("cloned:${p.id}") is .Some(a) && a.at + CLONE_STAYS_MS > now() {
         kit.open(mut h, "div", [("class", "muted small clone-done"), ("role", "status")])
         h.text("Cloned into ${a.text}.")
+        if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
         if w.seen.get_view("cloning:${p.id}") is .Some(last) {
             let c = std.json.decode<wire.Cloning>(last.text) ?? wire.Cloning {}
             if !c.phases.is_empty() { kit.elem(mut h, "small", [("class", "path")], std.text.join(c.phases, " · ")) }
@@ -343,6 +386,7 @@ pub const CLONE_ENDED: str = "cancelled"
 /// `POST /p/<project>/clone/<what>`
 pub fn World.clone_change(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
     let .Some(s) = w.clone_of(p.id) else { return .Say("The clone is over already.") }
+    if s.copying { return .Say("The repository is there. The worker is copying the selected files.") }
     match q.at(3) {
         "cancel" => {
             w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: s.to.clone() })), "clone-gone:${p.id}")

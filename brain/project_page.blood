@@ -223,6 +223,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "init" => { w.look(p.host, .Packs, .Agent(.Projects(.Init { folder: p.folder.clone() })), "folder-done:$id"); .Done }
         "folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
+            if w.is_cloning(id) { return .Some(.Say("Wait for the clone to finish.")) }
             if w.looks.values().any({ l => l.part == "collection:$id" }) { return .Some(.Say("Wait for the repository change to finish.")) }
             if q.field("path").trim().is_empty() { return .Some(.Wrong { form: "newplace", message: "Choose a folder." }) }
             w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: q.field("path").trim() })), "folder-move:$id")

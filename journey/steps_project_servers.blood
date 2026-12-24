@@ -198,7 +198,7 @@ pub fn px_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.fill("clone.to", "${w.folder}/spare/island")?
     b.click_for("clone.save", .Page("/p/pr_"))?
     b.see("Cloned into", ".clone-done")?
-    px_until(b, w, "the chosen file on the second machine", "test -f spare/island/.env")?
+    b.gone("could not be copied", ".clone-done")?
     let _ = px_sh(w, "grep -qx island spare/island/hello; grep -qx chosen spare/island/.env; test ! -e spare/island/.env.other; test ! -e spare/island/cache; test $$(find spare/island -name '.env*' | wc -l) -eq 1")?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Spare server: ${w.folder}/spare/island", "#project-location")?
