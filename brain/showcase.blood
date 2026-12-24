@@ -2,7 +2,7 @@
 /// nothing, so somebody can look at all of it before the first project exists.
 namespace brain
 
-pub fn World.showcase_page(w: World) -> Page {
+pub fn showcase_page() -> Page {
     let h = http.HtmlBuf.with_capacity(32_768)
     bar(mut h, "What a thread can show", "Threads")
     kit.badge(mut h, .Idle, "Sample, read only")

@@ -6,6 +6,9 @@ pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     b.end_feature(.Ok(()))
 
+    b.feature("Local demo without a sign-in")
+    b.end_feature(try cli_demo(mut b, w))
+
     b.feature("The command line")
     let line = try cli_line_steps(mut b, w)
     let signed = line.is_ok()

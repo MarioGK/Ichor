@@ -18,6 +18,8 @@ pub enum Top {
     Logout { json: bool },
     @cli.Command(help: "Show which Noe this is, its version and who is signed in")
     Status { json: bool },
+    @cli.Command(help: "Start a read-only demo on this computer with the local noe-brain installation")
+    Up { demo: bool, bind: Option<str>, @cli.Command(default: "0") port: u64, json: bool },
     @cli.Command(help: "Show a link and a QR code that sign one more device in, once")
     Pair { @cli.Command(help: "How long it works, such as 10m", default: "10m") ttl: str, @cli.Command(help: "What the device is called") label: Option<str>, json: bool },
     @cli.Command(help: "Take the newest release of noe")
@@ -121,6 +123,10 @@ priv fn command(c: Top) -> u8 needs { std.sys.Host } fails { Trouble } {
         .Login { address, token, json } => login(address, token, json)?
         .Logout { json } => logout(json)?
         .Status { json } => status(json)?
+        .Up { demo, bind, port, json } => {
+            if !demo { fail trouble("Only the local sample starts here. Choose --demo. Installed servers start through their service.") }
+            local_demo(bind ?? "127.0.0.1", port, json)?
+        }
         .Pair { ttl, label, json } => pair(ttl, label, json)?
         .Update { check, json } => update(check, json)?
         .Auth { cmd } => auth(cmd)?

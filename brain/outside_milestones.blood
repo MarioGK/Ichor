@@ -3,7 +3,7 @@
 ///
 /// Outside agents get them from `/mcp` as MCP events (the extension `io.modelcontextprotocol/events`) in three ways:
 /// `events/poll`, `events/stream`, and `events/subscribe` with an https address for signed webhooks. A subscription is a
-/// lease of an hour at most, so whoever is gone gets nothing after that. A feature calls `World.milestone` where its
+/// lease of an hour at most, so whoever is gone gets nothing after that. A feature calls `World.outside_milestone` where its
 /// state changes, and a new kind is a line in `MILESTONES`.
 namespace brain
 

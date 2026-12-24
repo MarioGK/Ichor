@@ -95,7 +95,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
-        "p" if q.at(1) == "demo" => .Some(w.showcase_page())
+        "p" if q.at(1) == "demo" => .Some(showcase_page())
         "p" if q.at(2) == "settings" => w.project_settings(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))

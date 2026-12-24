@@ -34,6 +34,8 @@ A new operation is a struct with `@kit.Args`, a function that returns `Told`, a 
 
 ## The command line
 
+With a local installation of the brain and its web files, `noe up --demo` prints a loopback address for the read-only Harbor lights example. It uses no sign-in, database, agents or external services. The same example is available in a signed-in browser at `/p/demo/showcase`.
+
 The Linux and Apple silicon Mac releases include `noe` and `install/noe.sh`. The client uses `curl` to contact the brain. Scripts can request `--json` on data commands. Exit status 0 means success, 1 means failure and 2 means a person has to act.
 
 ```sh

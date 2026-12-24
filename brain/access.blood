@@ -43,6 +43,12 @@ pub const OWN: str = "own"
 /// What no rule names. Only the owner has it, and never a limited session.
 pub const EVERYTHING: str = "everything"
 
+/// An isolated demo listener has no users, storage or agent connections. Only these static reads are public there.
+pub fn demo_read(host: str, port: u16, path: str) -> bool {
+    if host != "127.0.0.1:$port" && host != "localhost:$port" { return false }
+    among(["/", "/p/demo/showcase", "/page/showcase", "/web/all.css", "/web/datastar.js", "/web/icon.svg"], path)
+}
+
 /// These change something for all workspaces.
 priv const RIGHTS_FOR_ALL: [str; 3] = ["servers.manage", "people.write", "addresses.change"]
 priv const RIGHTS_TO_READ: [str; 4] = ["threads.read", "files.read", "terminals.read", "access.read"]

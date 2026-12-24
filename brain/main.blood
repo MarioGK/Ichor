@@ -5,6 +5,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (std.os.args().get_cloned(0) ?? "") == "trace" { return ops_summary(setting("NOE_DATA", "data"), std.os.args()) }
         let command = std.os.args().get_cloned(0) ?? ""
+        if command == "up" || command == "--demo" { return demo(std.os.args()) }
         let launch = ProjectLaunch {}
         if command == "project" || command == "app" || command.starts_with("/") {
             let tok = secret_file("NOE_TOKEN_FILE")
