@@ -8,6 +8,15 @@
     "check": "tsc --noEmit && bun deploy/smoke.ts",
     "ship": "bun deploy/ship.ts"
   },
-  "dependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" },
-  "devDependencies": { "@types/bun": "latest", "@types/react": "^19.0.0", "@types/react-dom": "^19.0.0", "typescript": "^5.9.0" }
+  "dependencies": {
+    "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.9.0"
+  }
 }

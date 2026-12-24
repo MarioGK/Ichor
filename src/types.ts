@@ -1,10 +1,18 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
-export type Server = { id: string; ssh: string | null; on: boolean; load?: Load }
-export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; error?: string }
+export type Server = {
+  id: string
+  ssh: string | null
+  on: boolean
+  load?: Load
+  /** A machine that Ichor rents by itself. Without it the server is an own one. */
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
+}
+export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
-export type Tier = "god" | "leader" | "party" | "judge"
+export type Tier = "god" | "leader" | "party" | "judge" | "helper"
+/** A workspace: one repository and exactly one God. */
 export type Project = {
   id: string
   name: string
@@ -17,40 +25,87 @@ export type Project = {
   push: "alone" | "ask"
   /** provider/model:effort for each tier. */
   models: Record<Tier, string>
+  /** Which other models a tier may use, in order. */
+  allowed?: Partial<Record<Tier, string[]>>
+  /** The owner's own words about which model does what. */
+  routing?: string
+  /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
+  fallback?: "auto" | "ask"
+  /** What the God has to remember about the owner and the project. */
+  memory?: Memory[]
   god?: Run
+  /** The notes that the God's present turn has in front of it. */
+  reading?: string[]
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number }
 
-export type Message = { id: string; project: string; from: "you" | "god"; text: string; at: number; state?: "waiting" | "failed"; quest?: string }
+export type Message = {
+  id: string
+  /** The workspace whose God is meant. */
+  project: string
+  /** The room it was written in, when it was not the workspace's own chat. */
+  room?: string
+  from: "you" | "god"
+  /** The user who wrote it, or the workspace of another God that did. */
+  by?: string
+  text: string
+  media?: string[]
+  at: number
+  /** A person's message is an open note on the God's board until it says what became of it. */
+  note?: "open" | "done"
+  /** What became of the note. */
+  became?: { kind: "quest" | "steer" | "answer" | "dropped"; quest?: string; why?: string }
+  /** How often the God left it unhandled. */
+  missed?: number
+  state?: "failed"
+  quest?: string
+  /** How many Gods passed it on, so that they never talk in circles. */
+  hops?: number
+}
 
-export type QuestState = "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck"
+export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
 export type Quest = {
   id: string
   n: number
   project: string
   title: string
   goal: string
+  /** The exact words of the person, and what was added later. */
+  words?: string[]
+  media?: string[]
+  room?: string
+  by?: string
   state: QuestState
+  /** Where a paused quest goes on. */
+  before?: QuestState
   /** What it waits for, or why it is stuck. */
   why?: string
-  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[] }
+  /** The lasting Leader who took it, and whether the God gave it. */
+  hero?: string
+  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number }
   leader?: Run
   judge?: Run
   round: number
   evidence?: string[]
   commit?: string
+  /** Files that it changes, to notice when two quests touch the same. */
+  files?: string[]
   at: number
   ended?: number
 }
 
+export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
   id: string
   quest: string
   n: number
   title: string
   brief: string
+  role?: Role
+  /** How the judge knows that it is done. */
+  done_means?: string
   after: number[]
   state: "waiting" | "running" | "done" | "stuck"
   run?: Run
@@ -59,6 +114,30 @@ export type Task = {
   why?: string
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task }
+/** Something learned. Only what a check can point at. */
+export type Memory = { id: string; text: string; from?: string; at: number; used?: number }
+export type Skill = { id: string; name: string; text: string; tried: number; at: number }
+/** A lasting Leader. The level comes from delivered quests, tried skills and memory that helped. */
+export type Leader = { id: string; project: string; name: string; field: string; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number }
+
+/** The board where the Leaders of a workspace talk. */
+export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
+
+export type User = { id: string; name: string; email: string; picture?: string; role: "owner" | "guest"; at: number; seen?: number }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
+
+/** One night's care of a workspace, and how to take it back. */
+export type Routine = { id: string; project: string; kind: "tidy" | "improve"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
+
+export type Settings = {
+  id: "main"
+  /** Rented machines at Agent 37. */
+  rent: { on: boolean; most: number; day_usd: number; month_usd: number; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
+  /** What was spent, and what is left, as Agent 37 says it. */
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
+}
+
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

@@ -5,6 +5,7 @@
     "": {
       "name": "ichor",
       "dependencies": {
+        "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
       },
@@ -17,6 +18,8 @@
     },
   },
   "packages": {
+    "@terrascale/sdk": ["@terrascale/sdk@./vendor/terrascale-sdk-46f4d2440f1666fb.tgz", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"] }, "sha512-zMxLWUBBB/d6wVCmoQgrD+H0OLwY48s6j5yFKq2VozcFpSKl0hBHFXGl9sNitoCD8AvjJwoGP8AfNGQNAwZ4Sw=="],
+
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
