@@ -224,7 +224,7 @@
     rail.addEventListener('focusin', show)
     rail.addEventListener('pointerleave', hide)
     rail.addEventListener('focusout', hide)
-    const changes = new MutationObserver(draw), size = new ResizeObserver(() => { drawn = ''; draw() })
+    const changes = new MutationObserver(draw), size = new ResizeObserver(draw)
     changes.observe(list, { childList: true, subtree: true })
     size.observe(list)
     later.push(() => { changes.disconnect(); size.disconnect(); cancelAnimationFrame(soon) })

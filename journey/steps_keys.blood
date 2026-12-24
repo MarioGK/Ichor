@@ -6,12 +6,12 @@ pub fn keys_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.enter(w)?
     b.press("Control+k")?
     b.see("Find or open", "#palette")?
-    b.see("New thread", "palette.command")?
+    b.see("New workspace", "palette.command")?
     b.look("keys-palette")?
     b.press("Escape")?
     b.gone("Find or open", "#palette")?
     b.press("Control+k")?
-    b.see("New thread", "palette.command")?
+    b.see("New workspace", "palette.command")?
     b.press("Control+k")?
     b.gone("Find or open", "#palette")?
     b.proves("t3.keys.palette-toggle")

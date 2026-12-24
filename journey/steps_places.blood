@@ -161,24 +161,24 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Control+,")?
     b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
     b.press("Escape")?
-    // In the order of the menu, where the project with the last work is on top.
-    let second = "[...new Set([...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href')))][1]"
-    let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
+    // In the order of the menu, where the workspace that was used last is on top.
+    let lines = "[...document.querySelectorAll('#side [data-c=\"side.workspace\"]')].map(a => a.getAttribute('href'))"
     b.press("Alt+2")?
-    b.wait_for("the second project", "location.pathname === $second")?
+    b.wait_for("the second workspace", "location.pathname === $lines[1]")?
     unfocus(mut b)?
     b.press("Alt+ArrowUp")?
-    b.wait_for("the project before", "location.pathname === $first")?
+    b.wait_for("the workspace before", "location.pathname === $lines[0]")?
     unfocus(mut b)?
     b.press("Alt+ArrowDown")?
-    b.wait_for("the next project", "location.pathname === $second")?
+    b.wait_for("the next workspace", "location.pathname === $lines[1]")?
+    let chats = "[...document.querySelectorAll('#side .place[href^=\"/t/\"]')].map(a => a.getAttribute('href'))"
     b.press("Alt+Shift+1")?
-    b.wait_for("the first thread", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.wait_for("the first chat", "location.pathname === $chats[0]")?
     b.press("Alt+j")?
     b.press("Alt+k")?
-    b.wait_for("down and up again", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.wait_for("down and up again", "location.pathname === $chats[0]")?
     b.press("Alt+`")?
-    b.wait_for("the last place", "location.pathname !== document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.wait_for("the last place", "location.pathname !== $chats[0]")?
     b.press("Control+b")?
     b.wait_for("the menu is away", "document.documentElement.hasAttribute('data-side-hidden')")?
     b.press("Control+b")?

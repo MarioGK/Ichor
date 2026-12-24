@@ -117,33 +117,6 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.press("Control+s")?
     b.wait_for("the draft is back", "document.querySelector('#composer [name=text]').value === 'A word about cedars, for later'")?
     b.fill("composer.text", "")?
-
-    b.step("Start threads in the background, and go on to a new or the next one")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, "claude/$model")?
-    b.fill("composer.text", "Reply only with the word one.")?
-    b.press("Control+Alt+Enter")?
-    b.see("Reply only with the word one", "side.thread")?
-    b.wait_for("the field is empty and the page stays", "location.pathname === '/' && document.querySelector('#composer [name=text]').value === ''")?
-    tools_model(mut b, "claude/$model")?
-    b.fill("composer.text", "Reply only with the word two.")?
-    b.press("Control+Enter")?
-    b.see("Reply only with the word two", "side.thread")?
-    b.wait_for("still on the first page", "location.pathname === '/'")?
-    b.open_thread("the word one")?
-    let one = b.words_of("location.pathname")?
-    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.fill("composer.text", "Reply only with the word three.")?
-    b.press("Control+Alt+Enter")?
-    b.see("What should happen?", "#main")?
-    b.open("${w.origin}$one")?
-    b.see("three", "#turns .it .md")?
-    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.fill("composer.text", "Reply only with the word four.")?
-    b.press("Control+Enter")?
-    b.wait_for("the next thread", "/^\\/t\\/th_/.test(location.pathname) && location.pathname !== '$one'")?
-    b.open("${w.origin}$one")?
-    b.see("four", "#turns .it .md")?
     b.proves("t3.keys.composer-send")
 }
 

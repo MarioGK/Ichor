@@ -12,28 +12,37 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.fill("project.url", "${w.folder}/harbor")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.words_of("location.pathname")?
-    b.see("Talk 1", "side.thread")?
 
-    b.step("Next and previous thread, and back and forward")?
-    b.go("/t/th_talk_01")?
+    b.step("Next and previous chat of the menu, and back and forward")?
+    for name in ["Cove", "Dune", "Ebb"] { let _ = b.new_workspace(w, name)? }
+    b.wait_for("the last one is on top", "[...document.querySelectorAll('#side [data-c=\"side.workspace\"] .name')].map(e => e.textContent).slice(0, 3).join() === 'Ebb,Dune,Cove'")?
+    let one = b.words_of(chat_of(0))?
+    let two = b.words_of(chat_of(1))?
+    let three = b.words_of(chat_of(2))?
+    b.pick("side.workspace", "Ebb", .Any)?
+    at_page(mut b, one)?
     b.press("Control+Shift+}")?
-    at_page(mut b, "/t/th_talk_02")?
+    at_page(mut b, two)?
     b.press("Alt+j")?
-    at_page(mut b, "/t/th_talk_03")?
+    at_page(mut b, three)?
     b.press("Control+Shift+{")?
-    at_page(mut b, "/t/th_talk_02")?
+    at_page(mut b, two)?
+    b.press("Alt+k")?
+    at_page(mut b, one)?
+    b.press("Alt+j")?
+    at_page(mut b, two)?
     b.proves("t3.keys.thread-next")
     b.press("Control+[")?
-    at_page(mut b, "/t/th_talk_03")?
+    at_page(mut b, one)?
     b.press("Control+]")?
-    at_page(mut b, "/t/th_talk_02")?
+    at_page(mut b, two)?
     b.wheel(-400, 0)?
-    at_page(mut b, "/t/th_talk_03")?
+    at_page(mut b, one)?
     b.wheel(400, 0)?
-    at_page(mut b, "/t/th_talk_02")?
+    at_page(mut b, two)?
     b.wheel(-90, 0)?
     b.see("←", "#swipe-arrow")?
-    b.wait_for("a short pull goes nowhere", "!document.querySelector('#swipe-arrow') && location.pathname === '/t/th_talk_02'")?
+    b.wait_for("a short pull goes nowhere", "!document.querySelector('#swipe-arrow') && location.pathname === '$two'")?
     b.proves("t3.keys.history")
 
     b.end_feature(.Ok(()))
@@ -41,7 +50,7 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.patience_ms = 9_000
 
     b.feature("Numbers")
-    let numbers = try going_numbers(mut b, w)
+    let numbers = try going_numbers(mut b, w, one, two, three)
     b.end_feature(move numbers)
 
     b.feature("Recent threads")
@@ -71,6 +80,9 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move panel)
 }
 
+/// The address of a chat of the menu, from the top.
+priv fn chat_of(n: u64) -> str { "document.querySelectorAll('#side .place[href^=\"/t/\"]')[$n].getAttribute('href')" }
+
 /// Writes the threads while the brain is away.
 pub fn going_seed(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     open_settings(mut b, "servers", "/settings/servers")?
@@ -97,32 +109,30 @@ pub fn going_seed(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/p")?
 }
 
-priv fn going_numbers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Open threads by their number, and see the numbers while the key is held")?
-    b.press("Alt+Shift+4")?
-    at_page(mut b, "/t/th_talk_04")?
+priv fn going_numbers(mut b: Browser, w: World, one: str, two: str, three: str) needs { Drive } fails { Fault } {
+    b.step("Open the chats of the menu by their number, and see the numbers while the key is held")?
+    let numbers = "[...document.querySelectorAll('#side [data-jump]')].map(a => a.dataset.jump + a.querySelector('.name').textContent).join()"
+    b.press("Alt+Shift+3")?
+    at_page(mut b, three)?
     // In a browser tab Control and a number belong to the browser, until somebody takes that condition away.
     // A real key would go on to the browser and open another tab, so only the page gets this one.
-    b.wait_for("the page leaves the key alone", "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', ctrlKey: true, cancelable: true, bubbles: true })) && location.pathname === '/t/th_talk_04'")?
+    b.wait_for("the page leaves the key alone", "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', ctrlKey: true, cancelable: true, bubbles: true })) && location.pathname === '$three'")?
     let rules: Vec<str> = []
     for i in 1..=9 { rules.push("{\"key\":\"mod+$i\",\"command\":\"thread.jump.$i\"}") }
     write_keys(mut b, w, "[${std.text.join(rules, ",")}]")?
     b.press("Control+2")?
-    at_page(mut b, "/t/th_talk_02")?
-    // The list shows eight at first.
-    b.click_for("side.more", .Text("Talk 14"))?
+    at_page(mut b, two)?
     b.hold("Control")?
-    b.wait_for("numbers on the threads", "(a => a.length === 9 && a.slice(0, 5).join() === '1Talk 1,2Talk 2,3Talk 3,4Talk 4,5Talk 5')([...document.querySelectorAll('#side [data-jump]')].map(a => a.dataset.jump + a.querySelector('.name').textContent))")?
+    b.wait_for("numbers on the chats", "$numbers === '1Ebb,2Dune,3Cove'")?
     // Something happens in the last one, and it goes to the top of the menu.
-    b.wait_for("a message to another thread", "fetch('/t/th_talk_08/say', { method: 'POST', body: new URLSearchParams({ text: 'Are you there?' }) }).then(r => r.text()).then(() => true)")?
-    b.wait_for("the order is new and the numbers stay with their threads", "(a => a[0].querySelector('.name').textContent === 'Talk 8' && a[0].dataset.jump === '8' && a[1].dataset.jump === '1')([...document.querySelectorAll('#side a[data-c=\"side.thread\"]')])")?
-    b.press("8")?
+    b.wait_for("a message to another chat", "fetch('$three/say', { method: 'POST', body: new URLSearchParams({ text: 'Are you there?' }) }).then(r => r.text()).then(() => true)")?
+    b.wait_for("the order is new and the numbers stay with their chats", "$numbers === '3Cove,1Ebb,2Dune'")?
+    b.press("3")?
     b.release("Control")?
-    at_page(mut b, "/t/th_talk_08")?
+    at_page(mut b, three)?
     b.wait_for("the numbers are gone", "!document.querySelector('#side [data-jump]')")?
-    b.press("Control+1")?
-    b.wait_for("the new order counts now", "location.pathname === '/t/th_talk_08'")?
-    b.click_for("thread.stop", .Sends("/stop"))?
+    b.press("Control+2")?
+    at_page(mut b, one)?
     b.proves("t3.keys.thread-jump")
 }
 
@@ -234,6 +244,8 @@ priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Cite marked words with a command")?
     b.wait_for("mark words of an answer", "(p => (getSelection().selectAllChildren(p), getSelection().toString().length > 5))(document.querySelector('#i-it_1_70_b .md p'))")?
+    // The browser tells the page about a mark a moment later. Nobody reaches for the keys that fast.
+    b.wait_for("a moment", "new Promise(go => setTimeout(() => go(true), 200))")?
     b.press("Control+k")?
     b.fill("palette.search", "cite")?
     b.see("Cite the marked text", "#matches")?
@@ -282,12 +294,12 @@ priv fn going_palette(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.press("Control+k")?
     b.click_for("palette.command", .Any)?
     b.press("Control+k")?
-    b.fill("palette.search", "new thread in…")?
+    b.fill("palette.search", "switch the workspace")?
     b.press("Enter")?
     b.see("Back", "palette.back")?
     b.press("Backspace")?
     b.wait_for("everything again", "document.querySelector('#palette-in').hidden && document.querySelectorAll('#matches .item').length > 20")?
-    b.fill("palette.search", "new thread in…")?
+    b.fill("palette.search", "switch the workspace")?
     b.press("Enter")?
     b.click_for("palette.back", .Any)?
     b.wait_for("the button leads back too", "document.querySelector('#palette-in').hidden")?

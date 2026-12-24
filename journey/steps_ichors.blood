@@ -115,10 +115,7 @@ priv fn ichors_several(mut b: Browser, w: World, other: World) needs { Drive } f
 }
 
 priv fn ichors_ask(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", text, model)?
 }
 
 priv fn ichors_agents(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
@@ -146,7 +143,6 @@ priv fn ichors_agents(mut b: Browser, w: World, other: World) needs { Drive } fa
     b.cookie(other.origin, "ichor_session", "nobody")?
     b.click_for("linked.enter", .Page("/t/$there"))?
     b.wait_for("signed in on the other Ichor, at the thread", "location.origin === '${other.origin}' && !!document.querySelector('[data-c=\"composer.send\"]')")?
-    if !model.starts_with("antigravity/") { b.choose("composer.effort", "low")? }
     b.fill("composer.text", "Reply only with the word harbor.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open(mine)?

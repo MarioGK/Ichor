@@ -1008,6 +1008,12 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     .Some(w.why_not(q, s, rule.right))
 }
 
+/// Whether a signed-in person asks for an address that Ichor does not have. Tokens and links do not hear the difference.
+pub fn World.has_no_page(w: World, q: Req) -> bool needs { std.sys.Clock } {
+    let own = match w.sessions.find(q.session) { .Some(s) => s.kind.is_empty() && s.only.is_empty(), .None => false }
+    own && w.person_of(q.session) == .Some(q.user.clone()) && w.rule_at(false, q.path).right == DENIED
+}
+
 /// The sentence for somebody who misses a right: whether it is this device or the role.
 priv fn World.why_not(w: World, q: Req, s: Session, right: str) -> str {
     let rank = w.rank_in(q.user, q.workspace) ?? Rank.Viewer

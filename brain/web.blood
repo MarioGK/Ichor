@@ -258,6 +258,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             refused = w.refusal(q, meta.route_id == POST)
             if refused is .Some(why) { if meta.route_id == POST { w.audit_refused(q, why) } }
         }
+        if refused.is_some() && meta.route_id == GET && !scripted {
+            // This opens nothing. It only says so in a friendly way.
+            let nowhere: Option<http.SafeHtml> = .None
+            world.with_mutex { mut w => if w.has_no_page(q) { nowhere = .Some(w.shell(nothing_here(q), q)) } }
+            if nowhere is .Some(html) { return .Reply(http.Response.html(404, html)) }
+        }
         if refused is .Some(why) { return .Reply(if scripted { api_reply(.Refused(why)) } else if meta.route_id == POST { answer(.Refused(why), way) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if first == "auth" && second == "openrouter" && meta.route_id == GET {
             let to = "/settings/texts"

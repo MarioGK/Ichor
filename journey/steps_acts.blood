@@ -109,42 +109,19 @@ priv fn acts_ranking(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
-    b.step("Every choice of the composer has its keys")?
-    let focus = "document.activeElement.dataset.c"
-    b.open("${w.origin}/p/$project")?
-    // The first thread makes a worktree that the next one can take.
-    b.fill("composer.text", "Count the lamps")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let first = b.words_of("location.pathname.split('/').at(-1)")?
-    b.wait_for("it runs", "!!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.step("Escape stops the model, and the branch and dictation have their keys")?
+    let running = "!!document.querySelector('[data-c=\"thread.stop\"]')"
+    let _ = b.start_thread(w, "Harbor map", "Run the shell command sleep 90. Then reply only with the word done.", "claude/${w.model(.Claude)?}")?
+    b.wait_for("it runs", running)?
     // Escape belongs first to what is open.
     b.press("Control+k")?
     b.press("Escape")?
-    b.wait_for("the palette is closed and the model goes on", "!document.querySelector('#palette').open && !!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("the palette is closed and the model goes on", "!document.querySelector('#palette:popover-open') && $running")?
     b.press("Escape")?
-    b.wait_for("Escape stopped it", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.open("${w.origin}/p/$project")?
-    for go in [("Control+Shift+m", "model-picker"), ("Control+Shift+e", "effort-picker")] {
-        b.press(go.0)?
-        b.wait_for("${go.0} opens its list", "!!document.querySelector('#${go.1}:popover-open')?.contains(document.activeElement)")?
-        b.press("Escape")?
-        b.wait_for("and Escape closes it", "!document.querySelector('#${go.1}:popover-open')")?
-    }
-    for go in [("Control+Shift+g", "composer.base-branch")] {
-        b.press(go.0)?
-        b.wait_for("${go.0} goes to ${go.1}", "$focus === '${go.1}'")?
-        // Its list is open. Escape closes it and leaves the choice.
-        b.press("Escape")?
-    }
-    let effort = "document.querySelector('[data-c=\"composer.effort\"]').value"
-    tools_model(mut b, "claude/haiku")?
-    b.wait_for("the message has the focus", "(e => (e.focus(), true))(document.querySelector('#composer [name=text]'))")?
-    b.press("Control+Shift+.")?
-    let more = b.words_of(effort)?
-    b.press("Control+Shift+,")?
-    b.wait_for("one step less", "$effort && $effort !== '$more'")?
-    b.press("Control+Shift+.")?
-    b.wait_for("and one more", "$effort === '$more'")?
+    b.wait_for("Escape stopped it", "!($running)")?
+    b.press("Control+Shift+g")?
+    b.wait_for("the key for the branch shows the branches", "!!document.querySelector('#git-branches:popover-open') || !!document.querySelector('#panel [data-c=\"panel.changes\"][aria-current=page]')")?
+    b.press("Escape")?
     // Without a microphone it ends at once, so either sign that it began is enough.
     b.wait_for("watch for the start of dictation", "(new MutationObserver(l => { if (l.some(m => m.target.classList?.contains('active')) || document.querySelector('#toasts').textContent.includes('Dictation stopped')) window.dictated = true }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] }), true)")?
     b.press("Control+Shift+d")?
@@ -160,23 +137,19 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the address of the thread", "navigator.clipboard.readText().then(t => t === '${w.origin}/t/th_act_01')")?
     b.open("${w.origin}/t/th_act_02")?
 
-    b.step("Pin, mark unread, settle, and a new title")?
-    write_keys(mut b, w, r#"[{"key":"alt+u","command":"thread.toggleRead"},{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
+    b.step("Settle a thread, open it again, and find a new title")?
+    write_keys(mut b, w, r#"[{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
+    let part = "document.querySelector('#head').dataset.part"
     b.open("${w.origin}/t/th_act_03")?
-    b.press("Control+Shift+p")?
-    b.see("Pinned.", "#toasts")?
-    b.wait_for("on top of the menu", "document.querySelector('#side-th_act_03').dataset.part === 'pinned'")?
-    b.press("Control+Shift+p")?
-    b.wait_for("and back", "document.querySelector('#side-th_act_03').dataset.part !== 'pinned'")?
-    b.press("Alt+u")?
-    b.wait_for("unread", "document.querySelector('#side-th_act_03 .dot').title === 'New answer'")?
-    b.press("Alt+u")?
-    b.wait_for("read", "document.querySelector('#side-th_act_03 .dot').title !== 'New answer'")?
     b.press("Alt+t")?
     b.wait_for("Ichor was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
-    b.wait_for("settled", "document.querySelector('#side-th_act_03')?.dataset.part !== 'active'")?
-    // Stopping is in the step with the choices of the composer, and the link in the one before.
+    b.see("Settled", "#toasts")?
+    b.go("/t/th_act_03")?
+    b.wait_for("it is settled", "$part === 'settled'")?
+    b.press("Control+Shift+s")?
+    b.wait_for("and open again with the same keys", "$part === 'active'")?
+    // Stopping is in the step before, and the link too.
     b.proves("t3.keys.thread-actions")
 
     b.step("Open the folder in the editor")?
@@ -191,20 +164,20 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+o")?
     b.wait_for("the favorite editor gets the folder of the thread", "window.sent?.startsWith('zed://file/') && window.sent.includes('th_act_shell')")?
 
-    b.step("Undo the last actions on threads, several of a kind too, and only for a moment")?
+    b.step("Undo the last action on a thread")?
     b.open("${w.origin}/t/th_act_04")?
     b.press("Control+Shift+s")?
     b.see("Settled", "#toasts")?
     unfocus(mut b)?
     b.press("Control+z")?
-    b.wait_for("open again", "document.querySelector('#side-th_act_04')?.dataset.part === 'active'")?
-    b.click_with("Control", "side.thread", "Lamp 5", .Any)?
-    b.click_with("Control", "side.thread", "Lamp 6", .Any)?
-    b.press("Control+Shift+s")?
-    b.wait_for("both are settled", "['5', '6'].every(n => document.querySelector('#side-th_act_0' + n)?.dataset.part !== 'active')")?
+    b.see("Undone.", "#toasts")?
+    b.go("/t/th_act_04")?
+    b.wait_for("open again", "$part === 'active'")?
+    take_action(mut b, "Archive")?
+    b.see("Archived", "#toasts")?
     unfocus(mut b)?
     b.press("Control+z")?
-    b.wait_for("both are back", "['5', '6'].every(n => document.querySelector('#side-th_act_0' + n)?.dataset.part === 'active')")?
+    b.wait_for("it is back", "fetch('/t').then(r => r.text()).then(t => t.includes('Lamp 4'))")?
     b.proves("t3.keys.thread-undo")
 }
 
@@ -213,23 +186,17 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/asks")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.see("New thread", "#matches")?
-    b.wait_for("nothing for a thread here", "!['Pin or unpin', 'Snooze', 'Archive', 'Fork from here'].some(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.see("New workspace", "#matches")?
+    b.wait_for("nothing for a thread here", "!['Settle or open again', 'Rename', 'Archive', 'Fork from here'].some(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
     b.press("Escape")?
     b.open("${w.origin}/t/th_act_02")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Find in this thread', 'Go to a file', 'Search in the files', 'Usage of this thread', 'Agents of this thread', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.wait_for("all actions of a thread", "['Settle or open again', 'Move to project…', 'Restart the agent', 'Share a frozen copy', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Find in this thread', 'Go to a file', 'Search in the files', 'Usage of this thread', 'Agents of this thread', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
     b.look("acts-palette")?
     b.press("Escape")?
     take_action(mut b, "Rename")?
-    b.wait_for("a field for the name", "document.activeElement.matches('#side input, [data-c=\"rename.title\"]')")?
-    b.press("Escape")?
-    take_action(mut b, "Snooze")?
-    b.see("Until you wake it", "#context-menu")?
-    b.press("Escape")?
-    take_action(mut b, "Put into a group")?
-    b.wait_for("the groups", "!!document.querySelector('#context-menu:popover-open')")?
+    b.wait_for("a field for the name", "document.activeElement.matches('[data-c=\"rename.title\"]')")?
     b.press("Escape")?
     take_action(mut b, "Agents of this thread")?
     b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
@@ -237,20 +204,18 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("a fork is open", "location.pathname.startsWith('/t/') && location.pathname !== '/t/th_act_02'")?
     b.open("${w.origin}/t/th_act_02")?
     take_action(mut b, "Archive")?
-    b.wait_for("it left the menu", "!document.querySelector('#side-th_act_02')")?
+    b.see("Archived", "#toasts")?
+    b.wait_for("it left the list of threads", "fetch('/t').then(r => r.text()).then(t => t.includes('Lamp 1') && !t.includes('/t/th_act_02\"'))")?
     b.proves("t3.threads.palette.thread-actions")
 }
 
 priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Actions of every part of Ichor are in the palette, with their shortcuts, and do what they say")?
     let names = "[...document.querySelectorAll('#matches .name')].map(e => e.textContent)"
-    b.wait_for("a second project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Small dock', url: '${w.folder}/dock', base: 'main' }) }).then(r => r.text()).then(() => true)")?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Small dock", .Page("/p/pr_"))?
     b.open("${w.origin}/t/th_act_work")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.wait_for("actions only", "(a => a.length > 40 && !a.includes('Home') && !a.includes('Small dock') && !a.includes('Lamp 1'))($names)")?
+    b.wait_for("actions only", "(a => a.length > 40 && !a.includes('Home') && !a.includes('Harbor map') && !a.includes('Lamp 1'))($names)")?
     b.wait_for("with their shortcuts", "[...document.querySelectorAll('#matches .item')].some(e => e.querySelector('.name').textContent === 'Settle or open again' && e.querySelector('kbd'))")?
     b.press("Escape")?
     take_action(mut b, "Find in this thread")?
@@ -267,12 +232,6 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     take_action(mut b, "Search in the files")?
     b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'finder.text'")?
     b.press("Escape")?
-    let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
-    // Neither of them is pinned yet, so the one below moves.
-    let below = b.words_of("[...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href')).find(p => p !== $first)")?
-    b.open("${w.origin}$below")?
-    take_action(mut b, "Pin or unpin this project")?
-    b.wait_for("this one is first", "$first === '$below'")?
     take_action(mut b, "Clone a repository as a project")?
     at_page(mut b, "/p")?
     b.wait_for("the form for a clone", "location.search === '?add=clone' && !!document.querySelector('#main form [data-c=\"clone.address\"]')")?
@@ -284,7 +243,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
         at_page(mut b, go.1)?
     }
     take_action(mut b, "Triage a problem with Ichor")?
-    b.wait_for("a new thread for it", "location.pathname === '/' && !!document.querySelector('#composer [name=triage][value=\"1\"]')")?
+    at_page(mut b, "/triage")?
     take_action(mut b, "Choose a theme")?
     b.see("Ocean", "#matches")?
     b.press("Escape")?
@@ -375,7 +334,9 @@ priv const PICKER_ROWS: str = "[...document.querySelectorAll('[data-c=\"picker.r
 priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let focus = "document.activeElement.dataset.c"
     b.step("Numbers, arrows and the keys for providers work in the open list of models")?
-    b.open("${w.origin}/t/th_act_01")?
+    // Only the God of a workspace has a model that a person chooses, on the page of the workspaces.
+    let _ = b.new_workspace(w, "Quay")?
+    b.go("/settings/workspaces")?
     b.press("Control+Shift+m")?
     b.wait_for("the list is open", "!!document.querySelector('#model-picker:popover-open')")?
     b.press("Control+Shift+ArrowDown")?
@@ -399,19 +360,21 @@ priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.wait_for("only Claude", "$PICKED_SIDE === 'claude/'")?
         let wanted = b.words_of("$PICKER_ROWS[${i - 1}].value")?
         b.press("Control+$i")?
-        b.wait_for("the row with the number $i is chosen, and the message has the focus", "document.querySelector('[data-c=\"composer.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open') && $focus === 'composer.text'")?
+        b.wait_for("the row with the number $i is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open')")?
     }
     b.proves("t3.keys.model-picker")
 
     b.step("The palette gives the focus back, and numbers choose in it")?
+    b.go("/t/th_act_01")?
+    b.wait_for("the message has the focus", "$focus === 'composer.text'")?
     b.press("Control+k")?
     b.press("Escape")?
     b.wait_for("the message has the focus again", "$focus === 'composer.text'")?
     b.open("${w.origin}/asks")?
-    b.wait_for("a control of the menu has the focus", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"side.asks\"]'))")?
+    b.wait_for("a control of the menu has the focus", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"side.settings\"]'))")?
     b.press("Control+k")?
     b.press("Escape")?
-    b.wait_for("it has the focus again", "$focus === 'side.asks'")?
+    b.wait_for("it has the focus again", "$focus === 'side.settings'")?
     b.press("Control+k")?
     b.fill("palette.search", "lamp")?
     b.wait_for("two threads fit", "document.querySelectorAll('#matches [data-c=\"palette.thread\"]').length > 1")?

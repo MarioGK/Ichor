@@ -51,8 +51,10 @@ priv fn heard_skip(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn heard_areas(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("F6 goes around the areas, and each one gives the focus back to its last control")?
-    b.open("${w.origin}/t/th_talk_02?panel=missions")?
-    b.wait_for("begin in the message", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.effort\"]'))")?
+    // The chat of a workspace is a line of the menu, so the menu has an open one.
+    let chat = "/t/${b.new_workspace(w, "Cove")?}"
+    b.go("$chat?panel=missions")?
+    b.wait_for("begin in the message", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.attach\"]'))")?
     b.press("F6")?
     b.wait_for("the panel", "document.querySelector('#panel').contains(document.activeElement)")?
     b.press("F6")?
@@ -60,7 +62,7 @@ priv fn heard_areas(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+F6")?
     b.wait_for("the conversation", "document.activeElement.id === 'scroll' && document.activeElement.getAttribute('role') === 'region'")?
     b.press("F6")?
-    b.wait_for("the message, where the focus was last", "document.activeElement.dataset.c === 'composer.effort'")?
+    b.wait_for("the message, where the focus was last", "document.activeElement.dataset.c === 'composer.attach'")?
     b.press("Shift+F6")?
     b.wait_for("back to the conversation", "document.activeElement.id === 'scroll'")?
     b.press("Control+Shift+F6")?
@@ -101,43 +103,22 @@ priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Go through the menu and the pages of Settings with the arrow keys")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Pier lamps")?
-    b.fill("project.url", "${w.folder}/pier")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    b.fill("composer.text", "Count the lamps")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.words_of("location.pathname")?
-    b.click_for("thread.stop", .Sends("/stop"))?
-    b.see("Count the lamps", "side.thread")?
+    let _ = b.new_workspace(w, "Dune")?
     let row = "document.activeElement"
-    b.wait_for("the project has the focus", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"side.project\"]'))")?
+    let here = b.words_of("location.pathname")?
+    b.wait_for("the first workspace has the focus", "(e => (e.focus(), document.activeElement === e && e.innerText.includes('Dune')))(document.querySelector('[data-c=\"side.workspace\"]'))")?
     b.press("ArrowDown")?
-    b.wait_for("the thread below it, and nothing opened", "$row.dataset.c === 'side.thread' && $row.innerText.includes('Count the lamps') && location.pathname === '$thread'")?
-    b.press("ArrowLeft")?
-    b.wait_for("Left goes to the project", "$row.dataset.c === 'side.project'")?
-    b.press("ArrowLeft")?
-    let shown = "document.querySelector('.side-folder .side-line[data-thread]')?.checkVisibility()"
-    b.wait_for("and closes it", "document.querySelector('[data-c=\"side.folder\"]').getAttribute('aria-expanded') === 'false'")?
-    b.wait_for("the focus stays", "$row.dataset.c === 'side.project'")?
-    b.press("ArrowRight")?
-    b.wait_for("Right opens it", "document.querySelector('[data-c=\"side.folder\"]').getAttribute('aria-expanded') === 'true' && $shown && $row.dataset.c === 'side.project'")?
-    b.press("ArrowDown")?
-    b.press("F2")?
-    b.wait_for("F2 changes the name in place", "$row.matches('#side input')")?
-    b.press("Escape")?
-    b.wait_for("Escape leaves the name", "$row.dataset.c === 'side.thread' && $row.innerText.includes('Count the lamps')")?
-    b.wait_for("the menu key, as the system sends it", "($row.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, pointerType: '' })), true)")?
-    b.see("Count the lamps", ".context-title")?
-    b.press("Escape")?
-    b.wait_for("Escape closes it and the row has the focus", "!document.querySelector('#context-menu:popover-open') && $row.dataset.c === 'side.thread'")?
-    b.press("Tab")?
-    b.wait_for("Tab goes to what the row can do", "$row.closest('.side-line')?.innerText.includes('Count the lamps') && $row.matches('.side-do button')")?
-    b.press("Shift+Tab")?
-    b.press("ArrowDown")?
+    b.wait_for("the workspace below it, and nothing opened", "$row.dataset.c === 'side.workspace' && $row.innerText.includes('Cove') && location.pathname === '$here'")?
     b.press("ArrowUp")?
+    b.wait_for("and up again", "$row.innerText.includes('Dune')")?
+    b.press("ArrowDown")?
+    b.wait_for("the menu key, as the system sends it", "($row.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, pointerType: '' })), true)")?
+    b.see("Cove", ".context-title")?
+    b.press("Escape")?
+    b.wait_for("Escape closes it and the row has the focus", "!document.querySelector('#context-menu:popover-open') && $row.dataset.c === 'side.workspace' && $row.innerText.includes('Cove')")?
+    let below = b.words_of("$row.getAttribute('href')")?
     b.press("Enter")?
-    at_page(mut b, thread)?
+    at_page(mut b, below)?
     b.click_for("side.settings", .Page("/settings"))?
     b.wait_for("the list of pages", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.general\"]'))")?
     let next = b.words_of("(all => all[all.findIndex(a => a.dataset.c === 'settings.general') + 1].getAttribute('href'))([...document.querySelectorAll('#main .settings-nav .tabs a')])")?
@@ -150,15 +131,16 @@ priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("On a phone a swipe from the edge brings the menu, and another one takes it away")?
+    b.go("/t/th_talk_02")?
     b.size(390, 844)?
-    // The menu slides away first, and until then the finger would touch one of its rows.
-    b.wait_for("the menu is out of the window", "document.querySelector('#side').getBoundingClientRect().right <= 0")?
+    // The menu slides away first, and until then the finger would touch it.
+    b.wait_for("the menu is out of the window", "(r => r.width === 0 || r.right <= 0)(document.querySelector('#side').getBoundingClientRect())")?
+    b.swipe_page(200, 380)?
+    b.wait_for("a swipe from the middle brings nothing", "!document.querySelector('.side-open')")?
     b.swipe_page(6, 260)?
     b.wait_for("the menu is there", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
     b.swipe_page(380, 150)?
     b.wait_for("the menu is gone", "!document.querySelector('.side-open')")?
-    b.swipe_page(200, 380)?
-    b.wait_for("not from the middle", "!document.querySelector('.side-open')")?
     b.size(1280, 800)?
     b.proves("old.nav.swipe")
 }
@@ -166,7 +148,9 @@ priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Colors of the system, less motion, and languages from right to left")?
     b.media([("prefers-reduced-motion", "reduce")])?
-    b.open("${w.origin}/t/th_talk_02")?
+    b.size(1280, 800)?
+    // Colors need the menu with an open line, and the message needs a thread that runs nothing.
+    b.pick("side.workspace", "Cove", .Page("/t/th_"))?
     b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e)))")?
     b.proves("t3.a11y.reduced-motion")
     b.media([("forced-colors", "active")])?
@@ -175,6 +159,7 @@ priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = b.shot("heard-contrast")?
     b.media([])?
     b.proves("t3.a11y.forced-colors")
+    b.go("/t/th_talk_02")?
     b.fill("composer.text", "שלום עולם\n\n    code stays\n\nplain words")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("שלום עולם", "#turns .mine")?
@@ -206,7 +191,6 @@ priv fn heard_translated(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.fill("rename.title", "A new name")?
     b.click_for("rename.save", .Sends("/rename"))?
     b.see("A new name", "#head .title")?
-    b.see("A new name", "side.thread")?
     b.proves("t3.a11y.page-translation")
 }
 
