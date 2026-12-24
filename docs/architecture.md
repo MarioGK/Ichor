@@ -300,19 +300,21 @@ is stored, only the links between issues and threads.
 | `brain/tracker_<name>.blood` | How one tracker does it. `tracker_others.blood` has GitCafe and TanStack Source |
 | `brain/tracker_text.blood` | Forms of issue templates as text, and the documents of Jira to and from Markdown |
 | `brain/tracker_logins.blood` | The sign-ins of Linear and Jira, which teams belong to a project (`World.places_of`), and the issue that an address or a key names (`World.read_issue_name`) |
-| `brain/issue_work.blood`, `brain/issue_links.blood` | The tasks, and the links to threads |
-| `brain/issues.blood`, `brain/issue_page.blood`, `brain/tracker_page.blood`, `brain/issue_tools.blood` | The list, one issue, Settings, Issues, and the tools of models |
+| `brain/issue_work.blood`, `brain/issues.blood` | The tasks, and the links to threads |
+| `brain/issue_list.blood`, `brain/issue_page.blood`, `brain/tracker_page.blood`, `brain/issue_tools.blood` | The list, one issue, Settings, Issues, and the tools of models |
 
 - **A place** is where issues are: a repository, a team of Linear (`ENG`), or a project of Jira or Azure DevOps. Bound teams come first, then the
   repository of the project. New issues go to the first place.
 - **Whose token counts.** A forge uses its sign-in from Source control. Linear and Jira have their own, encrypted in the same way.
 - **What may be changed.** Only issues of a place that a project has, and those of a connected Linear. All others can be read. What the
   tracker allows this person is in `IssueRights`, and the page leaves out the rest.
+- **After a change** the issue is read again. When a read is on its way already, another one follows it, because the first may not know the change.
 - **States** are those of the tracker. An issue of Jira moves only along the steps that its workflow offers.
 - **Customers.** A comment on an issue of Jira Service Management is an internal note unless somebody says otherwise, and Noe asks Jira each time
   which kind of project it is. When Jira does not say, nothing is sent.
 - **Text from outside** reaches models only as a quote, see `outside`.
 - **A new tracker** is a name in `TrackerKind`, a line in `tracker_traits`, an arm in each function of `tracker.blood`, and a file.
+
 ## Pull requests of a thread
 
 | File | What is in it |

@@ -1,6 +1,6 @@
 /// The work that waits for a tracker, and what it brought. The world only says what it wants, as an `IssueJob`. Tasks beside it
 /// ask the trackers, and `World.issue_heard` keeps the answers and draws the pages again. Nothing of it is stored: it is
-/// what a tracker said a moment ago. Only the links between issues and threads are kept, see `issue_links.blood`.
+/// what a tracker said a moment ago. Only the links between issues and threads are kept, see `issues.blood`.
 namespace brain
 
 /// Issues that one place brings at first. More come on request.
