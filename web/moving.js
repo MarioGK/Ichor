@@ -505,6 +505,8 @@
   const narrow = matchMedia('(max-width: 860px)')
   addEventListener('touchstart', e => {
     const t = e.touches[0], open = document.querySelector('.app.side-open')
+    // A swipe over a row does something with its thread.
+    if (e.target.closest?.('.side-line')) { touch = null; return }
     touch = narrow.matches && e.touches.length === 1 && (open || t.clientX < 28) ? { x: t.clientX, y: t.clientY, open: !!open } : null
   }, { passive: true })
   addEventListener('touchend', e => {

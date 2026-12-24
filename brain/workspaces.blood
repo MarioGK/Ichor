@@ -9,7 +9,8 @@ pub const FIRST: str = "first"
 
 /// Lists that every workspace has for itself. Their topics and parts end with `@` and the workspace: `side@` is the menu of
 /// the first one. `World.touch("side")` draws the menus of all workspaces.
-priv const SHARED: [(str, str); 7] = [
+priv const SHARED: [(str, str); 8] = [
+    ("overview", "overview"),
     ("asks", "asklist"), ("secrets", "secretlist"), ("routines", "routinelist"), ("reviews", "reviewlist"),
     ("missions", "missions"), ("bots", "bots"), ("accounts", "accounts"),
 ]
@@ -232,7 +233,7 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
     for s in SHARED { if s.1 == kind { topic = "${s.0}@$at" } }
     let html = match kind {
         "asklist" => w.draw_asklist(at), "secretlist" => w.draw_secrets(at), "routinelist" => w.draw_routinelist(at)
-        "reviewlist" => w.draw_reviewlist(at), "missions" => w.draw_missions(at), "bots" => w.draw_bots(at), "accounts" => w.draw_accounts(at)
+        "reviewlist" => w.draw_reviewlist(at), "missions" => w.draw_missions(at), "overview" => w.draw_overview(at), "bots" => w.draw_bots(at), "accounts" => w.draw_accounts(at)
         _ => return .None
     }
     .Some(Drawn { topic, html })
@@ -344,6 +345,8 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
     kit.end(mut h)
     kit.end(mut h)
     if all {
+    // The command for a new workspace leads here.
+    if q.asked("new") == "1" { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "document.getElementById('new-workspace').showPopover()")], "") }
         kit.dialog(mut h, "new-workspace", "New workspace")
         kit.form(mut h, "workspace-new", "/settings/workspaces/add", WorkspaceForm {}, "Create workspace")
         kit.end(mut h)

@@ -80,6 +80,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "" => .Some(w.home_page(q))
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
+        "p" if q.at(1) == "demo" => .Some(w.showcase_page())
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
         "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))

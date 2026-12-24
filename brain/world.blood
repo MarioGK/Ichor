@@ -279,7 +279,10 @@ pub fn sha256(text: str) -> str {
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) {
     // The list on the left is another one for each browser.
-    if part == "side" { return w.touch_side() }
+    if part == "side" {
+        let _ = w.touch_shared("overview")
+        return w.touch_side()
+    }
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())

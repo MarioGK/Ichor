@@ -135,7 +135,7 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
 /// The page for everybody who is not signed in.
 pub fn login_page(config: Config, message: str, home: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    page_head(mut h, "Sign in to Noe", config.files)
+    page_head(mut h, if home.is_empty() { "Sign in to Noe" } else { "Noe" }, config.files)
     h.raw("<body><main class=\"login\">")
     kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
     kit.elem(mut h, "h1", [], "Noe")

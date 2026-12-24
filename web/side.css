@@ -105,7 +105,9 @@ html[data-dragging], html[data-dragging] * { cursor: grabbing !important; user-s
 @media (min-width: 861px) {
   html[data-side-hidden] .app { grid-template-columns: 0 minmax(0, 1fr); }
   html[data-side-hidden] .app.wide { grid-template-columns: 0 minmax(0, 1fr) clamp(320px, 32vw, 440px); }
-  html[data-side-hidden] .side { position: fixed; inset: 0 auto 0 0; width: var(--side); z-index: 30; visibility: hidden; transform: translateX(-100%); transition: transform .16s ease-out, visibility .16s; }
+  /* The list is no part of the grid any more, so the others say where they are. */
+  html[data-side-hidden] .app > main { grid-column: 2; }
+  html[data-side-hidden] .app > .side { position: fixed; inset: 0 auto 0 0; width: var(--side); z-index: 30; visibility: hidden; transform: translateX(-100%); transition: transform .16s ease-out, visibility .16s; }
   html[data-side-hidden] .side-peek .side { transform: none; visibility: visible; box-shadow: 0 0 32px var(--shade); }
   html[data-side-hidden] #side-edge { left: 0; }
   html[data-side-hidden] .bar .open-side { display: inline-flex; }

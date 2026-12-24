@@ -479,7 +479,7 @@ priv fn topic_right(kind: str) -> str {
         "sessions" => "access.read"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
-        "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "routine" | "review" => "threads.read"
+        "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "routine" | "review" => "threads.read"
         "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }

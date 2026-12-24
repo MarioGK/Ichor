@@ -21,6 +21,10 @@ pub fn heard_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let menu = try heard_menu(mut b, w)
     b.end_feature(move menu)
 
+    b.feature("Lists")
+    let lists = try heard_lists(mut b, w)
+    b.end_feature(move lists)
+
     b.feature("Swiping")
     let swipe = try heard_swipe(mut b, w)
     b.end_feature(move swipe)
@@ -78,21 +82,69 @@ priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The menu can be hidden, says so, and stays hidden")?
     b.open("${w.origin}/t/th_talk_02")?
     b.press("Control+b")?
-    b.wait_for("no menu", "!document.querySelector('#side').getClientRects().length")?
+    b.wait_for("no menu", "!document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#main').getBoundingClientRect().width > 1200")?
     b.wait_for("it is said", was_heard("Menu hidden"))?
     b.look("heard-no-menu")?
     b.open("${w.origin}/t/th_talk_03")?
-    b.wait_for("still hidden after a new load", "!document.querySelector('#side').getClientRects().length")?
+    b.wait_for("still hidden after a new load", "!document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#main').getBoundingClientRect().width > 1200")?
     b.press("Control+b")?
-    b.wait_for("the menu", "document.querySelector('#side').getClientRects().length === 1")?
+    b.wait_for("the menu", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.wait_for("it is said too", was_heard("Menu shown"))?
     b.press("Control+b")?
     b.wait_for("the other region has the same words", "(a => a.filter(e => e.textContent === 'Menu hidden').length === 1)([...document.querySelectorAll('#spoken [aria-live=polite]')])")?
     b.click_for("side.open", .Any)?
-    b.wait_for("the button brings it back", "document.querySelector('#side').getClientRects().length === 1")?
+    b.wait_for("the button brings it back", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.proves("t3.keys.sidebar-toggle")
     b.proves("old.nav.sidebar-toggle")
     b.proves("t3.a11y.announce-sidebar")
+}
+
+priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Go through the menu and the pages of Settings with the arrow keys")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Pier lamps")?
+    b.fill("project.url", "${w.folder}/pier")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.fill("composer.text", "Count the lamps")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.words_of("location.pathname")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.see("Count the lamps", "side.thread")?
+    let row = "document.activeElement"
+    b.wait_for("the project has the focus", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"side.project\"]'))")?
+    b.press("ArrowDown")?
+    b.wait_for("the thread below it, and nothing opened", "$row.dataset.c === 'side.thread' && $row.innerText.includes('Count the lamps') && location.pathname === '$thread'")?
+    b.press("ArrowLeft")?
+    b.wait_for("Left goes to the project", "$row.dataset.c === 'side.project'")?
+    b.press("ArrowLeft")?
+    let shown = "document.querySelector('.side-folder .side-line[data-thread]')?.checkVisibility()"
+    b.wait_for("and closes it", "document.querySelector('[data-c=\"side.folder\"]').getAttribute('aria-expanded') === 'false'")?
+    b.wait_for("the focus stays", "$row.dataset.c === 'side.project'")?
+    b.press("ArrowRight")?
+    b.wait_for("Right opens it", "document.querySelector('[data-c=\"side.folder\"]').getAttribute('aria-expanded') === 'true' && $shown && $row.dataset.c === 'side.project'")?
+    b.press("ArrowDown")?
+    b.press("F2")?
+    b.wait_for("F2 changes the name in place", "$row.matches('#side input')")?
+    b.press("Escape")?
+    b.wait_for("Escape leaves the name", "$row.dataset.c === 'side.thread' && $row.innerText.includes('Count the lamps')")?
+    b.wait_for("the menu key, as the system sends it", "($row.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, pointerType: '' })), true)")?
+    b.see("Count the lamps", ".context-title")?
+    b.press("Escape")?
+    b.wait_for("Escape closes it and the row has the focus", "!document.querySelector('#context-menu:popover-open') && $row.dataset.c === 'side.thread'")?
+    b.press("Tab")?
+    b.wait_for("Tab goes to what the row can do", "$row.closest('.side-line')?.innerText.includes('Count the lamps') && $row.matches('.side-do button')")?
+    b.press("Shift+Tab")?
+    b.press("ArrowDown")?
+    b.press("ArrowUp")?
+    b.press("Enter")?
+    at_page(mut b, thread)?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.wait_for("the list of pages", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.general\"]'))")?
+    b.press("ArrowDown")?
+    b.wait_for("the next page has the focus and is not open", "$row.dataset.c === 'settings.workspaces' && location.pathname === '/settings'")?
+    b.press("Enter")?
+    at_page(mut b, "/settings/workspaces")?
+    b.proves("t3.a11y.list-arrow-keys")
 }
 
 priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -100,7 +152,7 @@ priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.size(390, 844)?
     b.swipe_page(6, 260)?
     b.wait_for("the menu is there", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
-    b.swipe_page(300, 60)?
+    b.swipe_page(380, 150)?
     b.wait_for("the menu is gone", "!document.querySelector('.side-open')")?
     b.swipe_page(200, 380)?
     b.wait_for("not from the middle", "!document.querySelector('.side-open')")?
@@ -128,7 +180,7 @@ priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
           return side(all[0]) === 'right' && side(all.at(-1)) === 'left' })([...[...document.querySelectorAll('#turns .mine')].at(-1).querySelectorAll('.md > p')])
         """)?
     b.wait_for("code goes from left to right", "getComputedStyle([...document.querySelectorAll('#turns .mine')].at(-1).querySelector('pre')).direction === 'ltr'")?
-    b.wait_for("the message field too", "getComputedStyle(document.querySelector('[data-c=\"composer.text\"]')).unicodeBidi === 'plaintext'")?
+    b.wait_for("the message field too", "getComputedStyle(document.querySelector('#composer .ln')).unicodeBidi === 'plaintext'")?
     b.click_for("thread.stop", .Sends("/stop"))?
     b.proves("t3.a11y.text-direction")
 }

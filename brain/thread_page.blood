@@ -4,7 +4,7 @@ namespace brain
 /// Turns shown at first. Older ones are one click away.
 priv const RECENT: u64 = 30
 
-pub fn World.home_page(w: World, q: Req) -> Page {
+pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "New thread")
     kit.end(mut h)
@@ -12,9 +12,10 @@ pub fn World.home_page(w: World, q: Req) -> Page {
     kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
     kit.elem(mut h, "h2", [("class", "greet")], "What should happen?")
     w.composer(mut h, q, "", "/t")
+    h.safe(w.draw_overview(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "New thread", main: h.finish() }
+    Page { title: "New thread", on: ["overview"], main: h.finish() }
 }
 
 /// The box to write in. For a new thread it also asks who and where.
@@ -112,7 +113,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
-    h.safe(w.draw_turns(id, q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT)))
+    h.safe(w.draw_turns(id, if q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT) { std.u64.MAX } else { std.num.parse_u64(q.asked("older")) ?? 0 }))
     w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
@@ -133,7 +134,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     if w.is_aside(kind, id) { return w.draw_aside(kind, id) }
     match kind {
-        "turns" => .Some(Drawn { topic: "thread:$id", html: w.draw_turns(id, false) })
+        "turns" => .Some(Drawn { topic: "thread:$id", html: w.draw_turns(id, 0) })
         "head" => {
             let t = w.threads.rows.get_cloned(id)?
             let h = http.HtmlBuf.new()
@@ -223,29 +224,35 @@ pub fn World.turn_ids(w: World, thread: str) -> Vec<str> {
     out
 }
 
-priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml needs { std.sys.Clock } {
+/// The newest turns, and `older` of those before them. The button asks for a page more, or for the rest.
+priv fn World.draw_turns(w: World, thread: str, older: u64) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
     let ids = w.turn_ids(thread)
     let marks = w.marks_of(thread)
     let from: u64 = if ids.len() <= RECENT { 0 } else { ids.len() - RECENT }
+    let first = from - std.num.min(from, older)
     // Reconnecting redraws #turns with the recent window. Keep expanded history outside that window.
-    if all && from > 0 {
+    if first < from {
         kit.div(mut h, "turns history")
-        w.draw_first_marks(mut h, thread, marks)
-        for i in 0..from { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
+        if first == 0 { w.draw_first_marks(mut h, thread, marks) } else { older_button(mut h, thread, first, older) }
+        for i in first..from { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
         kit.end(mut h)
     }
     kit.open(mut h, "div", [("id", "turns"), ("class", "turns")])
-    if from > 0 {
-        // The style hides it while the older turns are above.
-        kit.div(mut h, "older")
-        kit.button(mut h, "thread.older", "Show $from older", "", .Ghost, .Go("/t/$thread?all=1"))
-        kit.end(mut h)
-    }
+    // The style hides it while the older turns are above.
+    if from > 0 { older_button(mut h, thread, from, 0) }
     if from == 0 { w.draw_first_marks(mut h, thread, marks) }
     for i in from..ids.len() { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
     kit.end(mut h)
     h.finish()
+}
+
+/// `left` turns are not on the page, and `have` of the older ones are.
+priv fn older_button(mut h: http.HtmlBuf, thread: str, left: u64, have: u64) {
+    kit.div(mut h, "older")
+    let more = std.num.min(left, RECENT)
+    kit.button(mut h, "thread.older", if more == left { "Show $left older" } else { "Show $more of $left older" }, "", .Ghost, .Go("/t/$thread?older=${have + more}"))
+    kit.end(mut h)
 }
 
 pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) needs { std.sys.Clock } {

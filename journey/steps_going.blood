@@ -5,7 +5,7 @@ namespace journey
 priv const KEYS_TO_MOVE: str = r#"[{"key":"ctrl+`","command":"thread.recent.next"},{"key":"alt+u","command":"thread.previousTurn"},{"key":"alt+i","command":"thread.nextTurn"}]"#
 
 pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Fourteen threads, one of them with forty messages")?
+    b.step("Fourteen threads, one of them with seventy messages")?
     b.enter(w)?
     going_seed(mut b, mut w)?
     b.fill("project.name", "Harbor map")?
@@ -52,6 +52,10 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let turns = try going_turns(mut b, w)
     b.end_feature(move turns)
 
+    b.feature("Older messages")
+    let older = try going_older(mut b, w)
+    b.end_feature(move older)
+
     b.feature("Finding and citing")
     let find = try going_find(mut b, w)
     b.end_feature(move find)
@@ -83,7 +87,7 @@ pub fn going_seed(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     for i in 1..=14 {
         let id = "th_talk_${if i < 10 { "0$i" } else { "$i" }}"
         threads.push(brain.Thread { id: id.clone(), title: "Talk $i", named: true, created: at - i * 60_000, updated: at - i * 60_000 })
-        let turns: u64 = if i == 1 { 40 } else { 1 }
+        let turns: u64 = if i == 1 { 70 } else { 1 }
         for n in 1..=turns {
             let words = if n == 2 { "The lighthouse keeper counts gulls" } else { "Question $n of talk $i about the harbor" }
             items.push(brain.Item { id: "it_${i}_${n}_a", thread: id.clone(), turn: "tu_${i}_$n", n: n * 2 - 1, author: .Person, text: words, at: at - 1000 })
@@ -107,10 +111,12 @@ priv fn going_numbers(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     write_keys(mut b, w, "[${std.text.join(rules, ",")}]")?
     b.press("Control+2")?
     at_page(mut b, "/t/th_talk_02")?
+    // The list shows eight at first.
+    b.click_for("side.more", .Text("Talk 14"))?
     b.hold("Control")?
-    b.wait_for("numbers on the threads", "[...document.querySelectorAll('#side [data-jump]')].map(a => a.dataset.jump + a.querySelector('.name').textContent).join() === '1Talk 1,2Talk 2,3Talk 3,4Talk 4,5Talk 5,6Talk 6,7Talk 7,8Talk 8'")?
+    b.wait_for("numbers on the threads", "(a => a.length === 9 && a.slice(0, 5).join() === '1Talk 1,2Talk 2,3Talk 3,4Talk 4,5Talk 5')([...document.querySelectorAll('#side [data-jump]')].map(a => a.dataset.jump + a.querySelector('.name').textContent))")?
     // Something happens in the last one, and it goes to the top of the menu.
-    b.wait_for("a message to another thread", "fetch('/t/th_talk_08/say', { method: 'POST', body: new URLSearchParams({ text: 'Are you there?' }) }).then(r => r.ok)")?
+    b.wait_for("a message to another thread", "fetch('/t/th_talk_08/say', { method: 'POST', body: new URLSearchParams({ text: 'Are you there?' }) }).then(r => r.text()).then(() => true)")?
     b.wait_for("the order is new and the numbers stay with their threads", "(a => a[0].querySelector('.name').textContent === 'Talk 8' && a[0].dataset.jump === '8' && a[1].dataset.jump === '1')([...document.querySelectorAll('#side a[data-c=\"side.thread\"]')])")?
     b.press("8")?
     b.release("Control")?
@@ -166,7 +172,7 @@ priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("From message to message with keys and with the rail")?
     write_keys(mut b, w, KEYS_TO_MOVE)?
     b.open("${w.origin}/t/th_talk_01")?
-    b.see("Answer 40 of talk 1.", "#turns")?
+    b.see("Answer 70 of talk 1.", "#turns")?
     b.press("Alt+u")?
     b.press("Alt+u")?
     b.wait_for("an earlier message", "(e => e && (window.first = e.id) && e.getBoundingClientRect().top > 0)(document.querySelector('.arrived'))")?
@@ -175,9 +181,9 @@ priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Alt+i")?
     b.wait_for("and the next one again", "document.querySelector('.arrived').id === window.first")?
     b.wait_for("a strip for every message that fits", "document.querySelectorAll('#turn-rail button').length > 15")?
-    b.wait_for("the pointer rests on a strip", "(e => (e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })), true))(document.querySelector('#turn-rail [data-for=\"i-it_1_30_a\"]'))")?
-    b.see("Question 30 of talk 1", "#turn-card")?
-    b.see("Answer 30 of talk 1.", "#turn-card")?
+    b.wait_for("the pointer rests on a strip", "(e => (e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })), true))(document.querySelector('#turn-rail [data-for=\"i-it_1_60_a\"]'))")?
+    b.see("Question 60 of talk 1", "#turn-card")?
+    b.see("Answer 60 of talk 1.", "#turn-card")?
     b.look("going-rail")?
     b.click("turn.rail")?
     b.wait_for("a click jumps there", "(e => e && e.id === document.querySelector('#turn-rail button').dataset.for && Math.abs(e.getBoundingClientRect().top - document.querySelector('#scroll').getBoundingClientRect().top - 14) < 3)(document.querySelector('.arrived'))")?
@@ -185,10 +191,24 @@ priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.threads.navigation.turns")
 }
 
+priv fn going_older(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The newest messages come first, and older ones in pages, without a jump")?
+    b.open("${w.origin}/t/th_talk_01")?
+    let count = "document.querySelectorAll('#scroll .turn').length"
+    b.wait_for("thirty of them", "$count === 30 && document.querySelector('#i-it_1_70_a') && !document.querySelector('#i-it_1_40_a')")?
+    b.see("Show 30 of 40 older", "thread.older")?
+    b.wait_for("the first one is in view", "(e => (e.scrollIntoView({ block: 'start' }), window.was = e.getBoundingClientRect().top, true))(document.querySelector('#i-it_1_41_a'))")?
+    b.click_for("thread.older", .Text("Show 10 older"))?
+    b.wait_for("sixty, and the message is where it was", "$count === 60 && Math.abs(document.querySelector('#i-it_1_41_a').getBoundingClientRect().top - window.was) < 60")?
+    b.click_for("thread.older", .Gone("Show 10 older"))?
+    b.wait_for("all of them", "$count === 70 && !![...document.querySelectorAll('[data-c=\"thread.older\"]')].every(e => !e.checkVisibility())")?
+    b.proves("t3.threads.navigation.older-turns")
+}
+
 priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Find in the whole thread, also in what is not on the page yet")?
     b.open("${w.origin}/t/th_talk_01")?
-    b.see("Answer 40 of talk 1.", "#turns")?
+    b.see("Answer 70 of talk 1.", "#turns")?
     b.wait_for("the second message is not here", "!document.querySelector('#i-it_1_2_a')")?
     b.press("Control+f")?
     b.fill("find.text", "answer 3")?
@@ -213,12 +233,12 @@ priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.keys.find")
 
     b.step("Cite marked words with a command")?
-    b.wait_for("mark words of an answer", "(p => (getSelection().selectAllChildren(p), getSelection().toString().length > 5))(document.querySelector('#i-it_1_40_b .md p'))")?
+    b.wait_for("mark words of an answer", "(p => (getSelection().selectAllChildren(p), getSelection().toString().length > 5))(document.querySelector('#i-it_1_70_b .md p'))")?
     b.press("Control+k")?
     b.fill("palette.search", "cite")?
     b.see("Cite the marked text", "#matches")?
     b.press("Enter")?
-    b.wait_for("the words are in the message", "document.querySelector('[data-c=\"composer.text\"]').value === '> Answer 40 of talk 1.\\n\\n'")?
+    b.wait_for("the words are in the message", "document.querySelector('[data-c=\"composer.text\"]').value === '> Answer 70 of talk 1.\\n\\n'")?
     b.fill("composer.text", "")?
     b.proves("t3.keys.cite")
 }

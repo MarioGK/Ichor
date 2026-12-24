@@ -144,7 +144,7 @@ function show(doc, url, entry) {
   const main = byId('main')
   const same = doc.getElementById('main').dataset.view === main.dataset.view
   const onlyPanel = same && url.searchParams.has('panel')
-  const tops = scrolled()
+  const tops = scrolled(), list = byId('scroll'), below = list ? list.scrollHeight - list.scrollTop : 0
   const used = document.activeElement?.closest('#main [data-c], #panel [data-c], #panel-toggle')?.dataset.c
   places[here] = tops
   for (const open of document.querySelectorAll(':popover-open')) open.hidePopover()
@@ -171,6 +171,8 @@ function show(doc, url, entry) {
   mark()
 
   if (entry) scrollBack(places[here], onlyPanel ? [1] : undefined)
+  // Older messages come in above. What somebody reads stays where it is.
+  else if (list && url.searchParams.has('older') && byId('scroll')) byId('scroll').scrollTop = byId('scroll').scrollHeight - below
   else if (same && !onlyPanel) scrollBack(tops)
   if (url.hash) byId(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView()
   focusAfter(onlyPanel, same && used)
@@ -272,7 +274,8 @@ function follow(root, later) {
   if (!box) return
   // An address can name a message, for example from a search. Then that one comes into view, with its details open.
   const found = location.hash.startsWith('#i-') && byId(location.hash.slice(1))
-  let stay = !found
+  // Older messages were asked for, so somebody reads up there.
+  let stay = !found && !new URLSearchParams(location.search).has('older')
   const down = () => { if (stay) box.scrollTop = box.scrollHeight }
   box.addEventListener('scroll', () => { stay = atEnd(box) }, { passive: true })
   const changes = new MutationObserver(down), size = new ResizeObserver(down)

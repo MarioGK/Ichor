@@ -23,7 +23,13 @@
     // Leaves out what the open page cannot do, and headings with nothing below them.
     function tidy() {
       const list = matches()
-      for (const el of list.querySelectorAll('[data-command]')) if (!noe.can(el.dataset.command)) el.remove()
+      // The list of shortcuts has all of them, also those of other pages.
+      const all = !menu && field.value.trim().startsWith('?')
+      for (const el of list.querySelectorAll('[data-command]')) {
+        if (noe.can(el.dataset.command)) continue
+        if (all) el.setAttribute('aria-disabled', 'true')
+        else el.remove()
+      }
       // In a browser tab some keys never arrive, so another one of the command is shown when it has one.
       for (const el of list.querySelectorAll('[data-command] kbd')) {
         const keys = noe.keys.best(el.parentElement.dataset.command)
@@ -59,7 +65,7 @@
     noe.commands.palette = term => noe.palette(term)
 
     async function take(el, tab) {
-      if (!el) return
+      if (!el || el.getAttribute('aria-disabled') === 'true') return
       const url = el.getAttribute('href')
       if (field.value.trim() && url) fetch('/palette/pick', { method: 'POST', body: new URLSearchParams({ term: field.value, url }), keepalive: true })
       if (tab && url) { window.open(url, '_blank', 'noopener'); return }
@@ -112,6 +118,8 @@
       if (e.isComposing) return
       const number = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) ? +e.key : 0
       const keys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Enter']
+      // The browser would only empty the field.
+      if (e.key === 'Escape') { e.preventDefault(); return box.hidePopover() }
       if (e.key === 'Backspace' && !field.value && menu) { e.preventDefault(); return enter('') }
       if (!number && !keys.includes(e.key)) return
       if (e.key === 'Enter' && e.target !== field) return

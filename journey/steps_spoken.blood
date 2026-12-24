@@ -1,0 +1,138 @@
+/// What a screen reader hears and what the keys of the composer do while real models work.
+namespace journey
+
+pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    b.step("How much is said, and the title, are choices of this device")?
+    b.enter(w)?
+    open_settings(mut b, "accessibility", "/settings/accessibility")?
+    b.look("spoken-settings")?
+    b.wait_for("status only, and the usual title", "document.querySelector('#heard-level').value === 'status' && !document.querySelector('#title-status').checked")?
+    b.choose("access.heard", "all")?
+    b.see("Saved on this device.", "#access-said")?
+    b.click("access.title")?
+    b.open("${w.origin}/settings/accessibility")?
+    b.wait_for("both are kept", "document.querySelector('#heard-level').value === 'all' && document.querySelector('#title-status').checked")?
+
+    b.step("The open thread: every step is said, and the title begins with the status")?
+    record(mut b)?
+    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "The model works")?
+    said(mut b, "echo lantern")?
+    said(mut b, "The model finished")?
+    b.wait_for("the last message itself is not read out", "!window.heard.some(t => t.trim() === 'beacon')")?
+    b.wait_for("the status is in front", "/^(Idle|New answer) - /.test(document.title)")?
+    b.fill("composer.text", "Use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the title while it works", "document.title.startsWith('Working - ')")?
+    said(mut b, "The model needs you")?
+    b.wait_for("the title says it", "document.title.startsWith('Needs you - ')")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.proves("t3.a11y.window-title-status")
+
+    b.step("Status only, and status with messages")?
+    b.open("${w.origin}/settings/accessibility")?
+    b.choose("access.heard", "messages")?
+    record(mut b)?
+    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "I look first.")?
+    said(mut b, "The model finished")?
+    b.wait_for("no command was said", "!window.heard.some(t => t.includes('echo lantern') && !t.includes('sentence'))")?
+    b.open("${w.origin}/settings/accessibility")?
+    b.choose("access.heard", "status")?
+    b.click("access.title")?
+    record(mut b)?
+    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "The model finished")?
+    b.wait_for("only the status was said", "window.heard.some(t => t.includes('The model works')) && !window.heard.some(t => t.includes('I look first') || t.includes('echo lantern'))")?
+    b.wait_for("the usual title again", "!/^(Idle|New answer|Working) - /.test(document.title)")?
+    b.proves("t3.a11y.announce-open-thread")
+
+    b.step("Other threads say when they finish, need somebody or fail")?
+    record(mut b)?
+    spoken_start(mut b, model, "Run the shell command sleep 6. Then reply only with the word pier.")?
+    spoken_start(mut b, model, "Run the shell command sleep 6. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
+    b.click_for("side.asks", .Page("/asks"))?
+    let focus = b.words_of("(document.activeElement.id || document.activeElement.localName)")?
+    said(mut b, "Finished: ")?
+    said(mut b, "Needs you: ")?
+    if b.words_of("(document.activeElement.id || document.activeElement.localName)")? != focus { fail Fault.Wrong("the focus moved") }
+    b.proves("t3.a11y.announce-background-threads")
+
+    b.feature("Sending by key")
+    let sending = try spoken_sending(mut b, w, model)
+    b.end_feature(move sending)
+}
+
+priv fn spoken_start(mut b: Browser, model: str, text: str) needs { Drive } fails { Fault } {
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+}
+
+/// Keeps everything that is said from now on, until the document is loaded again.
+priv fn record(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("listen", "(window.heard = [], new MutationObserver(l => l.forEach(m => m.target.textContent && heard.push(m.target.textContent))).observe(document.querySelector('#spoken'), { childList: true, subtree: true }), true)")?
+}
+
+priv fn said(mut b: Browser, words: str) needs { Drive } fails { Fault } {
+    let was = b.patience_ms
+    b.patience_ms = 90_000
+    b.wait_for("\"$words\" is said", "window.heard.some(t => t.includes(${std.json.encode(words)}))")?
+    b.patience_ms = was
+}
+
+priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Send the other way, send a waiting message now, and take it back into the field")?
+    b.patience_ms = 60_000
+    spoken_start(mut b, model, "Run the shell command sleep 45. Then reply only with the word done.")?
+    b.see("sleep 45", "#turns")?
+    b.fill("composer.text", "Remember the word cedar.")?
+    b.press("Control+Enter")?
+    // Enter waits as usual, so with Control the model has it at once.
+    b.see("Remember the word cedar.", "#turns .mine")?
+    b.gone("Remember the word cedar.", "#queue")?
+    b.fill("composer.text", "Remember the word willow.")?
+    b.press("Enter")?
+    b.see("Remember the word willow.", "#queue")?
+    b.press("Alt+ArrowUp")?
+    b.see("Remember the word willow.", "#edit-box")?
+    b.press("Escape")?
+    b.press("Control+Shift+Enter")?
+    b.see("Remember the word willow.", "#turns .mine")?
+    b.gone("Remember the word willow.", "#queue")?
+    b.wait_for("the empty field has the focus", "(e => (e.focus(), !e.value))(document.querySelector('#composer [name=text]'))")?
+    b.press("Escape")?
+    b.wait_for("Escape stops the model", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("Start threads in the background, and go on to a new or the next one")?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Reply only with the word one.")?
+    b.press("Control+Alt+Enter")?
+    b.see("Reply only with the word one", "side.thread")?
+    b.wait_for("the field is empty and the page stays", "location.pathname === '/' && document.querySelector('#composer [name=text]').value === ''")?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Reply only with the word two.")?
+    b.press("Control+Enter")?
+    b.see("Reply only with the word two", "side.thread")?
+    b.wait_for("still on the first page", "location.pathname === '/'")?
+    b.pick("side.thread", "the word one", .Page("/t/th_"))?
+    let one = b.words_of("location.pathname")?
+    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Reply only with the word three.")?
+    b.press("Control+Alt+Enter")?
+    b.see("What should happen?", "#main")?
+    b.open("${w.origin}$one")?
+    b.see("three", "#turns .it .md")?
+    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Reply only with the word four.")?
+    b.press("Control+Enter")?
+    b.wait_for("the next thread", "/^\\/t\\/th_/.test(location.pathname) && location.pathname !== '$one'")?
+    b.open("${w.origin}$one")?
+    b.see("four", "#turns .it .md")?
+}

@@ -1,0 +1,59 @@
+/// `/p/demo/showcase`: every kind of entry that a thread can have, with invented content. It changes nothing and runs
+/// nothing, so somebody can look at all of it before the first project exists.
+namespace brain
+
+pub fn World.showcase_page(w: World) -> Page {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    bar(mut h, "What a thread can show", "Threads")
+    kit.badge(mut h, .Idle, "Sample, read only")
+    kit.end(mut h)
+    kit.div(mut h, "scroll")
+    kit.div(mut h, "turns showcase")
+    showcase_part(mut h, "A message, and an answer in Markdown", { mut h =>
+        kit.open(mut h, "article", [("class", "mine")])
+        kit.markdown(mut h, "Make the harbor lights turn on **at dusk**.")
+        kit.close(mut h, "article")
+        kit.open(mut h, "article", [("class", "it")])
+        kit.markdown(mut h, "Done. The lights follow the sun now:\n\n| Lamp | On | Off |\n|---|---|---|\n| North pier | 20:14 | 05:52 |\n| South pier | 20:14 | 05:52 |\n\n- [x] Read the position of the harbor\n- [ ] Dim them after midnight\n\n```js\nconst dusk = sun.setsAt(harbor)\n```")
+        kit.close(mut h, "article")
+    })
+    showcase_part(mut h, "Thoughts of the model", { mut h => kit.thought(mut h, "showcase", "The lamps have a timer. A timer is wrong in winter, so the position of the sun is better.", true) })
+    showcase_part(mut h, "Commands: one that works and one that fails", { mut h =>
+        kit.command(mut h, "showcase", "npm test", "14 passed", .Some(0))
+        kit.command(mut h, "showcase", "npm run lint", "lamps.js:3 'sun' is not defined", .Some(1))
+    })
+    showcase_part(mut h, "A change in a file", { mut h =>
+        kit.patch(mut h, "showcase.patch", "diff --git a/lamps.js b/lamps.js\n--- a/lamps.js\n+++ b/lamps.js\n@@ -1,3 +1,4 @@\n import { harbor } from './places.js'\n-const on = '18:00'\n+import { sun } from './sky.js'\n+const on = sun.setsAt(harbor)\n export default on\n")
+    })
+    showcase_part(mut h, "Tools: reading, searching, and one that broke", { mut h =>
+        kit.tool(mut h, "showcase", "Read lamps.js", "Read", "{\"path\":\"lamps.js\"}", "import { harbor } from './places.js'", true, false)
+        kit.tool(mut h, "showcase", "Search the web for the dusk at the harbor", "WebSearch", "{\"query\":\"dusk harbor\"}", "20:14", true, false)
+        kit.tool(mut h, "showcase", "Ask the lamp server", "lamps", "{\"lamp\":\"north\"}", "No answer after 10 seconds", true, true)
+    })
+    showcase_part(mut h, "A page that the model made", { mut h => kit.frame(mut h, "showcase.page", "showcase-page", "Lights of tonight", "/page/showcase") })
+    showcase_part(mut h, "A plan, a note of Noe, and a failure", { mut h =>
+        kit.open(mut h, "article", [("class", "it")])
+        kit.markdown(mut h, "### Plan\n1. Find the sunset\n2. Replace the timer\n3. Test it for a whole year")
+        kit.close(mut h, "article")
+        kit.say(mut h, "note", "The model began with a fresh memory.")
+        kit.say(mut h, "note bad", "The program of the provider ended with status 1.")
+    })
+    showcase_part(mut h, "States in the menu", { mut h =>
+        kit.div(mut h, "line")
+        for s in [(kit.Tone.Busy, "Working"), (.Wait, "Waiting for a server"), (.Ask, "Needs you"), (.Good, "New answer"), (.Bad, "Failed"), (.Idle, "Idle")] { kit.badge(mut h, s.0, s.1) }
+        kit.end(mut h)
+    })
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "What a thread can show", main: h.finish() }
+}
+
+priv fn showcase_part(mut h: http.HtmlBuf, title: str, draw: (mut http.HtmlBuf) -> ()) {
+    kit.open(mut h, "section", [("class", "turn")])
+    kit.elem(mut h, "h3", [], title)
+    draw(mut h)
+    kit.close(mut h, "section")
+}
+
+/// The page inside of the showcase. It is here and not in a thread, because nothing of the showcase is stored.
+pub const SHOWCASE_HTML: str = "<h2 style='font:600 18px system-ui'>Lights of tonight</h2><p style='font:14px system-ui'>North pier 20:14 · South pier 20:14</p>"

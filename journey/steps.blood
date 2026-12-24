@@ -39,6 +39,8 @@ pub fn all_parts() -> Vec<str> {
         "look",
         "keys",
         "going",
+        "places",
+        "spoken",
         "heard",
         "access",
         "fleet",
@@ -357,6 +359,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "going" => {
             b.feature("Moving around with keys")
             let done = try going_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "places" => {
+            b.feature("Places and old shortcuts")
+            let done = try places_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "spoken" => {
+            b.feature("What is said while models work")
+            let done = try spoken_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "heard" => {

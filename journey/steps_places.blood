@@ -1,0 +1,232 @@
+/// The first page, the showcase, saved views, the search in Settings, and the shortcuts of the old Noe. No model runs here.
+namespace journey
+
+pub fn places_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Two projects and a few threads")?
+    b.enter(w)?
+    going_seed(mut b, mut w)?
+    b.patience_ms = 9_000
+    for name in ["North pier", "South pier"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", "https://example.org/harbor/${name.replace(" ", "-")}.git")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+    let south = b.words_of("location.pathname")?
+    b.end_feature(.Ok(()))
+
+    b.feature("The first page")
+    let home = try places_home(mut b, w, south)
+    b.end_feature(move home)
+
+    b.feature("Saved views")
+    let views = try places_views(mut b, w)
+    b.end_feature(move views)
+
+    b.feature("Search in Settings")
+    let settings = try places_settings(mut b, w)
+    b.end_feature(move settings)
+
+    b.feature("Old shortcuts")
+    let keys = try places_keys(mut b, w, south)
+    b.end_feature(move keys)
+}
+
+priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
+    b.step("Cards of the projects, and the missions that go on")?
+    b.open(w.origin)?
+    b.see("South pier", "home.project")?
+    b.wait_for("two cards with repository, state and time", "(a => a.length === 2 && a.every(e => /harbor\\/(North|South)-pier/.test(e.innerText) && e.innerText.includes('Idle') && e.innerText.includes('No thread runs') && /now|ago|s$|m$/.test(e.innerText.trim())))([...document.querySelectorAll('[data-c=\"home.project\"]')])")?
+    open_missions(mut b)?
+    b.fill("missions.goal", "Light both piers")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.open(w.origin)?
+    b.see("Light both piers", "home.mission")?
+    b.look("places-home")?
+    // Something happens in a project while the page is open.
+    b.wait_for("a thread in the south", "fetch('/t', { method: 'POST', body: new URLSearchParams({ text: 'Count the lamps', project: '${south[3..].clone()}' }) }).then(r => r.text()).then(() => true)")?
+    b.wait_for("the card says it, and comes first", "document.querySelector('[data-c=\"home.project\"]').innerText.includes('South pier') && document.querySelector('[data-c=\"home.project\"]').innerText.includes('Waiting for a server')")?
+    b.click_for("home.mission", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    b.open(w.origin)?
+    b.gone("Light both piers", "#overview")?
+    b.pick("home.project", "South pier", .Page(south.clone()))?
+    b.proves("old.nav.home-overview")
+
+    b.step("The showcase has a sample of everything that a thread can show")?
+    b.open("${w.origin}/p/demo/showcase")?
+    b.wait_for("every kind of entry", "(m => ['.mine', '.it table', '.it pre', '[data-c=\"showcase.thought\"]', '[data-c=\"showcase.command\"]', '[data-c^=\"showcase.patch\"]', '[data-c=\"showcase.tool\"]', 'iframe', '.note.bad', '.badge.ask'].every(c => m.querySelector(c)))(document.querySelector('.showcase'))")?
+    b.look("places-showcase")?
+    b.click("showcase.thought")?
+    b.click("showcase.command")?
+    b.click("showcase.tool")?
+    b.wait_for("nothing to write or send", "!document.querySelector('#main form, #main [name=text]')")?
+    b.proves("old.nav.demo")
+
+    b.step("An address that leads nowhere says so, with a way back")?
+    b.allow_status(404)
+    b.open("${w.origin}/no/such/place")?
+    b.see("There is nothing at this address")?
+    b.look("places-nowhere")?
+    b.click_for("login.home", .Text("What should happen?"))?
+    b.proves("old.nav.unknown-page")
+}
+
+priv fn places_views(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Save a thread as a view, open it from the list, and take it out")?
+    b.open("${w.origin}/t/th_talk_04")?
+    views(mut b)?
+    b.see("Save this page", "#matches")?
+    b.click_for("palette.keep-view", .Text("View saved."))?
+    b.open("${w.origin}/asks")?
+    views(mut b)?
+    b.gone("this page", "#matches")?
+    b.pick("palette.view", "Talk 4", .Page("/t/th_talk_04"))?
+    b.open(w.origin)?
+    b.open("${w.origin}/t/th_talk_04")?
+    views(mut b)?
+    b.click_for("palette.keep-view", .Text("View removed."))?
+    views(mut b)?
+    b.see("Save this page", "#matches")?
+    b.wait_for("the list is empty", "!document.querySelector('[data-c=\"palette.view\"]')")?
+    b.press("Escape")?
+    b.proves("old.nav.saved-views")
+}
+
+priv fn views(mut b: Browser) needs { Drive } fails { Fault } {
+    b.press("Control+k")?
+    b.fill("palette.search", "saved views")?
+    b.pick("palette.command", "Saved views", .Any)?
+    b.see("Back", "palette.back")?
+}
+
+priv fn places_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find what is inside of Settings, with the number of matches")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.search", .Text("Find or open"))?
+    b.wait_for("the sign for Settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
+    b.fill("palette.search", ":work server")?
+    b.see("1 match in Settings", "#matches")?
+    b.see("Work server", "palette.setting")?
+    b.fill("palette.search", ":haiku")?
+    b.wait_for("models by name", "(a => a.length > 0 && a.every(e => e.innerText.includes('Model')))([...document.querySelectorAll('[data-c=\"palette.setting\"]')])")?
+    b.fill("palette.search", ":codex")?
+    b.see("Accounts", "palette.setting")?
+    b.look("places-settings-search")?
+    b.fill("palette.search", ":server")?
+    b.pick("palette.setting", "Bot server", .Page("/settings/servers"))?
+    b.proves("old.nav.settings-search")
+}
+
+priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
+    b.step("g and a letter, with a hint, and only for a moment")?
+    b.open("${w.origin}/t")?
+    b.press("g")?
+    b.see("G then…", "#chord")?
+    b.wait_for("the hint goes away after 1.2 seconds", "!document.querySelector('#chord')")?
+    b.press("n")?
+    b.wait_for("the letter alone does nothing", "location.pathname === '/t'")?
+    for go in [("n", "/asks"), ("a", "/settings/usage"), ("h", "/"), ("c", "/settings/workspaces")] {
+        unfocus(mut b)?
+        b.press("g")?
+        b.press(go.0)?
+        at_page(mut b, go.1)?
+    }
+    b.fill("workspace-new.name", "Dry dock")?
+    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
+    b.see("Dry dock", "side.workspace")?
+    b.open("${w.origin}/t")?
+    b.press("g")?
+    b.press("1")?
+    b.see("Main", "side.workspace")?
+    unfocus(mut b)?
+    b.press("g")?
+    b.press("2")?
+    b.see("Dry dock", "side.workspace")?
+    unfocus(mut b)?
+    b.press("Control+k")?
+    b.fill("palette.search", "switch the workspace")?
+    b.press("Enter")?
+    b.pick("palette.workspace", "Main", .Any)?
+    b.see("Main", "side.workspace")?
+    b.proves("old.nav.chords")
+
+    b.step("The shortcuts for places and work")?
+    b.open("${w.origin}/t")?
+    b.press("Control+p")?
+    b.wait_for("projects", "document.querySelector('[data-c=\"palette.search\"]').value === '@'")?
+    b.press("Escape")?
+    b.press("Control+e")?
+    b.wait_for("threads", "document.querySelector('[data-c=\"palette.search\"]').value === '#'")?
+    b.press("Escape")?
+    b.press("Control+,")?
+    b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
+    b.press("Escape")?
+    let projects = "[...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href'))"
+    b.press("Alt+2")?
+    b.wait_for("the second project", "location.pathname === $projects[1]")?
+    unfocus(mut b)?
+    b.press("Alt+ArrowUp")?
+    b.wait_for("the project before", "location.pathname === $projects[0]")?
+    unfocus(mut b)?
+    b.press("Alt+ArrowDown")?
+    b.wait_for("the next project", "location.pathname === $projects[1]")?
+    b.press("Alt+Shift+1")?
+    b.wait_for("the first thread", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.press("Alt+j")?
+    b.press("Alt+k")?
+    b.wait_for("down and up again", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.press("Alt+`")?
+    b.wait_for("the last place", "location.pathname !== document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
+    b.press("Control+b")?
+    b.wait_for("the menu is away", "document.documentElement.hasAttribute('data-side-hidden')")?
+    b.press("Control+b")?
+    let panel = "!document.querySelector('#panel').hidden"
+    if b.words_of("String($panel)")? == "false" { b.press("Alt+b")? }
+    b.wait_for("the panel", panel)?
+    b.press("Alt+m")?
+    b.wait_for("over the window", "document.querySelector('#panel').getBoundingClientRect().width === innerWidth")?
+    b.press("Alt+m")?
+    b.press("Alt+b")?
+    b.wait_for("the panel is closed", "!($panel)")?
+    b.press("Control+[")?
+    b.press("Control+]")?
+    b.proves("old.nav.shortcuts")
+
+    b.step("The same from the palette")?
+    b.open("${w.origin}$south")?
+    b.click_for("side.asks", .Page("/asks"))?
+    take_action(mut b, "Back")?
+    at_page(mut b, south)?
+    take_action(mut b, "Forward")?
+    at_page(mut b, "/asks")?
+    b.open("${w.origin}$south")?
+    take_action(mut b, "Show or hide the menu")?
+    b.wait_for("no menu", "document.documentElement.hasAttribute('data-side-hidden')")?
+    take_action(mut b, "Show or hide the menu")?
+    b.wait_for("the menu", "!document.documentElement.hasAttribute('data-side-hidden')")?
+    let was = b.words_of("String($panel)")?
+    take_action(mut b, "Show or hide the panel")?
+    b.wait_for("the panel changed", "String($panel) !== '$was'")?
+    take_action(mut b, "New project")?
+    at_page(mut b, "/p")?
+    take_action(mut b, "New workspace")?
+    at_page(mut b, "/settings/workspaces")?
+    take_action(mut b, "Switch the workspace")?
+    b.pick("palette.workspace", "Dry dock", .Any)?
+    b.see("Dry dock", "side.workspace")?
+    b.proves("old.nav.palette-actions")
+    b.proves("old.nav.palette")
+}
+
+/// Runs an action by its name from the palette.
+pub fn take_action(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.press("Control+k")?
+    b.fill("palette.search", "> $name")?
+    b.wait_for("$name is the first", "document.querySelector('#matches .item .name')?.textContent === ${std.json.encode(name)}")?
+    b.press("Enter")?
+}
+
+/// Leaves the field that a page gives the focus to, for keys that would only write a letter there.
+priv fn unfocus(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")? }

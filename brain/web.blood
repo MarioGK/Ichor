@@ -143,7 +143,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
         let fine = false
         world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST, early) }
-        if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.")) }) }
+        if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.", "/")) }) }
         // The one place that decides who may do this. `World.act` asks the same again for a change.
         let refused: Option<str> = .None
         world.with_mutex { mut w =>
@@ -187,7 +187,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(image_response(f))
         }
         if first == "page" {
-            let html: Option<str> = .None
+            let html: Option<str> = if second == "showcase" { .Some(SHOWCASE_HTML.clone()) } else { .None }
             world.with_mutex { mut w => if w.items.find(second) is .Some(i) { if i.kind == .Page { html = .Some(i.output.clone()) } } }
             let .Some(text) = html else { return .Reply(http.Response.status(404)) }
             // The page comes from a model. It gets the rules of the frame, not those of Noe.
@@ -212,7 +212,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 let kept = http.Cookie.format(config.cookie("noe_panel"), chosen, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
                 .Reply(done.with_header("Set-Cookie", kept))
             }
-            .None => .Reply(http.Response.html(404, login_page(config, "There is nothing at this address.")))
+            .None => .Reply(http.Response.html(404, login_page(config, "There is nothing at this address.", "/")))
         }
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {

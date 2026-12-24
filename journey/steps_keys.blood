@@ -160,7 +160,7 @@ priv fn condition_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
         """)?
     b.wait_for("the page is fast with 256 shortcuts too", "(async () => { let best = 1e9; for (let i = 0; i < 4; i++) { const t = performance.now(); await (await fetch('/settings/keys', { headers: { 'Noe-Part': '1' } })).text(); best = Math.min(best, performance.now() - t) } return best < 100 })()")?
     b.wait_for("this page hears of a change that came from elsewhere", """
-        fetch('/settings/keys/text', { method: 'POST', body: new URLSearchParams({ rules: '[{"key":"alt+u","command":"go.rooms"}]' }) }).then(() => true)
+        fetch('/settings/keys/text', { method: 'POST', body: new URLSearchParams({ rules: '[{"key":"alt+u","command":"go.rooms"}]' }) }).then(r => r.text()).then(() => true)
         """)?
     b.wait_for("the new list is here without loading the page", "JSON.parse(document.querySelector('#commands').dataset.list).rules.some(r => r.command === 'go.rooms' && r.key === 'alt+u') && document.querySelector('[data-command=\"go.rooms\"] kbd').textContent === 'Alt+U'")?
     b.press("Alt+u")?
