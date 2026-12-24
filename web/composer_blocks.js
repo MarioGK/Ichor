@@ -79,7 +79,7 @@
     return text
   }
   ichor.skillText = async name => {
-    const answer = await post('/composer/skill', { name }).catch(() => null), said = answer?.ok ? await answer.json() : null
+    const answer = await post('/composer/skill', { name, thread: composer()?.dataset.thread ?? '', project: composer()?.elements.project?.value ?? '' }).catch(() => null), said = answer?.ok ? await answer.json() : null
     if (!said || said.error) { say(said?.error || 'The skill could not be read. Your message did not change.'); return null }
     if (!said.file) return said.text
     const whole = (await ichor.fileText(said.file))?.replaceAll('\r\n', '\n')

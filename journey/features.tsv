@@ -160,12 +160,12 @@ old.cli.worker	proven	Run work for Ichor on this machine	ichor worker --url --ke
 old.cli.worker-mac	dropped	Worker on a Mac	The worker and its report also run on macOS as a launchd agent.
 old.cli.workspace	proven	Workspaces and members	ichor workspace list, create, members, invite, revoke-member.
 old.composer.aside	proven	Write to people without waking the bot	A message marked aside is shown muted and never reaches the bot; it could be promoted later. HTTP and saved in the chat, no button in the last version.
-old.composer.attach-contents	open	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
+old.composer.attach-contents	proven	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
 old.composer.compact	proven	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
 old.composer.decision-reply	proven	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
 old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
 old.composer.effort	proven	Reasoning effort	Low, medium, high or extra high, stored with the model.
-old.composer.enter	open	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
+old.composer.enter	proven	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
 old.composer.images	proven	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
 old.composer.mention-file	proven	Mention a file with @	@ and part of a name lists up to 12 files of the project and inserts the path. Files that can hold secrets are left out.
 old.composer.mention-repo	proven	Mention a repository	@alias names one of the repositories of the project.
@@ -670,7 +670,7 @@ t3.command.side	dropped	Side chat with /side or /btw	Opens a side chat in the ri
 t3.composer.banners	proven	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
 t3.composer.code-block	proven	Code block inside the composer	Three backticks and Enter open a block with syntax colors. Enter keeps the indent, Tab and Shift+Tab indent the selected lines, and closing backticks plus Enter or two blank lines leave it.
 t3.composer.code-language	proven	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
-t3.composer.collapse	open	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
+t3.composer.collapse	proven	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
 t3.composer.copy-prompt-link	proven	Copy a prompt link of the draft	The command palette has 'Copy prompt link' and 'Copy prompt link with repo and model'. The prompt may have up to 8,000 characters.
 t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chips, attachments, model and options of each thread and each new thread are kept on this device and come back.
 t3.composer.draft-list	dropped	New-thread drafts stay as entries	A new thread with unsent content stays in the thread list as a draft until sent or discarded; the discard can be undone.
@@ -678,7 +678,7 @@ t3.composer.expand	proven	Large composer	The composer grows with its text and ca
 t3.composer.failed-send	proven	A failed message is not lost	When sending fails, the text and attachments go back into the composer. If a newer draft is there, a notice offers Copy message and the draft stays.
 t3.composer.focus-on-open	proven	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
 t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
-t3.composer.held-send	open	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
+t3.composer.held-send	proven	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
 t3.composer.hero	proven	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
 t3.composer.host-pick	dropped	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
 t3.composer.length-limit	proven	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
@@ -728,7 +728,7 @@ t3.context.provider-switch-context	proven	Carry the conversation to another prov
 t3.context.review-comment	proven	Comments on lines as chips	A comment on lines of a diff or file goes into the draft as a chip with the excerpt, up to 16,000 characters of text and 32,000 of diff, and is sent with the message.
 t3.context.sent-view	proven	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
 t3.context.terminal	proven	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
-t3.context.unknown	open	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.
+t3.context.unknown	proven	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.
 t3.desktop.app	proven	Desktop app	Installable app for macOS, Windows and Linux with its own window, icon and dock entry; remembers size and position.
 t3.desktop.apple-speech	native	Dictation of the operating system	macOS 26 transcribes on the device.
 t3.desktop.arch-warning	native	Warn about the wrong build	Tells when the Intel build runs on Apple Silicon and offers the right one.
@@ -923,7 +923,7 @@ t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a
 t3.git.push	proven	Push the branch	Pushes and sets the upstream; says when nothing is to push, HEAD is detached or the branch is behind.
 t3.git.push-hooks	dropped	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
 t3.history.recall	proven	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
-t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
+t3.history.recall-mentions	proven	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
 t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
 t3.install.one-line	proven	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
@@ -1068,7 +1068,7 @@ t3.mention.files	proven	Mention files and folders with @	@ and any part of a nam
 t3.mention.machines	proven	Mention a machine	@ offers your machines, so that the agent links or uses one.
 t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
 t3.mention.models	proven	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
-t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
+t3.mention.paste-thread-link	proven	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
 t3.mention.pull-requests	dropped	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
 t3.mention.threads	proven	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
@@ -1550,9 +1550,9 @@ t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat
 t3.settings.settings-file	proven	Settings in one JSON file	Server settings are a JSON file that can be edited by hand; changes apply live, only values other than defaults are written, unknown keys survive a downgrade, an unreadable file is named and does not reset everything.
 t3.settings.usage-direction	proven	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
 t3.settings.working-section	proven	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
-t3.skill.expand	open	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
+t3.skill.expand	proven	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
 t3.skill.invoke	proven	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
-t3.skill.slash	open	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).
+t3.skill.slash	proven	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).
 t3.skills.disable	proven	Hide a skill from agents	disabledSkills hides a skill by name for the machine or a project, also one that comes with the CLI (Claude, Codex, OpenCode).
 t3.skills.discover	proven	Skills from the machine and project	Skills in the folders of each provider, in the project (.claude/skills, .agents/skills, .gemini/skills) and in Claude plugins are found and listed per provider with description and scope.
 t3.skills.dollar-menu	proven	Use a skill with $	$ in the composer lists the skills of the chosen provider and inserts a chip; a setting also shows them in the / menu.
