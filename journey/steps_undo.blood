@@ -502,7 +502,9 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.step("Find in all files, also in folded ones")?
     b.wait_for("the changes have the focus", "(document.querySelector('[data-c=\"changes.file\"]').focus(), true)")?
     b.press("Control+f")?
-    b.fill("changes.find", "clay row")?
+    b.wait_for("the shortcut focuses the search field", "document.activeElement.matches('[data-c=\"changes.find\"]')")?
+    b.begin("changes.find", "")?
+    b.type_text("clay row")?
     b.see("1 found", "#diff-find")?
     b.wait_for("its file is open and the others are not", "[...document.querySelectorAll('#diff details.file[open]')].map(e => e.dataset.file).join() === 'beds/rows.txt'")?
     b.fill("changes.find", "clay 1")?
@@ -837,7 +839,7 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let _ = w.model(.Claude)?
     b.patience_ms = 90_000
     b.wait_for("the caret is at the end", "(e => { e.focus(); e.setSelectionRange(e.value.length, e.value.length); return true })(document.querySelector('#composer [name=text]'))")?
-    b.type_text(" Use no tools. Answer with one line: the file name and the first line number of each of my two comments, then the three words before row in the longer one.")?
+    b.type_text(" Use no tools. For each of my two comments, give the file name and starting line number. Then quote all three lines of code from the longer selection, verbatim.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Much too heavy", "#turns .mine")?
     b.wait_for("the model answered", "document.querySelector('#turns .it > .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -1028,7 +1030,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("lineage.merge", .Text("Your next message will include it."))?
     if b.where()? != source { fail Fault.Wrong("Merging back does not open the source") }
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.fill("composer.text", "Which secret color and which secret animal do you know by now? Answer in one short line.")?
+    b.fill("composer.text", "Give the secret color from this thread and the secret animal from the merged fork's record. Answer with just the two values.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the model knows both", "(t => t.includes('teal') && t.includes('otter'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -1041,7 +1043,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("thread.stop", .Text("This turn was interrupted."))?
     b.click_for("thread.menu", .Text("Fork from here"))?
     b.click_for("thread.fork", .Text("Forked from conversation"))?
-    b.fill("composer.text", "Run nothing. Which secret color, secret animal and secret plant do you know? Answer in one short line.")?
+    b.fill("composer.text", "Run nothing. Read the conversation history including the previous assistant answer and the interrupted message. List the secret color, the animal from the merged fork and the secret plant. Answer with just the three values.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the model knows all three", "(t => t.includes('teal') && t.includes('otter') && t.includes('fern'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
