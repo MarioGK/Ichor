@@ -472,6 +472,7 @@ priv fn side_checks(mut h: http.HtmlBuf, s: PullSeen) {
         if kit.safe_url(c.url) { kit.elem(mut h, "a", [("href", c.url.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "pull.check"), ("data-outside", "")], c.name) } else { kit.elem(mut h, "span", [], c.name) }
         kit.elem(mut h, "span", [("class", "muted small")], c.about)
         kit.end(mut h)
+        forge_log_box(mut h, s, c)
     }
     kit.close(mut h, "section")
 }
@@ -785,6 +786,7 @@ pub fn World.pull_see(mut w: World, q: Req) -> Reply needs { Change } {
             w.look_at_pull(ws, at, false)
         }
         "refresh" => w.look_at_pull(ws, at, true)
+        "job" => return w.want_forge_log(ws, at, q.at(4))
         "load" => {
             // The changes come first, and only then the page shows the new commit.
             let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Files { at: at.clone(), commit: "", more: "" } })

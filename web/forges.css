@@ -12,3 +12,6 @@
 .forge-account span, .forge-program code { overflow-wrap: anywhere; }
 .forge-program > .line { flex-wrap: wrap; }
 .forge-program > .line .grow { flex-basis: 9rem; }
+.forge-glab summary, .forge-job summary { cursor: pointer; min-height: 28px; padding-block: 4px; }
+.forge-glab[open] { flex-basis: 100%; }
+.forge-job pre { max-height: 22rem; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

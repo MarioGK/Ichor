@@ -69,6 +69,7 @@ pub struct PullSeen {
     pub pull: Pull = Pull {},
     pub time: PullTimeline = PullTimeline {},
     pub checks: Vec<PullCheck> = [],
+    pub logs: Map<str, str> = Map.new(),
     /// What decides about merging, and the stack that it belongs to, from the bottom to the top. See `merge_forge.blood`.
     pub merging: PullMerging = PullMerging {},
     pub stack: Vec<Pull> = [],
@@ -119,6 +120,7 @@ pub enum ForgeWork {
     People { at: PullRef, term: str },
     Matches { at: PullRef, sign: str, term: str },
     Artifacts { at: PullRef },
+    JobLog { at: PullRef, key: str, check: PullCheck },
     Media { at: PullRef, url: str },
     Act { at: PullRef, act: PullAct },
     /// What a watched pull request says now, for the link with this id.
@@ -184,6 +186,7 @@ priv fn job_key(j: ForgeJob) -> str {
         .People { at, term } => "people ${at.path()} $term"
         .Matches { at, sign, term } => "match ${at.path()} $sign$term"
         .Artifacts { at } => "artifacts ${at.path()}"
+        .JobLog { at, key, .. } => "job ${at.path()} $key"
         .Open { thread, .. } => "open $thread"
         .Companion { thread, .. } => "companion $thread"
         .Repos { host, term, list } => "repos $host $term $list"
@@ -412,7 +415,7 @@ pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
 
 priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
     match work {
-        .Read { at } | .Labels { at } | .Artifacts { at } => .Some(at.clone())
+        .Read { at } | .Labels { at } | .Artifacts { at } | .JobLog { at, .. } => .Some(at.clone())
         .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Media { at, .. } | .Act { at, .. } | .Watch { at, .. } | .TryStack { at, .. } => .Some(at.clone())
         _ => .None
     }
@@ -475,6 +478,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Matches { at, sign, term } => .Ok(.Fits(forge_matches(p, at.repo, sign, term)?))
         .Media { url, .. } => .Ok(.Media(fetch_media(p, url)?))
         .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
+        .JobLog { at, check, .. } => .Ok(.Told(other_log(p, seen_pull(p, at, seen)?, check, 200)?))
         .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
         .Companion { repo, .. } => .Ok(.Told(tanstack_companion(p, repo)?))
         .Open { repo, pull, .. } => {
@@ -655,7 +659,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
                     s.open = p.token.is_empty()
                     s.viewer = p.viewer.clone()
                 }
-                if s.pull.head_sha != pull.head_sha { s.artifacts = .None; s.artifact_error = "" }
+                if s.pull.head_sha != pull.head_sha { s.artifacts = .None; s.artifact_error = ""; s.logs.clear() }
                 s.pull = pull.clone()
                 s.time = story.clone()
                 s.checks = checks.clone()
@@ -716,6 +720,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             w.touch_pull(ws, at)
         }
         .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()); s.artifact_error = "" } }
+        .JobLog { at, key, .. } => if got is .Told(text) { w.forge_log_heard(ws, at, key, text) }
         .Act { at, act } => {
             if got is .Thread(t) {
                 w.edit_seen(ws, at) { mut s => for x in mut s.time.threads { if x.id == t.id { x.notes = t.notes.clone(); x.count = t.count; x.more = t.more.clone() } } }
@@ -837,6 +842,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
             w.touch_pull(ws, at)
         }
         .Artifacts { at } => w.edit_seen(ws, at) { mut s => s.artifact_error = why.clone() }
+        .JobLog { at, key, .. } => w.forge_log_heard(ws, at, key, why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }
