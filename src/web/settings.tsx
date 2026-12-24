@@ -1,7 +1,7 @@
 /** Settings of a workspace, of a room, and of this device and account. */
-import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import type { Project, Room, Routine, Tier } from "../types.ts"
-import { bloom, play, prefs, savePrefs, subscribePrefs } from "./effects.tsx"
+import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
 import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
 
@@ -97,9 +97,17 @@ export function RoomSettings({ room }: { room: Room }) {
   </>
 }
 
+const STRENGTH_CHOICES: readonly [Strength, string][] = [
+  ["none", "None"],
+  ["calm", "Calm"],
+  ["strong", "Strong"],
+  ["wild", "Wild"],
+]
+
 export function Device() {
   const live = useLive()
   const p = useSyncExternalStore(subscribePrefs, prefs)
+  const plateRef = useRef<HTMLDivElement>(null)
   const owner = live.me?.role !== "guest"
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -109,11 +117,95 @@ export function Device() {
   return <>
     <Top title="Settings" back="menu" label="Back to the menu" />
     <div className="page"><div className="column form">
-      <section><h2>When a quest is delivered</h2>
-        <label className="switch"><input type="checkbox" role="switch" checked={p.bloom} onChange={e => savePrefs({ bloom: e.target.checked })} />Show the bloom</label>
-        <label className="switch"><input type="checkbox" role="switch" checked={p.sound} onChange={e => { savePrefs({ sound: e.target.checked }); if (e.target.checked) play() }} />Play a soft sound on this device</label>
-        {p.sound && <label>How loud<input type="range" min={0} max={100} value={p.volume} onChange={e => savePrefs({ volume: Number(e.target.value) })} onPointerUp={() => play()} /></label>}
-        <button onClick={() => bloom("A quest is delivered")}>Show it once</button>
+      <section><h2>Effects and sound</h2>
+        <div className="effects-strength">
+          <span>Strength of effects</span>
+          <div className="strength-group" role="group" aria-label="Strength of effects">
+            {STRENGTH_CHOICES.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={p.strength === value}
+                onClick={() => savePrefs({ strength: value })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={p.sound}
+            onChange={e => {
+              const on = e.target.checked
+              noteUserGesture()
+              savePrefs({ sound: on })
+              if (on) playPreviewSound("taken")
+            }}
+          />
+          Play sounds on this device
+        </label>
+        {p.sound && (
+          <label className="effects-volume">
+            <span className="effects-volume-head">
+              <span>Loudness</span>
+              <output>{p.volume}%</output>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={p.volume}
+              aria-label="Loudness"
+              onChange={e => savePrefs({ volume: Number(e.target.value) })}
+              onPointerUp={() => playPreviewSound("task")}
+              onKeyUp={() => playPreviewSound("task")}
+            />
+          </label>
+        )}
+        <div ref={plateRef} className="sample-plate" aria-label="Sample quest card">
+          <div className="sample-plate-head">
+            <span className="face" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="32" height="32" xmlns="http://www.w3.org/2000/svg">
+                <rect width="64" height="64" rx="14" fill="#14161b" />
+                <path d="M32 10L48 32L32 54L16 32Z" fill="#d41328" />
+                <path d="M32 17L42 32L32 47L22 32Z" fill="#ff5565" opacity="0.55" />
+                <path d="M32 10L48 32L32 54L16 32Z" fill="none" stroke="#dde2eb" strokeWidth="2.5" />
+              </svg>
+            </span>
+            <div className="sample-plate-title">
+              <b>Quest 7: Sample card</b>
+              <small>Sable, level 4 — try any moment below</small>
+            </div>
+          </div>
+          <div className="sample-plate-way" data-way="" aria-hidden="true">
+            <span className="way-start" />
+            <span className="way-line filled" />
+            <span className="way-node done" data-n="1">1</span>
+            <span className="way-line filled" />
+            <span className="way-node active" data-n="2">2</span>
+            <span className="way-line" />
+            <span className="way-node" data-n="3">3</span>
+            <span className="way-line" />
+            <span className="way-goal" data-goal="" />
+          </div>
+        </div>
+        <div className="moment-grid" role="group" aria-label="Try each moment">
+          {MOMENTS.map(m => (
+            <button
+              key={m.name}
+              type="button"
+              onClick={() => {
+                noteUserGesture()
+                sampleMoment(m.name, plateRef.current)
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
       </section>
       {owner && <section><h2>Add a workspace</h2>
         <form className="stack" onSubmit={add}>

@@ -1,6 +1,7 @@
 /** The documents of the server, live. */
 import { useSyncExternalStore } from "react"
-import type { Change, Docs, Kind, Message, Quest, User } from "../types.ts"
+import type { Change, Docs, Kind, Leader, Message, Quest, Task, User } from "../types.ts"
+import type { MomentDetail } from "./effects/types.ts"
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -22,6 +23,13 @@ export type State = All & {
   first: Record<string, boolean>
   version: string
 }
+export type LiveHello = {
+  reconnect: boolean
+  feast: number | undefined
+  delivered: Quest[]
+  newlyDelivered: Quest[]
+}
+
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
 type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
 
@@ -48,11 +56,84 @@ function flush() {
   for (const f of listeners) f()
 }
 
-const feasts = new Set<(q: Quest) => void>()
-/** Calls `f` when a quest gets delivered while the page is open. */
-export const onDelivered = (f: (q: Quest) => void) => (feasts.add(f), () => void feasts.delete(f))
-function compare(old: Quest | undefined, q: Quest) {
-  if (old && old.state !== "delivered" && q.state === "delivered") for (const f of feasts) f(q)
+// --- Moment and unseen-delivery hooks ---
+
+let greeted = false
+let liveMe: User | undefined
+const momentListeners = new Set<(m: MomentDetail) => void>()
+const helloListeners = new Set<(h: LiveHello) => void>()
+const feastListeners = new Set<(feast: number) => void>()
+
+export const onMoment = (f: (m: MomentDetail) => void) => {
+  momentListeners.add(f)
+  return () => { momentListeners.delete(f) }
+}
+export const onHello = (f: (h: LiveHello) => void) => {
+  helloListeners.add(f)
+  return () => { helloListeners.delete(f) }
+}
+export const onFeastUpdate = (f: (feast: number) => void) => {
+  feastListeners.add(f)
+  return () => { feastListeners.delete(f) }
+}
+
+/** Reads the current user's feast watermark from the live user document first, then hello.me. */
+export function currentFeast(): number | undefined {
+  if (!liveMe) return undefined
+  const docFeast = maps.user.get(liveMe.id)?.feast
+  return docFeast !== undefined ? docFeast : liveMe.feast
+}
+
+function emitMoment(m: MomentDetail) {
+  for (const f of momentListeners) f(m)
+}
+
+function compareQuest(old: Quest | undefined, q: Quest) {
+  const leaderName = q.hero ? maps.leader.get(q.hero)?.name : undefined
+  if (!old) {
+    emitMoment({ name: "posted", questId: q.id, questN: q.n, questTitle: q.title })
+    if (q.state === "planning") {
+      emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
+    } else if (q.state === "delivered") {
+      emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
+    }
+    return
+  }
+  if (old.state === "posted" && q.state === "planning") {
+    emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
+  }
+  if (old.state !== "judging" && q.state === "judging") {
+    emitMoment({ name: "judge", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state === "judging" && q.state === "working") {
+    emitMoment({ name: "back", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state !== "asking" && q.state === "asking") {
+    emitMoment({ name: "asks", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
+  }
+  if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) {
+    emitMoment({ name: "passed", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state !== "delivered" && q.state === "delivered") {
+    emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
+  }
+  if (old.state !== "stuck" && q.state === "stuck") {
+    emitMoment({ name: "stuck", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
+  }
+}
+
+function compareTask(old: Task | undefined, t: Task) {
+  if (old?.state !== "done" && t.state === "done") {
+    const q = maps.quest.get(t.quest)
+    emitMoment({ name: "task", questId: t.quest, questN: q?.n, taskN: t.n, taskTitle: t.title })
+  }
+}
+
+function compareLeader(old: Leader | undefined, l: Leader) {
+  if (old && l.level > old.level) {
+    const questId = l.quest ?? old.quest ?? l.done?.at(-1)
+    emitMoment({ name: "level", leaderId: l.id, leaderName: l.name, level: l.level, questId })
+  }
 }
 
 /** What else must not be cut off by loading a new version, such as a file on its way up. */
@@ -87,14 +168,35 @@ function take(m: Incoming) {
     if (version && version !== m.hello) update()
     else version = m.hello
     set({ version })
+
+    const reconnect = greeted
+    const oldQuests = maps.quest
+    greeted = true
+
     for (const k of names) {
-      const old = maps[k]
       const next = new Map(((m.docs[k] ?? []) as { id: string }[]).map(d => [d.id, d]))
-      if (k === "quest" && now.seen) for (const q of next.values()) compare(old.get(q.id) as Quest | undefined, q as Quest)
       ;(maps as any)[k] = next
       dirty.add(k)
     }
-    set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {} })
+
+    if (m.me) {
+      const doc = maps.user.get(m.me.id)
+      liveMe = doc ? { ...m.me, feast: doc.feast ?? m.me.feast } : m.me
+    } else {
+      liveMe = undefined
+    }
+
+    set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {} })
+
+    const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
+    const newlyDelivered = reconnect
+      ? delivered.filter(q => {
+          const prev = oldQuests.get(q.id)
+          return prev !== undefined && prev.state !== "delivered"
+        })
+      : []
+    const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
+    for (const f of helloListeners) f(helloInfo)
   } else if ("wrong" in m) wrong(m.wrong)
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
   else if ("invite" in m) set({ invite: m.invite })
@@ -108,8 +210,20 @@ function take(m: Incoming) {
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) map.delete(m.gone)
     else {
-      if (m.kind === "quest") compare(map.get(m.doc.id) as Quest | undefined, m.doc)
+      const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
+      if (m.kind === "user" && liveMe && m.doc.id === liveMe.id) {
+        liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
+        set({ me: liveMe })
+        if (typeof m.doc.feast === "number") {
+          for (const f of feastListeners) f(m.doc.feast)
+        }
+      }
+      if (greeted) {
+        if (m.kind === "quest") compareQuest(old as Quest | undefined, m.doc)
+        else if (m.kind === "task") compareTask(old as Task | undefined, m.doc)
+        else if (m.kind === "leader") compareLeader(old as Leader | undefined, m.doc)
+      }
     }
     dirty.add(m.kind)
     set({})
