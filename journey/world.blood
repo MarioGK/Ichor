@@ -463,6 +463,27 @@ pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.I
     }
 }
 
+/// Age only the time of a real tools/list response in the journey's stopped database.
+pub fn World.age_mcp(w: World, name: str, minutes: u64) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    for row in w.documents("connections")? {
+        let c = std.json.decode<brain.Connection>(row) ?? continue
+        if c.name != name { continue }
+        c.checked = brain.now() - minutes * 60_000
+        provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+            provide { http.ClientFetch(LOCAL) } {
+                provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                    let table: store.Table<brain.Connection> = store.Table.new()
+                    table.put(c.clone())
+                    while (store.Db.send() catch { _ => fail Fault.Wrong("Cannot age the test server list") }) > 0 {}
+                }
+            }
+        }
+        return
+    }
+    fail Fault.Wrong("Missing test server $name")
+}
+
 /// Writes people and sessions into the database. The brain must not run meanwhile. The cookie of a session is `word`, and
 /// its id is made here.
 pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str, brain.Session)>, links: Vec<(str, brain.Pairing)> = []) needs { Drive } fails { Fault } {

@@ -266,7 +266,8 @@ pub fn mcp_called(result: str) -> Called {
         text = cut_text(all, RESULT_TEXT)
         missing = all.len() - std.num.min(all.len(), text.len())
     }
-    if missing > 0 { text.push("\n[Cut here. $missing more bytes are not shown. Ask for less, for example with a filter or one page.]") }
+    // Some providers keep only the start of a long result in their conversation log.
+    if missing > 0 { text = "[Cut here. $missing more bytes are not shown. Ask for less, for example with a filter or one page.]\n$text" }
     if text.is_empty() && blocks.is_empty() { text = "Done. The server sent nothing back." }
     if blocks.is_empty() { return Called { text, failed } }
     let content = ""

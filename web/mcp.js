@@ -127,11 +127,11 @@
         large.textContent = full() ? 'Exit full screen' : 'Full screen'
         if (ready) send({method: 'ui/notifications/host-context-changed', params: context()})
       }
-      this.stop = (reason = '') => {
+      this.stop = (reason = '', unloading = false) => {
         if (signal.aborted) return
         abort.abort()
         checks.clear()
-        if (hasContext) fetch(base + 'close', {method: 'POST', body: new URLSearchParams({document: proof}), keepalive: true}).catch(() => {})
+        if (hasContext) fetch(base + 'close', {method: 'POST', body: new URLSearchParams({document: proof}), keepalive: unloading}).then(r => r.text()).catch(() => {})
         port?.close()
         question?.close('no')
         if (full()) box.hidePopover()
@@ -226,7 +226,7 @@
         })
         port.postMessage(check)
       }, {signal})
-      addEventListener('pagehide', () => this.stop(), {signal})
+      addEventListener('pagehide', () => this.stop('', true), {signal})
       box.append(frame)
     }
     disconnectedCallback() { this.stop?.() }

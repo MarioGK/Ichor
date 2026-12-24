@@ -50,6 +50,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.end_feature(move switches)
     b.feature("MCP sign-in in a thread")
     let signin = try mcp_signin(mut b, w, base)
+    let dismissed = signin.is_ok()
     b.end_feature(move signin)
     b.feature("Finding servers and skills")
     let found = try mcp_found(mut b, w, base)
@@ -68,7 +69,8 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.end_feature(move worker)
     b.feature("Command servers")
     b.patience_ms = 120_000
-    mcp_program_steps(mut b, w, mcp_live_model(w)?)?
+    let model = mcp_live_model(w)?
+    mcp_program_steps(mut b, mut w, model, dismissed)?
 }
 
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
@@ -101,6 +103,18 @@ priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     mcp_tool_result(mut b, "Deleted inventory.txt.")?
     b.wait_for("the file turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     if (std.sys.Fs.exists(file) ?? true) || (std.sys.Fs.read_text("${w.folder}/workers/data/scratch/$thread/stock.txt") ?? "").trim() != "ripe pears" { fail Fault.Wrong("Unexpected files after the worker finished") }
+    b.step("The edit limit and the folder boundary apply to model file tools")?
+    let edits: Vec<str> = []
+    for n in 0..51 { edits.push("{\"old_text\":\"p$n!\",\"new_text\":\"p${n+1}!\"}") }
+    std.sys.write_text(file, "p0!") catch { e => fail Fault.Wrong("write inventory: $e") }
+    let batch = std.text.join(edits, ",")
+    b.fill("composer.text", "Use only noe tools. Call edit_file via tool_call on inventory.txt with this exact edits array of 51 replacements: [$batch]. This is intentionally too many. Next send the same via tool_call omitting the last edit, so it has exactly 50 replacements. Then call read_file via tool_call on ../inventory.txt to verify the relative path is rejected. Do not use native tools. End with ONLY LIMITS.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    mcp_tool_result(mut b, "Give 1 to 50 edits")?
+    mcp_tool_result(mut b, "Stay inside the folder.")?
+    b.see("LIMITS", "#turns .it .md")?
+    if (std.sys.Fs.read_text(file) ?? "") != "p50!" { fail Fault.Wrong("Expected exactly fifty replacements") }
+    b.proves("old.tools.files")
 }
 
 priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
@@ -208,7 +222,7 @@ priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fai
     b.proves("t3.mcp.project-scope")
 }
 
-priv fn mcp_program_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: bool) needs { Drive } fails { Fault } {
     b.step("An MCP command expands its settings and starts on first use")?
     let path = "${w.folder}/orchard.py"
     let log = "${w.folder}/orchard.log"
@@ -260,6 +274,50 @@ priv fn mcp_program_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     b.open(orchard)?
     b.click_for("connection.eager", .Text("Start with every session"))?
     b.proves("t3.mcp.eager")
+    if dismissed {
+        b.open("${w.origin}/t/th_counter")?
+        b.gone("Sign in to the_door")?
+        b.proves("t3.tools-settings.mcp-eager")
+    }
+    b.step("A command that stopped working names the provider and the thread that called it")?
+    std.sys.Fs.remove(path) catch { e => fail Fault.Wrong("remove program: $e") }
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Use noe tool_call once with name orchard__aisle_1 and arguments '{}'. Do not retry or fix anything. Report the error.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let failed = b.where()?
+    mcp_tool_result(mut b, "did not start")?
+    b.open(orchard)?
+    b.see("Failed to start in", "#connection")?
+    b.click_for("connection.failed", .Page("/t/th_"))?
+    if b.where()? != failed { fail Fault.Wrong("The server points to a different conversation") }
+    std.sys.write_text(path, ORCHARD_SERVER) catch { e => fail Fault.Wrong("restore program: $e") }
+    b.open(orchard)?
+    b.click_for("connection.test", .Sends("/test"))?
+    b.see("Works", "#connection")?
+    b.gone("Failed to start in", "#connection")?
+    b.proves("t3.mcp.test-state")
+    let end = ticks() + 5000
+    while (std.sys.Fs.read_text("$log.ends") ?? "").lines().len() < (std.sys.Fs.read_text(log) ?? "").lines().len() {
+        if ticks() > end { fail Fault.Wrong("A command server did not see the end of its session") }
+        nap(100)
+    }
+    for age in [16u64, 241u64] {
+        b.step("Renew the cached command list at $age minutes")?
+        b.open("about:blank")?
+        w.stop_brain()?
+        w.age_mcp("orchard", age)?
+        w.start_brain()?
+        let starts = (std.sys.Fs.read_text(log) ?? "").len()
+        b.open(w.origin)?
+        b.choose("composer.model", model)?
+        b.fill("composer.text", "Use t3_tool_search to find the tool described as Select a basket. Return just its name, no other calls.")?
+        b.click_for("composer.send", .Page("/t/th_"))?
+        mcp_tool_result(mut b, "basket_id")?
+        b.see("orchard__choose", "#turns .it .md")?
+        if (std.sys.Fs.read_text(log) ?? "").len() <= starts { fail Fault.Wrong("No refresh after $age minutes") }
+    }
+    b.proves("t3.mcp.lazy-start")
 }
 
 priv const ORCHARD_SERVER: str = r#"
@@ -282,6 +340,7 @@ for line in sys.stdin:
         match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA_TOKEN') and os.getenv('AREA_TOKEN') else 'Missing region'
         text='{}: {} basket {} of {}'.format(match,choice,msg['params']['arguments']['basket_id'],os.getenv('FRUIT'))
         say(i,result=dict(content=[dict(type='text',text=text)]))
+with open(sys.argv[1]+'.ends', 'a') as log: print('end',file=log)
 "#
 
 priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fails { Fault } {

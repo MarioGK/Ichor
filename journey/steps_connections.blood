@@ -378,6 +378,7 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.proves("t3.mcp.add-command")
     b.proves("t3.mcp.add-http")
     b.see("Boil Wombat water.", "#turns")?
+    b.step("The provider shows where a long result was cut")?
     b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 
