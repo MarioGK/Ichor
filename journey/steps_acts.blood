@@ -65,6 +65,14 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let files = try acts_files(mut b, w)
     b.end_feature(move files)
 
+    b.feature("The list of models by key, and where the focus goes")
+    let picker = try acts_picker(mut b, w)
+    b.end_feature(move picker)
+
+    b.feature("Usage by key")
+    let usage = try acts_usage(mut b, w)
+    b.end_feature(move usage)
+
     b.feature("Actions of a project by key")
     let scripts = try acts_scripts(mut b, w, project)
     b.end_feature(move scripts)
@@ -117,7 +125,13 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.press("Escape")?
     b.wait_for("Escape stopped it", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.open("${w.origin}/p/$project")?
-    for go in [("Control+Shift+m", "composer.model"), ("Control+Shift+e", "composer.effort"), ("Control+Shift+a", "composer.mode"), ("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
+    for go in [("Control+Shift+m", "model-picker"), ("Control+Shift+e", "effort-picker")] {
+        b.press(go.0)?
+        b.wait_for("${go.0} opens its list", "!!document.querySelector('#${go.1}:popover-open')?.contains(document.activeElement)")?
+        b.press("Escape")?
+        b.wait_for("and Escape closes it", "!document.querySelector('#${go.1}:popover-open')")?
+    }
+    for go in [("Control+Shift+a", "composer.mode"), ("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
         b.press(go.0)?
         b.wait_for("${go.0} goes to ${go.1}", "$focus === '${go.1}'")?
         // Its list is open. Escape closes it and leaves the choice.
@@ -125,14 +139,15 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     }
     b.press("Control+Shift+l")?
     b.wait_for("the worktree of the last thread is chosen", "document.querySelector('[data-c=\"composer.existing-worktree\"]').value === '$first'")?
-    let effort = "document.querySelector('#composer [name=effort]')"
+    let effort = "document.querySelector('[data-c=\"composer.effort\"]').value"
     tools_model(mut b, "claude/haiku")?
     b.wait_for("the message has the focus", "(e => (e.focus(), true))(document.querySelector('#composer [name=text]'))")?
-    b.wait_for("remember the effort", "(window.was = $effort.selectedIndex) >= 0")?
     b.press("Control+Shift+.")?
-    b.wait_for("one step more", "$effort.selectedIndex === window.was + 1")?
+    let more = b.words_of(effort)?
     b.press("Control+Shift+,")?
-    b.wait_for("and one less", "$effort.selectedIndex === window.was")?
+    b.wait_for("one step less", "$effort && $effort !== '$more'")?
+    b.press("Control+Shift+.")?
+    b.wait_for("and one more", "$effort === '$more'")?
     b.open(w.origin)?
     b.press("Control+Shift+h")?
     b.wait_for("the server", "$focus === 'composer.host'")?
@@ -375,6 +390,71 @@ priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("the lamp is out", "finder.hit")?
     b.press("Escape")?
     b.proves("t3.keys.files-search")
+}
+
+priv const PICKED_SIDE: str = "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value"
+priv const PICKER_ROWS: str = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())"
+
+priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let focus = "document.activeElement.dataset.c"
+    b.step("Numbers, arrows and the keys for providers work in the open list of models")?
+    b.open("${w.origin}/t/th_act_01")?
+    b.press("Control+Shift+m")?
+    b.wait_for("the list is open", "!!document.querySelector('#model-picker:popover-open')")?
+    b.press("Control+Shift+ArrowDown")?
+    b.press("Control+Shift+ArrowDown")?
+    b.wait_for("only Claude", "$PICKED_SIDE === 'claude/' && $PICKER_ROWS.every(e => e.dataset.side === 'claude/')")?
+    b.press("Control+Shift+ArrowUp")?
+    b.wait_for("the favorites before it", "$PICKED_SIDE === 'favorites'")?
+    b.press("Control+Shift+ArrowDown")?
+    b.wait_for("Claude again", "$PICKED_SIDE === 'claude/'")?
+    b.press("ArrowLeft")?
+    b.wait_for("left goes to the providers", "$focus === 'picker.side'")?
+    b.press("ArrowRight")?
+    b.wait_for("right goes back to the models", "$focus === 'picker.find'")?
+    b.press("ArrowRight")?
+    b.wait_for("and on to the efforts", "['picker.effort', 'picker.option'].includes($focus)")?
+    b.press("Escape")?
+    for i in [2u64, 1] {
+        b.press("Control+Shift+m")?
+        b.press("Control+Shift+ArrowDown")?
+        b.press("Control+Shift+ArrowDown")?
+        b.wait_for("only Claude", "$PICKED_SIDE === 'claude/'")?
+        let wanted = b.words_of("$PICKER_ROWS[${i - 1}].value")?
+        b.press("Control+$i")?
+        b.wait_for("the row with the number $i is chosen, and the message has the focus", "document.querySelector('[data-c=\"composer.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open') && $focus === 'composer.text'")?
+    }
+    b.proves("t3.keys.model-picker")
+
+    b.step("The palette gives the focus back, and numbers choose in it")?
+    b.press("Control+k")?
+    b.press("Escape")?
+    b.wait_for("the message has the focus again", "$focus === 'composer.text'")?
+    b.open("${w.origin}/asks")?
+    b.wait_for("a control of the menu has the focus", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"side.asks\"]'))")?
+    b.press("Control+k")?
+    b.press("Escape")?
+    b.wait_for("it has the focus again", "$focus === 'side.asks'")?
+    b.press("Control+k")?
+    b.fill("palette.search", "lamp")?
+    b.wait_for("two threads fit", "document.querySelectorAll('#matches [data-c=\"palette.thread\"]').length > 1")?
+    let second = b.words_of("document.querySelectorAll('#matches .item')[1].getAttribute('href')")?
+    b.press("Control+2")?
+    at_page(mut b, second)?
+    // That a terminal leaves the focus with somebody who writes is in the steps before.
+    b.proves("t3.a11y.focus-return")
+}
+
+priv fn acts_usage(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("One key opens Usage, and there keys choose what it shows and for how long")?
+    b.open("${w.origin}/asks")?
+    b.press("Control+u")?
+    at_page(mut b, "/settings/usage")?
+    for go in [("t", "tokens"), ("c", "cost"), ("Control+Shift+1", "day"), ("Control+Shift+2", "week"), ("Control+Shift+3", "month"), ("Control+Shift+4", "quarter"), ("l", "limits")] {
+        b.press(go.0)?
+        b.wait_for("${go.0} shows ${go.1}", "document.querySelector('[data-c=\"usage.${go.1}\"]')?.getAttribute('aria-pressed') === 'true'")?
+    }
+    b.proves("t3.keys.usage")
 }
 
 priv fn acts_scripts(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {

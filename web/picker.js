@@ -310,7 +310,7 @@
   document.addEventListener('change', e => { if (box() && (e.target === field('model') || e.target === field('effort')) && told !== `${field('model').value} ${field('effort').value}`) show() })
   document.addEventListener('keydown', e => {
     if (!box() || e.isComposing) return
-    const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
+    const mod = e.ctrlKey || e.metaKey
     if (open('effort-picker') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
       const all = [...document.querySelectorAll('#effort-picker button')], at = all.indexOf(document.activeElement)
       e.preventDefault()
@@ -320,8 +320,7 @@
     if (!open('model-picker')) return
     const find = part('.picker-find'), inSides = e.target.matches('[data-c="picker.side"]'), inFind = e.target === find
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (mod && !e.shiftKey && /^[1-9]$/.test(e.key)) { stop(); take(shownRows()[e.key - 1]) }
-    else if (e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { stop(); turn(e.key === 'ArrowDown' ? 1 : -1) }
+    if (e.shiftKey && !mod && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { stop(); turn(e.key === 'ArrowDown' ? 1 : -1) }
     else if (inSides && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { stop(); turn(e.key === 'ArrowDown' ? 1 : -1); part('[data-c="picker.side"][aria-selected="true"]').focus() }
     else if (inSides && e.key === 'ArrowRight') { stop(); find.focus() }
     else if (inFind && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -338,6 +337,9 @@
   const effort = by => step(Number(by))
   effort.can = () => !!box() && efforts().length > 0
   noe.commands.effort = effort
+  // The numbers beside the rows, and the providers.
+  noe.commands.pickModel = Object.assign(n => take(shownRows()[n - 1]), { can: n => open('model-picker') && !!shownRows()[n - 1] })
+  noe.commands.pickProvider = Object.assign(by => turn(Number(by)), { can: () => open('model-picker') })
   noe.slash.model = () => { if (box()) document.getElementById('model-picker').showPopover() }
 
   noe.slash['clean-dictation'] = async form => {

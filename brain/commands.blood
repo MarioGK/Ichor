@@ -132,6 +132,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.promptLinkFull", group: "Composer", name: "Copy prompt link with repo and model", act: "run:promptLink:full", words: "share url draft project", sign: "out/blue" },
         Command { id: "composer.attach", group: "Composer", name: "Attach files", act: "click:composer.attach", words: "upload picture", sign: "file/sky" },
         Command { id: "modelPicker.toggle", group: "Composer", name: "Choose the model", keys: [("mod+shift+m", FREE)], act: "show:composer.model", words: "provider", sign: "spark/violet" },
+        Command { id: "modelPicker.previousProvider", group: "Composer", name: "Provider before in the list of models", keys: [("mod+shift+arrowup", "modelPickerOpen")], act: "run:pickProvider:-1", quiet: true },
+        Command { id: "modelPicker.nextProvider", group: "Composer", name: "Next provider in the list of models", keys: [("mod+shift+arrowdown", "modelPickerOpen")], act: "run:pickProvider:1", quiet: true },
         Command { id: "composer.effort", group: "Composer", name: "Choose the effort", keys: [("mod+shift+e", FREE)], act: "show:composer.effort", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.increaseEffort", group: "Composer", name: "More effort", keys: [("ctrl+shift+.", CALM)], act: "run:effort:1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.decreaseEffort", group: "Composer", name: "Less effort", keys: [("ctrl+shift+,", CALM)], act: "run:effort:-1", words: "thinking reasoning", sign: "brain/pink" },
@@ -191,6 +193,7 @@ pub fn commands() -> Vec<Command> {
     ]
     for i in 1..=9 {
         all.push(Command { id: "thread.jump.$i", group: "Threads", name: "Thread $i of the menu", keys: [("mod+$i", "isDesktop && !modelPickerOpen"), ("alt+shift+$i", FREE)], act: "run:jump:$i", quiet: true })
+        all.push(Command { id: "modelPicker.jump.$i", group: "Composer", name: "Model $i of the open list", keys: [("mod+$i", "modelPickerOpen")], act: "run:pickModel:$i", quiet: true })
         all.push(Command { id: "project.jump.$i", group: "Navigation", name: "Project $i of the menu", keys: [("alt+$i", "!terminalFocus && !questionOpen")], act: "run:projectJump:$i", quiet: true })
         all.push(Command { id: "workspace.jump.$i", group: "Workspaces", name: "Workspace $i", keys: [("g $i", "")], act: "run:workspace:$i", quiet: true })
     }
