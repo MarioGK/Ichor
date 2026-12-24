@@ -64,7 +64,7 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("the message has its name", message_has("[MOON_KEY]"))?
     b.proves("t3.secrets.slash-secret")
     b.fill("composer.text", "Look at ")?
-    b.click_for("composer.attach-menu", .Text("Secret"))?
+    b.click_for("composer.more", .Text("Secret"))?
     b.click_for("attach.secret", .Text("MOON_KEY"))?
     b.click_for("attach.secret-new", .Text("The message only has this."))?
     b.fill("add-key.name", "STAR_KEY")?

@@ -368,7 +368,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("the draft is hidden", "$hidden.some(y => y.includes('beta@example.com'))")?
     b.click_for("composer.send", .Sends("/say"))?
     asked_long(mut b, "the model got the hidden word", "[...document.querySelectorAll('#turns .it:not(.mine) .md')].some(e => e.innerText.includes('beta@example.com'))")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.proves("t3.access.broadcast")
     b.open("${w.origin}/settings/look")?
     b.click("look.private")?
