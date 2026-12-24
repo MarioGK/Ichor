@@ -113,6 +113,8 @@ pub fn World.charge_act(mut w: World, q: Req) -> Reply needs { Change } {
         let .Some(c) = w.charges.rows.get_cloned(q.at(4)) else { return .Missing }
         if c.workspace != q.workspace { return .Missing }
         w.charges.drop(c.id)
+        w.count_spent()
+        w.touch("fleet")
         return .Go("/settings/usage")
     }
     let f = try { ChargeFields.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "charge", message } }
@@ -190,7 +192,7 @@ pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, ichor_t
         for i in 0..std.num.min(20u64, mine.len()) {
             let c = mine[i].clone()
             kit.div(mut h, "line work-row")
-            kit.elem(mut h, "span", [("class", "grow")], "${c.tool}${if c.model.is_empty() { "" } else { ", ${c.model}" }}")
+            kit.elem(mut h, "span", [("class", "grow")], "${c.tool}${if c.provider.is_empty() { "" } else { ", ${c.provider}" }}${if c.model.is_empty() { "" } else { ", ${c.model}" }}")
             kit.elem(mut h, "span", [("class", "muted small num")], "${money(c.micros)}, ${ago(c.at, now())}${if c.from.starts_with("server:") { ", from ${w.server_name(c.from[7..c.from.len()].clone())}" } else { "" }}")
             kit.button(mut h, "charge.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/usage/charge/remove/${c.id}", question: "Take this charge of ${money(c.micros)} back?" })
             kit.end(mut h)

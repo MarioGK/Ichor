@@ -64,7 +64,7 @@ priv fn watch_choice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("host-set.save", .Any)?
     let got = watch_new_thread(mut b, w, "", "Say hello again")?
     if got != "Spare server" { fail Fault.Wrong("$got got the thread although the other one is preferred") }
-    for row in ["t3.environments.load-weights", "t3.providers.load-balancing"] { b.proves(row) }
+    b.proves("t3.providers.load-balancing")
     open_server(mut b, w, "Work server")?
     b.choose("host-set.weight", "Normal")?
     b.click_for("host-set.save", .Any)?
@@ -89,6 +89,8 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     let _ = b.start_thread(w, "Harbor", "Reply with the word ANCHORAGE only.", model)?
     b.wait_for("the idle worker took the new project thread", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     move_word(mut b, "anchorage")?
+    // Both have the preference Normal again, so only the room counts.
+    b.proves("t3.environments.load-weights")
     b.proves("t3.environments.load-balance")
 
     b.step("A turn pinned to a full server waits and starts when its slot is released")?

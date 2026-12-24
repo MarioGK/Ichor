@@ -36,10 +36,6 @@ priv fn ways_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
     let other = w.direct(by_cookie(w.cookie), .Get, "/settings/servers")?
     if !other.text.contains("Bot server") || !other.text.contains("Work server") { fail Fault.Wrong("another client does not get the same servers") }
-    // The brain has no program of a provider and no folder of a thread: everything runs on the two servers.
-    let runs = move_shell(w, w.folder, "ls brain/data")?
-    for name in ["projects", "scratch", "bots"] { if runs.split("\n").contains(name) { fail Fault.Wrong("the brain keeps a folder of threads: $runs") } }
-    b.proves("t3.environments.local-off")
 }
 
 priv fn ways_map(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -143,10 +139,18 @@ priv fn ways_routes(mut b: Browser, mut w: World) -> str needs { Drive } fails {
     open_server(mut b, w, "Quay")?
     b.click_for("route.find", .Text(near.clone()))?
     b.wait_for("both answer as this Ichor", "[...document.querySelectorAll('#routes .route')].filter(r => r.innerText.includes('Found by itself')).length === 2")?
-    b.proves("t3.environments.route-discovery")
     b.fill("route.url", "https://example.com")?
     b.click_for("route.add", .Text("tries this address"))?
-    b.wait_for("a strange address does not join", "document.querySelectorAll('#routes .route').length === 2")?
+    b.patience_ms = 90_000
+    nap(3000)
+    b.wait_for("a strange address does not join", "document.querySelectorAll('#routes .route').length === 2 && !document.querySelector('#routes').innerText.includes('example.com')")?
+    b.proves("t3.environments.route-discovery")
+    let third = w.origin.replace("127.0.0.1", "localhost")
+    b.fill("route.url", third)?
+    b.click_for("route.add", .Text("tries this address"))?
+    b.wait_for("an address by hand joins when this Ichor answers there", "[...document.querySelectorAll('#routes .route')].some(r => r.innerText.includes(${quoted(third)}) && r.innerText.includes('Added by hand') && r.innerText.includes('It answers.'))")?
+    b.pick("route.remove", third, .Any)?
+    b.wait_for("it is out of the list", "document.querySelectorAll('#routes .route').length === 2")?
 
     b.step("Put the other address first: the server changes to it when nothing runs")?
     b.pick("route.up", near, .Any)?
@@ -155,19 +159,36 @@ priv fn ways_routes(mut b: Browser, mut w: World) -> str needs { Drive } fails {
     b.look("ways-routes")?
 
     b.step("That address fails: the next one takes over, and gives back later")?
+    let shell = b.start_thread(w, "-", "Run exactly this shell command once and wait for it to end: sleep 400", "claude/${w.model(.Claude)?}", ["--server", "Quay"])?
+    b.see("sleep 400", "#turns")?
+    let worker = w.agent_pid("${w.folder}/quay/data")?
+    open_server(mut b, w, "Quay")?
     w.stop_near()?
     b.wait_for("the other one is in use", "(r => r.innerText.includes(${quoted(w.origin)}) && r.innerText.includes('In use'))([...document.querySelectorAll('#routes .route')][1])")?
     b.wait_for("the server is connected", "document.querySelector('#host h3').innerText === 'Connected'")?
+    b.click_for("route.find", .Text("This server cannot reach it"))?
+    ways_unbroken(mut b, w, shell, worker)?
+    open_server(mut b, w, "Quay")?
     w.start_near_again()?
     b.patience_ms = 130_000
     b.wait_for("the better one is in use again", "(r => r.innerText.includes(${quoted(near)}) && r.innerText.includes('In use'))(document.querySelector('#routes .route'))")?
+    ways_unbroken(mut b, w, shell, worker)?
+    b.click_for("thread.stop", .Any)?
     b.proves("t3.environments.route-failover")
+    open_server(mut b, w, "Quay")?
     b.click_for("route.down", .Any)?
     b.pick("route.remove", near, .Any)?
     b.wait_for("one is left", "document.querySelectorAll('#routes .route').length === 1")?
     b.proves("t3.environments.routes")
     b.wait_for("it is back", "document.querySelector('#host h3').innerText === 'Connected'")?
     near
+}
+
+/// The turn of this thread still runs in the same agent, although the server changed its address.
+priv fn ways_unbroken(mut b: Browser, w: World, thread: str, worker: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/t/$thread")?
+    b.wait_for("the turn goes on", "!!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if w.agent_pid("${w.folder}/quay/data")? != worker { fail Fault.Wrong("the agent was started again while a turn ran") }
 }
 
 /// A second browser origin has no session. Sign in there through Caddy and reach the worker through Ichor.
@@ -205,6 +226,10 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = b.start_thread(w, "-", "Use no tool. Reply only with READY.", model)?
     move_word(mut b, "ready")?
     move_done(mut b)?
+    // The turn ran on a server. The brain has no folder of a thread.
+    let runs = move_shell(w, w.folder, "ls brain/data")?
+    for name in ["projects", "scratch", "bots"] { if runs.split("\n").contains(name) { fail Fault.Wrong("the brain keeps a folder of threads: $runs") } }
+    b.proves("t3.environments.local-off")
     b.fill("composer.text", "This is a test of your Ichor tools. Call fleet_status, list_servers, read_server with server \"Quay\", then set_server with server \"Quay\", name \"Old quay\", threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
     b.click_for("composer.send", .Sends("/say"))?
     let thread = b.where()?

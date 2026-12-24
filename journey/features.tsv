@@ -237,7 +237,7 @@ old.events.replay	proven	Send an event again	Replay a recorded run or delivery.
 old.events.scripts	dead	Event handlers in TypeScript	Files in .ichor/events with on(type, filter, callback) and calls such as dispatch, comment, label, merge request, wait and ask; run in a sandbox with limits.
 old.events.wait	proven	Wait for an event with a limit	A handler sleeps until an event or a time.
 old.fleet.add	dropped	Register a server	Name, kind of network (Tailscale, NetBird, SSH), host, user and port.
-old.fleet.monitor-only	proven	Only watch a server	A server can report load without running work.
+old.fleet.monitor-only	open	Only watch a server	A server can report load without running work.
 old.fleet.move	proven	Thread moves when a server is lost	A thread goes on on another server within one step.
 old.fleet.offline-reason	proven	Say why no server can start	The page says why work waits or a machine cannot start.
 old.fleet.pair	open	Pair a server with a key	The server makes a key, the owner enters its fingerprint. Remove revokes it.
@@ -245,12 +245,12 @@ old.fleet.placement	proven	Work goes to the server with most room	Memory and pro
 old.fleet.project-copy	proven	Unfinished files survive a lost server	After each step the changes go to the coordinator. When a server is away for 2 minutes, the project goes on elsewhere with uncommitted and new files.
 old.fleet.servers	proven	Servers with their load	A card for each server: online, uptime, load, processor, memory and disk with bars, running and waiting threads.
 old.fleet.spend-api	proven	Send charges from a script	POST /api/fleet/spend with a session, or lines in a JSONL file in the folder fleet-feeds; each line counts once.
-old.fleet.spend-log	proven	Enter a charge by hand	Program, provider, model, cost and tokens.
-old.fleet.spend-tools	proven	Spend of other programs	Spend by program (Agent 37, T3 Code, OpenCode, Claude, Codex and others) for today, 30 days and all time with share, tokens and requests.
+old.fleet.spend-log	open	Enter a charge by hand	Program, provider, model, cost and tokens.
+old.fleet.spend-tools	open	Spend of other programs	Spend by program (Agent 37, T3 Code, OpenCode, Claude, Codex and others) for today, 30 days and all time with share, tokens and requests.
 old.fleet.ssh-command	dropped	Copy the SSH command of a server	Each server shows ready commands for SSH, pairing and the worker, with copy.
 old.fleet.tools	open	Servers for bots	Tools fleet.status, fleet.servers, fleet.register, fleet.remove.
-old.fleet.totals	proven	Totals of all servers	Spend today and in 30 days, running threads, online servers and average processor use.
-old.fleet.trend	proven	Spend by day	Chart of the last 30 days and the change against the week before.
+old.fleet.totals	open	Totals of all servers	Spend today and in 30 days, running threads, online servers and average processor use.
+old.fleet.trend	open	Spend by day	Chart of the last 30 days and the change against the week before.
 old.fleet.update	open	Workers update by themselves	After a new version the new worker starts beside the old one, which ends its running calls for up to 30 minutes.
 old.git.branches	proven	List, switch and create branches	Branches with remote and mark for the current; new branch from HEAD or another.
 old.git.commit	proven	Commit with a message	Up to 10,000 characters.
@@ -715,9 +715,9 @@ t3.connection.crash-page	open	Error page inside the app	A broken view shows Some
 t3.connection.diagnosis	proven	Explain why a connection fails	Details shows the way in steps (this device, T3 Connect, tunnel, T3 Code on the host) and marks the first that fails, with a cause in words (offline, clock wrong, session expired or revoked, address does not resolve, older version, no answer in time and others), what to try, Retry now, Reload and more info.
 t3.connection.diagnosis-copy	proven	Copy connection diagnostics	Copies cause, HTTP status, attempts, next retry, route, app and host version, error and trace id as text.
 t3.connection.freeze-notice	open	Say that a machine froze	When a server could not run for a noticeable time, clients that come back say '<machine> froze for n s' once, with the load at that time.
-t3.connection.live-reconnect	proven	Live updates reconnect by themselves	After a lost connection the client tries again after 1 s, doubling up to 5 minutes, 250 ms after a session was lost, at once when the network or the window comes back or the computer wakes. After it the state is current and nothing is missed.
+t3.connection.live-reconnect	open	Live updates reconnect by themselves	After a lost connection the client tries again after 1 s, doubling up to 5 minutes, 250 ms after a session was lost, at once when the network or the window comes back or the computer wakes. After it the state is current and nothing is missed.
 t3.connection.offline-cache	dropped	Read threads without a connection	Clients keep threads, server data and branches on the device and show them while a machine is away.
-t3.connection.offline-outbox	proven	Messages wait on the device offline	A message sent without connection waits in an outbox on the device, shows as not sent, can be edited or deleted, and goes out in order on reconnect. New threads too.
+t3.connection.offline-outbox	open	Messages wait on the device offline	A message sent without connection waits in an outbox on the device, shows as not sent, can be edited or deleted, and goes out in order on reconnect. New threads too.
 t3.connection.often-offline	open	Learn which machines are often offline	A machine that is online under 22 hours on most days, after two days of use, counts as often offline: clients do not wait for it, do not report it as failing and give it threads only when no other can take them. No setting.
 t3.connection.stale-assets	open	Reload after an update of the app	When files of an old version are gone after an update, the page reloads itself once and keeps the draft.
 t3.connection.status-dot	open	State of each connection	Each machine shows Connected, Connecting, Reconnecting, Waiting for approval, Restarting, Offline, Switched off, Client not supported or Connection failed, with a colored dot.
@@ -818,27 +818,27 @@ t3.environments.agent-windows	dropped	Machine that runs Windows	The server runs 
 t3.environments.choose-machine	dropped	Choose the machine for a thread	A picker in the composer (mod+shift+h) and a cycle command choose the machine before the first message.
 t3.environments.details-page	open	Page for one machine	Connection with routes, permissions, sharing, version with check and update, providers with status and update, linked machines and cache on one page.
 t3.environments.filter-by-machine	open	Filter threads by machine	The thread list and settings can show one environment only.
-t3.environments.icon	proven	Icon for a machine	Server, cloud, Linux, desktop, laptop, Mac mini or Mac Studio; found automatically and can be changed. Shown wherever the machine is named.
+t3.environments.icon	open	Icon for a machine	Server, cloud, Linux, desktop or laptop; found automatically and can be changed. Shown wherever the machine is named.
 t3.environments.load-balance	proven	Choose the machine by free capacity	New threads of a project that exists on several machines start on the one with the most free CPU and memory.
-t3.environments.load-weights	proven	Preference for each machine	Prefer, Normal, Less often or Manual only for each machine (weight 0 to 100).
-t3.environments.local-off	proven	Desktop app as remote only	Local environment off: the app runs no server on this computer and only drives remote ones.
+t3.environments.load-weights	open	Preference for each machine	Prefer, Normal, Less often or Manual only for each machine.
+t3.environments.local-off	open	Desktop app as remote only	Ichor itself runs no work and keeps no folder of a thread; it only drives its servers.
 t3.environments.machine-load	open	Load of the machine beside the thread	Thread details show CPU, memory and disk of the machine of the thread with bars, all disks, and warnings.
 t3.environments.map	open	Map of machines and links	Machines as nodes with lines for links, zoom, fit, find by name, select several, drag from one plus to another to link, a legend, and full use by keyboard. The list is the other view.
 t3.environments.open-on-device	dropped	Open a local app on the phone	Open on this device shows a localhost page of the machine in a real web view with touch and scrolling, through the tunnel.
-t3.environments.pin	proven	Pin machines	Pinned environments come first in lists and pickers, under a heading of their own.
+t3.environments.pin	open	Pin machines	Pinned environments come first in lists and pickers, under a heading of their own.
 t3.environments.port-forward	native	Open a remote port on own computer	A port of the machine is forwarded to localhost of the computer in front of the person, from the list of servers or the palette, with address to copy and Stop.
 t3.environments.pressure-agents	open	Name and stop the heaviest agent	The warning names up to three agents with the most memory or CPU, marks their threads, and offers Force stop after a question, or Move to another machine.
 t3.environments.pressure-snooze	open	Hide a machine warning	Until it clears, for 1 hour or until tomorrow, on this device only; another problem still shows and a returning one shows again.
 t3.environments.pressure-warning	open	Warn when a machine is in trouble	The sidebar says Low on memory, Almost out of disk space, Machine overloaded or Disk I/O waits, with explanation; several machines become one notice. Limits: disk under 5 GiB or 5 percent severe, under 20 GiB or 15 percent raised; memory and I/O by Linux pressure figures over 10 and 60 s; CPU only while under 10 percent idle. Checked every 5 s, and a level is left well below where it began.
 t3.environments.preview-tunnel-switch	open	Switch off access to local servers	Preview tunnel off: no client reaches local servers of the machine directly, tabs are streamed as pictures only.
 t3.environments.remove	open	Remove a machine	After a question the machine, its credentials and cached threads are forgotten.
-t3.environments.rename	proven	Rename a machine for everybody	Rename in the menu, up to 64 characters, empty takes the name of the machine. Other devices show the new name at once. Also t3 environment name.
-t3.environments.route-discovery	proven	Find LAN and Tailscale addresses alone	A host tells its LAN and tailnet addresses; clients try them and add those that answer as the same machine.
-t3.environments.route-failover	proven	Change to the better address	Reconnects over the route that worked last, checks every minute for a better one and changes only when that one is connected, so nothing is interrupted.
-t3.environments.routes	proven	Several addresses for one machine	LAN, Tailscale, VPN, public address, SSH and T3 Connect as routes of one machine. Order by dragging or keyboard, add and remove routes, each shows In use, Sign-in refused, found automatically or paired directly.
+t3.environments.rename	open	Rename a machine for everybody	Rename on the page of the machine, up to 64 characters, empty takes the name of the machine. Other devices show the new name at once.
+t3.environments.route-discovery	open	Find LAN and Tailscale addresses alone	Ichor tells a server its addresses; the server tries them and adds those that answer as the same Ichor.
+t3.environments.route-failover	open	Change to the better address	Goes on over the next address when one fails, looks every minute for a better one and changes only when that one answers, so nothing is interrupted.
+t3.environments.routes	open	Several addresses for one machine	LAN, Tailscale, VPN and public addresses as ways of one machine. Order, add and remove them; each shows In use, found by itself, added by hand, or why it does not answer.
 t3.environments.ssh-prompts	dropped	Password and code prompts for SSH	If SSH asks for a password, passphrase or second factor, a private dialog shows the question of the server, expires after a time and never stores the answer.
-t3.environments.switch-off	open	Switch a machine off without removing	Switch off on this device hides its threads and stops connecting; Switch on brings it back.
-t3.environments.version-shown	proven	Version and system of each machine	Each machine shows its version, system and update state.
+t3.environments.switch-off	dropped	Switch a machine off without removing	Switch off on this device hides its threads and stops connecting; Switch on brings it back.
+t3.environments.version-shown	open	Version and system of each machine	Each machine shows its version, system and update state.
 t3.environments.wsl	dropped	Agents inside Windows WSL	Choose a distro and run its server beside or instead of the Windows one; paths are translated and the state of WSL is explained.
 t3.export.thread-link	proven	Copy a link to the thread	Ctrl/Cmd+Shift+C copies a link that opens the thread and pastes as a chip.
 t3.export.transcript	proven	Thread as a transcript file	A thread can become a text file with who said what, used when it is dropped where it cannot be read.

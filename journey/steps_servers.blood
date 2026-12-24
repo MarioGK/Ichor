@@ -7,7 +7,7 @@ namespace journey
 priv const OLD_VERSION: str = "1111111111111111111111111111111111111111111111111111111111111111"
 priv const NEW_VERSION: str = "2222222222222222222222222222222222222222222222222222222222222222"
 
-pub fn servers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn servers_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     let usual = b.patience_ms
     defer offline_patience(mut b, usual)
     b.step("The page of all servers shows their load, their work and the sums")?
@@ -18,7 +18,7 @@ pub fn servers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("uptime and work", "[...document.querySelectorAll('#fleet .card')].every(c => /Linux, .*version .*\\d+ running, \\d+ waiting\\. Up for \\d+ (minutes|hours|days)/.test(c.innerText))")?
     b.wait_for("the sums", "/Online\\s*2 of 2/.test(document.querySelector('.fleet-totals').innerText) && ['Running threads', 'Processors in use', 'Spent today', 'In 30 days'].every(t => document.querySelector('.fleet-totals').innerText.includes(t))")?
     b.look("servers-list")?
-    for row in ["old.fleet.servers", "old.fleet.totals", "t3.environments.version-shown"] { b.proves(row) }
+    b.proves("old.fleet.servers")
 
     b.end_feature(.Ok(()))
     b.feature("Charges and spending trends")
@@ -40,7 +40,7 @@ pub fn open_server(mut b: Browser, w: World, name: str) needs { Drive } fails { 
     b.see(name, "#main .bar")?
 }
 
-priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn servers_one(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("One server has a page with its connection, version, programs, load and threads")?
     open_server(mut b, w, "Work server")?
     b.wait_for("its facts", "['Machine', 'Runs since', 'Addresses', 'Reaches Ichor at', 'Version'].every(t => document.querySelector('#host').innerText.includes(t))")?
@@ -64,6 +64,10 @@ priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("connection.close", .Any)?
 
     b.step("Rename it, give it an icon, and keep it on top")?
+    let chassis = move_shell(w, w.folder, "cat /sys/class/dmi/id/chassis_type 2>/dev/null || true")?
+    let kind = b.read("document.querySelector('#host').innerText.match(/Machine\\s+(Server|Cloud machine|Linux machine|Desktop|Laptop),/)?.[1] ?? ''")?
+    if b.value("host-set.icon")? != "automatic" || kind.is_empty() { fail Fault.Wrong("the kind of machine was not found by itself") }
+    if chassis.trim() == "3" && kind != "Desktop" && kind != "Cloud machine" { fail Fault.Wrong("a desktop is shown as $kind") }
     b.fill("host-set.name", "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde")?
     b.click_for("host-set.save", .Text("more than 64 characters"))?
     b.fill("host-set.name", "Harbor crane")?
@@ -74,16 +78,33 @@ priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("it is pinned", "document.querySelector('[data-c=\"host.pin\"]').title === 'Take off the top'")?
     b.click_for("host.back", .Page("/fleet"))?
     b.wait_for("it stands first, below its own heading", "document.querySelector('#fleet .fleet-title').innerText === 'Pinned' && document.querySelector('#fleet .card h3').innerText === 'Harbor crane'")?
+    b.open("${w.origin}/t")?
+    b.wait_for("it stands first where a server is chosen", "[...document.querySelector('[data-c=\"threads.server\"]').options].map(o => o.text)[1] === 'Harbor crane'")?
+    open_server(mut b, w, "Harbor crane")?
+    b.click_for("host.pin", .Any)?
+    b.wait_for("it is not pinned any more", "document.querySelector('[data-c=\"host.pin\"]').title === 'Keep on top'")?
+    b.click_for("host.back", .Page("/fleet"))?
+    b.wait_for("the order of names, without a heading", "!document.querySelector('#fleet .fleet-title') && document.querySelector('#fleet .card h3').innerText === 'Bot server'")?
     b.proves("t3.environments.pin")
     b.wait_for("a laptop in the list", "(a => a[0] !== a[1])([...document.querySelectorAll('#fleet .card .glyph path')].map(p => p.getAttribute('d')))")?
-    b.proves("t3.environments.icon")
     b.pick("fleet.open", "Harbor crane", .Page("/fleet/ho_"))?
+    // Another device has the list of servers open the whole time.
+    let other = Browser.start("${w.folder}/other-device", "${b.shots}/other-device")?
+    defer Browser.stop(move other)
+    other.enter(w)?
+    other.open("${w.origin}/fleet")?
+    other.see("Harbor crane", "#fleet")?
+    other.wait_for("a mark on its page", "(document.body.mine = true)")?
     b.fill("host-set.name", "")?
     b.click_for("host-set.save", .Gone("Harbor crane"))?
     b.wait_for("it has the name of the machine", "document.querySelector('#main .bar h1').innerText === document.querySelector('#host').innerText.match(/Linux, ([^,\\n]+)/)[1]")?
-    b.proves("t3.environments.rename")
     b.fill("host-set.name", "Work server")?
     b.click_for("host-set.save", .Text("Work server"))?
+    other.see("Work server", "#fleet")?
+    other.gone("Harbor crane", "#fleet")?
+    other.wait_for("the other device was not loaded again", "document.body.mine === true")?
+    b.include_device(mut other)?
+    b.proves("t3.environments.rename")
 
     b.step("Read the log and check who manages a standalone agent")?
     b.click_for("mend.log", .Sends("/mend/log"))?
@@ -94,10 +115,15 @@ priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn servers_choose(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("This browser shows the threads of some servers only, and the others stay as they are")?
+    b.step("The page of threads shows those of one server only")?
     let _ = b.start_thread(w, "-", "Stay in sight", "claude/${w.model(.Claude)?}", ["--title", "Stay in sight"])?
     b.wait_for("it is on the server for work", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     let path = b.read("location.pathname")?
+    let beside = b.read("document.querySelector('#thread-machine svg path').getAttribute('d')")?
+    b.open("${w.origin}/fleet")?
+    let signs = b.read("[...document.querySelectorAll('#fleet .card')].map(c => c.querySelector('h3').textContent + ':' + c.querySelector('.glyph path').getAttribute('d')).join('|')")?
+    if !signs.contains("Work server:$beside") || signs.contains("Bot server:$beside") { fail Fault.Wrong("the thread shows another icon than the chosen one") }
+    b.proves("t3.environments.icon")
     b.open("${w.origin}/t")?
     b.choose("threads.server", "Bot server")?
     b.click_for("threads.filter", .Page("server=ho_bots"))?
@@ -105,19 +131,7 @@ priv fn servers_choose(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.choose("threads.server", "Work server")?
     b.click_for("threads.filter", .Page("server=ho_workers"))?
     b.wait_for("the worker thread is listed", "!!document.querySelector('#main a[href=\"$path\"]')")?
-    let browser = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/141.0"
-    let second = watch_sign_in(mut b, w, browser)?
-    open_server(mut b, w, "Work server")?
-    b.click_for("host.here", .Sends("/side/host/"))?
-    b.wait_for("the server is off here", "document.querySelector('[data-c=\"host.here\"]')?.checked === false")?
-    let hidden = w.direct(by_cookie(w.cookie), .Get, "/t")?
-    let other = w.direct_as(browser, .Get, "/t", "", second)?
-    if hidden.status != 200 || hidden.text.contains("href=\"$path\"") || other.status != 200 || !other.text.contains("href=\"$path\"") { fail Fault.Wrong("server visibility did not stay on one device") }
-    b.click_for("host.here", .Sends("/side/host/"))?
-    b.open("${w.origin}/t")?
-    b.wait_for("switching on restores the thread", "!!document.querySelector('#main a[href=\"$path\"]')")?
     b.proves("t3.environments.filter-by-machine")
-    b.proves("t3.environments.switch-off")
 
     b.step("A server that is switched off keeps its connection and gets no work")?
     b.open("${w.origin}/fleet")?
@@ -221,6 +235,20 @@ priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/fleet")?
     b.wait_for("it is behind and takes no new work", "[...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText.includes('It takes no new work until what runs has ended')")?
     b.look("server-behind")?
+    b.wait_for("the state of the version on the card", "(t => t.includes('Linux') && t.includes('version 111111111111') && t.includes('It is behind this Ichor'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
+    b.wait_for("the sums are those of the cards, with the turn that runs", """
+        (() => {
+            const sums = Object.fromEntries([...document.querySelectorAll('.fleet-totals > div')].map(d => [d.children[0].textContent, d.children[1].textContent]))
+            const cards = [...document.querySelectorAll('#fleet .card')].filter(c => c.querySelector('h3') && c.querySelector('.load-bar'))
+            const running = cards.map(c => +c.innerText.match(/(\\d+) running/)[1]).reduce((a, b) => a + b, 0)
+            const busy = cards.map(c => +[...c.querySelectorAll('.load-bar')].find(x => x.innerText.includes('CPU')).innerText.match(/(\\d+)%/)[1])
+            const dollars = text => +text.replace(/[$$,]/g, '')
+            return sums['Online'] === cards.length + ' of ' + cards.length && running > 0 && +sums['Running threads'] === running
+                && sums['Processors in use'] === Math.floor(busy.reduce((a, b) => a + b, 0) / busy.length) + '%'
+                && dollars(sums['Spent today']) >= 2 && Math.abs(dollars(sums['In 30 days']) - dollars(sums['Spent today']) - 4) < .011
+        })()
+        """.trim())?
+    b.proves("old.fleet.totals")
     let _ = b.start_thread(w, "-", "Who has time?", "claude/$model")?
     b.wait_for("another server took it", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     b.open(busy)?
@@ -244,6 +272,9 @@ priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/fleet")?
     b.wait_for("it has the new version", "(t => t.includes('222222222222') && !t.includes('behind'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
     if w.agent_pid("$root/data")? != "$pid" { fail Fault.Wrong("The standby process did not take over") }
+    open_server(mut b, w, "Quay")?
+    b.see("It has the version of this Ichor.", "#host")?
+    b.proves("t3.environments.version-shown")
     b.proves("old.fleet.update")
     b.proves("t3.connection.version-mismatch")
     b.proves("t3.connection.status-dot")
@@ -372,26 +403,34 @@ priv fn servers_spend(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("server-charge")?
     b.click_for("charge.save", .Page("/settings/usage"))?
     b.wait_for("the charge with its share", "[...document.querySelectorAll('.tools-table tr')].some(r => /^Codex\\s+\\$1\\.25\\s+\\$1\\.25\\s+\\$1\\.25\\s+100%\\s+18(\\.0)?k\\s+1$/i.test(r.innerText.replaceAll('\\n', ' ').trim()))")?
+    b.click_for("charge.last", .Text("Codex, OpenAI, gpt-6-luna"))?
+    b.wait_for("its cost and time", "[...document.querySelectorAll('.work-row')].some(r => /Codex, OpenAI, gpt-6-luna\\s+\\$1\\.25, /.test(r.innerText))")?
+    b.click_for("charge.last", .Gone("Codex, OpenAI, gpt-6-luna"))?
     b.proves("old.fleet.spend-log")
     let day_ago = brain.now() - 86_400_000
     let at = "${brain.audit_time(day_ago).replace(" ", "T")}"
-    let body = "{\"id\":\"run-7\",\"tool\":\"T3 Code\",\"model\":\"sonnet\",\"cost\":2.5,\"tokens\":4000,\"at\":\"${at[0..10]}T12:00:00Z\"}\n{\"id\":\"run-8\",\"source\":\"T3 Code\",\"costUsd\":0.5,\"inputTokens\":100,\"outputTokens\":50}"
+    let week_before = "${brain.audit_time(brain.now() - 9 * 86_400_000).replace(" ", "T")}"
+    let long_ago = "${brain.audit_time(brain.now() - 40 * 86_400_000).replace(" ", "T")}"
+    let body = "{\"id\":\"run-7\",\"tool\":\"T3 Code\",\"model\":\"sonnet\",\"cost\":2.5,\"tokens\":4000,\"at\":\"${at[0..10]}T12:00:00Z\"}\n{\"id\":\"run-8\",\"source\":\"T3 Code\",\"costUsd\":0.5,\"inputTokens\":100,\"outputTokens\":50}\n{\"id\":\"run-6\",\"tool\":\"T3 Code\",\"cost\":1.5,\"tokens\":2000,\"at\":\"${week_before[0..10]}T12:00:00Z\"}\n{\"id\":\"run-5\",\"tool\":\"T3 Code\",\"cost\":4,\"tokens\":1000,\"at\":\"${long_ago[0..10]}T12:00:00Z\"}"
     let sent = w.direct(by_cookie(w.cookie), .Post, "/api/fleet/spend", body)?
-    if sent.status != 200 || !sent.text.contains("\"kept\":2") { fail Fault.Wrong("the charges were not kept: ${sent.status} ${sent.text}") }
+    if sent.status != 200 || !sent.text.contains("\"kept\":4") { fail Fault.Wrong("the charges were not kept: ${sent.status} ${sent.text}") }
     let again = w.direct(by_cookie(w.cookie), .Post, "/api/fleet/spend", body)?
-    if !again.text.contains("\"kept\":0,\"known\":2") { fail Fault.Wrong("the same charges counted twice: ${again.text}") }
+    if !again.text.contains("\"kept\":0,\"known\":4") { fail Fault.Wrong("the same charges counted twice: ${again.text}") }
     if w.direct(.Nobody, .Post, "/api/fleet/spend", body)?.status != 401 { fail Fault.Wrong("a stranger could send charges") }
     // A file that another program writes on a server. The last line is not finished yet.
     let _ = move_shell(w, w.folder, "mkdir -p workers/data/fleet-feeds; printf '%s\\n%s\\n{\"tool\":\"Agent 37\",\"cost\":9' '{\"tool\":\"Agent 37\",\"cost\":0.75}' '{\"tool\":\"Agent 37\",\"cost\":0.75}' > workers/data/fleet-feeds/a.jsonl")?
     b.patience_ms = 40_000
     b.wait_for("the lines of the file", "(ichor.visit(location.href), [...document.querySelectorAll('.tools-table tr')].some(r => /^Agent 37\\s+\\$1\\.50/.test(r.innerText.replaceAll('\\n', ' ').trim())))")?
-    b.wait_for("the charges of the script", "[...document.querySelectorAll('.tools-table tr')].some(r => /^T3 Code\\s+\\$0\\.50\\s+\\$3\\.00\\s+\\$3\\.00/.test(r.innerText.replaceAll('\\n', ' ').trim()))")?
+    b.wait_for("the charges of the script", "[...document.querySelectorAll('.tools-table tr')].some(r => /^T3 Code\\s+\\$0\\.50\\s+\\$4\\.50\\s+\\$8\\.50\\s+75%\\s+\\S+\\s+4$/.test(r.innerText.replaceAll('\\n', ' ').trim()))")?
+    b.wait_for("the share of each program", "['Codex:11%', 'Agent 37:13%'].every(want => [...document.querySelectorAll('.tools-table tr')].some(r => r.cells[0].textContent + ':' + r.cells[4].textContent === want))")?
     b.look("server-spend")?
     b.click_for("charge.last", .Text("from Work server"))?
     b.click_and_answer("charge.remove", true, .Page("/settings/usage"), "Codex")?
     b.wait_for("the charge is gone", "![...document.querySelectorAll('.tools-table tr')].some(r => r.innerText.startsWith('Codex'))")?
-    b.wait_for("30 days as bars, and the change against the week before", "document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] .touch').length === 30 && [...document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] title')].some(t => t.textContent.startsWith('Yesterday: $$2.50')) && /against the week before|nothing the week before/.test(document.querySelector('.trend')?.innerText ?? '')")?
+    b.wait_for("30 days as bars, and the change against the week before", "document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] .touch').length === 30 && [...document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] title')].some(t => t.textContent.startsWith('Yesterday: $$2.50')) && document.querySelector('.trend')?.innerText.trim() === '+200% against the week before'")?
     b.proves("old.fleet.trend")
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the sums of all servers have the charges, without the one taken back", "(t => /Spent today\\s*\\$2\\.00/.test(t) && /In 30 days\\s*\\$6\\.00/.test(t))(document.querySelector('.fleet-totals').innerText)")?
     b.proves("old.fleet.spend-api")
     b.proves("old.fleet.spend-tools")
 }
