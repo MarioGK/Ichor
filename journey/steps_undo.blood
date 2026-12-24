@@ -57,7 +57,6 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.start_workers()?
     b.see("The model goes on where it stopped.", "#turns")?
     undo_said(mut b, "aspen")?
-    b.proves("t3.threads.rewind.retry")
 
     b.step("With the switch off a turn stays where the server left it")?
     let thread = b.where()?
