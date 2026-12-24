@@ -248,7 +248,7 @@ priv fn World.host_busy(w: World, host: str) -> bool {
 }
 
 /// Whether a turn waits that can only run on this server.
-priv fn World.waits_for(w: World, host: str) -> bool {
+pub fn World.waits_for(w: World, host: str) -> bool {
     // It could not take the turn, and would only cost money.
     if w.is_full(host) { return false }
     let waits = false
