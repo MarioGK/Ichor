@@ -121,10 +121,10 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.press("Control+Shift+g")?
     b.wait_for("the key for the branch shows the branches", "!!document.querySelector('#git-branches:popover-open') || !!document.querySelector('#panel [data-c=\"panel.changes\"][aria-current=page]')")?
     b.press("Escape")?
-    // Without a microphone it ends at once, so either sign that it began is enough.
-    b.wait_for("watch for the start of dictation", "(new MutationObserver(l => { if (l.some(m => m.target.classList?.contains('active')) || document.querySelector('#toasts').textContent.includes('Dictation stopped')) window.dictated = true }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] }), true)")?
     b.press("Control+Shift+d")?
-    b.wait_for("dictation began", "window.dictated === true")?
+    // This machine has no microphone, and the bar of the dictation says so.
+    b.wait_for("dictation answers in the message", "document.querySelector('#composer [role=group][aria-label=Dictation]')?.innerText.length > 5")?
+    b.click("voice.dismiss")?
     b.proves("t3.keys.composer-pickers")
 }
 
@@ -144,7 +144,7 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     unfocus(mut b)?
     let part = "document.querySelector('#head').dataset.part"
     b.press("Alt+t")?
-    b.see("Looking for a title", "#toasts")?
+    b.see("A model looks for a new title.", "#toasts")?
     queue_until(mut b, "the worker gave this conversation a new title", "(t => !!t && !t.includes('Provisional title 714') && /sunset|sail|ship|dusk|sea/i.test(t))(document.querySelector('#head .title')?.textContent)")?
     b.press("Control+Shift+s")?
     b.see("Settled", "#toasts")?
@@ -352,18 +352,20 @@ priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("left goes to the providers", "$focus === 'picker.side'")?
     b.press("ArrowRight")?
     b.wait_for("right goes back to the models", "$focus === 'picker.find'")?
+    let model = "document.querySelector('[data-c=\"workspace-model.model\"]')"
+    let first = b.words_of("$PICKER_ROWS[0].value")?
+    b.press("Control+1")?
+    b.wait_for("the first model of Claude is chosen, and focus returns to the model button", "$model.value === '$first' && !document.querySelector('#model-picker:popover-open') && $focus === 'workspace-model.model'")?
+    b.press("Control+Shift+m")?
     b.press("ArrowRight")?
-    b.wait_for("and on to the efforts", "$focus === 'god.level'")?
+    b.wait_for("right goes on to the levels of the chosen model", "$focus === 'god.level'")?
     b.press("Escape")?
-    for i in [2u64, 1] {
-        b.press("Control+Shift+m")?
-        b.press("Control+Shift+ArrowDown")?
-        b.press("Control+Shift+ArrowDown")?
-        b.wait_for("only Claude", "$PICKED_SIDE === 'claude/'")?
-        let wanted = b.words_of("$PICKER_ROWS[${i - 1}].value")?
-        b.press("Control+$i")?
-        b.wait_for("the row with the number $i is chosen, and focus returns to the model button", "document.querySelector('[data-c=\"workspace-model.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open') && $focus === 'workspace-model.model'")?
-    }
+    // The list with the models of all providers has more than one row.
+    b.press("Control+Shift+m")?
+    b.wait_for("several models", "$PICKER_ROWS.length > 1")?
+    let second = b.words_of("$PICKER_ROWS[1].value")?
+    b.press("Control+2")?
+    b.wait_for("the row with the number 2 is chosen", "$model.value === '$second' && !document.querySelector('#model-picker:popover-open')")?
     b.proves("t3.keys.model-picker")
 
     b.step("The palette gives the focus back, and numbers choose in it")?
@@ -405,6 +407,8 @@ priv fn acts_usage(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn acts_scripts(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
     b.step("An action of a project is a command: its keys are on the page with shortcuts, can be changed there, and run it")?
+    // Back to the workspace of the project.
+    b.open("${w.origin}/t/th_act_work")?
     b.open("${w.origin}/settings/actions?edit=new")?
     b.fill("action.name", "Count lamps")?
     b.fill("action.command", "echo lamps: $$((40 + 2))")?

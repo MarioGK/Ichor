@@ -41,7 +41,7 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.open(w.origin)?
     b.see("South pier", "overview.project")?
     b.wait_for("two cards with repository, state and time", "(a => a.length === 2 && a.every(e => /harbor\\/(North|South)-pier/.test(e.innerText) && e.innerText.includes('Idle') && e.innerText.includes('No thread runs') && /now|ago|s$|m$/.test(e.innerText.trim())))([...document.querySelectorAll('[data-c=\"overview.project\"]')])")?
-    open_missions(mut b)?
+    b.go("/m")?
     b.fill("missions.goal", "Light both piers")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.open(w.origin)?
@@ -146,7 +146,10 @@ priv fn places_recent(mut b: Browser, w: World, south: str) needs { Drive } fail
     b.wait_for("the second choice is selected", "document.querySelectorAll('#matches .item')[1].getAttribute('aria-selected') === 'true'")?
     b.press("Enter")?
     at_page(mut b, next)?
-    take_action(mut b, "Settings")?
+    b.press("Control+k")?
+    b.fill("palette.search", "Settings")?
+    b.wait_for("the page Settings is the first", "document.querySelector('#matches .item .name')?.textContent === 'Settings'")?
+    b.press("Enter")?
     at_page(mut b, "/settings")?
     b.proves("old.nav.palette")
 

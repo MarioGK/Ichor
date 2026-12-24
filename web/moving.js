@@ -176,8 +176,10 @@
     if (!list) return
     const rail = element('nav', { id: 'turn-rail', 'aria-label': 'Messages of this thread' }), card = element('div', { id: 'turn-card', hidden: '' })
     list.after(rail, card)
-    let drawn = ''
+    let drawn = '', pressed = false
     function draw() {
+      // A press takes the focus out of the message, whose field gets smaller then. The strip has to stay for the click.
+      if (pressed) return
       const all = prompts(), room = Math.max(1, Math.floor((list.clientHeight - 80) / 24)), edge = list.getBoundingClientRect().top + 40
       const end = list.scrollHeight - list.scrollTop - list.clientHeight < 40
       const here = end ? all.length - 1 : Math.max(0, all.findLastIndex(el => el.getBoundingClientRect().top <= edge))
@@ -220,6 +222,9 @@
       card.style.top = Math.min(at.top - all.top, all.height - card.offsetHeight - 12) + 'px'
     }
     const hide = () => { card.hidden = true }
+    const release = () => { if (pressed) setTimeout(() => { pressed = false; draw() }) }
+    rail.addEventListener('pointerdown', () => { pressed = true })
+    for (const end of ['pointerup', 'pointercancel']) addEventListener(end, release)
     rail.addEventListener('pointerover', show)
     rail.addEventListener('focusin', show)
     rail.addEventListener('pointerleave', hide)
@@ -227,7 +232,7 @@
     const changes = new MutationObserver(draw), size = new ResizeObserver(draw)
     changes.observe(list, { childList: true, subtree: true })
     size.observe(list)
-    later.push(() => { changes.disconnect(); size.disconnect(); cancelAnimationFrame(soon) })
+    later.push(() => { changes.disconnect(); size.disconnect(); cancelAnimationFrame(soon); for (const end of ['pointerup', 'pointercancel']) removeEventListener(end, release) })
     draw()
   })
 

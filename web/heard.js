@@ -26,6 +26,15 @@
       }, 100)
     }
 
+    // --- Dialogs ---
+
+    // A dialog with a field begins there. Otherwise the words go into the message behind it, which had the focus before.
+    document.addEventListener('toggle', e => {
+      const box = e.target
+      if (e.newState !== 'open' || !box.matches?.('.dialog[popover]') || box.contains(document.activeElement) || !matchMedia('(pointer: fine)').matches) return
+      ;[...box.querySelectorAll('input:not([type=hidden], [type=checkbox], [type=radio], :disabled), textarea:not(:disabled), select:not(:disabled)')].find(f => f.checkVisibility())?.focus()
+    }, true)
+
     // --- The menu and the panel ---
 
     const app = document.querySelector('.app')

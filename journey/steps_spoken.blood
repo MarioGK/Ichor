@@ -49,15 +49,19 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.proves("t3.a11y.announce-open-thread")
     b.proves("t3.threads.activity.screen-reader")
 
-    b.step("Other threads say when they finish, need somebody or fail")?
+    b.step("Other workspaces say when their God has finished or needs somebody")?
+    let near = b.call_god(w, "Cove", "Answer short questions.", "claude/$model", "low")?.replace(w.origin, "")
+    let far = b.call_god(w, "Dune", "Answer short questions.", "claude/$model", "low")?.replace(w.origin, "")
     b.go("/asks")?
     record(mut b)?
-    let focus = b.words_of("(document.activeElement.id || document.activeElement.localName)")?
-    let _ = w.start_thread("-", "Run the shell command sleep 6. Then reply only with the word pier.", "claude/$model")?
-    let _ = w.start_thread("-", "Run the shell command sleep 6. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.", "claude/$model")?
-    said(mut b, "Finished: ")?
-    said(mut b, "Needs you: ")?
-    if b.words_of("(document.activeElement.id || document.activeElement.localName)")? != focus { fail Fault.Wrong("the focus moved") }
+    let focus = "(document.activeElement.id || document.activeElement.localName)"
+    let before = b.words_of(focus)?
+    for (chat, text) in [(near.clone(), "Reply only with the word pier."), (far.clone(), "Do not answer yet. First ask me with your tool for questions which lamp is out, with the options north and south.")] {
+        b.wait_for("a message to $chat", "fetch('$chat/say', { method: 'POST', body: new URLSearchParams({ text: ${std.json.encode(text)} }) }).then(r => r.text()).then(() => true)")?
+    }
+    said(mut b, "Finished: Cove")?
+    said(mut b, "Needs you: Dune")?
+    if b.words_of(focus)? != before { fail Fault.Wrong("the focus moved") }
     // The row for this also wants a thread that fails, and no step shows one yet.
 
     b.end_feature(.Ok(()))
