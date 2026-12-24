@@ -423,6 +423,11 @@
 
   // --- What was typed and not sent ---
 
+  function draftAge(ts) {
+    if (!ts) return 'now'
+    const s = Math.max(0, (Date.now() - ts) / 1000)
+    return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`
+  }
   function drafts() {
     const box = document.getElementById('side-drafts')
     if (!box) return
@@ -430,24 +435,53 @@
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i), at = key.match(/^draft::([\w:-]*)$/), text = at && localStorage.getItem(key).trim()
       // The composer keeps what else belongs to a draft beside it, see `composer.js`.
-      if (!text || key.endsWith(':more')) continue
-      const url = at[1].startsWith('gr_') ? '/?group=' + at[1] : at[1] ? '/p/' + at[1] : '/'
-      list.push({ key, url, text: text.split('\n')[0].slice(0, 80) })
+      if (!text || key.endsWith(':more') || at[1] === 'link') continue
+      let more = {}
+      try { more = JSON.parse(localStorage.getItem(key + ':more') || '{}') || {} } catch {}
+      const slot = at[1]
+      const projectId = slot.startsWith('pr_') ? slot : (more.fields?.project || '')
+      const projectName = projectId ? (document.querySelector(`#side .side-folder[data-project="${CSS.escape(projectId)}"] .side-place .name`)?.textContent?.trim() || '') : ''
+      const url = slot.startsWith('gr_') ? '/?group=' + slot : slot ? '/p/' + slot : '/'
+      list.push({
+        key, url, projectId, projectName,
+        branch: more.fields?.base_branch || '',
+        age: draftAge(more.updatedAt),
+        text: text.split('\n')[0].slice(0, 80),
+      })
     }
     list.sort((a, b) => a.key.localeCompare(b.key))
     const now = JSON.stringify(list)
     if (box.dataset.shown === now) return
     box.dataset.shown = now
     box.replaceChildren(...(list.length ? [title()] : []), ...list.map(d => {
-      const line = document.createElement('div'), link = document.createElement('a'), name = document.createElement('span'), away = document.createElement('div'), drop = document.createElement('button')
-      line.className = 'side-line'
+      const line = document.createElement('div'), link = document.createElement('a'), lines = document.createElement('span'), name = document.createElement('span'), meta = document.createElement('small'), away = document.createElement('div'), drop = document.createElement('button')
+      line.className = 'side-line side-draft-row'
+      line.dataset.draftKey = d.key
+      if (d.projectId) line.dataset.draftProject = d.projectId
+      if (d.branch) line.dataset.draftBranch = d.branch
       link.className = 'row'
       link.href = d.url
       link.draggable = false
       link.dataset.c = 'side.draft'
+      lines.className = 'grow'
       name.className = 'name'
       name.textContent = d.text
-      link.append(name)
+      meta.className = 'muted small draft-meta'
+      meta.textContent = [d.projectName || 'No project', d.age].filter(Boolean).join(' · ')
+      lines.append(name, ' ', meta)
+      link.append(lines)
+      const discard = () => {
+        const text = localStorage.getItem(d.key), moreRaw = localStorage.getItem(d.key + ':more')
+        const open = $(`#composer[data-draft="${CSS.escape(d.key)}"] [name=text]`)
+        const put = (value, m) => {
+          value ? localStorage.setItem(d.key, value) : localStorage.removeItem(d.key)
+          m ? localStorage.setItem(d.key + ':more', m) : localStorage.removeItem(d.key + ':more')
+          if (open?.isConnected) { if (open.replace) open.replace(0, open.value.length, value || '', 'set'); else open.value = value || '' }
+          drafts()
+        }
+        put('', null)
+        toast('Draft discarded.', 'Undo', () => put(text, moreRaw))
+      }
       away.className = 'side-do'
       drop.type = 'button'
       drop.className = 'btn ghost icon'
@@ -455,12 +489,29 @@
       drop.title = 'Discard this draft'
       drop.setAttribute('aria-label', 'Discard this draft')
       drop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-      drop.onclick = () => {
-        const text = localStorage.getItem(d.key), open = $(`#composer[data-draft="${CSS.escape(d.key)}"] [name=text]`)
-        const put = value => { value ? localStorage.setItem(d.key, value) : localStorage.removeItem(d.key); if (open?.isConnected) open.value = value; drafts() }
-        put('')
-        toast('Draft discarded.', 'Undo', () => put(text))
-      }
+      drop.onclick = discard
+      line.addEventListener('contextmenu', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const menu = document.getElementById('context-menu')
+        if (!menu) return
+        menu.replaceChildren()
+        const addBtn = (ctrl, label, fn) => {
+          const b = document.createElement('button')
+          b.type = 'button'
+          b.className = 'btn item'
+          b.dataset.c = ctrl
+          b.textContent = label
+          b.onclick = () => { menu.hidePopover(); fn() }
+          menu.append(b)
+        }
+        if (d.branch) addBtn('draft.copy-branch', 'Copy branch', () => noe.copyText(d.branch))
+        if (d.projectId) addBtn('draft.project', 'Project settings', () => noe.visit('/p/' + d.projectId))
+        addBtn('draft.discard', 'Discard draft', discard)
+        menu.showPopover()
+        menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px'
+        menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px'
+      })
       away.append(drop)
       line.append(link, away)
       return line

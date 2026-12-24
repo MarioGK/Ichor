@@ -233,6 +233,7 @@ pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
         ("fork", "fork/blue", "Go on in a new thread with this conversation", false, true),
         ("clear", "undo", "Start a blank thread with the same files", false, true),
         ("compact", "book/pink", "Keep the beginning and end in a fresh memory", false, true),
+        ("goal", "check/green", "Keep working until a goal is met", false, true),
         ("usage-limits", "spark/violet", "See usage and remaining limits", false, false),
     ]
 }

@@ -29,7 +29,7 @@ pub struct ShowPage {
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return [] }
-    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry()]
+    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
     list.append_move(w.care_tools(by))
@@ -66,6 +66,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "read_conversation" => match read_args<ReadConversation>(args) { .Ok(a) => w.read_conversation(by, a), .Err(e) => .Err(e.clone()) }
         "read_mentioned" => match read_args<ReadMentioned>(args) { .Ok(a) => w.read_mentioned(by, a), .Err(e) => .Err(e.clone()) }
+        "t3_thread_search" => match read_args<SearchThreadsTool>(args) { .Ok(a) => w.t3_thread_search(by, a), .Err(e) => .Err(e.clone()) }
         "thread_transfer" => match read_args<ThreadTransfer>(args) { .Ok(a) => w.thread_transfer(by, a), .Err(e) => .Err(e.clone()) }
         "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => {

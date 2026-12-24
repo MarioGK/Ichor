@@ -28,6 +28,8 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "fleet"), ("class", "stack")])
     if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for bots and one for workers.") }
+    let worker_count: u64 = 0
+    for x in w.hosts.rows.values() { if x.role == .Workers { worker_count += 1 } }
     for x in w.hosts.rows.values() {
         let on = w.online(x.id)
         kit.card(mut h, "", "")
@@ -40,6 +42,13 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))
         kit.button(mut h, "fleet.remove", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/remove", question: "Remove ${x.name}? Its agent can no longer connect." })
         kit.end(mut h)
+        if x.role == .Workers && worker_count >= 2 {
+            let weight = w.host_weight_str(x.id)
+            kit.open(mut h, "form", [("class", "line small"), ("data-on:change", "@post('/fleet/${x.id}/weight', {contentType: 'form'})")])
+            kit.elem(mut h, "label", [("class", "muted")], "Load balancing")
+            select(mut h, "fleet.weight", "weight", "Load balancing for ${x.name}", [("100", "Prefer"), ("50", "Normal"), ("25", "Less often"), ("0", "Manual only")], weight)
+            kit.close(mut h, "form")
+        }
         let about = if x.system.is_empty() { "Never connected" } else { "${x.system}, version ${x.version}" }
         if w.loads.get_view(x.id) is .Some(l) {
             if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
@@ -74,6 +83,13 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "login" { return w.login_act(q) }
     match q.at(2) {
         "go-on" => w.switch_go_on(id)
+        "weight" => {
+            let v = q.field("weight")
+            let clean = match v { "100" | "50" | "25" | "0" => v, _ => "50" }
+            w.set_pref(.Workspace(""), "fleet.weight.$id", clean)
+            w.touch("fleet")
+            return .Say("Load balancing updated.")
+        }
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
         "remove" => {
             if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else {

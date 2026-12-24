@@ -432,20 +432,49 @@
     const text = localStorage.getItem(name) || own
     if (area.remember) area.remember(name, text)
     else area.value = text
-    for (const [key, value] of Object.entries(more.fields ?? {})) {
-      const list = form.elements[key]
-      if (list?.localName === 'select' && [...list.options].some(o => o.value === value)) list.value = value
+    const applyFields = obj => {
+      for (const [key, value] of Object.entries(obj ?? {})) {
+        const el = form.elements[key]
+        if (!el) continue
+        if (el.localName === 'select' && [...el.options].some(o => o.value === value)) el.value = value
+        else if (el.type === 'checkbox') el.checked = value === 'on'
+        else if (el.localName === 'input' && el.type === 'text') el.value = value
+      }
     }
+    applyFields(more.fields)
     const menu = new Menu(form)
     let typing = false
+    const FIELD_KEYS = ['bot', 'project', 'model', 'effort', 'host', 'workspace_mode', 'base_branch', 'from_origin', 'existing_worktree']
     const save = () => {
       if (area.value) localStorage.setItem(name, area.value)
       else localStorage.removeItem(name)
       const fields = {}
-      for (const key of ['bot', 'project', 'model', 'effort']) if (form.elements[key]?.localName === 'select') fields[key] = form.elements[key].value
+      for (const key of FIELD_KEYS) {
+        const el = form.elements[key]
+        if (!el) continue
+        if (el.localName === 'select' || (el.localName === 'input' && el.type === 'text')) fields[key] = el.value
+        else if (el.type === 'checkbox') fields[key] = el.checked ? 'on' : 'off'
+      }
       const chips = recordsOf(area.value)
-      keep(name + ':more', area.value || !form.dataset.thread ? { chips, fields } : null)
+      const files = [...form.querySelectorAll('#images .fchip')].map(c => c.file?.name || c.textContent.trim()).filter(Boolean)
+      const hasDraft = !!area.value || files.length > 0 || !form.dataset.thread
+      keep(name + ':more', hasDraft ? { chips, fields, files, updatedAt: Date.now() } : null)
     }
+    const onStorage = e => {
+      if (!form.isConnected) return
+      if (e.key === name) {
+        const next = e.newValue || ''
+        if (next !== area.value) {
+          if (area.replace) area.replace(0, area.value.length, next, 'set')
+          else area.value = next
+        }
+      } else if (e.key === name + ':more') {
+        const nextMore = kept(name + ':more', {})
+        takeRecords(nextMore.chips)
+        applyFields(nextMore.fields)
+      }
+    }
+    window.addEventListener('storage', onStorage)
     area.addEventListener('input', () => { save(); length(form); typing = true; menu.look(); typing = false })
     area.addEventListener('caret', () => { if (menu.open) menu.look() })
     area.addEventListener('blur', () => menu.close())
@@ -464,7 +493,7 @@
       form.querySelector('#images').replaceChildren()
       menu.close()
     })
-    later.push(() => menu.close())
+    later.push(() => { menu.close(); window.removeEventListener('storage', onStorage) })
     length(form)
   }
   start(byId('main'), [])

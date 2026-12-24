@@ -110,6 +110,7 @@ pub fn World.side_act(mut w: World, q: Req) -> Reply needs { Change } {
         "hosts" => w.set_pref(device, "side.hosts", "")
         "project" => return w.place_project(q)
         "group" => return w.place_group(q)
+        "search" => return w.side_search(q)
         _ => return .Missing
     }
     let _ = w.dirty.insert(side_topic(q.workspace, q.session))
@@ -240,9 +241,11 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     w.activity_mark(mut h, workspace)
     kit.end(mut h)
     w.side_agents(mut h, workspace)
+    h.raw("<div class=\"side-search-wrap\" data-ignore-morph><input type=\"search\" class=\"side-search\" data-c=\"side.search\" placeholder=\"Search threads…\" aria-label=\"Search threads\" autocomplete=\"off\"><div id=\"side-search-recent\" class=\"side-search-recent\" hidden></div></div>")
     kit.end(mut h)
 
     kit.open(mut h, "div", [("class", "side-list"), ("id", "side-list")])
+    h.raw("<div id=\"side-search-results\" hidden data-ignore-morph></div>")
     // `web/side.js` writes what was typed and not sent, because only this browser knows it.
     h.raw("<div id=\"side-drafts\" data-ignore-morph></div>")
     w.side_part(mut h, v, "pinned", "Pinned", "pin/blue", l.pinned, 0)

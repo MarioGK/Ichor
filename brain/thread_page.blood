@@ -81,9 +81,15 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         kit.close(mut h, "select")
     }
     if !room {
-        // The palette or a prompt link opens a new thread with a model.
+        // Project default model wins over last-used model; explicit query/prefill wins over both.
         let model = if !prefill_model.is_empty() { prefill_model.clone() } else if thread.is_empty() { q.asked("model") } else { "" }
         let effort = ""
+        if thread.is_empty() && model.is_empty() {
+            let proj_model = if !project.is_empty() { w.pref(.Project(project.clone()), "project.model") } else { "" }
+            if !proj_model.is_empty() { model = proj_model }
+            else { model = w.pref(.Person(q.user.clone()), "composer.last-model") }
+        }
+        if thread.is_empty() { effort = w.pref(.Person(q.user.clone()), "composer.last-effort") }
         if w.threads.find(thread) is .Some(t) {
             model = model_key(t.provider, t.model)
             effort = t.effort.clone()
@@ -98,6 +104,13 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
         w.mode_menu(mut h, workspace, project, thread)
     }
+    if thread.is_empty() && !room {
+        let hosts: Vec<(str, str)> = [("", "Auto server")]
+        for host in w.hosts.rows.values() {
+            if host.role == .Workers && !host.paused { hosts.push((host.id.clone(), host.name.clone())) }
+        }
+        if hosts.len() > 1 { select(mut h, "composer.host", "host", "Server", hosts, "") }
+    }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\">")
     if !room { w.draw_prompt_link_controls(mut h, thread, project) }
@@ -105,6 +118,34 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
+    if thread.is_empty() && !project.is_empty() && w.projects.find(project) is .Some(p) {
+        let default_mode = w.pref(.Project(project.clone()), "project.workspace-mode")
+        if default_mode.is_empty() { default_mode = w.pref_or(.Workspace(workspace.clone()), "threads.workspace-mode", "worktree") }
+        let from_origin = w.pref_or(.Workspace(workspace.clone()), "threads.from-origin", "on") != "off"
+        let prev_wt = w.pref(.Person(q.user.clone()), "composer.prev-worktree.$project")
+        kit.div(mut h, "line small workspace-bar")
+        select(mut h, "composer.workspace-mode", "workspace_mode", "Workspace mode", [("worktree", "New worktree"), ("local", "Local checkout")], default_mode)
+        kit.open(mut h, "input", [("type", "text"), ("name", "base_branch"), ("data-c", "composer.base-branch"), ("class", "quiet ws-branch"), ("value", p.base.clone()), ("placeholder", "Base branch"), ("aria-label", "Base branch")])
+        kit.open(mut h, "label", [("class", "check")])
+        let origin_attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "from_origin"), ("value", "on"), ("data-c", "composer.from-origin")]
+        if from_origin { origin_attrs.push(("checked", "")) }
+        kit.open(mut h, "input", origin_attrs)
+        h.raw("<span>From origin</span>")
+        kit.close(mut h, "label")
+        let wt_opts: Vec<(str, str)> = [("", "Fresh folder")]
+        for existing in w.threads.rows.values() {
+            if existing.project == project && !existing.is_archived() && existing.folder.is_empty() {
+                wt_opts.push((existing.id.clone(), short(existing.title, 28)))
+            }
+        }
+        if wt_opts.len() > 1 {
+            select(mut h, "composer.existing-worktree", "existing_worktree", "Existing worktree", wt_opts, "")
+        }
+        if !prev_wt.is_empty() && w.threads.has(prev_wt) {
+            kit.button(mut h, "composer.prev-worktree", "Previous worktree", "undo", .Ghost, .Here("noe.pickPrevWorktree?.('${prev_wt}')"))
+        }
+        kit.end(mut h)
+    }
     kit.close(mut h, "form")
     if !room { add_key_dialog(mut h) }
 }
@@ -430,15 +471,33 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
         }
-        let n = NewThread { workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project"), mode: q.field("mode"), plan: q.field("plan") }
+        let chosen_host = q.field("host")
+        if !chosen_host.is_empty() && !w.hosts.has(chosen_host) { chosen_host = "" }
+        let existing_wt = q.field("existing_worktree")
+        if !existing_wt.is_empty() && !w.threads.has(existing_wt) { existing_wt = "" }
+        let n = NewThread {
+            workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
+            project: q.field("project"), host: chosen_host, folder: existing_wt.clone(), mode: q.field("mode"), plan: q.field("plan"),
+        }
         if split_model(base_model) is .Some(m) {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
+            w.set_pref(.Person(q.user.clone()), "composer.last-model", q.field("model"))
         }
+        if !q.field("effort").is_empty() { w.set_pref(.Person(q.user.clone()), "composer.last-effort", q.field("effort")) }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
+        let proj_for_wt = n.project.clone()
         let id = w.create_thread(n)
+        if !proj_for_wt.is_empty() {
+            let ws_mode = q.field("workspace_mode")
+            if ws_mode == "local" || ws_mode == "worktree" { w.set_pref(.Thread(id.clone()), "start.mode", ws_mode) }
+            let base_br = q.field("base_branch").trim()
+            if !base_br.is_empty() { w.set_pref(.Thread(id.clone()), "start.base", base_br) }
+            w.set_pref(.Thread(id.clone()), "start.from-origin", if q.field("from_origin") == "on" { "on" } else { "off" })
+            w.set_pref(.Person(q.user.clone()), "composer.prev-worktree.$proj_for_wt", if existing_wt.is_empty() { id.clone() } else { existing_wt })
+        }
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
         if q.field("way") == "background" { return w.started_behind(id) }
@@ -460,12 +519,14 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "share" => return w.share_thread_act(q, t)
         "guest" => return w.guest_act(q, t)
         "side" => return w.side_chat_act(q, t)
+        "goal" => return w.goal_act(q, t)
         "say" => {
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
             if w.say_to_request(id, q.user, q.field("request"), text) is .Some(done) { return done }
             if q.field("waiting").is_empty() {
                 if w.maybe_side_command(q, t, text) is .Some(reply) { return reply }
+                if w.maybe_goal_command(q, t, text) is .Some(reply) { return reply }
             }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
             if !q.field("waiting").is_empty() { return w.save_waiting(q, t, w.keep_files(files)) }

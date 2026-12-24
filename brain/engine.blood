@@ -159,6 +159,15 @@ pub fn World.host_for_bot(w: World, bot: str, workspace: str, provider: wire.Pro
 }
 
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
+pub fn World.host_weight_str(w: World, host: str) -> str {
+    let v = w.pref(.Workspace(""), "fleet.weight.$host")
+    match v { "100" | "50" | "25" | "0" => v, _ => "50" }
+}
+
+pub fn World.host_weight(w: World, host: str) -> u64 {
+    std.num.parse_u64(w.host_weight_str(host)) ?? 50
+}
+
 pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
         if !w.online(t.host) || !w.host_ready(t.host) { return .None }
@@ -170,15 +179,21 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let best = ""
     let best_room: u64 = 0
+    let ts = now()
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !h.machine.is_empty() || !w.online(h.id) || w.is_full(h.id) { continue }
         if !w.profile_available(h, t, profile) { continue }
+        let weight = if role == .Workers { w.host_weight(h.id) } else { 50 }
+        if weight == 0 { continue }
         let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
         if h.limit > 0 && load.turns >= h.limit { continue }
         // Free memory in percent, less when the processors are busy or turns run there.
         let free = 100 - std.num.min(100, load.memory * 100 / std.num.max(1, load.memory_total))
         let busy = std.num.min(free, load.cpu / 4 + load.turns * 5)
-        let room = free - busy + 1
+        let room = (free - busy + 1) * weight
+        // A machine that was recently offline comes last.
+        let offline_at = std.num.parse_u64(w.pref(.Workspace(""), "fleet.offline.${h.id}")) ?? 0
+        if offline_at > 0 && ts < offline_at + 86_400_000 { room = std.num.max(1, room / 4) }
         if room > best_room {
             best_room = room
             best = h.id.clone()
@@ -243,8 +258,10 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
         }
     }
     if w.projects.find(t.project) is .Some(p) {
+        let local_checkout = w.pref(.Thread(t.id.clone()), "start.mode") == "local"
+        let folder_id = if local_checkout { "local" } else { t.id.clone() }
         // Files and changes can be looked at before the first turn gave the thread its branch.
-        return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { "noe/${t.id}" } else { branch.clone() } }
+        return .Project { project: p.id.clone(), thread: folder_id, url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { if local_checkout { w.pref_or(.Thread(t.id.clone()), "start.base", p.base) } else { "noe/${t.id}" } } else { branch.clone() } }
     }
     .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }

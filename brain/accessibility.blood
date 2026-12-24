@@ -18,15 +18,14 @@ pub fn keyboard_help(mut h: http.HtmlBuf) {
     kit.end(mut h)
 }
 
-/// `POST /t/<thread>/find`: the messages of a thread that have a text, in order, also those that are not on the page.
+/// `POST /t/<thread>/find`: all items of a thread (messages, thoughts, tool calls, commands, edits) that match, including unloaded turns.
 pub fn World.find_in_thread(w: World, thread: str, text: str) -> Vec<str> {
     let term = plain_text(text.trim())
     let out: Vec<str> = []
     if term.is_empty() { return out }
     for id in w.shown_items(thread) {
         let .Some(i) = w.items.find(id) else { continue }
-        let said = match i.kind { .Text | .Plan | .Failure | .Notice => true, _ => false }
-        if said && plain_text(i.text).contains(term) { out.push(id.clone()) }
+        if plain_text(text_of(i)).contains(term) { out.push(id.clone()) }
     }
     out
 }

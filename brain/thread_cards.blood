@@ -6,6 +6,7 @@ pub fn World.draw_cards(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "cards"), ("class", "stack thread-cards")])
     w.taken_card(mut h, t)
+    w.goal_card(mut h, t)
     w.setup_card(mut h, t)
     w.limit_card(mut h, t)
     w.error_card(mut h, t)
@@ -52,6 +53,14 @@ pub fn World.thread_card_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
         "cancel-setup" => {
             w.end_setup(id)
             w.stop(id)
+        }
+        "retry-setup" => {
+            w.end_setup(id)
+            let _ = w.threads.edit(id, { mut x => x.branch = "" })
+            if t.turn.is_empty() {
+                if !(w.cut_turn(t) is .None) { return w.go_on_act(Req { path: ["t", id.clone(), "retry"], ..q.clone() }, w.threads.rows.get_cloned(id) ?? t.clone()) }
+            }
+            w.dispatch()
         }
         "limit-now" => if w.turns.has(t.turn) && t.state == .Queued {
             let _ = w.turns.edit(t.turn, { mut x => x.not_before = 0 })
@@ -124,6 +133,7 @@ priv fn World.setup_card(w: World, mut h: http.HtmlBuf, t: Thread) {
     kit.close(mut h, "a")
     kit.button(mut h, "setup.without", "Start without it", "", .Plain, .Post("/t/${t.id}/card/without-setup"))
     if going { kit.button(mut h, "setup.cancel", "Cancel", "x", .Ghost, .Post("/t/${t.id}/card/cancel-setup")) }
+    else { kit.button(mut h, "setup.retry", "Retry setup", "undo", .Main, .Post("/t/${t.id}/card/retry-setup")) }
     kit.end(mut h)
     kit.close(mut h, "section")
 }

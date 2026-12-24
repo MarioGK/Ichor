@@ -269,6 +269,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /composer/suggest", "threads.read")
         rule("POST /composer/title", "threads.read")
         rule("POST /composer/chip", "threads.read")
+        rule("POST /side/search", "threads.read")
         rule("GET /settings/diffs", OWN)
         rule("POST /diffs/*/*", OWN)
         rule("GET /settings/keys", OWN)

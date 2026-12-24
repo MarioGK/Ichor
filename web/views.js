@@ -219,6 +219,207 @@
     return true
   }
 
+  // --- Sidebar thread search (title, branch, project, server, PR, message text) + recent searches ---
+  const RECENT_KEY = 'noe.side.searches'
+  const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') } catch { return [] } }
+  const saveRecent = q => {
+    const clean = q.trim()
+    if (!clean) return
+    const list = [clean, ...readRecent().filter(x => x !== clean)].slice(0, 8)
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)) } catch {}
+  }
+
+  let sideSearchTimer = 0
+  let sideSearchIndex = -1
+  function renderRecentSearches() {
+    const box = byId('side-search-recent')
+    const input = document.querySelector('[data-c="side.search"]')
+    if (!box || !input) return
+    const list = readRecent()
+    if (!list.length || input.value.trim()) { box.hidden = true; return }
+    box.replaceChildren()
+    const head = document.createElement('div')
+    head.className = 'line small muted'
+    const lbl = document.createElement('span')
+    lbl.className = 'grow'
+    lbl.textContent = 'Recent searches'
+    const clr = document.createElement('button')
+    clr.type = 'button'
+    clr.className = 'btn ghost'
+    clr.dataset.c = 'side.search-clear'
+    clr.textContent = 'Clear'
+    clr.onmousedown = e => e.preventDefault()
+    clr.onclick = () => {
+      try { localStorage.removeItem(RECENT_KEY) } catch {}
+      box.hidden = true
+    }
+    head.append(lbl, clr)
+    box.append(head)
+    for (const q of list) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'btn item'
+      b.dataset.c = 'side.search-recent'
+      b.textContent = q
+      b.onmousedown = e => e.preventDefault()
+      b.onclick = () => {
+        input.value = q
+        box.hidden = true
+        runSideSearch(q)
+      }
+      box.append(b)
+    }
+    box.hidden = false
+  }
+
+  async function runSideSearch(q) {
+    const list = byId('side-list')
+    const out = byId('side-search-results')
+    if (!list || !out) return
+    const clean = q.trim()
+    if (!clean) {
+      list.classList.remove('side-searching')
+      out.hidden = true
+      out.replaceChildren()
+      sideSearchIndex = -1
+      return
+    }
+    const res = await fetch('/side/search', { method: 'POST', body: new URLSearchParams({ q: clean }) }).catch(() => null)
+    if (!res?.ok) return
+    const html = await res.text()
+    const parsed = new DOMParser().parseFromString(html, 'text/html').body.firstElementChild
+    if (parsed) out.replaceWith(parsed)
+    list.classList.add('side-searching')
+    sideSearchIndex = 0
+    highlightSideHit()
+  }
+
+  function highlightSideHit() {
+    const hits = [...document.querySelectorAll('#side-search-results .side-search-hit')]
+    hits.forEach((h, i) => h.classList.toggle('active-hit', i === sideSearchIndex))
+  }
+
+  document.addEventListener('focusin', e => {
+    if (e.target?.matches?.('[data-c="side.search"]')) renderRecentSearches()
+  })
+  document.addEventListener('focusout', e => {
+    if (e.target?.matches?.('[data-c="side.search"]')) setTimeout(() => {
+      if (document.activeElement?.closest?.('#side-search-recent, [data-c="side.search"]')) return
+      const b = byId('side-search-recent')
+      if (b) b.hidden = true
+    }, 150)
+  })
+  document.addEventListener('input', e => {
+    if (!e.target?.matches?.('[data-c="side.search"]')) return
+    const val = e.target.value
+    const box = byId('side-search-recent')
+    if (box && val.trim()) box.hidden = true
+    else if (!val.trim()) renderRecentSearches()
+    clearTimeout(sideSearchTimer)
+    sideSearchTimer = setTimeout(() => runSideSearch(val), 100)
+  })
+  document.addEventListener('keydown', e => {
+    const input = e.target?.closest?.('[data-c="side.search"]')
+    if (!input) return
+    const hits = [...document.querySelectorAll('#side-search-results .side-search-hit')]
+    if (e.key === 'ArrowDown' && hits.length) {
+      e.preventDefault()
+      sideSearchIndex = (sideSearchIndex + 1) % hits.length
+      highlightSideHit()
+    } else if (e.key === 'ArrowUp' && hits.length) {
+      e.preventDefault()
+      sideSearchIndex = (sideSearchIndex - 1 + hits.length) % hits.length
+      highlightSideHit()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      saveRecent(input.value)
+      const hit = hits[sideSearchIndex >= 0 ? sideSearchIndex : 0]
+      if (hit) {
+        const href = hit.getAttribute('href')
+        input.value = ''
+        runSideSearch('')
+        if (href) noe.visit(href)
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      input.value = ''
+      runSideSearch('')
+      const box = byId('side-search-recent')
+      if (box) box.hidden = true
+      input.blur()
+    }
+  })
+  document.addEventListener('click', e => {
+    const hit = e.target?.closest?.('#side-search-results .side-search-hit')
+    if (!hit) return
+    const input = document.querySelector('[data-c="side.search"]')
+    if (input?.value.trim()) saveRecent(input.value)
+    if (input) input.value = ''
+    runSideSearch('')
+  }, true)
+
+  // --- New thread project picker (when multiple projects are open; Shift+click uses current project) ---
+  document.addEventListener('click', e => {
+    const btn = e.target?.closest?.('[data-c="side.new"]')
+    if (!btn) return
+    const projects = [...document.querySelectorAll('#side .side-folder[data-project]')].map(el => ({
+      id: el.dataset.project,
+      name: el.querySelector('.side-place .name')?.textContent?.trim() || el.dataset.project,
+    }))
+    if (projects.length < 2) return
+    e.preventDefault()
+    e.stopPropagation()
+    const currentProj = byId('main')?.dataset?.project || ''
+    if (e.shiftKey) {
+      noe.visit(currentProj ? `/p/${currentProj}` : '/')
+      return
+    }
+    let menu = byId('new-thread-picker')
+    if (menu) menu.remove()
+    menu = document.createElement('div')
+    menu.id = 'new-thread-picker'
+    menu.className = 'menu context'
+    menu.setAttribute('popover', 'auto')
+    menu.setAttribute('role', 'menu')
+    for (const p of projects) {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'btn item'
+      item.dataset.c = 'new.pick-project'
+      item.textContent = p.name
+      item.onclick = () => { menu.hidePopover(); noe.visit(`/p/${p.id}`) }
+      menu.append(item)
+    }
+    const none = document.createElement('button')
+    none.type = 'button'
+    none.className = 'btn item'
+    none.dataset.c = 'new.pick-none'
+    none.textContent = 'No project'
+    none.onclick = () => { menu.hidePopover(); noe.visit('/') }
+    menu.append(none)
+    document.body.append(menu)
+    menu.showPopover()
+    const rect = btn.getBoundingClientRect()
+    menu.style.left = Math.max(8, rect.left) + 'px'
+    menu.style.top = (rect.bottom + 4) + 'px'
+  }, true)
+
+  // --- Previous worktree shortcut (button and Alt+Shift+W) ---
+  noe.pickPrevWorktree = id => {
+    const sel = document.querySelector('#composer [data-c="composer.existing-worktree"]')
+    if (sel && [...sel.options].some(o => o.value === id)) {
+      sel.value = id
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+      noe.say?.('Selected previous worktree.')
+    }
+  }
+  document.addEventListener('keydown', e => {
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'w') {
+      const btn = document.querySelector('[data-c="composer.prev-worktree"]')
+      if (btn) { e.preventDefault(); btn.click() }
+    }
+  })
+
   // --- Register commands & slash handlers ---
   if (window.noe?.commands) {
     Object.assign(noe.commands, {
@@ -238,6 +439,15 @@
       }
     }
     noe.slash.btw = noe.slash.side
+    noe.slash.goal = form => {
+      const area = form.elements.text
+      if (!area) return
+      const rest = area.value.trim()
+      const next = rest ? '/goal ' + rest : '/goal '
+      if (area.replace) area.replace(0, area.value.length, next, 'set')
+      else area.value = next
+      area.focus()
+    }
   }
   checkProactive()
 })()

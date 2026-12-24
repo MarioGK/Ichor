@@ -339,6 +339,14 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.elem(mut h, "span", [("class", "label")], "Proactive panels")
     select(mut h, "thread-settings.proactive", "proactive", "Proactive panels", [("off", "Off"), ("on", "Open subagents panel when a new subagent starts")], if w.proactive_panels(q.user) { "on" } else { "off" })
     kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Default workspace for new threads")
+    select(mut h, "thread-settings.workspace-mode", "workspace_mode", "Default workspace for new threads", [("worktree", "New worktree"), ("local", "Local checkout")], w.pref_or(.Workspace(q.workspace.clone()), "threads.workspace-mode", "worktree"))
+    kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "New worktrees start from origin")
+    select(mut h, "thread-settings.from-origin", "from_origin", "New worktrees start from origin", [("on", "Yes, start from origin"), ("off", "Use local branch")], w.pref_or(.Workspace(q.workspace.clone()), "threads.from-origin", "on"))
+    kit.close(mut h, "label")
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.move_settings(mut h, q.workspace)
@@ -358,6 +366,8 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     w.set_pref(.Person(q.user.clone()), "views.side-target", target)
     let proactive = if q.field("proactive") == "on" { "on" } else { "off" }
     w.set_pref(.Person(q.user.clone()), "views.proactive", proactive)
+    w.set_pref(.Workspace(q.workspace.clone()), "threads.workspace-mode", if q.field("workspace_mode") == "local" { "local" } else { "worktree" })
+    w.set_pref(.Workspace(q.workspace.clone()), "threads.from-origin", if q.field("from_origin") == "off" { "off" } else { "on" })
     w.quiet_at = 0
     w.keep_mode_field(.Workspace(q.workspace.clone()), q.field("mode"))
     w.set_pref(.Workspace(q.workspace.clone()), GATE_PREF, if q.field("gate") == "on" { "on" } else { "" })

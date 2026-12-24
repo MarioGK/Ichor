@@ -14,7 +14,7 @@ priv const WORK_BYTES: u64 = 8_000
 priv const COMPARED: u64 = 2_000
 priv const READ_BYTES: u64 = 6_000_000
 /// Results on the page at first, and at most.
-priv const PAGE_HITS: u64 = 40
+priv const PAGE_HITS: u64 = 50
 priv const MOST_HITS: u64 = 400
 
 /// Texts by their words. A text gets the next number, so newer texts have higher numbers.
@@ -152,15 +152,65 @@ priv fn WordIndex.word_at(x: WordIndex, place: u64) -> u64 {
     low
 }
 
-/// The texts that have all of these words or longer ones, as one bit for each text. Of one or two letters only the
-/// beginning of a word counts.
+/// Extracts `"exact phrase"` quotes and individual words from a query.
+priv fn parse_search_query(text: str) -> (Vec<str>, Vec<str>) {
+    let phrases: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let open = text.find_from("\"", at) catch { NotFound => break }
+        let close = text.find_from("\"", open + 1) catch { NotFound => break }
+        let ph = plain_text(text[open + 1..close].trim())
+        if ph.len() >= 2 && !phrases.contains(ph) && phrases.len() < 4 { phrases.push(ph) }
+        at = close + 1
+    }
+    (words_of(text), phrases)
+}
+
+/// Fast Damerau-Levenshtein <= 1 check on folded words of length >= 4.
+priv fn edit_dist_le1(a: str, b: str) -> bool {
+    let la = a.len()
+    let lb = b.len()
+    if la < 4 || lb < 4 { return false }
+    if la == lb {
+        let diff: u64 = 0
+        let first: u64 = 0
+        let second: u64 = 0
+        for i in 0..la {
+            if a.byte(i) != b.byte(i) {
+                diff += 1
+                if diff == 1 { first = i } else if diff == 2 { second = i } else { return false }
+            }
+        }
+        if diff <= 1 { return true }
+        return second == first + 1 && a.byte(first) == b.byte(second) && a.byte(second) == b.byte(first)
+    }
+    let (shorter, longer) = if la + 1 == lb { (a.clone(), b.clone()) } else if lb + 1 == la { (b.clone(), a.clone()) } else { return false }
+    let i: u64 = 0
+    let j: u64 = 0
+    let skipped = false
+    while i < shorter.len() && j < longer.len() {
+        if shorter.byte(i) == longer.byte(j) {
+            i += 1
+            j += 1
+        } else if skipped {
+            return false
+        } else {
+            skipped = true
+            j += 1
+        }
+    }
+    true
+}
+
+/// The texts that have all of these words or longer ones (or 1 typo on words >= 4 chars), as one bit for each text.
 priv fn WordIndex.texts_with(x: WordIndex, terms: Vec<str>) -> Vec<u64> {
     let size = x.ids.len() / 64 + 1
     let all: Vec<u64> = []
     for i in 0..terms.len() {
         let bits: Vec<u64> = Vec.with_capacity(size)
         for _ in 0..size { bits.push(0) }
-        let needle = if terms[i].len() < 3 { "\n${terms[i]}" } else { terms[i].clone() }
+        let term = terms[i].clone()
+        let needle = if term.len() < 3 { "\n$term" } else { term.clone() }
         let end = x.book.len()
         let from: u64 = 0
         while from < end {
@@ -173,6 +223,23 @@ priv fn WordIndex.texts_with(x: WordIndex, terms: Vec<str>) -> Vec<u64> {
             }
             from = if w + 1 < x.starts.len() { x.starts[w + 1].to_u64() } else { end }
         }
+        // One-typo tolerance for terms of 4+ letters.
+        if term.len() >= 4 {
+            for w in 0..x.starts.len() {
+                let start = x.starts[w].to_u64() + 1
+                let stop = if w + 1 < x.starts.len() { x.starts[w + 1].to_u64() } else { end }
+                if stop <= start { continue }
+                let len = stop - start
+                if len + 1 < term.len() || len > term.len() + 1 { continue }
+                let word = x.book.to_str() ?? ""
+                if edit_dist_le1(word[start..stop].clone(), term) {
+                    for n in x.words.values_view()[w] {
+                        let k = n.to_u64()
+                        bits[k / 64] |= 1 << (k % 64)
+                    }
+                }
+            }
+        }
         if i == 0 { all = move bits } else { for k in 0..size { all[k] &= bits[k] } }
     }
     all
@@ -182,7 +249,7 @@ priv fn WordIndex.texts_with(x: WordIndex, terms: Vec<str>) -> Vec<u64> {
 priv fn is_searchable(i: Item) -> bool { i.kind == .Text || i.kind == .Failure || i.kind == .Notice || i.kind == .Plan }
 
 /// What a search finds of an item.
-priv fn text_of(i: Item) -> str {
+pub fn text_of(i: Item) -> str {
     if is_searchable(i) || i.kind == .Thinking || i.kind == .Page { return chips_as_words(i.text) }
     let parts: Vec<str> = []
     for p in [i.text.clone(), short(i.input, WORK_BYTES), short(i.output, WORK_BYTES)] { if !p.is_empty() && !parts.contains(p) { parts.push(p.clone()) } }
@@ -249,7 +316,7 @@ priv fn fits_author(a: Author, word: str) -> bool {
 priv fn newer_first(a: u64, b: u64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
 
 pub fn World.search_for(w: World, s: Search) -> Found {
-    let terms = words_of(s.text)
+    let (terms, phrases) = parse_search_query(s.text)
     let branch = plain_text(s.branch.trim())
     // Only signs, for example "???", are no words, and so nothing has them.
     if terms.is_empty() && !s.text.trim().is_empty() { return Found { hits: [] } }
@@ -262,13 +329,13 @@ pub fn World.search_for(w: World, s: Search) -> Found {
             let _ = threads.insert(id.clone())
             if s.author.is_empty() && t.updated >= s.since {
                 let title = plain_text(t.title)
-                if terms.all({ x => title.contains(x) }) { hits.push(SearchHit { thread: id.clone(), at: t.updated, score: 100 }) }
+                if place_in(title, terms, phrases) is .Some(p) { hits.push(SearchHit { thread: id.clone(), at: t.updated, score: 100 + p.1 }) }
             }
         }
     })
     if !terms.is_empty() {
-        w.search_in(w.search.said, terms, s, threads, mut hits)
-        if s.work { w.search_in(w.search.work, terms, s, threads, mut hits) }
+        w.search_in(w.search.said, terms, phrases, s, threads, mut hits)
+        if s.work { w.search_in(w.search.work, terms, phrases, s, threads, mut hits) }
     }
     hits.sort_by({ a, b => if s.best && a.score != b.score { newer_first(a.score, b.score) } else { newer_first(a.at, b.at) } })
     let more = hits.len() > s.limit
@@ -277,7 +344,7 @@ pub fn World.search_for(w: World, s: Search) -> Found {
 }
 
 /// Goes through the texts that have all words, newest first, until there is enough.
-priv fn World.search_in(w: World, x: WordIndex, terms: Vec<str>, s: Search, threads: Set<str>, mut hits: Vec<SearchHit>) {
+priv fn World.search_in(w: World, x: WordIndex, terms: Vec<str>, phrases: Vec<str>, s: Search, threads: Set<str>, mut hits: Vec<SearchHit>) {
     let bits = x.texts_with(terms)
     let seen: Set<str> = Set.new()
     let read: u64 = 0
@@ -296,7 +363,7 @@ priv fn World.search_in(w: World, x: WordIndex, terms: Vec<str>, s: Search, thre
             read += text.len()
             let _ = seen.insert(i.id.clone())
             // The item can have changed since it got this number.
-            let .Some(place) = place_in(plain_text(text), terms) else { continue }
+            let .Some(place) = place_in(plain_text(text), terms, phrases) else { continue }
             hits.push(SearchHit { thread: i.thread.clone(), item: i.id.clone(), at: i.at, score: place.1 })
             found += 1
             if read > READ_BYTES || found > (if s.best { COMPARED } else { s.limit }) { return }
@@ -324,46 +391,80 @@ pub fn World.threads_with(w: World, text: str) -> Set<str> {
     out
 }
 
-/// Where the words are in a folded text, and how well they fit: the words in this order first, then whole words.
-priv fn place_in(plain: str, terms: Vec<str>) -> Option<(u64, u64)> {
-    if terms.is_empty() { return .Some((0, 0)) }
+/// Where the words are in a folded text, and how well they fit: exact phrases, whole words > prefixes > parts > 1-typo, plus nearness.
+priv fn place_in(plain: str, terms: Vec<str>, phrases: Vec<str>) -> Option<(u64, u64)> {
     let size = plain.len()
     let first = size
+    let last_hit: u64 = 0
     let score: u64 = 0
+    for ph in phrases {
+        let at = std.bytes.find(plain, 0, size, ph)
+        if at >= size { return .None }
+        score += 80
+        if at < first { first = at }
+        if at > last_hit { last_hit = at }
+    }
+    if terms.is_empty() { return .Some((if first < size { first } else { 0 }, score)) }
     for t in terms {
         let at = std.bytes.find(plain, 0, size, t)
-        if at >= size { return .None }
-        let tries: u64 = 0
-        let next = at
-        while next < size && tries < 20 {
-            let end = next + t.len()
-            if (next == 0 || !in_word(plain.byte(next - 1))) && (end == size || !in_word(plain.byte(end))) {
-                score += 2
-                at = next
-                break
+        if at < size {
+            let best_kind: u64 = 3
+            let tries: u64 = 0
+            let next = at
+            while next < size && tries < 20 {
+                let end = next + t.len()
+                let starts = next == 0 || !in_word(plain.byte(next - 1))
+                let ends = end == size || !in_word(plain.byte(end))
+                if starts && ends {
+                    best_kind = 10
+                    at = next
+                    break
+                } else if starts && best_kind < 6 {
+                    best_kind = 6
+                    at = next
+                }
+                tries += 1
+                next = std.bytes.find(plain, end, size, t)
             }
-            tries += 1
-            next = std.bytes.find(plain, end, size, t)
+            score += best_kind
+            if at < first { first = at }
+            if at > last_hit { last_hit = at }
+        } else if t.len() >= 4 {
+            // Check 1-typo word match in plain text.
+            let pos: u64 = 0
+            let matched = false
+            while next_word(plain, mut pos) is .Some(span) {
+                if edit_dist_le1(plain[span.0..span.1].clone(), t) {
+                    score += 1
+                    if span.0 < first { first = span.0 }
+                    if span.0 > last_hit { last_hit = span.0 }
+                    matched = true
+                    break
+                }
+            }
+            if !matched { return .None }
+        } else {
+            return .None
         }
-        if at < first { first = at }
     }
     if terms.len() > 1 {
         let together = std.bytes.find(plain, 0, size, std.text.join(terms, " "))
         if together < size { return .Some((together, score + 50)) }
+        if last_hit >= first && last_hit - first < 120 { score += (120 - (last_hit - first)) / 4 }
     }
-    .Some((first, score))
+    .Some((if first < size { first } else { 0 }, score))
 }
 
-/// The surroundings of the first match, in pieces. True marks what was looked for.
+/// The surroundings of the first match (up to 240 chars), in pieces. True marks what was looked for.
 pub fn context_of(text: str, terms: Vec<str>) -> Vec<(str, bool)> {
     let places: Vec<u32> = []
     let plain = fold(text, true, mut places)
     let out: Vec<(str, bool)> = []
     if text.is_empty() { return out }
-    let place = place_in(plain, terms) ?? (0, 0)
+    let place = place_in(plain, terms, []) ?? (0, 0)
     let size = plain.len()
-    let at = if place.0 > 90 { place.0 - 90 } else { 0 }
-    let end = std.num.min(size, place.0 + 210)
+    let at = if place.0 > 80 { place.0 - 80 } else { 0 }
+    let end = std.num.min(size, at + 240)
     let last = if at < size { places[at].to_u64() } else { 0 }
     if last > 0 { out.push(("…", false)) }
     while at < end {
@@ -406,8 +507,10 @@ priv fn World.author_of(w: World, i: Item) -> str {
 
 // The page
 
-priv fn hit_link(x: SearchHit) -> str {
-    if x.item.is_empty() { "/t/${x.thread}" } else { "/t/${x.thread}?at=${x.item}#${dom_id(x.item)}" }
+priv fn hit_link(x: SearchHit, query: str = "") -> str {
+    if x.item.is_empty() { return "/t/${x.thread}" }
+    let find = query.trim().replace("\"", "")
+    if find.is_empty() { "/t/${x.thread}?at=${x.item}#${dom_id(x.item)}" } else { "/t/${x.thread}?at=${x.item}&find=${url_encode(find)}#${dom_id(x.item)}" }
 }
 
 priv fn draw_context(mut h: http.HtmlBuf, pieces: Vec<(str, bool)>) {
@@ -476,7 +579,7 @@ priv fn World.draw_hits(w: World, mut h: http.HtmlBuf, q: Req, s: Search) needs 
     kit.open(mut h, "div", [("class", "hits"), ("id", "hits")])
     for x in found.hits {
         let .Some(t) = w.threads.find(x.thread) else { continue }
-        kit.open(mut h, "a", [("class", "hit"), ("data-c", "search.hit"), ("href", hit_link(x))])
+        kit.open(mut h, "a", [("class", "hit"), ("data-c", "search.hit"), ("href", hit_link(x, s.text))])
         kit.div(mut h, "line muted small")
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.elem(mut h, "span", [("class", "grow")], w.hit_about(t, x))
@@ -520,7 +623,7 @@ pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: 
         if x.item.is_empty() || shown >= 6 { continue }
         let .Some(t) = w.threads.find(x.thread) else { continue }
         shown += 1
-        kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x))])
+        kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x, query))])
         kit.icon(mut h, "chat/blue")
         kit.open(mut h, "span", [("class", "found")])
         kit.elem(mut h, "span", [], t.title)
@@ -576,4 +679,117 @@ pub fn World.search_text(w: World, s: Search) -> str needs { std.sys.Clock } {
     }
     if found.more { out.push("There is more. Add a word or a filter.") }
     "${std.text.join(out, "\n")}\n\nread_thread with the thread and `around` set to the message shows what was said there."
+}
+
+/// Agent tool `t3_thread_search`: searches title, branch, linked pull requests, project, then messages in current or all projects.
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "t3_thread_search", about: "Search threads by title, branch, pull request, project, and message text, in this project or all projects.")
+pub struct SearchThreadsTool {
+    @kit.Args(about: "Words or exact phrase in quotes", required: true) pub query: str = "",
+    @kit.Args(about: "Set true to search across all projects in this workspace") pub all_projects: bool = false,
+    @kit.Args(about: "Optional project id to narrow search") pub project: str = "",
+    @kit.Args(about: "Maximum results (default 15, up to 50)") pub limit: u64 = 15,
+}
+
+/// Scores a thread's metadata (title, branch, PRs, project, server) against a folded query.
+pub fn World.thread_meta_match(w: World, t: Thread, q_plain: str) -> (u64, str) {
+    if q_plain.is_empty() { return (0, "") }
+    let terms = words_of(q_plain)
+    if terms.is_empty() { return (0, "") }
+    let title = plain_text(t.title)
+    if terms.all({ x => title.contains(x) }) { return (100, "title") }
+    let branch = plain_text(t.branch)
+    if !branch.is_empty() && terms.all({ x => branch.contains(x) }) { return (90, "branch ${t.branch}") }
+    for l in w.links_of(t.id) {
+        let pr_text = plain_text("#${l.at.number} ${l.at.path()} ${l.title} ${l.url}")
+        if terms.all({ x => pr_text.contains(x) }) { return (85, "PR #${l.at.number}") }
+    }
+    if w.projects.find(t.project) is .Some(p) {
+        let pn = plain_text(p.name)
+        if terms.all({ x => pn.contains(x) }) { return (75, "project ${p.name}") }
+    }
+    if w.hosts.find(t.host) is .Some(h) {
+        let hn = plain_text(h.name)
+        if terms.all({ x => hn.contains(x) }) { return (70, "server ${h.name}") }
+    }
+    (0, "")
+}
+
+pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Result<str, str> needs { std.sys.Clock } {
+    let query = a.query.trim()
+    if query.is_empty() { return .Err("Provide a non-empty query.") }
+    let q_plain = plain_text(query)
+    let limit = std.num.clamp(if a.limit == 0 { 15 } else { a.limit }, 1, 50)
+    let scope_project = if !a.project.is_empty() { a.project.clone() } else if a.all_projects { "" } else { by.thread.project.clone() }
+    let out: Vec<(u64, u64, str)> = []
+    let seen: Set<str> = Set.new()
+    w.threads.rows.for_each({ id, t =>
+        if t.workspace != by.thread.workspace || !w.is_findable("", t) { return }
+        if !scope_project.is_empty() && t.project != scope_project { return }
+        let m = w.thread_meta_match(t, q_plain)
+        if m.0 > 0 {
+            let _ = seen.insert(id.clone())
+            out.push((m.0, t.updated, "- ${t.id} \"${t.title}\" (${m.1}, ${state_as_text(t)})"))
+        }
+    })
+    let found = w.search_for(Search { text: query.clone(), workspace: .Some(by.thread.workspace.clone()), project: scope_project, best: true, limit })
+    for x in found.hits {
+        if seen.contains(x.thread) { continue }
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        let _ = seen.insert(x.thread.clone())
+        let snip = if w.items.find(x.item) is .Some(i) { short(one_line(text_of(i)), 140) } else { "" }
+        out.push((50 + x.score, x.at, "- ${t.id} \"${t.title}\" (message: $snip)"))
+    }
+    if out.is_empty() { return .Ok("No threads matched \"$query\".") }
+    out.sort_by({ a, b => if a.0 != b.0 { newer_first(a.0, b.0) } else { newer_first(a.1, b.1) } })
+    let lines: Vec<str> = []
+    for i in 0..std.num.min(limit, out.len()) { lines.push(out[i].2.clone()) }
+    .Ok(std.text.join(lines, "\n"))
+}
+
+/// `POST /side/search`: searches threads from the sidebar by title, branch, project, server, PR and message text.
+pub fn World.side_search(w: World, q: Req) -> Reply needs { std.sys.Clock } {
+    let query = q.field("q").trim()
+    let h = http.HtmlBuf.new()
+    if query.is_empty() { return .Draw("<div id=\"side-search-results\" hidden></div>") }
+    let q_plain = plain_text(query)
+    let matched: Vec<(u64, u64, str, str)> = []
+    let seen: Set<str> = Set.new()
+    w.threads.rows.for_each({ id, t =>
+        if t.workspace != q.workspace || !w.is_findable(q.session, t) || w.is_side_chat(t) { return }
+        let m = w.thread_meta_match(t, q_plain)
+        if m.0 > 0 {
+            let _ = seen.insert(id.clone())
+            matched.push((m.0, t.updated, id.clone(), m.1))
+        }
+    })
+    let msg_hits = w.search_for(Search { text: query.clone(), session: q.session.clone(), workspace: .Some(q.workspace.clone()), best: true, limit: 30 })
+    for x in msg_hits.hits {
+        if seen.contains(x.thread) { continue }
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        if w.is_side_chat(t) { continue }
+        let _ = seen.insert(x.thread.clone())
+        let snip = if w.items.find(x.item) is .Some(i) { short(one_line(text_of(i)), 64) } else { "message" }
+        matched.push((40 + x.score, x.at, x.thread.clone(), snip))
+    }
+    matched.sort_by({ a, b => if a.0 != b.0 { newer_first(a.0, b.0) } else { newer_first(a.1, b.1) } })
+    kit.open(mut h, "div", [("id", "side-search-results"), ("class", "side-search-results"), ("role", "listbox"), ("aria-label", "Matching threads")])
+    if matched.is_empty() {
+        kit.say(mut h, "side-none", "No threads match \"$query\".")
+    } else {
+        let show: u64 = std.num.min(30, matched.len())
+        for idx in 0..show {
+            let m = matched[idx].clone()
+            let .Some(t) = w.threads.find(m.2) else { continue }
+            kit.open(mut h, "a", [("class", "row side-search-hit"), ("href", "/t/${t.id}?find=${url_encode(query.replace("\"", ""))}"), ("data-c", "side.search-hit"), ("role", "option")])
+            kit.dot(mut h, tone_of(t), word_of(t))
+            kit.open(mut h, "span", [("class", "grow")])
+            kit.elem(mut h, "span", [("class", "name")], t.title)
+            kit.elem(mut h, "small", [("class", "muted")], " · ${m.3}")
+            kit.close(mut h, "span")
+            kit.close(mut h, "a")
+        }
+    }
+    kit.end(mut h)
+    .Draw(h.finish().into_str())
 }

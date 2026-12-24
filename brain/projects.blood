@@ -54,7 +54,22 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     if !p.archived { h.safe(w.draw_strip(id)) }
-    if !p.archived { w.compose(mut h, q, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
+    if !p.archived {
+        kit.div(mut h, "line draft-hero")
+        kit.elem(mut h, "h2", [("class", "greet")], "What should we build in")
+        kit.open(mut h, "select", [("class", "quiet draft-hero-select"), ("data-c", "new.project-switch"), ("aria-label", "Switch project"), ("data-on:change", "el.value ? noe.visit('/p/' + el.value) : noe.visit('/')")])
+        kit.elem(mut h, "option", [("value", "")], "No project")
+        for other in w.projects.rows.values() {
+            if other.archived || other.workspace != p.workspace { continue }
+            let attrs: Vec<(str, str)> = [("value", other.id.clone())]
+            if other.id == p.id { attrs.push(("selected", "")) }
+            kit.elem(mut h, "option", attrs, other.name)
+        }
+        kit.close(mut h, "select")
+        kit.elem(mut h, "h2", [("class", "greet")], "?")
+        kit.end(mut h)
+        w.compose(mut h, q, "", "/t", id)
+    } else { kit.badge(mut h, .Idle, "Archived") }
     cost_line(mut h, w.cost_sum("", "", id))
     if !p.archived { w.project_instructions(mut h, id, q.asked("words") == "template") }
     for settled in [false, true] {
@@ -67,6 +82,12 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
     w.mode_field(mut h, "project.mode", .Project(id.clone()), "As in Settings, Threads")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
+    menu_field(mut h, "Default workspace")
+    select(mut h, "project.workspace-mode", "workspace_mode", "Default workspace", [("", "As in Settings, Threads"), ("worktree", "New worktree"), ("local", "Local checkout")], w.pref(.Project(id.clone()), "project.workspace-mode"))
+    kit.close(mut h, "label")
+    menu_field(mut h, "Default model")
+    w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: w.pref(.Project(id.clone()), "project.model"), none: "Last used model", missing: true, project: id.clone() })
+    kit.close(mut h, "label")
     kit.input(mut h, "project", kit.Field { name: "protected", label: "Protected paths", value: std.text.join(w.protected_paths(id), "\n"), kind: "area", hint: "One in each line, such as .github/workflows/**. Models may not change them, and a branch that does is not published." })
     kit.form_end(mut h, "project", "Save")
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
@@ -101,7 +122,11 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         p.url = f.url.clone()
         p.base = f.base.clone()
         p.setup = f.setup.clone()
-        if !id.is_empty() { w.keep_mode_field(.Project(p.id.clone()), q.field("mode")) }
+        if !id.is_empty() {
+            w.keep_mode_field(.Project(p.id.clone()), q.field("mode"))
+            w.set_pref(.Project(p.id.clone()), "project.workspace-mode", match q.field("workspace_mode") { "worktree" | "local" => q.field("workspace_mode"), _ => "" })
+            w.set_pref(.Project(p.id.clone()), "project.model", q.field("model"))
+        }
         if !id.is_empty() && q.sent.any({ field => field.0 == "resume" }) {
             let resume = q.field("resume")
             if resume == "" || resume == "on" || resume == "off" { w.set_pref(.Project(id.clone()), "go-on", resume) }

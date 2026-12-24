@@ -65,10 +65,11 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     shares_and_guests_steps(mut b, mut w, th1, th2)?
     side_chats_and_split_steps(mut b, mut w, th1, th2)?
     views_copy_and_links_steps(mut b, mut w)?
+    views_search_and_new_thread_steps(mut b, mut w)?
 }
 
 priv fn views_model(w: World) -> str {
-    for want in [wire.Provider.Antigravity, wire.Provider.Codex, wire.Provider.Claude] {
+    for want in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.Claude] {
         for (p, m) in w.models {
             if p == want { return "${p.name()}/$m" }
         }
@@ -652,4 +653,282 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     let rep_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
     if rep_val != "Replaced draft prompt" { fail Fault.Wrong("Replace draft failed: '$rep_val'") }
     b.proves("t3.threads.prompt-link.thread")
+}
+
+priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Search in a long thread across unloaded turns, and search messages with quotes, accents and typos")?
+    b.enter(w)?
+    // Create a thread with 32 turns so turn #1 is outside the initial 30-turn window.
+    let long_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=ANCIENT_TURN_ONE_MARKER+and+caf%C3%A9+nebula+lantern+exact+phrase", 200)?
+    let th_long = extract_thread_id(long_res.text)
+    if !th_long.starts_with("th_") { fail Fault.Wrong("missing th_long") }
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/rename", "title=Nebula+Archive+Thread", 204)?
+    for n in 2..33 {
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/say", "text=Filler+turn+number+$n+with+nebula+and+lantern+far+apart", 200)?
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+    }
+
+    // Open th_long: ANCIENT_TURN_ONE_MARKER is not initially in the DOM (>30 turns old).
+    b.open("${w.origin}/t/$th_long")?
+    let in_dom_before = decoded<bool>(b.ask("document.getElementById('scroll').innerText.includes('ANCIENT_TURN_ONE_MARKER')")?)?
+    if in_dom_before { fail Fault.Wrong("turn 1 should not be in initial 30-turn DOM window") }
+    // Press Ctrl+F, search for ANCIENT_TURN_ONE_MARKER -> fetches ?all=1 and reveals it!
+    b.press("Control+f")?
+    b.wait_for("find bar opened", "!!document.getElementById('find-bar')")?
+    b.fill("find.text", "ANCIENT_TURN_ONE_MARKER")?
+    b.wait_for("loaded older turn via find", "document.getElementById('find-bar').innerText.includes('1 of 1') && document.getElementById('scroll').innerText.includes('ANCIENT_TURN_ONE_MARKER')")?
+    // Also test next/previous over multiple matches and close.
+    b.fill("find.text", "Filler turn")?
+    b.wait_for("multiple matches", "document.getElementById('find-bar').innerText.includes('of 31')")?
+    b.click_for("find.previous", .Any)?
+    b.click_for("find.next", .Any)?
+    b.click_for("find.close", .Gone("of 31"))?
+    b.proves("t3.threads.search.in-thread")
+
+    // Search messages on /search: exact phrase in quotes, accent folding, 1-typo tolerance, and opening with find open!
+    b.open("${w.origin}/search?q=%22nebula+lantern%22&sort=best")?
+    b.see("Nebula Archive Thread")?
+    b.see("ANCIENT_TURN_ONE_MARKER")?
+    // One-typo tolerance (lanterz -> lantern) and accent folding (cafe -> café).
+    b.open("${w.origin}/search?q=cafe+lanterz")?
+    b.see("Nebula Archive Thread")?
+    // Clicking search hit opens thread at that message WITH find bar open!
+    b.click_for("search.hit", .Page("/t/$th_long"))?
+    b.wait_for("find bar auto-opened from search hit", "!!document.getElementById('find-bar')")?
+    b.click_for("find.close", .Any)?
+    b.proves("t3.threads.search.messages")
+
+    b.step("Search threads from the sidebar with arrows, Enter, and recent search history")?
+    b.fill("side.search", "Nebula Archive")?
+    b.wait_for("side search results", "document.getElementById('side-search-results').innerText.includes('Nebula Archive Thread')")?
+    // Search by PR number (#42) as well.
+    b.fill("side.search", "#42")?
+    b.wait_for("side search matched PR", "document.getElementById('side-search-results').innerText.includes('Copy Alpha Thread')")?
+    b.press("ArrowDown")?
+    b.press("Enter")?
+    b.wait_for("opened thread from sidebar search", "document.getElementById('head').innerText.includes('Copy Alpha Thread')")?
+    // Focus empty side.search -> shows recent search "#42", click it, click hit, then clear recent searches.
+    let _ = b.ask("document.querySelector('[data-c=\"side.search\"]').focus()")?
+    b.wait_for("recent search shown", "document.getElementById('side-search-recent').innerText.includes('#42')")?
+    b.click_for("side.search-recent", .Text("Copy Alpha Thread"))?
+    b.click_for("side.search-hit", .Page("/t/"))?
+    let _ = b.ask("const i = document.querySelector('[data-c=\"side.search\"]'); i.value = ''; i.focus(); i.dispatchEvent(new Event('input', { bubbles: true }))")?
+    b.wait_for("recent clear visible", "document.querySelector('[data-c=\"side.search-clear\"]')?.offsetParent !== null")?
+    b.click_for("side.search-clear", .Gone("Recent searches"))?
+    b.proves("t3.threads.search.threads")
+
+    b.step("Drafts persist text, fields and cross-tab updates, and appear in the sidebar with menu and undo")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Second Repo")?
+    b.fill("project.url", "https://github.com/acme/second")?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/"))?
+    let proj2_url = decoded<str>(b.ask("location.pathname")?)?
+    let proj2_id = proj2_url.replace("/p/", "")
+
+    // Type draft and change base branch on Second Repo.
+    b.fill("composer.text", "Draft sync alpha notes")?
+    b.fill("composer.base-branch", "release/v2")?
+    let _ = b.ask("document.querySelector('[data-c=\"composer.base-branch\"]').dispatchEvent(new Event('change', { bubbles: true }))")?
+    // Reload page and confirm text + base branch persisted.
+    b.open("${w.origin}/p/$proj2_id")?
+    let kept_text = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    let kept_branch = decoded<str>(b.ask("document.querySelector('[data-c=\"composer.base-branch\"]').value")?)?
+    if kept_text != "Draft sync alpha notes" || kept_branch != "release/v2" { fail Fault.Wrong("draft did not persist: text='$kept_text' branch='$kept_branch'") }
+    // Simulate cross-tab storage event and verify open composer syncs immediately.
+    let _ = b.ask("""
+      (() => {
+        const k = document.getElementById('composer').dataset.draft;
+        localStorage.setItem(k, 'Cross-tab synced draft');
+        window.dispatchEvent(new StorageEvent('storage', { key: k, newValue: 'Cross-tab synced draft', storageArea: localStorage }));
+      })()
+    """)?
+    b.wait_for("cross-tab draft synced", "document.querySelector('#composer [name=text]').value === 'Cross-tab synced draft'")?
+    b.proves("t3.threads.draft.keep")
+
+    // Check sidebar draft list shows text, project name, age, context menu, and discard with Undo.
+    b.wait_for("draft listed in sidebar", "document.getElementById('side-drafts').innerText.includes('Cross-tab synced draft') && document.getElementById('side-drafts').innerText.includes('Second Repo')")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
+    b.wait_for("draft context menu", "!!document.querySelector('[data-c=\"draft.copy-branch\"]')")?
+    b.click_for("draft.copy-branch", .Text("Copied."))?
+    let _ = b.ask("document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
+    b.wait_for("draft context menu project", "!!document.querySelector('[data-c=\"draft.project\"]')")?
+    b.click_for("draft.project", .Page("/p/$proj2_id"))?
+    let _ = b.ask("document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
+    b.wait_for("draft context menu discard", "!!document.querySelector('[data-c=\"draft.discard\"]')")?
+    b.click_for("draft.discard", .Text("Draft discarded."))?
+    // Click Undo in toast to bring draft back, click draft row, then discard with side.drop-draft.
+    b.click_for("toast.undo", .Text("Cross-tab synced draft"))?
+    b.click_for("side.draft", .Page("/p/$proj2_id"))?
+    b.click_for("side.drop-draft", .Gone("Cross-tab synced draft"))?
+    b.proves("t3.threads.draft.list")
+
+    b.step("New thread picker, hero heading, project defaults, no-project thread, machine and workspace choices")?
+    // Click side.new when >=2 projects exist -> opens project picker popover!
+    b.click_for("side.new", .Text("Second Repo"))?
+    b.click_for("new.pick-none", .Page("/"))?
+    // Verify no-project page hides workspace-bar Git controls.
+    let has_ws_on_home = decoded<bool>(b.ask("!!document.querySelector('.workspace-bar')")?)?
+    if has_ws_on_home { fail Fault.Wrong("no-project home should hide workspace Git controls") }
+    // Create a no-project thread, confirm scratch path, delete it cleanly.
+    let np_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Scratch+only+thread+note", 200)?
+    let th_np = extract_thread_id(np_res.text)
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_np/stop", "", 204)?
+    let del_np = w.direct(by_cookie(w.cookie), .Post, "/threads/forget", "thread=$th_np")?
+    if del_np.status != 200 && del_np.status != 204 { fail Fault.Wrong("/threads/forget failed: ${del_np.status}") }
+    b.proves("t3.threads.new.no-project")
+
+    // Click side.new again and pick a project, check hero heading & project switcher.
+    b.click_for("side.new", .Text("Second Repo"))?
+    b.click_for("new.pick-project", .Page("/p/"))?
+    b.see("What should we build in")?
+    let cur_proj = decoded<str>(b.ask("document.querySelector('[data-c=\"new.project-switch\"]').value")?)?
+    let other_proj = decoded<str>(b.ask("[...document.querySelectorAll('[data-c=\"new.project-switch\"] option')].find(o => o.value && o.value !== ${quoted(cur_proj)})?.value || ''")?)?
+    if !other_proj.is_empty() {
+        b.choose("new.project-switch", other_proj)?
+        b.wait_for("switched project hero", "location.pathname === '/p/$other_proj'")?
+    }
+    b.open("${w.origin}/p/$proj2_id")?
+    // Edit project default workspace mode & model.
+    b.click_for("project.edit", .Text("Default workspace"))?
+    b.choose("project.workspace-mode", "worktree")?
+    let proj_model_opt = decoded<str>(b.ask("document.querySelector('[data-c=\"project.model\"] option[value*=\"/\"]')?.value || ''")?)?
+    if !proj_model_opt.is_empty() { b.choose("project.model", proj_model_opt)? }
+    b.click_for("project.save", .Page("/p/$proj2_id"))?
+    b.proves("t3.threads.new.thread")
+
+    // Settings -> Servers: add second worker to prove Load balancing weights, then remove it.
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "beta-worker")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    b.click_for("add-host.close", .Any)?
+    b.wait_for("load balancing shown", "document.getElementById('fleet').innerText.includes('Load balancing')")?
+    b.choose("fleet.weight", "100")?
+    b.wait_for("weight updated toast", "document.getElementById('toasts').innerText.includes('Load balancing updated.')")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("weight 100 persisted", "document.querySelector('[data-c=\"fleet.weight\"]').value === '100'")?
+    b.choose("fleet.weight", "50")?
+    b.click_and_answer("fleet.remove", true, .Gone("beta-worker"), "beta-worker")?
+
+    // Settings -> Threads: workspace mode and start-from-origin defaults.
+    open_settings(mut b, "threads", "/settings/threads")?
+    b.choose("thread-settings.workspace-mode", "local")?
+    b.choose("thread-settings.from-origin", "off")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.choose("thread-settings.workspace-mode", "worktree")?
+    b.choose("thread-settings.from-origin", "on")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+
+    // On /p/$proj2_id, pick server (composer.host), workspace mode, base branch, from-origin, and create thread.
+    b.open("${w.origin}/p/$proj2_id")?
+    let first_host = decoded<str>(b.ask("document.querySelector('[data-c=\"composer.host\"] option:nth-child(2)')?.value || ''")?)?
+    if !first_host.is_empty() { b.choose("composer.host", first_host)? }
+    b.choose("composer.workspace-mode", "local")?
+    b.choose("composer.workspace-mode", "worktree")?
+    b.fill("composer.base-branch", "main")?
+    b.click_for("composer.from-origin", .Any)?
+    b.click_for("composer.from-origin", .Any)?
+    b.fill("composer.text", "First worktree thread in second repo")?
+    b.click_for("composer.send", .Page("/t/"))?
+    let wt1_path = decoded<str>(b.ask("location.pathname")?)?
+    let wt1_id = wt1_path.replace("/t/", "")
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$wt1_id/stop", "", 204)?
+    // Return to /p/$proj2_id -> composer.existing-worktree and composer.prev-worktree are now available!
+    b.open("${w.origin}/p/$proj2_id")?
+    b.choose("composer.existing-worktree", wt1_id)?
+    b.choose("composer.existing-worktree", "")?
+    b.wait_for("prev worktree button", "!!document.querySelector('[data-c=\"composer.prev-worktree\"]')")?
+    b.click_for("composer.prev-worktree", .Text("Selected previous worktree."))?
+    b.proves("t3.threads.new.machine-choice")
+    b.proves("t3.threads.new.workspace-choice")
+
+    b.step("Worktree setup progress card shows failure output, retry, cancel and without-setup")?
+    // Create a tiny real git repo locally with a failing setup command so setup card runs on the real worker!
+    let setup_repo = "${w.folder}/setup-repo"
+    let _ = run_git_init(setup_repo)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Setup Repo")?
+    b.fill("project.url", setup_repo)?
+    b.fill("project.base", "main")?
+    b.fill("project.setup", "echo SETUP_MARKER_FAIL && exit 1")?
+    b.click_for("project.save", .Page("/p/"))?
+    let setup_proj_url = decoded<str>(b.ask("location.pathname")?)?
+    let setup_proj_id = setup_proj_url.replace("/p/", "")
+
+    // Resume servers so real worker runs the setup script, then verify setup card + retry + start without it!
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+
+    b.open("${w.origin}/p/$setup_proj_id")?
+    b.fill("composer.text", "Run setup script test")?
+    b.click_for("composer.send", .Page("/t/"))?
+    b.wait_for("setup failed card shown", "document.getElementById('cards').innerText.includes('The folder could not be prepared') && document.getElementById('cards').innerText.includes('SETUP_MARKER_FAIL')")?
+    b.click_for("setup.retry", .Any)?
+    b.wait_for("setup failed again after retry", "document.getElementById('cards').innerText.includes('The folder could not be prepared')")?
+    b.click_for("setup.without", .Gone("The folder could not be prepared"))?
+    let setup_tid = decoded<str>(b.ask("location.pathname")?)?.replace("/t/", "")
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$setup_tid/stop", "", 204)?
+    b.proves("t3.threads.new.setup-progress")
+
+    b.step("Test /goal command lifecycle and live t3_thread_search agent tool")?
+    let model = views_model(w)
+    if !model.is_empty() {
+        let saved_patience = b.patience_ms
+        b.patience_ms = 60_000
+        // Live /goal test + pause/resume/clear controls.
+        b.open("${w.origin}/t/$th_long")?
+        b.choose("composer.model", model)?
+        b.fill("composer.text", "/goal Say exactly GOAL_REACHED and [GOAL_MET]")?
+        b.press("Enter")?
+        b.wait_for("goal card or met notice", "document.getElementById('turns').innerText.includes('Goal set:')")?
+        b.wait_for("goal met automatically", "document.getElementById('turns').innerText.includes('Goal met:')")?
+
+        // Pause servers so we can cleanly test /goal status, pause, resume, clear and interrupt without burning turns.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Pause", .Text("Resume"))?
+        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+        b.open("${w.origin}/t/$th_long")?
+        b.fill("composer.text", "/goal First paused goal")?
+        b.press("Enter")?
+        b.wait_for("goal card active", "!!document.querySelector('[data-c=\"goal.pause\"]')")?
+        b.click_for("goal.pause", .Text("Goal paused:"))?
+        b.click_for("goal.resume", .Text("Goal resumed:"))?
+        // New goal interrupts running/queued turn!
+        b.fill("composer.text", "/goal Second interrupting goal")?
+        b.press("Enter")?
+        b.wait_for("second goal set", "document.getElementById('turns').innerText.includes('Second interrupting goal')")?
+        b.fill("composer.text", "/goal ")?
+        b.press("Enter")?
+        b.wait_for("goal status shown", "document.getElementById('turns').innerText.includes('Current goal')")?
+        b.click_for("goal.clear", .Text("Goal cleared."))?
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
+        b.proves("t3.threads.goal.command")
+
+        // Resume servers for live t3_thread_search agent tool call!
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+        let search_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "model=${brain.url_encode(model)}&text=Call+the+t3_thread_search+tool+with+query+%22ANCIENT_TURN_ONE_MARKER%22+and+all_projects+true%2C+then+reply+with+the+matching+thread+id+only.", 200)?
+        let th_tool = extract_thread_id(search_res.text)
+        b.open("${w.origin}/t/$th_tool")?
+        b.wait_for("model found thread via t3_thread_search", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('$th_long'))")?
+        b.proves("t3.threads.search.agent-tool")
+        b.patience_ms = saved_patience
+
+        // Pause servers again cleanly.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Pause", .Text("Resume"))?
+        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    }
+}
+
+priv fn run_git_init(dir: str) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "mkdir -p '$dir' && cd '$dir' && git init -b main && git config user.email test@example.com && git config user.name Test && echo hi > README.md && git add README.md && git commit -m init"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git init failed: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("git init failed: ${out.stderr}") }
+    dir.clone()
 }

@@ -456,8 +456,15 @@
     // Older messages are not on the page until somebody wants them.
     if (!byId(id)) { finder.keep = true; await noe.visit(finder.path + '?all=1'); finder.keep = false; finder.field.focus() }
     const el = byId(id)
-    el?.querySelector('details')?.setAttribute('open', '')
-    el?.scrollIntoView({ block: 'center' })
+    if (el) {
+      for (const d of el.querySelectorAll('details')) d.setAttribute('open', '')
+      let cur = el
+      while (cur && cur !== document.body) {
+        if (cur.tagName === 'DETAILS') cur.setAttribute('open', '')
+        cur = cur.parentElement
+      }
+      el.scrollIntoView({ block: 'center' })
+    }
     paint()
   }
   async function look() {
@@ -471,6 +478,7 @@
     stepTo(finder.ids.length - 1)
   }
   function closeFinder() {
+    byId('main')?.classList.remove('finding')
     finder?.el.remove()
     finder = null
     paint()
@@ -479,6 +487,7 @@
   run.find = () => {
     if (!scroller()) return false
     if (finder) { finder.field.focus(); finder.field.select(); return }
+    byId('main')?.classList.add('finding')
     const icon = (name, label, path, click) => {
       const b = element('button', { type: 'button', class: 'btn ghost icon', 'data-c': name, title: label, 'aria-label': label })
       b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`
@@ -500,7 +509,14 @@
     field.focus()
   }
   run.find.can = () => location.pathname.startsWith('/t/') && !!scroller()
-  addEventListener('noe-page', () => { if (finder && !finder.keep) closeFinder() })
+  function openFindFromQuery() {
+    const q = new URLSearchParams(location.search).get('find')
+    if (!q || !run.find.can()) return
+    run.find()
+    if (finder) { finder.field.value = q; look() }
+  }
+  addEventListener('noe-page', () => { if (finder && !finder.keep) closeFinder(); openFindFromQuery() })
+  setTimeout(openFindFromQuery, 0)
 
   // --- Swiping ---
 
