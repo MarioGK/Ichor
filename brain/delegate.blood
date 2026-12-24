@@ -16,9 +16,9 @@ pub struct ListModels {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "delegate_task", about: "Gives work to a subagent in a thread of its own. A bot also shares its recent conversation in the same project. The result arrives as a message. Call several times for parallel tasks. If the person named a model, use it.")
+@kit.Args(tool: "delegate_task", about: "Gives work to a subagent in a thread of its own. A God also shares its recent conversation in the same project. The result arrives as a message. Call several times for parallel tasks. If the person named a model, use it.")
 pub struct DelegateTask {
-    @kit.Args(about: "The whole task: goal, context, limits and expected result. At most 8,000 characters for a bot.") pub task: str = "",
+    @kit.Args(about: "The whole task: goal, context, limits and expected result. At most 8,000 characters for a God.") pub task: str = "",
     @kit.Args(about: "Instead of retyping a task, use this numbered fenced code block from the person's current message, starting at 1.") pub source_block: u64 = 0,
     @kit.Args(about: "A short title, at most six words") pub title: str = "",
     @kit.Args(about: "provider/model, as list_models gives it. Leave it out for your own model.") pub model: str = "",
@@ -327,7 +327,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     let (folder, host, branch) = w.tool_checkout(by, project, o.checkout, o.base)?
     let files = w.tool_files(by, o.files, host)?
     if !files.is_empty() && host.is_empty() {
-        if !by.bot.is_empty() && by.agent.is_empty() { return .Err("A worker cannot open files from the bot server.") }
+        if !by.bot.is_empty() && by.agent.is_empty() { return .Err("A worker cannot open files from the server for Gods.") }
         host = by.host.clone()
     }
     if !o.effort.is_empty() && w.fit_effort(by.workspace, model_key(provider, model), o.effort).is_empty() { return .Err("This model does not take that effort.") }

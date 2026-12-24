@@ -132,7 +132,7 @@ pub fn World.shared_warning(w: World, workspace: str, provider: wire.Provider, a
     let names: Vec<str> = []
     for x in w.hosts.rows.values() { if x.gate && x.offers.any({ o => o.provider == provider }) { names.push(x.name.clone()) } }
     let where = if names.is_empty() { w.workspace_name(workspace) } else { std.text.join(names, ", ") }
-    "$action for ${title_of(provider)} on $where? This shared sign-in affects bots too. Active turns using it will stop. Threads keep their history."
+    "$action for ${title_of(provider)} on $where? This shared sign-in affects Gods too. Active turns using it will stop. Threads keep their history."
 }
 
 pub fn World.stop_shared(mut w: World, workspace: str, provider: wire.Provider) needs { Change } {

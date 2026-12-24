@@ -294,7 +294,7 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.click_for("bot.send", .Page("/t/"))?
     queue_later(mut b, "sleep 529", "item.command")?
     let talk = b.where()?
-    b.click_for("thread.menu", .Text("Take over from the bot"))?
+    b.click_for("thread.menu", .Text("Take over from the God"))?
     b.click_for("thread.take", .Text("has taken over"))?
     close_menus(mut b)?
     queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?

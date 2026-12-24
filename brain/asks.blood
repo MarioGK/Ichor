@@ -232,7 +232,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
             let bot = q.field("bot")
-            if !bot.is_empty() && !w.fits(q, bot, "") { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
+            if !bot.is_empty() && !w.fits(q, bot, "") { return .Wrong { form: "ask-$id", message: "There is no God like that." } }
             w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"), q.workspace)
             a.answer = "set"
             a.answered = now()

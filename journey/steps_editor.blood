@@ -109,7 +109,7 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
 priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("Browser, terminal, and subagents can all stay open twice")?
-    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("subagents", "Subagents", "#team")]
+    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("subagents", "Party", "#team")]
     for v in views {
         b.click_for("panel.more", .Text("Open ${v.1}"))?
         b.pick("panel.open", "Open ${v.1}", .Page("panel=${v.0}"))?

@@ -27,7 +27,7 @@ priv fn tool_verbs(name: str) -> (str, str, str) {
         "stop_thread" => ("Stop", "Stopped", "thread"), "settle_thread" => ("Settle", "Settled", "thread"), "rename_thread" => ("Name this thread", "Named this thread", "")
         "start_quest" | "start_mission" => ("Start", "Started", "quest"), "read_mission" => ("Read", "Read", "quest"), "finish_mission" => ("Check delivery", "Checked delivery", "")
         "plan_mission" => ("Plan the quest", "Planned the quest", ""), "add_task" => ("Add the task", "Added the task", ""), "change_task" => ("Change the task", "Changed the task", ""), "drop_task" => ("Drop the task", "Dropped the task", ""), "finish_task" => ("Request a check", "Requested a check", "")
-        "create_agent" => ("Create the agent", "Created the agent", ""), "change_agent" => ("Change the agent", "Changed the agent", ""), "list_agents" => ("List the agents", "Listed the agents", ""), "message_bot" => ("Write to the bot", "Wrote to the bot", "")
+        "create_agent" => ("Create the agent", "Created the agent", ""), "change_agent" => ("Change the agent", "Changed the agent", ""), "list_agents" => ("List the agents", "Listed the agents", ""), "message_bot" => ("Write to the God", "Wrote to the God", "")
         "list_projects" => ("List the projects", "Listed the projects", ""), "read_conversation" => ("Read the earlier conversation", "Read the earlier conversation", ""), "read_room" => ("Read the room", "Read the room", ""), "show_page" | "html_render" => ("Show the page", "Showed the page", ""), "send_to_user" => ("Send a message", "Sent a message", "")
         _ => ("", "", "")
     }

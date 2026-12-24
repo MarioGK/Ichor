@@ -2,7 +2,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "workspace_info", about: "Read this workspace's settings and tools, last 30 days of usage, audit (owner only), enabled models or your bot's saved model. Refresh asks connected accounts for models.")
+@kit.Args(tool: "workspace_info", about: "Read this workspace's settings and tools, last 30 days of usage, audit (owner only), enabled models or your God's saved model. Refresh asks connected accounts for models.")
 pub struct McpWorkspace {
     @kit.Args(choices: "settings|usage|audit|models|model|refresh", required: true) pub section: str = "",
 }
@@ -46,7 +46,7 @@ pub fn World.mcp_words(w: World, by: Caller, text: str, block: u64) -> Result<st
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "add_bot_rule", about: "Save a standing instruction for your bot and its agents when the person asks. To read or change your own guidance use read_file and write_file on SOUL.md.")
+@kit.Args(tool: "add_bot_rule", about: "Save a standing instruction for your God and its Leaders when the person asks. To read or change your own guidance use read_file and write_file on SOUL.md.")
 pub struct McpBotRule { @kit.Args(required: true) pub text: str = "" }
 
 pub fn World.mcp_rule(mut w: World, by: Caller, a: McpBotRule) -> Result<str, str> needs { Change } {
@@ -104,7 +104,7 @@ pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<
             out = "Default model: ${model_key(provider, model)}\n${w.tools_as_text(by)}"
         }
         "model" => {
-            let .Some(b) = w.bots.find(by.thread.bot) else { return .Err("The bot is gone.") }
+            let .Some(b) = w.bots.find(by.thread.bot) else { return .Err("The God is gone.") }
             out = "Saved model: ${model_key(b.provider, b.model)}."
         }
         "usage" => {

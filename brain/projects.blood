@@ -177,7 +177,7 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     bar(mut h, "Threads")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"line\" action=\"/t\">")
-    let bots: Vec<(str, str)> = [("", "All bots")]
+    let bots: Vec<(str, str)> = [("", "All Gods")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
     for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
@@ -186,7 +186,7 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     let settled = q.asked("state") == "settled"
     select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
     if servers.len() > 1 { select(mut h, "threads.server", "server", "Server", servers, q.asked("server")) }
-    select(mut h, "threads.bot", "bot", "Bot", bots, q.asked("bot"))
+    select(mut h, "threads.bot", "bot", "God", bots, q.asked("bot"))
     select(mut h, "threads.project", "project", "Project", projects, q.asked("project"))
     kit.open(mut h, "input", [("name", "q"), ("data-c", "threads.search"), ("placeholder", "Search titles and messages"), ("value", q.asked("q"))])
     kit.button(mut h, "threads.filter", "Filter", "search", .Plain, .Submit)

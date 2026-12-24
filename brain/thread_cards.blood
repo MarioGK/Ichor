@@ -89,7 +89,7 @@ priv fn World.taken_card(w: World, mut h: http.HtmlBuf, t: Thread) {
     card_open(mut h, "taken", "", "user/blue", "${w.name_from(user)} has taken over")
     kit.button(mut h, "taken.back", "Give it back", "undo", .Plain, .Post("/t/${t.id}/card/give-back"))
     kit.end(mut h)
-    kit.say(mut h, "muted small", "Only what people write starts a turn here. News of agents, routines and other bots wait until it is given back.")
+    kit.say(mut h, "muted small", "Only what people write starts a turn here. News of Leaders, routines and other Gods wait until it is given back.")
     kit.close(mut h, "section")
 }
 

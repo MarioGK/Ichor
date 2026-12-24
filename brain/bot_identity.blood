@@ -62,12 +62,12 @@ pub fn draw_picture(mut h: http.HtmlBuf, b: Bot) {
 }
 
 pub fn World.change_yourself(mut w: World, by: Caller, a: ChangeYourself) -> Result<str, str> needs { Change } {
-    let .Some(b) = w.bots.rows.get_cloned(by.thread.bot) else { return .Err("This bot is gone.") }
+    let .Some(b) = w.bots.rows.get_cloned(by.thread.bot) else { return .Err("This God is gone.") }
     let mark = read_mark(a.mark)?
     if !a.color.is_empty() && !BOT_COLORS.split("|").contains(a.color) { return .Err("The color must be one of: ${BOT_COLORS.replace("|", ", ")}.") }
     let name = short(one_line(a.name.trim()), 60)
     if !name.is_empty() {
-        for o in w.bots.rows.values() { if o.id != b.id && !o.archived && o.workspace == b.workspace && std.text.lower(o.name) == std.text.lower(name) { return .Err("Another bot already has the name ${o.name}.") } }
+        for o in w.bots.rows.values() { if o.id != b.id && !o.archived && o.workspace == b.workspace && std.text.lower(o.name) == std.text.lower(name) { return .Err("Another God already has the name ${o.name}.") } }
     }
     let _ = w.bots.edit(b.id, { mut x =>
         if !name.is_empty() { x.name = name.clone() }

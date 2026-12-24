@@ -270,7 +270,7 @@ priv fn World.add_device(mut w: World, q: Req) -> str needs { Change } {
 
 priv fn World.save_choices(mut w: World, q: Req) -> Reply needs { Change } {
     let bot = q.field("for")
-    if !bot.is_empty() && bot != "none" && !w.fits(q, bot, "") { return .Say("There is no bot like that.") }
+    if !bot.is_empty() && bot != "none" && !w.fits(q, bot, "") { return .Say("There is no God like that.") }
     let p = w.notify_prefs(q.user)
     for kind in ACTIVITY_KINDS {
         let when: Option<NotifyWhen> = match q.field(kind.word()) { "on" => .Some(.On), "off" => .Some(.Off), "away" => .Some(.Away), _ => .None }

@@ -545,13 +545,13 @@ pub fn World.search_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "search.go", "Search", "search", .Main, .Submit)
     kit.end(mut h)
     kit.div(mut h, "line")
-    let bots: Vec<(str, str)> = [("", "All bots")]
+    let bots: Vec<(str, str)> = [("", "All Gods")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
     for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
-    select(mut h, "search.bot", "bot", "Bot", bots, s.bot)
+    select(mut h, "search.bot", "bot", "God", bots, s.bot)
     select(mut h, "search.project", "project", "Project", projects, s.project)
-    select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Bots to agents"), ("noe", "Noe")], s.author)
+    select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Gods to Leaders"), ("noe", "Noe")], s.author)
     select(mut h, "search.state", "state", "State of the thread", [("", "Any state"), ("open", "Open"), ("settled", "Settled"), ("working", "Working"), ("asks", "Needs you"), ("failed", "Failed")], s.state)
     select(mut h, "search.time", "time", "Time", [("", "Any time"), ("1", "Last day"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("365", "Last year")], q.asked("time"))
     select(mut h, "search.sort", "sort", "Order", [("", "Newest first"), ("best", "Best first")], q.asked("sort"))

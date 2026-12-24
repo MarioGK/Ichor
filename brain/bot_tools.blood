@@ -86,7 +86,7 @@ pub struct SearchThreads {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "message_bot", about: "Writes to your bot before your work is finished: a question, or something it should know now. The result at the end of your turn is sent by itself, so do not repeat it here.")
+@kit.Args(tool: "message_bot", about: "Writes to your God before your work is finished: a question, or something it should know now. The result at the end of your turn is sent by itself, so do not repeat it here.")
 pub struct MessageBot {
     @kit.Args(required: true) pub text: str = "",
     @kit.Args(about: "True when you need the answer to go on. End your turn after this call. The answer arrives as your next message.") pub wait: bool = false,
@@ -330,14 +330,14 @@ priv fn World.search_threads(mut w: World, by: Caller, a: SearchThreads) -> Resu
 priv fn World.message_bot(mut w: World, by: Caller, a: MessageBot) -> Result<str, str> needs { Change } {
     let t = w.threads.rows.get_cloned(by.thread.id) ?? by.thread.clone()
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
-    let .Some(home) = w.home_of(t) else { return .Err("Your bot is not in use any more. Finish what you can and report it here.") }
+    let .Some(home) = w.home_of(t) else { return .Err("Your God is not in use any more. Finish what you can and report it here.") }
     let _ = w.threads.edit(t.id, { mut x =>
         x.parent = home.clone()
         if a.wait { x.hush = .Asked }
     })
     let what = if a.wait { "asks in ${link_to(t)} and waits for the answer. Answer with `message_thread`." } else { "writes from ${link_to(t)} and goes on working." }
     w.say(home, .Noe, t.agent, "**${w.name_from(t.agent)}** $what\n\n${quoted(a.text.trim())}", [])
-    .Ok(if a.wait { "Your bot has the question. End your turn now. The answer arrives as your next message." } else { "Your bot has the message. Go on." })
+    .Ok(if a.wait { "Your God has the question. End your turn now. The answer arrives as your next message." } else { "Your God has the message. Go on." })
 }
 
 // What the tools share.
@@ -382,7 +382,7 @@ priv fn World.agent_or_error(w: World, bot: str, name: str) -> Result<Agent, str
 pub fn World.project_or_error(w: World, bot: str, name: str) -> Result<str, str> {
     let want = std.text.lower(name.trim())
     if want.is_empty() { return .Ok("") }
-    let .Some(b) = w.bots.find(bot) else { return .Err("This bot is gone.") }
+    let .Some(b) = w.bots.find(bot) else { return .Err("This God is gone.") }
     let names: Vec<str> = []
     for p in w.projects.rows.values() {
         if !may_use(b, p) { continue }

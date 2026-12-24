@@ -116,7 +116,7 @@ pub fn World.without_keys(w: World, text: str) -> str { wire.hide_keys(w.mask(te
 priv fn World.own_files(w: World, b: Bot) -> Vec<OwnFile> needs { std.sys.Clock } {
     let out: Vec<OwnFile> = []
     // A copy keeps the file of the original, so that taking its changes over does not rename the original.
-    if b.fork_of.is_empty() { out.push(OwnFile { path: "BOT.md", about: "who the bot is", text: w.about_text(b) }) }
+    if b.fork_of.is_empty() { out.push(OwnFile { path: "BOT.md", about: "who the God is", text: w.about_text(b) }) }
     let taken: Set<str> = Set.new()
     for r in w.routines.rows.values() {
         if !w.shares_home(r.bot, b) { continue }

@@ -27,7 +27,7 @@ pub const RIGHTS: [(str, str, str); 18] = [
     ("terminals.read", "See terminals", "What a terminal shows"),
     ("terminals.use", "Use terminals", "Open a terminal and type in it"),
     ("git.write", "Change Git", "Commit, push and revert"),
-    ("files.read", "Read files", "Files of threads and bots"),
+    ("files.read", "Read files", "Files of threads and Gods"),
     ("files.write", "Change files", "Edit, upload, move and delete files"),
     ("access.read", "See devices and people", "Who is signed in, with which device, and who may enter"),
     ("access.write", "Sign in devices", "Make and revoke links, tokens and devices of the same person"),
@@ -707,15 +707,15 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /reviews/tidy", "threads.write", "Started a memory review")
         rule("POST /reviews/*/cancel|close|undo|accept|reject|edit|write", "threads.write", "Changed a memory review")
         rule("POST /b/*/look/files|edit|history|compare/**", "files.read")
-        rule("POST /b/*/save/**", "files.write", "Changed a file of a bot")
-        rule("POST /b/*/undo/*", "files.write", "Undid a commit of a bot")
-        rule("POST /b/*/say", "threads.write", "Wrote to a bot")
-        rule("POST /b/*/settings|pause|archive|fork|picture|trial|preview|take", "threads.write", "Changed a bot")
-        rule("POST /b/*/agents/new", "threads.write", "Added a bot agent")
-        rule("POST /b/*/agents/*/archive|save", "threads.write", "Changed a bot agent")
-        rule("POST /b/*/rules/learn|new", "threads.write", "Added a bot rule")
-        rule("POST /b/*/rules/*/delete|pin|save|switch|undo", "threads.write", "Changed a bot rule")
-        rule("POST /b/*/rules/skill/delete|switch/*", "files.write", "Changed a bot skill")
+        rule("POST /b/*/save/**", "files.write", "Changed a file of a God")
+        rule("POST /b/*/undo/*", "files.write", "Undid a commit of a God")
+        rule("POST /b/*/say", "threads.write", "Wrote to a God")
+        rule("POST /b/*/settings|pause|archive|fork|picture|trial|preview|take", "threads.write", "Changed a God")
+        rule("POST /b/*/agents/new", "threads.write", "Added a Leader")
+        rule("POST /b/*/agents/*/archive|save", "threads.write", "Changed a Leader")
+        rule("POST /b/*/rules/learn|new", "threads.write", "Added a rule of a God")
+        rule("POST /b/*/rules/*/delete|pin|save|switch|undo", "threads.write", "Changed a rule of a God")
+        rule("POST /b/*/rules/skill/delete|switch/*", "files.write", "Changed a skill of a God")
         rule("POST /p/*/publishing/*", EVERYTHING, "Changed automatic publishing")
         rule("POST /p/*/facts", "threads.read")
         rule("POST /p/*/repos", "settings.write", "Added a related repository")

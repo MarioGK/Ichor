@@ -166,7 +166,7 @@ priv fn World.draw_rules(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.end(mut h)
         kit.end(mut h)
     }
-    if none { kit.empty(mut h, "No rules yet", "A rule starts a bot, a routine or a quest when an event arrives. Bots can make their own.") }
+    if none { kit.empty(mut h, "No rules yet", "A rule starts a God, a routine or a quest when an event arrives. Gods can make their own.") }
     kit.end(mut h)
     h.finish()
 }
@@ -296,10 +296,10 @@ priv fn World.rule_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     rule_select(mut h, "who", "People", [("members", "The owner and members of the repository"), ("named", "Only the people below"), ("anybody", "Anybody, also strangers")], r.who)
     kit.input(mut h, "rule", kit.Field { name: "names", label: "These people too", value: std.text.join(r.names, ", "), hint: "Names on GitHub with commas between them." })
     kit.elem(mut h, "h3", [], "Start this")
-    rule_select(mut h, "action", "Start", [("bot", "Write to a bot"), ("routine", "Start a routine"), ("mission", "Start a quest"), ("wake", "Wake what waits for this rule")], r.action)
-    let bots: Vec<(str, str)> = [("", "No bot")]
+    rule_select(mut h, "action", "Start", [("bot", "Write to a God"), ("routine", "Start a routine"), ("mission", "Start a quest"), ("wake", "Wake what waits for this rule")], r.action)
+    let bots: Vec<(str, str)> = [("", "No God")]
     for b in w.bots.rows.values() { if b.workspace == r.workspace && (!b.archived || b.id == r.bot) { bots.push((b.id.clone(), b.name.clone())) } }
-    rule_select(mut h, "bot", "Bot", bots, r.bot)
+    rule_select(mut h, "bot", "God", bots, r.bot)
     let routines: Vec<(str, str)> = [("", "Choose a routine")]
     for x in w.routines.rows.values() { if x.workspace == r.workspace { routines.push((x.id.clone(), x.name.clone())) } }
     rule_select(mut h, "routine", "Routine", routines, r.routine)

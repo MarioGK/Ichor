@@ -396,7 +396,7 @@ priv fn result_place(by: Caller, word: str) -> str {
 
 /// What starts a routine, in words: the clock, rules or both.
 pub fn World.starts_word(w: World, r: Routine) -> str {
-    let when = match r.options.trigger { "idle" => "After ${r.options.idle} quiet minutes", "reply" => "After each bot reply", "worker" => "After delegated work", _ => "" }
+    let when = match r.options.trigger { "idle" => "After ${r.options.idle} quiet minutes", "reply" => "After each answer of the God", "worker" => "After delegated work", _ => "" }
     if !when.is_empty() { return if r.schedule.is_empty() { when } else { "$when · ${describe(r.schedule)} (${r.zone})" } }
     let events = w.rules.rows.values().any({ x => x.action == "routine" && x.routine == r.id })
     if r.schedule.is_empty() { return if events { "When an event arrives" } else { "Only by hand" } }
@@ -425,12 +425,12 @@ pub fn World.where_of(w: World, r: Routine) -> str {
         return b.name.clone()
     }
     if w.projects.find(r.project) is .Some(p) { return p.name.clone() }
-    "No bot or project"
+    "No God or project"
 }
 
 priv fn World.next_words(w: World, r: Routine, at: u64) -> str {
     if r.paused { return "Paused" }
-    if w.held(r) { return "Waits, because the bot is paused" }
+    if w.held(r) { return "Waits, because the God is paused" }
     if r.checking > 0 { return "Looks whether there is work" }
     if r.options.trigger == "idle" && r.schedule.is_empty() { return if r.idle_since == 0 { "Waiting for new activity" } else { "Next ${w.when(r.zone, r.idle_since + r.options.idle * 60_000, at)} if still quiet" } }
     if r.schedule.is_empty() { return "No schedule" }
@@ -614,8 +614,8 @@ pub fn World.routine_form(w: World, id: str, q: Req) -> Option<Page> needs { std
     kit.button(mut h, "routines.expand", "Edit Markdown", "edit", .Ghost, .Here("noe.expandRoutine(el)"))
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Where it runs")
-    let places: Vec<(str, str)> = [("", "No bot or project")]
-    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { places.push(("bot:${b.id}", "Bot: ${b.name}")) } }
+    let places: Vec<(str, str)> = [("", "No God or project")]
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { places.push(("bot:${b.id}", "God: ${b.name}")) } }
     for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { places.push(("project:${p.id}", "Project: ${p.name}")) } }
     // An archived place stays until somebody chooses another one.
     let here = place_word(r)
@@ -656,7 +656,7 @@ pub fn World.routine_form(w: World, id: str, q: Req) -> Option<Page> needs { std
     w.schedule_fields(mut h, r)
     kit.input(mut h, "routines", kit.Field { name: "check", label: "Look first whether there is work", value: r.check.clone(), hint: "A command that a worker runs before each run. When it prints nothing, no model starts." })
     kit.input(mut h, "routines", kit.Field { name: "quiet", label: "Quiet", value: if r.quiet { "on" } else { "" }, kind: "switch", hint: "Sends no message when nothing changed." })
-    kit.input(mut h, "routines", kit.Field { name: "plan", label: "Only plan", value: if r.plan { "on" } else { "" }, kind: "switch", hint: "Changes nothing and leaves a plan that you can let begin. A bot itself always acts." })
+    kit.input(mut h, "routines", kit.Field { name: "plan", label: "Only plan", value: if r.plan { "on" } else { "" }, kind: "switch", hint: "Changes nothing and leaves a plan that you can let begin. A God itself always acts." })
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Where the result goes")
     let goals: Vec<(str, str)> = [("", "Only its own conversation")]
@@ -722,7 +722,7 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     let moves = place != place_word(r)
     let bot = if place.starts_with("bot:") { place[4..place.len()].clone() } else { "" }
     let project = if place.starts_with("project:") { place[8..place.len()].clone() } else { "" }
-    if !bot.is_empty() && !w.fits(q, bot, "") { return wrong_routine("There is no bot like that.") }
+    if !bot.is_empty() && !w.fits(q, bot, "") { return wrong_routine("There is no God like that.") }
     if !project.is_empty() && !w.fits(q, "", project) { return wrong_routine("There is no project like that.") }
     if moves {
         w.note_bot(r.bot)
@@ -741,7 +741,7 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     r.quiet = q.field("quiet") == "on"
     r.plan = q.field("plan") == "on"
     let goal = q.field("result")
-    if goal != r.result && !goal.is_empty() && !(goal.starts_with("bot:") && w.fits(q, goal[4..goal.len()].clone(), "")) { return wrong_routine("There is no bot like that.") }
+    if goal != r.result && !goal.is_empty() && !(goal.starts_with("bot:") && w.fits(q, goal[4..goal.len()].clone(), "")) { return wrong_routine("There is no God like that.") }
     let problem = w.schedule_options(q, mut r)
     if !problem.is_empty() { return wrong_routine(problem) }
     r.result = goal

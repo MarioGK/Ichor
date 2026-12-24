@@ -860,7 +860,7 @@ pub fn World.change_reach(w: World, q: Req, mut wide: bool, mut rules: Vec<Reach
         "drop" => { rules.retain({ r => r.who != q.at(5) }) }
         "add" => {
             let who = q.field("who")
-            if w.reach_name(who).is_empty() { return .Some("Choose a bot, an agent or a project.") }
+            if w.reach_name(who).is_empty() { return .Some("Choose a God, an agent or a project.") }
             let on = q.field("on") == "1"
             rules.retain({ r => r.who != who })
             rules.push(Reach { who, on })
@@ -872,7 +872,7 @@ pub fn World.change_reach(w: World, q: Req, mut wide: bool, mut rules: Vec<Reach
 
 /// "Cup", "Reviewer of Cup" or "Website", or nothing when it is gone.
 pub fn World.reach_name(w: World, who: str) -> str {
-    if w.bots.find(who) is .Some(b) { return "The bot ${b.name}" }
+    if w.bots.find(who) is .Some(b) { return "The God ${b.name}" }
     if w.agents.find(who) is .Some(a) { return "The agent ${a.name} of ${w.name_from(a.bot)}" }
     if w.projects.find(who) is .Some(p) { return "The project ${p.name}" }
     ""

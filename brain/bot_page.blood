@@ -13,7 +13,7 @@ pub struct BotForm {
 pub struct AgentForm {
     @kit.Form(required: true, hint: "A lasting role, for example Reviewer") pub name: str = "",
     @kit.Form(required: true, kind: "area", hint: "What it does, how it works, and what a good result is.") pub instructions: str = "",
-    @kit.Form(hint: "Not set means the model of the bot.") pub model: str = "",
+    @kit.Form(hint: "Not set means the model of the God.") pub model: str = "",
     pub effort: str = "",
 }
 
@@ -69,7 +69,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     if tab == "Agents" {
         kit.dialog(mut h, "new-agent", "New agent")
         kit.form_open(mut h, "agent-new", "/b/${b.id}/agents/new")
-        w.inputs(mut h, "agent-new", AgentForm {}, b.workspace, "Model of the bot", model_key(b.provider, b.model))
+        w.inputs(mut h, "agent-new", AgentForm {}, b.workspace, "Model of the God", model_key(b.provider, b.model))
         kit.form_end(mut h, "agent-new", "Create agent")
         kit.end(mut h)
     }
@@ -104,19 +104,19 @@ priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) needs { s
 
 priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Bots")
+    bar(mut h, "Gods")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     h.safe(w.draw_bots(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "Bots", on: ["bots"], main: h.finish() }
+    Page { title: "Gods", on: ["bots"], main: h.finish() }
 }
 
 pub fn World.draw_bots(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bots"), ("class", "stack")])
-    if !w.bots.rows.values().any({ b => b.workspace == workspace }) { kit.empty(mut h, "No bots yet", "A bot takes care of something for you. It remembers, and gives work to its own agents.") }
+    if !w.bots.rows.values().any({ b => b.workspace == workspace }) { kit.empty(mut h, "No Gods yet", "A God takes care of something for you. It remembers, and gives work to its Leaders.") }
     // Those in use come first.
     for away in [false, true] {
         for b in w.bots.rows.values() {
@@ -271,7 +271,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
 priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
     kit.card(mut h, "Agent", "")
     kit.form_open(mut h, "agent-edit", "/b/${b.id}/agents/${a.id}/save")
-    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: w.account_choice(b.workspace, a.id, a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the bot", model_key(b.provider, b.model))
+    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: w.account_choice(b.workspace, a.id, a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the God", model_key(b.provider, b.model))
     kit.form_end(mut h, "agent-edit", "Save")
     kit.end(mut h)
     kit.div(mut h, "line")

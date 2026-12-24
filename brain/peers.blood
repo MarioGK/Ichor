@@ -85,9 +85,9 @@ pub struct AskBot {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "bot_messages", about: "Shows what you and another bot wrote to each other last, up to 5 times back and forth.")
+@kit.Args(tool: "bot_messages", about: "Shows what you and another God wrote to each other last, up to 5 times back and forth.")
 pub struct BotMessages {
-    @kit.Args(about: "Id or name of the bot", required: true) pub bot: str = "",
+    @kit.Args(about: "Id or name of the God", required: true) pub bot: str = "",
     @kit.Args(about: "Wait up to this many seconds for an answer that is still open, at most 120") pub wait: u64 = 0,
 }
 
@@ -321,7 +321,7 @@ priv fn World.bots_as_text(w: World, t: Thread) -> str {
         let state = if b.paused { "paused" } else { match w.bot_tone(b.id) { .Ask => "waits for a person", .Busy => "working", _ => "idle" } }
         s.push("- ${b.name} (${b.id}), $state: ${short(one_line(b.purpose), 200)}${if names.is_empty() { "" } else { " Projects: ${std.text.join(names, ", ")}." }}\n")
     }
-    if s.is_empty() { "There are no other bots here." } else { s }
+    if s.is_empty() { "There are no other Gods here." } else { s }
 }
 
 priv fn World.other_bot(w: World, by: Caller, name: str) -> Result<Bot, str> {
@@ -332,7 +332,7 @@ priv fn World.other_bot(w: World, by: Caller, name: str) -> Result<Bot, str> {
         if b.id == by.thread.bot { return .Err("This is you.") }
         return .Ok(b.clone())
     }
-    .Err("There is no bot \"$name\" here. list_bots shows them.")
+    .Err("There is no God \"$name\" here. list_bots shows them.")
 }
 
 /// The conversation of a bot in which another bot writes to it.
@@ -348,7 +348,7 @@ pub fn World.peer_reset(mut w: World, thread: str) needs { store.Db } {
 
 priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> needs { Change } {
     let b = w.other_bot(by, a.bot)?
-    if w.plans(by.thread) { return .Err("This conversation only plans, and a bot does what it is asked. Tell the person what you would ask the bot.") }
+    if w.plans(by.thread) { return .Err("This conversation only plans, and a God does what it is asked. Tell the person what you would ask the God.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     let left = w.peer_left(by.thread.id)
     if left == 0 {
@@ -394,7 +394,7 @@ pub fn World.peer_after_turn(mut w: World, thread: str, turn: str) needs { Chang
     let left = std.num.min(w.peer_left(home), w.peer_left(thread))
     w.set_pref(.Thread(home.clone()), "peer.left", "$left")
     if left == 0 {
-        w.peer_line(t.bot, parent.bot, "${w.peer_chain} messages between bots followed from the last message of a person. Stopped until the owner replies.")
+        w.peer_line(t.bot, parent.bot, "${w.peer_chain} messages between Gods followed from the last message of a person. Stopped until the owner replies.")
         return
     }
     w.say(home, .Bot, t.bot, "**${w.name_from(t.bot)}** $how${if answer.is_empty() { "." } else { "\n\n${quoted(short(answer, 6000))}" }}", [])

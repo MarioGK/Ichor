@@ -181,7 +181,7 @@ priv fn mcp_guidance(mut b: Browser, w: World, home: str, thread: str) needs { D
     b.see("pack fruit in sets of five")?
     b.open("$bot/rules")?
     b.see("List ripe fruit first.", "#bot-rules")?
-    b.see("Added by the bot", "#bot-rules")?
+    b.see("Added by the God", "#bot-rules")?
     b.proves("old.tools.soul")
 }
 

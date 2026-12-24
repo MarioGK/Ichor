@@ -160,7 +160,7 @@ priv fn pasted_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str
             if t.workspace != q.workspace { out.error = "This conversation is unavailable."; return }
             bot = t.bot.clone()
         }
-        if !w.fits(q, bot, "") { out.error = "This bot is unavailable."; return }
+        if !w.fits(q, bot, "") { out.error = "This God is unavailable."; return }
         if w.other_value(name, bot, q.workspace, value) || w.other_value(name, "", q.workspace, value) { out.error = "The vault has another value with the name $name. Choose another name." }
         else { w.keep_secret(name, bot, "From a message", value, sealed, q.workspace) }
     }
@@ -286,7 +286,7 @@ pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs
         name = "${a.secret}_$n"
         n += 1
     }
-    w.keep_secret(name, bot, "A bot had it in a file", value, a.found, workspace)
+    w.keep_secret(name, bot, "A God had it in a file", value, a.found, workspace)
     let _ = w.found_keys.remove(a.id)
     let thread = a.thread.clone()
     a.answer = "kept"

@@ -150,13 +150,13 @@ priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     go(mut b, "agent-edit.save")?
     b.see("Chooser", "#bot-agents")?
     b.see("Does exactly what the task says and nothing else.", "#bot-agents")?
-    b.see("Model of the bot", "#bot-agents")?
+    b.see("Model of the God", "#bot-agents")?
     go(mut b, "agent.edit")?
     has_value(mut b, "agent-edit.effort", "medium")?
     go_and_answer(mut b, "agent.archive")?
     b.see("No agents yet")?
     go(mut b, "agent.restore")?
-    b.see("Model of the bot", "#bot-agents")?
+    b.see("Model of the God", "#bot-agents")?
 }
 
 /// The way of real work: a person writes to the bot, the bot starts a thread of its agent, the thread runs on the other

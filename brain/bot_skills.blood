@@ -38,7 +38,7 @@ pub fn World.draw_own_skills(w: World, bot: str) -> http.SafeHtml {
         let ran = std.json.decode<wire.Ran>(a.text) ?? wire.Ran { exit: 1, output: "" }
         let list = own_skills_of(ran.output)
         if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
-        else if list.is_empty() { kit.say(mut h, "muted", "None yet. The bot writes them itself, or learns them from repeated work. Skills for everybody are in Settings.") }
+        else if list.is_empty() { kit.say(mut h, "muted", "None yet. The God writes them itself, or learns them from repeated work. Skills for everybody are in Settings.") }
         else {
             kit.div(mut h, "list")
             for s in list {

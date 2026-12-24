@@ -97,7 +97,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.end_feature(move done)
         }
         "bots" => {
-            b.feature("Bots")
+            b.feature("Gods")
             let done = try bots_steps(mut b, mut w)
             b.end_feature(move done)
         }
@@ -120,7 +120,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.end_feature(move done)
         }
         "missions" => {
-            b.feature("Missions")
+            b.feature("Quests")
             let done = try missions_steps(mut b, mut w)
             b.end_feature(move done)
         }

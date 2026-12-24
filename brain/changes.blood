@@ -3,7 +3,7 @@ namespace brain
 
 /// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
 /// `World.work_panel`.
-pub fn panel_tabs() -> Vec<(str, str)> { [("details", "Details"), ("missions", "Quests"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("subagents", "Subagents")] }
+pub fn panel_tabs() -> Vec<(str, str)> { [("details", "Details"), ("missions", "Quests"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("subagents", "Party")] }
 
 /// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
 pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
@@ -95,7 +95,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     else if tab == "linked" { w.linked_panel(mut h, q, mut on) }
     else if a.thread is .Some(t) {
         if tab == "changes" && t.project.is_empty() && t.bot.is_empty() && t.host.is_empty() {
-            kit.empty(mut h, "No repository", "This thread belongs to no project and no bot, so there are no changes to show.")
+            kit.empty(mut h, "No repository", "This thread belongs to no project and no God, so there are no changes to show.")
         } else if t.host.is_empty() {
             kit.empty(mut h, "Not on a server yet", "A server makes the folder of this thread when it starts to work.")
             kit.open(mut h, "a", [("class", "btn"), ("href", "?panel=$tab"), ("data-c", "panel.again")])

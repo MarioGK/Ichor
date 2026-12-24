@@ -267,12 +267,12 @@ priv fn World.fire_rule(mut w: World, rule: Rule, b: Bunch) -> HookOutcome needs
             HookOutcome { text: if thread.is_empty() { "${x.name} looks first whether there is work" } else { "Started ${x.name}" }, link: if thread.is_empty() { "/routines/${x.id}" } else { "/t/$thread" }, good: true }
         }
         "mission" => {
-            if !r.bot.is_empty() { if w.bots.find(r.bot) is .Some(o) { if o.archived { return not_started("${o.name} is archived") } } else { return not_started("Its bot is gone") } }
+            if !r.bot.is_empty() { if w.bots.find(r.bot) is .Some(o) { if o.archived { return not_started("${o.name} is archived") } } else { return not_started("Its God is gone") } }
             let id = w.start_mission("noe", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", workspace: r.workspace.clone(), bot: r.bot.clone(), project: r.project.clone() })
             HookOutcome { text: "Started a quest", link: "/m/$id", good: true }
         }
         _ => {
-            let .Some(o) = w.bots.rows.get_cloned(r.bot) else { return not_started("Its bot is gone") }
+            let .Some(o) = w.bots.rows.get_cloned(r.bot) else { return not_started("Its God is gone") }
             if o.archived { return not_started("${o.name} is archived") }
             let thread = if r.apart { w.rule_thread(r, b.subject, title) } else { w.main_thread(r.bot) }
             w.say(thread, .Noe, "", "**$title**\n\n${r.instructions}\n\n$info", [])
@@ -305,12 +305,12 @@ pub fn World.rule_problem(w: World, r: Rule) -> str {
     if r.instructions.len() > 20_000 { return "The instructions are too long." }
     match r.action {
         "bot" => {
-            if w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
-            if r.instructions.trim().is_empty() { return "Say what the bot should do with it." }
+            if w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no God like that." }
+            if r.instructions.trim().is_empty() { return "Say what the God should do with it." }
         }
         "routine" => if !w.routines.rows.values().any({ x => x.id == r.routine && x.workspace == r.workspace }) { return "There is no routine like that." }
         "mission" => {
-            if !r.bot.is_empty() && w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
+            if !r.bot.is_empty() && w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no God like that." }
             if !r.project.is_empty() && !w.projects.rows.values().any({ x => x.id == r.project && x.workspace == r.workspace }) { return "There is no project like that." }
             if r.instructions.trim().is_empty() { return "Say what the quest should achieve." }
         }
@@ -350,19 +350,19 @@ pub fn World.rule_then(w: World, r: Rule) -> str {
             if w.projects.find(r.project) is .Some(p) { return "Starts a quest in ${p.name}" }
             "Starts a quest"
         }
-        _ => match w.bots.find(r.bot) { .Some(b) => "Writes to ${b.name}", .None => "Its bot is gone" }
+        _ => match w.bots.find(r.bot) { .Some(b) => "Writes to ${b.name}", .None => "Its God is gone" }
     }
 }
 
 // --- Tools for bots ---
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a mission. Nothing runs until then. Only people of the repository can start it.")
+@kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a quest. Nothing runs until then. Only people of the repository can start it.")
 pub struct CreateRule {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
     @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook|thread.done|thread.asks|thread.answered|mission.started|mission.asks|mission.ended", required: true) pub event: str = "",
     @kit.Args(about: "What to do with the event. You do not remember this conversation then, so say all of it.") pub instructions: str = "",
-    @kit.Args(about: "What it starts: a message to you, a mission that you lead, one of your routines, or only wake what waits for the rule", choices: "message|mission|routine|wake") pub start: str = "",
+    @kit.Args(about: "What it starts: a message to you, a quest that you lead, one of your routines, or only wake what waits for the rule", choices: "message|mission|routine|wake") pub start: str = "",
     @kit.Args(about: "Id of the routine, when it starts one") pub routine: str = "",
     @kit.Args(about: "Name of the webhook. Left out, all of them") pub webhook: str = "",
     @kit.Args(about: "Only this repository, as owner/name or owner/*") pub repository: str = "",

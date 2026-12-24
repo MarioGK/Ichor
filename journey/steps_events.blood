@@ -578,7 +578,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     b.click_for("bot.send",.Page("/t/th_"))?
     wait_long(mut b,"the bot has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
     b.open(pages[0])?
-    b.see("After each bot reply", "#routine")?
+    b.see("After each answer of the God", "#routine")?
     b.see("Nothing to do, so no model started", "#routine")?
     b.proves("old.routines.after-reply")
     b.open(pages[1])?

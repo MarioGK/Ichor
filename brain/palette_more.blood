@@ -34,7 +34,7 @@ pub fn World.keep_view(mut w: World, q: Req) -> Reply needs { store.Db } {
     let list = w.views_of(q).filter { v => v.url != url }
     let away = q.asked("away") == "1"
     if !away {
-        let .Some(name) = w.view_name(q.workspace, url) else { return .Say("Open a thread, project, bot or mission first.") }
+        let .Some(name) = w.view_name(q.workspace, url) else { return .Say("Open a thread, project, God or quest first.") }
         if list.len() >= MOST_VIEWS { return .Say("There is room for $MOST_VIEWS views.") }
         list.push(SavedView { url: url.clone(), name: name.0 })
     }

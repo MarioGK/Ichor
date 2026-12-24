@@ -245,7 +245,7 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.step("The page of the usage has the turns by day, model and project")?
     b.open("${w.origin}/settings/usage?view=cost")?
     b.see(model, ".cost-bar")?
-    b.see("No bot", ".cost-bar")?
+    b.see("No God", ".cost-bar")?
     b.wait_for("a bar for today", "[...document.querySelectorAll('svg.chart')].every(e => e.querySelector('g:last-of-type .day'))")?
     b.click("usage.days")?
     b.see("Today", ".day-table")?

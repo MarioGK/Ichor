@@ -65,7 +65,7 @@ priv fn World.folder_owner(w: World, t: Thread) -> str {
 
 /// Why the files of a thread cannot go back: somebody else works on the same ones. Empty when they can.
 pub fn World.shared_files(w: World, t: Thread) -> str {
-    if w.place_of(t, t.branch) is .Bot { .. } { return "Files can only go back in a folder that belongs to one thread. The files of a bot belong to all of its conversations." }
+    if w.place_of(t, t.branch) is .Bot { .. } { return "Files can only go back in a folder that belongs to one thread. The files of a God belong to all of its conversations." }
     let home = w.folder_owner(t)
     let other = ""
     w.threads.rows.for_each({ id, x =>

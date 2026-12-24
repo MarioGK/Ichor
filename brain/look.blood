@@ -78,7 +78,7 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Region" },
         LookChoice { name: "look.region", label: "Region", hint: "For times, dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Region" },
         LookChoice { name: "look.private", label: "Hide private data", hint: "Covers email addresses, IP addresses, keys, passwords and amounts of money. What you copy and send stays the same", mark: "data-private", part: "Privacy" },
-        LookChoice { name: "storage.tidy", label: "Delete old tool calls", hint: "Above 1 GB of stored threads: those of subagents after 2 quiet days, all others after 30. Messages, answers, plans and failures stay", usual: "on", of: "workspace", part: "Storage" },
+        LookChoice { name: "storage.tidy", label: "Delete old tool calls", hint: "Above 1 GB of stored threads: those of party members after 2 quiet days, all others after 30. Messages, answers, plans and failures stay", usual: "on", of: "workspace", part: "Storage" },
     ]
 }
 

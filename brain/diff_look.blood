@@ -17,7 +17,7 @@ priv fn diff_switches() -> Vec<(str, bool, str, str)> {
         ("fold", true, "Files start folded", "A single file is always open."),
         ("whole", false, "Show whole files", "Otherwise lines that did not change are folded, and a click shows them."),
         ("blue", false, "Blue and orange", "Instead of green and red, for people who cannot tell those apart."),
-        ("open", false, "Open the panel after a turn", "Show new subagents first. Otherwise show changes if at least 3 files or 50 lines changed. Your choice to open or close a tab takes priority."),
+        ("open", false, "Open the panel after a turn", "Show new party members first. Otherwise show changes if at least 3 files or 50 lines changed. Your choice to open or close a tab takes priority."),
     ]
 }
 

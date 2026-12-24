@@ -88,7 +88,7 @@ pub fn World.rule_inside(w: World, mut h: http.HtmlBuf, r: Rule) {
     inside_select(mut h, "of_project", "Only this project", projects, r.of_project)
     inside_select(mut h, "of_thread", "Only this thread", threads, r.of_thread)
     inside_select(mut h, "of_mission", "Only this quest", missions, r.of_mission)
-    kit.input(mut h, "rule", kit.field(r.agents, "agents", "Subagents and agents too", "Their work belongs to somebody who hears of it anyway.", "", "", false))
+    kit.input(mut h, "rule", kit.field(r.agents, "agents", "The party and Leaders too", "Their work belongs to somebody who hears of it anyway.", "", "", false))
     kit.end(mut h)
 }
 

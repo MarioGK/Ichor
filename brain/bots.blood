@@ -4,31 +4,6 @@ namespace brain
 /// The first message to a new bot. The person should have a result after their first answer.
 priv const FIRST_WORDS: str = "Briefly welcome the owner and ask what needs doing. Handle any incoming notes immediately."
 
-/// Makes a bot on a bot server and starts its first conversation.
-pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<str, str> needs { Change } {
-    let model = w.default_model(workspace)
-    let provider = model.0.clone()
-    let id = new_id("bo")
-    // Servers need some seconds to connect again after an update of Noe. The bot waits for its own then.
-    let profile = w.pref(.Workspace(workspace.clone()), "account.for.default")
-    let .Some(host) = w.host_for_bot(id, workspace, provider, profile) else {
-        return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
-    }
-    let bot = Bot {
-        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: w.pref_or(.Workspace(workspace.clone()), "god.purpose", form.purpose), provider: model.0.clone(), model: model.1.clone(),
-        host, created: now(),
-    }
-    w.bots.put(bot.clone())
-    if !profile.is_empty() { w.set_pref(.Workspace(workspace.clone()), "account.for.$id", profile) }
-    // Before the first turn, because Noe never writes while a turn works there.
-    w.keep_bot(bot)
-    let thread = w.create_thread(NewThread { title: form.name.clone(), bot: id.clone() })
-    let _ = w.bots.edit(id, { mut b => b.main = thread.clone() })
-    w.say(thread, .Noe, "", FIRST_WORDS, [])
-    w.touch("bots")
-    .Ok(thread)
-}
-
 /// The repository of a bot. A copy is a branch in the repository of the original.
 pub fn home_place(b: Bot) -> wire.Place {
     .Bot { bot: if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() }, branch: b.branch.clone() }
@@ -168,8 +143,8 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
 
 /// Git explains a conflict to somebody at a terminal. People here can only edit a file or ask the bot.
 priv fn in_words(error: str) -> str {
-    if error.contains("could not revert") || error.contains("CONFLICT") { return "Other commits changed the same lines. Edit the file, or ask the bot to do it." }
-    if error.contains("would be overwritten") { return "The bot is changing the same files right now. Try again when its turn is over." }
+    if error.contains("could not revert") || error.contains("CONFLICT") { return "Other commits changed the same lines. Edit the file, or ask the God to do it." }
+    if error.contains("would be overwritten") { return "The God is changing the same files right now. Try again when its turn is over." }
     short(error, 400)
 }
 

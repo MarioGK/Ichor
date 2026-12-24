@@ -508,7 +508,7 @@ pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.
             kit.end(mut h)
         }
     }
-    if !any { kit.empty(mut h, "No skills yet", "Install one from Git, write one here, or let a bot propose one of its own.") }
+    if !any { kit.empty(mut h, "No skills yet", "Install one from Git, write one here, or let a God propose one of its own.") }
     w.mcp_inventory(mut h, workspace, true)
     kit.end(mut h)
     h.finish()

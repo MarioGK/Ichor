@@ -220,7 +220,7 @@ pub fn World.draw_host(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock
     kit.dot(mut h, s.tone(), s.word())
     kit.chip(mut h, w.host_sign(x))
     kit.elem(mut h, "h3", [("class", "grow")], s.word())
-    kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+    kit.badge(mut h, .Idle, if x.role == .Bots { "Gods" } else { "Workers" })
     kit.button(mut h, "host.pin", if w.is_pinned_host(id) { "Take off the top" } else { "Keep on top" }, "pin", .Icon, .Post("/fleet/$id/pin"))
     kit.button(mut h, "host.why", "Details of the connection", "pulse", .Icon, .Here("noe.diagnose({host: ${kit.js(id)}})"))
     kit.end(mut h)

@@ -381,7 +381,7 @@ pub fn World.save_playbook(mut w: World, m: Mission) -> str needs { Change } {
 
 /// A playbook as the lead reads it.
 pub fn playbook_text(p: Playbook) -> str {
-    let s = "Start from the playbook \"${p.name}\". It worked before for this: ${p.goal}\nKeep what fits, and put in the names and details of this mission. Its tasks:"
+    let s = "Start from the playbook \"${p.name}\". It worked before for this: ${p.goal}\nKeep what fits, and put in the names and details of this quest. Its tasks:"
     let n: u64 = 0
     for t in p.tasks {
         n += 1

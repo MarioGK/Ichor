@@ -86,12 +86,12 @@ priv fn reading_marks(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("thread-marks")?
     b.click_for("fork.source", .Page("/t/th_other"))?
     b.see("Conversation fork", "#turns .fork-row")?
-    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.menu", .Text("New party member"))?
     b.click_for("thread.child", .Text("It sees only this text."))?
     b.fill("child.text", "Reply with only the word Leaf.")?
     b.click_for("child.save", .Page("/t/th_"))?
     b.open("${w.origin}/t/th_other")?
-    b.see("Subagent", "#turns .about")?
+    b.see("Party member", "#turns .about")?
     b.click_for("about.open", .Page("/t/th_"))?
     b.open(copy)?
     b.proves("t3.turn.dividers")

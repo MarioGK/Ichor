@@ -101,11 +101,11 @@ pub fn queue_child(mut b: Browser, task: str, own: bool) needs { Drive } fails {
     if own { b.choose("child.folder", "own")? }
     b.click_for("child.save", .Page("/t/th_"))?
     b.see(task, "#turns .mine")?
-    b.see("Subagent of", "thread.parent")?
+    b.see("Party member of", "thread.parent")?
 }
 priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
     close_menus(mut b)?
-    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.menu", .Text("New party member"))?
     b.click_for("thread.child", .Text("It sees only this text."))?
 }
 
@@ -257,7 +257,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.look("queue-child-thread")?
     b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
     b.see("Count the apple trees", "#turns .about")?
-    b.see("1 subagent works", "#queue")?
+    b.see("1 of the party works", "#queue")?
     b.proves("old.agents.start-child")
 
     b.step("The panel lists every subagent, and stops one or all")?
@@ -276,7 +276,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("Count the cherry trees", "#beside .mine")?
     b.see("Stopped", "#beside")?
     b.click_for("beside.main", .Page("/t/th_"))?
-    b.see("Subagent of", "thread.parent")?
+    b.see("Party member of", "thread.parent")?
     b.gone("Waiting for a server", "#head")?
     b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
     b.see("6 of 7 at work", "#team")?
@@ -464,7 +464,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     queue_until(mut b, "Claude starts a helper or reports its quota", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Claude')) || document.body.innerText.includes('Claude has reached its limit')")?
     if b.sees("Claude has reached its limit")? { fail Fault.Missing("Claude Haiku has reached its quota. Native background commands need this provider.") }
     b.see("Say three words", "#turns .about")?
-    b.see("1 subagent works", "#queue")?
+    b.see("1 of the party works", "#queue")?
     b.click_for("about.open", .Page("/t/th_he"))?
     queue_later(mut b, "echo inner-7319", "item.command")?
     b.see("Run the shell command: echo inner-7319", "#turns .mine")?
@@ -550,7 +550,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_tool(mut b, "list models", model)?
     queue_tool(mut b, "list models", "Refresh requested.")?
     b.see("Find a color", "#turns .about")?
-    b.see("1 subagent works", "#queue")?
+    b.see("1 of the party works", "#queue")?
     b.gone("Find a color", "#side")?
     // The end of the turn folds its steps.
     queue_until(mut b, "the steps of the turn are folded", "document.querySelector('#turns [data-c=\"turn.work\"]')")?
@@ -610,7 +610,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 553 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
     queue_later(mut b, "HIRED", "#turns .it .md")?
     open_panel(mut b, "subagents")?
-    queue_later(mut b, "Waits for subagents", "#team")?
+    queue_later(mut b, "Waits for its party", "#team")?
     b.see("1 of 1 at work", "#team")?
     let deadline = ticks() + QUEUE_MS
     while !runs_sleep(553)? {
@@ -634,7 +634,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Chooser", "#asks")?
     open_panel(mut b, "subagents")?
     b.see("Needs input", "#team")?
-    b.see("a subagent needs you", "#queue")?
+    b.see("one of the party needs you", "#queue")?
     b.look("queue-child-asks")?
     queue_send(mut b, "Use task_status with the task id of Chooser. Leave its question open for me. Reply only PENDING47. When the child sends the result, reply only NUMBER= and the number.")?
     queue_later(mut b, "PENDING47", "#turns .it .md")?
@@ -657,7 +657,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_later(mut b, "sleep 9", "#beside")?
     queue_later(mut b, "BESIDE", "#beside .it .md")?
     b.see("ASKING", "#turns .it .md")?
-    b.click_for("beside.back", .Gone("All subagents"))?
+    b.click_for("beside.back", .Gone("The whole party"))?
     queue_quiet(mut b)?
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Asker\", the model $model and this task: \"Ask the person one question with your own tool for questions, AskUserQuestion or ask_question: Which basket 47? with the options Round and Square. Then reply only with the word TOUCHED.\" Then reply only with the word SENT and end your turn. When the result arrives, reply only with the word FINAL.")?
     queue_later(mut b, "Needs input", "#team")?
@@ -683,7 +683,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_tool(mut b, "task status", "Which apple 47?")?
     queue_tool(mut b, "cancel task", "It stops now")?
     b.gone("Which apple 47?", "#asks")?
-    b.gone("a subagent needs you", "#queue")?
+    b.gone("one of the party needs you", "#queue")?
     close_panel(mut b)?
 }
 
@@ -719,7 +719,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     for x in [("Pine thread", "PINE"), ("Side thread", "HAZEL")] {
         b.open(starter)?
         tools_follow(mut b, x.0)?
-        b.gone("Subagent of", "#head")?
+        b.gone("Party member of", "#head")?
         queue_later(mut b, x.1, "#turns .it .md")?
     }
     b.open(starter)?
@@ -919,7 +919,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let _ = b.read("(e => (e.setRangeText(' to reply only with the word ROBIN. End your turn, and when the result arrives reply only with the word TWEET.', e.value.length, e.value.length, 'end'), ''))(document.querySelector('#composer [name=text]'))")?
     b.look("queue-model-chip")?
     b.press("Enter")?
-    queue_later(mut b, "Subagent", "#turns .about")?
+    queue_later(mut b, "Party member", "#turns .about")?
     queue_says(mut b, "TWEET")?
     b.wait_for("the thread kept its model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
     open_panel(mut b, "subagents")?

@@ -272,9 +272,9 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
     b.pick("routines.open", "Weekly look", .Text("Past runs"))?
     b.see("Cup", "#routine")?
     b.click_for("routines.edit", .Page("/edit"))?
-    b.choose("routines.where", "No bot or project")?
+    b.choose("routines.where", "No God or project")?
     b.click_for("routines.save", .Text("Past runs"))?
-    b.see("No bot or project", "#routine")?
+    b.see("No God or project", "#routine")?
     b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
 
     b.step("Keep a secret for one bot only")?

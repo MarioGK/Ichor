@@ -288,7 +288,7 @@ pub fn World.file_settings_page(w: World, q: Req) -> Page {
     settings_tabs(mut h, "Files")
     kit.card(mut h, "Files", "")
     kit.form_open(mut h, "file-settings", "/settings/files")
-    kit.input(mut h, "file-settings", kit.field(w.saves_itself(q.workspace), "autosave", "Save files by themselves", "After a pause of a second and a half, in the files panel of a thread. The files of a bot are saved with the button, because each save there is a commit.", "switch", "", false))
+    kit.input(mut h, "file-settings", kit.field(w.saves_itself(q.workspace), "autosave", "Save files by themselves", "After a pause of a second and a half, in the files panel of a thread. The files of a God are saved with the button, because each save there is a commit.", "switch", "", false))
     kit.form_end(mut h, "file-settings", "Save")
     kit.end(mut h)
 

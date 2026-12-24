@@ -300,7 +300,7 @@ pub fn noes_helper_holds(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A thread stays while a subagent works for it")?
     let thread = b.where()?
     close_menus(mut b)?
-    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.menu", .Text("New party member"))?
     b.click_for("thread.child", .Text("It sees only this text."))?
     b.fill("child.text", "Run the shell command sleep 60. Then reply only with the word done.")?
     b.click_for("child.save", .Sends("/child"))?

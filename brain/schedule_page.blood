@@ -74,8 +74,8 @@ pub fn World.schedule_fields(w: World, mut h: http.HtmlBuf, r: Routine) {
     select(mut h, "routines.checkout", "checkout", "Checkout", trees, r.options.checkout)
     kit.close(mut h, "label")
     kit.input(mut h, "routines", kit.Field { name: "base", label: "Base branch for new worktrees", value: r.options.base.clone(), hint: "Leave empty for the project's base branch." })
-    menu_field(mut h, "Also run for a bot")
-    select(mut h, "routines.trigger", "trigger", "Bot trigger", [("", "No extra trigger"), ("reply", "After each reply"), ("worker", "After delegated work"), ("idle", "After a quiet time")], r.options.trigger)
+    menu_field(mut h, "Also run for a God")
+    select(mut h, "routines.trigger", "trigger", "Trigger for a God", [("", "No extra trigger"), ("reply", "After each reply"), ("worker", "After delegated work"), ("idle", "After a quiet time")], r.options.trigger)
     kit.close(mut h, "label")
     kit.input(mut h, "routines", kit.Field { name: "idle", label: "Quiet minutes (1 to 10,080)", value: "${r.options.idle}" })
     kit.input(mut h, "routines", kit.Field { name: "paused", label: "Paused", kind: "switch", value: if r.paused { "on" } else { "" } })
@@ -95,7 +95,7 @@ pub fn World.schedule_options(w: World, q: Req, mut r: Routine) -> str needs { s
     }
     let idle = std.num.parse_u64(q.field("idle")) ?? 0
     let trigger = q.field("trigger")
-    if !trigger.is_empty() && r.bot.is_empty() { return "Choose a bot for this trigger." }
+    if !trigger.is_empty() && r.bot.is_empty() { return "Choose a God for this trigger." }
     if trigger == "idle" && (idle == 0 || idle > 10_080) { return "Choose 1 to 10,080 quiet minutes." }
     if trigger == "idle" && r.options.trigger != "idle" { r.idle_since = now() }
     r.options = ScheduleOptions { owner: r.options.owner.clone(), trigger, idle, steer: q.field("send") == "steer", fresh: r.same_thread && q.field("fresh") == "on", gate: q.field("gate") == "on", effort: r.options.effort.clone(), base: q.field("base").trim() }

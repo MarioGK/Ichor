@@ -233,7 +233,7 @@ priv fn World.touch_activity(mut w: World, a: Activity) {
 }
 
 pub fn World.activity_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
-    let bots: Vec<(str, str)> = [("", "All bots"), ("none", "No bot")]
+    let bots: Vec<(str, str)> = [("", "All Gods"), ("none", "No God")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let kinds: Vec<(str, str)> = [("", "Everything")]
     for k in ACTIVITY_KINDS { kinds.push((k.word(), k.label())) }
@@ -248,7 +248,7 @@ pub fn World.activity_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "activity.settings", "Notifications", "bell", .Plain, .Go("/settings/notifications"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"line\" action=\"/activity\">")
-    select(mut h, "activity.for", "bot", "Bot", bots, bot)
+    select(mut h, "activity.for", "bot", "God", bots, bot)
     select(mut h, "activity.kind", "kind", "Kind", kinds, kind)
     kit.button(mut h, "activity.filter", "Filter", "search", .Plain, .Submit)
     h.raw("</form>")

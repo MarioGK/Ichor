@@ -106,7 +106,7 @@ pub fn World.draw_joins(w: World, user: str) -> http.SafeHtml needs { std.sys.Cl
         kit.say(mut h, "muted small", "${j.system}, from ${if j.ip.is_empty() { "this network" } else { j.ip.clone() }}, ${ago(j.at, now())}. It asked ${j.for_whom}. Add it only when the terminal of that machine shows the same code.")
         kit.div(mut h, "line")
         kit.button(mut h, "join.add", "Add as a worker", "check", .Main, .Post("/fleet/join/${j.id}/workers"))
-        kit.button(mut h, "join.bots", "Add for bots", "bot", .Plain, .Post("/fleet/join/${j.id}/bots"))
+        kit.button(mut h, "join.bots", "Add for Gods", "bot", .Plain, .Post("/fleet/join/${j.id}/bots"))
         kit.button(mut h, "join.reject", "Reject", "", .Ghost, .Post("/fleet/join/${j.id}/reject"))
         kit.end(mut h)
         kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/fleet/join/${j.id}/pair', {contentType: 'form'})")])

@@ -51,7 +51,7 @@ pub fn World.is_listed(w: World, t: Thread) -> bool {
 
 /// Why this cannot be done now, or empty.
 pub fn World.no_step(w: World, t: Thread, step: Step) -> str {
-    if (step is .Settle || step is .Archive) && w.busy_children(t.id) > 0 { return "Subagents still work for this thread. Stop them or wait for them first." }
+    if (step is .Settle || step is .Archive) && w.busy_children(t.id) > 0 { return "Its party still works for this thread. Stop it or wait for it first." }
     match step {
         .Archive => if !t.turn.is_empty() { "It works right now. Stop it first." } else { "" }
         .Unread => if !t.turn.is_empty() || w.ended_turn(t.id).is_none() { "Only a finished answer can be new again." } else { "" }

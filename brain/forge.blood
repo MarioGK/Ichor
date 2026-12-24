@@ -207,7 +207,7 @@ pub fn person_of(v: std.json.Value) -> ForgePerson {
     if name.is_empty() { name = jtext(v, "name") }
     ForgePerson {
         name, picture: jtext(v, "avatar_url"), id: "${jnumber(v, "id")}",
-        bot: jtext(v, "type") == "Bot" || login.ends_with("[bot]") || std.text.lower(login).ends_with("-bot"), login,
+        bot: jtext(v, "type") == "God" || login.ends_with("[bot]") || std.text.lower(login).ends_with("-bot"), login,
     }
 }
 

@@ -34,7 +34,7 @@ pub fn World.stop_aside(mut w: World, thread: str, work: str) -> bool needs { Ch
     true
 }
 
-pub fn aside_word(kind: str) -> str { match kind { "agent" => "Subagent", "command" => "Command", "monitor" => "Monitor", _ => "Work" } }
+pub fn aside_word(kind: str) -> str { match kind { "agent" => "Party member", "command" => "Command", "monitor" => "Monitor", _ => "Work" } }
 
 /// The words at the end of a turn that waits, instead of "Working".
 pub fn World.aside_words(w: World, turn: str) -> str {

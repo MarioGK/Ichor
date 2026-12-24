@@ -108,9 +108,9 @@ priv fn World.child_depth(w: World, thread: str) -> u64 {
 pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c: ChildWork) -> Result<str, str> needs { Change } {
     let .Some(p) = w.threads.rows.get_cloned(parent) else { return .Err("This conversation is gone.") }
     if c.task.trim().is_empty() { return .Err("The task is empty.") }
-    if w.is_helper(parent) { return .Err("This subagent belongs to its provider and cannot start others.") }
-    if w.child_depth(parent) >= CHILD_DEPTH { return .Err("Subagents go at most $CHILD_DEPTH levels deep. Do this part yourself.") }
-    if w.busy_children(parent) >= CHILDREN_OPEN { return .Err("$CHILDREN_OPEN subagents work already. Wait until some of them are done.") }
+    if w.is_helper(parent) { return .Err("This party member belongs to its provider and cannot start others.") }
+    if w.child_depth(parent) >= CHILD_DEPTH { return .Err("A party goes at most $CHILD_DEPTH levels deep. Do this part yourself.") }
+    if w.busy_children(parent) >= CHILDREN_OPEN { return .Err("$CHILDREN_OPEN party members work already. Wait until some of them are done.") }
     if !c.shape.is_empty() {
         let problem = shape_problem(c.shape)
         if !problem.is_empty() { return .Err(problem) }
@@ -251,7 +251,7 @@ pub fn World.child_news(w: World, c: Child) -> str {
         what = match x.state { .Finished => "is done", .Stopped => "was stopped", .Quota => "has used up its quota", _ => "failed" }
         why = x.error.clone()
     }
-    let s = "**Subagent** $what: ${link_to(t)}"
+    let s = "**Party member** $what: ${link_to(t)}"
     if !why.is_empty() { s.push("\n\nReason: ${short(one_line(why), 600)}") }
     if t.folder.is_empty() && !t.branch.is_empty() && w.projects.has(t.project) { s.push("\n\nIts work is on the branch `${t.branch}`.") }
     let data = w.data_of(c.id)

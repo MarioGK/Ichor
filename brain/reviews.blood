@@ -39,7 +39,7 @@ priv fn World.tidy_blocked(w: World, b: Bot) -> str needs { std.sys.Clock } {
 
 /// Makes the branch. The turn starts when the agent has made it.
 pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Change } {
-    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no bot like that.") }
+    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no God like that.") }
     let blocked = w.tidy_blocked(b)
     if !blocked.is_empty() { return .Err(blocked) }
     let at = now()
@@ -191,9 +191,9 @@ pub fn World.reviews_answer(mut w: World, part: str, answer: Answer) needs { Cha
 /// Git explains a conflict to somebody at a terminal.
 priv fn merge_problem(error: str) -> str {
     if error.contains("CONFLICT") || error.contains("Automatic merge failed") || error.contains("could not revert") {
-        return "The bot has changed the same lines since then. Reject that file, or reject everything and tidy up again."
+        return "The God has changed the same lines since then. Reject that file, or reject everything and tidy up again."
     }
-    if error.contains("would be overwritten") { return "The bot is changing the same files right now. Try again when its turn is over." }
+    if error.contains("would be overwritten") { return "The God is changing the same files right now. Try again when its turn is over." }
     "The server said: ${short(error, 400)}"
 }
 
@@ -352,7 +352,7 @@ priv fn World.review_busy(w: World, r: Review) -> bool {
 }
 
 priv fn World.bot_name(w: World, id: str) -> str {
-    match w.bots.find(id) { .Some(b) => b.name.clone(), .None => "A removed bot" }
+    match w.bots.find(id) { .Some(b) => b.name.clone(), .None => "A removed God" }
 }
 
 priv fn review_word(r: Review) -> (kit.Tone, str) {
@@ -400,7 +400,7 @@ pub fn World.draw_reviewlist(w: World, workspace: str) -> http.SafeHtml needs { 
     let done: Vec<Review> = []
     for r in w.reviews.rows.values() { if w.reviewed_in(r.bot) != workspace { continue }; if r.state == .Open { open.push(r.clone()) } else { done.push(r.clone()) } }
     if open.is_empty() {
-        kit.empty(mut h, "Nothing to review", "After a tidy-up, the changes to a bot's memory wait here for your decision.")
+        kit.empty(mut h, "Nothing to review", "After a tidy-up, the changes to a God's memory wait here for your decision.")
     } else {
         kit.div(mut h, "list")
         for r in open { w.review_row(mut h, r, at) }
@@ -523,7 +523,7 @@ pub fn World.reviews_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     if !bots.is_empty() {
         kit.open(mut h, "form", [("class", "line tidy"), ("data-on:submit__prevent", "@post('/reviews/tidy', {contentType: 'form'})")])
-        select(mut h, "reviews.bot", "bot", "Bot", bots, "")
+        select(mut h, "reviews.bot", "bot", "God", bots, "")
         kit.button(mut h, "reviews.tidy", "Tidy now", "brain", .Plain, .Submit)
         kit.close(mut h, "form")
     }
@@ -571,7 +571,7 @@ pub fn World.reviews_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.touch_review(id)
         return .Done
     }
-    let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This bot was removed.") }
+    let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This God was removed.") }
     if !w.online(b.host) { return .Say("The server of ${b.name} is not connected.") }
     if w.review_busy(r) { return .Say("The server still works on this review.") }
     if what == "undo" {

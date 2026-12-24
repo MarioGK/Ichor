@@ -4,7 +4,7 @@ namespace brain
 @derive(kit.Form)
 pub struct NewHost {
     @kit.Form(required: true, hint: "For example delta") pub name: str = "",
-    @kit.Form(label: "Runs", choices: "workers|bots", hint: "A server runs either bots or workers, never both.") pub role: str = "workers",
+    @kit.Form(label: "Runs", choices: "workers|bots", hint: "A server runs either Gods or workers, never both.") pub role: str = "workers",
 }
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
@@ -53,7 +53,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.open(mut h, "div", [("id", "fleet"), ("class", "stack")])
     let worker_count: u64 = 0
     for x in w.hosts.rows.values() { if x.role == .Workers { worker_count += 1 } }
-    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for bots and one for workers.") } else { w.fleet_totals(mut h) }
+    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for Gods and one for workers.") } else { w.fleet_totals(mut h) }
     let some = w.hosts_in_order()
     let pins = some.any({ x => w.is_pinned_host(x.id) })
     let above = false
@@ -71,7 +71,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         kit.elem(mut h, "h3", [("translate", "no")], x.name)
         kit.close(mut h, "a")
         if state != .Connected { kit.badge(mut h, state.tone(), state.word()) }
-        kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+        kit.badge(mut h, .Idle, if x.role == .Bots { "Gods" } else { "Workers" })
         if w.machine_of(x.id) is .Some(m) { kit.badge(mut h, .Idle, machine_word(m).1) }
         kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))
         kit.button(mut h, "fleet.remove", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/remove", question: "Remove ${x.name}? Its agent can no longer connect." })

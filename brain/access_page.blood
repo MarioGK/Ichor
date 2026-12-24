@@ -418,7 +418,7 @@ pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.
     }
     kit.end(mut h)
     kit.card(mut h, "What the roles mean", "")
-    kit.say(mut h, "muted", "A viewer reads everything in a workspace and changes nothing. A collaborator works there: threads, bots, files, terminals and Git. An owner also manages its accounts, tools and secrets, and sees its audit log.")
+    kit.say(mut h, "muted", "A viewer reads everything in a workspace and changes nothing. A collaborator works there: threads, Gods, files, terminals and Git. An owner also manages its accounts, tools and secrets, and sees its audit log.")
     kit.end(mut h)
 }
 

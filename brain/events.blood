@@ -287,7 +287,7 @@ priv fn read_github(kind: str, text: str) -> Option<HookEvent> {
     let who = p.sender ?? GhUser {}
     let repo = p.repository ?? GhRepo {}
     let e = HookEvent { name: "${short(kind, 40)}.${short(p.action, 40)}", repo: short(repo.full_name, 200), author: short(who.login, 100) }
-    let is_person = (who.sort ?? "User") != "Bot"
+    let is_person = (who.sort ?? "User") != "God"
     let owns = is_person && !e.author.is_empty() && (repo.owner ?? GhUser {}).login == e.author
     e.member = owns
     e.app = !is_person
@@ -567,7 +567,7 @@ pub const EVENT_NAMES: [(str, str); 20] = [
     ("check.finished", "Check finished"), ("webhook", "Any other webhook"),
     // These happen inside of Noe.
     ("thread.done", "A thread is done"), ("thread.asks", "A thread asks somebody"), ("thread.answered", "A question of a thread was answered"),
-    ("mission.started", "A mission begins"), ("mission.asks", "A mission needs somebody"), ("mission.ended", "A mission ended or was paused"),
+    ("mission.started", "A quest begins"), ("mission.asks", "A quest needs somebody"), ("mission.ended", "A quest ended or was paused"),
 ]
 
 pub fn event_word(name: str) -> str {

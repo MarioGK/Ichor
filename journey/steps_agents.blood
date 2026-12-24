@@ -137,7 +137,7 @@ priv fn agents_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Crack the walnuts", "#turns .about")?
     b.see("Waiting for a server", "#turns .about")?
     b.click_for("about.open", .Page("/t/th_"))?
-    b.see("Subagent of", "thread.parent")?
+    b.see("Party member of", "thread.parent")?
     b.proves("old.agents.children")
     b.click_for("thread.parent", .Page("/t/th_"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?

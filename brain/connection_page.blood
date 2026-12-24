@@ -152,7 +152,7 @@ pub fn World.draw_connections(w: World, workspace: str) -> http.SafeHtml needs {
             kit.end(mut h)
         }
     }
-    if !any { kit.empty(mut h, "No MCP servers yet", "Add one here, or let a bot propose one.") }
+    if !any { kit.empty(mut h, "No MCP servers yet", "Add one here, or let a God propose one.") }
     else { kit.button(mut h, "connections.check", "Check again", "play", .Ghost, .Post("/settings/tools/check")) }
     w.mcp_inventory(mut h, workspace, false)
     kit.end(mut h)
@@ -277,7 +277,7 @@ pub fn World.draw_reach(w: World, mut h: http.HtmlBuf, control: str, url: str, w
         kit.end(mut h)
     }
     let all: Vec<(str, str)> = []
-    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { all.push((b.id.clone(), "Bot ${b.name}")) } }
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { all.push((b.id.clone(), "God ${b.name}")) } }
     for a in w.agents.rows.values() {
         if a.archived { continue }
         if w.bots.find(a.bot) is .Some(b) { if !b.archived && b.workspace == workspace { all.push((a.id.clone(), "Agent ${a.name} of ${b.name}")) } }

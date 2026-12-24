@@ -473,7 +473,7 @@ priv fn github_news(base: str, token: str, x: Watch) -> GithubNews needs { http.
             let when = (std.time.parse_rfc3339(r.submitted_at ?? "") catch { _ => continue }).ns / 1_000_000
             if when < x.created.to_i64() { continue }
             let who = r.user ?? GhUser {}
-            if !gh_belongs(r.author_association ?? "") && (who.sort ?? "") != "Bot" { continue }
+            if !gh_belongs(r.author_association ?? "") && (who.sort ?? "") != "God" { continue }
             news.over = "There is a review: ${std.text.lower(short(r.state, 40)).replace("_", " ")}."
             news.info = outside("Review by ${who.login}\n${(r.html_url ?? "").clone()}\n\n${short(r.body ?? "", 4000)}")
         }

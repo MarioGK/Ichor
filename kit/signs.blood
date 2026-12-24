@@ -22,8 +22,8 @@ pub fn sign_of(name: str) -> str {
         "Search" => "search/blue"
         "Questions" => "bell/amber"
         "Activity" => "pulse/blue"
-        "Bots" | "Gods" | "God" => "god/ichor"
-        "Agents" | "Agent" | "Subagents" | "Party" => "party/violet"
+        "Gods" | "Gods" | "God" => "god/ichor"
+        "Agents" | "Agent" | "Party" | "Subagents" => "party/violet"
         "Leader" | "Leaders" | "Team" => "leader/orange"
         "Judge" => "judge/slate"
         "Board" => "board/clay"
@@ -32,7 +32,7 @@ pub fn sign_of(name: str) -> str {
         "Reports" => "flag/slate"
         "Rules" => "list/pink"
         "Projects" => "folder/teal"
-        "Quests" | "Missions" => "quest/orange"
+        "Quests" | "Quests" => "quest/orange"
         "Playbooks" => "book/orange"
         "Details" | "Details of a thread" => "list/blue"
         "Changes" | "Diffs" => "diff/green"
@@ -89,7 +89,7 @@ pub fn sign_of(name: str) -> str {
         "Phone" | "Navigation on phones and tablets" => "frame/blue"
         "Widgets" | "Home Screen widgets" => "frame/teal"
         "Quiet time" => "clock/violet"
-        "For one bot" => "god/ichor"
+        "For one God" => "god/ichor"
         "Shortcuts" | "With the keyboard" => "key/teal"
         "Reading" => "eye/teal"
         "Appearance" | "Themes" | "Colors" => "sun/pink"
@@ -127,8 +127,8 @@ priv fn sign_in(text: str) -> str {
     let low = std.text.lower(text)
     let words: [(str, str); 28] = [
         ("action", "Actions"), ("terminal", "Terminal"),
-        ("playbook", "Playbooks"), ("mission", "Missions"), ("task", "Missions"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
-        ("bot", "Bots"), ("agent", "Agents"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
+        ("playbook", "Playbooks"), ("mission", "Quests"), ("task", "Quests"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
+        ("bot", "Gods"), ("agent", "Agents"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
         ("secret", "Secrets"), ("skill", "Skills"), ("mcp", "Tools"), ("machine", "Agent 37"), ("server", "Servers"), ("repository", "Changes"),
         ("thread", "Threads"), ("changes", "Changes"), ("file", "Files"), ("found", "Search"), ("search", "Search"), ("project", "Projects"), ("here yet", "Activity"),
     ]

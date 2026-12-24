@@ -73,9 +73,9 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !thread.is_empty() { note_place(mut h) }
     image_controls(mut h)
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() && !shares {
-        let who: Vec<(str, str)> = [("", "No bot")]
+        let who: Vec<(str, str)> = [("", "No God")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
-        select(mut h, "composer.bot", "bot", "Bot", who, "")
+        select(mut h, "composer.bot", "bot", "God", who, "")
         kit.open(mut h, "select", [("name", "project"), ("data-c", "composer.project"), ("aria-label", "Project"), ("class", "quiet")])
         let chosen_project = if !q.asked("project").is_empty() { q.asked("project") } else { w.first_project(q) }
         let opt_none: Vec<(str, str)> = [("value", "")]
@@ -281,15 +281,14 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if !(w.place_of(t, t.branch) is .Bot { .. }) && !t.host.is_empty() { kit.button(mut h, "thread.fork-same", "Fork in the same folder", "folder", .Item, .Post("/t/${t.id}/fork?folder=same")) }
         kit.button(mut h, "thread.restart", "Restart the agent", "reload", .Item, .Post("/t/${t.id}/restart"))
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
-        kit.button(mut h, "thread.child", "New subagent", "bot", .Item, .Show("new-child"))
-        if t.agent.is_empty() && !t.bot.is_empty() && w.taken_by(t.id).is_empty() { kit.button(mut h, "thread.take", "Take over from the bot", "user", .Item, .Post("/t/${t.id}/card/take")) }
+        kit.button(mut h, "thread.child", "New party member", "bot", .Item, .Show("new-child"))
+        if t.agent.is_empty() && !t.bot.is_empty() && w.taken_by(t.id).is_empty() { kit.button(mut h, "thread.take", "Take over from the God", "user", .Item, .Post("/t/${t.id}/card/take")) }
         if t.agent.is_empty() && !t.bot.is_empty() && w.busy_team(t.id) > 0 { kit.button(mut h, "thread.stop-all", "Stop with its agents", "stop", .Item, .Post("/t/${t.id}/stop-with-agents")) }
         if w.cannot_compact(t).is_empty() { kit.button(mut h, "thread.compact", "Shorten the memory", "brain", .Item, .Post("/t/${t.id}/compact")) }
     }
     if !room {
         kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open"))
         kit.button(mut h, "thread.move-project", "Move to project…", "folder", .Item, .Post("/t/${t.id}/place/project"))
-        if w.shared_folder(t.id, t.workspace) is .Some(_) { kit.button(mut h, "thread.same-branch", if t.branch.is_empty() { "New thread in this folder" } else { "New thread on ${short(t.branch, 40)}" }, "plus", .Item, .Go("/?folder=${t.id}")) }
     }
     kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
     if !room { kit.button(mut h, "thread.related", "Related threads", "fork", .Item, .Show("lineage")) }

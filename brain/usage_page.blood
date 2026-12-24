@@ -130,7 +130,7 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
         put_tally(mut s.providers, who, whole)
         put_tally(mut s.speeds, match turn.speed { "" | "standard" => "Standard", "ultrafast" => "Ultrafast", _ => "Fast" }, whole)
         if w.threads.find(turn.thread) is .Some(x) {
-            put_tally(mut s.bots, match w.bots.find(x.bot) { .Some(b) => b.name.clone(), .None => "No bot" }, whole)
+            put_tally(mut s.bots, match w.bots.find(x.bot) { .Some(b) => b.name.clone(), .None => "No God" }, whole)
             put_tally(mut s.projects, match w.projects.find(x.project) { .Some(p) => p.name.clone(), .None => "No project" }, whole)
         }
     })
@@ -247,7 +247,7 @@ priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageVie
         share_bars(mut h, "Providers", s.providers, cost, s.sum, false)
     }
     if s.speeds.len() > 1 || !v.model.is_empty() { share_bars(mut h, "Speeds", s.speeds, cost, s.sum, false) }
-    share_bars(mut h, "Bots", s.bots, cost, s.sum, false)
+    share_bars(mut h, "Gods", s.bots, cost, s.sum, false)
     share_bars(mut h, "Projects", s.projects, cost, s.sum, false)
     if cost && v.model.is_empty() && (!v.all || w.in_all(q.user)) { w.usage_charges(mut h, q, v.all) }
     if !v.all {

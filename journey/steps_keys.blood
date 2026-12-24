@@ -108,7 +108,7 @@ pub fn at_page(mut b: Browser, path: str) needs { Drive } fails { Fault } {
 priv fn condition_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Conditions without writing them, and as text")?
     b.open("${w.origin}/settings/keys")?
-    edit_keys(mut b, "go.bots", "Bots")?
+    edit_keys(mut b, "go.bots", "Gods")?
     b.click_for("keys.condition", .Text("Add a condition"))?
     b.click("keys.more")?
     b.wait_for("the first condition", "document.querySelector('[data-c=\"keys.when\"]').value === 'terminalFocus'")?

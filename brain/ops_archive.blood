@@ -34,7 +34,7 @@ pub fn World.archive_file(w: World, host: str) -> Option<FilePlace> needs { std.
 }
 
 pub fn World.archive_choices(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
-    kit.card(mut h, "Agent files", "Make a separate encrypted copy on each idle server. Includes Git history, worktrees, bot files, scratch folders, safe copies and attachments. Stop edits first. Download within an hour and keep the vault key separately.")
+    kit.card(mut h, "Agent files", "Make a separate encrypted copy on each idle server. Includes Git history, worktrees, files of Gods, scratch folders, safe copies and attachments. Stop edits first. Download within an hour and keep the vault key separately.")
     if w.backups.recipient.is_empty() { kit.say(mut h, "notice", "The public vault key is unavailable. Check the installation before backing up files.") }
     else {
         kit.div(mut h, "ops-list")

@@ -84,18 +84,18 @@ priv fn homes_same_folder(mut b: Browser, w: World, project: str, model: str) ne
     let first = b.where()?
     let id = move_id(mut b)?
     let branch = homes_named(w, id)?
-    b.click_for("thread.menu", .Text("New thread on noe/"))?
-    b.click_for("thread.same-branch", .Page("/?folder=$id"))?
-    b.see("on the branch $branch", "#composer")?
-    b.look("homes-same-folder")?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Run exactly this shell command once: echo both > both.txt; git switch -c sidestep\nThen reply with the word birch in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    // No page starts a thread in the folder of another one any more. The address still does, for programs.
+    let words = brain.url_encode("Run exactly this shell command once: echo both > both.txt; git switch -c sidestep\nThen reply with the word birch in capital letters only.")
+    let made = w.direct(by_cookie(w.cookie), .Post, "/t", "folder=$id&model=${brain.url_encode(model)}&text=$words")?
+    let at = made.text.find("/t/th_") ?? fail Fault.Wrong("No thread started in the folder: ${made.status} ${made.text}")
+    let rest = made.text[at..made.text.len()].clone()
+    let end: u64 = 3
+    while end < rest.len() && (rest.byte(end) == '_' || rest.byte(end) >= '0' && rest.byte(end) <= '9' || rest.byte(end) >= 'a' && rest.byte(end) <= 'z') { end += 1 }
+    b.open("${w.origin}${rest[0..end]}")?
     move_word(mut b, "birch")?
     move_done(mut b)?
     if move_id(mut b)? == id { fail Fault.Wrong("the message went into the old thread") }
     if move_shell(w, homes_tree(w, id)?, "cat both.txt")? != "both" { fail Fault.Wrong("the new thread did not work in the folder of the first one") }
-    b.proves("t3.threads.workspace.new-thread-same-branch")
     b.open(first)?
 }
 
