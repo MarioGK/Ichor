@@ -320,7 +320,7 @@ old.nav.sidebar-toggle	proven	Hide the menu on a wide screen	Mod+B hides and sho
 old.nav.skip-link	proven	Skip to the content	First link for keyboards and screen readers.
 old.nav.swipe	proven	Open the menu by swiping	On phones a swipe from the edge opens and closes the menu.
 old.nav.unknown-page	open	Friendly page for wrong addresses	A page that says what is missing, with a way back.
-old.notify.badge	open	Number on the app icon	The installed app shows how many requests are open.
+old.notify.badge	proven	Number on the app icon	The installed app shows how many requests are open.
 old.notify.escalate	dead	Remind when nobody answers	A request that is open after 3 minutes is pushed again as urgent; an answer cancels it.
 old.notify.live-title	proven	Toasts for results	Short messages for success, warning and error.
 old.notify.push	dead	Push while Ichor is closed	Web Push with VAPID for each device.
@@ -419,9 +419,9 @@ old.terminal.copy-clear	proven	Copy the output and clear	Buttons for selection o
 old.terminal.find	proven	Find in the terminal	Ctrl+Shift+F with count, next and previous.
 old.terminal.mobile-keys	proven	Keys for phones	Row with Esc, Tab, Ctrl, arrows, slash, dash and pipe.
 old.terminal.open	proven	Terminal on the server of the project	Interactive shell in the folder, with colors and mouse; owners write, others watch.
-old.terminal.persist	proven	Terminals survive restarts	They stay open without a page, while Ichor restarts and while the worker is updated; end after 14 days without a viewer.
+old.terminal.persist	open	Terminals survive restarts	They stay open without a page, while Ichor restarts and while the worker is updated; end after 14 days without a viewer.
 old.terminal.reconnect	proven	Connect again	Button when the connection failed.
-old.terminal.scrollback	proven	Scroll back in the output	Earlier lines stay readable.
+old.terminal.scrollback	open	Scroll back in the output	Earlier lines stay readable.
 old.terminal.split	proven	Split a terminal	Right or down, up to 4 in a tab.
 old.terminal.tabs	proven	Tabs for terminals	Up to 8, with arrow keys, name from folder or program, close with the middle button.
 old.terminal.watch	proven	Watch the terminal of another person	People without the right to write see the same screen.
@@ -1024,7 +1024,7 @@ t3.links.handoff-machine	open	Move a thread to another machine	Continue on anoth
 t3.links.link	proven	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
 t3.links.link-agent-tools	proven	Agents work on linked installations	Agents list links, launch, message, wait for, read and delegate threads on the linked machine through the same tools with environmentId. Never more rights than the link or their own mode; under Full access only threads they started.
 t3.links.link-forget	proven	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
-t3.links.link-read-thread	proven	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
+t3.links.link-read-thread	open	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
 t3.links.link-request	proven	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
 t3.links.link-several	proven	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
 t3.links.pull-request-routing	dropped	Share pull request access between machines	For each machine: off, Read PRs or Read and act, so a machine without credentials uses those of a trusted one.
@@ -1089,7 +1089,7 @@ t3.media.video	open	Videos and sound in answers	![](clip.mp4) plays inside the a
 t3.media.viewed-images	open	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
 t3.media.zoom	proven	Zoom and move a picture	Click, plus and minus, 0, pinch and Ctrl+scroll zoom; dragging moves.
 t3.mention.drag-files	proven	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
-t3.mention.drag-threads	open	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
+t3.mention.drag-threads	proven	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	proven	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
 t3.mention.machines	open	Mention a machine	@ offers your machines, so that the agent links or uses one.
 t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
@@ -1185,13 +1185,13 @@ t3.multi-repo.repo-sections	proven	Git state for each repository	Thread details 
 t3.multi-repo.submodule-repos	open	Submodules as own repositories	A changed submodule has its own diff and Git actions while the parent shows the new pin.
 t3.multi-repo.worktree-folder	proven	Worktree thread over several repositories	A thread gets a folder with the same layout and a worktree of each chosen repository on the same branch. Up to 8 are chosen by default, none when there are more. Plain files are linked and shared.
 t3.notify.actions	open	Answer from the notification	T3 opens the thread on a tap; it has no buttons on alerts.
-t3.notify.badge	open	Number on the app icon	Unseen notifications count on the icon of the app and clear when the app is opened.
+t3.notify.badge	proven	Number on the app icon	Unseen notifications count on the icon of the app and clear when the app is opened.
 t3.notify.clear-on-visit	proven	Notification goes when thread is read	Opening the thread, on this or another device, closes its notification.
 t3.notify.devices	open	List of devices that get push	Mobile clients with alert types and Live Activities, last update.
-t3.notify.foreground	open	No push for the thread on screen	On the phone alerts show in the app except for the thread that is open.
+t3.notify.foreground	proven	No push for the thread on screen	On the phone alerts show in the app except for the thread that is open.
 t3.notify.in-app	proven	Toast for another thread	Default off: while the app is in front, a toast says that another thread finished, failed or needs something, with Open thread; it closes when that thread is opened.
 t3.notify.modes	proven	Off, notifications, sound or both	Thread notifications: Off (default), Notifications, Sound, Notifications and sound, per device. A blocked permission is explained with what to do.
-t3.notify.only-when-needed	open	Only when a thread needs you	Switch: approvals, questions and failures notify, finished turns stay quiet.
+t3.notify.only-when-needed	proven	Only when a thread needs you	Switch: approvals, questions and failures notify, finished turns stay quiet.
 t3.notify.publish-switch	open	Decide what a machine publishes	Publish agent activity per machine: titles, model names and state go to the relay for push; off sends nothing.
 t3.notify.push	open	Push to the phone with app closed	Finished, failed, needs approval or input as push through T3 Connect; needs sign-in and Publish agent activity.
 t3.notify.quiet-rules	open	No notification for what nobody waits for	Archived, snoozed, stopped, quiet scheduled runs, subagents and side chats do not notify; a run that only answered a background event waits 5 s in case the next one starts; a request notifies once.
@@ -1560,7 +1560,7 @@ t3.settings.base-directory	proven	Folder where new projects begin	Add project st
 t3.settings.client-sync	proven	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
 t3.settings.confirm-archive	open	Ask before archiving	Switch, default off: a question comes before a thread is archived.
 t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
-t3.settings.confirm-terminal	open	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
+t3.settings.confirm-terminal	proven	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
 t3.settings.confirm-unpin	dropped	Ask before unpinning	Switch, default off.
 t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
 t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
@@ -1611,8 +1611,8 @@ t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the se
 t3.terminal.browser-links	proven	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
 t3.terminal.clear	proven	Clear the terminal	Clears screen and history.
 t3.terminal.clipboard	proven	Copy and paste	Select and copy, select all, paste with a guard for bracketed paste, menu with right click.
-t3.terminal.close-confirm	open	Question before closing	Asks when a program still runs; can be switched off.
-t3.terminal.drawer	open	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
+t3.terminal.close-confirm	proven	Question before closing	Asks when a program still runs; can be switched off.
+t3.terminal.drawer	proven	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
 t3.terminal.find	proven	Search in the terminal	Field with count and next match.
 t3.terminal.font	proven	Font and size	Own font and size from 8 to 20 for terminals; follows the theme.
 t3.terminal.keys	proven	All key combinations	Function keys, Alt, Shift and Ctrl with arrows and page keys reach the program.
@@ -1621,12 +1621,12 @@ t3.terminal.mouse	proven	Click to move, mouse in programs	A click moves the curs
 t3.terminal.open	proven	Terminal in the thread's folder	A login shell on the machine of the thread, in its folder, with full keyboard and colors.
 t3.terminal.persist	proven	Terminal goes on without the page	Shells keep running when the page closes; reconnecting shows the output again, and history survives a restart of the server.
 t3.terminal.phone-keys	open	Extra keys on a phone	The phone app has a native terminal with a row of keys, select text and paste.
-t3.terminal.running-mark	open	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
-t3.terminal.scrollback	proven	Scroll back	5,000 lines and 8 MB on the server; keys for page up and down, start and latest; 'Jump to latest'.
+t3.terminal.running-mark	proven	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
+t3.terminal.scrollback	open	Scroll back	5,000 lines and 8 MB on the server; keys for page up and down, start and latest; 'Jump to latest'.
 t3.terminal.several	proven	Several terminals	New, close, next and previous, each with a name of what runs; up to 4 in one group.
-t3.terminal.shell	open	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
+t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
 t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
-t3.terminal.tool-env	open	Agent output in the same place	Commands of the agent can be opened with their live output.
+t3.terminal.tool-env	proven	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
 t3.textgen.model	proven	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	proven	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.

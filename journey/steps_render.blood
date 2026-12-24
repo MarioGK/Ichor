@@ -52,6 +52,7 @@ pub fn open_work(mut b: Browser) needs { Drive } fails { Fault } {
         b.click("turn.group")?
         b.wait_for("the group is open", "document.querySelector('.turn-group[open]')")?
     }
+    b.wait_for("the other groups are open too", "([...document.querySelectorAll('.turn-work[open] .turn-group:not([open]) > summary')].forEach(e => e.click()), !document.querySelector('.turn-work[open] .turn-group:not([open])'))")?
 }
 
 /// Every program says in another place how a command ended. Each one gets another code, so that none is right by accident.

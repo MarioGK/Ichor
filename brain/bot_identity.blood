@@ -75,6 +75,13 @@ pub fn World.change_yourself(mut w: World, by: Caller, a: ChangeYourself) -> Res
         if !mark.is_empty() { x.mark = mark.clone() }
         if !a.color.is_empty() { x.color = a.color.clone() }
     })
+    // The God, its workspace and their chat have one name.
+    let god = match w.god_of(b.workspace) { .Some(x) => x.id == b.id, .None => false }
+    if god && !name.is_empty() {
+        w.edit_workspace(b.workspace, { mut x => x.name = name.clone() })
+        let _ = w.threads.edit(b.main, { mut x => { x.title = name.clone(); x.titled = true } })
+        w.touch("head:${b.main}")
+    }
     w.show_bot(b.id)
     .Ok("Changed. People see it now, and BOT.md follows after your turn. Your instructions use it from the next turn on.")
 }

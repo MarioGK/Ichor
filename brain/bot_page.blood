@@ -92,17 +92,17 @@ priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) needs { s
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New Leader", "plus", .Plain, .Show("new-agent")) }
     kit.button(mut h, "bot.fork", "Fork", "fork", .Plain, .Show("fork-bot"))
     kit.end(mut h)
+    let home = "/b/${b.id}"
+    kit.dialog(mut h, "fork-bot", "Fork ${b.name}")
+    kit.form(mut h, "bot-fork", "$home/fork", ForkForm { name: "${b.name} 2" }, "Fork")
+    kit.end(mut h)
     let shown = if tab == "Agents" { "Leaders" } else { tab }
     if god { return w.workspace_tabs(mut h, b.workspace, shown) }
-    let home = "/b/${b.id}"
     let tabs: Vec<(str, str)> = [("Home", home.clone()), ("Leaders", "$home/agents"), ("Rules", "$home/rules"), ("Files", "$home/files"), ("History", "$home/history")]
     if !b.fork_of.is_empty() { tabs.push(("Compare", "$home/compare")) }
     tabs.push(("Settings", "$home/settings"))
     kit.div(mut h, "bot-tabs")
     kit.tabs(mut h, "bot.tab", tabs, shown)
-    kit.end(mut h)
-    kit.dialog(mut h, "fork-bot", "Fork ${b.name}")
-    kit.form(mut h, "bot-fork", "$home/fork", ForkForm { name: "${b.name} 2" }, "Fork")
     kit.end(mut h)
 }
 

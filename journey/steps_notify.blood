@@ -215,7 +215,8 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("nothing is new", "!document.querySelector('.activity-row.fresh, #activity-mark .num')")?
 
     b.step("A bot has its own choices and its own link in the feed")?
-    let keeper = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
+    let _ = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
+    let keeper = w.god_page("Keeper")?
     b.fill("composer.text", "Ask me one question using ask_user: Which beacon? Offer north and south. End your turn after the question.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open("${w.origin}/settings/notifications")?

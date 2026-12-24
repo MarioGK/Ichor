@@ -33,7 +33,7 @@ priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } f
             keys_and_mouse(mut b)?
         }
         "copy" => copy_and_find(mut b)?
-        "scroll" => scroll_back(mut b)?
+        "scroll" => scroll_back(mut b, w)?
         "links" => follow_links(mut b, w)?
         "tabs" => {
             several_terminals(mut b)?
@@ -281,7 +281,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
     b.proves("t3.context.terminal")
 }
 
-priv fn scroll_back(mut b: Browser) needs { Drive } fails { Fault } {
+priv fn scroll_back(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Scroll back through thousands of lines")?
     b.mouse_at("document.querySelector('.terms .screen')", "click")?
     shell_run(mut b, "clear; seq 1 7000; echo end-of-count")?
@@ -299,12 +299,15 @@ priv fn scroll_back(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("New output does not move what somebody reads")?
     b.press("Control+Shift+End")?
     b.wait_for("the end", "(() => { const s = document.querySelector('.terms .screen'); return s.scrollHeight - s.scrollTop - s.clientHeight < 24 })()")?
-    shell_run(mut b, "clear; seq 1 300; sleep 2; seq 301 400; echo later-output")?
+    // The rest waits until somebody has scrolled up, however busy the machine is.
+    let more = "${w.folder}/more-output"
+    shell_run(mut b, "clear; seq 1 300; until test -f $more; do sleep .1; done; seq 301 400; echo later-output")?
     shell_says(mut b, "300")?
     b.press("Shift+PageUp")?
     b.press("Shift+PageUp")?
     let top = "(() => { const s = document.querySelector('.terms .screen'), y = s.getBoundingClientRect().top; return [...s.querySelectorAll('.vt-line')].find(l => l.getBoundingClientRect().bottom > y + 8).textContent.trim() })()"
     let line = b.read(top)?
+    std.sys.write_text(more, "") catch { e => fail Fault.Wrong("Cannot release the output: $e") }
     b.see("Jump to latest", "terminal.latest")?
     if b.read(top)? != line { fail Fault.Wrong("The page moved from line $line to ${b.read(top)?}") }
     b.look("terminal-latest")?
@@ -558,7 +561,12 @@ priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.open("${w.origin}/fleet")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open(thread_address(w, "terminal"))?
-    shell_ready(mut b)?
+    // Both agents and the shell start anew.
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let ready = try shell_ready(mut b)
+    b.patience_ms = usual
+    ready?
     b.see("anchor dropped", ".terms .screen")?
     b.see("The server restarted. This is a new shell.", ".terms .screen")?
     shell_run(mut b, "echo \"anchor <$$anchor>\"")?
