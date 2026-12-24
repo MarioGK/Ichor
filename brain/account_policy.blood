@@ -193,7 +193,7 @@ pub fn World.policy_notice(w: World, mut h: http.HtmlBuf) {
     if w.policy.source.is_empty() { return }
     kit.div(mut h, "line notice")
     kit.say(mut h, "grow", "Managed by ${w.policy.organization}")
-    if !w.policy.help.is_empty() { kit.elem(mut h, "a", [("href", w.policy.help.clone()), ("data-c", "policy.help"), ("target", "_blank"), ("rel", "noopener noreferrer")], "Get help") }
+    if !w.policy.help.is_empty() { kit.elem(mut h, "a", [("class", "btn ghost"), ("href", w.policy.help.clone()), ("data-c", "policy.help"), ("target", "_blank"), ("rel", "noopener noreferrer")], "Get help") }
     kit.end(mut h)
 }
 

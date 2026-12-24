@@ -48,6 +48,11 @@ priv fn room_denied(mut guest: Browser, path: str, post: bool = false, want: u64
 
 priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Invite a second person into one of two rooms")?
+    b.open("${w.origin}/fleet")?
+    b.patience_ms = 60_000
+    let connected = try b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")
+    b.patience_ms = 15_000
+    connected?
     let guest = Browser.start("${w.folder}/room-member", "${b.shots}/room-member")?
     defer Browser.stop(move guest)
     let private_room = room_create(mut b, w, "Private workshop")?

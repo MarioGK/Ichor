@@ -225,6 +225,7 @@ http://127.0.0.1:PORT {
         site.wait_for_port(port, 15_000)?
         b.patience_ms = 90_000
         for (id, word, tag) in [("Harbour", "Seashell", "PierOne"), ("Inlet", "Limestone", "PierTwo")] {
+            make_folder("${w.folder}/workers/.claude-$id")?
             w.write("workers/$id.json", "{}")?
             w.write("workers/.claude-$id/CLAUDE.md", "The harbor dock tag for this config folder is $tag.\n")?
             w.write("workers/$id instructions", "The coast word is $word. When asked for the coast word, reply with only that word.")?
@@ -1147,7 +1148,7 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.fill("profile.id", "Managed")?
     b.click_for("profile.save", .Text("Remove account"))?
     b.click_for("profile.programs", .Text("Check version"))?
-    b.pick("profile.check", "Work server", .Text("Cannot find /opt/managed/claude"))?
+    b.pick("profile.check", "Bot server", .Text("Cannot find /opt/managed/claude"))?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.proves("t3.policy.allowed-drivers")
     b.open("${w.origin}/settings")?
