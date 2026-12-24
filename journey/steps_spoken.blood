@@ -14,8 +14,8 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.wait_for("status only, and the usual title", "document.querySelector('[data-c=\"reading.announce\"]').value === '' && !document.querySelector('[data-c=\"reading.title\"]').checked")?
     b.see("goes to the next area", ".key-help")?
     b.look("spoken-reading")?
-    record(mut b)?
-    spoken_start(mut b, w, model, SAY_AND_RUN)?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, SAY_AND_RUN)?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "Working")?
     said(mut b, "Done")?
@@ -24,22 +24,22 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     open_settings(mut b, "reading", "/settings/reading")?
     b.choose("reading.announce", "messages")?
     b.click("reading.title")?
-    record(mut b)?
-    spoken_start(mut b, w, model, SAY_AND_RUN)?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, SAY_AND_RUN)?
     b.wait_for("the title begins with it", "document.title.startsWith('Working · ')")?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "I look first")?
     said(mut b, "Done")?
     b.wait_for("no step was said", "!window.heard.some(t => t.includes('echo lantern'))")?
-    record(mut b)?
-    spoken_start(mut b, w, model, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
     b.see("beacon", "#turns .it .md")?
     said(mut b, "Done")?
     b.wait_for("a long message is cut", "window.heard.some(t => t.endsWith('…') && t.length > 250 && t.length <= 301) && window.heard.every(t => t.length <= 301)")?
     open_settings(mut b, "reading", "/settings/reading")?
     b.choose("reading.announce", "all")?
-    record(mut b)?
-    spoken_start(mut b, w, model, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.")?
+    spoken_ready(mut b, w, model)?
+    spoken_say(mut b, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.")?
     said(mut b, "echo lantern")?
     said(mut b, "Needs your input")?
     b.wait_for("the title says it", "document.title.startsWith('Needs your input · ')")?
@@ -50,15 +50,15 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.proves("t3.threads.activity.screen-reader")
 
     b.step("Other threads say when they finish, need somebody or fail")?
-    record(mut b)?
-    spoken_start(mut b, w, model, "Run the shell command sleep 6. Then reply only with the word pier.")?
-    spoken_start(mut b, w, model, "Run the shell command sleep 6. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.")?
     b.go("/asks")?
+    record(mut b)?
     let focus = b.words_of("(document.activeElement.id || document.activeElement.localName)")?
+    let _ = w.start_thread("-", "Run the shell command sleep 6. Then reply only with the word pier.", "claude/$model")?
+    let _ = w.start_thread("-", "Run the shell command sleep 6. Then use the tool ask of Ichor to ask me which lamp is out, with the options north and south.", "claude/$model")?
     said(mut b, "Finished: ")?
     said(mut b, "Needs you: ")?
     if b.words_of("(document.activeElement.id || document.activeElement.localName)")? != focus { fail Fault.Wrong("the focus moved") }
-    b.proves("t3.a11y.announce-background-threads")
+    // The row for this also wants a thread that fails, and no step shows one yet.
 
     b.end_feature(.Ok(()))
     b.feature("Sending by key")
@@ -71,6 +71,18 @@ priv const SAY_AND_RUN: str = "Write the sentence 'I look first.' Then run the s
 
 priv fn spoken_start(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
     let _ = b.start_thread(w, "-", text, "claude/$model")?
+}
+
+/// A thread that has answered once. What is said is kept in the page, so the message that counts is written in it.
+priv fn spoken_ready(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    spoken_start(mut b, w, model, "Reply only with the word ready.")?
+    b.see("ready", "#turns .it .md")?
+    b.wait_for("nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    record(mut b)?
+}
+priv fn spoken_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
 }
 
 /// Keeps everything that is said from now on, until the document is loaded again.

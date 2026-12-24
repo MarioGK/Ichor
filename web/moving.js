@@ -388,19 +388,20 @@
 
   // --- Swiping ---
 
-  // A swipe from the left edge brings the menu on a phone, and a swipe to the left takes it away.
+  // A swipe from the left edge brings the menu on a phone, which is a page of its own there, and a swipe to the left goes
+  // back to where somebody came from.
   let touch = null
   const narrow = matchMedia('(max-width: 860px)')
   addEventListener('touchstart', e => {
-    const t = e.touches[0], open = document.querySelector('.app.side-open')
-    touch = narrow.matches && e.touches.length === 1 && (open || t.clientX < 28) ? { x: t.clientX, y: t.clientY, open: !!open } : null
+    const t = e.touches[0], menu = location.pathname === '/'
+    touch = narrow.matches && e.touches.length === 1 && (menu || t.clientX < 28) ? { x: t.clientX, y: t.clientY, menu } : null
   }, { passive: true })
   addEventListener('touchend', e => {
     if (!touch) return
     const t = e.changedTouches[0], dx = t.clientX - touch.x, dy = Math.abs(t.clientY - touch.y)
     if (Math.abs(dx) > 60 && dy < Math.abs(dx) / 2) {
-      if (!touch.open && dx > 0) document.querySelector('[data-c="side.open"]')?.click()
-      if (touch.open && dx < 0) byId('main').click()
+      if (!touch.menu && dx > 0) document.querySelector('[data-c="side.open"]')?.click()
+      if (touch.menu && dx < 0 && run.last.can()) run.last()
     }
     touch = null
   }, { passive: true })

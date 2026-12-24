@@ -6,12 +6,12 @@ pub fn keys_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.enter(w)?
     b.press("Control+k")?
     b.see("Find or open", "#palette")?
-    b.see("New workspace", "palette.command")?
+    b.see("Next chat", "palette.command")?
     b.look("keys-palette")?
     b.press("Escape")?
     b.gone("Find or open", "#palette")?
     b.press("Control+k")?
-    b.see("New workspace", "palette.command")?
+    b.see("Next chat", "palette.command")?
     b.press("Control+k")?
     b.gone("Find or open", "#palette")?
     b.proves("t3.keys.palette-toggle")
@@ -102,7 +102,7 @@ pub fn write_keys(mut b: Browser, w: World, rules: str) needs { Drive } fails { 
 
 /// Waits for an address after a key.
 pub fn at_page(mut b: Browser, path: str) needs { Drive } fails { Fault } {
-    b.wait_for("the page $path", "location.pathname === ${std.json.encode(path)} && !('visiting' in document.documentElement.dataset)")?
+    b.wait_for("the page $path", "location.pathname === ${std.json.encode(path)} && !!document.body && !('visiting' in document.documentElement.dataset)")?
 }
 
 priv fn condition_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {

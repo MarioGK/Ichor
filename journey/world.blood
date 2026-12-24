@@ -726,7 +726,8 @@ pub fn World.direct(w: World, pass: Pass, method: http.Method, path: str, form: 
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
             try {
-                let ask = http.ClientRequest.new(method, "${w.origin}$path").with_header("Origin", w.origin)?.with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                // The client looks up no names, and the second Ichor of the links answers at `localhost`.
+                let ask = http.ClientRequest.new(method, "${w.origin.replace("//localhost:", "//127.0.0.1:")}$path").with_header("Origin", w.origin)?.with_timeout(http.ClientTimeout { total_ms: 20_000 })
                 match pass {
                     .Cookie(word) => { ask = (move ask).with_header("Cookie", "ichor_session=$word")? }
                     .Token(word) => { ask = (move ask).with_bearer(word)? }

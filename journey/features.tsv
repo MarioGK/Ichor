@@ -290,7 +290,7 @@ old.nav.setup-hint	open	Say what is missing at the start	Without a provider the 
 old.nav.shortcut-edit	open	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
 old.nav.shortcut-help	open	List of all shortcuts	? or Mod+/ opens a searchable list by group.
 old.nav.shortcuts	open	Keyboard shortcuts for places and work	Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 workspace, Alt+Shift+1 to 9 chat, Alt+J and K next chat, Alt+arrows workspace, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
-old.nav.sidebar-toggle	open	Hide the menu on a wide screen	Mod+B hides and shows it, and the browser remembers.
+old.nav.sidebar-toggle	proven	Hide the menu on a wide screen	Mod+B hides and shows it, and the browser remembers.
 old.nav.skip-link	proven	Skip to the content	First link for keyboards and screen readers.
 old.nav.swipe	open	Open the menu by swiping	On phones a swipe from the edge opens and closes the menu.
 old.nav.unknown-page	open	Friendly page for wrong addresses	A page that says what is missing, with a way back.
@@ -442,14 +442,14 @@ old.workspace.create	proven	Create and switch workspaces	Menu on top, form with 
 old.workspace.rename	proven	Rename a workspace	Settings, General (HTTP).
 t3.a11y.announce-background-threads	open	Screen reader hears other threads	When another thread needs an answer, fails or finishes, a live region says '<state>: <title>' without moving the focus.
 t3.a11y.announce-open-thread	open	Screen reader hears the open thread	A polite live region tells the state of the open thread. Setting with three levels, default Status only: Status only says when a turn starts, needs the person and ends; Status and messages adds what the agent writes before its last message; Everything adds each step. Kept per device.
-t3.a11y.announce-sidebar	open	Screen reader hears panels open and close	Showing or hiding the sidebar is announced ('Sidebar shown', 'Sidebar hidden'). Two alternating live regions, so the same text twice is heard twice.
-t3.a11y.focus-areas	open	Cycle keyboard focus between areas	F6 and Shift+F6 (and mod+F6, mod+Shift+F6, because browsers may keep F6) go around the visible areas: thread list, conversation, composer, open panels, or section list and content in Settings. Each area gets back the control that had the focus last. Hidden areas are skipped. Areas are labelled regions.
+t3.a11y.announce-sidebar	proven	Screen reader hears panels open and close	Showing or hiding the sidebar is announced ('Sidebar shown', 'Sidebar hidden'). Two alternating live regions, so the same text twice is heard twice.
+t3.a11y.focus-areas	proven	Cycle keyboard focus between areas	F6 and Shift+F6 (and mod+F6, mod+Shift+F6, because browsers may keep F6) go around the visible areas: thread list, conversation, composer, open panels, or section list and content in Settings. Each area gets back the control that had the focus last. Hidden areas are skipped. Areas are labelled regions.
 t3.a11y.focus-return	open	Focus returns after palette closes	Closing the command palette gives the focus back to the composer in a thread, or to the control before. While the palette or model picker is open, number keys choose its entries. A terminal that finishes loading does not take the focus from somebody who types.
-t3.a11y.forced-colors	open	High contrast mode of the system	The app stays readable with forced colors, also where text is highlighted or masked.
-t3.a11y.list-arrow-keys	open	Browse thread list with arrow keys	In the menu of workspaces and the list of settings Up and Down move without opening, Enter opens, the menu key opens the menu of the row, Escape closes it.
-t3.a11y.page-translation	open	Survive translation by the browser	Browser translation of the page (Chrome, Edge) replaces text nodes; the app keeps working and new text still appears.
-t3.a11y.reduced-motion	open	Follow the system's reduced motion	With reduced motion in the system no panel, theme or list animates, whatever Panel animations says.
-t3.a11y.text-direction	open	Right to left text	Messages and the composer find the direction of each paragraph, so Arabic and Hebrew read from the right while code stays left to right.
+t3.a11y.forced-colors	proven	High contrast mode of the system	The app stays readable with forced colors, also where text is highlighted or masked.
+t3.a11y.list-arrow-keys	proven	Browse thread list with arrow keys	In the menu of workspaces and the list of settings Up and Down move without opening, Enter opens, the menu key opens the menu of the row, Escape closes it.
+t3.a11y.page-translation	proven	Survive translation by the browser	Browser translation of the page (Chrome, Edge) replaces text nodes; the app keeps working and new text still appears.
+t3.a11y.reduced-motion	proven	Follow the system's reduced motion	With reduced motion in the system no panel, theme or list animates, whatever Panel animations says.
+t3.a11y.text-direction	proven	Right to left text	Messages and the composer find the direction of each paragraph, so Arabic and Hebrew read from the right while code stays left to right.
 t3.a11y.window-title-status	open	Window title starts with thread status	Setting, default off: the window title starts with the status and then the name of the thread ('Needs approval - Fix login'), so screen readers and the task switcher say it first.
 t3.access.announce	proven	Screen reader hears the progress	Setting: status only (default), status and messages, or everything. Start, needs you and done are spoken; steps wait their turn.
 t3.access.approve-agent-signin	open	Approve an outside agent's sign-in	An outside agent that connects opens a page: name of the app, what it gets access to, warning to approve only a sign-in that was just started, choice Read only, Supervised, Auto-accept edits, Auto or Full access (not more than policy allows), Approve or Deny. Works with an account, a signed-in browser or a one-time code. Lasts 30 days.
@@ -972,7 +972,7 @@ t3.keys.pr-number	dropped	Copy pull request number by key	pullRequest.copyNumber
 t3.keys.preview-keys	open	Drive the browser tab by key	preview.refresh mod+r, focusUrl mod+l, zoomIn, zoomOut, resetZoom, find mod+f.
 t3.keys.reopen	open	Reopen the last closed tab	view.reopenClosed, mod+shift+t: files, diffs, pull requests, browsers, devices in order.
 t3.keys.scripts	proven	Shortcuts for project scripts	script.<id>.run starts a script of the project.
-t3.keys.sidebar-toggle	open	Show and hide the sidebar	sidebar.toggle, mod+b, not with Ctrl+B in a terminal. State is remembered.
+t3.keys.sidebar-toggle	proven	Show and hide the sidebar	sidebar.toggle, mod+b, not with Ctrl+B in a terminal. State is remembered.
 t3.keys.terminal-keys	proven	Manage terminals by key	terminal.new mod+n, split mod+d, splitVertical mod+shift+d, close mod+w, previous and next, only with focus in a terminal.
 t3.keys.theme	proven	Theme by key	theme.select mod+alt+a, appearance.cycle mod+alt+shift+a, themeEditor.toggle mod+alt+shift+t.
 t3.keys.thread-actions	open	Act on a thread by key	thread.stop Escape (only when nothing else needs it), settle mod+shift+s, regenerateTitle, copyReference mod+shift+c.
@@ -995,12 +995,12 @@ t3.licenses.page	proven	Open source licenses in the app	Searchable list by name,
 t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
 t3.links.handoff-agent	open	Agent asks to move its thread	'Move this to my VPS': the agent can only ask, a card lets the person pick the machine; after the reply ends the thread moves and goes on. A message before that cancels.
 t3.links.handoff-machine	open	Move a thread to another machine	Continue on another machine moves an idle thread with conversation, unpushed commits, uncommitted edits and new files into a new worktree there; the old one becomes read-only with a link. Ignored files stay, 50 MB at most, refused when branches part or subagents run. Without a project the folder moves: 10,000 files, 50 MiB.
-t3.links.link	open	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
+t3.links.link	proven	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
 t3.links.link-agent-tools	open	Agents work on linked installations	Agents list links, launch, message, wait for, read and delegate threads on the linked machine through the same tools with environmentId. Never more rights than the link or their own mode; under Full access only threads they started.
-t3.links.link-forget	open	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
-t3.links.link-read-thread	open	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
+t3.links.link-forget	proven	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
+t3.links.link-read-thread	proven	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
 t3.links.link-request	open	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
-t3.links.link-several	open	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
+t3.links.link-several	proven	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
 t3.links.pull-request-routing	dropped	Share pull request access between machines	For each machine: off, Read PRs or Read and act, so a machine without credentials uses those of a trusted one.
 t3.markdown.alerts	open	Coloured notes in answers	> [!NOTE], TIP, IMPORTANT, WARNING and CAUTION show as boxes with icon and title.
 t3.markdown.artifact-template	open	Template cards of Codex	An artifact template of Codex shows as a card with name and kind; 'Use template' puts its skill into the composer.

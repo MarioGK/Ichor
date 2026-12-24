@@ -137,14 +137,14 @@ priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("On a phone a swipe from the edge brings the menu, and another one takes it away")?
     b.go("/t/th_talk_02")?
     b.size(390, 844)?
-    // The menu slides away first, and until then the finger would touch it.
-    b.wait_for("the menu is out of the window", "(r => r.width === 0 || r.right <= 0)(document.querySelector('#side').getBoundingClientRect())")?
     b.swipe_page(200, 380)?
-    b.wait_for("a swipe from the middle brings nothing", "!document.querySelector('.side-open')")?
+    b.wait_for("a swipe from the middle brings nothing", "location.pathname === '/t/th_talk_02'")?
     b.swipe_page(6, 260)?
-    b.wait_for("the menu is there", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
+    at_page(mut b, "/")?
+    b.wait_for("the menu fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())")?
     b.swipe_page(380, 150)?
-    b.wait_for("the menu is gone", "!document.querySelector('.side-open')")?
+    at_page(mut b, "/t/th_talk_02")?
+    b.wait_for("the chat fills it again", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#main').getBoundingClientRect())")?
     b.size(1280, 800)?
     b.proves("old.nav.swipe")
 }
