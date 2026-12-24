@@ -17,12 +17,12 @@ old.access.step-up	open	Ask for the password again	Sensitive actions such as unf
 old.agents.children	proven	Links to the sub-agents	An agent page links to each of its sub-agents with their state.
 old.agents.filter	open	Filter agents by text	From 7 agents on a field filters by title, project and activity.
 old.agents.finished-short	proven	Show only the last finished agents	The group Finished shows 12; a button shows all.
-old.agents.message	open	Write to a running or idle agent	A box below the conversation sends to the agent: while it works the message steers it, otherwise it continues.
+old.agents.message	proven	Write to a running or idle agent	A box below the conversation sends to the agent: while it works the message steers it, otherwise it continues.
 old.agents.page	open	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
 old.agents.side-by-side	proven	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
 old.agents.start	proven	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
 old.agents.start-child	proven	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
-old.agents.stop	open	Stop an agent	Stop ends the running turn and the commands that it started.
+old.agents.stop	proven	Stop an agent	Stop ends the running turn and the commands that it started.
 old.agents.strip	open	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	proven	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
 old.agents.working-count	open	Number of working agents in the menu	The menu entry Agents shows how many work right now.
@@ -37,18 +37,18 @@ old.audit.log	open	Audit log of the workspace	Each control such as created, appr
 old.bot.files	open	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
 old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
 old.bot.one-per-project	open	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
-old.bot.peer-list	open	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
+old.bot.peer-list	proven	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
 old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
 old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
 old.bot.rule-capture	proven	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
 old.bot.rule-pin	proven	Pin a rule	A pinned rule comes first and wins over others.
 old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
-old.bot.rules	open	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
-old.bot.skill-learning	open	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
-old.bot.skills-list	open	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
+old.bot.rules	proven	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
+old.bot.skill-learning	proven	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
+old.bot.skills-list	proven	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
 old.bot.soul	open	Edit the soul of the bot	SOUL.md says role, style and limits. The editor is full height, saves with Ctrl+S and has a preview. The bot reads up to a fixed number of characters and the editor warns when the text is longer.
 old.bot.soul-limit	open	See when guidance is too long	The status bar says how many characters the bot reads and turns red above that.
-old.bot.takeover	open	Take over a conversation from the bot	A person takes over: the running turn stops and messages of others do not wake the bot until handback. HTTP command, no button in the last version.
+old.bot.takeover	proven	Take over a conversation from the bot	A person takes over: the running turn stops and messages of others do not wake the bot until handback. HTTP command, no button in the last version.
 old.bot.template	open	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
 old.browser.history	open	Back, forward and reload	Buttons go through the addresses opened here and load again.
 old.browser.new-tab	open	Open the preview in a new tab	A button opens the same address in the browser of the person.
@@ -1685,16 +1685,16 @@ t3.threads.prompt-link.open	proven	Open a prompt link	Opens a filled draft and n
 t3.threads.prompt-link.pull-request	proven	Link that opens a pull request	pr=owner/name/123 opens the thread linked to it, or after "Check out" makes a worktree draft on its branch with the setup script
 t3.threads.prompt-link.thread	proven	Prompt link for one thread	/<environment>/<thread>?prompt=… fills the composer of that thread and asks before replacing a draft
 t3.threads.queue.agent-tool	open	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
-t3.threads.queue.background-send	open	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
+t3.threads.queue.background-send	proven	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
 t3.threads.queue.edit	proven	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
 t3.threads.queue.hold-after-stop	proven	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
-t3.threads.queue.interrupt	open	Stop the turn and send this message	Delivery "restart": the running turn is interrupted and the message starts at once
-t3.threads.queue.multi-line-shortcut	open	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
+t3.threads.queue.interrupt	proven	Stop the turn and send this message	Delivery "restart": the running turn is interrupted and the message starts at once
+t3.threads.queue.multi-line-shortcut	proven	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
 t3.threads.queue.offline-outbox	open	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
 t3.threads.queue.remove	proven	Remove a waiting message	"Remove from queue"
 t3.threads.queue.reorder	open	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
 t3.threads.queue.resume	proven	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
-t3.threads.queue.send-now	open	Send a waiting message into the running turn	"Send now" (Ctrl/Cmd+Shift+Enter) gives it to the running turn; on an idle thread it starts a turn; during a compaction it skips that; a slash command goes to the front of the queue
+t3.threads.queue.send-now	proven	Send a waiting message into the running turn	"Send now" (Ctrl/Cmd+Shift+Enter) gives it to the running turn; on an idle thread it starts a turn; during a compaction it skips that; a slash command goes to the front of the queue
 t3.threads.queue.steer-files	proven	Steer with attachments	A steer can carry files where the provider takes them; otherwise the turn is interrupted and restarted with them
 t3.threads.queue.steer-state	proven	See whether the model has read a steer	Under the message: "Steer · waiting to be read", "Steered the active turn", "Not sent", "Stopped before the agent confirmed reading this"
 t3.threads.queue.stop	proven	Stop a running turn	Button or key thread.stop; stops delegated subagents too. When the agent does not react a banner "Agent not responding to Stop" offers "Force stop", which kills its processes

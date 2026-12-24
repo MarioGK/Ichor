@@ -319,7 +319,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("Subagent of", "thread.parent")?
     b.gone("Waiting for a server", "#head")?
     b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
-    b.click_for("beside.back", .Gone("All subagents"))?
+    b.see("6 of 7 at work", "#team")?
     b.click_and_answer("team.stop-all", true, .Text("None works right now"))?
 
     b.step("Stop of the thread stops its subagents, and settling waits for them")?
@@ -555,9 +555,21 @@ priv fn queue_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     queue_quiet(mut b)?
 }
 
-/// What a tool answered in the open thread, in the last call of it.
-priv fn queue_tool(mut b: Browser, title: str, text: str) needs { Drive } fails { Fault } {
-    queue_until(mut b, "the tool \"$title\" says \"$text\"", "[...document.querySelectorAll('#turns details')].some(e => e.querySelector('summary').textContent.toLowerCase().includes(${std.json.encode(title)}) && e.textContent.includes(${std.json.encode(text)}))")?
+/// Opens everything that is folded in the conversation. Finished work and long steps load when somebody opens them.
+priv const OPEN_STEPS: str = "document.querySelectorAll('#turns details[data-load]:not([open])').forEach(e => e.open = true)"
+
+/// What a tool answered in the open thread, in any call of it. Some tools are shown as a sentence instead of their name.
+pub fn queue_tool(mut b: Browser, title: str, text: str) needs { Drive } fails { Fault } {
+    let shown = match title {
+        "list projects" => "listed the projects", "read thread" => "read", "message thread" => "wrote to", "stop thread" => "stopped"
+        _ => title
+    }
+    queue_until(mut b, "the tool \"$title\" says \"$text\"", "($OPEN_STEPS, [...document.querySelectorAll('#turns details')].some(e => (t => t.includes(${std.json.encode(title)}) || t.startsWith(${std.json.encode(shown)}))(e.querySelector('summary').textContent.trim().toLowerCase()) && e.textContent.includes(${std.json.encode(text)})))")?
+}
+
+/// Any step of the conversation has this text, or fits this condition on a row `e`.
+pub fn queue_step(mut b: Browser, what: str, fits: str) needs { Drive } fails { Fault } {
+    queue_until(mut b, what, "($OPEN_STEPS, [...document.querySelectorAll('#turns details')].some(e => $fits))")?
 }
 
 priv fn queue_send(mut b: Browser, text: str) needs { Drive } fails { Fault } {
@@ -575,8 +587,8 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Find a color", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.gone("Find a color", "#side")?
-    b.pick("item.tool", "Delegate task", .Text("Open thread"))?
-    b.wait_for("the delegation has its own icon and title", "[...document.querySelectorAll('#turns summary')].some(e=>e.querySelector('svg') && e.textContent.includes('Delegate task') && e.textContent.includes('Find a color'))")?
+    queue_step(mut b, "the delegation has its own icon and title", "(s => s.querySelector('svg') && s.textContent.includes('Delegate task') && s.textContent.includes('Find a color'))(e.querySelector('summary'))")?
+    if !b.sees("Open thread", "item.destination")? { b.pick("item.tool", "Delegate task", .Text("Open thread"))? }
     tools_follow(mut b, "Find a color", "item.destination")?
     queue_later(mut b, "sleep 12", "item.command")?
     b.proves("t3.tools.presentation")
@@ -850,7 +862,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_says(mut b, "SORTED")?
     queue_tool(mut b, "manage queue", "From a person:")?
     queue_tool(mut b, "manage queue", "Moved.")?
-    b.wait_for("the next list puts the edited message last", "[...document.querySelectorAll('#turns details')].some(e=>/1\\. wa_[^\\n]*GAMMA[\\s\\S]*2\\. wa_[^\\n]*ALPHA/.test(e.textContent))")?
+    queue_step(mut b, "the next list puts the edited message last", "/1\\. wa_[^\\n]*GAMMA[\\s\\S]*2\\. wa_[^\\n]*ALPHA/.test(e.textContent)")?
     b.open("${w.origin}/t/$side")?
     b.see("A word for you: ALPHA.", "#turns .mine")?
     b.gone("beta note", "#queue")?
@@ -873,7 +885,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let _ = agent_git(w, repo, ["commit", "-q", "-m", "Plant"])?
     let manager = queue_start(mut b, w, model, "Use t3_tool_search and tool_call for manage_project. Clone the local Git repository $repo as Cider with base main. Update the project name to Apples, read it, then list_projects. Reply only PLANTED47.")?
     queue_says(mut b, "PLANTED47")?
-    queue_tool(mut b, "tool call", "Apples, $repo, base main")?
+    queue_tool(mut b, "manage project", "Apples, $repo, base main")?
     queue_tool(mut b, "list projects", "Apples  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Apples", .Page("/p/pr_"))?
@@ -915,7 +927,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open(manager)?
     queue_send(mut b, "Using tool_call for manage_project first try to remove Apples without force, then remove it with force true. Use list_projects to check it is gone. Reply only KEPT47.")?
     queue_says(mut b, "KEPT47")?
-    queue_tool(mut b, "tool call", "Removing it requires force.")?
+    queue_tool(mut b, "manage project", "Removing it requires force.")?
     queue_tool(mut b, "list projects", "No active projects match.")?
     b.open("${w.origin}/p")?
     b.gone("Apples", "project.open")?

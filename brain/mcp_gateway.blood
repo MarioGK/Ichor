@@ -3,7 +3,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "t3_tool_search", about: "Find available Noe and MCP tools by name or purpose. Returns names, descriptions and argument schemas. Use tool_call for tools outside the short list.")
+@kit.Args(tool: "t3_tool_search", about: "Find Noe and MCP tools by name or purpose. Use it for every tool that somebody names and you do not see, also when another tool search finds nothing. Returns names, descriptions and argument schemas. Run what it finds with tool_call.")
 pub struct McpSearch { @kit.Args(about: "Tool name or purpose", required: true) pub query: str = "" }
 
 @derive(std.Json, kit.Args)
@@ -27,7 +27,7 @@ pub fn mcp_short_list(list: Vec<str>) -> Vec<str> {
     if list.len() <= 64 { out.append_cloned(list); return out }
     for entry in list {
         let name = jtext(std.json.Value.parse(entry) ?? .Null, "name")
-        if among(["rename_thread", "read_conversation", "start_thread", "read_thread", "ask_user", "request_secret", "list_agents", "list_tools_and_skills", "mcp_catalog", "propose_mcp_server", "propose_skill", "ask_secret"], name) { out.push(entry.clone()) }
+        if among(["rename_thread", "read_conversation", "start_thread", "read_thread", "ask_user", "request_secret", "list_agents", "list_tools_and_skills", "mcp_catalog", "propose_mcp_server", "propose_skill", "ask_secret", "list_models", "delegate_task", "task_status", "cancel_task", "wait_for_background", "submit_result", "list_bots", "ask_bot", "bot_messages"], name) { out.push(entry.clone()) }
     }
     out
 }

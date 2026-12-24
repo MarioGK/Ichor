@@ -85,6 +85,7 @@
 .started-behind { padding: 2px 10px 6px; font-size: 13px; color: var(--muted); }
 /* Rules of a bot, instructions of a project, and how long a text may be. */
 .bot-rule { flex-wrap: nowrap; }
+.bot-rule input[type="checkbox"] { flex: none; width: 24px; height: 24px; margin: 0; }
 .bot-rule .grow { min-width: 0; overflow-wrap: anywhere; }
 .rule-note { flex-wrap: nowrap; }
 .rule-note .grow { min-width: 0; overflow-wrap: anywhere; }

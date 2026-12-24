@@ -111,6 +111,10 @@ pub fn World.rules_tab(w: World, mut h: http.HtmlBuf, b: Bot, edit: str) {
     if mine { kit.button(mut h, "rule.cancel", "Cancel", "", .Ghost, .Go("/b/${b.id}/rules")) }
     kit.end(mut h)
     kit.form_end(mut h, "rule", if mine { "Save" } else { "Add" })
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "muted small grow")], "What people ask for again and again can become a rule or a skill.")
+    kit.button(mut h, "bot.learn", "Learn from repeated work", "spark", .Plain, .Post("/b/${b.id}/rules/learn"))
+    kit.end(mut h)
     h.safe(w.draw_bot_rules(b.id))
     kit.open(mut h, "div", [("data-init", "@post('/b/${b.id}/rules/skill/look')")])
     h.safe(w.draw_own_skills(b.id))

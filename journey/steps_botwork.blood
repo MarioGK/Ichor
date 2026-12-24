@@ -129,7 +129,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.step("A bot finds the others and asks one, and the answer starts its next turn")?
     botwork_say(mut b, home, "Do exactly this. Call the tool list_bots. Then call the tool ask_bot for Miller with the text \"Reply only with the word FLOUR.\" Then reply only with the word ASKED and end your turn. When the answer arrives, reply only with the word THANKS.")?
     queue_later(mut b, "ASKED", "#turns .it .md")?
-    b.wait_for("the list names the other bot", "[...document.querySelectorAll('#turns details')].some(e => /list.bots/i.test(e.querySelector('summary').textContent) && e.textContent.includes('Miller') && e.textContent.includes('Knows flour'))")?
+    queue_step(mut b, "the list names the other bot", "/list.bots/i.test(e.querySelector('summary').textContent) && e.textContent.includes('Miller') && e.textContent.includes('Knows flour')")?
     b.proves("old.bot.peer-list")
     queue_later(mut b, "THANKS", "#turns .it .md")?
     b.see("FLOUR", "#turns .mine")?
@@ -140,7 +140,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.fill("composer.text", "Do exactly this. Call the tool ask_bot for Miller with the kind command and the text \"Run the shell command: sleep 6. Then reply only with the word WHEAT.\" Then call the tool bot_messages for Miller with wait 60. Then reply only with the word HEARD.")?
     b.press("Enter")?
     queue_later(mut b, "HEARD", "#turns .it .md")?
-    b.wait_for("the exchange has both answers", "[...document.querySelectorAll('#turns details')].some(e => /bot.messages/i.test(e.querySelector('summary').textContent) && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT'))")?
+    queue_step(mut b, "the exchange has both answers", "/bot.messages/i.test(e.querySelector('summary').textContent) && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT')")?
     queue_quiet(mut b)?
     b.proves("old.bot.peer-wait")
 
@@ -148,7 +148,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.fill("composer.text", "Call the tool ask_bot for Miller five times, one call after the other, each time with the text \"Reply only with the word YES.\" Then reply only with the word ENOUGH and end your turn. When answers arrive, reply only with the word OK.")?
     b.press("Enter")?
     queue_later(mut b, "ENOUGH", "#turns .it .md")?
-    b.wait_for("the last call is refused", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('4 messages between bots followed from the last message of a person'))")?
+    queue_step(mut b, "the last call is refused", "e.textContent.includes('4 messages between bots followed from the last message of a person')")?
     queue_quiet(mut b)?
     b.proves("old.bot.peer-send")
 }

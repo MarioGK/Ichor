@@ -426,7 +426,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         kit.close(mut h, "article")
         return
     }
-    if i.kind == .Notice && i.author == .Noe && i.text.len() < 200 && !i.text.contains("\n") {
+    if i.kind == .Notice && i.author == .Noe && !i.from.starts_with("br_") && i.text.len() < 200 && !i.text.contains("\n") {
         // What happened to the thread between two messages, with a link to where it leads.
         kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
         kit.open(mut h, "div", [("class", "thread-mark"), ("role", "separator")])

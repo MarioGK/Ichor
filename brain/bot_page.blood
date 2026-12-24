@@ -96,7 +96,6 @@ priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) {
     h.safe(w.draw_face(b))
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
-    if tab == "Rules" { kit.button(mut h, "bot.learn", "Learn from repeated work", "spark", .Plain, .Post("/b/${b.id}/rules/learn")) }
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New agent", "plus", .Plain, .Show("new-agent")) }
     kit.button(mut h, "bot.fork", "Fork", "fork", .Plain, .Show("fork-bot"))
     kit.end(mut h)

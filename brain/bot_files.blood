@@ -302,8 +302,9 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         h.raw("\n")
         h.text(text)
         kit.close(mut h, "textarea")
-        h.raw("<div id=\"editor-preview\"></div>")
         kit.end(mut h)
+        // Outside of the editor, because nothing in there is drawn again.
+        h.raw("<div id=\"editor-preview\"></div>")
     }
     kit.end(mut h)
 }
