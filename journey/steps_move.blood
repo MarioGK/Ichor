@@ -114,13 +114,12 @@ pub const MOVE_STATE: str = "git status --porcelain=v1 -b; git log --format=%H%n
 
 pub fn move_healthy(mut b: Browser, mut w: World, project: str, model: str) -> MoveWay needs { Drive } fails { Fault } {
     b.step("Move a healthy thread with commits, staged, changed and new files and an attached file")?
-    b.open(project)?
-    move_model(mut b, model)?
+    begin_ready(mut b, w, project_id(project), model)?
     std.sys.write_text("${w.folder}/tide.txt", "The tide word is anchor.\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     b.attach("composer.attach", ["${w.folder}/tide.txt"])?
     b.see("tide.txt", "#images")?
     b.fill("composer.text", "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     move_word(mut b, "maple")?
     move_done(mut b)?
     let id = move_id(mut b)?
@@ -199,7 +198,7 @@ pub fn move_reasons(mut b: Browser, w: World, way: MoveWay) needs { Drive } fail
     b.pick("fleet.pause", other, .Gone("Resume"))?
     b.open(thread)?
 
-    b.step("The palette and the menu of the list open the same dialog")?
+    b.step("The palette and the thread menu open the same dialog")?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "another server")?
     b.pick("palette.command", "Continue on another server", .Text("Let the model go on at once"))?
@@ -243,16 +242,13 @@ pub fn move_word(mut b: Browser, word: str) needs { Drive } fails { Fault } {
 
 /// A new thread in the project with one short turn. Returns the servers that it can go between.
 pub fn move_quick(mut b: Browser, w: World, project: str, model: str) -> MoveWay needs { Drive } fails { Fault } {
-    b.open(project)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project_id(project), "Do not run anything. Reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
     move_way(w, move_id(mut b)?)
 }
 
-/// Chooses the model in the composer, which may have remembered it already.
+/// Sets the workspace model and returns to the page where the caller was.
 pub fn move_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     prepare_model(mut b, model)?
 }

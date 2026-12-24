@@ -15,7 +15,6 @@ pub fn handover_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     handover_settings(mut b, w)?
     handover_compact(mut b, w, model)?
     handover_border(mut b, w)?
-    handover_later(mut b, w, model)?
     handover_providers(mut b, w, model)?
     handover_large(mut b, model)?
 }
@@ -43,10 +42,7 @@ priv fn handover_settings(mut b: Browser, w: World) needs { Drive } fails { Faul
 
 priv fn handover_compact(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A message waits for a summary, or skips it")?
-    b.open(w.origin)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
     b.fill("composer.text", "/compact")?
@@ -95,47 +91,20 @@ priv fn handover_border(mut b: Browser, w: World) needs { Drive } fails { Fault 
     move_say(mut b, HANDOVER_QUESTION)?
     handover_last(mut b, ["unknown"], ["teal", "otter"])?
     let other = "antigravity/${w.model(.Antigravity)?}"
-    move_model(mut b, other)?
+    handover_choose(mut b, w, other)?
     move_say(mut b, HANDOVER_QUESTION)?
     handover_last(mut b, ["unknown"], ["teal", "otter"])?
     b.proves("t3.threads.context.fresh-session")
     b.proves("t3.context.clear")
 }
 
-priv fn handover_later(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("A model that is chosen while a turn runs is for the waiting message")?
-    // Only these two are cheap enough for a test.
-    let other = if model == "claude/haiku" { "claude/claude-haiku-5-5" } else { "claude/haiku" }
-    b.open(w.origin)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Run the shell command sleep 60 now. Then reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("sleep 60", "item.command")?
-    if b.read("document.querySelector('[data-c=\"picker.row\"][value=\"$other\"]')?.value ?? ''")?.is_empty() { fail Fault.Missing("there is only one cheap model of Claude here") }
-    move_model(mut b, other)?
-    b.fill("composer.text", "Do not run anything. Reply with the word birch in capital letters only.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.see("Claude ·", "#queue .queued-model")?
-    b.click_for("queue.menu", .Text("Edit"))?
-    b.click_for("queue.edit", .Text("Changes a waiting message. It keeps its place."))?
-    close_menus(mut b)?
-    b.wait_for("the composer shows the model of the message", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(other)}")?
-    b.look("handover-waiting")?
-    move_model(mut b, model)?
-    b.click_for("composer.send", .Gone("Changes a waiting message."))?
-    b.gone("Claude ·", "#queue")?
-    b.click_for("queue.menu", .Text("Edit"))?
-    b.click_for("queue.edit", .Text("Changes a waiting message. It keeps its place."))?
-    close_menus(mut b)?
-    move_model(mut b, other)?
-    b.click_for("composer.send", .Gone("Changes a waiting message."))?
-    b.see("Claude ·", "#queue .queued-model")?
-    b.gone("Model changed", "#turns")?
-    move_word(mut b, "birch")?
-    b.see("Model changed", "#turns .context-row")?
-    move_done(mut b)?
-    b.proves("t3.threads.context.switch-while-running")
-    b.proves("t3.threads.context.switch-model")
+/// Configure only this worker. The workspace picker belongs to the God.
+fn handover_choose(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let id = move_id(mut b)?
+    let setting = w.ichor_ends(0, ["thread", "configure", id, "--model", model.clone()], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+    if !setting.starts_with(model) { fail Fault.Wrong("The thread did not switch to $model: $setting") }
+    b.open(b.where()?)?
+    b.wait_for("the new model of this thread", "document.querySelector('#head')?.dataset.model === ${std.json.encode(model)}")?
 }
 
 priv fn handover_large(mut b: Browser, model: str) needs { Drive } fails { Fault } {
@@ -149,13 +118,10 @@ priv fn handover_large(mut b: Browser, model: str) needs { Drive } fails { Fault
 priv fn handover_providers(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Another provider gets the conversation, and the first one goes on with its own")?
     let other = "antigravity/${w.model(.Antigravity)?}"
-    b.open(w.origin)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "The secret color is teal. Do not run anything. Reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
-    move_model(mut b, other)?
+    handover_choose(mut b, w, other)?
     move_say(mut b, "The secret animal is an otter. Do not run anything. Reply with the word birch in capital letters only.")?
     b.see("Context handoff", "#turns .context-row")?
     b.see("Claude ·", "#turns .context-row")?
@@ -163,11 +129,9 @@ priv fn handover_providers(mut b: Browser, w: World, model: str) needs { Drive }
     b.look("handover-row")?
     move_say(mut b, HANDOVER_QUESTION)?
     handover_last(mut b, ["teal", "otter"], [])?
-    let turns = w.documents("turns")?
-    move_model(mut b, model)?
+    handover_choose(mut b, w, model)?
     move_say(mut b, HANDOVER_QUESTION)?
     handover_last(mut b, ["teal", "otter"], [])?
-    let _ = turns
     // The same conversation of Claude goes on: both of its turns name one session.
     let id = move_id(mut b)?
     let limit = ticks() + 20_000

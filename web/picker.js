@@ -257,6 +257,7 @@
   ichor.commands.pickModel = Object.assign(n => take(shownRows()[n - 1]), { can: n => open('model-picker') && !!shownRows()[n - 1] })
   ichor.commands.pickProvider = Object.assign(by => turn(Number(by)), { can: () => open('model-picker') })
 
+  ichor.slash.model = form => form.querySelector('.god-controls .picker-model')?.click()
   ichor.slash['clean-dictation'] = async form => {
     const field = form.querySelector('[name=text]'), before = field.value
     if (!before.trim()) return ichor.say('Write or dictate a draft first.')

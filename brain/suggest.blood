@@ -24,7 +24,7 @@ pub struct Offered {
 pub struct OfferGroup { pub name: str, pub list: Vec<Offered> = [], pub note: str = "" }
 
 /// Who asks: the composer of a thread, or of a new one with this bot and project.
-pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str, pub project: str, pub user: str, pub model: str = "" }
+pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str, pub project: str, pub user: str, pub model: str = "", pub god_picker: bool = false }
 
 priv const FOUND_EACH: u64 = 12
 priv const PATHS_OLD_MS: u64 = 10_000
@@ -33,7 +33,12 @@ priv const SKILLS_OLD_MS: u64 = 60_000
 /// `POST /composer/<what>`.
 pub fn World.composer_act(mut w: World, q: Req) -> Reply needs { Change } {
     let who = Asking { thread: w.threads.rows.get_cloned(q.field("thread")), workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project"), user: q.user.clone(), model: q.field("model") }
-    if who.thread is .Some(t) { if t.workspace != q.workspace { return .Missing } }
+    if who.thread is .Some(t) {
+        if t.workspace != q.workspace { return .Missing }
+        if q.field("sign") == "/" && w.controls_god(q) && w.at_board(t) {
+            if w.bots.find(t.bot) is .Some(b) { who.god_picker = !b.archived && b.fork_of.is_empty() }
+        }
+    }
     match q.at(1) {
         "suggest" => .Draw(draw_suggestions(w.suggestions(who, q.field("sign"), short(q.field("word"), 200), q.field("start") == "1")).into_str())
         "chip" => w.chip_act(q)
@@ -277,6 +282,7 @@ priv fn World.offer_skills(mut w: World, who: Asking, term: str, way: str) -> Of
 pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
     [
         ("secret", "key/green", "Add a secret. The message only has its name", true, false),
+        ("model", "spark/ichor", "Choose the model and thinking level of the God", true, true),
         ("clear", "undo/slate", "Start a new session: the model forgets what is above", false, true),
         ("fork", "fork/blue", "Go on in a new thread with this conversation", false, true),
         ("clean-dictation", "pulse/sky", "Use the dictation model to punctuate this draft", true, false),
@@ -301,6 +307,7 @@ priv fn World.offer_commands(w: World, who: Asking, term: str, start: bool) -> O
     let found: Vec<(u64, Offered)> = []
     let room = match who.thread { .Some(t) => w.is_room(t.id), .None => false }
     for c in slash_commands() {
+        if c.0 == "model" && !who.god_picker { continue }
         if (!start && !c.3) || (c.4 && who.thread is .None) || room || (c.0 == "soul" && soul_of(who).is_empty()) { continue }
         let fit = fits_word(c.0, term)
         if fit == 0 && plain_text(c.2).contains(term) { fit = 1 }

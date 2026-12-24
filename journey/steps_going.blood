@@ -68,8 +68,6 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Finding and citing")
     let find = try going_find(mut b, w)
     b.end_feature(move find)
-    // The numbers, back and forward, and next and previous were seen in the steps before.
-    b.proves("t3.threads.navigation.shortcuts")
 
     b.feature("The palette")
     let palette = try going_palette(mut b, w, project)
@@ -134,6 +132,7 @@ priv fn going_numbers(mut b: Browser, w: World, one: str, two: str, three: str) 
     b.press("Control+2")?
     at_page(mut b, one)?
     b.proves("t3.keys.thread-jump")
+    b.proves("t3.threads.navigation.shortcuts")
 }
 
 priv fn going_recent(mut b: Browser, w: World) needs { Drive } fails { Fault } {

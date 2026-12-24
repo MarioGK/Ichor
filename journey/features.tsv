@@ -181,7 +181,7 @@ old.composer.skill-chip	proven	Use a skill by name	/name or $name puts a skill i
 old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
-old.composer.workspace-default	proven	Go back to the default model	One click lets the bot follow the default of the workspace again.
+old.composer.workspace-default	dropped	Go back to the default model	One click lets the bot follow the default of the workspace again.
 old.decisions.approve	dropped	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
 old.decisions.claim	proven	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
@@ -1631,9 +1631,9 @@ t3.threads.context.overflow	open	Request does not fit into the session	When the 
 t3.threads.context.refused-switch	proven	Switch is refused when the provider is unavailable	"The target provider instance is unavailable." The thread stays with its provider. Open questions of the running session are kept until a message is sent
 t3.threads.context.restart-session	open	Restart the agent session	Palette action "Restart agent session" and "Disconnect agent session" in Lineage: the provider process ends and the next message resumes the same conversation, for example after a change of tools
 t3.threads.context.selection	proven	What is kept of a long history	Whole items only, in this order: last instruction of the person, last answer, first request, newest tool result, newest file change, then all messages and plans from new to old, then tool activity. Commands keep the last 2,000 characters of output and the exit code; other tools and web searches only a name; file changes only paths. Not copied: reasoning, raw tool data, attachments
-t3.threads.context.switch-model	proven	Change the model inside a running thread	The model picker in the composer of an existing thread takes any model. Same provider account: the pick is saved on the thread at once and applies to the next turn (also a queued one), in the same session when the provider can, else the session restarts and resumes. Another provider or account: it waits for the next sent message
+t3.threads.context.switch-model	dropped	Change the model inside a running thread	The model picker in the composer of an existing thread takes any model. Same provider account: the pick is saved on the thread at once and applies to the next turn (also a queued one), in the same session when the provider can, else the session restarts and resumes. Another provider or account: it waits for the next sent message
 t3.threads.context.switch-provider	proven	Change the provider and keep the conversation	A new session of the new provider starts with a selection of the history. When the thread goes back to a provider it used before, that old session resumes and gets only what happened since ("delta"), unless another provider has compacted past it
-t3.threads.context.switch-while-running	proven	Switch the model while a turn runs	The pick applies to the next turn. A queued message keeps its own model, and editing it can change that model
+t3.threads.context.switch-while-running	dropped	Switch the model while a turn runs	The pick applies to the next turn. A queued message keeps its own model, and editing it can change that model
 t3.threads.copy.message	proven	Copy a message	Button under each message copies its Markdown source; selected text copies as rich text and Markdown
 t3.threads.copy.other	proven	Copy id, branch and path	"Copy other": Thread ID, Branch, Path of the worktree
 t3.threads.copy.reference	proven	Copy a reference	Ctrl/Cmd+Shift+C copies the address of the linked pull request, or else the thread link

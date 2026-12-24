@@ -39,10 +39,7 @@ priv fn watch_begin(mut b: Browser, mut w: World) -> str needs { Drive } fails {
 
 /// Which server a new thread got, by the name on the page of the thread.
 priv fn watch_new_thread(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    fleet_model(mut b, if model.is_empty() { "claude/${w.model(.Claude)?}" } else { model.clone() })?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", text, if model.is_empty() { "claude/${w.model(.Claude)?}" } else { model.clone() })?
     b.wait_for("a server took it", "document.querySelector('#thread-machine b')?.textContent")?
     b.read("document.querySelector('#thread-machine b').textContent")?
 }
@@ -76,24 +73,30 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     open_server(mut b, w, "Spare server")?
     b.choose("host-set.weight", "Normal")?
     b.click_for("host-set.save", .Sends("/save"))?
-    let project = move_project(mut b, w)?
+    let _ = move_project(mut b, w)?
+    let on_spare = ""
     for host in ["Work server", "Spare server"] {
-        b.open(project)?
-        fleet_model(mut b, model)?
-        b.choose("composer.host", host)?
-        b.fill("composer.text", if host == "Work server" { "Reply with the word MARINA only." } else { "Run the command sleep 240 in the foreground and wait for it to end." })?
-        b.click_for("composer.send", .Page("/t/th_"))?
+        let other = if host == "Work server" { "Spare server" } else { "Work server" }
+        b.open("${w.origin}/fleet")?
+        b.pick("fleet.pause", other, .Text("Resume"))?
+        if host == "Spare server" {
+            begin_ready(mut b, w, "Harbor", model)?
+            b.see(host, "#thread-machine")?
+            on_spare = b.where()?
+        }
+        let _ = b.start_thread(w, "Harbor", if host == "Work server" { "Reply with the word MARINA only." } else { "Run the command sleep 240 in the foreground and wait for it to end." }, model)?
         b.wait_for("the chosen worker has the project", "document.querySelector('#thread-machine b')?.textContent === ${quoted(host)}")?
         if host == "Work server" { move_word(mut b, "marina")?; move_done(mut b)? }
+        else { b.see("sleep 240", "item.command")? }
+        let active = b.where()?
+        b.open("${w.origin}/fleet")?
+        b.pick("fleet.pause", other, .Gone("Resume"))?
+        b.open(active)?
     }
     let busy = b.where()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both machines report CPU and memory and only the spare is working", "['Spare server','Work server'].every((name,i)=>{const row=[...document.querySelectorAll('#fleet .card')].find(c=>c.querySelector('h3')?.textContent===name);return row && row.innerText.includes((1-i)+' running') && ['CPU','Memory'].every(s=>row.innerText.includes(s))})")?
-    b.open(project)?
-    fleet_model(mut b, model)?
-    if !b.value("composer.host")?.is_empty() { b.choose("composer.host", "Any server")? }
-    b.fill("composer.text", "Reply with the word ANCHORAGE only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Harbor", "Reply with the word ANCHORAGE only.", model)?
     b.wait_for("the idle worker took the new project thread", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     move_word(mut b, "anchorage")?
     b.proves("t3.environments.load-balance")
@@ -102,17 +105,16 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     open_server(mut b, w, "Spare server")?
     b.fill("host-set.limit", "1")?
     b.click_for("host-set.save", .Sends("/save"))?
-    b.open(project)?
-    fleet_model(mut b, model)?
-    b.choose("composer.host", "Spare server")?
+    b.open(on_spare)?
     b.fill("composer.text", "Reply with the word PONTOON only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Spare server is at its turn limit (1).", ".why-waiting")?
     let queued = b.where()?
     b.open(busy)?
     b.click_for("thread.stop", .Any)?
     b.open(queued)?
     move_word(mut b, "pontoon")?
+    b.see("Spare server", "#thread-machine")?
     b.gone("at its turn limit", "#main")?
     b.proves("old.fleet.placement")
 }
@@ -127,11 +129,11 @@ priv fn watch_heavy(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("The warning names the thread that weighs most, and it can be ended at once")?
     let thread = watch_new_thread(mut b, w, model, "Run exactly this shell command once and wait for it: sleep 600")?
     let url = b.where()?
-    b.see("sleep 600", "#turns")?
+    b.see("sleep 600", "item.command")?
     open_server(mut b, w, thread)?
     b.fill("host-set.memory", "1")?
     b.click_for("host-set.save", .Text("is low on memory"))?
-    b.wait_for("its row has a mark", "[...document.querySelectorAll('#side .row-weighs')].some(e => e.title.includes('memory'))")?
+    b.see("memory", "side.strain")?
     watch_strain(mut b, thread)?
     b.wait_for("the thread with its memory", "/\\d+(\\.\\d)? GB/.test(document.querySelector('[data-c=\"strain.thread\"]')?.innerText ?? '')")?
     b.look("watch-heavy")?
@@ -151,15 +153,16 @@ priv fn watch_heavy(mut b: Browser, w: World, model: str) needs { Drive } fails 
 
 priv fn watch_away(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The server of a thread goes away: the thread says so, and a message waits")?
-    b.open("${w.origin}/t")?
     let name = "Spare server"
-    b.open(w.origin)?
-    fleet_model(mut b, "claude/${w.model(.Claude)?}")?
-    b.choose("composer.host", name)?
-    b.fill("composer.text", "Reply with the word BREAKWATER only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    let host = watch_new_thread(mut b, w, "", "Reply with the word BREAKWATER only.")?
     move_word(mut b, "breakwater")?
     let url = b.where()?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    if host != name { fail Fault.Wrong("The conversation started on $host instead of $name.") }
+    b.open(url)?
     w.stop_spare()?
     b.see("$name is restarting", "#server-away")?
     b.look("watch-away")?

@@ -47,6 +47,10 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
           return e.value === 'hold on' && !document.querySelector('.sending-now')
         })(document.querySelector('[data-c="composer.text"]'))
         """)?
+    b.fill("composer.text", "plain enter\nsecond line")?
+    b.press("Enter")?
+    b.see("plain enter second line", "#turns .mine")?
+    composer_is(mut b, "")?
     b.proves("t3.composer.send-shortcut")
     b.proves("t3.threads.queue.multi-line-shortcut")
 
@@ -90,25 +94,27 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.wait_for("with a mouse it has", "document.activeElement?.dataset.c === 'composer.text'")?
     b.proves("t3.composer.focus-on-open")
 
-    b.step("Keep the effort with the model, and go back to the default model")?
-    composer_rest(mut b, thread)?
+    b.step("Keep the thinking level with the God’s model")?
     let model = "claude/${w.model(.Claude)?}"
-    b.choose("composer.model", model)?
-    let efforts = b.words_of("[...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].map(o => o.value).join(' ')")?
+    let chat = b.call_god(w, "Harbor", "Look after the harbor.", model)?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let efforts = b.words_of("[...document.querySelectorAll('[data-c=\"god.level\"]')].map(o => o.value).join(' ')")?
     for level in ["low", "medium", "high"] { if !efforts.contains(level) { fail Fault.Wrong("There is no effort $level: $efforts") } }
-    b.choose("composer.effort", "high")?
-    b.fill("composer.text", "With care")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.open(b.where()?)?
-    if b.value("composer.effort")? != "high" || b.value("composer.model")? != model { fail Fault.Wrong("The thread forgot its model or its effort") }
+    b.pick("god.level", "high", .Text("Saved for the next answer."))?
+    b.open(chat)?
+    b.wait_for("the chat kept the model and level", "(e=>e?.value==='$model' && e.dataset.effort==='high')(document.querySelector('.god-controls .picker-model'))")?
     b.proves("old.composer.effort")
-    composer_rest(mut b, thread)?
-    b.choose("composer.model", "")?
-    b.fill("composer.text", "As usual")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.open(b.where()?)?
-    b.wait_for("the thread follows the default again", "document.querySelector('[data-c=\"composer.model\"]').value === ''")?
-    b.proves("old.composer.workspace-default")
+
+    b.step("Open the God’s model picker in the middle of a draft")?
+    composer_type(mut b, "word /")?
+    b.see("/model", "#suggest")?
+    b.gone("/clear", "#suggest")?
+    composer_type(mut b, "mod")?
+    b.press("Enter")?
+    composer_is(mut b, "word ")?
+    b.wait_for("the picker of models is open", "document.querySelector('#model-picker').matches(':popover-open') && document.querySelector('#model-picker').contains(document.activeElement)")?
+    b.press("Escape")?
+    b.proves("t3.command.model")
 }
 
 priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
@@ -125,14 +131,10 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.gone("/fork", "#suggest")?
     composer_clear(mut b)?
     composer_type(mut b, "word /")?
-    b.see("/model", "#suggest")?
+    b.see("/secret", "#suggest")?
+    b.gone("/model", "#suggest")?
     b.gone("/clear", "#suggest")?
-    composer_type(mut b, "mod")?
-    b.press("Enter")?
-    composer_is(mut b, "word ")?
-    b.wait_for("the picker of models is open", "document.querySelector('#model-picker').matches(':popover-open') && document.querySelector('#model-picker').contains(document.activeElement)")?
     b.press("Escape")?
-    b.proves("t3.command.model")
 
     b.step("Start a new session, after changing the mind once")?
     composer_rest(mut b, thread)?

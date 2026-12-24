@@ -209,12 +209,16 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let model = w.model(.Claude)?
     b.open("about:blank")?
     w.stop_brain()?
-    let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_echo", name: "Echo", instructions: "Reply with only the word echo.", model: "claude/$model", created: brain.now() }]
-    w.write_rows(routines)?
     let card = old_thread("card_d", "Card D", "", 60_000)
-    card.model = model
+    card.model = model.clone()
     w.write_threads([card])?
     w.start_brain()?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Echo")?
+    b.fill("routines.instructions", "Reply with only the word echo.")?
+    b.choose("routines.model", "claude/$model")?
+    b.choose("routines.repeat", "never")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
     for (name, only) in [("When the card is done", "Card D"), ("When another one is done", "Card A")] {
         b.open("${w.origin}/settings/events/rule/new")?
         b.fill("rule.name", name)?

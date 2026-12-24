@@ -24,7 +24,7 @@ pub fn rewind_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Codex takes over a conversation of Claude")?
     let codex = "codex/${w.model(.Codex)?}"
     b.open(thread)?
-    tools_model(mut b, codex)?
+    handover_choose(mut b, w, codex)?
     rewind_say(mut b, REWIND_QUESTION)?
     b.see("Context handoff", "#turns .context-row")?
     rewind_last(mut b, ["teal", "otter"], ["heron"])?
@@ -71,7 +71,9 @@ priv fn rewind_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.choose("thread-settings.enter", "steer")?
     b.fill("thread-settings.days", "30")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.wait_for("the old thread left the list", "![...document.querySelectorAll('#side a')].some(e => e.innerText.includes('Old shelves'))")?
+    b.open("${w.origin}/t")?
+    b.see("New shelves", "threads.open")?
+    b.gone("Old shelves", "threads.open")?
     b.open("${w.origin}/t?state=settled")?
     b.see("Old shelves", "threads.open")?
     b.gone("New shelves", "threads.open")?
@@ -82,9 +84,7 @@ priv fn rewind_queue(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open(w.origin)?
-    b.fill("composer.text", "Count the shelves")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Count the shelves")?
     b.see("Waiting for a server", "#head")?
     for name in ["alpha note", "beta note", "gamma note"] { rewind_wait(mut b, name)? }
     rewind_order(mut b, "alpha note|beta note|gamma note")?
@@ -229,9 +229,7 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     b.fill("project.name", "Shelf")?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Run this shell command: echo pine > leaf.txt && echo pine >> guide.md\nThe secret color is teal. When the command is done, reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Shelf", "Run this shell command: echo pine > leaf.txt && echo pine >> guide.md\nThe secret color is teal. When the command is done, reply with the word maple in capital letters only.", model, ["--generate-title"])?
     let thread = b.where()?
     b.see("MAPLE", "#turns .it .md")?
     rewind_done(mut b)?
@@ -243,7 +241,6 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     b.see("(fork)", "#head .title")?
     b.see("MAPLE", "#turns .it .md")?
     b.gone("BIRCH", "#turns")?
-    b.proves("t3.message.fork")
     open_panel(mut b, "files")?
     b.see("leaf.txt", "files.open")?
     open_panel(mut b, "changes")?
@@ -252,6 +249,7 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     rewind_say(mut b, REWIND_QUESTION)?
     rewind_last(mut b, ["teal", "unknown"], ["otter"])?
     rewind_was_copied(mut b, w)?
+    b.proves("t3.message.fork")
     thread
 }
 
@@ -277,10 +275,7 @@ priv fn rewind_edit(mut b: Browser, w: World, thread: str) needs { Drive } fails
 
 priv fn rewind_steer(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Steer with the send button, wait with Control and Enter, then interrupt")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Run the shell command sleep 40 now. Then reply with the word cedar in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run the shell command sleep 40 now. Then reply with the word cedar in capital letters only.", model)?
     b.see("sleep 40", "item.command")?
     b.fill("composer.text", "Add the word willow to your answer.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -294,6 +289,7 @@ priv fn rewind_steer(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("the word aspen", "#turns .mine")?
     b.see("ASPEN", "#turns .it .md")?
     rewind_done(mut b)?
+    b.wait_for("the interrupted turn and the new answer are distinct", "(turns=>turns.length===2 && turns[0].innerText.includes('willow') && !turns[0].innerText.includes('ASPEN') && turns[1].querySelector('.mine')?.innerText.includes('aspen') && turns[1].querySelector('.it .md')?.innerText.includes('ASPEN'))([...document.querySelectorAll('#turns .turn')])")?
     b.proves("t3.threads.queue.interrupt")
 }
 
@@ -323,10 +319,7 @@ priv fn rewind_move(mut b: Browser, mut w: World, thread: str) needs { Drive } f
 
 /// Two messages, a fork after the first answer, and the question.
 priv fn rewind_fork(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "The secret color is teal. Reply with the word maple in capital letters only.", model)?
     b.see("MAPLE", "#turns .it .md")?
     rewind_done(mut b)?
     rewind_say(mut b, "The secret animal is an otter. Reply with the word birch in capital letters only.")?
