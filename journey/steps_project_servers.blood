@@ -11,7 +11,7 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         """)?
     let code = "${w.folder}/code"
     b.open("${w.origin}/fleet")?
-    b.wait_for("both servers after the offline launch", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("both servers for the collection", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/p")?
     b.click_for("add.several-repositories", .Page("add=repositories"))?
     b.fill("collection.name", "Dock Yard")?
@@ -70,10 +70,9 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("old.projects.reuse-repo")
 
     b.step("The worker and a bot can both read the primary checkout and its companion")?
-    let model = px_live_model(w)?
-    let bot = mcp_bot_model(w)?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Dock Yard", .Page("/p/pr_dock-yard-"))?
+    let model = px_offered(mut b, w)?
     let read = "Call Noe's project_read tool for Dock Yard."
     px_say(mut b, model, "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", "DECKREADY")?
     open_work(mut b)?
@@ -83,7 +82,9 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Dockmaster")?
     b.fill("bot-new.purpose", "Answer short questions about repositories.")?
+    let bot = px_offered(mut b, w, true)?
     if b.value("bot-new.model")? != bot { b.choose("bot-new.model", bot)? }
+    if b.value("bot-new.model")? != bot { fail Fault.Missing("The approved bot model is unavailable.") }
     b.click_for("bot-new.save", .Page("/t/th_"))?
     let usual = b.patience_ms
     b.patience_ms = 120_000

@@ -13,13 +13,13 @@ priv fn px_lost_send(mut b: Browser, model: str, name: str) needs { Drive } fail
 
 pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Pause sending until the missing project folder is back")?
-    let model = px_live_model(w)?
     let code = "${w.folder}/code"
     let _ = px_sh(w, "mkdir -p code/beacon code/cove; echo light > code/beacon/marker")?
     px_browse(mut b, w, "$code/beacon")?
     b.fill("folder.name", "Beacon")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
+    let model = px_offered(mut b, w)?
     let _ = px_sh(w, "mv code/beacon code/tower")?
     px_lost_send(mut b, model, "Beacon")?
     let thread = b.where()?

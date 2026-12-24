@@ -608,7 +608,13 @@ pub fn github_mark_viewed(p: ForgePlace, x: Pull, paths: Vec<str>, on: bool) -> 
 pub fn github_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
     let out: Vec<ForgeRepo> = []
     // A whole name can be a repository of anybody.
-    if term.contains("/") { if forge_get(p, hub_repo(term.trim())) is .Ok(v) { out.push(repo_of_rest(v)) } }
+    if term.contains("/") {
+        match forge_get(p, hub_repo(term.trim())) {
+            .Ok(v) => out.push(repo_of_rest(v))
+            .Err(.Missing(_)) => ()
+            .Err(why) => return .Err(why.clone())
+        }
+    }
     if p.token.is_empty() { return .Ok(out) }
     for r in jeach(forge_get(p, "/user/repos?per_page=$HUB_PAGE&sort=pushed")?, { v => repo_of_rest(v) }) {
         if std.text.lower(r.name).contains(std.text.lower(term.trim())) && !out.any({ o => o.name == r.name }) { out.push(r.clone()) }

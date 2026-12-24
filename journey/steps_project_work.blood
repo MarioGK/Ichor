@@ -88,6 +88,18 @@ pub fn px_live_model(w: World) -> str fails { Fault } {
     "claude/${w.model(.Claude)?}"
 }
 
+/// A provider can disappear when the temporary worker reconnects. Check the actual menu again.
+pub fn px_offered(mut b: Browser, w: World, bot: bool = false) -> str needs { Drive } fails { Fault } {
+    let menu = if bot { "[data-c=\"bot-new.model\"] option" } else { "[data-c=\"picker.row\"]" }
+    for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
+        let .Ok(id) = try w.model(kind) else { continue }
+        let key = "$name/$id"
+        let found = b.words_of("[...document.querySelectorAll('$menu')].find(o=>o.value===${quoted(key)} && !o.disabled && !o.textContent.includes('Limit reached'))?.value ?? ''")?
+        if found == key { return key }
+    }
+    fail Fault.Missing("No approved signed-in model is available in this menu.")
+}
+
 /// Public, read-only checks in a disposable repository. No sign-in or push is needed.
 pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Read compiler and test annotations, then wait for a completed deployment")?
@@ -361,13 +373,13 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 
 pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Keep agents out of the browser in all projects")?
-    let model = px_live_model(w)?
     b.open("${w.origin}/settings/projects")?
     px_set(mut b, "access.browser", "No", "off")?
     let _ = px_sh(w, "mkdir -p code/access")?
     px_browse(mut b, w, "${w.folder}/code/access")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
+    let model = px_offered(mut b, w)?
     let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
     px_say(mut b, model, ask, "NOBROWSER")?
     b.step("Allow it again for the next session of one project")?

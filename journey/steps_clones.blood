@@ -95,12 +95,14 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.projects.clone-background")
 }
 
-pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+pub fn px_lookup(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
     b.step("Look a repository up at its host before cloning")?
     b.open("${w.origin}/p?add=clone")?
     if b.controls()?.contains("clone.forge") && b.value("clone.forge")? != "github.com" { b.choose("clone.forge", "github.com")? }
     b.fill("clone.address", "octocat/Hello-World")?
+    b.wait_for("a GitHub result or its request limit", "document.querySelector('#found-repos [data-c=\"clone.repository\"]') || document.querySelector('#found-repos').textContent.includes('asked too often')")?
+    if b.sees("asked too often", "#found-repos")? { fail Fault.Missing("GitHub reported a request limit on the public repository lookup.") }
     b.see("https://github.com/octocat/Hello-World.git", "#found-repos")?
     b.pick("clone.repository", "octocat/Hello-World", .Any)?
     if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The address was not taken over") }
@@ -110,7 +112,10 @@ pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Cloned into", ".clone-done")?
     let _ = px_sh(w, "test \"$$(git -C code/by-https remote get-url origin)\" = https://github.com/octocat/Hello-World.git; git -C code/by-https rev-parse HEAD")?
     b.proves("t3.projects.clone-from-forge")
+}
 
+pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
     b.step("Choose the connection of a clone")?
     b.open("${w.origin}/p?add=clone")?
     b.fill("clone.address", "https://github.com/octocat/Hello-World.git")?
