@@ -416,6 +416,7 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     })
     w.note(m.id, t.id, "state", "noe", if same { "Goes on." } else { "Started." })
     let text = if same { "${t.next}\n\n---\n\n${w.task_text(t)}" } else { w.task_text(t) }
+    if !same && !t.integration { text.push(w.tavern_handoff(m)) }
     w.say(thread, .Noe, "", text, [])
 }
 

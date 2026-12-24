@@ -8,6 +8,20 @@ pub fn World.tavern_wait(w: World, m: Mission) -> bool {
     false
 }
 
+/// Carry the earlier Leader's reply into the later Party's worktree, including when the
+/// later Leader finished planning before the reply arrived. Never replay the whole feed.
+pub fn World.tavern_handoff(w: World, m: Mission) -> str {
+    if m.tavern_after.is_empty() { return "" }
+    let lines: Vec<str> = []
+    for p in w.tavern_feed(m.workspace) {
+        if p.to != m.id || !m.tavern_after.contains(p.quest) { continue }
+        if p.kind == "answer" || p.kind == "handover" || p.kind == "change" { lines.push("${p.name}: ${short(one_line(p.text), 200)}") }
+    }
+    if lines.is_empty() { return "" }
+    let start = lines.len() - std.num.min(lines.len(), 3)
+    "\n\nEarlier Leaders on the shared files (context only). Keep their changes on main:\n${std.text.join(lines.slice(start, lines.len()), "\n")}"
+}
+
 /// The first reservation supplies a stable order, even if later changes expose a third overlap.
 /// Ask the later Leader for coordination, and keep its Party off the file until main is ready.
 pub fn World.tavern_claim(mut w: World, id: str, paths: Vec<str>, observed: bool) needs { Change } {
