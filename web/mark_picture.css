@@ -1,0 +1,9 @@
+.picture-notes:popover-open { display: flex; flex-direction: column; width: min(1120px, 96vw); height: 94dvh; max-height: none; gap: 10px; }
+.picture-notes .line { margin: 0; gap: 6px; flex-wrap: wrap; }
+.chip .btn.mark-thumbnail { padding: 0; min-width: 26px; height: 26px; }
+.picture-notes [hidden] { display: none; }
+.picture-notes [aria-pressed=true] { color: var(--text); background: var(--active); border-color: var(--line-hover); }
+.picture-notes [data-c="mark.color"] { padding: 6px; min-width: 32px; }
+.picture-notes [data-c="mark.color"] i { width: 16px; height: 16px; border-radius: 50%; }
+.mark-board { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--bg); border-radius: var(--radius); overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.mark-board canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; cursor: crosshair; touch-action: none; }

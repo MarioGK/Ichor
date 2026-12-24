@@ -305,8 +305,8 @@
   const setText = (form, text) => {
     const { view } = setups.get(form)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+    view.focus()
   }
-
   window.noeEdit = async form => {
     if (form.made) return
     form.made = true

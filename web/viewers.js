@@ -29,7 +29,10 @@
         parts.push(value)
         if (bar) bar.value = have / size
       }
-    } catch (e) { throw /too large/.test(e.message) ? e : Error(inside ? 'This file cannot be opened. It can be too large, locked or damaged.' : 'The file could not be loaded.') }
+    } catch (e) {
+      await reader.cancel().catch(() => {})
+      throw /too large/.test(e.message) ? e : Error(inside ? 'This file cannot be opened. It can be too large, locked or damaged.' : 'The file could not be loaded.')
+    }
     return new Uint8Array(await new Blob(parts).arrayBuffer())
   }
   async function sizeOf(src) {
@@ -356,27 +359,34 @@
     const at = view.getUint32(4, little)
     if (at + 2 > bytes.length) throw bad()
     const tags = new Map(), count = view.getUint16(at, little)
+    const needed = new Set([256, 257, 258, 259, 262, 273, 277, 278, 279, 284, 317, 320, 322, 323, 324, 325, 338])
+    let entries = 0
     if (count > 500 || at + 2 + count * 12 > bytes.length) throw bad()
     for (let i = 0; i < count; i++) {
       const e = at + 2 + i * 12, type = view.getUint16(e + 2, little), n = view.getUint32(e + 4, little), wide = { 1: 1, 3: 2, 4: 4 }[type]
-      if (!wide || n > 4_000_000) continue
+      const tag = view.getUint16(e, little)
+      if (!wide || !needed.has(tag)) continue
+      entries += n
+      if (entries > 1_000_000 || tags.has(tag)) throw bad()
       const from = n * wide > 4 ? view.getUint32(e + 8, little) : e + 8
       if (from + n * wide > bytes.length) throw bad()
-      tags.set(view.getUint16(e, little), Array.from({ length: n }, (_, k) => wide === 1 ? view.getUint8(from + k) : wide === 2 ? view.getUint16(from + k * 2, little) : view.getUint32(from + k * 4, little)))
+      tags.set(tag, Array.from({ length: n }, (_, k) => wide === 1 ? view.getUint8(from + k) : wide === 2 ? view.getUint16(from + k * 2, little) : view.getUint32(from + k * 4, little)))
     }
     const one = (tag, usual) => tags.get(tag)?.[0] ?? usual
     const w = one(256, 0), h = one(257, 0), depth = one(258, 1), press = one(259, 1), kind = one(262, 1), samples = one(277, 1), predictor = one(317, 1), planes = one(284, 1)
     if (!(w > 0 && h > 0) || w > 16384 || h > 16384 || w * h > 32e6) throw bad('Noe shows pictures of up to 32 megapixels. Download this one.')
-    if (![1, 2, 4, 8, 16].includes(depth) || planes !== 1 || samples > 8 || ![0, 1, 2, 3, 5].includes(kind)) throw bad()
+    if (![1, 2, 4, 8, 16].includes(depth) || planes !== 1 || !samples || samples > 8 || ![0, 1, 2, 3, 5].includes(kind)) throw bad()
     const tiled = tags.has(322), tw = tiled ? one(322) : w, th = tiled ? one(323) : Math.min(one(278, h), h)
     const starts = tags.get(tiled ? 324 : 273), sizes = tags.get(tiled ? 325 : 279)
     if (!starts || !sizes || !(tw > 0 && th > 0) || tw * th > 64e6) throw bad()
-    const rowBytes = Math.ceil(tw * samples * depth / 8), out = new Uint8ClampedArray(w * h * 4), palette = tags.get(320), most = rowBytes * th
-    const across = Math.ceil(w / tw)
+    const rowBytes = Math.ceil(tw * samples * depth / 8), most = rowBytes * th
+    const across = Math.ceil(w / tw), tiles = across * Math.ceil(h / th)
+    if (tiles !== starts.length || tiles !== sizes.length || most * tiles > 256 * MB) throw bad()
+    const out = new Uint8ClampedArray(w * h * 4), palette = tags.get(320)
     for (const [n, start] of starts.entries()) {
       const left = (n % across) * tw, top = Math.floor(n / across) * th
       if (top >= h) break
-      if (start + sizes[n] > bytes.length) throw bad()
+      if (!sizes[n] || start + sizes[n] > bytes.length) throw bad()
       const raw = bytes.subarray(start, start + sizes[n])
       const data = press === 1 ? raw : press === 32773 ? packBits(raw, most) : press === 5 ? lzw(raw, most) : press === 8 || press === 32946 ? await inflate(raw, most, 'deflate') : null
       if (!data) throw bad('This TIFF is packed in a way that Noe cannot read.')
@@ -527,13 +537,19 @@
     box.classList.add('whole')
     const lib = await loadPdf(), bytes = await bytesOf(box, src, { size, free: 50 * MB, most: 256 * MB })
     // Scripts in a PDF never run: pdf.js needs another file for that, which Noe does not have.
-    const open = password => lib.getDocument({ data: bytes.slice(), password, isEvalSupported: false, enableXfa: false, wasmUrl: PDF, standardFontDataUrl: PDF, cMapUrl: PDF, cMapPacked: true }).promise
+    const open = async password => {
+      const task = lib.getDocument({ data: bytes.slice(), password, isEvalSupported: false, enableXfa: false, wasmUrl: PDF, standardFontDataUrl: PDF, cMapUrl: PDF, cMapPacked: true })
+      try { return await task.promise } catch (e) { await task.destroy(); throw e }
+    }
     let doc
     try { doc = await open() } catch (e) {
       if (e.name !== 'PasswordException') throw Error('This PDF is damaged or cannot be read.')
       doc = await askPassword(box, async words => { try { return await open(words) } catch (problem) { if (problem.name === 'PasswordException') return null; throw problem } })
     }
-    if (doc.numPages > 2000) throw Error('Noe shows PDFs with up to 2,000 pages. Open this one by itself.')
+    if (doc.numPages > 2000) {
+      await doc.loadingTask.destroy()
+      throw Error('Noe shows PDFs with up to 2,000 pages. Open this one by itself.')
+    }
     const sizes = [], room = el('div', { class: 'pdf-pages' }), scroller = el('div', { class: 'pdf-box', tabindex: '0', 'aria-label': 'Pages' }, room)
     const first = await doc.getPage(1), usual = first.getViewport({ scale: 1 })
     for (let i = 0; i < doc.numPages; i++) sizes.push({ w: usual.width, h: usual.height })
@@ -617,7 +633,9 @@
         if (!scroller.isConnected) return
         const top = scroller.scrollTop - scroller.clientHeight, end = scroller.scrollTop + 2 * scroller.clientHeight
         for (const [i, s] of sheets.entries()) {
-          if (s.offsetTop + s.offsetHeight >= top && s.offsetTop <= end) drawPage(i)
+          if (s.offsetTop + s.offsetHeight >= top && s.offsetTop <= end) drawPage(i).catch(() => {
+            if (s.isConnected && !s.childElementCount) s.append(quiet('This page could not be drawn.', true))
+          })
           // Pages that are far away give their memory back.
           else if (s.dataset.drawn && (s.offsetTop + s.offsetHeight < top - 4000 || s.offsetTop > end + 4000)) { s.replaceChildren(); s.dataset.drawn = '' }
         }
@@ -669,7 +687,7 @@
       el('a', { c: 'files.alone', class: 'btn ghost', href: src, target: '_blank', rel: 'noopener', title: 'Open by itself' }, 'Alone')), scroller)
     box.replaceChildren(root)
     let width = 0
-    const size2 = new ResizeObserver(() => { if (!box.isConnected) { size2.disconnect(); doc.destroy?.(); return } if (!zoom && scroller.clientWidth !== width) { width = scroller.clientWidth; lay() } else draw() })
+    const size2 = new ResizeObserver(() => { if (!scroller.isConnected) { size2.disconnect(); doc.loadingTask.destroy(); return } if (!zoom && scroller.clientWidth !== width) { width = scroller.clientWidth; lay() } else draw() })
     size2.observe(scroller)
     scroller.addEventListener('scroll', draw, { passive: true })
     scroller.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomTo(scale * Math.exp(-e.deltaY / 300)) } }, { passive: false })

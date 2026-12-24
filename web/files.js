@@ -66,11 +66,15 @@ function noeComposer(composer) {
     chip.file = file
     if (/^image\/(png|jpeg|gif|webp|avif)$/.test(file.type) && file.size < 1e7) {
       const picture = new Image()
-      picture.alt = ''
+      picture.alt = file.name
       const reader = new FileReader()
       reader.onload = () => { picture.src = reader.result }
       reader.readAsDataURL(file)
-      chip.append(picture)
+      const draw = button('picture.mark', 'Draw on ' + file.name, '')
+      draw.classList.add('mark-thumbnail')
+      draw.append(picture)
+      draw.onclick = () => noe.markPicture(picture)
+      chip.append(draw)
     }
     name.className = 'chip-name'
     name.textContent = name.title = file.name

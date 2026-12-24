@@ -315,6 +315,11 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.fill("viewer.password", "anchor")?
     b.click_for("viewer.unlock", .Text("Page 1 of 2"))?
     b.see("Harbour report", ".textLayer")?
+    b.step("The PDF viewer stops above two thousand pages")?
+    editor_write("${d.folder}/many.pdf", small_pdf("Cargo", 2001))?
+    preview_open(mut b, d, "many.pdf")?
+    b.see("up to 2,000 pages", ".viewer")?
+    b.wait_for("no pages were drawn", "!document.querySelector('.pdf-page')")?
     b.proves("t3.previews.pdf")
 }
 

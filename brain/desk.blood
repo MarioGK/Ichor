@@ -170,6 +170,9 @@ pub fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
         kit.tabs(mut h, "files", tabs, if code { "Code" } else { "Preview" })
         h.raw("<span class=\"grow\"></span>")
     } else { kit.elem(mut h, "span", [("class", "grow muted small")], bytes_text(size)) }
+    if s.kind == "f" && kind == .Image && !c.over {
+        kit.button(mut h, "picture.mark", "Draw", "", .Ghost, .Here("noe.markPicture(el.closest('.file-head').parentElement.querySelector('.picture-box img'))"))
+    }
     if c.over {
         let url = s.page(if code { "read" } else { "view" }, c.path)
         if c.line > 0 { url.push("&line=${c.line}") }
@@ -178,7 +181,7 @@ pub fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
         kit.button(mut h, "over.panel", "Open in the panel", "panel", .Plain, .Go(url))
     }
     if c.over { kit.button(mut h, "over.download", "Download", "down", .Icon, .Go("${s.raw(c.path)}&download=1")) }
-    else { shelf_links(mut h, s, if s.kind == "f" { "" } else { c.path }) }
+    else { shelf_links(mut h, s, c.path) }
     kit.end(mut h)
     let raw = s.raw(if s.kind == "f" { "" } else { c.path })
     // The text of a large file goes past the brain in pieces, and only the lines in view are drawn.

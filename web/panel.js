@@ -122,7 +122,8 @@
       if (!state.list.some(t => t.k === kind) && !state.gone.includes(kind)) state.list.splice(Math.min(i, state.list.length), 0, { k: kind })
     }
     const q = words()
-    current = q.has('panel') ? keyOf(q) : strip.querySelector('[aria-current="page"]')?.dataset.c.replace('panel.', '') ?? ''
+    const active = strip.querySelector('[aria-current="page"]')
+    current = q.has('panel') ? keyOf(q) : active ? new URL(active.href).searchParams.get('panel') : ''
     if (!current || current === 'off') return
     state.gone = state.gone.filter(k => k !== current)
     let tab = state.list.find(t => t.k === current)
@@ -141,7 +142,7 @@
       if (tab.passing && was >= 0) state.list.splice(was, 1, tab)
       else state.list.push(tab)
     }
-    if (current.includes(':') || current.includes('#')) {
+    if (current.includes(':') || current.includes('#') || (q.has('panel') && current !== 'files')) {
       const own = new URLSearchParams()
       for (const name of noe.PANEL_WORDS) if (q.get(name)) own.set(name, q.get(name))
       // Settings of a file are a visit and not a place to come back to.
@@ -160,6 +161,7 @@
       const on = tab.k === current ? 'page' : 'false'
       const base = kinds.get(tab.k)
       if (base) {
+        if (tab.a) base.setAttribute('href', tab.a)
         base.setAttribute('aria-current', on)
         base.dataset.key = tab.k
         base.draggable = false
@@ -247,6 +249,11 @@
     const state = load(), tab = state.list.find(t => t.k === key), i = state.list.indexOf(tab)
     const all = state.list.map(t => t.k)
     const items = []
+    if (page().startsWith('/t/')) {
+      for (const [kind, title] of [['thread', 'Beside'], ['linked-items', 'Linked items']]) {
+        if (!kinds.has(kind)) items.push(['panel.open', 'Open ' + title, () => noe.visit('?panel=' + kind)])
+      }
+    }
     for (const [kind, link] of kinds) if (state.gone.includes(kind)) items.push(['panel.open', 'Open ' + link.title, () => noe.visit(`?panel=${kind}`), null])
     if (items.length) items.push([])
     if (tab) {
@@ -306,6 +313,12 @@
     if (!strip) return
     kinds = new Map([...strip.querySelectorAll('a')].map(a => [new URL(a.href).searchParams.get('panel'), a]))
     const state = load()
+    // Keep optional tabs visible after leaving a side chat or the list of linked items.
+    for (const [kind, title] of [['thread', 'Beside'], ['linked-items', 'Linked items']]) {
+      if (!kinds.has(kind) && state.list.some(t => t.k === kind || t.k.startsWith(kind + '#'))) {
+        kinds.set(kind, el('a', { href: '?panel=' + kind, c: 'panel.' + title.toLowerCase().replace(' ', '-'), 'aria-label': title, title }, icon('layers'), el('span', {}, title)))
+      }
+    }
     settle(state)
     save(state)
     draw(state)

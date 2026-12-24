@@ -95,11 +95,31 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let sized = try editor_panel_size(mut b, d)
     b.end_feature(move sized)
     b.feature("Several views in the panel")
-    let many = try editor_many_tabs(mut b, d)
-    b.end_feature(move many)
+    editor_many_tabs(mut b, d)?
+    b.end_feature(.Ok(()))
     b.feature("File tabs")
     b.open("${d.page}?panel=files")?
     editor_tabs(mut b, d)?
+    editor_other_tabs(mut b, d)?
+    b.proves("t3.panel.tabs")
+}
+
+priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Browser, terminal, pull requests, devices, subagents, linked items and side chats can all stay open twice")?
+    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("prs", "Pull requests", ".prs-top"), ("devices", "Devices", ".devices-panel"), ("subagents", "Subagents", "#team"), ("linked-items", "Linked items", ".linked-items-pane"), ("thread", "Beside", "[data-c=\"side-chat.new\"]")]
+    for v in views {
+        b.click_for("panel.more", .Text("Open ${v.1}"))?
+        b.pick("panel.open", "Open ${v.1}", .Page("panel=${v.0}"))?
+        b.wait_for("the ${v.1} panel", "document.querySelector('#panel ${v.2}')")?
+        b.click_for("panel.more", .Text("Open another one"))?
+        b.click_for("panel.again", .Page("tab=2"))?
+        b.wait_for("a second ${v.1} tab", "document.querySelector('#panel ${v.2}') && document.querySelector('[data-key=\"${v.0}#2\"] [aria-current=page]')")?
+    }
+    b.open("${d.page}?panel=files")?
+    for v in views {
+        b.pick("panel.tab", "${v.1} 2", .Page("panel=${v.0}"))?
+        b.wait_for("the second tab of ${v.1} opens again", "location.search.includes('tab=2') && document.querySelector('#panel ${v.2}')")?
+    }
 }
 
 priv fn editor_create(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
@@ -787,4 +807,36 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 priv fn editor_link(mut b: Browser, words: str) needs { Drive } fails { Fault } {
     b.wait_for("click the link \"$words\"", "(a => a && (a.click(), true))([...document.querySelectorAll('.it .md a')].find(a => a.textContent === ${std.json.encode(words)}))")?
+}
+/// A copy of the sent picture becomes a new attachment. Every mark changes the pixels.
+priv fn mark_attachment(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Draw on a picture, remove marks and attach a copy")?
+    b.click_for("picture.mark", .Text("Mark a picture"))?
+    b.click_for("mark.cancel", .Gone("Mark a picture"))?
+    b.click_for("picture.mark", .Text("Mark a picture"))?
+    let canvas = "document.querySelector('.mark-board canvas')"
+    b.wait_for("remember the unmarked picture", "(window.beforeMark = $canvas.toDataURL()).length > 500")?
+    b.click("mark.arrow")?
+    b.click("mark.pen")?
+    b.drag_by("mark.canvas", 64)?
+    b.wait_for("the pen left a stroke", "(window.firstMark = $canvas.toDataURL()) !== beforeMark")?
+    b.click("mark.color")?
+    b.wait_for("red is selected", "document.querySelector('[data-c=\"mark.color\"][aria-pressed=true]').title === 'Red'")?
+    b.click("mark.arrow")?
+    b.drag_by("mark.canvas", -90)?
+    b.wait_for("the arrow", "(window.withArrow = $canvas.toDataURL()) !== firstMark")?
+    b.click("mark.text")?
+    b.fill("mark.words", "Look here")?
+    b.mouse_at(canvas, "click", -60.0, -20.0)?
+    b.wait_for("the words", "(window.withText = $canvas.toDataURL()) !== withArrow")?
+    b.look("files-drawing")?
+    b.click("mark.erase")?
+    b.drag_by("mark.canvas", 60)?
+    b.wait_for("the eraser removed ink", "$canvas.toDataURL() !== withText")?
+    b.click("mark.undo")?
+    b.wait_for("undo gave it back", "$canvas.toDataURL() === withText")?
+    b.click_for("mark.done", .Text("harbour-marked.png"))?
+    ask_page(mut b, "the attachment is the marked copy", "const file = [...document.querySelectorAll('#images .chip')].find(c => c.file?.name === 'harbour-marked.png').file; const reader = new FileReader(); const data = await new Promise(done => {reader.onload = () => done(reader.result); reader.readAsDataURL(file)}); return data === window.withText && data !== window.beforeMark")?
+    b.pick("composer.remove", "harbour-marked.png", .Gone("harbour-marked.png"))?
+    b.proves("t3.previews.draw-on-image")
 }
