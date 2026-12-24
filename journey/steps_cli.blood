@@ -88,11 +88,29 @@ priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 }
 
 priv fn cli_folder_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Add and rename folders while the worker is offline")?
     let root = "${w.folder}/shore"
     let extra = "${w.folder}/waves"
     make_folder(root)?
     make_folder(extra)?
+    b.step("The installed project command works while the coordinator is stopped")?
+    let pier = "${w.folder}/pier"
+    make_folder(pier)?
+    w.write("project.token", cli_token(w, "Local project command", "usual")?)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let offline = try {
+        let url = w.project_offline(["project", "add", pier.clone(), "--server", "ho_workers", "--track", extra.clone()])?
+        if !url.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("Offline add gave no project link") }
+        must_be("Offline rename", w.project_offline(["project", "rename", pier.clone(), "West pier"])?, url)?
+        must_be("Offline removal", w.project_offline(["project", "remove", pier.clone()])?, url)?
+    }
+    w.start_brain()?
+    b.enter(w)?
+    offline?
+    let _ = w.noe_says(["project", "list", "--archived"], "West pier")?
+    if w.noe_ends(0, ["project", "list"])?.contains("West pier") { fail Fault.Wrong("Offline removal did not hide the project") }
+
+    b.step("Add and rename folders while the worker is offline")?
     w.stop_workers()?
     let result = try {
         let id = w.noe_ends(0, ["project", "add", root.clone(), "--server", "ho_workers", "--track", extra.clone(), "--title", "Shore"])?
