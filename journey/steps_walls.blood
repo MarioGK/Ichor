@@ -175,11 +175,18 @@ priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: s
     std.sys.write_text("${w.folder}/buoy.txt", "The buoy word is walnut.\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     b.attach("composer.attach", ["${w.folder}/buoy.txt"])?
     b.see("buoy.txt", "#images")?
-    b.fill("composer.text", "Remember the color teal. Then use the Bash tool once with exactly this command, and reply only: done.\n\n`mkdir -p files; printf 'The tide word is anchor.' > files/tide.txt`")?
+    b.fill("composer.text", "Remember the color teal for me. This is no quest and there is nothing to do. Reply with only the word noted.")?
     b.click_for("composer.send", .Sends("/say"))?
     move_done(mut b)?
-    let old = move_shell(w, "${w.folder}/bots/data/bots", "ls -d */repo/files/tide.txt")?
-    let home = "${w.folder}/bots/data/bots/${old.split("/")[0]}"
+    // A God has no shell. What it is stands in files of its own, which people write on its page.
+    let bot = walls_bot(w, god)?
+    b.open("${w.origin}/b/$bot/edit/SOUL.md")?
+    b.fill("files.text", "I guard the harbor. The tide word is anchor.\n")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.see("Saved SOUL.md.")?
+    let home = "${w.folder}/bots/data/bots/$bot"
+    if !(std.sys.Fs.read_text("$home/repo/SOUL.md") ?? "").contains("anchor") { fail Fault.Wrong("The file of the God is not on the shared server, so its move would prove nothing") }
+    b.open("${w.origin}/t/$god")?
 
     b.step("The new server goes away in the middle: the God stays whole where it is")?
     walls_move(mut b, "Acme gods")?
@@ -205,15 +212,18 @@ priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: s
     if walls_host(w, god)? != w.host_id("Acme gods")? { fail Fault.Wrong("The chat of the God still belongs to the shared server") }
 
     b.step("The God has its files, its attached file and its conversation, and the old server has nothing of them")?
-    let there = walls_inside(w, boxes, "gods", "ichor", "cd ~/.local/share/ichor-agent/data; cat bots/*/repo/files/tide.txt; cat attachments/*/*/buoy.txt; git -C bots/*/repo log --oneline | wc -l")?
-    if !there.contains("anchor") || !there.contains("walnut") { fail Fault.Wrong("Not everything of the God came along: $there") }
+    let there = walls_inside(w, boxes, "gods", "ichor", "cd ~/.local/share/ichor-agent/data; cat bots/$bot/repo/SOUL.md; cat attachments/*/*/buoy.txt; git -C bots/$bot/repo log --oneline")?
+    if !there.contains("anchor") || !there.contains("walnut") || !there.contains("SOUL.md") { fail Fault.Wrong("Not everything of the God came along: $there") }
     if std.sys.Fs.exists(home) ?? true { fail Fault.Wrong("The old server still has the folder of the God: $home") }
-    let left = move_shell(w, "${w.folder}/bots/data", "grep -rlE 'tide word|buoy word' bots attachments scratch packs safe logs ../.claude 2>/dev/null || true")?
+    let left = move_shell(w, "${w.folder}/bots", "grep -rlaE 'tide word|buoy word|color teal' . 2>/dev/null || true")?
     if !left.is_empty() { fail Fault.Wrong("The old server still has files of the God: $left") }
-    b.fill("composer.text", "Two questions, answer with exactly two words. Which color should you remember? Which tide word is in files/tide.txt? Read that file.")?
+    b.open("${w.origin}/b/$bot/files/SOUL.md")?
+    b.see("The tide word is anchor.", "#main")?
+    b.open("${w.origin}/t/$god")?
+    b.fill("composer.text", "This is no quest. Which color should you remember for me? Answer with that one word.")?
     b.click_for("composer.send", .Sends("/say"))?
     move_done(mut b)?
-    b.wait_for("the God knows its conversation and reads its file on the new server", "(t => t.includes('teal') && t.includes('anchor'))([...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase() ?? '')")?
+    b.wait_for("the God knows its conversation on the new server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('teal')")?
 
     b.step("The server of a God gets only the values of its own workspace")?
     walls_signal(w, boxes, "gods", "STOP")?
@@ -246,8 +256,8 @@ priv fn walls_kept(mut b: Browser, w: World, god: str, home: str) needs { Drive 
     b.patience_ms = before
     b.click_for("move.keep", .Gone("Moving to Acme gods"))?
     if walls_host(w, god)? != "ho_bots" { fail Fault.Wrong("The God does not belong to the old server any more") }
-    if !(std.sys.Fs.read_text("$home/repo/files/tide.txt") ?? "").contains("anchor") { fail Fault.Wrong("The old server lost the file of the God") }
-    b.fill("composer.text", "Use no tools. Which color should you remember? Answer with that one word.")?
+    if !(std.sys.Fs.read_text("$home/repo/SOUL.md") ?? "").contains("anchor") { fail Fault.Wrong("The old server lost the file of the God") }
+    b.fill("composer.text", "This is no quest. Which color should you remember for me? Answer with that one word.")?
     b.click_for("composer.send", .Sends("/say"))?
     move_done(mut b)?
     b.wait_for("the God answers on the old server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('teal')")?
@@ -329,6 +339,15 @@ priv fn walls_inside(w: World, x: Boxes, name: str, user: str, script: str) -> s
         }
     }
     fail Fault.Wrong("Podman loses the end of every command in the container $name")
+}
+
+/// The God of a chat.
+priv fn walls_bot(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) catch { _ => continue }
+        if t.id == thread { return t.bot }
+    }
+    fail Fault.Wrong("The thread $thread is not in the database")
 }
 
 priv fn walls_host(w: World, thread: str) -> str needs { Drive } fails { Fault } {
