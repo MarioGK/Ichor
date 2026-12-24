@@ -22,7 +22,7 @@ priv fn cli_project_path(text: str) -> bool {
 pub fn tracked_folders(root: str, paths: Vec<str>) -> Result<Vec<str>, str> {
     let more: Vec<str> = []
     for path in paths {
-        if !cli_project_path(path) || path == root || path.starts_with("$root/") { return .Err("Tracked folders must be outside the project.") }
+        if !cli_project_path(path) || path == root || (!root.is_empty() && path.starts_with("$root/")) { return .Err("Tracked folders must be outside the project.") }
         if !more.contains(path) { more.push(path.clone()) }
         if more.len() > wire.PROJECT_REPOS_MOST { return .Err("A project takes up to ${wire.PROJECT_REPOS_MOST} more folders.") }
     }

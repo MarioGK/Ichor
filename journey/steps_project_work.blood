@@ -370,8 +370,9 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Use the project tools to clone into a fresh folder and register it")?
     let model = px_live_model(w)?
     let to = "${w.folder}/code/by-model"
-    let only = "Use only Noe tools via t3_tool_search and tool_call. Do not use shell commands or any other tools."
+    let only = "Use Noe tools. If needed find each with t3_tool_search and invoke it using tool_call with name and arguments as JSON text. Do not use shell commands or any other tools."
     b.open("${w.origin}/")?
+    if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
     px_say(mut b, model, "$only Call project_clone for repository file://${w.folder}/code/boat and destination $to. Then project_create with folder $to and title Paddle. Reply only CLONEDPADDLE.", "CLONEDPADDLE")?
     let _ = px_sh(w, "test -f code/by-model/README.md; test \"$$(git -C code/by-model remote get-url origin)\" = 'file://${w.folder}/code/boat'")?
     b.see("Paddle", "side.project")?
@@ -385,10 +386,24 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     }
     b.wait_for("both list and read to have been used", "['project list','project read'].every(n=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes(n)&&e.textContent.includes('Canoe')))")?
     b.proves("t3.projects.tool-list-read")
+    b.step("Change the root on the worker and clear the tracked folders and actions")?
+    let new_root = "${w.folder}/code/by-model-moved"
+    let _ = px_sh(w, "mkdir code/by-model-moved")?
+    px_say(mut b, model, "$only Call project_update for Canoe with folder $new_root, tracked [] and scripts the string '[]'. Then call project_read for Canoe. Reply only MOVEDCANOE.", "MOVEDCANOE")?
+    open_work(mut b)?
+    b.wait_for("the new root without the old action or folder", "[...document.querySelectorAll('#turns > .turn:last-of-type details pre')].some(e=>e.textContent.includes(${quoted(new_root)})&&e.textContent.includes('Actions:')&&!e.textContent.includes('Sail:')&&!e.textContent.includes('Tracked folder:'))")?
     b.step("Remove the model's project and keep its folder")?
     px_say(mut b, model, "$only Call project_delete for Canoe. Reply only REMOVEDCANOE.", "REMOVEDCANOE")?
     b.gone("Canoe", "side.project")?
-    let _ = px_sh(w, "test -f code/by-model/README.md")?
+    let _ = px_sh(w, "test -f code/by-model/README.md; test -d code/by-model-moved")?
+    b.step("Create a missing project folder with its initial model, folders and actions")?
+    let another = "${w.folder}/code/by-model-new/nested"
+    px_say(mut b, model, "$only Call project_create with title Rudder, folder $another, create_folder true, tracked [${w.folder}/code/lib], model $model and scripts JSON with action Steer running echo steering. Then project_read for Rudder. Reply only READRUDDER.", "READRUDDER")?
+    open_work(mut b)?
+    for text in [another, "Steer: echo steering", "Tracked folder: ${w.folder}/code/lib", "project.model = $model"] {
+        b.wait_for("the new project to include $text", "[...document.querySelectorAll('#turns > .turn:last-of-type details pre')].some(e=>e.textContent.includes('Actions:')&&e.textContent.includes(${quoted(text)}))")?
+    }
+    let _ = px_sh(w, "test -d '$another'; test ! -e '$another/.git'")?
     b.step("Create a new repository, archive it and require force to delete its thread")?
     let original = b.where()?
     px_say(mut b, model, "$only Call project_create with only the title Starboard. Then call project_update to archive Starboard. Reply only STARBOARDDONE.", "STARBOARDDONE")?

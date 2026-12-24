@@ -91,7 +91,7 @@ pub enum ProjectWork {
     Publishing { project: str, target: str },
     ToolClone { id: str, url: str, other: str, to: str },
     /// The folders in a folder of the server. `~` is the home of its user, and empty begins there. The answer is `Browsed`.
-    Browse { path: str = "" },
+    Browse { path: str = "", create: bool = false },
     /// The answer is `ProjectFacts`. `icon` is the file that a person chose, and `have` the hash of the icon that is known.
     Facts { at: ProjectAt, icon: str = "", have: str = "" },
     /// Files that can be an icon and have `search` in their path. The answer is `Vec<str>`.

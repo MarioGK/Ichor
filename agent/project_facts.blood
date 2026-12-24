@@ -280,7 +280,7 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
         .Status { revision, wait, github } => repository_status(setup, folder_of(setup, place)?, revision, wait, github)?
         .PublishNow { thread, token, target, protected } => publish_now(setup, place, thread, token, target, protected)?
         .Repositories(plan) => prepare_repositories(setup, plan)?
-        .Browse { path } => std.json.encode(browse(setup, path)?)
+        .Browse { path, create } => std.json.encode(browse(setup, path, create)?)
         .Facts { at, icon, have } => std.json.encode(project_facts(setup, at, icon, have))
         .Images { at, search } => {
             let t = project_tree(setup, at) ?? fail Refused { text: "The project is not on this server yet." }
@@ -358,8 +358,20 @@ pub fn ignored_path(path: str) -> str {
     p
 }
 
-priv fn browse(setup: Setup, wanted: str) -> wire.Browsed needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    browse_folder(setup, project_path(setup, wanted)?)?
+priv fn browse(setup: Setup, wanted: str, create: bool = false) -> wire.Browsed needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !create { return browse_folder(setup, project_path(setup, wanted)?)? }
+    // Resolve each existing parent before creating anything below it, including through links.
+    let path = if wanted.starts_with("~/") { project_path(setup, "~")? } else { "/" }
+    if !wanted.starts_with("/") && !wanted.starts_with("~/") { fail Refused { text: "Enter a whole path such as ~/projects/app." } }
+    let parts = wanted.split("/")
+    for name in parts.slice(1, parts.len()) {
+        if name.is_empty() { continue }
+        if name == "." || name == ".." || name.contains("\0") || name.contains("\n") || name.trim() != name { fail Refused { text: "Invalid folder name." } }
+        let next = std.path.join(path, name)
+        if (try std.sys.Fs.lstat(next)) is .Err(_) { make_folder(next)? }
+        path = project_path(setup, next)?
+    }
+    browse_folder(setup, path)?
 }
 
 priv fn browse_folder(setup: Setup, path: str) -> wire.Browsed needs { std.sys.Process, std.sys.Fs } fails { Refused } {
