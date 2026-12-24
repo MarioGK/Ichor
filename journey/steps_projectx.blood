@@ -709,7 +709,8 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let model = px_live_model(w)?
     b.open("$tide/settings")?
     if b.value("pwork.model")? != model { b.choose("pwork.model", model)? }
-    if b.value("pwork.spare")? != model { b.choose("pwork.spare", model)? }
+    let effort = b.words_of("[...document.querySelector('[data-c=\"pwork.effort\"]').options].find(o=>o.value && !o.disabled)?.value ?? ''")?
+    if !effort.is_empty() && b.value("pwork.effort")? != effort { b.choose("pwork.effort", effort)? }
     b.click_for("pwork.save", .Text("Settings saved."))?
     b.look("project-work")?
     px_set(mut b, "permission.mode", "Accept edits", "edits")?
@@ -735,4 +736,25 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.value("composer.model")? != model { fail Fault.Wrong("The thread did not get the model of its project") }
     if b.value("composer.mode")? != "edits" { fail Fault.Wrong("The thread did not get the permission of its project") }
     b.proves("t3.project-settings.default-permissions")
+    b.step("Keep the project effort and use the spare model when its provider is out of quota")?
+    if effort.is_empty() { fail Fault.Missing("The approved model has no effort choices.") }
+    if b.value("composer.effort")? != effort { fail Fault.Wrong("The thread did not get the effort of its project") }
+    b.open("${w.origin}/settings/usage")?
+    let exhausted = b.words_of("[...document.querySelectorAll('.cost-bar')].find(e=>/^0% left/.test(e.querySelector('.num')?.textContent ?? '') && e.querySelector('svg.meter'))?.querySelector('.grow')?.textContent.split(' · ')[0] ?? ''")?
+    let primary = match exhausted {
+        "Claude" => "claude/${w.model(.Claude)?}"
+        "Codex" => "codex/${w.model(.Codex)?}"
+        "Antigravity" => "antigravity/${w.model(.Antigravity)?}"
+        _ => fail Fault.Missing("No signed-in test provider reported an exhausted quota.")
+    }
+    let spare = if primary.starts_with("codex/") { "claude/${w.model(.Claude)?}" } else { "codex/${w.model(.Codex)?}" }
+    b.open("$tide/settings")?
+    if b.value("pwork.model")? != primary { b.choose("pwork.model", primary)? }
+    b.choose("pwork.spare", spare)?
+    b.click_for("pwork.save", .Text("Settings saved."))?
+    b.open(tide)?
+    if b.value("composer.model")? != spare { fail Fault.Wrong("A new thread did not select the spare model") }
+    px_say(mut b, spare, "Reply only SPAREREADY. Do not use tools.", "SPAREREADY")?
+    if b.value("composer.model")? != spare { fail Fault.Wrong("The thread did not use the spare model") }
+    b.proves("t3.project-settings.default-model")
 }
