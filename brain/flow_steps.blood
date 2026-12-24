@@ -120,7 +120,7 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
         _ => { s.error = "Unknown workflow step." }
     }
     if !s.error.is_empty() && s.state != "backoff" { r.problem = s.error.clone(); r.state = "paused"; s.state = "failed" }
-    if existing is .Some(i) { let _ = try r.steps.replace(i, move s) } else { r.steps.push(move s) }
+    if existing is .Some(i) { let _ = r.steps.replace(i, move s) catch { NotFound => return } } else { r.steps.push(move s) }
 }
 
 pub fn World.flow_signal(mut w: World, workspace: str, run: str, channel: str, value: str, all: bool) needs { Change } {
@@ -153,7 +153,7 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
                 w.flow_signals.rows.for_each({ id, v => if v.workspace == r.workspace && (v.run.is_empty() || v.run == r.id) && v.channel == o.channel && v.at + 604_800_000 > at && v.at < oldest { mut_id = id.clone(); oldest = v.at } })
                 if w.flow_signals.rows.get_cloned(mut_id) is .Some(v) { flow_step_done(mut s, v.value); w.flow_signals.drop(mut_id) }
             }
-            "invoke" => if w.flow_runs.rows.get_cloned(s.child) is .Some(child) {
+            "invoke" => if w.flow_runs.find(s.child) is .Some(child) {
                 if child.state == "done" { flow_step_done(mut s, child.result) } else if child.ended > 0 { s.error = "Child ${child.name} ${child.state}." }
             }
             "ask" => if w.asks.find(s.ask) is .Some(a) { if a.answered > 0 { flow_step_done(mut s, a.answer) } }

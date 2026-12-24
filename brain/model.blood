@@ -465,6 +465,7 @@ pub struct Routine {
 /// One run of a routine. `turn` is empty when the message waited behind another one.
 @derive(std.Json, std.Eq)
 pub struct Run {
+    pub steered: str = "",
     pub waiting: str = "",
     pub at: u64 = 0,
     pub thread: str = "",

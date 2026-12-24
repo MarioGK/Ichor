@@ -93,6 +93,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Take a project to-do from Up next to Working now without a mission")?
     b.fill("work.title", "Count the lanterns")?
     b.choose("work.project", "Harbor")?
+    if (try w.model(.Antigravity)) is .Ok(model) { b.choose("work.model", "antigravity/$model")? }
     b.click_for("work.add", .Text("Up next"))?
     b.see("Count the lanterns", "#missions")?
     b.click_for("work.start", .Text("Working now"))?

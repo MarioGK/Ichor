@@ -45,6 +45,10 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let groups = try event_pull_steps(mut b,w,github)
     b.end_feature(move groups)
 
+    b.feature("Missed GitHub deliveries")
+    let recovery = try event_reconcile_steps(mut b,w,github)
+    b.end_feature(move recovery)
+
     b.feature("Bots and events")
     let bots = try event_bot_steps(mut b, w, github)
     b.end_feature(move bots)
@@ -400,6 +404,22 @@ priv fn event_pull_steps(mut b: Browser, w: World, github: Sender) needs { Drive
     if ticks() - sent >= 5000 { fail Fault.Wrong("Closing a pull request waited for the grouping window") }
     b.proves("old.events.coalesce")
     b.click_and_answer("events.delete-rule", true, .Text("No rules yet"))?
+}
+
+priv fn event_reconcile_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
+    b.step("Require a repository hook and GitHub access before fetching missed deliveries")?
+    b.open("${w.origin}/settings/events")?
+    b.click_for("events.reconcile", .Text("Send a signed repository event with X-GitHub-Hook-ID first."))?
+    let body = issue_body(25,"Check the moorings","mara","MEMBER")
+    let tag = std.enc.hex_str(std.crypto.hmac_sha256(std.bytes.of_str(github.secret),std.bytes.of_str(body)))
+    expect_status(deliver(github.url,body,[("Content-Type","application/json"),("X-GitHub-Event","issues"),("X-GitHub-Delivery","check-moorings"),("X-GitHub-Hook-ID","25"),("X-Hub-Signature-256","sha256=$tag")])?,202,"a signed event identifying the repository webhook")?
+    b.see("Issue opened: Check the moorings", "#eventlog")?
+    b.click_for("events.reconcile",.Any)?
+    if b.sees("Connect GitHub in Settings to read deliveries.")? { fail Fault.Missing("old.events.gap-check needs a disposable GitHub repository with webhook delivery read access. No GitHub account in this isolated workspace.") }
+    wait_long(mut b,"a missed delivery recovered from the repository", "document.querySelector('#hooklist').innerText.includes('Recovered 1 missed GitHub deliveries')")?
+    b.click_for("events.reconcile", .Text("Check for missed events"))?
+    b.click_for("events.reconcile", .Text("Recovered 0 missed GitHub deliveries"))?
+    b.proves("old.events.gap-check")
 }
 
 // --- With a model ---

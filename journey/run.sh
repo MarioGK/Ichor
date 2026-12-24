@@ -62,7 +62,7 @@ if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
 fi
 if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
 # Local Forgejo for the agent tools. Never fall back to a developer's configured forge.
-if [[ " $* " == *" tools "* || $# == 0 ]] && [[ ! -x $tools/forgejo ]]; then
+if [[ " $* " == *" tools "* || " $* " == *" flows "* || $# == 0 ]] && [[ ! -x $tools/forgejo ]]; then
     fj="$kept/forgejo-17.0.4"
     case "$(uname -sm)" in
         'Linux x86_64') arch=amd64; sum=729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e ;;

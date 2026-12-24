@@ -135,7 +135,7 @@ pub fn World.flow_list_html(w: World, workspace: str) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.flow_run_html(w: World, r: FlowRun) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.flow_run_html(w: World, r: FlowRun) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "flow-run"), ("class", "stack")])
     kit.elem(mut h, "h2", [], "${r.title} v${r.version} · ${r.state}")

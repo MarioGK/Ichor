@@ -87,6 +87,7 @@ pub fn World.schedule_message(mut w: World, r: Routine, thread: str, text: str, 
         if r.options.steer && !r.options.fresh && t.state == .Running && w.turns.find(t.turn) is .Some(turn) && w.may_steer_as(q.tool_session, turn, t) {
             w.steer(thread, q.id)
             run.turn = t.turn.clone()
+            if w.by_thread.get_view(thread) is .Some(ids) && !ids.is_empty() { run.steered = ids[ids.len()-1].clone() }
         } else { run.waiting = q.id.clone() }
     }
     run

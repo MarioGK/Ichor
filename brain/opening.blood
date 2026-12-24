@@ -84,6 +84,7 @@ pub fn World.draw_routine_message(w: World, mut h: http.HtmlBuf, i: Item) -> boo
     kit.close(mut h, "summary")
     kit.markdown(mut h, i.text)
     kit.close(mut h, "details")
+    draw_steer(mut h, i)
     true
 }
 

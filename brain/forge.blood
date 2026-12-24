@@ -873,7 +873,7 @@ priv fn refusal_words(v: std.json.Value) -> str {
 }
 
 /// What a refusal means.
-priv fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
+pub fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
     let v = std.json.Value.parse(got.body) ?? .Null
     let said = short(one_line(refusal_words(v)), 300)
     if v.get_view("errors") is .Some(list) {

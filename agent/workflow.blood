@@ -8,9 +8,11 @@ pub fn workflow_call(token: str, data: str) -> str needs { std.sys.Process } fai
     cmd.timeout_ns = 12_000_000_000
     let result = try {
         let child = std.sys.spawn_stdin(cmd)?
-        let _ = try child.write_all(std.bytes.of_str(data).view_of())
-        child.close()?
-    } catch { std.sys.IoError { .. } => fail Refused { text: "The worker needs Node 24 or newer. Scripts have 12 seconds per step." } }
+        let wrote = try child.write_all(std.bytes.of_str(data).view_of())
+        let done = child.close()?
+        if wrote.is_err() { fail Refused { text: "The worker stopped before receiving the script." } }
+        done
+    } catch { std.sys.IoError { .. } => fail Refused { text: "The worker needs Node 24 or newer. Scripts have 12 seconds per step." }, _ => ? }
     if !(result.status is .Code { code: 0 }) || result.stdout.len() > 160_000 { fail Refused { text: "Workflow failed on the worker. Check Node 24 and keep step results under 160 kB." } }
     "${token}:${result.stdout}"
 }

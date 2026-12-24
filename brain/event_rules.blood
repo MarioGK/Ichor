@@ -115,18 +115,17 @@ pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
             w.rule_said(d.id, r.id, "${if d.event.author.is_empty() { "The author" } else { d.event.author }} may not start this rule", "", false)
             continue
         }
-        let request = d.event.request.clone()
-        let problem = event_conditions(r.filters, request, k.kind == .GitHub, false)
+        let problem = event_conditions(r.filters, d.event.request, k.kind == .GitHub, false)
         if !problem.is_empty() { w.rule_said(d.id, r.id, problem, "", false); continue }
         if event_too_old(r, d, at) { w.rule_said(d.id, r.id, "Too old", "", false); continue }
-        let key = event_fill(r.dedupe, request, true)
+        let key = event_fill(r.dedupe, d.event.request, true)
         let digest = if key.0.is_empty() || !key.1.is_empty() { "" } else { sha256(key.0) }
         if !digest.is_empty() {
             let receipt = sha256("rule:${r.id}:$digest")
             if (w.event_receipts.find(receipt) is .Some(v) && v.expires > at) || r.recent.any({ x => x.at + 604_800_000 > at && x.digest == digest }) { w.rule_said(d.id, r.id, "Duplicate key", "", false); continue }
             w.event_receipts.put(EventReceipt { id: receipt, workspace: k.workspace.clone(), hook: k.id.clone(), delivery: d.id.clone(), at, expires: at + 604_800_000 })
         }
-        let grouped = event_fill(r.group_by, request, true)
+        let grouped = event_fill(r.group_by, d.event.request, true)
         let custom = !grouped.0.is_empty() && grouped.1.is_empty()
         let subject = if custom { sha256(grouped.0) } else if d.event.name == "webhook" { d.id.clone() } else { event_subject(k, d.event) }
         let terminal = d.event.name.ends_with(".closed") || d.event.name.ends_with(".merged")

@@ -61,7 +61,7 @@ pub fn event_request(req: http.Request, k: Hook, text: str) -> EventRequest {
     let from = req.head.headers.off.to_u64()
     let lines = std.bytes.to_str(req.rx.view_range(from, from + req.head.headers.len.to_u64())) ?? ""
     for line in lines.lines() {
-        let pos = line.find(":") catch { _ => continue }
+        let pos = line.find(":") catch { NotFound => continue }
         let name = std.text.lower(line[0..pos].trim())
         if name == k.header || event_sensitive(name) { continue }
         fields.headers.push(wire.Pair { name, value: line[pos + 1..line.len()].trim() })
@@ -132,8 +132,8 @@ pub fn event_fill(template: str, e: EventRequest, raw: bool) -> (str, str) {
     let missing: Vec<str> = []
     let pos: u64 = 0
     while pos < template.len() && out.len() < 24_000 {
-        let start = template.find_from("{{", pos) catch { _ => break }
-        let end = template.find_from("}}", start + 2) catch { _ => break }
+        let start = template.find_from("{{", pos) catch { NotFound => break }
+        let end = template.find_from("}}", start + 2) catch { NotFound => break }
         let path = template[start + 2..end].trim()
         out.push(template[pos..start].clone())
         let values = event_values(e, body, path)

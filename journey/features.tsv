@@ -1410,7 +1410,7 @@ t3.review-comments.dictate	open	Dictate a comment	Comment fields take speech.
 t3.review-comments.line	proven	Comment on a line of a diff	Select a line and write; the comment goes to the agent with path, side and line.
 t3.review-comments.on-file	proven	Comment on lines of a file	In a workspace file a selection offers Comment and Quote in the message.
 t3.review-comments.range	proven	Comment on several lines	Drag over lines; the comment covers the range and carries the code of it.
-t3.schedules.create	open	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
+t3.schedules.create	proven	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
 t3.schedules.examples	proven	Start from an example	The empty page offers ready tasks and explains how a run works.
 t3.schedules.fixed-time	proven	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
 t3.schedules.gate	proven	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
@@ -1419,9 +1419,9 @@ t3.schedules.no-bot-agents	proven	Agents of plain threads schedule work	Every ag
 t3.schedules.once	proven	Run once at a date and time	A date and time in the future; afterwards the task is done.
 t3.schedules.pause-edit-delete	proven	Pause, edit and delete a task	A switch per task, an editor, delete after a question. Deleting the bound thread deletes the task.
 t3.schedules.run-now	proven	Run a task now	Starts it at once, also when paused; the schedule stays.
-t3.schedules.send-mode	open	Queue or steer a scheduled message	A run waits for the end of the turn (queue) or goes into it (auto).
-t3.schedules.status	open	State, next run and errors	Next run as a relative time, last result (queued, running, succeeded, failed with the error), link to the thread, number of runs.
-t3.schedules.thread-modes	open	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
+t3.schedules.send-mode	proven	Queue or steer a scheduled message	A run waits for the end of the turn (queue) or goes into it (auto).
+t3.schedules.status	proven	State, next run and errors	Next run as a relative time, last result (queued, running, succeeded, failed with the error), link to the thread, number of runs.
+t3.schedules.thread-modes	proven	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
 t3.schedules.thread-panel	proven	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
 t3.schedules.webhook	proven	Start a task by webhook	Each request to a secret address runs the prompt, up to 60 a minute. The address can be copied and rotated.
 t3.schedules.webhook-age	proven	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
@@ -1939,13 +1939,13 @@ t3.widgets.card	open	Widget as a card in the thread	The thread shows the widget 
 t3.widgets.home-screen	native	Place the widget on the home screen	Android places it after a confirmation, iOS explains the steps; Settings lists all widgets with Delete.
 t3.widgets.interactive	open	Buttons, checklists and counters	Tick off and count on the home screen without opening the app, synced later; buttons open an https page, send a prompt to the thread or run a scheduled task. Taps count only for elements that kept name and place.
 t3.widgets.schedule	open	Widget updated on a schedule	An agent sets up a scheduled task that writes the widget again, for example every morning at 8.
-t3.workflows.agent-step	open	Agent step with a typed result	agent() runs a thread with brief, project, model, workspace, mode, time limit and a schema for its result; wrong data is sent back twice; a dead turn is tried once more; quiet waits for work over several turns.
+t3.workflows.agent-step	proven	Agent step with a typed result	agent() runs a thread with brief, project, model, workspace, mode, time limit and a schema for its result; wrong data is sent back twice; a dead turn is tried once more; quiet waits for work over several turns.
 t3.workflows.ask-step	proven	Ask a person inside a workflow	ask() with title, choices, a reason that can be required, data, links, kind and time limit; the answer keeps who and when.
 t3.workflows.author-skill	proven	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
 t3.workflows.cleanup	proven	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
 t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
 t3.workflows.engine	proven	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
-t3.workflows.forge-steps	open	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
+t3.workflows.forge-steps	proven	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
 t3.workflows.inbox	proven	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
 t3.workflows.invoke	proven	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
 t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for each workflow, changeable.
