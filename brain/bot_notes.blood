@@ -38,7 +38,7 @@ pub fn World.keep_bots(mut w: World) needs { Change } {
             continue
         }
         if w.bot_sent.get_view(id) is .Some(s) { if s.at + 2 * RETRY_MS > at { continue } }
-        if !w.online(b.host) || w.works_at_home(b) { continue }
+        if !w.online(b.host) || w.works_at_home(b) || w.god_moves(b.id) { continue }
         let _ = w.bot_due.remove(id)
         w.keep_bot(b)
     }

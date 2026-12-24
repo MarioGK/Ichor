@@ -59,7 +59,32 @@ pub fn World.move_of(w: World, thread: str) -> Option<Move> { w.moves.rows.get_c
 priv fn is_under_way(s: MoveStep) -> bool { s == .Packing || s == .Carrying || s == .Arriving }
 
 /// Whether the files of a thread are on their way, so that no turn may start.
-pub fn World.is_moving(w: World, thread: str) -> bool { match w.moves.find(thread) { .Some(m) => is_under_way(m.step), .None => false } }
+pub fn World.is_moving(w: World, thread: str) -> bool {
+    if w.moves.find(thread) is .Some(m) && is_under_way(m.step) { return true }
+    // All conversations of a God work in one folder.
+    let moves = false
+    if w.god_folder(thread) is .Some(god) { w.moves.rows.for_each({ id, m => if is_under_way(m.step) && id != thread && w.god_folder(id) == .Some(god.clone()) { moves = true } }) }
+    moves
+}
+
+/// The God in whose own folder a thread works.
+priv fn World.god_folder(w: World, thread: str) -> Option<str> {
+    let t = w.threads.find(thread)?
+    if t.agent.is_empty() && !t.bot.is_empty() && !w.shared_seat(t) { .Some(t.bot.clone()) } else { .None }
+}
+
+pub fn World.god_moves(w: World, god: str) -> bool {
+    let moves = false
+    w.moves.rows.for_each({ id, m => if is_under_way(m.step) && w.god_folder(id) == .Some(god.clone()) { moves = true } })
+    moves
+}
+
+/// The other conversations of a God. They go along when it moves.
+priv fn World.god_threads(w: World, t: Thread) -> Vec<str> {
+    let out: Vec<str> = []
+    if w.god_folder(t.id) is .Some(god) { w.threads.rows.for_each({ id, x => if id != t.id && x.bot == god && x.host == t.host && w.god_folder(id).is_some() { out.push(id.clone()) } }) }
+    out
+}
 
 /// Whether the messages behind the running turn wait for a move.
 pub fn World.move_holds(w: World, thread: str) -> bool { match w.moves.find(thread) { .Some(m) => m.step == .Pending || is_under_way(m.step), .None => false } }
@@ -70,7 +95,10 @@ pub fn World.move_holds(w: World, thread: str) -> bool { match w.moves.find(thre
 pub fn World.move_blocker(w: World, t: Thread) -> str needs { std.sys.Clock } {
     if w.is_room(t.id) || !t.room.is_empty() { return "A room has no files and no server of its own." }
     let place = w.place_of(t, t.branch)
-    if place is .Bot { .. } { return "The files of a God stay on the server of the God." }
+    if place is .Bot { branch, .. } {
+        if branch != "main" { return "It works on a copy of the God's files. Move the chat of the God." }
+        for id in w.god_threads(t) { if w.threads.find(id) is .Some(x) { if !x.turn.is_empty() && x.state != .Queued { return "The God still works in \"${x.title}\". Wait until it is done." } } }
+    }
     if !t.task.is_empty() { return "The quest keeps this work server and its checker on the server with their files." }
     if !t.folder.is_empty() { return "It works in the folder of another thread. Move that one." }
     if place is .Project { suite, .. } { if !suite.folder.is_empty() { return "Its project is a folder on one server, and its files stay there." } }
@@ -87,9 +115,10 @@ pub fn World.move_blocker(w: World, t: Thread) -> str needs { std.sys.Clock } {
 
 /// Every server for work with the reason why it cannot take this thread, or nothing when it can.
 pub fn World.move_targets(w: World, t: Thread) -> Vec<(Host, str)> needs { std.sys.Clock } {
+    let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let out: Vec<(Host, str)> = []
     for h in w.hosts_for(t.workspace) {
-        if h.role != .Workers || h.id == t.host { continue }
+        if h.role != role || h.id == t.host { continue }
         let why = if !w.online(h.id) { "It is not connected right now." }
             else if !w.host_ready(h.id) { "This machine is not ready." }
             else if h.paused { "It is paused and takes no new work." }
@@ -310,7 +339,7 @@ priv fn World.carry_next(mut w: World, m: Move, t: Thread) needs { Change } {
         let .Some(f) = w.files.rows.get_cloned(id) else { continue }
         if f.host != m.from || !w.reachable(f.host) { continue }
         let path = "${f.id}/${f.name}"
-        w.ship(Cargo { job, from: f.host.clone(), from_place: .Beside { thread: f.thread.clone() }, from_path: path.clone(), to: m.to.clone(), to_place: .Beside { thread: t.id.clone() }, to_path: path, size: f.size })
+        w.ship(Cargo { job, from: f.host.clone(), from_place: .Beside { thread: f.thread.clone() }, from_path: path.clone(), to: m.to.clone(), to_place: .Beside { thread: if w.god_folder(f.thread).is_some() && w.god_folder(f.thread) == w.god_folder(t.id) { f.thread.clone() } else { t.id.clone() } }, to_path: path, size: f.size })
         return
     }
     w.step_move(m.id, .Arriving)
@@ -347,7 +376,7 @@ pub fn World.move_shipped(mut w: World, id: str, error: str) needs { Change } {
 /// An attached file is on the new server. A fork shows the files of the thread that it came from, so it gets its own.
 priv fn World.file_moved(mut w: World, m: Move, id: str) needs { Change } {
     let .Some(f) = w.files.rows.get_cloned(id) else { return }
-    if f.thread == m.id {
+    if f.thread == m.id || (w.god_folder(m.id).is_some() && w.god_folder(f.thread) == w.god_folder(m.id)) {
         // Until the thread is there, its files count as being on the old server too.
         let _ = w.moves.edit(m.id, { mut x => x.moved.push(id.clone()) })
         return
@@ -401,6 +430,7 @@ pub fn World.moving_answer(mut w: World, part: str, answer: Answer) needs { Chan
     if words[3] == "pack" && m.step == .Packing {
         let l = std.json.decode<wire.Luggage>(answer.text) catch { _ => { w.fail_move(id, "${w.server_name(m.from)} sent an answer that cannot be read."); return } }
         let files = w.files_to_move(id, m.from)
+        if w.threads.rows.get_cloned(id) is .Some(t) { for x in w.god_threads(t) { for f in w.files_to_move(x, m.from) { if !files.contains(f) { files.push(f.clone()) } } } }
         let _ = w.moves.edit(id, { mut x =>
             x.luggage = l.clone()
             x.files = files.clone()
@@ -437,11 +467,15 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     // `Left` lets the server delete the folder after two weeks, so never for one that is in use.
     if w.reachable(m.from) && !nothing && !same { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone() }, "moving:${m.id}:${m.key}:left") }
     let branch = if nothing { "" } else if !a.branch.is_empty() { a.branch.clone() } else { w.own_branch(t) }
-    w.change_server(m.id, m.to, branch)
+    if w.god_folder(m.id) is .Some(god) {
+        for x in w.god_threads(t) { w.change_server(x, m.to, match w.threads.find(x) { .Some(y) => y.branch.clone(), .None => "" }) }
+        let _ = w.bots.edit(god, { mut b => b.host = m.to.clone() })
+        w.change_server(m.id, m.to, t.branch)
+    } else { w.change_server(m.id, m.to, branch) }
     // The setup command makes what Git ignores, such as installed packages.
     if !nothing && w.has_setup(t.project) { w.set_pref(.Thread(m.id.clone()), "move.setup", "1") }
     for f in m.moved {
-        if w.reachable(m.from) { w.look(m.from, .Beside { thread: m.id.clone() }, .Files { work: .Drop { path: f.clone() } }, "gone:$f") }
+        if w.reachable(m.from) { w.look(m.from, .Beside { thread: match w.files.find(f) { .Some(x) => x.thread.clone(), .None => m.id.clone() } }, .Files { work: .Drop { path: f.clone() } }, "gone:$f") }
         let _ = w.files.edit(f, { mut x => x.host = m.to.clone() })
     }
     let lines: Vec<str> = [if same { "The folder of this thread is back on $new, as in the safe copy from ${ago_text(now(), m.safe)}. What changed after that is lost." } else { "This thread moved from $old to $new${if m.safe > 0 { ". $old does not answer, so the files are those of the safe copy from ${ago_text(now(), m.safe)}" } else if nothing { "" } else { ", with everything that was not committed or pushed" }}." }]

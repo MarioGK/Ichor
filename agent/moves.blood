@@ -52,12 +52,17 @@ priv fn home_of(setup: Setup, place: wire.Place, pin: bool = false) -> Home need
             check_id(thread)?
             Home { path: "${setup.data}/scratch/$thread", thread: thread.clone(), lock: "scratch-$thread" }
         }
+        .Bot { bot, branch } if branch == "main" => {
+            check_id(bot)?
+            Home { path: "${setup.data}/bots/$bot/repo", thread: "god-$bot", lock: "bot-$bot" }
+        }
         _ => fail Refused { text: "This folder stays with its server." }
     }
 }
 
 /// Whether the folder of a thread is gone, although a turn worked in it and nobody cleaned it up.
 pub fn is_gone(setup: Setup, place: wire.Place) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if place is .Bot { .. } { return false }
     let home = home_of(setup, place) catch { Refused { .. } => return false }
     // Threads that share the checkout of their project have one name in every project.
     if has(home.path) || read_note(setup, "used", home.thread).path != home.path { return false }
@@ -70,6 +75,7 @@ pub fn is_gone(setup: Setup, place: wire.Place) -> bool needs { std.sys.Fs, std.
 
 /// Remembers that work happened in a folder.
 pub fn note_used(setup: Setup, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
+    if place is .Bot { .. } { return }
     let home = home_of(setup, place) catch { Refused { .. } => return }
     if read_note(setup, "used", home.thread).path != home.path { let _ = try write_note(setup, "used", home.thread, MoveNote { at: wall_ms(), path: home.path.clone() }) }
 }

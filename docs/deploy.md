@@ -210,7 +210,8 @@ Then limit both in Ichor. Without that a server takes the work of all workspaces
 3. For a server that is there already, open it, tick its workspace under **Workspaces** and save.
 4. **Settings → Workspaces →** the workspace shows its servers, with **Only this workspace** or **Shared with**.
 
-A God stays on the server where it was made. A server for work can take over threads of another one with **Move**.
+A God that lives on a shared server moves with all its conversations and its memory: open its chat, then **Continue on another
+server** in the menu. Threads of its party move in the same way.
 
 ### In a container
 
@@ -233,6 +234,8 @@ podman build --target bots -t ichor-bots -f ~/ichor/image/Containerfile ~/ichor/
 ~/ichor/image/up.sh bots:$name
 podman logs --follow ichor-bots-$name
 ```
+
+Building the image takes some minutes. The log of the agent itself is on the page of the server in Ichor.
 
 For the next workspace write its token into `secrets/bots-<name>/bots-token`, add `bots:<name>` to `ICHOR_BOTS`, and run
 `up.sh bots:<name>`. The agent installs itself from Ichor and updates itself. To start all these containers with the machine, once:

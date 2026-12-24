@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Creates the four containers of Ichor on a Mac with Apple's `container`, or replaces the ones that are named:
 # `up.sh [builder] [accounts] [brain] [bots] [bots:NAME]...`. Everything that must last is in volumes and in ~/ichor. See
 # docs/deploy.md. `bots:acme` is a bot server of its own, with the volume ichor-bots-acme and the folder secrets/bots-acme.
@@ -12,7 +12,7 @@ root="$HOME/ichor"
 # are the most that each of them gets. ICHOR_CONTAINER is `podman` on Linux.
 . "$root/settings"
 common=(-d -l homelab.autostart=true)
-if [[ ${ICHOR_CONTAINER:-} == podman ]]; then common+=(--restart always); fi
+if [[ ${ICHOR_CONTAINER##*/} == podman ]]; then common+=(--restart always); fi
 container() { command "${ICHOR_CONTAINER:-container}" "$@"; }
 
 replace() {
@@ -21,6 +21,8 @@ replace() {
 }
 
 all="builder ${ICHOR_ACCOUNTS:+accounts }brain ${ICHOR_BOTS:-bots}"
+# A machine without a brain has only bot servers.
+if [[ -z ${ICHOR_LISTEN:-} ]]; then all=${ICHOR_BOTS:-bots}; fi
 for list in "${@:-$all}"; do for name in $list; do
     [[ $name =~ ^(builder|accounts|brain|bots|bots:[a-z0-9-]+)$ ]] || { echo "There is no part named $name." >&2; exit 1; }
     part=${name/:/-}
