@@ -15,7 +15,7 @@ Settings, Other apps shows the address and the steps for each app. A sign-in las
 | Level | What it means |
 |---|---|
 | Read only | Reads projects, threads and models |
-| Supervised, Auto-accept edits, Auto | Also starts threads and writes to them. No thread that it works with may do more than the level |
+| Own threads | Also starts threads and goes on with them. It cannot write to threads that it did not start |
 | Full access | Also projects, routines, missions and the pages |
 
 An app below full access changes things through the named operations. `/mcp?tools=short` offers `search_tool`, `explain_tool` and `execute_tool`. Each search page contains up to 15 tools. Forge operations require the Noe `thread` id for the project. Use `review_thread` to identify a conversation on the pull request itself.
