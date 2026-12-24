@@ -12,7 +12,7 @@ priv struct ReleaseCheck { current: str, available: str = "", notes: str = "", s
 pub fn World.ops_updating(w: World) -> bool needs { std.sys.Clock } {
     let at = now()
     let busy = !w.release_queue.is_empty()
-    w.asked_update.for_each({ id, sent => if sent + 600_000 > at && w.hosts.has(id) { busy = true } })
+    w.asked_update.for_each({ id, sent => if sent + 600_000 > at { if w.hosts.find(id) is .Some(h) { if w.update_problem(h).is_empty() { busy = true } } } })
     w.looks.for_each({ _, x => if x.part.starts_with("setup-provider:") { busy = true } })
     busy
 }
@@ -40,6 +40,8 @@ priv fn World.ops_version_state(w: World, host: Host) -> str needs { std.sys.Clo
     if w.release_queue.contains(host.id) { return "Waiting for provider and service operations" }
     let asked = w.asked_update.get_cloned(host.id) ?? 0
     if asked == 0 { return "Version differs" }
+    let problem = w.update_problem(host)
+    if !problem.is_empty() { return "Version unchanged · $problem" }
     if asked + 600_000 > now() { return "Installing · waiting for reconnection" }
     "Version unchanged · retry available"
 }
@@ -142,13 +144,32 @@ pub fn World.send_queued_updates(mut w: World, at: u64) needs { Change } {
             w.touch("updates")
             continue
         }
-        if !w.online(id) || w.runs_on(id) { continue }
+        if !w.online(id) || w.runs_on(id) || (w.update_after.get_cloned(id) ?? 0) > at { continue }
         let pending = false
         w.looks.for_each({ _, x => if x.host == id { pending = true } })
         if pending { continue }
         let _ = w.release_queue.remove(id)
         w.asked_update.insert(id.clone(), at)
-        let _ = w.order(id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+        let order = w.order(id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+        w.release_orders.insert(id.clone(), (order, since))
         w.touch("updates")
     }
+}
+
+/// The server had work that the brain does not see, for example an open browser. It stays in the line and is asked again.
+pub fn World.update_declined(mut w: World, host: str, order: str) needs { std.sys.Clock } {
+    let .Some(sent) = w.release_orders.get_cloned(host) else { return }
+    if sent.0 != order { return }
+    let _ = w.release_orders.remove(host)
+    let _ = w.asked_update.remove(host)
+    w.update_after.insert(host.clone(), now() + 5_000)
+    w.release_queue.insert(host.clone(), sent.1)
+    w.touch("updates")
+}
+
+/// Why a server is back on its old version: the new one did not start, or could not be fetched. Empty when nothing failed.
+/// The words of an earlier failure stay until an update works, so a new try has some seconds first.
+pub fn World.update_problem(w: World, h: Host) -> str needs { std.sys.Clock } {
+    let asked = w.asked_update.get_cloned(h.id) ?? 0
+    if asked == 0 || h.version == w.version || asked + 15_000 > now() || !w.online(h.id) { "" } else { h.about.problem.clone() }
 }

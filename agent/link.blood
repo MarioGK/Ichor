@@ -232,7 +232,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .Cancel { order: other } => cancel_order(crew.setup, other)
         .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
-        .Update { version, mirror } => update_to(crew, version, mirror)
+        .Update { version, mirror } => update_to(crew, id, version, mirror)
         .Programs { mark, choices } => crew.keep_programs(mark, choices)
         .Service { what } => service_step(crew, what)
         .Routes { urls } => new_routes(crew, urls)
@@ -248,17 +248,23 @@ priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std
 }
 
 /// Leaves the place to another version. The service sees the file, installs that version and starts it. The brain asks
-/// only while nothing runs here, and work that arrived in the meantime goes first.
-priv fn update_to(crew: Crew, version: str, mirror: str) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+/// only while nothing runs here. Work that arrived in the meantime goes first, and then the brain hears that it has to ask again.
+priv fn update_to(crew: Crew, order: str, version: str, mirror: str) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
     if version.len() != 64 { return }
     for i in 0..version.len() { if std.enc.hex_nibble(version.byte(i)).is_none() { return } }
     if !mirror.is_empty() && (!mirror.starts_with("https://") || mirror.contains("\n") || mirror.contains("\r") || mirror.contains("@") || mirror.contains("?")) { return }
-    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() { return }
+    // The answer of a question leaves before the question is over, so the brain can ask for the update in between.
+    for _ in 0..30 { if crew.asking.load(.Acquire) == 0 { break }; std.sys.Clock.sleep(ms(50)) }
+    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() {
+        Report.say(.Answer { order: order.clone(), error: "This server still has work, so it did not update." })
+        return
+    }
     let request = if mirror.is_empty() { version.clone() } else { "$version\n$mirror" }
     std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(request)) catch {
         e => {
             std.sys.Stdio.eprintln("The update cannot be written down: $e")
+            Report.say(.Answer { order: order.clone(), error: "The update cannot be written down: $e" })
             return
         }
     }

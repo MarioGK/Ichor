@@ -17,8 +17,9 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
         if ops_commit(w.version) && ops_commit(h.version) && h.version != w.version {
             let asked = w.asked_update.get_cloned(h.id) ?? 0
             let expired = asked > 0 && asked + 600_000 <= now()
-            let busy = if w.release_queue.contains(h.id) { "Waiting for other work" } else if asked > 0 && !expired { "Installing" } else { "" }
-            out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy, failed: if expired { "The agent did not reconnect on the new release." } else { "" } })
+            let problem = w.update_problem(h)
+            let busy = if w.release_queue.contains(h.id) { "Waiting for other work" } else if asked > 0 && !expired && problem.is_empty() { "Installing" } else { "" }
+            out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy, failed: if !problem.is_empty() { problem } else if expired { "The agent did not reconnect on the new release." } else { "" } })
         }
         if !w.activity_plan(h.id).checks { continue }
         for o in h.offers {

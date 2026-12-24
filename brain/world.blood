@@ -163,6 +163,10 @@ pub struct World {
     pub prepares: Set<str> = Set.new(),
     pub asked_prepare: Map<str, u64> = Map.new(),
     pub release_queue: Map<str, u64> = Map.new(),
+    /// The last order to update, by server, and since when the update is wanted.
+    pub release_orders: Map<str, (str, u64)> = Map.new(),
+    /// A server that had work is not asked again before this time.
+    pub update_after: Map<str, u64> = Map.new(),
     pub track: OpsTrack = OpsTrack {},
     /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
     pub connecting: ConnectionState = ConnectionState {},

@@ -226,6 +226,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             .Opens { thread, url } => w.shell_opens(host, thread, url)
             .Picture { turn, title, picture } => w.browser_picture(host, turn, title, picture)
             .Answer { order, text, error } => {
+                w.update_declined(host, order)
                 // A server only answers what it was asked itself.
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {
                     let _ = w.looks.remove(order)

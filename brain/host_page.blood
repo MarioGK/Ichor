@@ -106,7 +106,7 @@ pub fn World.version_words(w: World, x: Host) -> (str, bool) needs { std.sys.Clo
     if !w.online(x.id) { return ("It is behind this Ichor, and updates when it is back.", false) }
     if x.about.os.is_empty() || x.about.updates {
         if asked == 0 { return if w.drains(x.id) { ("It is behind this Ichor. It takes no new work until what runs has ended, and then it updates.", false) } else { ("It is behind this Ichor, and updates as soon as nothing runs there.", false) } }
-        if asked + 180_000 > now() { return ("It installs the version of this Ichor now.", false) }
+        if asked + 180_000 > now() && w.update_problem(x).is_empty() { return ("It installs the version of this Ichor now.", false) }
         let why = if x.about.problem.is_empty() { "" } else { " ${x.about.problem}" }
         return ("The update did not work ${ago(asked, now())}.$why Ichor tries again every ten minutes, and Update now tries at once.", true)
     }

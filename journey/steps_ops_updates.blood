@@ -57,8 +57,10 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         nap(100)
     }
     if !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").starts_with("$tools/opencode/") { fail Fault.Wrong("The managed executable is missing") }
+    // OpenCode can take its time to arrive, so the release has a time of its own.
+    by = ticks() + 120_000
     while (std.sys.Fs.read_text("$root/current") ?? "").trim() != target {
-        if ticks() > by { fail Fault.Wrong("The approved release failed to activate") }
+        if ticks() > by { fail Fault.Wrong("The approved release failed to activate. Result: ${std.sys.Fs.read_text("$root/update-result") ?? "none"} Asked: ${std.sys.Fs.exists("$root/update") ?? false} Log: ${last_part(std.sys.Fs.read_text("$home/service.log") ?? "")}") }
         nap(200)
     }
     b.open("${w.origin}/settings/updates")?
@@ -68,3 +70,5 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("Everything is up to date")?
     b.proves("t3.update.everything")
 }
+
+priv fn last_part(text: str) -> str { text[text.floor_char_boundary(text.len() - std.num.min(text.len(), 800))..text.len()].clone() }
