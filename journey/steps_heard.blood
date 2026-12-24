@@ -177,7 +177,7 @@ priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("composer.text", "Pier address: pier@example.org")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Waiting for a server", "#head")?
-    b.wait_for("a visible status has an edge and the workspace a frame", "[...document.querySelectorAll('.dot')].some(e=>e.checkVisibility() && getComputedStyle(e).borderTopStyle==='solid') && getComputedStyle(document.querySelector('#side [data-here]')).outlineStyle==='solid'")?
+    b.wait_for("a visible status has an edge and the workspace a frame", "[...document.querySelectorAll('#head .badge')].some(e=>e.checkVisibility() && e.innerText.includes('Waiting for a server') && getComputedStyle(e).borderTopStyle==='solid') && getComputedStyle(document.querySelector('#side [data-here]')).outlineStyle==='solid'")?
     b.wait_for("a real address stays masked", "[...(CSS.highlights.get('private')??[])].some(range=>{const r=new Range();r.setStart(range.startContainer,range.startOffset);r.setEnd(range.endContainer,range.endOffset);const s=getComputedStyle(r.startContainer.parentElement,'::highlight(private)');return r.toString()==='pier@example.org' && r.getBoundingClientRect().width>0 && (s.color==='rgba(0, 0, 0, 0)' || s.color===s.backgroundColor) && s.backgroundColor!=='rgba(0, 0, 0, 0)'})")?
     b.press("Control+f")?
     b.fill("find.text", "harbor")?

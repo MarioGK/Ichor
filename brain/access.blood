@@ -670,6 +670,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/stand/never|open|unarchive|wake", "threads.write", "Changed a thread")
         rule("POST /t/*/lost/check|choose|without", "threads.write", "Changed a thread")
         rule("POST /t/*/move/open|adopt|start|keep|again|dismiss", "threads.write", "Changed a thread")
+        rule("POST /t/*/move/answers", "threads.read", "")
         rule("POST /t/*/place/project|again", "threads.write")
         rule("POST /t/*/place/to-project|loose", "threads.write", "Changed the project of a thread")
         rule("POST /t/*/place/to-project/*", "threads.write", "Changed the project of a thread")

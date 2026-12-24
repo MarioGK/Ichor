@@ -317,7 +317,7 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str, prepared: 
     if !name.starts_with("ichor/") || !(name.contains("museum") || name.contains("hour") || name.contains("open")) { fail Fault.Wrong("$name does not say what the task is") }
     open_panel(mut b, "changes")?
     b.see(name, "git.branch")?
-    b.see("over feature/lighthouse", ".git-counts")?
+    b.see("same as feature/lighthouse", ".git-counts")?
     close_panel(mut b)?
     b.proves("t3.worktrees.branch-from-title")
     b.open("${w.origin}/p/$project")?

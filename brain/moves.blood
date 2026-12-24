@@ -623,6 +623,8 @@ pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             w.ask_over(t)
             return .Draw(w.draw_move_box(t).into_str())
         }
+        // The dialog is on the page now. What a linked Ichor answered before that had no place to be shown.
+        "answers" => return .Draw(w.draw_over_list(t).into_str())
         "start" => {
             let to = q.field("server")
             let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, q.field("project-$to"), q.field("go") == "on") } else { w.start_move(t, to, q.user, "", q.field("go") == "on", q.field("wipe") == "on") }
@@ -656,7 +658,7 @@ priv fn World.draw_move_box(w: World, t: Thread) -> http.SafeHtml needs { std.sy
     let why = w.move_blocker(t)
     if !why.is_empty() { kit.say(mut h, "muted", why) } else { w.move_form(mut h, t) }
     kit.end(mut h)
-    kit.elem(mut h, "i", [("data-init", "document.getElementById('move-thread').showPopover() /* ${random_hex(4)} */")], "")
+    kit.elem(mut h, "i", [("data-init", "document.getElementById('move-thread').showPopover(); document.getElementById('move-over') && @post('/t/${t.id}/move/answers') /* ${random_hex(4)} */")], "")
     kit.end(mut h)
     h.finish()
 }
