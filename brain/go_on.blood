@@ -3,6 +3,7 @@
 namespace brain
 
 priv const GO_ON: str = "Go on where you stopped. Your last turn was cut off, so a command or another action that it began may have finished, or may still run. Before you do something again that changes anything, look whether it already happened. If you cannot tell, say so and do not repeat it. Work that you had in the background is gone."
+pub fn World.go_on_words(w: World) -> str { GO_ON.clone() }
 /// So often in a row, for a turn that brings its own server down.
 priv const GO_ON_TIMES: u64 = 3
 /// The server that stopped has to come back first.

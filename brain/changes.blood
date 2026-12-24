@@ -3,7 +3,7 @@ namespace brain
 
 /// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
 /// `World.work_panel`.
-pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser")] }
+pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("agents", "Subagents")] }
 
 /// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
 pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
@@ -71,6 +71,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     kit.end(mut h)
     kit.div(mut h, "panel-body")
     if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
+    else if tab == "agents" && a.thread is .Some(t) { w.team_panel(mut h, t, mut on) }
     else if a.thread is .Some(t) {
         if tab == "changes" && t.project.is_empty() && t.bot.is_empty() && t.host.is_empty() {
             kit.empty(mut h, "No repository", "This thread belongs to no project and no bot, so there are no changes to show.")
@@ -104,7 +105,7 @@ priv fn World.choose_thread(w: World, mut h: http.HtmlBuf, a: About, q: Req, tab
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
         let here = match a.kind { "bot" => t.bot == a.id, "project" => t.project == a.id, _ => t.workspace == q.workspace }
-        if here && !t.settled && !t.host.is_empty() && (tab != "changes" || !t.project.is_empty() || !t.bot.is_empty()) { found.push(t.clone()) }
+        if here && !t.settled && !w.is_child(t.id) && !t.host.is_empty() && (tab != "changes" || !t.project.is_empty() || !t.bot.is_empty()) { found.push(t.clone()) }
     })
     if found.is_empty() {
         kit.empty(mut h, "$name of a thread", "Each thread has a folder of its own. Threads that have worked on a server are listed here.")

@@ -68,7 +68,8 @@ pub fn World.say(mut w: World, thread: str, author: Author, from: str, text: str
     // An archived thread takes no messages, from nobody. Whoever can be told is told before.
     if t.is_archived() { return }
     if w.room_say(thread, author, from, text, files) { return }
-    if t.turn.is_empty() {
+    // While a person has the thread, nobody else wakes it.
+    if t.turn.is_empty() && (author == .Person || w.taken_by(thread).is_empty()) {
         w.start_turn(thread, author, from, text, files)
         return
     }
@@ -222,7 +223,7 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
     }
     if w.projects.find(t.project) is .Some(p) {
         // Files and changes can be looked at before the first turn gave the thread its branch.
-        return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: if branch.is_empty() { "noe/${t.id}" } else { branch.clone() } }
+        return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { "noe/${t.id}" } else { branch.clone() } }
     }
     .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }
@@ -236,6 +237,7 @@ pub fn World.stop(mut w: World, thread: str) needs { Change } {
         return
     }
     let _ = w.order(turn.host, .Stop { turn: turn.id.clone() })
+    if turn.stop_asked == 0 { let _ = w.turns.edit(turn.id, { mut x => x.stop_asked = now() }) }
 }
 
 /// Hands a waiting message to the running turn right now.
@@ -246,12 +248,13 @@ pub fn World.steer(mut w: World, thread: str, waiting: str) needs { Change } {
     if turn.state == .Queued { return }
     for q in t.queue {
         if q.id != waiting { continue }
-        let order = w.order(turn.host, .Steer { turn: turn.id.clone(), text: w.spell(t, q.text) })
+        let (images, files) = w.files_for(q.files, turn.host)
+        let order = w.order(turn.host, .Steer { turn: turn.id.clone(), text: w.spell(t, q.text), images, files })
         let item = new_id("it")
         w.looks.insert(order, Look { part: "steer:$thread:$item", host: turn.host.clone() })
         w.add_item(Item {
             id: item, thread: thread.clone(), turn: turn.id.clone(), n: w.next_n(thread), author: q.author,
-            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), at: now(),
+            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), steer: .Waits, at: now(),
         })
     }
     w.unqueue(thread, waiting)
@@ -278,8 +281,16 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             w.keep_session(turn, session, "")
             w.touch("head:${t.thread}")
         }
-        .Partial { turn, item, kind, text } => {
+        .Partial { turn, item, kind, text, helper } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
+            if !helper.is_empty() {
+                let .Some(place) = w.helper_place(t.thread, helper) else { return true }
+                let key = item_key(place.1, item)
+                let fresh = !w.partial.contains(key)
+                w.partial.insert(key.clone(), Partial { thread: place.0.clone(), turn: place.1.clone(), kind, text: text.clone() })
+                w.touch(if fresh { "turn:${place.1}" } else { "item:$key" })
+                return true
+            }
             let key = item_key(turn, item)
             let fresh = !w.partial.contains(key)
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
@@ -287,13 +298,14 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
+            let (thread, turn) = if item.helper.is_empty() { (t.thread.clone(), turn.clone()) } else { w.helper_place(t.thread, item.helper) ?? return true }
             let key = item_key(turn, item.id)
             let _ = w.partial.remove(key)
             let old = w.items.rows.get_cloned(key)
-            let n = match old { .Some(o) => o.n, .None => w.next_n(t.thread) }
+            let n = match old { .Some(o) => o.n, .None => w.next_n(thread) }
             let at = match old { .Some(o) => o.at, .None => now() }
             w.add_item(Item {
-                id: key, thread: t.thread.clone(), turn: turn.clone(), n, author: .Model, kind: item.kind, text: item.text.clone(),
+                id: key, thread, turn, n, author: .Model, kind: item.kind, text: item.text.clone(),
                 tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed, at,
             })
         }
@@ -308,6 +320,8 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
                 })
             }
         }
+        .Helper { turn, helper } => { if w.own_turn(host, turn) is .Some(t) { w.on_helper(t, helper) } }
+        .Aside { turn, work, waits, person } => { if w.own_turn(host, turn) is .Some(t) { w.on_aside(t, work, waits, person) } }
         _ => return false
     }
     true
@@ -360,8 +374,11 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
             kind: if end.result == .Failed { .Failure } else { .Notice }, text: end.error.clone(), at,
         })
     }
+    let _ = w.asides.remove(id)
+    w.steers_unsure(turn.thread, id)
     let retry = state == .Quota && end.retry_at > 0
     let hold = w.move_holds(turn.thread)
+    let taken = !w.taken_by(turn.thread).is_empty()
     let next: Option<Waiting> = .None
     let _ = w.threads.edit(turn.thread, { mut x =>
         x.turn = ""
@@ -373,7 +390,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         // Stopping also holds the queue, so that a person can change it first.
         if !retry && !hold {
             next = take_chosen(mut x)
-            if next is .None && state != .Stopped { next = take_waiting(mut x.queue) }
+            if next is .None && state != .Stopped { next = next_waiting(mut x, taken, at) }
         }
     })
     w.touch("side")
@@ -385,14 +402,14 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         w.retry_later(turn.thread, id, w.next_try(turn, end.retry_at * 1000))
         return
     }
-    if next is .Some(q) { w.start_turn(turn.thread, q.author, q.from, q.text, q.files) }
+    if next is .Some(q) { w.start_waiting(turn.thread, q) }
     if end.cut_off { w.note_cut(id) } else if state == .Finished { w.note_whole(turn.thread) }
     w.dispatch()
 }
 
 /// The next message of a queue. News from agents that arrived together becomes one message, so that a bot reads all of
 /// it in one turn.
-priv fn take_waiting(mut queue: Vec<Waiting>) -> Option<Waiting> {
+pub fn take_waiting(mut queue: Vec<Waiting>) -> Option<Waiting> {
     let first = (try queue.remove(0)).ok()?
     if first.author == .Person { return .Some(first) }
     while queue.len() > 0 && queue[0].author != .Person {

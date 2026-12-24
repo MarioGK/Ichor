@@ -72,6 +72,44 @@ priv fn app_name(program: str, command: str) -> str {
     program.clone()
 }
 
+/// A program and everything that it started, by the parent of each one. A command that a provider runs in a session of its own is
+/// still in it.
+priv fn family_of(root: u64) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
+    let all: Vec<(u64, u64)> = []
+    if std.os.target() is .Linux {
+        for e in std.sys.Fs.list("/proc") ?? [] {
+            if e.name.is_empty() || !is_digit(e.name.byte(0)) { continue }
+            all.push((std.num.parse_u64(e.name) ?? 0, meminfo(read_proc("/proc/${e.name}/status"), "PPid:") / 1024))
+        }
+    } else {
+        let c = std.sys.command("ps")
+        c.args = ["-axo", "pid=,ppid="]
+        if (try std.sys.Process.run_status(c)).ok() is .Some(out) {
+            for line in out.stdout.lines() {
+                let w = words(line)
+                if w.len() == 2 { all.push((std.num.parse_u64(w[0]) ?? 0, std.num.parse_u64(w[1]) ?? 0)) }
+            }
+        }
+    }
+    let family: Set<u64> = Set.new()
+    let _ = family.insert(root)
+    let grew = true
+    while grew {
+        grew = false
+        for p in all { if p.0 > 1 && family.contains(p.1) && family.insert(p.0) { grew = true } }
+    }
+    family.items()
+}
+
+/// Ends everything that a program started, before the program itself. Claude Code gives each command a session of its own, so
+/// ending the group of the program would leave them running.
+pub fn end_commands(root: u64) needs { std.sys.Fs, std.sys.Process } {
+    let c = std.sys.command("kill")
+    c.args = ["-9"]
+    for p in family_of(root) { if p != root { c.args.push("$p") } }
+    if c.args.len() > 1 { let _ = try std.sys.Process.run_status(c) }
+}
+
 /// The memory of a program and everything that it started, without what they share.
 pub fn tree_memory(root: u64) -> u64 needs { std.sys.Fs } {
     let all: Vec<(u64, u64, u64)> = []

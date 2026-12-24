@@ -1,0 +1,224 @@
+/// How the page of a thread shows the threads that it started: a line in the conversation, a bar above the composer while they
+/// work, and the tab Subagents of the right panel.
+namespace brain
+
+/// Shown at once in the panel. The others are one click away.
+priv const TEAM_FIRST: u64 = 6
+
+/// "claude/haiku · 2 min"
+priv fn World.team_facts(w: World, t: Thread) -> str needs { std.sys.Clock } {
+    let facts: Vec<str> = []
+    if !t.agent.is_empty() { facts.push(w.name_from(t.agent)) }
+    facts.push(if t.model.is_empty() { t.provider.title() } else { t.model.clone() })
+    let run = match w.children.find(t.id) { .Some(c) => if c.run.is_empty() { t.turn.clone() } else { c.run.clone() }, .None => t.turn.clone() }
+    if w.turns.find(run) is .Some(x) { if x.queued > 0 { facts.push(kit.ago(x.queued, now())) } }
+    else if w.newest_turn(t.id) is .Some(x) { if x.ended > x.queued { facts.push(long_words(x.ended - x.queued)) } }
+    std.text.join(facts, " · ")
+}
+
+priv fn long_words(ms: u64) -> str {
+    let s = ms / 1000
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else { "${s / 3600} h" }
+}
+
+priv fn World.team_word(w: World, t: Thread) -> str {
+    if !w.open_asks(t.id).is_empty() { return "Needs input" }
+    if t.turn.is_empty() && t.state == .Idle && w.busy_children(t.id) > 0 { return "Waits for subagents" }
+    if t.state == .Idle { if w.newest_turn(t.id) is .Some(x) { if x.state == .Stopped { return "Stopped" } } }
+    if t.state == .Idle { "Done" } else { word_of(t) }
+}
+
+priv fn World.team_tone(w: World, t: Thread) -> kit.Tone {
+    if !w.open_asks(t.id).is_empty() { return .Ask }
+    if t.state == .Idle && w.is_at_work(t.id) { return .Busy }
+    if t.state == .Idle { return .Good }
+    tone_of(t)
+}
+
+/// The line in a conversation about a subagent, or about a thread that was started there.
+pub fn World.draw_about(w: World, mut h: http.HtmlBuf, i: Item) {
+    let .Some(t) = w.threads.rows.get_cloned(i.about) else {
+        kit.say(mut h, "muted small", "${i.text} (gone)")
+        return
+    }
+    let child = w.is_child(t.id)
+    kit.div(mut h, "about")
+    if child { kit.dot(mut h, w.team_tone(t), w.team_word(t)) } else { kit.icon(mut h, "chat/blue") }
+    kit.elem(mut h, "span", [("class", "muted")], if !child { "Created thread" } else if w.is_helper(t.id) { "Subagent of ${t.provider.title()}" } else { "Subagent" })
+    kit.elem(mut h, "b", [("class", "grow name")], t.title)
+    if child { kit.elem(mut h, "span", [("class", "muted small team-word")], w.team_word(t)) }
+    kit.button(mut h, "about.open", if child { "Open" } else { "Open chat" }, "", .Ghost, .Go("/t/${t.id}"))
+    kit.end(mut h)
+}
+
+/// Above the composer, while something works for this thread.
+pub fn World.team_bar(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let agents: u64 = 0
+    let asks = false
+    for x in w.team(t.id) {
+        if w.is_at_work(x.id) { agents += 1 }
+        if !w.open_asks(x.id).is_empty() { asks = true }
+    }
+    let others = w.aside_of(t).work.count({ x => x.kind != "agent" })
+    if agents + others == 0 && !asks { return }
+    let words: Vec<str> = []
+    if agents > 0 { words.push(if agents == 1 { "1 subagent works" } else { "$agents subagents work" }) }
+    if others > 0 { words.push(if others == 1 { "1 command runs in the background" } else { "$others commands run in the background" }) }
+    if asks { words.push("a subagent needs you") }
+    kit.div(mut h, "line queue-bar")
+    kit.dot(mut h, if asks || w.aside_of(t).person { .Ask } else { .Busy }, "Working")
+    kit.elem(mut h, "span", [("class", "grow")], std.text.join(words, ", "))
+    kit.open(mut h, "a", [("class", "btn ghost"), ("href", "?panel=agents"), ("data-c", "team.show")])
+    h.text("Show")
+    kit.close(mut h, "a")
+    kit.end(mut h)
+}
+
+/// The tab Subagents.
+pub fn World.team_panel(w: World, mut h: http.HtmlBuf, t: Thread, mut on: Vec<str>) needs { std.sys.Clock } {
+    on.push("team:${t.id}")
+    h.safe(w.draw_team(t.id))
+}
+
+pub fn World.draw_team(w: World, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "team"), ("class", "stack")])
+    let all = w.team(thread)
+    all.reverse()
+    let aside = match w.threads.rows.get_cloned(thread) { .Some(t) => w.aside_of(t), .None => AsideWork { thread: thread.clone() } }
+    let commands = aside.work.filter { x => x.kind != "agent" }
+    if all.is_empty() && commands.is_empty() { kit.empty(mut h, "No subagents", "When a model gives a part of its work to another one, you see it here: what it does, and what came out of it.") }
+    if !all.is_empty() {
+        let busy = all.count({ t => w.is_at_work(t.id) })
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "muted small grow")], if busy == 0 { "None works right now" } else { "$busy of ${all.len()} at work" })
+        if busy > 0 { kit.button(mut h, "team.stop-all", "Stop all", "stop", .Ghost, .Sure { url: "/t/$thread/stop-team", question: "Stop all of them?" }) }
+        kit.end(mut h)
+        kit.div(mut h, "list")
+        for i in 0..std.num.min(all.len(), TEAM_FIRST) { w.team_row(mut h, thread, all[i]) }
+        kit.end(mut h)
+        if all.len() > TEAM_FIRST {
+            // It opens in place and stays open while the list is drawn again.
+            kit.open(mut h, "details", [("id", "team-more"), ("class", "team-more"), ("data-preserve-attr", "open")])
+            kit.open(mut h, "summary", [("data-c", "team.more")])
+            h.text("Show ${all.len() - TEAM_FIRST} more")
+            kit.close(mut h, "summary")
+            kit.div(mut h, "list")
+            for i in TEAM_FIRST..all.len() { w.team_row(mut h, thread, all[i]) }
+            kit.end(mut h)
+            kit.close(mut h, "details")
+        }
+    }
+    if !commands.is_empty() {
+        kit.elem(mut h, "h3", [], "In the background")
+        for x in commands {
+            kit.open(mut h, "div", [("class", "card aside-work"), ("id", "aside-${x.id}")])
+            kit.div(mut h, "line")
+            kit.dot(mut h, if aside.person { .Ask } else { .Busy }, "Running")
+            kit.elem(mut h, "b", [("class", "grow")], x.title)
+            kit.elem(mut h, "span", [("class", "muted small")], "${aside_word(x.kind)}${if x.since > 0 { " · ${kit.ago(x.since, now())}" } else { "" }}")
+            kit.button(mut h, "aside.stop", "Stop", "stop", .Icon, .Post("/t/$thread/stop-work/${x.id}"))
+            kit.end(mut h)
+            kit.elem(mut h, "pre", [("class", "aside-output")], if x.output.trim().is_empty() { "No output yet" } else { x.output })
+            kit.end(mut h)
+        }
+        if aside.waits { kit.say(mut h, "muted small", if aside.person { "The model waits until you have done this." } else { "The model goes on when this is done." }) }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread) needs { std.sys.Clock } {
+    kit.open(mut h, "div", [("class", "line team-row"), ("id", "team-${t.id}")])
+    kit.dot(mut h, w.team_tone(t), w.team_word(t))
+    kit.open(mut h, "a", [("class", "grow"), ("href", "/t/${t.id}"), ("data-c", "team.open")])
+    kit.elem(mut h, "span", [("class", "name")], t.title)
+    kit.elem(mut h, "span", [("class", "muted small")], "${w.team_word(t)} · ${w.team_facts(t)}")
+    kit.close(mut h, "a")
+    if w.is_at_work(t.id) { kit.button(mut h, "team.stop", "Stop", "stop", .Icon, .Post("/t/$parent/stop-child/${t.id}")) }
+    kit.end(mut h)
+}
+
+/// The way back to the thread that a subagent works for, below its title.
+pub fn World.parent_line(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if !w.is_child(t.id) { return }
+    let .Some(p) = w.threads.find(t.parent) else { return }
+    kit.open(mut h, "a", [("class", "parent-line"), ("href", "/t/${p.id}"), ("data-c", "thread.parent")])
+    kit.icon(mut h, "left")
+    kit.elem(mut h, "span", [("class", "muted")], if w.is_helper(t.id) { "Subagent of ${t.provider.title()} in" } else { "Subagent of" })
+    kit.elem(mut h, "span", [("class", "name")], p.title)
+    kit.close(mut h, "a")
+}
+
+/// Stands where the composer is, in a thread that takes no messages, and says why.
+pub fn World.read_only(w: World, mut h: http.HtmlBuf, t: Thread) {
+    kit.open(mut h, "div", [("class", "read-only"), ("id", "read-only")])
+    kit.icon(mut h, "eye/slate")
+    kit.elem(mut h, "span", [("class", "grow")], "${t.provider.title()} started this subagent and leads it, so it takes no messages. Write to the thread that it works for.")
+    kit.button(mut h, "read-only.parent", "Open that thread", "", .Plain, .Go("/t/${w.root_of(t.id)}"))
+    kit.end(mut h)
+}
+
+/// The thread at the top of a family.
+pub fn World.root_of(w: World, thread: str) -> str {
+    let at = thread.clone()
+    for _ in 0..20 {
+        let .Some(c) = w.children.find(at) else { break }
+        at = c.parent.clone()
+    }
+    at
+}
+
+/// What people do with the threads that a thread started: `/t/<thread>/<what>`.
+pub fn World.team_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs { Change } {
+    let id = t.id.clone()
+    match q.at(2) {
+        "stop" => {
+            if w.is_helper(id) { w.cancel_child(id) } else { w.stop_all(id) }
+            .Some(.Done)
+        }
+        "stop-with-agents" => {
+            w.stop_all(id, true)
+            .Some(.Done)
+        }
+        "force-stop" => {
+            w.force_stop(id)
+            .Some(.Done)
+        }
+        "resume" => .Some(if w.resume(id) { .Done } else { .Say("There is nothing to go on with.") })
+        "stop-team" => {
+            w.stop_team(id, true)
+            .Some(.Done)
+        }
+        "stop-child" => {
+            if !w.team(id).any({ x => x.id == q.at(3) }) { return .Some(.Missing) }
+            w.cancel_child(q.at(3))
+            .Some(.Done)
+        }
+        "stop-work" => .Some(if w.stop_aside(id, q.at(3)) { .Done } else { .Say("This is over already.") })
+        "child" => {
+            // The same as a tool of a model, for a person.
+            let work = ChildWork { task: q.field("text"), model: q.field("model"), own_folder: q.field("folder") == "own" }
+            match w.start_child(id, .Person, q.user, work) { .Ok(child) => .Some(.Go("/t/$child")), .Err(problem) => .Some(.Wrong { form: "child", message: problem.clone() }) }
+        }
+        // Nobody can write to a helper, rename its answer or go back in it.
+        _ => if w.is_helper(id) { .Some(.Say("The provider leads this subagent. It takes no messages.")) } else { .None }
+    }
+}
+
+/// The dialog that starts a subagent by hand.
+pub fn World.child_dialog(w: World, mut h: http.HtmlBuf, t: Thread) {
+    kit.dialog(mut h, "new-child", "New subagent")
+    kit.form_open(mut h, "child", "/t/${t.id}/child")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Task")
+    kit.elem(mut h, "textarea", [("name", "text"), ("data-c", "child.text"), ("rows", "4"), ("required", "")], "")
+    kit.elem(mut h, "small", [], "It sees only this text. Its result comes back into this thread.")
+    kit.close(mut h, "label")
+    kit.div(mut h, "line")
+    w.model_menu(mut h, ModelMenu { control: "child.model", workspace: t.workspace.clone(), chosen: "", none: "Same model" })
+    select(mut h, "child.folder", "folder", "Folder", [("", "Same folder"), ("own", "Copy of the folder")], "")
+    kit.end(mut h)
+    kit.form_end(mut h, "child", "Start")
+    kit.end(mut h)
+}

@@ -32,6 +32,9 @@ struct Live {
     counted: bool = false,
     /// What the running request or prompt has used so far.
     during: wire.Used = wire.Used {},
+    /// The subagent that the entry in hand belongs to, and everything else beside the turn. See `helpers.blood`.
+    helper: str = "",
+    beside: Beside = Beside {},
 }
 
 /// How far a message for a running turn got.
@@ -112,19 +115,19 @@ fn Live.partial(mut l: Live, id: str, kind: wire.ItemKind, delta: str) needs { R
     if delta == "" { return }
     let text = l.drafts.remove(id) ?? ""
     text.push(delta)
-    Report.show(.Partial { turn: l.turn.clone(), item: id.clone(), kind, text: text.clone() })
+    Report.show(.Partial { turn: l.turn.clone(), item: id.clone(), kind, text: text.clone(), helper: l.helper.clone() })
     l.drafts.insert(id.clone(), move text)
 }
 fn Live.text(mut l: Live, id: str, kind: wire.ItemKind, full: str) needs { Report } {
     let draft = l.drafts.remove(id) ?? ""
     let text = if full == "" { draft } else { full.clone() }
-    if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind, text } }) }
+    if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind, text, helper: l.helper.clone() } }) }
 }
 fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: str, edit: bool) needs { Report } {
     if id == "" || l.calls.contains(id) { return }
     let kind: wire.ItemKind = if edit { .Edit } else if command != "" { .Command } else { .Tool }
     let title = if command == "" { name.clone() } else { cut(command) }
-    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false }
+    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, helper: l.helper.clone() }
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
@@ -165,13 +168,16 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                         let _ = child.write_some(std.bytes.of_str(interrupt)) ?? 0
                         let _ = child.wait_within(150000000) ?? .None
                     }
+                    end_commands(child.pid().to_u64())
                     l.end.result = .Stopped
                     l.end.error = ""
                     return
                 }
                 .Steer { order, text } => l.steers.push(Steered { order, text }),
+                .StopWork { work } => l.stop_work(job.turn.provider, work),
             }
         }
+        l.look_aside()
         if l.ready || (open && l.end.session != "") {
             for i in 0..l.steers.len() {
                 if l.steers[i].way != .Waits { continue }

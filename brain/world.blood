@@ -79,6 +79,7 @@ pub struct World {
     pub settled_seen: Set<str> = Set.new(),
     pub settled_known: bool = false,
     pub settle_line: Vec<(str, str)> = [],
+    pub children: store.Table<Child>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -168,6 +169,11 @@ pub struct World {
     pub safe_work: Map<str, SafeWork> = Map.new(),
     pub safe_looked: u64 = 0,
     pub lost_looked: u64 = 0,
+    /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.
+    pub tool_waits: Map<str, ToolWait> = Map.new(),
+    pub tool_wait: str = "",
+    /// What each turn left running beside itself, by turn. See `aside_work.blood`.
+    pub asides: Map<str, AsideWork> = Map.new(),
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
@@ -198,6 +204,7 @@ pub fn collections() -> Vec<str> {
         "thread_groups",
         "shells", "actions", "port_shares",
         "pairings",
+        "children",
     ]
 }
 
@@ -223,6 +230,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         thread_groups: store.Table.load()?,
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         pairings: store.Table.load()?,
+        children: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

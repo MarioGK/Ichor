@@ -23,7 +23,7 @@ pub trait ArgValue { fn json_type() -> str }
 impl ArgValue for str { fn json_type() -> str { "\"type\":\"string\"" } }
 impl ArgValue for u64 { fn json_type() -> str { "\"type\":\"integer\",\"minimum\":0" } }
 impl ArgValue for bool { fn json_type() -> str { "\"type\":\"boolean\"" } }
-impl ArgValue for Vec<str> { fn json_type() -> str { "\"type\":\"array\",\"items\":{\"type\":\"string\"}" } }
+impl<T: ArgValue> ArgValue for Vec<T> { fn json_type() -> str { "\"type\":\"array\",\"items\":{${T.json_type()}}" } }
 
 /// One field: its name with a mark when it is required, and its schema.
 pub fn arg<T: ArgValue>(name: str, about: str, choices: str, required: bool) -> (str, str, bool) {

@@ -1,0 +1,40 @@
+/* What waits and works for a thread: Stop and Resume at the composer, the bars above it, subagents, and work in the background. */
+.when-running, .when-stopped { display: none; }
+.composer-foot > :is(.when-running, .when-stopped) { margin-left: auto; }
+/* An empty composer has nothing to send, so its button stops what runs or goes on with what was stopped. */
+.thread-foot:has(> #queue[data-running]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) .when-running,
+.thread-foot:has(> #queue[data-stopped]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) .when-stopped { display: block; }
+.thread-foot:has(> :is(#queue[data-running], #queue[data-stopped])) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) [data-c="composer.send"] { display: none; }
+.queue-bar { min-height: 36px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--soft); font-size: 13px; }
+.queue-bar.line { flex-wrap: nowrap; }
+.queue-bar.warn { border-color: color-mix(in srgb, var(--ask) 40%, var(--bg)); }
+.queue-bar.warn svg { color: var(--ask); }
+.queue-bar .grow { min-width: 0; }
+.queued .held { color: var(--ask); flex: none; }
+.steer-state { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.steer-state.bad { color: var(--ask); }
+.about { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); }
+.about .name, .parent-line .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.about .muted { flex: none; }
+.parent-line { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 18px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.parent-line svg { width: 14px; height: 14px; color: var(--muted); }
+.parent-line .muted { flex: none; }
+.parent-line:hover .name { text-decoration: underline; }
+.team-row { flex-wrap: nowrap; }
+.team-row a { display: grid; min-width: 0; }
+.team-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-row a:hover .name { text-decoration: underline; }
+.team-more summary { cursor: pointer; min-height: 28px; color: var(--muted); font-size: 13px; }
+.team-more[open] summary { margin-bottom: 6px; }
+.aside-work .aside-output { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border-radius: 7px; background: var(--code-bg); color: var(--code-out); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.read-only { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--muted); font-size: 13px; }
+/* A waiting message is in the composer to be changed. */
+#changing { display: none; }
+.composer.changing { border-color: var(--accent); }
+.composer.changing #changing { display: flex; align-items: center; gap: 8px; padding: 2px 4px 0 10px; color: var(--muted); font-size: 13px; }
+@media (max-width: 600px) { .about .team-word { display: none; } .read-only { flex-wrap: wrap; } }
+/* The send button says what happens with a message for a turn that runs. */
+:is(.send-wait, .send-steer) { display: none; }
+.thread-foot:has(> #queue[data-enter="wait"]) .composer:not(.changing) .send-wait, .thread-foot:has(> #queue[data-enter="steer"]) .composer:not(.changing) .send-steer { display: inline; }
+.thread-foot:has(> #queue[data-enter]) .composer:not(.changing) .send-plain { display: none; }
+.thread-foot, .thread-foot > .queue { grid-template-columns: minmax(0, 1fr); }

@@ -119,6 +119,7 @@ priv fn write(mut p: Pages, folder: str, said: wire.Said) needs { std.sys.Fs, st
     match said {
         .Item { turn, item } => drop_shows(mut p, "$turn.${item.id}")
         .Ended { turn, end: _ } => drop_shows(mut p, "$turn.")
+        .Aside { turn, .. } => drop_shows(mut p, "$turn.aside")
         .Screen { terminal, .. } => drop_shows(mut p, "screen:$terminal")
         .Shell { view } => drop_shows(mut p, "shell:${view.id}")
         _ => {}
@@ -160,6 +161,7 @@ priv fn put_show(mut p: Pages, said: wire.Said) {
         .Shell { view } => "shell:${view.id}"
         .Opens { thread, .. } => "opens:$thread"
         .Ports { view } => "ports:${view.thread}"
+        .Aside { turn, .. } => "$turn.aside"
         _ => "other"
     }
     let json = if said is .Shell { view } { joined_view(p, key, view) } else { std.json.encode(wire.Event { body: said.clone() }) }

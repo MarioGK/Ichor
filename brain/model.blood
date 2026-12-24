@@ -231,7 +231,13 @@ pub struct Thread {
 
 /// A message that waits until the running turn ends.
 @derive(std.Json, std.Eq)
-pub struct Waiting { pub id: str, pub author: Author = Author.Person, pub from: str = "", pub text: str = "", pub files: Vec<str> = [] }
+pub struct Waiting {
+    pub id: str, pub author: Author = Author.Person, pub from: str = "", pub text: str = "", pub files: Vec<str> = [],
+    /// Somebody changes it until this time, so it and what comes after it stays here. 0 is nobody.
+    pub held: u64 = 0,
+    /// The model that it goes to, as `provider/model`, when somebody chose another one for it, and the effort.
+    pub model: str = "", pub effort: str = "",
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
@@ -272,6 +278,8 @@ pub struct Turn {
     pub mark: str = "",
     /// `Thread.epoch` when it was sent.
     pub epoch: u64 = 0,
+    /// When somebody pressed Stop, see `stopping.blood`.
+    pub stop_asked: u64 = 0,
 }
 
 /// Who wrote an item.
@@ -300,8 +308,15 @@ pub struct Item {
     pub files: Vec<str> = [],
     /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
     pub shows: str = "",
+    /// The thread that this entry is about: a subagent or a thread that was started here. See `children.blood`.
+    pub about: str = "",
+    /// How far a message for a running turn got, see `steering.blood`.
+    pub steer: SteerState = SteerState.No,
     pub at: u64 = 0,
 }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum SteerState { No, Waits, Read, Missed, Unsure }
 
 /// A file that a person sent. It is on the server `host`, beside the thread. `data` only has pictures from before that, as
 /// base64.

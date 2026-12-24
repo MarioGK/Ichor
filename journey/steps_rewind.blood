@@ -102,15 +102,14 @@ priv fn rewind_queue(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Change a waiting message and send all as one")?
     rewind_menu(mut b, "beta note")?
-    b.click_for("queue.edit", .Text("It keeps its place"))?
-    close_menus(mut b)?
-    b.look("rewind-edit-waiting")?
-    b.click_for("waiting.cancel", .Gone("It keeps its place"))?
+    b.click_for("queue.edit", .Text("It keeps its place."))?
+    b.click_for("changing.cancel", .Gone("Changes a waiting message."))?
+    rewind_composer(mut b, "")?
     rewind_menu(mut b, "beta note")?
-    b.click_for("queue.edit", .Text("It keeps its place"))?
-    close_menus(mut b)?
-    b.fill("waiting.text", "beta changed")?
-    b.click_for("waiting.save", .Gone("It keeps its place"))?
+    b.click_for("queue.edit", .Text("It keeps its place."))?
+    rewind_composer(mut b, "beta note")?
+    b.fill("composer.text", "beta changed")?
+    b.click_for("composer.send", .Sends("/say"))?
     rewind_order(mut b, "beta changed|gamma note|alpha note")?
     b.click_for("queue.join", .Gone("Send all as one"))?
     rewind_order(mut b, "beta changed\n\ngamma note\n\nalpha note")?

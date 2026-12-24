@@ -171,9 +171,7 @@ pub fn World.waits_for_event(w: World, thread: str) -> bool {
 
 /// Whether threads that it started still work.
 pub fn World.has_agents_at_work(w: World, t: Thread) -> bool {
-    let found = false
-    w.threads.rows.for_each({ _, x => if x.parent == t.id && !x.turn.is_empty() { found = true } })
-    found
+    w.busy_team(t.id) > 0
 }
 
 /// The more urgent of two states, for a folded heading.

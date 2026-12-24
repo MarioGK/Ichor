@@ -29,6 +29,8 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
     h.raw("<div id=\"composer-notes\"></div>")
+    if thread.is_empty() { h.raw("<div id=\"started-behind\"></div>") }
+    if !thread.is_empty() { changing_bar(mut h) }
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
     kit.elem(mut h, "textarea", [
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("autofocus", ""),
@@ -75,7 +77,8 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
-    kit.button(mut h, "composer.send", "Send", "send", .Main, .Submit)
+    if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
+    send_button(mut h)
     kit.end(mut h)
     kit.close(mut h, "form")
 }
@@ -119,7 +122,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     w.stamp_place(mut h, t)
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
-    w.composer(mut h, q, id, "/t/$id/say")
+    if w.is_helper(id) { w.read_only(mut h, t) } else { w.composer(mut h, q, id, "/t/$id/say") }
     kit.end(mut h)
     w.room_dialog(mut h, id)
     .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: ["thread:$id"], main: h.finish() })
@@ -168,19 +171,24 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
-    if !t.turn.is_empty() { kit.button(mut h, "thread.stop", "Stop", "stop", .Plain, .Post("/t/${t.id}/stop")) }
+    let helper = w.is_helper(t.id)
+    // Stop also ends what works for this thread while its own turn is over.
+    if !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0 { kit.button(mut h, "thread.stop", if w.stopping(t) == .Now { "Stopping" } else { "Stop" }, "stop", .Plain, .Post("/t/${t.id}/stop")) }
     w.action_buttons(mut h, t)
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
     kit.end(mut h)
     w.action_menu(mut h, t)
     w.sign_in_needed(mut h, t)
+    w.parent_line(mut h, t)
     kit.menu(mut h, "thread-menu")
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))
-    if !room { kit.button(mut h, "thread.retitle", "Find a new title", "spark", .Item, .Post("/t/${t.id}/retitle")) }
-    if !room {
+    if !room && !helper { kit.button(mut h, "thread.retitle", "Find a new title", "spark", .Item, .Post("/t/${t.id}/retitle")) }
+    if !room && !helper {
         kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
         if !(w.place_of(t, t.branch) is .Bot { .. }) && !t.host.is_empty() { kit.button(mut h, "thread.fork-same", "Fork in the same folder", "folder", .Item, .Post("/t/${t.id}/fork?folder=same")) }
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
+        kit.button(mut h, "thread.child", "New subagent", "bot", .Item, .Show("new-child"))
+        if t.agent.is_empty() && !t.bot.is_empty() && w.busy_team(t.id) > 0 { kit.button(mut h, "thread.stop-all", "Stop with its agents", "stop", .Item, .Post("/t/${t.id}/stop-with-agents")) }
     }
     if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
     kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
@@ -192,6 +200,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.dialog(mut h, "rename", "Rename thread")
     kit.form(mut h, "rename", "/t/${t.id}/rename", Rename { title: t.title.clone() }, "Save")
     kit.end(mut h)
+    if !room && !helper { w.child_dialog(mut h, t) }
     w.thread_usage(mut h, t)
     if !room { w.lineage(mut h, t) }
     kit.close(mut h, "header")
@@ -247,7 +256,12 @@ pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) ne
         if p.turn == turn { draw_partial(mut h, key, p.kind, p.text) }
     }
     if w.turns.rows.get_cloned(turn) is .Some(t) {
-        if t.state == .Sent || t.state == .Running { h.raw("<div class=\"working\"><span class=\"dot busy\"></span>Working</div>") }
+        if t.state == .Sent || t.state == .Running { 
+            let waits = w.aside_words(turn)
+            h.raw("<div class=\"working\"><span class=\"dot busy\"></span>")
+            h.text(if waits.is_empty() { "Working" } else { waits })
+            h.raw("</div>")
+         }
         w.draw_turn_cost(mut h, t)
         w.draw_made(mut h, t)
         w.draw_cut(mut h, t)
@@ -260,6 +274,12 @@ priv fn dom_id(id: str) -> str { "i-$id" }
 pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     if !i.shows.is_empty() {
         w.draw_guest(mut h, i.from, i.shows)
+        return
+    }
+    if !i.about.is_empty() {
+        kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
+        w.draw_about(mut h, i)
+        kit.close(mut h, "article")
         return
     }
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
@@ -276,6 +296,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}")
         .Tool => kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed)
     }
+    draw_steer(mut h, i)
     w.message_buttons(mut h, i)
     kit.close(mut h, "article")
 }
@@ -289,6 +310,7 @@ priv fn draw_partial(mut h: http.HtmlBuf, id: str, kind: wire.ItemKind, text: st
 pub fn World.name_from(w: World, id: str) -> str {
     if w.bots.find(id) is .Some(b) { return b.name.clone() }
     if w.agents.find(id) is .Some(a) { return a.name.clone() }
+    if w.threads.find(id) is .Some(t) { return t.title.clone() }
     if w.users.find(id) is .Some(u) { return if u.name.is_empty() { u.email.clone() } else { u.name.clone() } }
     "Noe"
 }
@@ -319,10 +341,12 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let id = w.create_thread(n)
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
+        if q.field("way") == "background" { return w.started_behind(id) }
         return accepted("/t/$id")
     }
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if w.team_act(q, t) is .Some(done) { return done }
     if w.rewind_act(q, t) is .Some(done) {
         w.touch("head:$id")
         w.touch("side")
@@ -332,8 +356,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "stand" => return w.stand_act(q, t)
         "say" => {
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
-            if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
+            if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
+            if !q.field("waiting").is_empty() { return w.save_waiting(q, t, w.keep_files(files)) }
             if split_model(q.field("model")) is .Some(m) {
                 if m.0 == t.provider || w.last_n(id) == 0 {
                     let _ = w.threads.edit(id, { mut x =>
@@ -359,7 +384,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
         }
-        "stop" => w.stop(id)
         "steer" => w.steer(id, q.at(3))
         "unqueue" => w.unqueue(id, q.at(3))
         "rename" => {

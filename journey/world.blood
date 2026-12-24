@@ -541,6 +541,17 @@ pub fn World.start_spare(mut w: World, token: str) needs { Drive } fails { Fault
 /// Ends the second server for work, as if its machine was gone.
 pub fn World.stop_spare(mut w: World) needs { Drive } fails { Fault } { stop(std.mem.replace(mut w.spare, .None)) }
 
+/// Lets the server for work hang: its agent answers nobody and does nothing, and its programs go on. `wake_workers` ends that.
+pub fn World.hang_workers(mut w: World) needs { Drive } fails { Fault } { w.signal_workers("-STOP")? }
+pub fn World.wake_workers(mut w: World) needs { Drive } fails { Fault } { w.signal_workers("-CONT")? }
+priv fn World.signal_workers(mut w: World, signal: str) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }
+    let c = std.sys.command("pkill")
+    c.args = [signal.clone(), "-f", "--", "noe-agent run .*${w.folder}/workers"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("pkill cannot be started: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("the agent for work was not found") }
+}
+
 /// Where a text can be read in what Noe wrote down: its log, its journal and its database.
 pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
     let found: Vec<str> = []

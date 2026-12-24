@@ -21,7 +21,7 @@ old.agents.message	open	Write to a running or idle agent	A box below the convers
 old.agents.page	open	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
 old.agents.side-by-side	open	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
 old.agents.start	open	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
-old.agents.start-child	open	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
+old.agents.start-child	proven	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
 old.agents.stop	open	Stop an agent	Stop ends the running turn and the commands that it started.
 old.agents.strip	open	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	open	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
@@ -1369,16 +1369,16 @@ t3.question.options	open	Answer a question with options	A card above the compose
 t3.question.preview	open	Preview under an option	An option can carry a Markdown preview such as a mock-up or code.
 t3.question.same-turn	open	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
 t3.question.several	open	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
-t3.queue.delivery	open	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
+t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
 t3.queue.edit-files	open	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
-t3.queue.force-stop	open	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.
+t3.queue.force-stop	proven	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.
 t3.queue.limit-recovery	open	Go on after a usage limit	A banner shows the reset time with Resume now, Resume at reset, Cancel auto-resume and Snooze until reset.
 t3.queue.manage	open	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
-t3.queue.paused	open	The queue pauses after Stop	After Stop or a restart waiting messages stay in order. Resume in an empty composer goes on, without a new prompt when the provider can.
-t3.queue.shortcuts	open	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
-t3.queue.steer	open	Send while the agent works	A message is steered into the running turn or queued. A setting chooses the default (T3: steer), Ctrl/Cmd+Enter or Ctrl+click does the other one, and the button says which.
-t3.queue.steer-files	open	Steer a message with files	Send now puts a message with attachments into the running turn.
-t3.queue.stop	open	Stop the running turn	The send button becomes Stop when the composer is empty. Escape stops too, unless a dialog or text has the focus. After 10 seconds without effect it can be pressed again.
+t3.queue.paused	proven	The queue pauses after Stop	After Stop or a restart waiting messages stay in order. Resume in an empty composer goes on, without a new prompt when the provider can.
+t3.queue.shortcuts	proven	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
+t3.queue.steer	proven	Send while the agent works	A message is steered into the running turn or queued. A setting chooses the default (T3: steer), Ctrl/Cmd+Enter or Ctrl+click does the other one, and the button says which.
+t3.queue.steer-files	proven	Steer a message with files	Send now puts a message with attachments into the running turn.
+t3.queue.stop	proven	Stop the running turn	The send button becomes Stop when the composer is empty. Escape stops too, unless a dialog or text has the focus. After 10 seconds without effect it can be pressed again.
 t3.quote.cite	open	Quote part of an answer	Selecting text in an answer or plan shows a small toolbar with Cite. Up to 8,000 characters become a quote chip in the composer. A shortcut can be bound; Tab reaches the toolbar.
 t3.quote.comment	open	Comment on a quote	After Cite a small editor takes a comment up to 8,000 characters: Enter saves, Ctrl/Cmd+Enter saves and sends, and leaving asks 'Discard your comment?'. The pencil on the chip changes it.
 t3.quote.jump	open	Jump from a quote to its source	A click on the chip or on the quote in a sent message scrolls to the passage and marks it, loads older turns when needed, and says when the text changed or is gone.
@@ -1582,7 +1582,7 @@ t3.threads.copy.message	open	Copy a message	Button under each message copies its
 t3.threads.copy.other	open	Copy id, branch and path	"Copy other": Thread ID, Branch, Path of the worktree
 t3.threads.copy.reference	open	Copy a reference	Ctrl/Cmd+Shift+C copies the address of the linked pull request, or else the thread link
 t3.threads.copy.thread-link	open	Copy a link to a thread	"Copy link" gives an address that opens in T3 Code on every device and becomes a thread chip when pasted into a composer. Only people with access to the machine can open it
-t3.threads.delegate.background-work	open	Thread waits for background work	A thread stays Working while shells, monitors or cloud tasks that its agent marked still run; a dialog lists them with state and output; needsUserAction turns it into "action needed"
+t3.threads.delegate.background-work	proven	Thread waits for background work	A thread stays Working while shells, monitors or cloud tasks that its agent marked still run; a dialog lists them with state and output; needsUserAction turns it into "action needed"
 t3.threads.delegate.capabilities	open	Agent asks which models it can use	orchestrator_capabilities lists providers, models, options and modes, short or by search, also for a linked machine
 t3.threads.delegate.launch-thread	open	Agent starts normal threads	t3_thread_launch (one, with project or scratch, base branch, worktree, title, model, review of a pull request, wake once) and create_threads (several in this checkout). They show in the sidebar; the starting thread has a row "Created thread" with "Open chat"
 t3.threads.delegate.mention-model	open	Name a model for a subagent	"@opus" or "@opus:opencode" in the prompt becomes a chip and tells the agent which model to delegate to, without changing the thread
@@ -1595,7 +1595,7 @@ t3.threads.delegate.result	open	Results wake the parent	When subagents finish, f
 t3.threads.delegate.sender	open	Show who sent a message	Messages of another agent, a schedule or T3 Code itself carry a sender line for the model and a visible author with a link to that thread
 t3.threads.delegate.start	open	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
 t3.threads.delegate.status-cancel	open	Agent reads and cancels a subagent	task_status: state (working, waiting for children, result available) and result; reading marks it delivered. task_cancel stops its turns, its own subagents and its watches
-t3.threads.delegate.stop-with-parent	open	Stopping a thread stops its subagents	Stop on the parent also stops delegated work; archiving waits until it is done or cancelled
+t3.threads.delegate.stop-with-parent	proven	Stopping a thread stops its subagents	Stop on the parent also stops delegated work; archiving waits until it is done or cancelled
 t3.threads.delegate.structured-result	open	Result as data	A message can ask for a result that fits a JSON schema; the agent returns it with t3_submit_output, wrong data is refused with the reason; the CLI has --output-schema
 t3.threads.details.card	open	Card with details of the thread	Beside the conversation: environment, checkout or worktree, open in editor, project scripts, branch and pull request, Git actions, repositories, changes, servers, automations, lineage, side chats, agent tasks, usage limits, context window, machine load. Toggled with Ctrl/Cmd+Shift+B
 t3.threads.details.customize	open	Choose rows of the details card	Right-click the card or Settings, Appearance: show or hide each of the 16 items, drag them into another order, reset
@@ -1686,19 +1686,19 @@ t3.threads.prompt-link.pull-request	open	Link that opens a pull request	pr=owner
 t3.threads.prompt-link.thread	open	Prompt link for one thread	/<environment>/<thread>?prompt=… fills the composer of that thread and asks before replacing a draft
 t3.threads.queue.agent-tool	open	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
 t3.threads.queue.background-send	open	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
-t3.threads.queue.edit	open	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
-t3.threads.queue.hold-after-stop	open	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
+t3.threads.queue.edit	proven	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
+t3.threads.queue.hold-after-stop	proven	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
 t3.threads.queue.interrupt	open	Stop the turn and send this message	Delivery "restart": the running turn is interrupted and the message starts at once
 t3.threads.queue.multi-line-shortcut	open	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
 t3.threads.queue.offline-outbox	open	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
-t3.threads.queue.remove	open	Remove a waiting message	"Remove from queue"
+t3.threads.queue.remove	proven	Remove a waiting message	"Remove from queue"
 t3.threads.queue.reorder	open	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
-t3.threads.queue.resume	open	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
+t3.threads.queue.resume	proven	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
 t3.threads.queue.send-now	open	Send a waiting message into the running turn	"Send now" (Ctrl/Cmd+Shift+Enter) gives it to the running turn; on an idle thread it starts a turn; during a compaction it skips that; a slash command goes to the front of the queue
-t3.threads.queue.steer-files	open	Steer with attachments	A steer can carry files where the provider takes them; otherwise the turn is interrupted and restarted with them
-t3.threads.queue.steer-state	open	See whether the model has read a steer	Under the message: "Steer · waiting to be read", "Steered the active turn", "Not sent", "Stopped before the agent confirmed reading this"
-t3.threads.queue.stop	open	Stop a running turn	Button or key thread.stop; stops delegated subagents too. When the agent does not react a banner "Agent not responding to Stop" offers "Force stop", which kills its processes
-t3.threads.queue.wait	open	Messages wait while a turn runs	A message sent during a turn waits in a list above the composer and starts its own turn afterwards. Setting "follow-up behavior": queue or steer; Ctrl/Cmd+Enter does the other one
+t3.threads.queue.steer-files	proven	Steer with attachments	A steer can carry files where the provider takes them; otherwise the turn is interrupted and restarted with them
+t3.threads.queue.steer-state	proven	See whether the model has read a steer	Under the message: "Steer · waiting to be read", "Steered the active turn", "Not sent", "Stopped before the agent confirmed reading this"
+t3.threads.queue.stop	proven	Stop a running turn	Button or key thread.stop; stops delegated subagents too. When the agent does not react a banner "Agent not responding to Stop" offers "Force stop", which kills its processes
+t3.threads.queue.wait	proven	Messages wait while a turn runs	A message sent during a turn waits in a list above the composer and starts its own turn afterwards. Setting "follow-up behavior": queue or steer; Ctrl/Cmd+Enter does the other one
 t3.threads.read.mark-read	open	Opening a thread marks it read	The last visit is stored on the server, for all devices; while a thread is open and the window visible, new answers count as seen
 t3.threads.read.mark-unread	open	Mark a thread unread	In menus, for several at once, and with the key thread.toggleRead; only after a finished turn; it stays unread while open
 t3.threads.read.open-position	open	Where a thread opens	A setting opens threads at the last message of the person instead of the end; otherwise the last position is kept

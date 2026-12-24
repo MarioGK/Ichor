@@ -8,7 +8,7 @@ fn Live.claude_message(mut l: Live, content: str) {
 fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
     let t = job.turn
     let cmd = std.sys.command("claude")
-    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
+    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
     if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
     if t.session != "" { cmd.args.push("--resume"); cmd.args.push(t.session.clone()) }
     if l.source != "" {
@@ -81,18 +81,31 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     l.started(word(v, "session_id"))
     // Entries of a helper are not in the conversation itself, and a repeated message of a person is not the end of a turn.
     if (ty == "assistant" || ty == "user") && !(field(v, "isReplay").as_bool() ?? false) && word(v, "parent_tool_use_id") == "" && word(v, "uuid") != "" { l.end.mark = word(v, "uuid") }
-    if ty == "system" { l.ready = true }
+    let helper = word(v, "parent_tool_use_id")
+    if ty == "system" {
+        l.ready = true
+        l.claude_task(v)
+    }
+    if helper != "" && (ty == "assistant" || ty == "user") {
+        l.claude_helper(v, helper)
+        return
+    }
     if ty == "control_response" && word(v, "response.request_id") == "noe-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
     if ty == "stream_event" {
         let e = field(v, "event")
+        if helper != "" {
+            l.claude_request(e, false)
+            return
+        }
         if word(e, "type") == "message_start" {
+            l.claude_goes_on()
             l.sequence += 1
             l.block = 0
             l.over_at = 0
             // A message that came back before the model answers is part of what it answers.
             l.taken { s => s.way == .Seen }
         }
-        l.claude_request(e, field(v, "parent_tool_use_id").is_null())
+        l.claude_request(e, true)
         if word(e, "type") == "content_block_delta" {
             let id = "c${l.sequence}-${count(e, "index")}"
             l.partial(id, .Text, word(e, "delta.text"))
@@ -111,20 +124,17 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
             match word(b, "type") {
                 "text" => if ty == "assistant" { l.text(key, .Text, word(b, "text")) },
                 "thinking" => l.text(key, .Thinking, word(b, "thinking")),
-                "tool_use" => {
-                    let name = word(b, "name")
-                    l.begin(word(b, "id"), name, field(b, "input"), word(b, "input.command"), name == "Edit" || name == "Write" || name == "MultiEdit")
-                }
+                "tool_use" => l.claude_call(b),
                 "tool_result" => {
                     let id = word(b, "tool_use_id")
+                    if word(v, "tool_use_result.backgroundTaskId") != "" { l.beside.files.insert(word(v, "tool_use_result.backgroundTaskId"), word(v, "tool_use_result.backgroundOutputPath")) }
                     let patch = claude_patch(v)
                     l.complete(id, if patch != "" { patch } else { rendered(field(b, "content")) }, field(b, "is_error").as_bool() ?? false)
                 }
                 _ => (),
             }
         }
-        // The memory of a helper that the model started is not the one of this conversation.
-        if ty == "assistant" && field(v, "parent_tool_use_id").is_null() {
+        if ty == "assistant" {
             let u = field(v, "message.usage")
             l.end.context_tokens = count(u, "input_tokens") + count(u, "cache_creation_input_tokens") + count(u, "cache_read_input_tokens") + count(u, "output_tokens")
         }
@@ -136,8 +146,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     if ty == "result" {
         l.claude_total(v)
         if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) {
-            // A message that came too late for this answer starts the next one by itself.
-            if l.steers.any({ s => s.way == .Sent || s.way == .Seen }) { l.over_at = std.sys.Clock.now() + 5_000_000_000 } else { l.finish() }
+            l.claude_answered()
         }
         else { l.problem(v.encode()) }
     }

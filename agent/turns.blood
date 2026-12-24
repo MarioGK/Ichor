@@ -160,7 +160,7 @@ priv fn commit_turn(setup: Setup, folder: Folder, turn: wire.Turn, mut end: wire
     Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "commit", kind: .Notice, text: note } })
 }
 
-priv fn write_images(folder: str, images: Vec<wire.Attachment>) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+pub fn write_images(folder: str, images: Vec<wire.Attachment>) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
     let out: Vec<str> = []
     if images.is_empty() { return out }
     make_folder(folder)?

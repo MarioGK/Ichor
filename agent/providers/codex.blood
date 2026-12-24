@@ -77,6 +77,8 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
     } else if ty != "mcpToolCall" && ty != "dynamicToolCall" && ty != "webSearch" && ty != "collabAgentToolCall" && ty != "imageView" {
         return
     }
+    if ty == "collabAgentToolCall" { l.codex_spawns(item) }
+    if l.helper == "" { l.note_wait(title, input) }
     l.begin(id, title, input, word(item, "command"), ty == "fileChange")
     if done {
         if output == "" { output = rendered(field(item, "error")) }
@@ -123,6 +125,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
         }
         return
     }
+    if l.codex_helper(method, p) { return }
     let id = word(p, "itemId")
     match method {
         "thread/started" => l.started(word(p, "thread.id")),

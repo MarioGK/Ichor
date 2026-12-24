@@ -53,6 +53,9 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
         let kind = word(u, "kind")
         let cmd = if kind == "execute" { word(u, "title") } else { "" }
         l.begin(id, word(u, "title"), field(u, "rawInput"), cmd, kind == "edit")
+        if word(u, "name") == "invoke_subagent" && word(u, "status") != "failed" {
+            l.helper_begins(wire.Subagent { id: id.clone(), title: word(u, "rawInput.Role"), task: word(u, "rawInput.Prompt"), model: l.model.clone() })
+        }
         let status = word(u, "status")
         if status == "completed" || status == "failed" {
             let output = word(u, "rawOutput.output")
@@ -128,6 +131,9 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if !usage.is_null() { l.during = l.agy_used(usage) }
         l.close_usage()
         l.requests -= 1
-        if l.requests == 0 { l.finish() }
+        if l.requests == 0 {
+            l.helpers_done()
+            l.finish()
+        }
     }
 }

@@ -46,11 +46,12 @@ pub fn Thread.is_archived(t: Thread) -> bool { t.stand.archived > 0 }
 
 /// Whether lists show it as a conversation of its own. Work for a task, checks and the hidden side of a room are shown elsewhere.
 pub fn World.is_listed(w: World, t: Thread) -> bool {
-    t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !t.is_archived() && !is_tidy(t)
+    t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
 }
 
 /// Why this cannot be done now, or empty.
 pub fn World.no_step(w: World, t: Thread, step: Step) -> str {
+    if (step is .Settle || step is .Archive) && w.busy_children(t.id) > 0 { return "Subagents still work for this thread. Stop them or wait for them first." }
     match step {
         .Snooze(_) => if t.state == .Asking || !w.open_asks(t.id).is_empty() { "It waits for you. Answer it first." } else if t.is_archived() { "It is archived." } else { "" }
         .Archive => if !t.turn.is_empty() { "It works right now. Stop it first." } else { "" }

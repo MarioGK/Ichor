@@ -17,7 +17,7 @@ pub fn sign_of(name: str) -> str {
         "Search" => "search/blue"
         "Questions" => "bell/amber"
         "Activity" => "pulse/blue"
-        "Bots" | "Agents" | "Agent" => "bot/violet"
+        "Bots" | "Agents" | "Agent" | "Subagents" => "bot/violet"
         "Rooms" => "users/pink"
         "Projects" => "folder/teal"
         "Missions" => "flag/orange"

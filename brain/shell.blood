@@ -16,7 +16,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     // The field for messages is made by these, so they come before the first picture too.
     for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
     h.raw(NOTIFY_HEAD)
-    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "side.js", "files.js", "rewind.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 
@@ -125,7 +125,7 @@ pub fn word_of(t: Thread) -> str {
 pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64, workspace: str = "") -> Vec<Thread> {
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        if !t.settled && t.stand.pinned == 0 && t.stand.asleep == 0 && t.stand.archived == 0 && t.stand.group.is_empty() && t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !w.is_room(t.id) && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) && (!bot.is_empty() || !project.is_empty() || t.workspace == workspace) { found.push(t.clone()) }
+        if !t.settled && t.stand.pinned == 0 && t.stand.asleep == 0 && t.stand.archived == 0 && t.stand.group.is_empty() && t.task.is_empty() && t.folder.is_empty() && !w.is_child(t.id) && t.room.is_empty() && !w.is_room(t.id) && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) && (!bot.is_empty() || !project.is_empty() || t.workspace == workspace) { found.push(t.clone()) }
     })
     found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
     found.truncate(limit)

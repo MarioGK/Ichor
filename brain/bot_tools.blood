@@ -192,19 +192,24 @@ priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Resu
     .Ok("The agent works right now and reads your message before its next step. If it finishes first, the thread goes on with your message by itself. The result arrives here as a message.")
 }
 
-priv fn World.read_thread(mut w: World, by: Caller, a: ReadThread) -> Result<str, str> {
-    let t = w.own_thread(by, a.thread)?
+priv fn World.read_thread(mut w: World, by: Caller, a: ReadThread) -> Result<str, str> { w.thread_pages(w.own_thread(by, a.thread)?, a.page, a.around, false) }
+
+/// One page of a conversation, for a model. Page 0 is the latest, `around` takes the page with that message, and `activity`
+/// adds thoughts and tool calls, shortened and with their ids.
+pub fn World.thread_pages(w: World, t: Thread, number: u64, around: str, activity: bool) -> Result<str, str> {
     // Pages begin at the oldest message, so a page stays the same while the thread grows. What a person put away by going
     // back is not a part of the conversation any more.
-    let want = a.around.trim()
+    let want = around.trim()
     let place: u64 = 0
     let pages: Vec<str> = []
     for id in w.shown_items(t.id) {
         let .Some(i) = w.items.find(id) else { continue }
-        if !is_message(i) || i.text.trim().is_empty() { continue }
+        let work = !is_message(i)
+        if (work && !activity) || (i.text.trim().is_empty() && !work) { continue }
         let first = true
         let who = match i.author { .Person => "A person", .Model => w.voice_of(t), .Bot => w.name_from(i.from), .Noe => "Noe" }
-        for part in page_parts("### $who\n${i.text}") {
+        let text = if !work { "### $who\n${i.text}" } else if i.kind == .Thinking { "### $who thinks (${i.id})\n${short(i.text, 600)}" } else { "### ${i.tool} (${i.id})\n${short(i.input, 600)}\n→ ${short(i.output, 600)}" }
+        for part in page_parts(text) {
             if pages.is_empty() || pages[pages.len() - 1].len() + part.len() > PAGE_BYTES { pages.push(part.clone()) } else { pages[pages.len() - 1].push("\n\n$part") }
             // The page where the message begins.
             if first && id == want { place = pages.len() }
@@ -214,7 +219,7 @@ priv fn World.read_thread(mut w: World, by: Caller, a: ReadThread) -> Result<str
     let head = "\"${t.title}\", ${state_as_text(t)}."
     if !want.is_empty() && place == 0 { return .Err("This conversation has no message with the id $want. search_threads gives the ids. A person may have gone back to an earlier message since then, or it is a thought or a tool call.") }
     if pages.is_empty() { return .Ok("$head It has no messages yet.") }
-    let page = if place > 0 { place } else if a.page == 0 { pages.len() } else { a.page }
+    let page = if place > 0 { place } else if number == 0 { pages.len() } else { number }
     if page > pages.len() { return .Err("This thread has ${pages.len()} ${if pages.len() == 1 { "page" } else { "pages" }}.") }
     let more = "${if page > 1 { " Page ${page - 1} has what was said before." } else { "" }}${if page < pages.len() { " Page ${page + 1} has what was said after." } else { "" }}"
     .Ok("$head Page $page of ${pages.len()}.$more\n\n${pages[page - 1]}")

@@ -37,6 +37,8 @@ pub fn World.touch_asks(mut w: World, thread: str) {
     if !thread.is_empty() {
         w.touch("asks:$thread")
         w.touch("head:$thread")
+        w.touch_family(thread)
+        if w.threads.find(thread) is .Some(t) { if !t.parent.is_empty() { w.touch("asks:${t.parent}") } }
         if w.threads.rows.get_cloned(thread) is .Some(t) { if w.mission_of(t) is .Some(m) { w.touch_mission(m.id) } }
     }
     w.touch("asklist")
@@ -147,6 +149,8 @@ pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     kit.open(mut h, "span", [("id", "tab-${asks.len()}"), ("hidden", ""), ("data-title", tab), ("data-init", "document.title = el.dataset.title")])
     kit.close(mut h, "span")
     for a in asks { w.ask_card(mut h, a, false) }
+    // A person answers the questions of subagents here too, without looking for them.
+    for x in w.team(thread) { for a in w.open_asks(x.id) { w.ask_card(mut h, a, true) } }
     kit.end(mut h)
     h.finish()
 }
@@ -217,12 +221,17 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 priv fn World.answer_ask(mut w: World, move a: Ask, user: str, text: str) -> Reply needs { Change } {
+    w.answer_for(a, .Person, user, text)
+    .Done
+}
+
+/// Answers a question for a person, or for a model that knows their answer.
+pub fn World.answer_for(mut w: World, move a: Ask, author: Author, user: str, text: str) needs { Change } {
     a.answer = text.clone()
     a.answered = now()
     w.asks.put(a.clone())
     w.touch_asks(a.thread)
     // The question goes along: there may be several, and the card with it is gone now.
-    if !a.thread.is_empty() { w.say(a.thread, .Person, user, "${quoted(a.question)}\n\n$text", []) }
+    if !a.thread.is_empty() { w.say(a.thread, author, user, "${quoted(a.question)}\n\n$text", []) }
     w.after_ask(a)
-    .Done
 }

@@ -1,0 +1,271 @@
+/// Subagents that the program of a provider starts by itself, and commands that it leaves running in the background. The
+/// brain shows a subagent as a thread of its own, so everything that one does carries its name (`Live.helper`).
+///
+/// | Provider | A subagent is known by |
+/// |---|---|
+/// | Claude Code | the call of its tool: `parent_tool_use_id` of each entry, `task_started` and `task_notification` |
+/// | Codex | its own thread, with `parentThreadId` |
+/// | Antigravity | the call `invoke_subagent`. Its request ends when all of them are done, and tells nothing in between |
+/// | OpenCode | the call `task`, with its answer |
+namespace agent
+
+/// How often the output of background work is read again.
+priv const ASIDE_NS: u64 = 2_000_000_000
+/// The end of an output that is shown.
+priv const ASIDE_BYTES: u64 = 4000
+/// Time for Claude Code to go on by itself after its background work is done.
+priv const GO_ON_NS: u64 = 10_000_000_000
+
+/// What a turn has beside itself.
+struct Beside {
+    helpers: Map<str, wire.Subagent> = Map.new(),
+    /// Which subagent made a call.
+    owner: Map<str, str> = Map.new(),
+    /// Tasks of Claude Code: the call that started each one, and the file with its output.
+    calls: Map<str, str> = Map.new(),
+    files: Map<str, str> = Map.new(),
+    /// Calls of the tool that watches something.
+    monitors: Set<str> = Set.new(),
+    work: Vec<wire.Aside> = [],
+    /// The work that the model said it waits for. `*` is all of it.
+    marked: Set<str> = Set.new(),
+    person: bool = false,
+    /// The model has ended its answer and waits.
+    idle: bool = false,
+    looked_at: u64 = 0,
+    /// The running turn of each subagent of Codex.
+    turns: Map<str, str> = Map.new(),
+}
+
+/// A subagent works. Saying it twice changes nothing, but a later one can know more.
+fn Live.helper_begins(mut l: Live, move h: wire.Subagent) needs { Report } {
+    if h.id == "" { return }
+    if l.beside.helpers.get_cloned(h.id) is .Some(old) {
+        if old.state == .Running { return }
+        if h.title == "" { h.title = old.title.clone() }
+        // It goes on with a new message, which is not known here.
+        if h.task == old.task { h.task = "" }
+    }
+    h.state = .Running
+    l.beside.helpers.insert(h.id.clone(), h.clone())
+    Report.say(.Helper { turn: l.turn.clone(), helper: h })
+}
+
+fn Live.helper_ends(mut l: Live, id: str, state: wire.SubagentState, result: str) needs { Report } {
+    let .Some(h) = l.beside.helpers.get_cloned(id) else { return }
+    if h.state != .Running { return }
+    h.state = state
+    h.result = cut(result)
+    l.beside.helpers.insert(id.clone(), h.clone())
+    Report.say(.Helper { turn: l.turn.clone(), helper: h })
+}
+
+/// For providers that do not say when one ends: all of them are done with the turn.
+fn Live.helpers_done(mut l: Live) needs { Report } { for id in l.beside.helpers.keys() { l.helper_ends(id, .Done, "") } }
+
+fn Live.say_aside(l: Live) needs { Report } {
+    Report.say(.Aside { turn: l.turn.clone(), work: l.beside.work.clone(), waits: l.beside.idle, person: l.beside.idle && l.beside.person })
+}
+
+/// Whether the turn has to stay open: for subagents always, and for commands that the model waits for.
+fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" || l.beside.marked.contains("*") || l.beside.marked.contains(w.id) }) }
+
+/// The model says with a tool of Noe what it waits for. This is read here and not in the brain, so that it counts before the
+/// answer ends.
+fn Live.note_wait(mut l: Live, name: str, input: std.json.Value) {
+    if !name.ends_with("wait_for_background") { return }
+    l.beside.person = field(input, "person").as_bool() ?? false
+    if !(field(input, "waiting").as_bool() ?? true) {
+        l.beside.marked = Set.new()
+        return
+    }
+    let tasks = field(input, "tasks")
+    if tasks.len() == 0 { let _ = l.beside.marked.insert("*") }
+    for i in 0..tasks.len() { let _ = l.beside.marked.insert(rendered(tasks.at(i) ?? .Null)) }
+}
+
+/// Shows what background work has written since the last look.
+fn Live.look_aside(mut l: Live) needs { Report, std.sys.Fs, std.sys.Clock } {
+    if l.beside.work.is_empty() || std.sys.Clock.now() < l.beside.looked_at + ASIDE_NS { return }
+    l.beside.looked_at = std.sys.Clock.now()
+    let changed = false
+    for i in 0..l.beside.work.len() {
+        let .Some(path) = l.beside.files.get_cloned(l.beside.work[i].id) else { continue }
+        let text = tail_of(path)
+        if text != l.beside.work[i].output {
+            l.beside.work[i].output = text
+            changed = true
+        }
+    }
+    if changed { Report.show(.Aside { turn: l.turn.clone(), work: l.beside.work.clone(), waits: l.beside.idle, person: l.beside.idle && l.beside.person }) }
+}
+
+priv fn tail_of(path: str) -> str needs { std.sys.Fs } {
+    let all = std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])
+    if all.len() <= ASIDE_BYTES { return all }
+    let from = all.floor_char_boundary(all.len() - ASIDE_BYTES)
+    "…${all[from..all.len()]}"
+}
+
+// --- Claude Code ---
+
+/// `system` entries about tasks.
+fn Live.claude_task(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock } {
+    let task = word(v, "task_id")
+    match word(v, "subtype") {
+        "task_started" => {
+            let call = word(v, "tool_use_id")
+            let title = word(v, "description")
+            let agent = word(v, "task_type") == "local_agent"
+            // A skill that runs as a subagent has no call of its own.
+            if call == "" && agent && title.starts_with("/") { call = "forked-command-${title[1..title.len()]}" }
+            if call != "" { l.beside.calls.insert(task.clone(), call.clone()) }
+            for i in 0..l.beside.work.len() {
+                if l.beside.work[i].id != task { continue }
+                l.beside.work[i].call = call.clone()
+                if l.beside.monitors.contains(call) { l.beside.work[i].kind = "monitor" }
+            }
+            if agent { l.helper_begins(wire.Subagent { id: call.clone(), under: l.beside.owner.get_cloned(call) ?? "", title, task: word(v, "prompt") }) }
+        }
+        "task_notification" => {
+            let call = word(v, "tool_use_id")
+            if call == "" { call = l.beside.calls.get_cloned(task) ?? "" }
+            l.helper_ends(call, match word(v, "status") { "completed" => .Done, "failed" => .Failed, _ => .Stopped }, word(v, "summary"))
+        }
+        "background_tasks_changed" => {
+            let old = l.beside.work.clone()
+            l.beside.work = []
+            let tasks = field(v, "tasks")
+            for i in 0..tasks.len() {
+                let t = tasks.at(i) ?? .Null
+                let id = word(t, "task_id")
+                let call = l.beside.calls.get_cloned(id) ?? ""
+                let kind = match word(t, "task_type") { "local_agent" => "agent", "local_bash" => if l.beside.monitors.contains(call) { "monitor" } else { "command" }, _ => "other" }
+                let output = ""
+                for o in old { if o.id == id { output = o.output.clone() } }
+                l.beside.work.push(wire.Aside { id, kind, title: word(t, "description"), since: count(t, "start_time"), output, call })
+            }
+            if l.beside.idle && !l.has_aside() { l.over_at = std.sys.Clock.now() + GO_ON_NS }
+            l.say_aside()
+        }
+        _ => ()
+    }
+}
+
+/// What a subagent wrote or did.
+fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Report } {
+    let blocks = field(v, "message.content")
+    // Its first message is the task, which the brain has already.
+    if !l.beside.helpers.contains(parent) { l.helper_begins(wire.Subagent { id: parent.clone(), title: word(v, "task_description") }) }
+    if !blocks.is_array() { return }
+    l.helper = parent.clone()
+    for i in 0..blocks.len() {
+        let b = blocks.at(i) ?? .Null
+        let key = "h${word(v, "uuid")}-$i"
+        match word(b, "type") {
+            "text" => if word(v, "type") == "assistant" { l.text(key, .Text, word(b, "text")) },
+            "thinking" => l.text(key, .Thinking, word(b, "thinking")),
+            "tool_use" => l.claude_call(b),
+            "tool_result" => {
+                let patch = claude_patch(v)
+                l.complete(word(b, "tool_use_id"), if patch != "" { patch } else { rendered(field(b, "content")) }, field(b, "is_error").as_bool() ?? false)
+            }
+            _ => (),
+        }
+    }
+    l.helper = ""
+}
+
+fn Live.claude_call(mut l: Live, b: std.json.Value) needs { Report } {
+    let name = word(b, "name")
+    let id = word(b, "id")
+    if l.helper != "" { l.beside.owner.insert(id.clone(), l.helper.clone()) } else { l.note_wait(name, field(b, "input")) }
+    if name == "Monitor" { let _ = l.beside.monitors.insert(id.clone()) }
+    l.begin(id, name, field(b, "input"), word(b, "input.command"), name == "Edit" || name == "Write" || name == "MultiEdit")
+}
+
+/// The answer is complete. Claude Code goes on by itself when its background work is done, so the turn waits for that.
+fn Live.claude_answered(mut l: Live) needs { Report, std.sys.Clock } {
+    // A message that came too late for this answer starts the next one by itself.
+    if l.steers.any({ s => s.way == .Sent || s.way == .Seen }) {
+        l.over_at = std.sys.Clock.now() + 5_000_000_000
+        return
+    }
+    if !l.has_aside() {
+        l.finish()
+        return
+    }
+    l.over_at = 0
+    l.beside.idle = true
+    l.say_aside()
+}
+
+/// The model goes on after it waited.
+fn Live.claude_goes_on(mut l: Live) needs { Report } {
+    if !l.beside.idle { return }
+    l.beside.idle = false
+    l.beside.person = false
+    l.say_aside()
+}
+
+/// Ends one subagent or command. `work` is the call or the task.
+fn Live.stop_work(mut l: Live, provider: wire.Provider, work: str) {
+    if provider == .Claude {
+        let task = work.clone()
+        for id in l.beside.calls.keys() { if l.beside.calls.get_cloned(id) == .Some(work.clone()) { task = id.clone() } }
+        l.send("{\"type\":\"control_request\",\"request_id\":\"noe-stop\",\"request\":{\"subtype\":\"stop_task\",\"task_id\":${quoted(task)}}}")
+    }
+    if provider == .Codex {
+        let .Some(turn) = l.beside.turns.get_cloned(work) else { return }
+        l.requests += 1
+        l.rpc(100 + l.requests, "turn/interrupt", "{\"threadId\":${quoted(work)},\"turnId\":${quoted(turn)}}")
+    }
+}
+
+// --- Codex ---
+
+/// Everything about another thread than the one of the turn is about a subagent. True when this took care of it.
+fn Live.codex_helper(mut l: Live, method: str, p: std.json.Value) -> bool needs { Report } {
+    if method == "thread/started" {
+        let t = field(p, "thread")
+        let parent = word(t, "parentThreadId")
+        if parent == "" { return false }
+        let title = word(t, "agentNickname")
+        if word(t, "agentRole") != "" { title = if title == "" { word(t, "agentRole") } else { "$title (${word(t, "agentRole")})" } }
+        l.helper_begins(wire.Subagent { id: word(t, "id"), under: if parent == l.end.session { "" } else { parent }, title, task: l.beside.owner.get_cloned(word(t, "id")) ?? word(t, "preview"), model: word(t, "model") })
+        return true
+    }
+    let thread = word(p, "threadId")
+    if thread == "" || l.end.session == "" || thread == l.end.session { return false }
+    if method == "turn/started" {
+        l.beside.turns.insert(thread.clone(), word(p, "turn.id"))
+        l.helper_begins(wire.Subagent { id: thread })
+        return true
+    }
+    if method == "turn/completed" {
+        let state: wire.SubagentState = match word(p, "turn.status") { "completed" => .Done, "failed" => .Failed, _ => .Stopped }
+        l.helper_ends(thread, state, rendered(field(p, "turn.error.message")))
+        return true
+    }
+    l.helper = thread
+    let id = word(p, "itemId")
+    match method {
+        "item/started" | "item/completed" => l.codex_item(field(p, "item"), method == "item/completed"),
+        "item/agentMessage/delta" => l.partial(id, .Text, word(p, "delta")),
+        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => l.partial(id, .Thinking, word(p, "delta")),
+        _ => (),
+    }
+    l.helper = ""
+    true
+}
+
+/// The call that starts a subagent has its task. Codex tells the new thread before or after it.
+fn Live.codex_spawns(mut l: Live, item: std.json.Value) needs { Report } {
+    if word(item, "tool") != "spawnAgent" { return }
+    let ids = field(item, "receiverThreadIds")
+    for i in 0..ids.len() {
+        let id = rendered(ids.at(i) ?? .Null)
+        l.beside.owner.insert(id.clone(), word(item, "prompt"))
+        l.helper_begins(wire.Subagent { id, under: l.helper.clone(), title: "", task: word(item, "prompt"), model: word(item, "model") })
+    }
+}

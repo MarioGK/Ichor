@@ -1,7 +1,465 @@
-/// Queue and agents of threads.
+/// Waiting messages, Stop and what follows it, subagents of every thread, and work in the background.
+///
+/// The first group needs no model: the worker is paused, so every message waits. The others ask a cheap model for commands
+/// that sleep, so that there is time to look at a turn while it runs.
 namespace journey
 
+/// Limit for something that a model has to do first.
+priv const QUEUE_MS: u64 = 120_000
+
 pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Noe with a worker that takes no work")?
     b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.end_feature(.Ok(()))
+
+    b.feature("Messages that wait")
+    let waiting = try queue_waiting(mut b, w, "claude/${w.model(.Claude)?}")
+    b.end_feature(move waiting)
+
+    b.feature("Subagents without a model")
+    queue_children(mut b, w)?
+}
+
+/// The other groups are parts of their own, so that they run at the same time.
+priv fn queue_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    b.step("Open Noe with a worker that works")?
+    b.enter(w)?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/fleet")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good'))))([...document.querySelectorAll('#fleet .card')])")
+    b.patience_ms = usual
+    ready?
+    model
+}
+pub fn steer_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
+    queue_live(mut b, mut w, model)?
+}
+pub fn helper_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
+    queue_native(mut b, w, model)?
+}
+pub fn delegate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
+    queue_tools(mut b, w, model)?
+}
+
+// --- Helpers ---
+
+priv fn queue_later(mut b: Browser, text: str, within: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = QUEUE_MS
+    let done = try b.see(text, within)
+    b.patience_ms = usual
+    done?
+}
+
+priv fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = QUEUE_MS
+    let done = try b.wait_for(what, condition)
+    b.patience_ms = usual
+    done?
+}
+
+/// Starts a thread and stays in it.
+priv fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
+    b.open(w.origin)?
+    if !model.is_empty() { b.choose("composer.model", model)? }
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.where()?
+}
+
+priv fn queue_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see(text, "#queue")?
+}
+
+priv fn queue_is(mut b: Browser, names: str) needs { Drive } fails { Fault } {
+    b.wait_for("the queue is $names", "[...document.querySelectorAll('#queue .queued > .grow')].map(e => e.textContent.trim()).join('|') === ${std.json.encode(names)}")?
+}
+
+priv fn queue_composer(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the composer has \"$text\"", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
+}
+
+/// Opens the menu of a waiting message. One that is still open from before would close instead.
+priv fn queue_menu(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    close_menus(mut b)?
+    b.pick("queue.menu", text, .Text("Edit"))?
+}
+
+/// Starts a subagent by hand, and ends in its thread.
+priv fn queue_child(mut b: Browser, task: str, own: bool) needs { Drive } fails { Fault } {
+    queue_child_form(mut b)?
+    b.fill("child.text", task)?
+    if own { b.choose("child.folder", "own")? }
+    b.click_for("child.save", .Page("/t/th_"))?
+    b.see(task, "#turns .mine")?
+    b.see("Subagent of", "thread.parent")?
+}
+priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
+    close_menus(mut b)?
+    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.child", .Text("It sees only this text."))?
+}
+
+/// Whether a control can be seen.
+priv fn queue_shows(mut b: Browser, control: str, yes: bool) needs { Drive } fails { Fault } {
+    b.wait_for("$control is ${if yes { "there" } else { "not there" }}", "!!document.querySelector('[data-c=\"$control\"]')?.getClientRects().length === $yes")?
+}
+
+/// The turn is over, and nothing works for the thread.
+priv fn queue_quiet(mut b: Browser) needs { Drive } fails { Fault } { queue_until(mut b, "the thread is quiet", "!document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#queue[data-running]')")? }
+
+// --- Without a model ---
+
+priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Change a waiting message in the composer, with its files and its model")?
+    std.sys.write_text("${w.folder}/plums.txt", "Seven plums\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    std.sys.write_text("${w.folder}/pears.txt", "Two pears\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    let _ = queue_start(mut b, w, "", "Look at the fruit")?
+    b.see("Waiting for a server", "#head")?
+    b.attach("composer.attach", ["${w.folder}/plums.txt"])?
+    queue_wait(mut b, "first plum")?
+    b.see("plums.txt", "#queue")?
+    queue_wait(mut b, "second pear")?
+    queue_is(mut b, "first plum|second pear")?
+    b.fill("composer.text", "a draft of mine")?
+    queue_menu(mut b, "first plum")?
+    b.click_for("queue.edit", .Text("Changes a waiting message. It keeps its place."))?
+    queue_composer(mut b, "first plum")?
+    b.see("plums.txt", "#composer")?
+    b.see("Being changed", "#queue")?
+    b.look("queue-changing")?
+    b.click_for("changing.cancel", .Gone("Changes a waiting message. It keeps its place."))?
+    queue_composer(mut b, "a draft of mine")?
+    b.gone("Being changed", "#queue")?
+    queue_is(mut b, "first plum|second pear")?
+    queue_menu(mut b, "first plum")?
+    b.click_for("queue.edit", .Text("Changes a waiting message. It keeps its place."))?
+    b.click("changing.remove")?
+    b.gone("plums.txt", "#composer")?
+    b.attach("composer.attach", ["${w.folder}/pears.txt"])?
+    b.fill("composer.text", "first pear")?
+    b.choose("composer.model", model)?
+    b.click_for("composer.send", .Sends("/say"))?
+    queue_is(mut b, "first pear|second pear")?
+    b.see("pears.txt", "#queue")?
+    b.gone("plums.txt", "#queue")?
+    queue_composer(mut b, "a draft of mine")?
+    // The draft goes to the model of the thread, and the waiting message to the one that was chosen for it.
+    b.wait_for("the model of the draft is back", "document.querySelector('[data-c=\"composer.model\"]').value === ''")?
+    queue_menu(mut b, "first pear")?
+    b.click_for("queue.edit", .Text("Being changed"))?
+    b.wait_for("the waiting message has its model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
+    b.click_for("changing.cancel", .Gone("Being changed"))?
+
+    b.step("Alt and the arrow bring the last waiting message back, and it stays while it is changed")?
+    b.fill("composer.text", "")?
+    b.press("Alt+ArrowUp")?
+    queue_composer(mut b, "second pear")?
+    b.see("Being changed", "#queue")?
+    b.press("Escape")?
+    queue_composer(mut b, "")?
+    b.gone("Being changed", "#queue")?
+    // The first one is held, so the end of the turn before it starts nothing.
+    queue_menu(mut b, "first pear")?
+    b.click_for("queue.edit", .Text("Being changed"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    queue_is(mut b, "first pear|second pear")?
+    b.click_for("changing.cancel", .Gone("Being changed"))?
+    b.proves("t3.threads.queue.edit")
+
+    b.step("Stop holds the queue, and Resume goes on with it")?
+    b.fill("composer.text", "")?
+    queue_shows(mut b, "composer.resume", true)?
+    queue_shows(mut b, "composer.send", false)?
+    b.look("queue-stopped")?
+    b.fill("composer.text", "x")?
+    queue_shows(mut b, "composer.resume", false)?
+    queue_shows(mut b, "composer.send", true)?
+    b.fill("composer.text", "")?
+    b.click_for("composer.resume", .Sends("/resume"))?
+    b.see("first pear", "#turns .mine")?
+    b.see("pears.txt", "#turns .mine")?
+    queue_is(mut b, "second pear")?
+    b.proves("t3.threads.queue.hold-after-stop")
+
+    b.step("Send the first waiting message with a key, and remove one")?
+    queue_wait(mut b, "third fig")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.press("Control+Shift+Enter")?
+    b.see("second pear", "#turns .mine")?
+    queue_is(mut b, "third fig")?
+    b.click_for("queue.drop", .Sends("/unqueue/"))?
+    queue_is(mut b, "")?
+    // Outside of a text the shorter keys do it too.
+    queue_wait(mut b, "fourth quince")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.wait_for("the focus is outside of a text", "(document.activeElement.blur(), true)")?
+    b.press("Control+Enter")?
+    b.see("fourth quince", "#turns .mine")?
+    queue_is(mut b, "")?
+    b.proves("t3.threads.queue.remove")
+    b.proves("t3.queue.shortcuts")
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+}
+
+priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Start a subagent by hand")?
+    let parent = queue_start(mut b, w, "", "Plan the orchard")?
+    b.see("Waiting for a server", "#head")?
+    queue_child_form(mut b)?
+    b.look("queue-child")?
+    b.click_for("new-child.close", .Gone("It sees only this text."))?
+    queue_child(mut b, "Count the apple trees", true)?
+    b.see("Plan the orchard", "thread.parent")?
+    b.gone("Count the apple trees", "#side")?
+    b.look("queue-child-thread")?
+    b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
+    b.see("Count the apple trees", "#turns .about")?
+    b.see("1 subagent works", "#queue")?
+    b.proves("old.agents.start-child")
+
+    b.step("The panel lists every subagent, and stops one or all")?
+    for name in ["Count the pear trees", "Count the plum trees", "Count the fig trees", "Count the lemon trees", "Count the peach trees", "Count the cherry trees"] {
+        queue_child(mut b, name, false)?
+        b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
+    }
+    b.click_for("team.show", .Page("panel=agents"))?
+    b.see("7 of 7 at work", "#team")?
+    b.gone("Count the apple trees", "#team .team-row:not(details *)")?
+    b.click_for("team.more", .Text("Count the apple trees"))?
+    b.look("queue-team")?
+    b.pick("team.stop", "Count the cherry trees", .Sends("/stop-child/"))?
+    b.see("6 of 7 at work", "#team")?
+    b.pick("team.open", "Count the cherry trees", .Page("/t/th_"))?
+    b.see("Subagent of", "thread.parent")?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
+    b.click_and_answer("team.stop-all", true, .Text("None works right now"))?
+
+    b.step("Stop of the thread stops its subagents, and settling waits for them")?
+    queue_child(mut b, "Count the olive trees", false)?
+    b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
+    b.see("1 of 8 at work", "#team")?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Subagents still work for this thread."))?
+    b.press("Escape")?
+    b.click_for("thread.stop", .Text("None works right now"))?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Open again"))?
+    b.click_for("thread.settle", .Gone("Open again"))?
+    b.press("Escape")?
+    b.proves("t3.threads.delegate.stop-with-parent")
+    close_panel(mut b)?
+}
+
+// --- With a model ---
+
+priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("While a turn runs, a message waits and Control and Enter sends one into the turn")?
+    let thread = queue_start(mut b, w, model, "Run the shell command `sleep 25` in the foreground and wait for its end. Then reply with the word CEDAR. If a message tells you another word, reply with that one too.")?
+    queue_later(mut b, "sleep 25", "item.command")?
+    queue_shows(mut b, "composer.stop", true)?
+    queue_shows(mut b, "composer.send", false)?
+    b.fill("composer.text", "Reply only with the word LINDEN.")?
+    b.see("Send later", "composer.send")?
+    b.look("queue-running")?
+    b.press("Enter")?
+    b.see("the word LINDEN", "#queue")?
+    b.fill("composer.text", "The other word is WILLOW.")?
+    b.press("Control+Enter")?
+    b.see("The other word is WILLOW.", "#turns .mine")?
+    b.see("waits to be read", "#turns .steer-state")?
+    queue_is(mut b, "Reply only with the word LINDEN.")?
+    queue_later(mut b, "Read in the running turn", "#turns .steer-state")?
+    queue_later(mut b, "WILLOW", "#turns .it .md")?
+    queue_later(mut b, "LINDEN", "#turns .it .md")?
+    queue_quiet(mut b)?
+
+    b.step("A setting turns the two around, and the button says it")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.enter", "steer")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open(thread)?
+    b.fill("composer.text", "Run the shell command `sleep 45` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
+    b.press("Enter")?
+    queue_later(mut b, "sleep 45", "item.command")?
+    b.fill("composer.text", "Say please too.")?
+    b.see("Send into turn", "composer.send")?
+    b.press("Enter")?
+    b.see("Say please too.", "#turns .mine")?
+    // With Control the button does the other one too.
+    b.fill("composer.text", "This one waits.")?
+    b.wait_for("the button was clicked with Control", "(document.querySelector('[data-c=\"composer.send\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, detail: 1 })), true)")?
+    queue_is(mut b, "This one waits.")?
+    b.click_for("queue.drop", .Sends("/unqueue/"))?
+    b.proves("t3.queue.steer")
+    b.proves("t3.threads.queue.wait")
+
+    b.step("Escape stops the turn, and says that a message was not read")?
+    b.fill("composer.text", "a draft")?
+    b.press("Escape")?
+    nap(1500)
+    queue_shows(mut b, "thread.stop", true)?
+    b.see("Working", "#head")?
+    b.fill("composer.text", "")?
+    b.press("Escape")?
+    queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.see("Not read. It goes along with your next message", "#turns .steer-state")?
+    b.proves("t3.queue.delivery")
+    b.proves("t3.threads.queue.steer-state")
+
+    b.step("Resume goes on without a message")?
+    let mine = b.read("String(document.querySelectorAll('#turns .mine').length)")?
+    b.click_for("composer.resume", .Sends("/resume"))?
+    b.see("Go on where you stopped.", "#turns .note")?
+    queue_later(mut b, "BIRCH", "#turns .it .md")?
+    if b.read("String(document.querySelectorAll('#turns .mine').length)")? != mine { fail Fault.Wrong("Resume wrote a message of the person") }
+    queue_quiet(mut b)?
+    b.proves("t3.threads.queue.resume")
+    b.proves("t3.queue.paused")
+
+    b.step("A file goes into the running turn")?
+    std.sys.write_text("${w.folder}/word.txt", "The word is juniper\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.fill("composer.text", "Run the shell command `sleep 20` in the foreground. Then reply with the word that is in the file which I send you meanwhile, in capital letters.")?
+    b.press("Enter")?
+    queue_later(mut b, "sleep 20", "item.command")?
+    b.attach("composer.attach", ["${w.folder}/word.txt"])?
+    b.fill("composer.text", "Here is the file.")?
+    b.press("Control+Enter")?
+    b.see("word.txt", "#queue")?
+    b.click_for("queue.steer", .Sends("/steer/"))?
+    b.see("word.txt", "#turns .mine")?
+    let turns = b.read("String(document.querySelectorAll('#turns .turn').length)")?
+    queue_later(mut b, "JUNIPER", "#turns .it .md")?
+    if b.read("String(document.querySelectorAll('#turns .turn').length)")? != turns { fail Fault.Wrong("the file started a turn of its own") }
+    queue_quiet(mut b)?
+    b.proves("t3.threads.queue.steer-files")
+    b.proves("t3.queue.steer-files")
+
+    b.step("A server that does not react is stopped by force")?
+    b.fill("composer.text", "Run the shell command `sleep 971` in the foreground.")?
+    b.press("Enter")?
+    queue_later(mut b, "sleep 971", "item.command")?
+    w.hang_workers()?
+    b.click_for("thread.stop", .Text("Stopping"))?
+    let seen = try queue_later(mut b, "The agent does not react to Stop", "#queue")
+    if seen.is_err() { w.wake_workers()? }
+    seen?
+    b.look("queue-force")?
+    // Stop can be pressed again by now.
+    b.gone("Stopping", "thread.stop")?
+    b.click_for("composer.stop", .Sends("/stop"))?
+    b.see("The agent does not react to Stop", "#queue")?
+    b.proves("t3.queue.stop")
+    let forced = try b.click_for("thread.force", .Gone("The agent does not react to Stop"))
+    w.wake_workers()?
+    forced?
+    b.see("ended by force", "#turns")?
+    queue_until(mut b, "nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let end = ticks() + 30_000
+    while runs_sleep(971)? {
+        if ticks() > end { fail Fault.Wrong("the command still runs after Force stop") }
+        nap(500)
+    }
+    b.proves("t3.queue.force-stop")
+    b.proves("t3.threads.queue.stop")
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.enter", "wait")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+}
+
+/// Whether the command `sleep <seconds>` of a step still runs. The number is one that nothing else uses.
+priv fn runs_sleep(seconds: u64) -> bool needs { Drive } fails { Fault } {
+    let c = std.sys.command("pgrep")
+    c.args = ["-x", "-f", "sleep $seconds"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("pgrep cannot be started: $e") }
+    out.status is .Code(0)
+}
+
+priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A subagent that Claude starts by itself is a thread that people can read")?
+    let thread = queue_start(mut b, w, model, "Use the tool Agent once, in the foreground (run_in_background false), with subagent_type general-purpose, the description \"Say three words\" and this prompt: \"Run the shell command: echo inner-7319 && sleep 8. Then reply with exactly: one two three\". When it is done, reply only with the word HARVEST.")?
+    queue_later(mut b, "Subagent of Claude", "#turns .about")?
+    b.see("Say three words", "#turns .about")?
+    b.see("1 subagent works", "#queue")?
+    b.click_for("about.open", .Page("/t/th_he"))?
+    queue_later(mut b, "echo inner-7319", "item.command")?
+    b.see("Run the shell command: echo inner-7319", "#turns .mine")?
+    b.see("takes no messages", "#read-only")?
+    queue_shows(mut b, "composer.text", false)?
+    b.look("queue-helper")?
+    queue_later(mut b, "one two three", "#turns .it .md")?
+    b.gone("Say three words", "#side")?
+    b.click_for("read-only.parent", .Page(thread.replace(w.origin, "")))?
+    queue_later(mut b, "HARVEST", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.gone("inner-7319", "item.command")?
+    b.see("Done", "#turns .about")?
+
+    b.step("A turn stays open for a command in the background that the model waits for")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: for i in 1 2 3 4 5 6 7 8 9; do echo tick-$$i; sleep 2; done. Then call the tool wait_for_background without arguments. Then reply only with the word WAITING and end your turn. When you hear that the command is done, reply only with the word GONE.")?
+    b.press("Enter")?
+    queue_later(mut b, "WAITING", "#turns .it .md")?
+    queue_later(mut b, "Waits for", "#turns .working")?
+    b.see("Working", "#head")?
+    b.see("1 command runs in the background", "#queue")?
+    b.click_for("team.show", .Page("panel=agents"))?
+    queue_later(mut b, "tick-3", "#team .aside-output")?
+    b.see("The model goes on when this is done.", "#team")?
+    b.look("queue-background")?
+    queue_later(mut b, "GONE", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.gone("tick-3", "#team")?
+
+    b.step("Work that only a person can end shows that it needs them, and can be stopped")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: echo open-the-door; sleep 963. Then call the tool wait_for_background with person true. Then reply only with the word PLEASE and end your turn. When you hear that the command ended or was stopped, reply only with the word THANKS.")?
+    b.press("Enter")?
+    queue_later(mut b, "PLEASE", "#turns .it .md")?
+    queue_later(mut b, "Waits for you", "#turns .working")?
+    b.see("Needs you", "#head")?
+    queue_later(mut b, "open-the-door", "#team .aside-output")?
+    b.see("The model waits until you have done this.", "#team")?
+    b.click_for("aside.stop", .Sends("/stop-work/"))?
+    b.gone("open-the-door", "#team")?
+    queue_quiet(mut b)?
+    if runs_sleep(963)? { fail Fault.Wrong("the command still runs after it was stopped") }
+    b.proves("t3.threads.delegate.background-work")
+    close_panel(mut b)?
+}
+
+priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A model gives a part of its work to a subagent, and hears the result")?
+    let _ = queue_start(mut b, w, model, "Do exactly this. Call the tool list_models with the search haiku. Then call the tool delegate_task once, with the title \"Find a color\", the model $model and this task: \"Run the shell command: sleep 12. Then reply with exactly this sentence: The color is teal.\" Then reply only with the word STARTED and end your turn. When the result arrives, reply only with the color in capital letters.")?
+    queue_later(mut b, "STARTED", "#turns .it .md")?
+    b.see("Find a color", "#turns .about")?
+    b.see("1 subagent works", "#queue")?
+    b.gone("Find a color", "#side")?
+    b.click_for("about.open", .Page("/t/th_"))?
+    queue_later(mut b, "sleep 12", "item.command")?
+    queue_shows(mut b, "composer.text", true)?
+    queue_later(mut b, "The color is teal.", "#turns .it .md")?
+    b.click_for("thread.parent", .Page("/t/th_"))?
+    queue_later(mut b, "is done: Find a color", "#turns .note")?
+    queue_later(mut b, "TEAL", "#turns .it .md")?
+    queue_quiet(mut b)?
+
+    b.step("A result as data fits its schema, and wrong data is refused with the reason")?
+    b.fill("composer.text", "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word started and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
+    b.press("Enter")?
+    queue_later(mut b, "COUNT=3", "#turns .it .md")?
+    b.see("\"count\":3", "#turns .note")?
+    b.pick("about.open", "Count to three", .Page("/t/th_"))?
+    b.wait_for("the reason is in the answer of the tool", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('count must be integer, and it is string'))")?
 }

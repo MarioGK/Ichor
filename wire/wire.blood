@@ -18,8 +18,10 @@ pub enum Do {
     Turn { turn: Turn },
     /// Say something to a turn that is running. The answer comes when the model has it. An error means that the turn
     /// ended first, so that the message can go into the next one.
-    Steer { turn: str, text: str },
+    Steer { turn: str, text: str, images: Vec<Attachment> = [], files: Vec<Attached> = [] },
     Stop { turn: str },
+    /// Ends one thing that a turn started beside itself: a subagent of the provider or a command in the background.
+    StopWork { turn: str, work: str },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
     Ask { place: Place, what: Question },
     /// Open, write to, resize or close a terminal.
@@ -230,10 +232,15 @@ pub enum Said {
     Answer { order: str, text: str = "", error: str = "" },
     Started { turn: str, session: str = "" },
     /// The text so far of an item that is being written. Never numbered.
-    Partial { turn: str, item: str, kind: ItemKind, text: str },
+    Partial { turn: str, item: str, kind: ItemKind, text: str, helper: str = "" },
     /// A finished item, or a new state of a tool call.
     Item { turn: str, item: Item },
     Ended { turn: str, end: End },
+    /// A subagent that the program of the provider started by itself, when it starts and when it ends.
+    Helper { turn: str, helper: Subagent },
+    /// What a turn left running beside itself. The list is always whole. `waits` says that the model has ended its answer
+    /// and goes on when this is done, and `person` that only a person can end it.
+    Aside { turn: str, work: Vec<Aside> = [], waits: bool = false, person: bool = false },
     /// The screen of a terminal as HTML.
     Screen { terminal: str, html: str, closed: bool = false },
     /// A terminal of a thread. Numbered when it ended.
@@ -337,7 +344,28 @@ pub struct Item {
     pub output: str = "",
     pub done: bool = true,
     pub failed: bool = false,
+    /// The subagent of the provider that this belongs to, as `Subagent.id`. Empty for the turn itself.
+    pub helper: str = "",
 }
+
+/// A subagent of the provider. `id` is the call of the tool that started it, and `under` the subagent that made that call.
+@derive(std.Json, std.Eq)
+pub struct Subagent {
+    pub id: str,
+    pub under: str = "",
+    pub title: str = "",
+    pub task: str = "",
+    pub model: str = "",
+    pub state: SubagentState = SubagentState.Running,
+    /// Its last words, for a provider that tells nothing else about it.
+    pub result: str = "",
+}
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum SubagentState { Running, Done, Stopped, Failed }
+
+/// Work beside a turn. `kind` is `agent`, `command`, `monitor` or `other`, and `output` the end of what it wrote.
+@derive(std.Json, std.Eq)
+pub struct Aside { pub id: str, pub kind: str = "", pub title: str = "", pub since: u64 = 0, pub output: str = "", pub call: str = "" }
 
 @derive(std.Json, std.Eq)
 pub struct End {

@@ -406,7 +406,7 @@ pub fn World.leave_server(mut w: World, host: str) needs { Change } {
 /// After the first answer a cheap model finds a title, unless there is a better one already.
 pub fn World.ask_title(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.named || t.titled || !t.task.is_empty() || is_tidy(t) || !w.online(t.host) || w.seen.contains("title:$thread") { return }
+    if w.is_helper(thread) || t.named || t.titled || !t.task.is_empty() || is_tidy(t) || !w.online(t.host) || w.seen.contains("title:$thread") { return }
     let (talk, answers) = w.talk_of(thread)
     // Threads that are older than this keep the title that people know.
     if answers != 1 || talk.is_empty() { return }

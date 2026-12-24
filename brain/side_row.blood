@@ -60,8 +60,7 @@ pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: St
             if n > 0 { row_count(mut h, "terminal", n, "open terminals") }
         }
         "subagents" => {
-            let n: u64 = 0
-            w.threads.rows.for_each({ _, x => if x.parent == t.id && !x.turn.is_empty() { n += 1 } })
+            let n = w.busy_team(t.id)
             if n > 0 { row_count(mut h, "bot", n, "agents at work") }
         }
         "agents" => kit.elem(mut h, "small", [], short_model(t))

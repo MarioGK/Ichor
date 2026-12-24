@@ -206,6 +206,17 @@ pub fn add_files(setup: Setup, mut told: wire.Turn, mut images: Vec<str>) needs 
     if !lines.is_empty() { told.prompt.push("\n\nThe person attached these files. Read them where they are:$lines") }
 }
 
+/// A message for a running turn, with the places of its files. Every provider reads a picture that it knows the path of, so no
+/// turn has to be stopped for one.
+pub fn steer_text(setup: Setup, order: str, text: str, images: Vec<wire.Attachment>, files: Vec<wire.Attached>) -> str needs { std.sys.Fs } {
+    if images.is_empty() && files.is_empty() { return text.clone() }
+    let told = wire.Turn { id: "", thread: "", place: .Packs, provider: .Claude, model: "", prompt: text.clone(), files: files.clone() }
+    let shown = write_images("${setup.data}/images/$order", images) ?? []
+    add_files(setup, mut told, mut shown)
+    for path in shown { told.prompt.push("\nLook at the image at $path") }
+    told.prompt
+}
+
 /// The files of a folder before a turn: a snapshot, and without Git also the size and time of each file.
 pub struct FilesBefore { kept: wire.Snapshot = wire.Snapshot {}, stamps: Map<str, str> = Map.new(), plain: bool = false, skip: bool = false }
 

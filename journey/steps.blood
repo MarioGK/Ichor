@@ -11,6 +11,9 @@ pub fn all_parts() -> Vec<str> {
         "views",
         "composer",
         "queue",
+        "steer",
+        "helpers",
+        "delegate",
         "media",
         "render",
         "voice",
@@ -217,6 +220,21 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "queue" => {
             b.feature("Queue and agents of threads")
             let done = try queue_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "steer" => {
+            b.feature("Messages for a running turn, and Stop")
+            let done = try steer_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "helpers" => {
+            b.feature("Subagents of a provider, and work in the background")
+            let done = try helper_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "delegate" => {
+            b.feature("Models that give work away")
+            let done = try delegate_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "media" => {

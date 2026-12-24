@@ -68,6 +68,7 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
                     return .None
                 }
                 .Steer { order, text } => l.steers.push(Steered { order, text }),
+                .StopWork { .. } => (),
             }
         }
         let n = server.read_stdout_within(mut all, 100_000_000) catch {
@@ -173,11 +174,13 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
             let edit = name == "edit" || name == "write" || name == "apply_patch"
             l.begin(id, name, input, word(input, "command"), edit)
             let status = word(state, "status")
+            if name == "task" { l.helper_begins(wire.Subagent { id: id.clone(), title: word(input, "description"), task: word(input, "prompt") }) }
             if status == "completed" || status == "error" {
                 let output = word(state, "metadata.diff")
                 if output == "" { output = word(input, "patchText") }
                 if output == "" { output = word(state, "output") }
                 if status == "error" { output = word(state, "error") }
+                l.helper_ends(id, if status == "error" { .Failed } else { .Done }, output)
                 l.complete(id, output, status == "error")
             }
         }
