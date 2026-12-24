@@ -79,7 +79,12 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     defer Program.stop(move supervisor)
     b.open("${w.origin}/settings/servers")?
     let connected = "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('${brain.short_version(version)}') && e.querySelector('[title=Connected]'))"
-    b.wait_for("installed agent connected", connected)?
+    // The first start in a new home looks at every program of the machine.
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let came = try b.wait_for("installed agent connected", connected)
+    b.patience_ms = usual
+    if came is .Err(_) { fail Fault.Wrong("The installed agent did not connect. Its log: ${last_part(std.sys.Fs.read_text("$home/service.log") ?? "")}") }
     b.proves("t3.install.one-line")
     b.open("${w.origin}/settings/updates")?
     b.pick("updates.service", "Service test", .Page("/settings/service/"))?

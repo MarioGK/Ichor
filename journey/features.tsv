@@ -325,20 +325,20 @@ old.notify.escalate	dead	Remind when nobody answers	A request that is open after
 old.notify.live-title	proven	Toasts for results	Short messages for success, warning and error.
 old.notify.push	dead	Push while Ichor is closed	Web Push with VAPID for each device.
 old.notify.tab-alert	open	Notification while a tab is open	A new request shows a system notification from an open tab, after the person allowed it; switch in Settings.
-old.ops.auto-refresh	open	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
+old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
 old.ops.backup	proven	Backup with check	ichor backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
 old.ops.doctor	proven	Check the whole installation	ichor doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	proven	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
 old.ops.logs	proven	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
-old.ops.logs-api	proven	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
+old.ops.logs-api	open	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
 old.ops.mesh	dead	Several nodes share the state	Nodes copy data to each other, threads move between them and one node decides.
 old.ops.onboarding	proven	List of what is left to set up	Six checks with state and a link to each place, and progress.
 old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the program Orca shows load and quota and starts threads on the server with most room.
 old.ops.recoverability	open	Page with recovery checks	Rows for settings, database, vault, chat provider, connection of the workers and of the bots, Agent 37, GitHub and effects that nobody confirmed, each with a remedy.
-old.ops.restart-turns	open	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
-old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
+old.ops.restart-turns	proven	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
+old.ops.restart-worker	proven	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
 old.ops.restore	proven	Restore and rehearse a restore	ichor restore into an empty folder in quarantine; ichor drill tries it without effects.
-old.ops.stuck-work	open	Lost work starts again by itself	A message whose turn never started, because its server or Ichor went away, starts by itself as soon as both are back. The results of workers that nobody read come back in the same way.
+old.ops.stuck-work	proven	Lost work starts again by itself	A message whose turn never started, because its server or Ichor went away, starts by itself as soon as both are back. The results of workers that nobody read come back in the same way.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	dropped	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
 old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Ichor merges, one at a time per branch.
@@ -590,9 +590,9 @@ t3.attach.remove-ask	proven	Ask before a referenced file goes	Removing a picture
 t3.attach.resize	proven	Large pictures are made smaller	Pictures are scaled to 2000 px on the long side and compressed until they fit. A setting keeps the original up to 10 MB.
 t3.attach.thumbnails	proven	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
 t3.attach.video	proven	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
-t3.backup.copy	open	Copy of the files of an agent	Settings, Backups downloads the files of a server encrypted: attachments and repositories with their history and changes that are not saved in Git. The database has backups of its own.
-t3.backup.import-old	open	Take over data of an older version	Settings, Backups copies threads, messages, attachments and settings of an older version on request; deleted ones stay away, a second import makes no copies, and the old database stays as it is.
-t3.backup.local-storage-merge	open	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
+t3.backup.copy	proven	Copy of the files of an agent	Settings, Backups downloads the files of a server encrypted: attachments and repositories with their history and changes that are not saved in Git. The database has backups of its own.
+t3.backup.import-old	proven	Take over data of an older version	Settings, Backups copies threads, messages, attachments and settings of an older version on request; deleted ones stay away, a second import makes no copies, and the old database stays as it is.
+t3.backup.local-storage-merge	proven	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
 t3.branches.create	proven	Create a branch	Typing a new name in the list offers to create it and switch to it.
 t3.branches.moved-notice	proven	Notice when the branch changed	When the branch of a thread changed outside, a notice says from which to which.
 t3.branches.show	proven	Branch of the thread	The current branch is shown at the thread and can be copied; a removed checkout or detached HEAD is named.
@@ -787,18 +787,18 @@ t3.devices.simlock	dropped	Simlock pool of devices	Address and token of a gatewa
 t3.devices.ssh-host	dropped	Devices of another machine by SSH	Name, user@host, key and port; 'Test connection' checks Node, npm and SDKs; helpers are installed there.
 t3.devices.tools-drawer	dropped	Tools for the device	Open address or app, end or restart it, light and dark, text size, contrast, less motion, color filter, borders, VoiceOver, place, permissions, network, push message (iOS), element frames, event log.
 t3.devices.versions	dropped	Versions of the helpers	Shows running, required and installed versions of hub and agent-device; the server updates them.
-t3.diagnostics.app-io	proven	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
-t3.diagnostics.host-state	open	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
-t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
+t3.diagnostics.app-io	open	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
+t3.diagnostics.host-state	proven	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
+t3.diagnostics.mobile-crash-log	proven	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
 t3.diagnostics.otlp	proven	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.
 t3.diagnostics.page	proven	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
 t3.diagnostics.process-signal	proven	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
 t3.diagnostics.processes	proven	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
-t3.diagnostics.resource-history	open	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
+t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
 t3.diagnostics.resource-monitor	proven	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
-t3.diagnostics.trace-command	proven	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
-t3.diagnostics.trace-failures	proven	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
-t3.diagnostics.trace-logs	proven	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
+t3.diagnostics.trace-command	open	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
+t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
+t3.diagnostics.trace-logs	open	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
 t3.diagnostics.trace-slow	open	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
 t3.diffs.binary	proven	Diff for binary files	Files such as images say what changed instead of an empty patch.
 t3.diffs.branch	proven	Diff of the whole branch	Everything against the merge base with a base branch; the target is automatic or chosen from local and remote branches.
@@ -917,9 +917,9 @@ t3.forges.offer	proven	Choose which hosts are offered	A switch for each host whe
 t3.forges.rate-limit	open	Wait when a host limits requests	Requests are bundled and cached, and pause until the time the host names; failures wait longer each time up to 15 minutes.
 t3.forges.settings-page	proven	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
 t3.forges.tokens	proven	Tokens for each host	Tokens for several host names, kept in the secret store or read from a secret provider; never shown again.
-t3.frontend.custom	open	Use an own stylesheet for the interface	A file, or the address of a server in a thread, after a warning. The brain makes the pages, so there is no separate build to load. Connections and sign-in stay, and this device remembers it.
-t3.frontend.live-edits	open	See changes of the own stylesheet live	With a server in a thread an edit appears without loading the page again. Another process on the same port is not trusted.
-t3.frontend.restore	open	Return to the bundled interface	Palette, Settings, a key and the notice of a source that is gone offer the bundled frontend.
+t3.frontend.custom	proven	Use an own stylesheet for the interface	A file, or the address of a server in a thread, after a warning. The brain makes the pages, so there is no separate build to load. Connections and sign-in stay, and this device remembers it.
+t3.frontend.live-edits	proven	See changes of the own stylesheet live	With a server in a thread an edit appears without loading the page again. Another process on the same port is not trusted.
+t3.frontend.restore	proven	Return to the bundled interface	Palette, Settings, a key and the notice of a source that is gone offer the bundled frontend.
 t3.generate.branch	proven	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
 t3.generate.commit	proven	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
@@ -951,7 +951,7 @@ t3.git.push-hooks	dropped	Ask before running push hooks	In restricted modes the 
 t3.history.recall	proven	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
 t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
-t3.install.mobile-qr	open	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
+t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
 t3.install.one-line	open	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
 t3.issue-trackers.azure-items	dropped	Azure DevOps work items	Read, create, edit, comment, labels, assignees, linked pull requests; reactions on comments only, no templates.
 t3.issue-trackers.forgejo-issues	dropped	Forgejo and Gitea issues	All features, templates included.
@@ -1426,7 +1426,7 @@ t3.providers.grok-build	dropped	Grok Build (Cursor)	Runs the bundled Cursor SDK 
 t3.providers.health	proven	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.
 t3.providers.image-generation	open	Images made by Codex	Pictures that Codex generates show in the thread.
 t3.providers.install-cli	proven	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
-t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
+t3.providers.keep-awake	proven	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
 t3.providers.kiro	dropped	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
 t3.providers.load-balancing	proven	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	dropped	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
@@ -1547,33 +1547,33 @@ t3.secrets.request-fields	open	Several values in one card	Up to 8 named fields, 
 t3.secrets.request-in-turn	open	Use the secret in the same turn	The agent waits for the card and goes on in the same turn, with a one-use reference for a T3 tool or a private file for a command (deleted after 24 hours).
 t3.secrets.slash-secret	open	Add a secret from the composer	/secret opens a dialog with name and value; a chip in the message stands for it.
 t3.service.background-profile	proven	How much runs in the background	Balanced, Performance or Battery saver: Git fetch every 30, 15 or 0 s, provider check every 5, 1 or 15 minutes, pause when locked, on low power or battery; or each value by hand; pauses when no client is active.
-t3.service.env	proven	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
-t3.service.install	proven	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
-t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
+t3.service.env	open	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
+t3.service.install	open	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
+t3.service.keep-awake	proven	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	proven	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
-t3.service.restart	proven	Restart the service	t3 service restart, says what runs before it.
+t3.service.restart	open	Restart the service	t3 service restart, says what runs before it.
 t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
-t3.service.status	proven	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
-t3.service.uninstall	proven	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
+t3.service.status	open	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
+t3.service.uninstall	open	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
 t3.settings.about	proven	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
 t3.settings.base-directory	proven	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
 t3.settings.client-sync	proven	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
-t3.settings.confirm-archive	open	Ask before archiving	Switch, default off: a question comes before a thread is archived.
+t3.settings.confirm-archive	proven	Ask before archiving	Switch, default off: a question comes before a thread is archived.
 t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
 t3.settings.confirm-terminal	proven	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
 t3.settings.confirm-unpin	dropped	Ask before unpinning	Switch, default off.
-t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
-t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
+t3.settings.device-settings	proven	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
+t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	dropped	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	dropped	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	dropped	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	proven	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
-t3.settings.scope-project	open	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
+t3.settings.scope-project	proven	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
 t3.settings.search	proven	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.
 t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
-t3.settings.settings-file	open	Settings in one JSON file	The settings of a workspace are one JSON text that is edited, imported and exported in Settings; changes apply live, only values other than defaults are written, unknown keys stay, and an unreadable text is named and changes nothing.
+t3.settings.settings-file	proven	Settings in one JSON file	The settings of a workspace are one JSON text that is edited, imported and exported in Settings; changes apply live, only values other than defaults are written, unknown keys stay, and an unreadable text is named and changes nothing.
 t3.settings.usage-direction	proven	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
 t3.settings.working-section	dropped	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
 t3.skill.expand	proven	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
@@ -1594,8 +1594,8 @@ t3.stash.restore	proven	Take a stashed prompt back	Ctrl/Cmd+S in an empty compos
 t3.stash.save	proven	Put a draft aside	Ctrl/Cmd+S stashes text, chips and files of the composer and empties it. It waits for uploads and pasted keys. Up to 100 prompts are kept in the browser and never deleted by themselves.
 t3.storage.cleanup-logs	proven	Delete old logs and captures	Browser captures and rotated logs go after 1 to 3650 days; both off by default.
 t3.storage.cleanup-now	proven	Clean up now and see the result	Delete now runs the rules on the chosen machines and shows a table of removed, kept and failed worktrees, logs and captures with reason, project, thread and size, and what was won.
-t3.storage.database-size	open	Size of the database and space to win	Settings, Storage shows the size of the documents, what older backups take, how long removing one takes, and the last failure.
-t3.storage.doctor	open	Repair of the data on the machine	ichor-brain doctor looks at storage, settings and connections, and offers to remove old backups; --dry-run, --fix, --strict. The newer copy is checked before an older one goes.
+t3.storage.database-size	proven	Size of the database and space to win	Settings, Storage shows the size of the documents, what older backups take, how long removing one takes, and the last failure.
+t3.storage.doctor	proven	Repair of the data on the machine	ichor-brain doctor looks at storage, settings and connections, and offers to remove old backups; --dry-run, --fix, --strict. The newer copy is checked before an older one goes.
 t3.suggest.next-prompt	proven	Suggested next prompt	After a completed turn the empty composer shows a predicted message in grey. Tab or ArrowRight takes it, Escape dismisses it for that turn. One cached request without tools, setting on by default.
 t3.t3json.import-scripts	proven	Import actions from the file	Actions of t3.json are listed under 'From t3.json' and added with one click, singly or all, without editing.
 t3.t3json.invalid	proven	Warning for a broken file	A t3.json that cannot be read is named in the settings, with the hint that everything in it is ignored.
@@ -1603,10 +1603,10 @@ t3.t3json.json-schema	proven	Published schema for editors	A JSON schema gives co
 t3.t3json.read	proven	Settings file in the repository	t3.json in the root (schema at t3.codes/schema/t3.json) holds iconPath, defaultThreadEnvMode, worktreeSubmodules, worktreeSparsePatternsPath, ignoreRepositories, worktreeLayout and up to 50 scripts. Values count after project and environment settings.
 t3.telemetry.client-errors	proven	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
 t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
-t3.telemetry.levels	open	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
-t3.telemetry.locks	open	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
+t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
+t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
 t3.telemetry.otlp	proven	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
-t3.telemetry.own-id	open	Random ID of an installation	A random install id in a file, shown and copied in Settings. Records stay on the installation and can be deleted there.
+t3.telemetry.own-id	proven	Random ID of an installation	A random install id in a file, shown and copied in Settings. Records stay on the installation and can be deleted there.
 t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
 t3.terminal.browser-links	proven	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
 t3.terminal.clear	proven	Clear the terminal	Clears screen and history.
@@ -1947,16 +1947,16 @@ t3.turn.streaming-mode	proven	Choose when text appears	Setting Response streamin
 t3.turn.summary	proven	Duration and tokens of a turn	A completed turn shows how long it worked; tokens and cost are in the details.
 t3.turn.working	proven	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
 t3.update.check	proven	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
-t3.update.continue-threads	open	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
+t3.update.continue-threads	proven	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
 t3.update.database-progress	open	Show a long database upgrade	During an upgrade of the database the window shows step n of m; an update that would take too long is refused with the command to run by hand.
 t3.update.everything	proven	Update everything with one button	A button in the sidebar updates outdated providers, machines and the app in one step. Hover previews, a dialog lists what is updated and skipped with the reason and how many threads pause, progress per machine, retry of failed ones, the own app restarts last after a countdown with Later.
 t3.update.notes	proven	Release notes of an update	What's changed for the waiting version with its age and a link to the release.
-t3.update.prepare	proven	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
+t3.update.prepare	open	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
 t3.update.provider-auto	proven	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
 t3.update.provider-checks	proven	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.
-t3.update.recovery	proven	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
-t3.update.server	proven	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
-t3.update.track	proven	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
+t3.update.recovery	open	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
+t3.update.server	open	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
+t3.update.track	open	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
 t3.usage.access-consent	proven	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.
 t3.usage.breakdown	proven	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.
 t3.usage.cache-savings	open	What the cache saved	Difference to the full input price, or Unavailable or partial when a rate is missing.

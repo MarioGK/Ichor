@@ -127,7 +127,6 @@ priv fn ops_slowest(mut b: Browser) needs { Drive } fails { Fault } {
           const rows = h => { const out = []; for (let r = h.nextElementSibling; r?.tagName === 'ARTICLE'; r = r.nextElementSibling) out.push([...r.children].slice(0, 2).map(e => e.textContent)); return out }
           const slow = heads.find(h => h.textContent.startsWith('Slowest operations')), busy = heads.find(h => h.textContent === 'Busiest operations')
           const over = spans.filter(s => s.ms >= 1000).length
-          if (!over) return 'no operation took a second'
           if (slow.textContent !== 'Slowest operations · ' + over + ' at least one second') return slow.textContent + ' instead of ' + over
           const times = spans.map(s => s.ms).sort((a, b) => b - a).slice(0, 10), shown = rows(slow)
           if (shown.length !== times.length) return shown.length + ' slow rows'

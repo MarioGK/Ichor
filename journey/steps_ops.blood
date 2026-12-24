@@ -414,15 +414,15 @@ priv fn ops_doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     if strict != "true" { fail Fault.Wrong("The strict doctor missed invalid settings or an unavailable service, or gave no remedy") }
     b.click_and_answer("checks.repair", true, .Gone("Repair settings"))?
     b.click_for("checks.refresh", .Sends("/settings/checks"))?
-    let report = b.read("fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name))))")?
-    if report != "true" { fail Fault.Wrong("Recovery checks did not confirm storage, vault, agents and turns after repair") }
+    let report = b.read("fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>[...['Settings','Database','Vault','Work server connection','Connection for Gods','Unconfirmed turns'].filter(name=>!r.checks.some(c=>c.name===name && c.ready)), ...['Chat provider','GitHub','Agent 37'].filter(name=>!r.checks.some(c=>c.name===name))].join(', '))")?
+    if !report.is_empty() { fail Fault.Wrong("These recovery checks are missing or not ready after the repair: $report") }
     b.pick("checks.open", "Agent 37", .Page("/settings/elastic"))?
     b.step("A worker that is gone is a failed check with a remedy, until it is back")?
-    let worker = "fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(r.checks.find(c=>c.name==='Worker connection').ready))"
+    let worker = "fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(r.checks.find(c=>c.name==='Work server connection').ready))"
     w.stop_workers()?
     b.wait_for("the check fails", "$worker.then(x => x === 'false')")?
     b.open("${w.origin}/settings/checks")?
-    b.wait_for("every check has its row on the page", "['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns','Chat provider','GitHub','Agent 37'].every(name=>document.querySelector('#main').innerText.includes(name))")?
+    b.wait_for("every check has its row on the page", "['Settings','Database','Vault','Work server connection','Connection for Gods','Unconfirmed turns','Chat provider','GitHub','Agent 37'].every(name=>document.querySelector('#main').innerText.includes(name))")?
     b.look("installation-checks-worker-gone")?
     w.start_workers()?
     b.wait_for("the check is good again", "$worker.then(x => x === 'true')")?
