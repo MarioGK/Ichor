@@ -1018,8 +1018,13 @@ priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs {
     }
 }
 
-/// Claude writes down when its sign-in ends. The others do not.
+/// Claude and Antigravity write down when their sign-in ends. One of Antigravity lives for an hour. The others do not say it.
 priv fn lasts(text: str, until: u64) -> bool {
+    let when = brain.jdeep(std.json.Value.parse(text) ?? .Null, "token.expiry").as_str() ?? ""
+    if !when.is_empty() {
+        let ends = std.time.parse_rfc3339(when) catch { _ => return true }
+        return (ends.ns / 1_000_000).to_u64() > until
+    }
     try {
         match std.json.Cursor.new(text).opt_field("claudeAiOauth")? {
             .Some(c) => c.u64_or("expiresAt", 0)? > until

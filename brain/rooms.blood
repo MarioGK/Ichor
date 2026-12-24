@@ -428,6 +428,19 @@ pub fn World.room_after_turn(mut w: World, thread: str, turn: str) needs { Chang
     w.touch("side")
 }
 
+/// The message of a room that the God in this thread answers now.
+pub fn World.room_question(w: World, thread: str) -> str {
+    let .Some(t) = w.threads.find(thread) else { return "" }
+    match w.seat_of(t.room, t.bot) { .Some(s) => if s.thread == thread { s.answers.clone() } else { "" }, .None => "" }
+}
+
+pub fn World.room_reopen(mut w: World, t: Thread, question: str) needs { Change } {
+    if w.seat_of(t.room, t.bot) is .Some(s) && s.thread == t.id && s.answers.is_empty() {
+        s.answers = question.clone()
+        w.put_seat(t.room, s)
+    }
+}
+
 /// Runs every second: bots that were busy when somebody asked them, also after a restart.
 pub fn World.tick_rooms(mut w: World) needs { Change } {
     w.expire_visits()

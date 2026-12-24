@@ -599,6 +599,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
             })
         }
     }
+    let asked = if falls is .Some(_) { w.room_question(turn.thread) } else { "" }
     w.after_turn(turn.thread, id)
     // The page asks for a suggestion as soon as it hears that the turn is over.
     w.touch("next:${turn.thread}")
@@ -608,7 +609,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         w.retry_later(turn.thread, id, w.wait_for_limit(turn.thread, again))
         return
     }
-    if falls is .Some(to) { w.fall_back(turn, to); return }
+    if falls is .Some(to) { w.fall_back(turn, to, asked); return }
     if next is .Some(q) {
         w.start_waiting(turn.thread, q)
         if !q.way.is_empty() { w.mark_way(turn.thread, q.way) }

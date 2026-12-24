@@ -51,3 +51,40 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see(title,"#turns a.quest-card strong")?
     b.proves("ichor.quest.title")
 }
+
+/// Antigravity loses its sign-in before it reads the message. Another provider must still get the request of the room.
+priv fn title_signed_out(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A room request becomes one Quest although the God's provider was signed out")?
+    let _ = w.model(.Antigravity)?
+    let _ = w.model(.Claude)?
+    if !flow_model(mut b,w,true)?.starts_with("antigravity/") { fail Fault.Missing("Both servers need a signed-in Antigravity for this step.") }
+    let room = ""
+    for raw in w.documents("rooms")? { let r = std.json.decode<brain.Room>(raw) ?? continue; if r.group { room = r.id.clone() } }
+    if room.is_empty() { fail Fault.Wrong("The room Harbor office is gone.") }
+    b.open("${w.origin}/t/$room")?
+    for home in ["bots","workers"] { let _ = move_shell(w,"${w.folder}/$home/.gemini/antigravity-cli","mv antigravity-oauth-token put-aside")? }
+    let words = "@Keeper Create lantern.txt containing LIT in a scratch folder and check it with cat. One small Quest, start now."
+    b.fill("composer.text",words)?
+    b.click_for("composer.send",.Sends("/say"))?
+    b.wait_for("the Quest of the second provider", "[...document.querySelectorAll('#turns article.quest-card')].some(e=>/lantern/i.test(e.innerText))")?
+    let m = guild_post(w,words)?
+    let failed = false
+    let went_on = false
+    for raw in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(raw) ?? continue
+        if !quest_room_seat(w,turn.thread)? { continue }
+        if turn.provider == .Antigravity && turn.state == .Failed { failed = true }
+        if turn.provider != .Antigravity && turn.started > 0 { went_on = true }
+    }
+    if !failed || !went_on { fail Fault.Wrong("Expected a failed Antigravity turn and another provider for the same message: $failed, $went_on.") }
+    b.say("Antigravity was signed out, and another provider posted ${m.id} for the same message.")
+}
+
+/// A God answers a room in a conversation of its own that belongs to the room.
+priv fn quest_room_seat(w: World, thread: str) -> bool needs { Drive } fails { Fault } {
+    for raw in w.documents("threads")? {
+        let th = std.json.decode<brain.Thread>(raw) ?? continue
+        if th.id == thread { return !th.room.is_empty() && th.room != th.id }
+    }
+    false
+}

@@ -112,6 +112,8 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "titles" => {
             b.feature("Public Quest titles")
             b.end_feature(try title_steps(mut b,w))
+            b.feature("A God whose provider was signed out")
+            b.end_feature(try title_signed_out(mut b,w))
         }
         "helm" => {
             b.feature("Steer a working Party")
