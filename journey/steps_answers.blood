@@ -43,17 +43,20 @@ priv fn answers_observe(mut b: Browser) needs { Drive } fails { Fault } {
 @derive(std.Json)
 priv struct Seen { at: u64, length: u64 }
 
-/// The pauses between two pieces, in order of their length. A model stops to think now and then, so one long pause says
-/// nothing about Ichor, and most of them do.
-priv fn answers_pauses(mut b: Browser) -> Vec<Seen> needs { Drive } fails { Fault } {
+/// The text grows in small pieces from the first word on. How fast they come is up to the model, so what Ichor adds is measured
+/// between two windows.
+priv fn answers_pieces(mut b: Browser) -> Vec<Seen> needs { Drive } fails { Fault } {
     let seen = decoded<Vec<Seen>>(b.ask("answerSamples")?)?
     if seen.len() < 10 { fail Fault.Wrong("The text came in only ${seen.len()} pieces in this window") }
-    let gaps: Vec<u64> = []
-    for i in 1..seen.len() { gaps.push(seen[i].at - seen[i - 1].at) }
-    gaps.sort()
-    let middle = gaps[gaps.len() / 2]
-    b.say("${seen.len()} pieces, half of them within $middle ms, the longest pause ${gaps[gaps.len() - 1]} ms")
-    if middle > 80 { fail Fault.Wrong("Half of the pieces came more than 80 ms after the one before: $middle ms") }
+    let longest: u64 = 0
+    let biggest = seen[0].length
+    for i in 1..seen.len() {
+        longest = std.num.max(longest, seen[i].at - seen[i - 1].at)
+        biggest = std.num.max(biggest, seen[i].length - seen[i - 1].length)
+    }
+    let whole = seen[seen.len() - 1].length
+    b.say("${seen.len()} pieces, the biggest $biggest of $whole letters, the longest pause $longest ms")
+    if biggest * 3 > whole { fail Fault.Wrong("$biggest of $whole letters came at once") }
     seen
 }
 
@@ -73,8 +76,8 @@ priv fn answers_windows(mut b: Browser, w: World, model: str) needs { Drive, htt
     render_wait_end(mut b)?
     second.see("STARBOARD", "#turns .it .md")?
     render_wait_end(mut second)?
-    let here = answers_pauses(mut b)?
-    let there = answers_pauses(mut second)?
+    let here = answers_pieces(mut b)?
+    let there = answers_pieces(mut second)?
     // What Ichor adds itself: how much later one window has the same text as the other.
     let late: Vec<u64> = []
     for x in here { for y in there { if y.length >= x.length { late.push(std.num.max(x.at, y.at) - std.num.min(x.at, y.at)); break } } }
@@ -130,7 +133,7 @@ priv fn answers_half(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.wait_for("select a word while the answer is still being written", "(() => { const line = document.querySelector('.it.live .md .code-source code span'); if (!line) return false; getSelection().selectAllChildren(line); window.selected = getSelection().toString(); window.before = document.querySelector('.it.live .md').innerText.length; return !!window.selected && !document.querySelector('.it.live [data-c=\"message.copy\"]') })()")?
     b.wait_for("marked words outlive new text", "document.querySelector('.it.live .md')?.innerText.length >= window.before + 60 && getSelection().toString() === window.selected")?
     render_wait_end(mut b)?
-    b.see("Kettledrum", "#turns .it .md")?
+    b.wait_for("the paragraph after the block", "[...document.querySelectorAll('#turns .it .md')].some(e => /kettledrum/i.test(e.innerText))")?
     b.patience_ms = usual
     b.proves("t3.turn.half-markdown")
 }
@@ -274,8 +277,11 @@ priv fn answers_editor(mut b: Browser, w: World, model: str) needs { Drive } fai
 
 priv fn answers_open(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A turn that leaves steps open says how many, and goes on with them")?
-    let model = "claude/${w.model(.Claude)?}"
-    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your own tool for a list of tasks, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with the same tool. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
+    // Claude Code has no list of tasks here, and Codex can have reached its limit.
+    b.open("${w.origin}/fleet")?
+    let gemini = b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length)")? == "2"
+    let model = if gemini { "antigravity/${w.model(.Antigravity)?}" } else { "codex/${w.model(.Codex)?}" }
+    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your tool ${if gemini { "update_steps" } else { "update_plan" }}, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with the same tool. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
     render_wait_end(mut b)?
     b.see("2 of 3 steps are open.", "#turns")?
     b.look("open-steps")?

@@ -14,6 +14,8 @@
 .bot-hint { color: var(--ask); font-size: 13px; }
 .bot-home > h3 { margin-top: 8px; }
 .bot-name { font-weight: 600; }
+/* On a phone the button goes below the name instead of over it. */
+.card > .line:has(> .bot-name) { flex-wrap: wrap; } .card > .line > .bot-name { flex: 1 1 auto; overflow-wrap: anywhere; }
 .bot-name:hover, .link:hover { text-decoration: underline; }
 .list > a:hover { background: var(--raised); }
 .list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -477,7 +477,8 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.gone("Waits for the checks", "#waitlist")?
     b.click_for("events.stop-wait", .Gone("Stop waiting"))?
     b.open(talk)?
-    wait_long(mut b, "the news in the conversation", "document.querySelector('#turns').innerText.includes('Checks failed.')")?
+    // The God only says OK. What Ichor told it is in the details below that.
+    wait_long(mut b, "the news in the conversation", "([...document.querySelectorAll('#turns [data-c=\"turn.details\"]')].forEach(e => { e.parentElement.open = true }), document.querySelector('#turns').innerText.includes('Checks failed.'))")?
     b.see("Your note: Say how the checks ended.", "#turns")?
     b.proves("old.events.wait")
 
@@ -545,7 +546,11 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
     b.click_for("routines.save", .Text("Past runs"))?
     expect_status(github.send("workflow_run", "d-14", workflow_body(44))?, 202, "a gate that succeeds without output")?
     b.wait_for("the successful gate started a second thread", "document.querySelectorAll('[data-c=\"routines.thread\"]').length === 2")?
-    wait_long(mut b, "both quiet runs finished", "document.querySelector('#routine').innerText.split('Nothing new, so nobody got a message').length === 3")?
+    wait_long(mut b, "both runs are over", "document.querySelectorAll('#routine .dot.good').length >= 2 && !document.querySelector('#routine .dot.busy, #routine .dot.wait')")?
+    if b.read("String(document.querySelector('#routine').innerText.split('Nothing new, so nobody got a message').length)")? != "3" {
+        b.click_for("routines.thread", .Page("/t/th_"))?
+        fail Fault.Wrong("The second run was not quiet. The model answered: ${b.read("[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText ?? 'nothing'")?}")
+    }
     b.proves("t3.schedules.gate")
 }
 

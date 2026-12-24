@@ -153,12 +153,12 @@ old.chat.plan-steps-from-text	proven	A list in a message becomes a mission	A mes
 old.chat.quote	proven	Quote selected text	Selecting text in the conversation shows Copy and Quote; Quote puts it as a quotation into the composer.
 old.chat.read-aloud	open	Read a message aloud	A button reads the answer with the voice of the browser and stops it again.
 old.chat.retry	proven	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
-old.chat.stream	open	Answers appear while they are written	Text appears as soon as the model sends it, usually less than 80 ms after the piece before, and in all open windows at the same time.
+old.chat.stream	open	Answers appear while they are written	Text grows in small pieces while the model writes it, in all open windows at the same time.
 old.chat.suggestions	dropped	Suggested first questions	An empty conversation offers four prompts, for example to summarize the latest changes.
 old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while nothing is written yet.
 old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
-old.chat.worker-report	open	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
+old.chat.worker-report	proven	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
 old.cli.account	proven	Create the owner or reset a password	ichor auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
 old.cli.authority	dead	Move the authority to another node	ichor authority status, transfer, force-recover, unfreeze, voters.
 old.cli.config-file	proven	All settings in one file	ichor.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; ICHOR_ variables override it.
@@ -250,7 +250,7 @@ old.events.github	proven	Receive GitHub webhooks	Signed deliveries up to 25 MB a
 old.events.page	proven	Events with handlers and recent events	Counts of handlers, runs per hour, failed and switched-off ones; list of recent events with copy of the id.
 old.events.replay	proven	Send an event again	Replay a recorded run or delivery.
 old.events.scripts	dead	Event handlers in TypeScript	Files in .ichor/events with on(type, filter, callback) and calls such as dispatch, comment, label, merge request, wait and ask; run in a sandbox with limits.
-old.events.wait	proven	Wait for an event with a limit	A handler sleeps until an event or a time.
+old.events.wait	open	Wait for an event with a limit	A handler sleeps until an event or a time.
 old.fleet.add	dropped	Register a server	Name, kind of network (Tailscale, NetBird, SSH), host, user and port.
 old.fleet.monitor-only	open	Only watch a server	A server can report load without running work.
 old.fleet.move	proven	Thread moves when a server is lost	A thread goes on on another server within one step.
@@ -1034,7 +1034,7 @@ t3.markdown.code-colors	proven	Code blocks with colors	Syntax colors for the lan
 t3.markdown.code-copy	proven	Copy a code block	A button copies the code and says 'Copied'.
 t3.markdown.code-run	proven	Run a shell block in the terminal	A shell code block has 'Run in terminal', which opens the terminal of the thread and runs it there.
 t3.markdown.code-wrap	proven	Wrap long lines of a code block	A button switches wrapping for one block; a setting has the default (on).
-t3.markdown.file-citations	open	File citations of Codex	Special citation marks of Codex become file links with line ranges instead of raw text.
+t3.markdown.file-citations	proven	File citations of Codex	Special citation marks of Codex become file links with line ranges instead of raw text.
 t3.markdown.footnotes	proven	Footnotes	[^1] shows a small link that jumps to the note and back within the message.
 t3.markdown.frontmatter	proven	YAML header of a document	A leading '---' block is not mistaken for a rule and heading.
 t3.markdown.github	proven	GitHub Markdown in answers	Headings, lists, tables, task lists, strike, links and code show as on GitHub.
@@ -1043,7 +1043,7 @@ t3.markdown.html	proven	Safe HTML in answers	Allowed HTML such as details, summa
 t3.markdown.insight	proven	Insight boxes of Claude	A '★ Insight ───' block shows as a box with its title.
 t3.markdown.line-breaks	proven	Line breaks stay in messages	A single line break of a person or of a question stays a line break.
 t3.markdown.link-external	proven	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
-t3.markdown.link-files	open	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
+t3.markdown.link-files	proven	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
 t3.markdown.link-menu	proven	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
 t3.markdown.link-prs	dropped	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
 t3.markdown.link-threads	proven	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
@@ -1495,7 +1495,7 @@ t3.review-comments.range	proven	Comment on several lines	Drag over lines; the co
 t3.schedules.create	proven	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
 t3.schedules.examples	proven	Start from an example	The empty page offers ready tasks and explains how a run works.
 t3.schedules.fixed-time	proven	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
-t3.schedules.gate	proven	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
+t3.schedules.gate	open	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
 t3.schedules.interval	proven	Repeat every so many minutes	Every interval from 1 minute; a run is left out while the last one still works.
 t3.schedules.no-bot-agents	proven	Agents of plain threads schedule work	Every agent can create, change, run and delete tasks for its project.
 t3.schedules.once	proven	Run once at a date and time	A date and time in the future; afterwards the task is done.
