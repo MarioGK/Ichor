@@ -45,16 +45,6 @@ pub fn World.maybe_goal_command(mut w: World, q: Req, t: Thread, text: str) -> O
 
     // Setting a new goal interrupts any running turn right away.
     if !t.turn.is_empty() { w.stop(id) }
-    let (profile, base_model) = profile_choice(q.field("model"))
-    if split_model(base_model) is .Some(m) {
-        if m.0 != t.provider || m.1 != t.model {
-            let _ = w.threads.edit(id, { mut x =>
-                x.provider = m.0.clone()
-                x.model = m.1.clone()
-            })
-            if !profile.is_empty() { w.set_pref(.Thread(id.clone()), "account.profile", profile) }
-        }
-    }
     w.set_pref(.Thread(id.clone()), "goal.text", rest)
     w.set_pref(.Thread(id.clone()), "goal.state", "active")
     w.set_pref(.Thread(id.clone()), "goal.turns", "0")

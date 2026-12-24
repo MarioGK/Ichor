@@ -40,18 +40,6 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.div(mut h, "line text-writer")
         let none = if inherit { "As in the workspace" } else if kind == "small" { "The cheapest one" } else { "Like titles and small texts" }
         w.text_menu(mut h, q.workspace, kind, label, model, none)
-        let efforts: Vec<(str, str)> = [("", "Usual effort")]
-        if !model.is_empty() && !model.starts_with("service:") { for e in w.efforts_of(q.workspace, model) { efforts.push((e.clone(), effort_word(e))) } }
-        if efforts.len() > 1 { select(mut h, "texts.effort-$kind", "effort.$kind", "Effort for ${std.text.lower(label)}", efforts, w.pref(at, "texts.effort.$kind")) }
-        if !model.is_empty() && !model.starts_with("service:") {
-            let kept = std.json.decode<Vec<wire.Pair>>(w.pref(at, "texts.options.$kind")) ?? []
-            for k in w.knobs_of(q.workspace, model) {
-                let values: Vec<(str, str)> = [("", "${k.name}: usual")]
-                if k.choices.is_empty() { values.append_move([("on", "${k.name}: on"), ("off", "${k.name}: off")]) }
-                else { for c in k.choices { values.push((c.id.clone(), "${k.name}: ${c.name}")) } }
-                select(mut h, "texts.option", "choice.$kind.${k.id}", k.name, values, wire.option_of(kept, k.id))
-            }
-        }
         kit.end(mut h)
         if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
         kit.close(mut h, "label")
@@ -308,15 +296,9 @@ priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
     let of: Whose = if project.is_empty() { .Workspace(q.workspace.clone()) } else { .Project(project.clone()) }
     for (kind, _, _) in TEXT_USES {
         let model = q.field("model.$kind")
-        let effort = q.field("effort.$kind")
-        if model.is_empty() || model.starts_with("service:") || split_model(model) is .None { effort = "" }
         w.set_pref(of, "texts.model.$kind", model)
-        w.set_pref(of, "texts.effort.$kind", w.fit_effort(q.workspace, model, effort))
-        let options: Vec<wire.Pair> = []
-        let prefix = "choice.$kind."
-        for field in q.sent { if field.0.starts_with(prefix) && !field.1.is_empty() { options.push(wire.Pair { name: field.0[prefix.len()..].clone(), value: field.1.clone() }) } }
-        let kept = w.fit_options(q.workspace, model, options)
-        w.set_pref(of, "texts.options.$kind", if kept.is_empty() { "" } else { std.json.encode(kept) })
+        w.set_pref(of, "texts.effort.$kind", "")
+        w.set_pref(of, "texts.options.$kind", "")
     }
     for (name, all) in [("style", "repository|conventional|own"), ("next", "on|off"), ("branch", "thread|prefix|meaning|own")] {
         let value = q.field(name)

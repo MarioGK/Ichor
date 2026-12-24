@@ -8,7 +8,6 @@ pub struct OwnModel { pub provider: str = "", pub id: str = "", pub name: str = 
 
 priv const OWN_MODELS: str = "models.own"
 priv const ORDER: str = "models.order"
-priv const FALLBACK: str = "model.fallback"
 priv const LOOK_EVERY: str = "models.every"
 /// A longer id is no id.
 priv const MODEL_ID_MAX: u64 = 200
@@ -82,84 +81,10 @@ pub fn World.today_key(w: World, menu: Vec<ModelRow>, name: str) -> Option<str> 
     .None
 }
 
-// --- The second model ---
-
-/// The model for new threads while the plan of the default one is used up, and the window that ends that.
-pub fn World.fallback_now(w: World, workspace: str) -> Option<(str, wire.Quota)> needs { std.sys.Clock } {
-    let key = w.pref(.Workspace(workspace.clone()), FALLBACK)
-    if key.is_empty() { return .None }
-    let first = w.default_model(workspace)
-    let q = w.all_used_up(workspace, first.0, first.1)?
-    let m = split_model(key)?
-    if w.all_used_up(workspace, m.0, m.1) is .Some(_) || !w.menu_models(workspace).any({ x => x.key == key }) { return .None }
-    .Some((key, q))
-}
-
-/// A model that can take a turn now, instead of one whose plan is used up: the second model, or a favorite, or any other.
-pub fn World.free_model(w: World, workspace: str, not: wire.Provider) -> Option<str> needs { std.sys.Clock } {
-    let menu = w.menu_models(workspace)
-    let wanted = w.pref(.Workspace(workspace.clone()), FALLBACK)
-    let states: Map<str, bool> = Map.new()
-    let sources = w.limit_sources(workspace)
-    for round in 0..2 {
-        for m in menu {
-            if m.provider == not || (round == 0 && m.key != wanted) { continue }
-            let name = name_of(m.provider)
-            let free = states.lookup(name) ?? spent_in(sources, m.provider, "", now()) is .None
-            states.insert(name, free)
-            if free { return .Some(m.key.clone()) }
-        }
-    }
-    .None
-}
-
 // --- The page ---
 
-/// A default with its effort and options as fields of a form, in the way of the composer.
-pub fn World.draw_default_form(w: World, mut h: http.HtmlBuf, control: str, url: str, workspace: str, pick: ModelPick, none: str, fallback: bool) {
-    post_form(mut h, url)
-    menu_field(mut h, "Model for new threads")
-    kit.div(mut h, "line")
-    w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: workspace.clone(), label: "Model for new threads", chosen: pick.key.clone(), none: none.clone() })
-    w.effort_menu(mut h, "$control.effort", workspace, pick.key, pick.effort, "Usual effort")
-    for k in w.knobs_of(workspace, pick.key) {
-        let options: Vec<(str, str)> = [("", "${k.name}: usual")]
-        if k.choices.is_empty() { options.append_move([("on", "${k.name}: on"), ("off", "${k.name}: off")]) } else { for c in k.choices { options.push((c.id.clone(), "${k.name}: ${c.name}")) } }
-        select(mut h, "$control.option", "option.${k.id}", k.name, options, wire.option_of(pick.options, k.id))
-    }
-    kit.end(mut h)
-    kit.close(mut h, "label")
-    if fallback {
-        menu_field(mut h, "When its plan is used up")
-        w.model_menu(mut h, ModelMenu { control: "$control.fallback", name: "fallback", workspace: workspace.clone(), label: "When its plan is used up", chosen: w.pref(.Workspace(workspace.clone()), FALLBACK), none: "Wait until it starts again" })
-        kit.elem(mut h, "small", [], "New threads use this model as long as the first one cannot answer. The composer says so.")
-        kit.close(mut h, "label")
-    }
-    kit.div(mut h, "form-foot")
-    kit.button(mut h, "$control.save", "Save", "", .Main, .Submit)
-    kit.end(mut h)
-    h.raw("</form>")
-}
-
-/// Everything above the lists of the providers.
+/// Refresh the catalog without changing the workspace model.
 pub fn World.draw_model_settings(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let first = w.default_model(q.workspace)
-    let project = w.text_project(q)
-    let places: Vec<(str, str)> = [("", "All of ${w.workspace_name(q.workspace)}")]
-    for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Only ${p.name}")) } }
-    kit.card(mut h, "New threads", if project.is_empty() { "A thread starts with the model that you used last. Saving here starts everybody with this one again." } else { "Threads of this project always start with this choice." })
-    if places.len() > 1 {
-        kit.open(mut h, "div", [("class", "line"), ("data-on:change", "noe.visit('/settings/models?project=' + evt.target.value)")])
-        select(mut h, "models.place", "place", "Where this choice counts", places, project)
-        kit.end(mut h)
-    }
-    if project.is_empty() {
-        let pick = w.default_pick(q.workspace)
-        pick.key = model_key(first.0, first.1)
-        w.draw_default_form(mut h, "default", "/settings/models/start", q.workspace, pick, "Selected automatically", true)
-    } else { w.draw_default_form(mut h, "default", "/settings/models/start?project=$project", q.workspace, w.project_pick(project) ?? ModelPick {}, "As in the workspace", false) }
-    kit.end(mut h)
-
     kit.div(mut h, "line")
     let seen: u64 = 0
     for x in w.hosts.rows.values() { if w.online(x.id) { seen = std.num.max(seen, x.seen) } }
@@ -187,68 +112,14 @@ pub fn World.draw_own_form(w: World, mut h: http.HtmlBuf, workspace: str, m: Own
     kit.close(mut h, "label")
     kit.input(mut h, "own-model", kit.Field { name: "id", label: "Id", value: m.id.clone(), required: true, hint: "Exactly as the provider names it, at most $MODEL_ID_MAX characters" })
     kit.input(mut h, "own-model", kit.Field { name: "name", label: "Name", value: m.name.clone(), hint: "Empty shows the id" })
-    menu_field(mut h, "Effort and options")
-    let from: Vec<(str, str)> = [("", "By the words below")]
-    for x in w.menu_models(workspace) { if !x.own && (!x.efforts.is_empty() || !x.knobs.is_empty()) { from.push((x.key.clone(), "Like ${x.name}")) } }
-    select(mut h, "own-model.like", "like", "Effort and options", from, "")
-    kit.close(mut h, "label")
-    kit.input(mut h, "own-model", kit.Field { name: "efforts", label: "Levels of effort", value: std.text.join(m.efforts, " "), hint: "From low to high with spaces between, for example: low medium high" })
-    kit.input(mut h, "own-model", kit.Field { name: "effort", label: "Usual level", value: m.effort.clone(), hint: "One of them, or empty" })
-    kit.input(mut h, "own-model", kit.Field { name: "options", label: "Other options", value: knobs_text(m.knobs), kind: "area", hint: "One in each line: id = choice, choice. The first one is the usual one. For example: speed = standard, fast" })
     kit.form_end(mut h, "own-model", "Save model")
     kit.end(mut h)
 }
-
-priv fn knobs_text(knobs: Vec<wire.Knob>) -> str {
-    let out: Vec<str> = []
-    for k in knobs {
-        let ids: Vec<str> = []
-        if !k.usual.is_empty() { ids.push(k.usual.clone()) }
-        for c in k.choices { if c.id != k.usual { ids.push(c.id.clone()) } }
-        if k.choices.is_empty() { ids.push(if k.usual == "on" { "off" } else { "on" }) }
-        out.push("${k.id} = ${std.text.join(ids, ", ")}")
-    }
-    std.text.join(out, "\n")
-}
-
-/// "speed = standard, fast" as an option. The error says what is wrong with a line.
-priv fn knobs_from(text: str) -> Result<Vec<wire.Knob>, str> {
-    let out: Vec<wire.Knob> = []
-    for l in text.lines() {
-        if l.trim().is_empty() { continue }
-        let cut = l.find("=") ?? return .Err("Write an option as: id = choice, choice.")
-        let id = l[0..cut].trim().clone()
-        let choices: Vec<wire.KnobChoice> = []
-        let rest = l[cut + 1..l.len()].clone()
-        for c in rest.split(",") { if !c.trim().is_empty() { choices.push(wire.KnobChoice { id: c.trim().clone(), name: first_up(c.trim()) }) } }
-        if id.is_empty() || choices.len() < 2 || out.len() >= 20 { return .Err("The option \"${short(l.trim(), 60)}\" needs an id and at least two choices.") }
-        let usual = choices[0].id.clone()
-        let on_off = choices.len() == 2 && choices.all({ c => c.id == "on" || c.id == "off" })
-        out.push(wire.Knob { name: first_up(id), id, usual, choices: if on_off { [] } else { choices } })
-    }
-    .Ok(out)
-}
-
-priv fn first_up(text: str) -> str { if text.is_empty() || text.byte(0) >= 128 { text.clone() } else { "${std.text.upper(text[0..1].clone())}${text[1..text.len()]}" } }
 
 /// `/settings/models/<what>` for everything that is not about one row. `.None` when it is about something else.
 pub fn World.model_settings_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     let here = "/settings/models"
     match q.at(2) {
-        "start" => {
-            let pick = sent_pick(q)
-            let project = w.text_project(q)
-            if !project.is_empty() {
-                w.keep_default_pick(.Project(project.clone()), q.workspace, pick)
-                return .Some(.Go("$here?project=$project"))
-            }
-            let second = q.field("fallback")
-            if !second.is_empty() && second == pick.key { return .Some(.Say("Choose another model for when the first one is used up.")) }
-            w.set_default_model(q.workspace, pick.key)
-            w.keep_default_pick(.Workspace(q.workspace.clone()), q.workspace, pick)
-            w.set_pref(.Workspace(q.workspace.clone()), FALLBACK, second)
-            .Some(.Go(here))
-        }
         "refresh" => .Some(w.look_at_models())
         "every" => {
             let n = std.num.parse_u64(q.field("seconds").trim()) ?? return .Some(.Say("Enter seconds from 0 to 86400."))
@@ -279,18 +150,6 @@ priv fn World.save_own_model(mut w: World, q: Req) -> Reply needs { Change } {
     let was = q.field("was")
     if key != was && w.all_models(q.workspace).any({ m => m.key == key && m.known }) { return .Wrong { form: "own-model", message: "${title_of(provider)} has a model with this id already." } }
     let m = OwnModel { provider: name_of(provider), id, name: short(q.field("name").trim(), 80) }
-    if q.field("like").is_empty() {
-        for e in q.field("efforts").replace(",", " ").split(" ") { if !e.trim().is_empty() && m.efforts.len() < 10 && !m.efforts.contains(e.trim()) { m.efforts.push(e.trim().clone()) } }
-        m.effort = q.field("effort").trim().clone()
-        if !m.effort.is_empty() && !m.efforts.contains(m.effort) { return .Wrong { form: "own-model", message: "The usual level has to be one of the levels." } }
-        match knobs_from(q.field("options")) { .Ok(k) => { m.knobs = k.clone() }, .Err(e) => return .Wrong { form: "own-model", message: e.clone() } }
-    } else {
-        for x in w.all_models(q.workspace) { if x.key == q.field("like") {
-            m.efforts = x.efforts.clone()
-            m.effort = x.effort.clone()
-            m.knobs = x.knobs.clone()
-        } }
-    }
     let all = w.own_models(q.workspace).filter { x => "${x.provider}/${x.id}" != was }
     if all.len() >= 100 { return .Wrong { form: "own-model", message: "There are 100 own models already." } }
     all.push(m)

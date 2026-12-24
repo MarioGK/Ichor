@@ -66,9 +66,6 @@ pub fn World.schedule_fields(w: World, mut h: http.HtmlBuf, r: Routine) {
     select(mut h, "routines.send", "send", "Delivery", [("queue", "Wait in the queue"), ("steer", "Send into the running turn")], if r.options.steer { "steer" } else { "queue" })
     kit.close(mut h, "label")
     kit.end(mut h)
-    menu_field(mut h, "Effort")
-    w.effort_menu(mut h, "routines.effort", r.workspace, r.model, r.options.effort, "Default")
-    kit.close(mut h, "label")
     menu_field(mut h, "Checkout for new threads")
     let trees: Vec<(str, str)> = [("new", "New worktree"), ("project", "Shared project checkout")]
     w.threads.rows.for_each({ id, t => if w.can_schedule(t, r.workspace) && !t.project.is_empty() && t.bot.is_empty() && !t.host.is_empty() && t.copy_from.is_empty() {
@@ -101,7 +98,7 @@ pub fn World.schedule_options(w: World, q: Req, mut r: Routine) -> str needs { s
     if !trigger.is_empty() && r.bot.is_empty() { return "Choose a bot for this trigger." }
     if trigger == "idle" && (idle == 0 || idle > 10_080) { return "Choose 1 to 10,080 quiet minutes." }
     if trigger == "idle" && r.options.trigger != "idle" { r.idle_since = now() }
-    r.options = ScheduleOptions { owner: r.options.owner.clone(), trigger, idle, steer: q.field("send") == "steer", fresh: r.same_thread && q.field("fresh") == "on", gate: q.field("gate") == "on", effort: w.fit_effort(r.workspace, r.model, q.field("effort")), base: q.field("base").trim() }
+    r.options = ScheduleOptions { owner: r.options.owner.clone(), trigger, idle, steer: q.field("send") == "steer", fresh: r.same_thread && q.field("fresh") == "on", gate: q.field("gate") == "on", effort: r.options.effort.clone(), base: q.field("base").trim() }
     if r.thread.is_empty() {
         r.options.checkout = q.field("checkout")
         if w.schedule_folder(NewThread { workspace: r.workspace.clone(), project: r.project.clone(), bot: r.bot.clone() }, r.options.checkout, r.options.base) is .Err(why) { return why.clone() }

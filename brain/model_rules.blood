@@ -12,7 +12,7 @@ pub struct ModelRules {
 
 pub fn World.task_model_words(w: World, workspace: str) -> str needs { std.sys.Clock } {
     let rules = w.model_rules(workspace)
-    let out = "## Which model for what\n${if rules.is_empty() { "Choose the best model for each task." } else { rules.clone() }}\nMatch names to available keys. Leaders choose an exact provider/model per task. Explain substitutions. Use model_rules to record owner changes.\n"
+    let out = "## Which model for what\n${if rules.is_empty() { "Choose the best model for each task." } else { rules.clone() }}\nMatch ordinary names to available keys. Leaders give an exact provider/model per task and explain substitutions. For owner changes the God calls model_rules, reports the change and answers the note with edit_board.\n"
     let choices = w.quest_models(workspace)
     if choices.is_empty() { out.push("No worker has an available model right now.") }
     let previous = ""
@@ -27,17 +27,17 @@ pub fn World.task_model_words(w: World, workspace: str) -> str needs { std.sys.C
 pub fn World.use_model_rules(mut w: World, by: Caller, a: ModelRules) -> Result<str, str> needs { Change } {
     let t = by.thread.clone()
     let .Some(bot) = w.bots.rows.get_cloned(t.bot) else { return .Err("Only the workspace god can use model_rules.") }
-    if bot.workspace != t.workspace || !t.agent.is_empty() || !t.room.is_empty() || !t.task.is_empty() { return .Err("Use the workspace chat for model instructions.") }
+    if bot.workspace != t.workspace || !w.at_board(t) { return .Err("Use the workspace chat for model instructions.") }
     if !a.change { return .Ok(w.task_model_words(t.workspace)) }
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return .Err("The turn has ended.") }
     let .Some(item) = w.items.find(turn.prompt) else { return .Err("The message is missing.") }
-    if item.author != .Person || w.rank_in(item.from, t.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner may change model instructions.") }
+    if !w.personal_tool(turn, t) || !w.turn_rights(turn, t).contains("settings.write") || w.rank_in(item.from, t.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner may change model instructions.") }
     let before = w.model_rules(t.workspace)
     let after = a.text.trim()
     if after.len() > MODEL_RULE_SIZE { return .Err("Shorten the instructions to 8,000 bytes.") }
     if after == before { return .Ok("The instructions are unchanged.") }
     w.set_pref(.Workspace(t.workspace.clone()), "models.rules", after)
     let changed = "Which model for what changed.\nBefore: ${if before.is_empty() { "Automatic" } else { before.clone() }}\nNow: ${if after.is_empty() { "Automatic" } else { after.clone() }}"
-    w.tell_thread(if bot.main.is_empty() { t.id.clone() } else { bot.main.clone() }, changed)
+    w.tell_thread(t.id, changed)
     .Ok(changed)
 }

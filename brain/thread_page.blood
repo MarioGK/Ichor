@@ -43,7 +43,10 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     let draft = if q.is_guest { "draft:$thread:${person_key(q.user)}" } else { "draft:$thread:$slot" }
     let form: Vec<(str, str)> = [("data-dictionary", if q.is_guest { "" } else { w.pref(.Project(scope_id), "dictionary") }), ("class", "composer"), ("data-draft", draft.clone()), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone())]
     if q.is_guest { form.append_move([("data-room-suggest", "/rooms/$thread/suggest"), ("data-suggest", "off"), ("method", "post"), ("action", url.clone())]) }
-    else { form.append_move(w.composer_marks(q, draft)) }
+    else {
+        form.push(("data-scope", scope_id.clone()))
+        form.append_move(w.composer_marks(q, draft))
+    }
     kit.open(mut h, "form", form)
     h.raw("<div id=\"composer-notes\"></div>")
     if !thread.is_empty() { changing_bar(mut h) }
@@ -97,11 +100,6 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         kit.close(mut h, "select")
     }
     if !room {
-        let pick = w.first_pick(q, workspace, project)
-        if w.threads.find(thread) is .Some(t) { pick = ModelPick { key: model_key(t.provider, t.model), effort: t.effort.clone(), options: w.thread_options(t) } }
-        if !prefill_model.is_empty() { pick = ModelPick { key: prefill_model.clone() } }
-        if w.threads.find(thread) is .Some(t) { if w.selected_profile(t) is .Some(a) { pick.key = "${t.provider.name()}@${a.id}/${t.model}" } }
-        w.draw_picker(mut h, q, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
         w.plan_switch(mut h, thread)
     }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
@@ -515,14 +513,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let wrong = w.take_chips(q)
         if !wrong.is_empty() { return .Say(wrong) }
     }
-    let unsigned = unsigned_choice(q.field("model"))
-    if !unsigned.is_empty() { return .Say(unsigned) }
-    let (profile, base_model) = profile_choice(q.field("model"))
-    if q.at(1).is_empty() || q.at(2) == "say" {
-        let project = match w.threads.find(q.at(1)) { .Some(t) => t.project.clone(), .None => q.field("project") }
-        let problem = w.profile_problem(q.workspace, q.at(1), project, q.field("model"))
-        if !problem.is_empty() { return .Say(problem) }
-    }
     if q.at(1).is_empty() {
         if !w.fits(q, q.field("bot"), q.field("project")) { return .Missing }
         if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
@@ -531,17 +521,12 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if project.archived { return .Say("This project is archived.") }
         }
         let n = NewThread {
-            workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
+            workspace: q.workspace.clone(), bot: q.field("bot"),
             project: q.field("project"), plan: q.field("plan"),
-        }
-        if split_model(base_model) is .Some(m) {
-            n.provider = .Some(m.0.clone())
-            n.model = m.1.clone()
         }
         if !q.field("folder").is_empty() { w.share_folder(mut n, q.field("folder")) }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
-        if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
         let id = w.create_thread(n)
         let why = w.choose_place(id, q)
         if !why.is_empty() {
@@ -554,7 +539,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         if !q.field("project").is_empty() { w.set_pref(.Person(q.user.clone()), "home.project.${workspace_key(q.workspace)}", q.field("project")) }
         if q.field("triage") == "1" { w.set_pref(.Thread(id.clone()), "triage", "on") }
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
-        w.take_pick(q, id)
         w.speak(id, q.user, text, w.keep_files(files))
         w.keep_receipt(q.user, message_receipt(q), id)
         return accepted("/t/$id")
@@ -602,38 +586,11 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 if !t.turn.is_empty() { return .Say("The model works right now. A new session begins after its answer.") }
                 w.new_session(id)
             }
-            let wanted = split_model(base_model)
-            // The first entry of the menu leaves the choice to the bot or the workspace again.
-            if wanted is .None && !t.model.is_empty() && q.sent.any({ x => x.0 == "model" }) {
-                let first = w.default_model(t.workspace)
-                if w.bots.find(t.bot) is .Some(b) { if !b.model.is_empty() { first = (b.provider.clone(), b.model.clone()) } }
-                wanted = .Some(first)
-            }
-            // While a turn runs, the choice belongs to this message and not to the turn.
-            let choice = if wanted is .Some(m) { model_key(m.0, m.1) } else { model_key(t.provider, t.model) }
-            let account = if wanted is .Some(_) { profile.clone() } else { w.pref(.Thread(id.clone()), "account.profile") }
-            let later = !t.turn.is_empty() && !w.at_board(t) && !w.is_room(id) && w.other_choice(t, choice, q.field("effort"), account)
-            if !later {
-                let problem = w.choose_model(t, choice, q.field("effort"), account)
-                if !problem.is_empty() { return .Say(problem) }
-                // Without a default of the workspace the program chooses, so the thread keeps no name of a model.
-                if wanted is .Some(m) {
-                    if m.1.is_empty() && !t.model.is_empty() {
-                        if m.0 == t.provider || w.last_n(id) == 0 { let _ = w.threads.edit(id, { mut x => { x.provider = m.0.clone(); x.model = "" } }) }
-                        else {
-                            let other = w.change_provider(t, m.0, "", account)
-                            if !other.is_empty() { return .Say(other) }
-                        }
-                    }
-                }
-                if w.threads.rows.get_cloned(id) is .Some(x) {
-                    let why = w.message_blocker(x, text)
-                    if !why.is_empty() { return .Say(why) }
-                    if is_compact(text) {
-                        let no = w.cannot_compact(x)
-                        if !no.is_empty() { return .Say(no) }
-                    }
-                }
+            let why = w.message_blocker(t, text)
+            if !why.is_empty() { return .Say(why) }
+            if is_compact(text) {
+                let no = w.cannot_compact(t)
+                if !no.is_empty() { return .Say(no) }
             }
             let all = t.draft_files.clone()
             all.append_move(kept)
@@ -643,9 +600,8 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             })
             w.keep_here(id)
             w.compact_first(t, q.user, q.field("compact"))
-            w.take_pick(q, id)
             w.speak(id, q.user, text, all)
-            if later { w.choose_for_last(id, if q.field("model").is_empty() { choice } else { q.field("model") }, q.field("effort")) } else if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
+            if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
         }
         "promote" => w.promote_aside(id, q.user, q.at(3))

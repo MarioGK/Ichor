@@ -19,7 +19,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("Choose who writes titles, and rules for them")?
     let model = w.model(.Claude)?
-    b.click_for("side.settings", .Text("Tidy hour"))?
+    workspace_model(mut b, w, "claude/$model")?
     b.click_for("settings.texts", .Page("/settings/texts"))?
     let usual = b.patience_ms
     b.patience_ms = 60_000
@@ -37,11 +37,9 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     if b.value("texts.model-small")? != "claude/$model" || !b.value("texts.rules.title")?.contains("Walnut") { fail Fault.Wrong("The choices for texts were not kept") }
     for kind in ["small", "git", "voice"] {
         if b.value("texts.model-$kind")? != "claude/$model" { fail Fault.Wrong("The model of $kind was lost") }
-        b.choose("texts.effort-$kind", "low")?
     }
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open("${w.origin}/settings/texts")?
-    for kind in ["small", "git", "voice"] { if b.value("texts.effort-$kind")? != "low" { fail Fault.Wrong("The effort of $kind was lost") } }
 
     b.step("One project has its own rules")?
     b.choose("texts.place", "Only Meadow")?
@@ -54,11 +52,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
 
     b.step("A model names a new thread by the rules")?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Harbor", .Page("/p/pr_"))?
-    b.choose("composer.model", "claude/$model")?
-    b.fill("composer.text", "Which is larger, a lake or a pond? Answer with one word and use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Harbor", "Which is larger, a lake or a pond? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_title(mut b, "Walnut")?
     let first = b.where()?
     b.proves("t3.generate.title")
@@ -71,7 +65,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Regenerate a title")
     b.end_feature(try texts_retitle(mut b, first))
     b.feature("Dictated text")
-    let voice = try texts_voice(mut b, w)
+    let voice = try texts_voice(mut b, w, first)
     let cleaned = voice.is_ok()
     b.end_feature(move voice)
     b.feature("Text services")
@@ -88,11 +82,7 @@ priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fai
     close_panel(mut b)?
 
     b.step("A thread of the other project follows the rules of that project")?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Meadow", .Page("/p/pr_"))?
-    b.choose("composer.model", "claude/$model")?
-    b.fill("composer.text", "Which is taller, a tree or a flower? Answer with one word and use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Meadow", "Which is taller, a tree or a flower? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_title(mut b, "Copper")?
     b.proves("t3.generate.title-rules")
     modelx_over(mut b)?
@@ -120,10 +110,10 @@ priv fn texts_retitle(mut b: Browser, first: str) needs { Drive } fails { Fault 
     b.proves("t3.textgen.titles")
 }
 
-priv fn texts_voice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn texts_voice(mut b: Browser, w: World, first: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.step("Clean up a dictated draft without sending it")?
-    b.open(w.origin)?
+    b.open(first)?
     b.fill("composer.text", "um the ship is ready to sail /clean-dictation")?
     b.see("/clean-dictation", "#suggest")?
     b.press("Enter")?
@@ -221,11 +211,7 @@ priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: 
     b.choose("texts.model-git", own)?
     b.choose("texts.style", "conventional")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Harbor", .Page("/p/pr_"))?
-    b.choose("composer.model", "claude/$model")?
-    b.fill("composer.text", "Run exactly this shell command and then reply with the word done: echo 'Boats over 12 meters need a permit from the harbor office.' >> guide.md")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Harbor", "Run exactly this shell command and then reply with the word done: echo 'Boats over 12 meters need a permit from the harbor office.' >> guide.md", "claude/${w.model(.Claude)?}")?
     modelx_over(mut b)?
     open_panel(mut b, "changes")?
     b.see("guide.md", "#diff")?
@@ -245,7 +231,6 @@ priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: 
     b.click_for("text-service.save", .Sends("/settings/texts/service"))?
     b.see("The service refused the key", "#text-services")?
     b.open(thread)?
-    b.choose("composer.model", "claude/$model")?
     b.fill("composer.text", "Run exactly this shell command and then reply with the word done: echo 'The office is closed on Sundays.' >> guide.md")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the second turn runs", "document.querySelectorAll('.turn').length >= 2")?

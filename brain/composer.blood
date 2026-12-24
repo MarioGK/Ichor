@@ -33,12 +33,11 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
             if !b.model.is_empty() { wanted.provider = b.provider.clone() }
         }
         if w.hosts.has(q.field("host")) && wanted.bot.is_empty() { wanted.host = q.field("host") }
-        if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0.clone() }
     } else {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
         wanted = t
     }
-    let .Some(host) = w.host_for_files(wanted, thread, if q.at(1) == "new" { profile_choice(q.field("model")).0 } else { "" }) else { return .Err("No server can take files right now. Look at Servers.") }
+    let .Some(host) = w.host_for_files(wanted, thread, if q.at(1) == "new" { w.pref(.Workspace(q.workspace.clone()), "account.for.default") } else { "" }) else { return .Err("No server can take files right now. Look at Servers.") }
     if !w.reachable(host) { return .Err(w.why_away(host, "The server of this thread is not connected. Try again when it is back.")) }
     // The folder of the thread will be where its files are.
     if w.threads.has(thread) { let _ = w.threads.edit(thread, { mut t => if t.host.is_empty() { t.host = host.clone() } }) }

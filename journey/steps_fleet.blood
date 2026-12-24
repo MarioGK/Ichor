@@ -3,8 +3,7 @@ namespace journey
 
 /// A new composer may already have the approved model from a previous message.
 pub fn fleet_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    if b.value("composer.model")? != model { fail Fault.Wrong("The composer changed the approved model") }
+    prepare_model(mut b, model)?
 }
 
 pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

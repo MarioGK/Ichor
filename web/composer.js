@@ -305,11 +305,6 @@
   }
 
   noe.slash = {
-    model(form) {
-      const list = form.elements.model
-      list?.focus()
-      try { list?.showPicker() } catch { /* The list has the focus, and the arrow keys work. */ }
-    },
     async fork(form) { apply(await post(`/t/${form.dataset.thread}/fork`, { done: '1' }).catch(() => null)) },
     'usage-limits'() { noe.visit('/settings/usage') },
   }

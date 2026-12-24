@@ -14,7 +14,7 @@ pub struct QuestModel {
 pub fn World.model_rules(w: World, workspace: str) -> str { w.pref(.Workspace(workspace.clone()), "models.rules") }
 
 /// Exclude a server's own exhausted account, but keep a provider when a different server can take the work.
-fn World.quest_models_on(w: World, workspace: str, host: str) -> Vec<QuestModel> needs { std.sys.Clock } {
+pub fn World.quest_models_on(w: World, workspace: str, host: str) -> Vec<QuestModel> needs { std.sys.Clock } {
     let at = now()
     let sources = w.limit_sources(workspace)
     let offered: Set<str> = Set.new()
@@ -26,7 +26,7 @@ fn World.quest_models_on(w: World, workspace: str, host: str) -> Vec<QuestModel>
             if !o.signed_in || o.broken || o.provider is .Other { .. } { continue }
             if o.provider == .Antigravity && w.goes_through(h.id, workspace, o.provider) && w.google_for(workspace).is_none() { continue }
             for id in o.models {
-                if sources.any({ s => s.provider == o.provider && s.host == h.id && s.used_up(id, at).is_some() }) { continue }
+                if sources.any({ s => s.provider == o.provider && s.host == h.id && s.closed.is_empty() && s.used_up(id, at).is_some() }) { continue }
                 let _ = offered.insert(model_key(o.provider, id))
             }
         }
@@ -60,6 +60,9 @@ pub fn World.quest_choice(w: World, workspace: str, requested: str) -> Option<Qu
     let first = choices.get_cloned(0)?
     let want = std.text.lower(requested.trim())
     let family = want.replace("the newest ", "").replace("newest ", "").replace("the latest ", "").replace("latest ", "")
+    if !want.is_empty() && w.today_key(w.menu_models(workspace), want) is .Some(key) {
+        for m in choices { if m.key == key { return .Some(m.clone()) } }
+    }
     let found: Option<QuestModel> = .None
     for m in choices {
         if std.text.lower(m.key) == want || std.text.lower(m.name) == want || std.text.lower(m.model) == want { return .Some(m.clone()) }
@@ -71,6 +74,13 @@ pub fn World.quest_choice(w: World, workspace: str, requested: str) -> Option<Qu
         found = .Some(m.clone())
     }
     if found.is_some() { return found }
-    if !want.is_empty() { first.reason = "${short(one_line(requested), 100)} is unavailable. Using ${first.key}." }
+    if !want.is_empty() {
+        let why = "is unavailable"
+        if split_model(want) is .Some(old) && w.all_used_up(workspace, old.0, old.1).is_some() {
+            why = "reached its limit"
+            for m in choices { if m.provider != old.0 { first = m.clone(); break } }
+        }
+        first.reason = "${short(one_line(requested), 100)} $why. Using ${first.key}."
+    }
     .Some(first)
 }

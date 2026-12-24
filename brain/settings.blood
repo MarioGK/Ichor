@@ -67,10 +67,6 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         if q.can(EVERYTHING) { kit.button(mut h, "settings.preferences", "Server and workspace defaults", "", .Plain, .Go("/settings/preferences")) }
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")
-        h.raw("<label>Default model ")
-        let first = w.default_model(q.workspace)
-        w.model_menu(mut h, ModelMenu { control: "settings.model", label: "Default model", workspace: q.workspace.clone(), chosen: w.account_choice(q.workspace, "default", first.0, first.1), none: "Not set" })
-        h.raw("</label>")
         if w.policy.locked("tidyHour") { kit.say(mut h, "muted", "Tidy hour: ${s.tidy_hour} · locked by ${w.policy.organization}"); hidden(mut h, "hour", "${s.tidy_hour}") }
         else { kit.input(mut h, "settings", kit.field(s.tidy_hour, "hour", "Tidy hour", "From 0 to 23", "number", "", true)) }
         if w.policy.locked("timeZone") { kit.say(mut h, "muted", "Time zone: ${s.zone} · locked by ${w.policy.organization}"); hidden(mut h, "zone", s.zone) }
@@ -118,8 +114,6 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     let s = if q.at(1).is_empty() { w.setting_in(q.workspace) } else { w.setting() }
     if q.at(1).is_empty() {
         let hour = std.num.parse_u64(q.field("hour")) ?? 24
-        let problem = w.profile_problem(q.workspace, "", "", q.field("model"))
-        if !problem.is_empty() { return .Say(problem) }
         if (w.policy.locked("tidyHour") && hour != s.tidy_hour) || (w.policy.locked("timeZone") && q.field("zone") != s.zone) { return .Say("This setting is locked by ${w.policy.organization}.") }
         if hour > 23 || q.field("zone").trim().is_empty() { return .Say("Enter an hour from 0 to 23 and a time zone.") }
         let original = w.settings.rows.get_cloned(s.id) ?? w.setting()
@@ -127,7 +121,6 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         s.tidy_hour = if w.policy.locked("tidyHour") { original.tidy_hour } else { hour }
         w.set_pref(.Workspace(q.workspace.clone()), "accounts.general-saved", "yes")
         w.settings.put(move s)
-        w.set_default_model(q.workspace, q.field("model"))
         return .Say("Settings saved.")
     }
     let email = email_key(q.field("email"))

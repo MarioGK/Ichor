@@ -254,5 +254,5 @@ pub fn move_quick(mut b: Browser, w: World, project: str, model: str) -> MoveWay
 
 /// Chooses the model in the composer, which may have remembered it already.
 pub fn move_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    prepare_model(mut b, model)?
 }

@@ -350,7 +350,7 @@ priv fn World.workspace_list(w: World, q: Req) -> str {
 @derive(kit.Form)
 pub struct WorkspaceForm { @kit.Form(required: true, hint: "It has its own accounts, projects, bots, threads and secrets.") pub name: str = "" }
 
-pub fn World.workspaces_page(w: World, q: Req) -> Page {
+pub fn World.workspaces_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let all = w.in_all(q.user)
     bar(mut h, "Settings")
@@ -358,6 +358,7 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Workspaces")
+    w.workspace_model_form(mut h, q)
     kit.say(mut h, "muted", "Nothing in one workspace is visible in another. Servers and the list of people are shared.")
     for id in w.workspace_ids() {
         if !w.session_enters(q.session, q.user, id) { continue }

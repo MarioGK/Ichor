@@ -1,0 +1,62 @@
+/// Workspace settings. The bot is the only model a person chooses for conversations and work.
+namespace brain
+
+pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    if !q.can("settings.write") || w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return }
+    kit.card(mut h, "${w.workspace_name(q.workspace)} · Models", "Leaders choose a model for each task from the models you enable in Settings, Models.")
+    kit.form_open(mut h, "workspace-model", "/settings/models/workspace")
+    hidden(mut h, "workspace", q.workspace)
+    let first = w.default_model(q.workspace)
+    let chosen = w.account_choice(q.workspace, "default", first.0, first.1)
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "label")], "Model of the workspace god")
+    w.draw_picker(mut h, q, q.workspace, ModelPick { key: chosen }, "")
+    kit.end(mut h)
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Which model for what")
+    kit.elem(mut h, "textarea", [("data-c", "workspace-model.rules"), ("name", "rules"), ("rows", "3"), ("maxlength", "8000"), ("placeholder", "Neon for benchmarks. Astra for code. Opus for orchestration.")], w.model_rules(q.workspace))
+    kit.elem(mut h, "small", [], "Leave this empty for automatic selection. You can also change these instructions in chat.")
+    kit.close(mut h, "label")
+    kit.form_end(mut h, "workspace-model", "Save")
+    kit.end(mut h)
+}
+
+pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.field("workspace") != q.workspace || !q.can("settings.write") || w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return .Missing }
+    let key = q.field("model").trim()
+    let words = q.field("rules").trim()
+    if words.len() > 8000 { return .Wrong { form: "workspace-model", message: "Shorten the instructions to 8,000 bytes." } }
+    let current = w.default_model(q.workspace)
+    let before = w.account_choice(q.workspace, "default", current.0, current.1)
+    if key != before {
+        let why = w.profile_problem(q.workspace, "", "", key)
+        if !why.is_empty() { return .Wrong { form: "workspace-model", message: why } }
+        let (account, base) = profile_choice(key)
+        if key.is_empty() || (account.is_empty() && !w.menu_models(q.workspace).any({ m => m.key == base })) || w.model_named(q.workspace, key) is .Err(_) { return .Wrong { form: "workspace-model", message: "Choose an enabled model for the workspace god." } }
+        w.set_default_model(q.workspace, key)
+    }
+    w.set_pref(.Workspace(q.workspace.clone()), "models.rules", words)
+    let bots: Vec<str> = []
+    w.bots.rows.for_each({ id, b => if b.workspace == q.workspace && b.fork_of.is_empty() && !b.archived { bots.push(id.clone()) } })
+    let first = w.default_model(q.workspace)
+    for id in bots {
+        let _ = w.bots.edit(id, { mut b => b.provider = first.0.clone(); b.model = first.1.clone(); b.effort = "" })
+        w.set_pref(.Workspace(q.workspace.clone()), "account.for.$id", profile_choice(key).0)
+        w.touch("bot:$id")
+    }
+    .Say("Workspace model settings saved.")
+}
+
+/// A change takes effect between turns. Never redirect an in-flight worker or change the model of a past turn.
+pub fn World.apply_bot_model(mut w: World, thread: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if !w.at_board(t) || !t.turn.is_empty() { return }
+    let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
+    let (provider, model) = if b.model.is_empty() { w.default_model(t.workspace) } else { (b.provider.clone(), b.model.clone()) }
+    let account = if b.model.is_empty() { "default" } else { b.id.clone() }
+    let profile = w.pref(.Workspace(t.workspace.clone()), "account.for.$account")
+    if t.provider == provider && t.model == model && w.pref(.Thread(thread.clone()), "account.profile") == profile { return }
+    let problem = w.choose_model(t, model_key(provider, model), "", profile)
+    if !problem.is_empty() { w.tell_thread(thread, "$problem Keeping ${t.provider.title()} for now.") }
+    else { w.keep_options(thread, []) }
+}

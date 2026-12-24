@@ -6,7 +6,7 @@
 ///
 /// - `go:/settings` opens a page.
 /// - `click:thread.settle` uses the control with this `data-c`, also when it is in a closed menu. Most commands are this.
-/// - `show:composer.model` goes to a field and opens its list.
+/// - `show:workspace-model.model` goes to a field and opens its list.
 /// - `panel:files` shows this tab of the right panel, or closes the panel when the tab is open.
 /// - `menu:projects` opens this list inside the palette, see `World.palette_list`.
 /// - `run:back` calls `noe.commands.back` in the browser. A script adds its own functions there.
@@ -121,12 +121,9 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.promptLink", group: "Composer", name: "Copy prompt link", act: "run:promptLink", words: "share url draft", sign: "out/blue" },
         Command { id: "composer.promptLinkFull", group: "Composer", name: "Copy prompt link with repo and model", act: "run:promptLink:full", words: "share url draft project", sign: "out/blue" },
         Command { id: "composer.attach", group: "Composer", name: "Attach files", act: "click:composer.attach", words: "upload picture", sign: "file/sky" },
-        Command { id: "modelPicker.toggle", group: "Composer", name: "Choose the model", keys: [("mod+shift+m", FREE)], act: "show:composer.model", words: "provider", sign: "spark/violet" },
+        Command { id: "modelPicker.toggle", group: "Settings", name: "Choose the model of the workspace god", keys: [("mod+shift+m", FREE)], act: "show:workspace-model.model", words: "provider", sign: "spark/violet" },
         Command { id: "modelPicker.previousProvider", group: "Composer", name: "Provider before in the list of models", keys: [("mod+shift+arrowup", "modelPickerOpen")], act: "run:pickProvider:-1", quiet: true },
         Command { id: "modelPicker.nextProvider", group: "Composer", name: "Next provider in the list of models", keys: [("mod+shift+arrowdown", "modelPickerOpen")], act: "run:pickProvider:1", quiet: true },
-        Command { id: "composer.effort", group: "Composer", name: "Choose the effort", keys: [("mod+shift+e", FREE)], act: "show:composer.effort", words: "thinking reasoning", sign: "brain/pink" },
-        Command { id: "composer.increaseEffort", group: "Composer", name: "More effort", keys: [("ctrl+shift+.", CALM)], act: "run:effort:1", words: "thinking reasoning", sign: "brain/pink" },
-        Command { id: "composer.decreaseEffort", group: "Composer", name: "Less effort", keys: [("ctrl+shift+,", CALM)], act: "run:effort:-1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.base-branch or click:git.branch or panel:changes", words: "git", sign: "fork/slate" },
         Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "run:dictate", words: "voice speech microphone", sign: "pulse/pink" },
         Command { id: "composer.pastePlain", group: "Composer", name: "Paste as plain text", keys: [("mod+shift+v", "composerFocus")], act: "run:pastePlain", words: "raw text unformatted", sign: "paste/slate" },

@@ -100,17 +100,12 @@ pub fn World.save_waiting(mut w: World, q: Req, t: Thread, files: Vec<str>) -> R
     let kept: Vec<str> = []
     for p in q.sent { if p.0 == "kept" && t.queue[at].files.contains(p.1) { kept.push(p.1.clone()) } }
     kept.append_cloned(files)
-    let model = q.field("model")
-    let effort = q.field("effort")
-    if model == model_key(t.provider, t.model) { model = "" }
     let text = q.field("text")
     let _ = w.threads.edit(t.id, { mut x => for y in mut x.queue { if y.id == id {
         y.text = text.clone()
         y.tool_session = q.session.clone()
         y.from = q.user.clone()
         y.files = kept.clone()
-        y.model = model.clone()
-        y.effort = effort.clone()
     } } })
     w.release_waiting(t.id, id)
     accepted("")

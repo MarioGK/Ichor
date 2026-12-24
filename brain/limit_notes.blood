@@ -55,7 +55,6 @@ pub fn World.draw_limit_note(w: World, mut h: http.HtmlBuf, t: Thread) needs { s
     let waits = match w.turns.find(t.turn) { .Some(x) => x.state == .Queued && x.not_before > at, .None => false }
     let spent = w.all_used_up(t.workspace, t.provider, t.model)
     if !waits && spent is .None { return }
-    let other = w.free_model(t.workspace, t.provider)
     let url = "/t/${t.id}/limit"
     kit.div(mut h, "line notice limit-note")
     kit.icon(mut h, "clock/violet")
@@ -72,44 +71,7 @@ pub fn World.draw_limit_note(w: World, mut h: http.HtmlBuf, t: Thread) needs { s
         if until > at { kit.button(mut h, if auto { "limit.ask" } else { "limit.auto" }, if auto { "Wait for me" } else { "Go on at the reset" }, "", .Ghost, .Post(if auto { "$url/ask" } else { "$url/auto" })) }
         kit.button(mut h, "limit.cancel", "Do not go on", "", .Ghost, .Post("$url/cancel"))
     }
-    if other is .Some(key) {
-        let use_it = "$url/use?model="
-        std.url.encode_component(mut use_it, key)
-        kit.button(mut h, "limit.use", "Use ${w.model_name(t.workspace, key)}", "spark/violet", .Plain, .Post(use_it))
-    }
     kit.end(mut h)
-}
-
-/// For a new thread: one notice for each provider that is used up. `picker.js` puts the one of the chosen model above the
-/// message. `chosen_for` is the provider in whose place the second model stands now.
-pub fn World.draw_limit_choices(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
-    let zone = w.own_zone(workspace)
-    let at = now()
-    let first = w.default_model(workspace)
-    if w.fallback_now(workspace) is .Some(f) {
-        kit.open(mut h, "div", [("class", "cnote limit-choice"), ("data-side", "second:${f.0}"), ("hidden", "")])
-        kit.elem(mut h, "span", [("class", "grow")], "${title_of(first.0)} is used up until ${w.when(zone, f.1.until * 1000, at)}, so new threads start with ${w.model_name(workspace, f.0)}.")
-        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "limit.default"), ("value", "")])
-        h.text("Use the default")
-        kit.close(mut h, "button")
-        limit_dismiss(mut h)
-        kit.end(mut h)
-    }
-    for p in w.shown_providers(workspace) {
-        let q = w.all_used_up(workspace, p, "") ?? continue
-        kit.open(mut h, "div", [("class", "cnote limit-choice"), ("data-side", "${name_of(p)}/"), ("hidden", "")])
-        kit.div(mut h, "grow")
-        kit.elem(mut h, "span", [], "${title_of(p)} has used up ${q.name}. It starts again ${w.when(zone, q.until * 1000, at)}, and a message waits until then.")
-        w.draw_spent(mut h, workspace, p, "")
-        kit.end(mut h)
-        if w.free_model(workspace, p) is .Some(key) {
-            kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "limit.instead"), ("value", key.clone())])
-            h.text("Use ${w.model_name(workspace, key)}")
-            kit.close(mut h, "button")
-        }
-        limit_dismiss(mut h)
-        kit.end(mut h)
-    }
 }
 
 priv fn limit_dismiss(mut h: http.HtmlBuf) {
@@ -121,8 +83,6 @@ priv fn limit_dismiss(mut h: http.HtmlBuf) {
 /// `/t/<thread>/limit/<what>`
 pub fn World.limit_turn_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     let .Some(turn) = w.turns.rows.get_cloned(t.turn) else {
-        // Nothing waits, so only the model of the next message changes.
-        if q.at(3) == "use" { return w.use_instead(q, t) }
         return .Say("Nothing waits here any more.")
     }
     if turn.state != .Queued { return .Say("It runs already.") }
@@ -140,16 +100,6 @@ pub fn World.limit_turn_act(mut w: World, q: Req, t: Thread) -> Reply needs { Ch
             w.stop(t.id)
             return .Done
         }
-        "use" => {
-            let done = w.use_instead(q, t)
-            if done is .Say(_) { return done }
-            let .Some(x) = w.threads.rows.get_cloned(t.id) else { return .Missing }
-            let _ = w.turns.edit(turn.id, { mut y =>
-                y.provider = x.provider.clone()
-                y.model = x.model.clone()
-                y.not_before = 0
-            })
-        }
         _ => return .Missing
     }
     w.touch("head:${t.id}")
@@ -157,18 +107,6 @@ pub fn World.limit_turn_act(mut w: World, q: Req, t: Thread) -> Reply needs { Ch
     w.dispatch()
     .Done
 }
-
-priv fn World.use_instead(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
-    let m = match w.model_named(t.workspace, q.asked("model")) { .Ok(m) => m.clone(), .Err(e) => return .Say(e.clone()) }
-    let problem = w.change_provider(t, m.0, m.1)
-    if !problem.is_empty() { return .Say(problem) }
-    let _ = w.threads.edit(t.id, { mut x => x.effort = "" })
-    w.keep_options(t.id, [])
-    w.touch("head:${t.id}")
-    .Go("/t/${t.id}")
-}
-
-// --- The limits beside a thread ---
 
 /// The parts of the details of a thread, in the order of the person: `memory`, `tokens` and `limits`.
 pub fn World.usage_parts(w: World, user: str) -> (Vec<str>, Vec<str>) {

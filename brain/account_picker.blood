@@ -84,7 +84,7 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
     for a in all {
         if !w.policy.allows(a.provider) || !w.profile_ready(m.workspace, a) || choices.providers_off.contains(a.provider.name()) { continue }
         let exceptions: Vec<str> = []
-        if m.thread.is_empty() && m.project.is_empty() && m.control == "composer.model" {
+        if m.thread.is_empty() && m.project.is_empty() && m.control == "workspace-model.model" {
             for p in w.projects.rows.values() {
                 if !p.archived && p.workspace == m.workspace && w.profile_enabled(a, p.id) != a.enabled { exceptions.push(p.id.clone()) }
             }
@@ -93,7 +93,7 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
         let models = w.profile_models(a, rows)
         if models.is_empty() { continue }
         let reason = w.profile_lock(m.thread, a.id, a.home, a.provider)
-        if m.control == "composer.model" {
+        if m.control == "workspace-model.model" {
             picker_profile(mut h, m, a, models, rows, reason, exceptions)
             continue
         }

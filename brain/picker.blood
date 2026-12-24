@@ -1,5 +1,4 @@
-/// The picker of models in the composer: providers on one side, a search over the list, and the effort and options of the
-/// chosen model. `web/picker.js` does the rest in the browser. Lists in forms elsewhere are `World.model_menu`.
+/// Search and keyboard navigation for the workspace god. See `web/picker.js`.
 namespace brain
 
 /// A model counts as new for a month after it came out, or after a server had it for the first time.
@@ -47,19 +46,16 @@ pub fn World.is_new_model(w: World, m: ModelRow) -> bool needs { std.sys.Clock }
     m.released + NEW_MS > now() || !w.pref(.Workspace(""), "$SEEN_FIRST${m.key}").is_empty()
 }
 
-/// The fields of the composer for the model. A new thread also hears when a plan is used up.
+/// The only interactive picker, in the settings of the workspace god.
 pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, pick: ModelPick, thread: str, project: str = "") needs { std.sys.Clock } {
     let menu = w.menu_models(workspace)
     let first = w.default_model(workspace)
     let first_key = model_key(first.0, first.1)
     let sources = w.limit_sources(workspace)
-    let bars = w.look_value(q, "look.effort") == "bars"
-    kit.open(mut h, "span", [("class", "picker"), ("id", "picker"), ("data-bars", if bars { "1" } else { "" }), ("data-options", std.json.encode(pick.options)), ("data-project", project.clone())])
-    for (name, value) in [("model", pick.key.clone()), ("effort", pick.effort.clone())] { hidden(mut h, name, value) }
-    kit.open(mut h, "span", [("class", "picker-fields"), ("hidden", "")])
-    kit.close(mut h, "span")
+    kit.open(mut h, "span", [("class", "picker"), ("id", "picker"), ("data-project", "")])
+    hidden(mut h, "model", pick.key)
     kit.open(mut h, "button", [
-        ("type", "button"), ("class", "btn ghost picker-model"), ("data-c", "composer.model"), ("data-rows", "picker.row picker.side"), ("value", pick.key.clone()),
+        ("type", "button"), ("class", "btn ghost picker-model"), ("data-c", "workspace-model.model"), ("data-rows", "picker.row picker.side"), ("value", pick.key.clone()),
         ("popovertarget", "model-picker"), ("aria-haspopup", "dialog"), ("title", "Model (Ctrl+Shift+M)"),
     ])
     let shown = split_model(if pick.key.is_empty() { first_key.clone() } else { pick.key.clone() })
@@ -68,12 +64,6 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     kit.close(mut h, "span")
     kit.elem(mut h, "span", [("class", "picker-name")], if pick.key.is_empty() { w.default_words(workspace) } else { w.model_name(workspace, pick.key) })
     kit.close(mut h, "button")
-    kit.open(mut h, "button", [
-        ("type", "button"), ("class", "btn ghost picker-effort"), ("data-c", "composer.effort"), ("data-rows", "picker.effort"), ("value", pick.effort.clone()),
-        ("popovertarget", "effort-picker"), ("aria-haspopup", "dialog"), ("aria-label", "Effort and options"), ("title", "Effort and options (Ctrl+Shift+E)"),
-    ])
-    kit.close(mut h, "button")
-
     kit.open(mut h, "div", [("id", "model-picker"), ("data-picker", "model"), ("popover", "auto"), ("class", "menu picker-box"), ("role", "dialog"), ("aria-label", "Choose a model")])
     kit.open(mut h, "input", [
         ("type", "search"), ("class", "picker-find"), ("data-c", "picker.find"), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off"),
@@ -103,17 +93,13 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
         kit.end(mut h)
     }
     kit.open(mut h, "div", [("class", "picker-list"), ("id", "picker-list"), ("role", "listbox"), ("aria-label", "Models")])
-    picker_row(mut h, ModelRow { key: "", provider: first.0.clone(), id: "", name: w.default_words(workspace), efforts: w.efforts_of(workspace, ""), knobs: w.knobs_of(workspace, first_key) }, "What this workspace uses when nobody chooses", "", pick.key.is_empty())
+    if pick.key.is_empty() { picker_row(mut h, ModelRow { key: "", provider: first.0.clone(), id: "", name: w.default_words(workspace) }, "Let the provider choose", "", true) }
     let there = pick.key.is_empty()
     for m in menu {
         if m.key == pick.key { there = true }
         picker_row(mut h, m, model_facts(m), if spent_in(sources, m.provider, m.id, now()) is .Some(_) { "Limit reached" } else if w.is_new_model(m) { "New" } else { "" }, m.key == pick.key, w.profile_lock(thread, "", "", m.provider))
     }
-    for m in w.project_models(project) {
-        if m.key == pick.key { there = true }
-        picker_row(mut h, m, project_model_facts(m), "", m.key == pick.key, "", project)
-    }
-    w.profile_options(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), thread: thread.clone(), project: project.clone(), chosen: pick.key.clone() })
+    w.profile_options(mut h, ModelMenu { control: "workspace-model.model", workspace: workspace.clone(), thread: thread.clone(), project: project.clone(), chosen: pick.key.clone() })
     if !there && profile_choice(pick.key).0.is_empty() {
         let gone = ModelRow { key: pick.key.clone(), provider: match shown { .Some(m) => m.0.clone(), .None => first.0.clone() }, id: pick.key.clone(), name: w.model_name(workspace, pick.key), efforts: w.efforts_of(workspace, pick.key), knobs: w.knobs_of(workspace, pick.key) }
         picker_row(mut h, gone, "No server offers it right now, or it is switched off. Choose another one.", "Unavailable", true)
@@ -121,14 +107,6 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     kit.say(mut h, "picker-none muted small", "No model matches.")
     kit.end(mut h)
     kit.end(mut h)
-    kit.div(mut h, "picker-options")
-    kit.end(mut h)
-    kit.end(mut h)
-    kit.end(mut h)
-
-    if thread.is_empty() { w.draw_limit_choices(mut h, workspace) }
-    kit.open(mut h, "div", [("id", "effort-picker"), ("popover", "auto"), ("class", "menu picker-box small-box"), ("role", "dialog"), ("aria-label", "Effort and options")])
-    kit.div(mut h, "picker-options")
     kit.end(mut h)
     kit.end(mut h)
     kit.close(mut h, "span")
@@ -180,7 +158,7 @@ priv fn picker_row(mut h: http.HtmlBuf, m: ModelRow, facts: str, mark: str, chos
         ("aria-disabled", if reason.is_empty() { "false" } else { "true" }), ("title", reason.clone()),
         ("data-account", account.clone()), ("data-accent", accent.clone()), ("data-exceptions", exceptions.clone()), ("data-enabled", if enabled { "1" } else { "0" }),
         ("aria-selected", if chosen { "true" } else { "false" }), ("data-side", if side.is_empty() { "${name_of(m.provider)}/" } else { side.clone() }), ("data-name", if m.key.is_empty() { m.name.clone() } else { model_label(m) }), ("data-star", if m.star { "1" } else { "" }),
-        ("data-find", plain_text("${m.name} ${m.id} ${title_of(m.provider)}")), ("data-efforts", std.text.join(m.efforts, " ")), ("data-usual", m.effort.clone()), ("data-knobs", std.json.encode(m.knobs)),
+        ("data-find", plain_text("${m.name} ${m.id} ${title_of(m.provider)}")),
     ])
     kit.icon(mut h, kit.sign_of(title_of(m.provider)))
     kit.open(mut h, "span", [("class", "grow")])

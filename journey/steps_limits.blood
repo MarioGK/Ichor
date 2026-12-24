@@ -262,12 +262,15 @@ priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// The second model, the notices at the composer, and a turn that waits. The address counts for Claude, so Noe holds the
 /// turns of Claude back by itself, and nothing is asked of a model.
 priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Drive } fails { Fault } {
-    b.step("Limits that count for Claude, and a second model for that time")?
-    let other = "antigravity/${w.model(.Antigravity)?}"
-    b.open("${w.origin}/settings/models")?
-    b.choose("default.model", "claude/${w.model(.Claude)?}")?
-    b.choose("default.fallback", other)?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
+    b.step("Start work with the approved workspace model")?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    let _ = b.start_thread(w, "-", "Reply with only Orchard. Use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    queue_child(mut b, "Remember the codeword Papaya for the next message. Reply with only Papaya. Use no tools.", false)?
+    modelx_over(mut b)?
+    b.see("Papaya", "#turns .it .md")?
+    let child = b.where()?
+    b.step("Apply the real workspace budget to Claude")?
     limits_file(folder, 100, 40, 100, 21)?
     b.open("${w.origin}/settings/usage?view=limits")?
     b.click_for("address.add", .Text("What is there"))?
@@ -277,25 +280,7 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     b.choose("address.counts_for", "claude")?
     b.click_for("address.save", .Sends("/settings/usage/address"))?
     limits_wait(mut b, "2 accounts, asked")?
-    b.open(w.origin)?
-    b.see("Claude is used up until", "#composer-notes")?
-    if b.value("composer.model")? != other { fail Fault.Wrong("The new thread does not start with the second model") }
-    b.look("limit-fallback")?
-    b.click_for("limit.default", .Any)?
-    b.wait_for("the default is back, with its own notice", "document.querySelector('[data-c=\"composer.model\"]').value === '' && [...document.querySelectorAll('#composer-notes .limit-choice')].find(e => e.checkVisibility())?.innerText.includes('Claude has used up 5 hours')")?
-    b.proves("t3.models.fallback")
-
-    b.step("The notice names the accounts only when somebody asks, and offers another model")?
-    b.gone("Work plan", "#composer-notes")?
-    b.click_for("limit.accounts", .Text("Work plan: 5 hours used up, starts again"))?
-    b.look("limit-notice")?
-    b.click_for("limit.instead", .Any)?
-    b.wait_for("the other model is chosen", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(other)}")?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.click_for("limit.dismiss", .Any)?
-    b.gone("Claude has used up", "#composer-notes")?
-    b.proves("t3.model.limits")
-
+    b.open(child)?
     b.step("A list without a model question shows what is left")?
     b.fill("composer.text", "/usage-limits")?
     b.press("Enter")?
@@ -307,18 +292,20 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     b.proves("t3.usage.limits-command")
 
     b.step("The picker says which provider has reached its limit")?
-    b.click_for("composer.model", .Text("All models"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", "claude/", .Any)?
     b.see("Every account of Claude has used up its limit of 5 hours.", "#model-picker")?
     b.see("Limit reached", "picker.row")?
     b.press("Escape")?
 
     b.step("A turn waits for the reset, and a person decides")?
-    b.fill("composer.text", "Reply only with the word Harbor. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply only with the word Harbor. Use no tool.", "claude/${w.model(.Claude)?}")?
     let thread = b.where()?
     b.see("Claude has used up 5 hours. This thread goes on by itself", ".limit-note")?
     b.look("limit-waits")?
+    b.gone("Work plan", ".limit-note")?
+    b.click_for("limit.accounts", .Text("Work plan: 5 hours used up, starts again"))?
     b.click_for("limit.ask", .Text("and this thread waits for you."))?
     b.click_for("limit.auto", .Text("This thread goes on by itself"))?
     b.click_for("limit.now", .Gone("goes on by itself"))?
@@ -347,21 +334,39 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     b.step("All threads can wait for a person, and one can go on with another model")?
     b.open("${w.origin}/settings/usage?view=limits")?
     b.choose("limits.resume", "ask")?
-    b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.fill("composer.text", "Reply only with the word Lagoon. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply only with the word Lagoon. Use no tool.", "claude/${w.model(.Claude)?}")?
     b.see("and this thread waits for you.", ".limit-note")?
     b.click_for("limit.cancel", .Gone("waits for you"))?
-    b.fill("composer.text", "Reply only with the word Meridian. Use no tool.")?
+    b.proves("t3.usage.resume-at-reset")
+
+    b.step("The same task continues on another provider and remembers the first answer")?
+    let next = if (try w.model(.Codex)).is_ok() { wire.Provider.Codex } else { wire.Provider.Antigravity }
+    let other = "${next.name()}/${w.model(next)?}"
+    b.open("${w.origin}/settings/models")?
+    for provider in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+        let name = provider.name()
+        if b.read("String(!!document.querySelector('#models-$name [data-c=\"models.all-off\"]'))")? != "true" { continue }
+        b.pick("models.all-off", provider.title(), .Sends("/settings/models/all"))?
+        b.wait_for("all models of $name are off", "document.querySelector('#models-$name .num').innerText.startsWith('0 of ')")?
+    }
+    let id = w.model(next)?
+    let label = b.read("[...document.querySelectorAll('#models-${next.name()} .model')].find(e => e.dataset.find.split(' ').includes('$id'))?.querySelector('.strong').innerText || ''")?
+    if label.is_empty() { fail Fault.Missing("The worker does not offer $other") }
+    b.pick("models.switch", label, .Sends("/settings/models/switch"))?
+    b.open("${w.origin}/settings/workspaces")?
+    let available = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].map(e=>e.value).filter(v=>v && !v.startsWith('claude/')).join(',')")?
+    if available != other { fail Fault.Missing("Could not isolate the approved replacement $other on the worker") }
+    b.open(child)?
+    b.fill("composer.text", "Reply only with the codeword from my previous message followed by a space and Meridian. Use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("and this thread waits for you.", ".limit-note")?
-    b.click_for("limit.use", .Sends("/limit/use"))?
+    b.see("reached its limit. Continuing with $other.", "#turns")?
     b.patience_ms = 120_000
-    let went = try b.see("Meridian", "#turns .it .md")
+    let went = try b.see("Papaya Meridian", "#turns .it .md")
     b.patience_ms = usual
     went?
-    b.proves("t3.usage.resume-at-reset")
+    if b.where()? != child { fail Fault.Wrong("The replacement ran in a different task") }
+    b.wait_for("the task now uses $other", "document.querySelector('[data-model=\"$other\"]')")?
+    b.proves("noe.models.handover")
 }
 
 /// Waits for a text that comes after a server has asked the address.

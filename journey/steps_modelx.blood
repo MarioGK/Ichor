@@ -6,261 +6,62 @@ pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.enter(w)?
     let picker = try picker_steps(mut b, w)
     b.end_feature(move picker)
-    b.feature("Options of the model")
-    let selected = try option_steps(mut b, w)
-    b.end_feature(move selected)
     b.feature("Suggestions for the next message")
-    let suggestion = try next_steps(mut b, w)
-    b.end_feature(move suggestion)
-    b.feature("Model mentions")
-    let mention = try mention_steps(mut b, w)
-    b.end_feature(move mention)
-    b.feature("Project models")
-    let custom = try project_models_steps(mut b, w)
-    b.end_feature(move custom)
-    b.feature("Codex options")
-    let speed = try codex_steps(mut b, w)
-    b.end_feature(move speed)
-    b.feature("Codex access")
-    let access = try codex_extra(mut b, w, true)
-    b.end_feature(move access)
-    b.feature("Codex persistent effort")
-    codex_extra(mut b, w, false)?
+    b.end_feature(try next_steps(mut b, w))
+    b.feature("Instructions in the workspace chat")
+    model_chat(mut b, w)?
 }
 
-/// A model named in a message, for a helper. The thread itself keeps its own model.
-priv fn mention_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Name a model with an @ in a message")?
-    let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/settings/accounts")?
-    b.click_for("profile.add", .Text("Choose a program"))?
-    b.pick("profile.driver", "Claude", .Text("Add Claude"))?
-    b.fill("profile.id", "Coast")?
-    b.fill("profile.label", "North coast")?
-    b.choose("profile.method", "server")?
-    b.fill("profile.models", "haiku")?
-    b.click_for("profile.save", .Text("Remove account"))?
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "")?
-    composer_type(mut b, "Which @haiku:claude")?
-    b.see("Latest Haiku", "#suggest")?
-    b.press("Enter")?
-    b.see("Latest Haiku", "composer.chip")?
-    b.fill("composer.text", "")?
-    composer_type(mut b, "Which @haiku:coast")?
-    b.see("haiku · North coast", "#suggest")?
-    b.press("Enter")?
-    b.see("haiku · North coast", "composer.chip")?
-    composer_type(mut b, "is this? Reply with the exact provider@account/model identifier from the helper instructions, including the slash. Use no tool.")?
-    b.look("model-mention")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    modelx_over(mut b)?
-    b.see("claude@Coast/haiku", "#turns .it .md")?
-    if b.value("composer.model")? != model { fail Fault.Wrong("The mention changed the model of the thread") }
-    b.proves("t3.models.mention")
+/// Choose the approved model before starting any conversation. Read the saved setting back from a fresh page.
+pub fn workspace_model(mut b: Browser, w: World, key: str) needs { Drive } fails { Fault } {
+    choose_workspace_model(mut b, w.origin, key)?
 }
 
-/// A model that only the `opencode.json` of a project names.
-priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("The picker of a project has the models of its opencode.json")?
-    let repo = "${w.folder}/lantern"
-    make_folder(repo)?
-    let config = "{\"provider\":{\"lantern\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Lantern\",\"options\":{\"baseURL\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"none\"},\"models\":{\"wick-1\":{\"name\":\"Wick 1\",\"modalities\":{\"input\":[\"text\",\"audio\"],\"output\":[\"text\"]}}}}}}"
-    std.sys.write_text("$repo/opencode.json", config) catch { e => fail Fault.Wrong("cannot write the settings of OpenCode: $e") }
-    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "opencode.json"], ["commit", "-q", "-m", "Settings"]]
-    for args in commands { modelx_git(w, repo, args)? }
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Lantern")?
-    b.fill("project.url", repo)?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    let project = b.where()?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.fill("composer.text", "Reply only with the word Lantern. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    modelx_over(mut b)?
-    if b.value("composer.model")? != "claude/${w.model(.Claude)?}" { fail Fault.Wrong("The conversation did not keep its model") }
-    b.open(project)?
-    b.click_for("composer.model", .Text("All models"))?
-    let usual = b.patience_ms
-    b.patience_ms = 90_000
-    let there = try b.wait_for("the model of the project", "document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')?.innerText.includes('opencode.json')")
-    b.patience_ms = usual
-    there?
-    b.look("project-models")?
-    b.wait_for("it is marked for audio, and the others are not", "(all => all.find(e => e.value === 'opencode/lantern/wick-1').innerText.includes('takes audio') && !all.find(e => e.value.startsWith('claude/')).innerText.includes('takes audio'))([...document.querySelectorAll('[data-c=\"picker.row\"]')])")?
-    let shown = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).map(e => e.value)"
-    b.pick("picker.side", "opencode/", .Any)?
-    b.wait_for("the column of providers limits the list", "$shown.includes('opencode/lantern/wick-1') && $shown.every(v => v.startsWith('opencode/'))")?
-    b.pick("picker.side", "claude/", .Any)?
-    b.wait_for("the other provider alone", "$shown.length > 1 && !$shown.some(v => v.startsWith('opencode/'))")?
-    b.pick("picker.side", "All models", .Any)?
-    b.fill("picker.find", "wick")?
-    b.wait_for("the search finds it", "$shown.join() === 'opencode/lantern/wick-1'")?
-    b.wait_for("the project model is selectable", "document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"][aria-disabled=false]')?.checkVisibility()")?
-    b.pick("picker.row", "opencode/lantern/wick-1", .Any)?
-    if b.value("composer.model")? != "opencode/lantern/wick-1" { fail Fault.Wrong("The picker did not select the project model.") }
-    // That a bot keeps the model of its settings is seen by the part `bots`.
-    b.proves("old.composer.model")
-    b.open(w.origin)?
-    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
-    b.click_for("composer.model", .Text("All models"))?
-    b.wait_for("no other picker has it", "document.querySelector('#model-picker') && !document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')")?
-    b.proves("t3.models.project-models")
+pub fn prepare_model(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let page = b.where()?
+    let origin = b.read("location.origin")?
+    choose_workspace_model(mut b, origin, key)?
+    b.open(page)?
 }
 
-/// What only Codex says about its models. Without its sign-in this is reported as missing.
-priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Codex says which speeds, efforts and access programs its models have")?
-    let model = "codex/${w.model(.Codex)?}"
-    b.open(w.origin)?
-    codex_priority(mut b, model)?
-    b.choose("composer.model", model)?
-    b.click_for("composer.effort", .Text("Speed"))?
-    b.pick("picker.option", "priority", .Any)?
-    b.press("Escape")?
-    b.fill("composer.text", "Reply only with the word Comet. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    modelx_over(mut b)?
-    b.see("Comet", "#turns .it .md")?
-    b.wait_for("the thread kept the speed", "document.querySelector('#composer [name=\"option.speed\"]')?.value === 'priority'")?
-    b.proves("t3.models.provider-options")
-}
-
-fn codex_priority(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    if b.read("String(JSON.parse(document.querySelector('[data-c=\"picker.row\"][value=\"$model\"]')?.dataset.knobs || '[]').some(k=>k.id==='speed' && k.choices.some(c=>c.id==='priority')))")? != "true" {
-        fail Fault.Missing("Codex did not offer priority for $model.")
+priv fn choose_workspace_model(mut b: Browser, origin: str, key: str) needs { Drive } fails { Fault } {
+    b.open("$origin/settings/workspaces")?
+    modelx_ready(mut b, key)?
+    if b.value("workspace-model.model")? != key {
+        b.choose("workspace-model.model", key)?
+        b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+        b.open("$origin/settings/workspaces")?
     }
+    if b.value("workspace-model.model")? != key { fail Fault.Wrong("The workspace did not keep $key") }
 }
 
-priv fn codex_extra(mut b: Browser, w: World, cyber: bool) needs { Drive } fails { Fault } {
-    b.step(if cyber { "Choose the access program" } else { "Choose Persistent and check its cost warning" })?
-    let _ = w.model(.Codex)?
-    b.open(w.origin)?
-    let condition = if cyber { "e.dataset.knobs.includes('\"cyber\"')" } else { "e.dataset.efforts.includes('persistent')" }
-    let key = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].find(e => e.value && $condition)?.value || ''")?
-    if key.is_empty() { fail Fault.Missing(if cyber { "No Codex model offers an access program." } else { "No Codex model offers Persistent." }) }
-    b.choose("composer.model", key)?
-    b.click_for("composer.effort", .Text(if cyber { "Daybreak" } else { "Persistent" }))?
-    if cyber {
-        b.see("Standard", "#effort-picker")?
-        b.wait_for("the program from the provider is selected", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.value===JSON.parse(document.querySelector('.picker-row [aria-selected=true]').dataset.knobs).find(k=>k.id==='cyber').usual)")?
-        let program = b.read("[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].find(e=>e.innerText.startsWith('Daybreak')).value")?
-        b.pick("picker.option", program, .Any)?
-        b.wait_for("Daybreak was chosen", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.innerText.startsWith('Daybreak'))")?
-        b.proves("t3.models.cyber-access")
-    } else {
-        b.pick("picker.effort", "persistent", .Text("It works longer on one task"))?
-        b.wait_for("the composer keeps Persistent", "document.querySelector('[data-c=\"composer.effort\"]').value === 'persistent'")?
-        b.proves("t3.models.persistent")
-    }
-    b.press("Escape")?
-}
-
-/// Queue the custom model on a paused server. Only an approved model may actually start.
-priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Add a model by its id with its own options")?
-    let origin = w.origin.clone()
-    b.open("$origin/settings/servers")?
-    b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open("$origin/settings/models")?
-    b.click_for("models.add", .Text("Levels of effort"))?
-    b.look("own-model")?
-    b.fill("own-model.id", "haiku")?
-    b.click_for("own-model.save", .Text("Claude has a model with this id already."))?
-    b.fill("own-model.id", "Haiku")?
-    b.fill("own-model.name", "Test Haiku")?
-    b.fill("own-model.efforts", "low medium high")?
-    b.fill("own-model.effort", "huge")?
-    b.click_for("own-model.save", .Text("The usual level has to be one of the levels."))?
-    b.fill("own-model.effort", "medium")?
-    b.fill("own-model.options", "speed")?
-    b.click_for("own-model.save", .Text("Write an option as: id = choice, choice."))?
-    b.fill("own-model.options", "context = 200k, 1m\nultracode = off, on\nthinking = on, off\nspeed = standard, fast, ultrafast")?
-    b.click_for("own-model.save", .Sends("/settings/models/own"))?
-    b.see("Test Haiku", "#models-claude")?
-
-    b.step("The composer shows the options of the model, and the effort goes up and down with keys")?
-    b.open(origin)?
-    b.choose("composer.model", "claude/Haiku")?
-    b.wait_for("the usual effort is marked", "[...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].find(e => e.value === 'medium').innerText.includes('usual')")?
-    b.press("Control+Shift+.")?
-    b.wait_for("one step up", "document.querySelector('[data-c=\"composer.effort\"]').value === 'high'")?
-    b.press("Control+Shift+,")?
-    b.press("Control+Shift+,")?
-    b.wait_for("two steps down", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low' && document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('Low')")?
-    b.press("Control+Shift+E")?
-    b.wait_for("the options are open", "document.querySelector('#effort-picker:popover-open')")?
-    b.look("model-options")?
-    b.click_for("picker.bars", .Sends("/settings/models/bars"))?
-    b.wait_for("bars in place of the word", "((e, s) => s.querySelectorAll('rect').length === 3 && s.querySelectorAll('rect[opacity=\"1\"]').length === 1 && !e.innerText.includes('Low'))(document.querySelector('[data-c=\"composer.effort\"]'), document.querySelector('[data-c=\"composer.effort\"] svg'))")?
-    b.look("effort-bars")?
-    b.proves("t3.model.effort")
-    b.proves("t3.models.effort")
-    option_pick(mut b, "speed", "fast")?
-    option_pick(mut b, "context", "1m")?
-    b.wait_for("three speeds", "[...document.querySelectorAll('#effort-picker [data-knob=speed]')].map(e => e.value).join() === 'standard,fast,ultrafast'")?
-    // Two switches have the same words, so the group is named.
-    b.wait_for("Ultracode on and thinking off", "['ultracode/on', 'thinking/off'].every(x => { const [k, v] = x.split('/'), e = [...document.querySelectorAll('#effort-picker [data-knob]')].find(e => e.dataset.knob === k && e.value === v); if (e.getAttribute('aria-pressed') !== 'true') e.click(); return [...document.querySelectorAll('#effort-picker [data-knob]')].find(e => e.dataset.knob === k && e.value === v).getAttribute('aria-pressed') === 'true' })")?
-    b.press("Escape")?
-    b.wait_for("the button says what is chosen", "(t => t.includes('1m') || t.includes('1M'))(document.querySelector('[data-c=\"composer.effort\"]').innerText) && document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('Ultracode')")?
-
-    b.step("The options travel with the turn and stay with the thread")?
-    b.fill("composer.text", "Save this selection.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?
-    b.see("Waiting for a server", "#head")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.open(thread)?
-    b.wait_for("the thread kept them", "((f, o) => o('speed') === 'fast' && o('context') === '1m' && o('ultracode') === 'on' && o('thinking') === 'off' && f.effort.value === 'low' && f.model.value === 'claude/Haiku')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
-    b.proves("t3.model.options")
-    b.proves("t3.models.ultracode")
-    b.proves("t3.models.context-window")
-    b.proves("t3.models.thinking-switch")
-
-    b.step("A new thread starts with the last model and its options")?
-    b.open(origin)?
-    b.wait_for("the last choice", "((f, o) => f.model.value === 'claude/Haiku' && f.effort.value === 'low' && o('speed') === 'fast')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
-    b.proves("t3.model.remembered")
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.open("$origin/settings/servers")?
-    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
-
-    b.step("Change the model of a thread for its next turn")?
-    b.open(thread)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.fill("composer.text", "Reply only with the word Beacon. Use no tool.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.see("Beacon", "#turns .it .md")?
-    modelx_over(mut b)?
-    b.open(thread)?
-    if b.value("composer.model")? != "claude/${w.model(.Claude)?}" { fail Fault.Wrong("The thread did not keep its new model") }
-    b.proves("t3.models.change-in-thread")
-    switch_provider(mut b, w, thread)?
-}
-
-/// The next turn goes to another provider, which reads the conversation before.
-priv fn switch_provider(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
-    b.step("Another provider goes on with the thread")?
-    b.choose("composer.model", "antigravity/${w.model(.Antigravity)?}")?
-    b.fill("composer.text", "Which single word did you reply before this message? Answer with that word only and use no tool.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.see("From here on antigravity answers.", "#turns")?
+priv fn model_chat(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The workspace god reads and changes the routing instructions in chat")?
+    let key = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, key)?
+    let before = b.value("workspace-model.rules")?
+    let previous = if before.is_empty() { "Automatic" } else { before.clone() }
+    let after = "Haiku for code and benchmarks."
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Orchard")?
+    b.fill("bot-new.purpose", "Maintain the orchard. Follow the owner's instructions.")?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
     let usual = b.patience_ms
     b.patience_ms = 120_000
-    let said = try b.wait_for("the other provider knows the word", "document.querySelectorAll('.turn-cost').length >= 2 && !document.querySelector('[data-c=\"thread.stop\"]') && /beacon/i.test([...document.querySelectorAll('#turns .it .md')].pop().innerText)")
+    let done = try b.wait_for("the workspace god to finish setup", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")
     b.patience_ms = usual
-    said?
-    b.proves("t3.model.switch-in-thread")
+    done?
+    b.wait_for("the selected model is running", "document.querySelector('[data-model=\"$key\"]')")?
+    mcp_bot_say(mut b, "Call model_rules to read the instructions and limits. Then call model_rules with change=true and text exactly: $after", "SAVED")?
+    b.see("Which model for what changed.", "#turns")?
+    b.see("Before: $previous", "#turns")?
+    b.see("Now: $after", "#turns")?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.rules")? != after { fail Fault.Wrong("The instructions in chat did not reach workspace settings") }
+    b.proves("noe.models.chat")
 }
 
-priv fn option_pick(mut b: Browser, knob: str, value: str) needs { Drive } fails { Fault } {
-    b.pick("picker.option", value, .Any)?
-    b.wait_for("the option $knob", "[...document.querySelectorAll('#effort-picker [data-c=\"picker.option\"]')].find(e => e.dataset.knob === '$knob' && e.value === '$value').getAttribute('aria-pressed') === 'true'")?
-}
-
-/// Waits until no turn runs in the open thread.
-priv fn modelx_over(mut b: Browser) needs { Drive } fails { Fault } {
+fn modelx_over(mut b: Browser) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 120_000
     let over = try b.wait_for("the turn is over", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")
@@ -271,10 +72,8 @@ priv fn modelx_over(mut b: Browser) needs { Drive } fails { Fault } {
 /// The predicted next message.
 priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The next message is suggested, and Tab takes it")?
-    b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.fill("composer.text", "I want to bake bread this weekend. Name two kinds of flour in one short sentence, and ask me which one I have. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    let _ = b.start_thread(w, "-", "I want to bake bread this weekend. Name two kinds of flour in one short sentence, and ask me which one I have. Use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_over(mut b)?
     let usual = b.patience_ms
     b.patience_ms = 90_000
@@ -292,10 +91,8 @@ priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/texts")?
     b.choose("texts.next", "off")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
-    b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    b.fill("composer.text", "Reply only with the word Cedar. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    let _ = b.start_thread(w, "-", "Reply only with the word Cedar. Use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_over(mut b)?
     nap(8000)
     if b.read("String(!!document.querySelector('#next-prompt')?.dataset.turn || !!document.querySelector('#next-prompt')?.dataset.words)")? == "true" { fail Fault.Wrong("A message was suggested although that is off") }
@@ -306,6 +103,7 @@ priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The picker opens with a key and finds a model")?
     let model = w.model(.Claude)?
+    b.open("${w.origin}/settings/workspaces")?
     modelx_ready(mut b, "claude/$model")?
     b.press("Control+Shift+M")?
     b.wait_for("the picker is open", "document.querySelector('#model-picker:popover-open')")?
@@ -321,8 +119,8 @@ priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the second one is marked", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).indexOf(document.querySelector('.picker-row .active')) === 1")?
     b.press("ArrowUp")?
     b.press("Enter")?
-    b.wait_for("the picker closed with a Haiku", "!document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"composer.model\"]').value.includes('haiku')")?
-    b.choose("composer.model", "claude/$model")?
+    b.wait_for("the picker closed with a Haiku", "!document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"workspace-model.model\"]').value.includes('haiku')")?
+    b.choose("workspace-model.model", "claude/$model")?
 
     b.step("Keys change the provider and take a row")?
     b.press("Control+Shift+M")?
@@ -332,19 +130,26 @@ priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("only Claude", "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value === 'claude/' && [...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => e.dataset.side === 'claude/')")?
     let second = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())[1].value")?
     b.press("Control+2")?
-    b.wait_for("the second row is chosen", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(second)}")?
-    b.fill("composer.text", "/model")?
-    b.press("Enter")?
-    b.wait_for("the command opened the picker", "document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"composer.text\"]').value === ''")?
-    b.press("Escape")?
-    b.proves("t3.models.picker-keys")
+    b.wait_for("the second row is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === ${std.json.encode(second)}")?
+    b.proves("t3.model.picker")
+    b.choose("workspace-model.model", "claude/$model")?
+    b.see("Which model for what")?
+    let rules = "Haiku for benchmarks. Haiku for code."
+    b.fill("workspace-model.rules", rules)?
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.model")? != "claude/$model" || b.value("workspace-model.rules")? != rules { fail Fault.Wrong("The saved model or instructions changed") }
+    b.look("workspace-model")?
+    let _ = b.start_thread(w, "-", "Reply only pear. Use no tools.", "claude/$model")?
+    b.wait_for("the composer has no model, effort or comparison controls", "document.querySelector('#composer') && !document.querySelector('#composer [name=model], #composer [name=effort], #composer [name=several], #model-picker')")?
+    b.proves("noe.models.workspace")
 }
 
-/// Waits until the composer offers a model. The agents say what they have a moment after the start.
+/// Waits until the workspace offers a model. The agents say what they have a moment after the start.
 priv fn modelx_ready(mut b: Browser, key: str) needs { Drive } fails { Fault } {
     let end = ticks() + 60_000
     while b.read("String(!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]'))")? != "true" {
-        if ticks() > end { fail Fault.Wrong("The composer never offered $key") }
+        if ticks() > end { fail Fault.Wrong("The workspace never offered $key") }
         nap(500)
         b.open(b.where()?)?
     }

@@ -101,7 +101,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     mcp_program_steps(mut b, mut w, model, dismissed)?
 }
 
-priv fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { Fault } {
+fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
     b.fill("composer.text", "Use only the Noe MCP tools. If a tool isn't listed, use t3_tool_search to find it and tool_call to invoke it. $words Then reply with only $answer.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -114,10 +114,10 @@ priv fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fai
 priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A bot inspects the workspace and reads its model settings")?
     let model = mcp_bot_model(w)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Picker")?
     b.fill("bot-new.purpose", "Tracks baskets. Follow each message exactly. Use Noe tools, calling t3_tool_search to find their schemas if necessary.")?
-    b.choose("bot-new.model", model)?
     b.click_for("bot-new.save", .Page("/t/th_"))?
     b.wait_for("the new bot is ready", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
     if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
@@ -125,11 +125,6 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     mcp_bot_say(mut b, "Call workspace_info once for each section: settings, usage, audit, models, model, refresh. Also call read_events.", "CHECKED")?
     for word in ["Default model:", "Last 30 days:", "Saved model:", "audit", "read_events", model.clone()] { mcp_tool_result(mut b, word)? }
     b.proves("old.tools.settings")
-    b.step("The bot selects its own approved model and reads the new effort")?
-    let pair = model.split("/")
-    mcp_bot_say(mut b, "Call set_bot_model with provider ${pair[0]}, model ${pair[1]}, effort low. Read workspace_info section model after the change.", "SAVED")?
-    mcp_tool_result(mut b, "Saved model: $model. Effort: low.")?
-    b.proves("old.tools.model-set")
     b.step("A command from the bot server runs by name on a different worker")?
     mcp_bot_say(mut b, "Use run_command with server 'Work server' and command 'printf citrus > harvest.txt; cat harvest.txt'.", "HARVEST")?
     mcp_tool_result(mut b, "on ho_workers: exited with 0")?

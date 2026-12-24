@@ -622,9 +622,6 @@ pub fn World.routine_form(w: World, id: str, q: Req) -> Option<Page> needs { std
     if !places.any({ p => p.0 == here }) { places.push((here.clone(), w.where_of(r))) }
     select(mut h, "routines.where", "where", "Where it runs", places, here)
     kit.close(mut h, "label")
-    menu_field(mut h, "Model")
-    w.model_menu(mut h, ModelMenu { control: "routines.model", workspace: r.workspace.clone(), chosen: r.model.clone(), none: "Model of the bot, or the default one" })
-    kit.close(mut h, "label")
     kit.div(mut h, "line repeat")
     kit.open(mut h, "label", [("class", "field grow")])
     kit.elem(mut h, "span", [("class", "label")], "Repeat")
@@ -720,8 +717,6 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone(), check: q.field("check") }) {
         .Ok(n) => n, .Err(e) => return wrong_routine(e)
     }
-    let model = q.field("model")
-    if model != r.model { if w.model_named(r.workspace, model) is .Err(why) { return wrong_routine(why) } }
     let place = q.field("where")
     // The form knows no agents, so a routine of an agent stays with it while the place stays the same.
     let moves = place != place_word(r)
@@ -742,7 +737,6 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     r.schedule = schedule
     r.zone = zone
     r.same_thread = q.field("same") == "on"
-    r.model = model
     r.check = q.field("check").trim()
     r.quiet = q.field("quiet") == "on"
     r.plan = q.field("plan") == "on"

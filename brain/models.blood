@@ -85,7 +85,6 @@ pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { s
         w.settings.put(move s)
     } else { c.default = profile_choice(key).1 }
     w.model_choices.put(move c)
-    w.forget_last_picks(workspace)
     w.touch_models()
 }
 
@@ -380,7 +379,7 @@ pub fn World.models_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     settings_tabs(mut h, "Models")
     w.draw_model_settings(mut h, q)
     kit.open(mut h, "input", [("type", "search"), ("data-c", "models.find"), ("data-bind:model-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")])
-    h.safe(w.draw_model_uses(q.workspace))
+    kit.button(mut h, "models.texts", "Titles and other small texts", "edit", .Plain, .Go("/settings/texts"))
     for p in w.providers() { h.safe(w.draw_models_of(q.workspace, p)) }
     h.raw("</div></div>")
     Page { title: "Models", on: ["models:${q.workspace}"], main: h.finish() }
@@ -429,11 +428,11 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
         model_switch(mut h, "models.provider", "Use ${w.provider_title(p)}", !closed, model_url("provider", word))
     }
     kit.end(mut h)
-    if p == first.0 && first.1.is_empty() { kit.say(mut h, "muted small", "There is no default model yet. New threads start here, with the model that ${title_of(p)} chooses.") }
+    if p == first.0 && first.1.is_empty() { kit.say(mut h, "muted small", "The workspace god uses the default model of ${title_of(p)}.") }
     if !closed && !rows.is_empty() {
         kit.div(mut h, "model-rows")
         kit.div(mut h, "line models-bulk")
-        kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the default" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
+        kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the god’s model" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
         kit.end(mut h)
         for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }
         for m in w.own_models(workspace) { if m.provider == word { w.draw_own_form(mut h, workspace, m, "own-${sha256("${m.provider}/${m.id}")[0..12]}") } }
@@ -476,8 +475,7 @@ priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
         kit.button(mut h, "models.edit", "Change ${m.name}", "edit", .Icon, .Show("own-${sha256(m.key)[0..12]}"))
         kit.button(mut h, "models.remove", "Remove ${m.name}", "trash", .Icon, .Sure { url: model_url("disown", m.key), question: "Remove ${m.name}?" })
     }
-    if is_default { kit.badge(mut h, .Good, "Default") }
-    else { kit.button(mut h, "models.default", "Make default", "", .Ghost, .Post(model_url("default", m.key))) }
+    if is_default { kit.badge(mut h, .Good, "Workspace god") }
     if !m.own { model_switch(mut h, "models.switch", "Use ${m.name}", m.on, model_url("switch", m.key)) }
     kit.end(mut h)
 }
@@ -488,19 +486,15 @@ priv fn tokens_word(n: u64) -> str {
 
 /// `/settings/models/<what>?of=<key>`
 pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if q.at(2) == "uses" || q.at(2) == "fallback" { return w.model_uses_act(q) }
+    if q.at(2) == "workspace" { return w.save_workspace_model(q) }
     let key = q.asked("of")
-    if q.at(2) == "bars" {
-        w.set_pref(w.look_owners(q.user, q.device)[0], "look.effort", if key == "bars" { "bars" } else { "-" })
-        return .Done
-    }
     if w.model_settings_act(q) is .Some(r) { return r }
     let c = w.model_choices_of(q.workspace)
     let first = w.default_model(q.workspace)
     if q.at(2) == "provider" {
         let .Some(p) = provider_of(key) else { return .Missing }
         if c.providers_off.contains(key) { c.providers_off = c.providers_off.filter { x => x != key } }
-        else if p == first.0 { return .Say("Threads without a model use ${title_of(p)}. Choose a default of another provider first.") }
+        else if p == first.0 { return .Say("Choose a different provider for the workspace god first.") }
         else {
             c.providers_off.push(key.clone())
             w.model_choices.put(c.clone())
@@ -515,12 +509,8 @@ pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
     for m in w.all_models(q.workspace) { if m.key == key { row = .Some(m.clone()) } }
     let .Some(m) = row else { return .Say("No server offers this model any more.") }
     match q.at(2) {
-        "default" => {
-            w.set_default_model(q.workspace, key)
-            return .Done
-        }
         "switch" => {
-            if m.on && key == model_key(first.0, first.1) { return .Say("${m.name} is the default model. Choose another default first.") }
+            if m.on && key == model_key(first.0, first.1) { return .Say("The workspace god uses ${m.name}. Choose a different model in Workspaces first.") }
             c.on = c.on.filter { x => x != key }
             c.off = c.off.filter { x => x != key }
             if m.on { c.off.push(key.clone()) } else { c.on.push(key.clone()) }

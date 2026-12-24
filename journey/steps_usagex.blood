@@ -49,11 +49,8 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("One turn to count")?
     b.open(w.origin)?
     let model = w.model(.Claude)?
-    modelx_ready(mut b, "claude/$model")?
-    b.choose("composer.model", "claude/$model")?
-    b.choose("composer.effort", "low")?
-    b.fill("composer.text", "Reply only with the word Lantern. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    workspace_model(mut b, w, "claude/$model")?
+    let _ = b.start_thread(w, "-", "Reply only with the word Lantern. Use no tool.", "claude/${w.model(.Claude)?}")?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     let answered = try b.see("Lantern", "#turns .it .md")
@@ -321,16 +318,11 @@ priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("The surcharge for a fast turn is listed apart")?
     b.open(w.origin)?
     let model = w.model(.Codex)?
-    codex_priority(mut b, "codex/$model")?
-    b.choose("composer.model", "codex/$model")?
-    b.click_for("composer.effort", .Text("Speed"))?
-    b.pick("picker.option", "priority", .Any)?
-    b.press("Escape")?
-    b.fill("composer.text", "Reply only with the word Comet. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    workspace_model(mut b, w, "codex/$model")?
+    let _ = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", "codex/${w.model(.Codex)?}")?
     modelx_over(mut b)?
     b.open("${w.origin}/settings/usage?view=cost")?
-    b.see("Fast", ".cost-bar")?
+    if !b.sees("Fast", ".cost-bar")? { fail Fault.Missing("The approved model did not report a speed surcharge.") }
     let ran = b.read("[...document.querySelectorAll('[data-c=\"usage.model\"]')].find(e => e.innerText.includes('luna')).innerText")?
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.open", .Text("Save rule"))?

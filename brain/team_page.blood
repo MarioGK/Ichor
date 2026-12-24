@@ -226,8 +226,6 @@ priv fn World.beside_panel(w: World, mut h: http.HtmlBuf, q: Req, child: str, mu
     }
     kit.open(mut h, "form", [("class", "line"), ("id", "beside-form"), ("data-on:submit__prevent", "@post('/t/$child/say', {contentType: 'form'}); evt.target.reset()")])
     kit.open(mut h, "input", [("name", "text"), ("data-c", "beside.text"), ("class", "grow"), ("aria-label", "Write to ${t.title}"), ("placeholder", "Write to this subagent"), ("autocomplete", "off"), ("required", "")])
-    hidden(mut h, "model", model_key(t.provider, t.model))
-    hidden(mut h, "effort", t.effort)
     kit.button(mut h, "beside.send", "Send", "send", .Plain, .Submit)
     kit.close(mut h, "form")
 }
@@ -273,7 +271,7 @@ pub fn World.team_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs { 
         "stop-work" => .Some(if w.stop_aside(id, q.at(3)) { .Done } else { .Say("This is over already.") })
         "child" => {
             // The same as a tool of a model, for a person.
-            let work = ChildWork { task: q.field("text"), model: q.field("model"), own_folder: q.field("folder") == "own" }
+            let work = ChildWork { task: q.field("text"), own_folder: q.field("folder") == "own" }
             match w.start_child(id, .Person, q.user, work) { .Ok(child) => .Some(.Go("/t/$child")), .Err(problem) => .Some(.Wrong { form: "child", message: problem.clone() }) }
         }
         // Nobody can write to a helper, rename its answer or go back in it. What it did can be read.
@@ -292,7 +290,6 @@ pub fn World.child_dialog(w: World, mut h: http.HtmlBuf, t: Thread) {
     kit.elem(mut h, "small", [], "It sees only this text. Its result comes back into this thread.")
     kit.close(mut h, "label")
     kit.div(mut h, "line")
-    w.model_menu(mut h, ModelMenu { control: "child.model", workspace: t.workspace.clone(), chosen: "", none: "Same model" })
     select(mut h, "child.folder", "folder", "Folder", [("", "Same folder"), ("own", "Copy of the folder")], "")
     kit.end(mut h)
     kit.form_end(mut h, "child", "Start")

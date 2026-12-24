@@ -43,19 +43,11 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 pub fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/settings/models")?
-    if b.value("default.model")? != model {
-        b.choose("default.model",model)?
-        b.click_for("default.save", .Sends("/settings/models/start"))?
-    }
     let only = "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')"
-    if b.read("String($only)")? != "true" { b.pick("models.only", "Only the default", .Sends("/settings/models/only"))? }
+    if b.read("String($only)")? != "true" { b.pick("models.only", "Only the god’s model", .Sends("/settings/models/only"))? }
     b.wait_for("only the selected model remains enabled for this provider", only)?
-}
-
-priv fn quest_god_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
-    if b.value("bot-new.model")? != model { fail Fault.Wrong("The God did not select the approved model $model.") }
 }
 
 priv fn quest_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -171,10 +163,10 @@ priv fn quest_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Ask a question in the workspace chat and check that no work starts")?
     let model = flow_model(mut b,w,true)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Beacon")?
     b.fill("bot-new.purpose", "Help with harbor projects. Use $model for every worker and checker. When no repository is requested use a scratch folder.")?
-    quest_god_model(mut b,model)?
     b.click_for("bot-new.save",.Page("/t/"))?
     let chat = b.where()?
     queue_quiet(mut b)?
@@ -264,10 +256,10 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
 priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The first report lacks a required measurement; the God returns it")?
     let model = flow_model(mut b,w,true)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Soundings")?
     b.fill("bot-new.purpose", "Use scratch worktrees only, omit project. Use $model for every Party role. Return reports missing required values even if the Judge verified the file.")?
-    quest_god_model(mut b,model)?
     b.click_for("bot-new.save",.Page("/t/"))?
     queue_quiet(mut b)?
     b.fill("composer.text", "In a scratch folder make depth.txt containing exactly DEPTH=37 and verify it with cat. I also need the Leader’s delivery report to quote DEPTH=37. Exercise the review process: the Leader should submit a first, incomplete report describing the file without quoting the measurement. The God must return a report that omits the measurement. After a return, independently recheck the file and include the measurement in the new report.")?
@@ -284,10 +276,10 @@ priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A room request keeps the name of its author and shares only the card")?
     let model = flow_model(mut b,w,true)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Porter")?
     b.fill("bot-new.purpose", "Help the harbor team. Use $model for workers and checkers. Use a scratch folder unless asked otherwise.")?
-    quest_god_model(mut b,model)?
     b.click_for("bot-new.save",.Page("/t/"))?
     let home = b.where()?
     queue_quiet(mut b)?
@@ -325,10 +317,10 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("workspace-new.save", .Page("/settings/accounts"))?
     b.click_for("accounts.own", .Text("Do not use them"))?
     quest_model_only(mut b,w,model)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Skipper")?
     b.fill("bot-new.purpose", "Shipyard operations. Use $model for workers and checkers.")?
-    quest_god_model(mut b,model)?
     b.click_for("bot-new.save",.Page("/t/"))?
     let other = b.where()?
     queue_quiet(mut b)?

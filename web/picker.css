@@ -9,12 +9,12 @@
 .picker-name { overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
 .picker-sign, .picker-sign svg { display: block; width: 15px; height: 15px; flex: none; }
 .picker .effort-bars { height: 14px; fill: currentColor; stroke: none; flex: none; }
-.picker-box { width: min(760px, calc(100vw - 20px)); padding: 0; position-area: block-start span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; overflow: hidden; }
+.picker-box { width: min(560px, calc(100vw - 20px)); padding: 0; position-area: block-start span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; overflow: hidden; }
 .picker-box:popover-open { display: grid; }
 .picker-box.small-box { width: min(330px, calc(100vw - 20px)); }
 .picker .picker-find { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 11px 14px; font-size: 14px; }
 .picker .picker-find:focus { box-shadow: none; }
-.picker-body { display: grid; grid-template-columns: 152px minmax(0, 1fr) 214px; height: min(400px, 56dvh); min-height: 0; }
+.picker-body { display: grid; grid-template-columns: 152px minmax(0, 1fr); height: min(400px, 56dvh); min-height: 0; }
 .picker-sides { border-right: 1px solid var(--line); padding: 6px; overflow-y: auto; display: grid; gap: 2px; align-content: start; }
 .picker-side { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 13px; text-align: left; cursor: pointer; }
 .picker-side span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

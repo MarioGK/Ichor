@@ -8,14 +8,6 @@ pub struct McpWorkspace {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "set_bot_model", about: "Change your own bot's provider, model and effort for future turns. Omit provider and model together to use the workspace default.")
-pub struct McpModel {
-    pub provider: str = "",
-    pub model: str = "",
-    @kit.Args(choices: "low|medium|high|xhigh", required: true) pub effort: str = "",
-}
-
-@derive(std.Json, kit.Args)
 @kit.Args(tool: "read_skill", about: "Read an enabled skill's SKILL.md in parts of up to 20,000 characters. List names with list_tools_and_skills.")
 pub struct McpReadSkill {
     @kit.Args(required: true) pub name: str = "",
@@ -113,7 +105,7 @@ pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<
         }
         "model" => {
             let .Some(b) = w.bots.find(by.thread.bot) else { return .Err("The bot is gone.") }
-            out = "Saved model: ${if b.model.is_empty() { "workspace default" } else { model_key(b.provider, b.model) }}. Effort: ${b.effort}."
+            out = "Saved model: ${model_key(b.provider, b.model)}."
         }
         "usage" => {
             let sum = CostSum {}
@@ -135,19 +127,6 @@ pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<
         _ => return .Err("Choose settings, usage, audit, model, models or refresh.")
     }
     .Ok(short(w.mask(out), 40_000))
-}
-
-pub fn World.mcp_set_model(mut w: World, by: Caller, a: McpModel) -> Result<str, str> needs { Change } {
-    if a.provider.is_empty() != a.model.is_empty() || !among(["low", "medium", "high", "xhigh"], a.effort) { return .Err("Give the provider and model together, and a valid effort.") }
-    let key = if a.model.is_empty() { "" } else { "${a.provider}/${a.model}" }
-    let (provider, model) = w.model_named(by.thread.workspace, key)?
-    if w.known_efforts(by.thread.workspace, key) is .Some(levels) && !levels.is_empty() && !levels.contains(a.effort) { return .Err("This model does not support that effort.") }
-    let _ = w.bots.edit(by.thread.bot, { mut b => b.provider = provider.clone(); b.model = model.clone(); b.effort = a.effort.clone() })
-    let (p, m) = if key.is_empty() { w.default_model(by.thread.workspace) } else { (provider, model) }
-    let _ = w.threads.edit(by.thread.id, { mut t => t.provider = p.clone(); t.model = m.clone(); t.effort = a.effort.clone() })
-    w.show_bot(by.thread.bot)
-    w.touch("head:${by.thread.id}")
-    w.mcp_workspace(by, McpWorkspace { section: "model" })
 }
 
 /// Only completed, visible words of the parent count. No thoughts, files, tool results or other projects.

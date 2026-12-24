@@ -1,10 +1,6 @@
 /// Provider availability and source control accounts for a project.
 namespace brain
 
-priv const PROJECT_MODEL: str = "project.model"
-priv const PROJECT_EFFORT: str = "project.effort"
-priv const PROJECT_SPARE: str = "project.spare-model"
-
 /// The providers that a project can switch, as in `wire.Provider.name`.
 priv fn switched_providers() -> Vec<wire.Provider> { [.Claude, .Codex, .Antigravity, .OpenCode] }
 priv fn provider_pref(p: wire.Provider) -> str { "provider.${std.text.lower(p.name())}" }
@@ -15,42 +11,6 @@ pub fn World.provider_on(w: World, project: str, workspace: str, provider: wire.
     w.layer_value(project, host, workspace, provider_pref(provider), "on").value != "off"
 }
 
-/// Whether everything of a plan is used up on every server that has the provider.
-priv fn World.is_used_up(w: World, workspace: str, provider: wire.Provider, model: str, host: str) -> bool needs { std.sys.Clock } {
-    // Use the same model-specific limits as the picker. A bot server or another
-    // worker with a different checkout cannot take this project's place.
-    let sources: Vec<LimitSource> = []
-    let pooled = false
-    for h in w.hosts.rows.values() {
-        if h.role != .Workers || h.paused || !w.reachable(h.id) || (!host.is_empty() && h.id != host) || !w.offers_provider(h, workspace, provider) { continue }
-        if w.goes_through(h.id, workspace, provider) { pooled = true; continue }
-        let source = LimitSource { id: h.id.clone(), name: h.name.clone(), provider: provider.clone() }
-        if w.loads.get_view(h.id) is .Some(l) { source.limits = l.quotas.filter { q => q.provider == provider } }
-        sources.push(source)
-    }
-    for s in w.limit_sources(workspace) { if s.over_all || (pooled && s.host.is_empty()) { sources.push(s.clone()) } }
-    spent_in(sources, provider, model, now()).is_some()
-}
-
-/// The model of a project for a new thread, with its effort. Nothing when the project has none.
-pub fn World.project_model(w: World, project: str, workspace: str) -> Option<(wire.Provider, str, str)> needs { std.sys.Clock } {
-    if project.is_empty() { return .None }
-    let own: Whose = .Project(project.clone())
-    let host = match w.projects.find(project) { .Some(p) => p.host.clone(), .None => "" }
-    let first = split_model(w.pref(own, PROJECT_MODEL))
-    let spare = split_model(w.pref(own, PROJECT_SPARE))
-    if first is .Some(m) {
-        if w.provider_on(project, workspace, m.0) && !(spare.is_some() && w.is_used_up(workspace, m.0, m.1, host)) { return .Some((m.0.clone(), m.1.clone(), w.pref(own, PROJECT_EFFORT))) }
-    } else {
-        if spare.is_none() { return .None }
-        let usual = w.default_model(workspace)
-        if !w.is_used_up(workspace, usual.0, usual.1, host) { return .None }
-    }
-    let s = spare?
-    if w.provider_on(project, workspace, s.0) && !w.is_used_up(workspace, s.0, s.1, host) { .Some((s.0.clone(), s.1.clone(), "")) } else { .None }
-}
-
-/// The account and providers of a project. Model choices belong to the workspace bot.
 pub fn World.project_work_card(w: World, mut h: http.HtmlBuf, p: Project) {
     let own: Whose = .Project(p.id.clone())
     w.account_card(mut h, p)
@@ -109,5 +69,5 @@ pub fn World.project_work_act(mut w: World, q: Req, p: Project) -> Reply needs {
 /// Why a turn may not start in its project, or nothing.
 pub fn World.project_refuses(w: World, t: Thread) -> str {
     if t.project.is_empty() || w.provider_on(t.project, t.workspace, t.provider) { return "" }
-    "${title_of(t.provider)} is switched off for this project. Choose another model, or switch it on in the settings of the project."
+    "${title_of(t.provider)} is switched off for this project. Switch it on in the settings of the project."
 }

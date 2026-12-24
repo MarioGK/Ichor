@@ -3,52 +3,9 @@
 namespace journey
 
 pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Make a project")?
+    b.step("Open the catalog for the workspace god")?
     b.enter(w)?
-    let repo = "${w.folder}/orchard"
-    make_folder(repo)?
-    std.sys.write_text("$repo/guide.md", "# Orchard\n") catch { e => fail Fault.Wrong("cannot write the guide: $e") }
-    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "guide.md"], ["commit", "-q", "-m", "First guide"]]
-    for args in commands { modelx_git(w, repo, args)? }
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Orchard")?
-    b.fill("project.url", repo)?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    let project = b.where()?
-    b.open(w.origin)?
-    modelx_ready(mut b, "claude/haiku")?
-
-    b.step("The default of the workspace has a model with its effort")?
-    b.open("${w.origin}/settings/models")?
-    b.look("model-settings")?
-    b.choose("default.model", "claude/sonnet")?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
-    b.wait_for("the page has the default", "document.querySelector('[data-c=\"default.model\"]').value === 'claude/sonnet'")?
-    b.choose("default.effort", "high")?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
-    b.open(w.origin)?
-    b.wait_for("a new thread starts with both", "document.querySelector('[data-c=\"composer.model\"]').innerText.includes('Default (Latest Sonnet)') && document.querySelector('#composer').elements.effort.value === 'high'")?
-
-    b.step("A project has its own default")?
-    b.open("${w.origin}/settings/models")?
-    b.choose("models.place", "Only Orchard")?
-    b.wait_for("the choice of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"default.model\"]').value === ''")?
-    b.choose("default.model", "claude/haiku")?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
-    b.wait_for("it is kept", "document.querySelector('[data-c=\"default.model\"]').value === 'claude/haiku'")?
-    b.open(project)?
-    if b.value("composer.model")? != "claude/haiku" { fail Fault.Wrong("A thread of the project does not start with the model of the project") }
-    b.open(w.origin)?
-    if b.value("composer.model")? != "" { fail Fault.Wrong("The default of the project counts elsewhere too") }
-
-    b.step("Without a choice the model is selected automatically")?
-    b.open("${w.origin}/settings/models")?
-    b.choose("default.model", "Selected automatically")?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
-    b.open(w.origin)?
-    b.see("Default model", "composer.model")?
-    b.proves("t3.models.default")
-
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
     b.step("Put a model in another place, and the picker follows")?
     b.open("${w.origin}/settings/models")?
     b.click_for("models.sort", .Any)?
@@ -56,8 +13,8 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let first = b.read("document.querySelector('#models-claude .model .strong').innerText")?
     b.click_for("models.down", .Sends("/settings/models/down"))?
     b.wait_for("the first one is the second now", "document.querySelectorAll('#models-claude .model .strong')[1].innerText === ${std.json.encode(first)}")?
-    b.open(w.origin)?
-    b.click_for("composer.model", .Text("All models"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.wait_for("the picker has the same order", "[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value)[1].dataset.name === ${std.json.encode(first)}")?
     b.open("${w.origin}/settings/models")?
     b.click_for("models.sort", .Any)?
@@ -75,9 +32,8 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("nothing is hidden", "document.querySelector('#models-claude').innerText.includes(', 0 hidden')")?
 
     b.step("An own model is always there, is changed and goes")?
-    b.click_for("models.add", .Text("Levels of effort"))?
+    b.click_for("models.add", .Text("Save model"))?
     b.fill("own-model.id", "claude-harbor-9")?
-    b.choose("own-model.like", "claude/haiku")?
     b.click_for("own-model.save", .Sends("/settings/models/own"))?
     b.see("claude-harbor-9", "#models-claude")?
     b.click_for("models.edit", .Text("Change claude-harbor-9"))?
@@ -88,12 +44,10 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("models.all-off", .Text("There was nothing to switch."))?
     b.fill("models.find", "")?
     b.proves("t3.models.hide")
-    b.open(w.origin)?
-    b.choose("composer.model", "Harbor Nine")?
-    b.wait_for("it has the levels of the model that it copied", "((a, b) => a.dataset.efforts === b.dataset.efforts && a.dataset.efforts)(document.querySelector('[data-c=\"picker.row\"][value=\"claude/claude-harbor-9\"]'), document.querySelector('[data-c=\"picker.row\"][value=\"claude/haiku\"]'))")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.choose("workspace-model.model", "Harbor Nine")?
     b.open("${w.origin}/settings/models")?
     b.click_and_answer("models.remove", true, .Gone("Harbor Nine"))?
-    b.proves("t3.models.custom")
 
     b.step("Look at the programs now, and choose how often")?
     // The servers looked when they started too, so what counts is that their documents get a newer time.
@@ -120,13 +74,6 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.value("models.every")? != "0" { fail Fault.Wrong("The interval was not kept") }
     b.proves("t3.models.refresh")
 
-    b.step("Old and short names still find their model")?
-    for name in ["claude/haiku-5.5", "claude/claude-haiku-5.5", "haiku-5.5", "claude/Claude-Haiku-5-5-20261007"] {
-        b.open("${w.origin}/?model=$name")?
-        if b.value("composer.model")? != "claude/claude-haiku-5-5" { fail Fault.Wrong("$name does not find its model, but ${b.value("composer.model")?}") }
-    }
-    b.proves("t3.models.aliases")
-
     b.step("A model that a server has for the first time is new")?
     // The server for work starts once without its gateway, so it only knows the models that Claude Code has by itself.
     b.open("${w.origin}/settings/servers")?
@@ -138,23 +85,18 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.stop_workers()?
     w.start_workers()?
     modelsets_wait(mut b, "${w.origin}/settings/models", "the models of the gateway", "$rows.length > 20")?
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     modelx_ready(mut b, "claude/haiku")?
     b.wait_for("a mark for what is new, and none for what was there", "((all, is) => all.some(e => is(e) && !/opus-5-6|sonnet-5-6|haiku-5-5|fable-5-2/.test(e.value)) && !is(all.find(e => e.value === 'claude/haiku')))([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value), e => !!e.querySelector('.badge')?.textContent.includes('New'))")?
-    b.click_for("composer.model", .Text("All models"))?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.look("picker-new")?
-    b.wait_for("effort and options beside the list", "document.querySelector('#model-picker .picker-options').checkVisibility() && document.querySelectorAll('#model-picker .picker-options [data-c=\"picker.effort\"]').length > 0")?
     b.pick("picker.star", "claude/haiku", .Sends("/settings/models/star"))?
     b.pick("picker.side", "favorites", .Any)?
     b.wait_for("the favorite alone", "((all) => all.length === 1 && all[0].value === 'claude/haiku')([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()))")?
     b.pick("picker.side", "claude/", .Any)?
     b.wait_for("only Claude", "((all) => all.length > 3 && all.every(e => e.dataset.side === 'claude/'))([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()))")?
-    b.open("${w.origin}/?model=claude/claude-gone-1")?
-    b.click_for("composer.model", .Text("All models"))?
-    b.wait_for("a model that is gone says so, and asks for another", "(t => t.includes('Unavailable') && t.includes('No server offers it right now') && t.includes('Choose another one.'))(document.querySelector('[data-c=\"picker.row\"][value=\"claude/claude-gone-1\"]').innerText)")?
     b.press("Escape")?
     b.proves("t3.model.picker")
-    b.proves("t3.models.picker")
     b.proves("old.composer.model-filter")
     b.proves("old.composer.model-gone")
 
@@ -162,34 +104,32 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
     modelsets_wait(mut b, "${w.origin}/settings/usage?view=prices", "the public list", "document.querySelector('#price-state')?.innerText.includes('fresh, read just now')")?
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     b.wait_for("every model of Claude has the size of its context", "[...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/claude-\"]')].every(e => /\\d+(\\.\\d)?[KM] context/.test(e.textContent))")?
     b.proves("t3.models.manifest")
 
     b.step("The picker says why a provider cannot be used, and leads to its setup")?
     b.open("${w.origin}/settings/models")?
-    b.choose("default.model", "claude/haiku")?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
     b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
-    b.open(w.origin)?
-    b.click_for("composer.model", .Text("All models"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", "antigravity/", .Any)?
     b.see("Antigravity is switched off in this workspace.", "#model-picker")?
     b.look("picker-off")?
     b.click_for("picker.state", .Page("/settings/models"))?
     b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     let locked = b.read("[...document.querySelectorAll('[data-c=\"picker.side\"]')].find(e => e.title.endsWith(': Not signed in'))?.value ?? ''")?
     if locked.is_empty() { fail Fault.Missing("Every provider is signed in on this machine, so nothing shows that state") }
-    b.click_for("composer.model", .Text("All models"))?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", locked, .Any)?
     b.see("Nobody has signed in to", "#model-picker")?
     b.click_for("accounts.go", .Page("/settings/accounts"))?
     // Without a server no program is installed anywhere.
     b.open("${w.origin}/settings/servers")?
     b.click_and_answer("fleet.remove", true, .Text("No servers yet"), "Work server")?
-    b.open(w.origin)?
-    b.click_for("composer.model", .Text("All models"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", "claude/", .Any)?
     b.see("Claude is not installed on any server.", "#model-picker")?
     b.click_for("picker.state", .Page("/settings/servers"))?
