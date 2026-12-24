@@ -1,14 +1,14 @@
-/// Commands that act on something: threads, files, terminals and actions of a project. The threads are in the
-/// database from the start and one of them is on the server for work, so no model runs here.
+/// Commands in the palette, in threads, in the workspace model list and on the keyboard.
 namespace journey
 
 pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A project and threads, and what this person opened before")?
     b.enter(w)?
     let _ = move_shell(w, w.folder, "git init -q -b main harbor && git -C harbor commit -q --allow-empty -m start")?
-    b.wait_for("a project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Harbor map', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
     b.open("${w.origin}/p")?
-    b.click_for("project.open", .Page("/p/pr_"))?
+    b.fill("project.name", "Harbor map")?
+    b.fill("project.url", "${w.folder}/harbor")?
+    b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.words_of("location.pathname.split('/').at(-1)")?
     b.open("about:blank")?
     w.stop_brain()?
@@ -84,7 +84,6 @@ priv fn acts_ranking(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+k")?
     // Without words: the places of this person, the last one first, then the newest threads.
     b.wait_for("the last places come first", "(a => a[0] === 'Lamp 6' && a[1] === 'Lamp 5' && a.length <= 12)($names)")?
-    b.proves("old.nav.palette-recents")
     b.fill("palette.search", "lamp")?
     // Four openings, halved four times in eight weeks, are a quarter of one.
     b.wait_for("one opening today counts more than four of eight weeks ago", "(a => a[0] === 'Lamp 6' && a[1] === 'Lamp 5' && a.length === 6)($names)")?
@@ -137,15 +136,19 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the address of the thread", "navigator.clipboard.readText().then(t => t === '${w.origin}/t/th_act_01')")?
     b.open("${w.origin}/t/th_act_02")?
 
-    b.step("Settle a thread, open it again, and find a new title")?
+    b.step("Find a new title and settle the thread by key")?
     write_keys(mut b, w, r#"[{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
+    let id = b.start_thread(w, "-", "Describe the sunset over a sailing ship in one sentence. Use no tools.", "claude/${w.model(.Claude)?}", ["--title", "Provisional title 714"])?
+    render_wait_end(mut b)?
+    b.see("Provisional title 714", "#head .title")?
+    unfocus(mut b)?
     let part = "document.querySelector('#head').dataset.part"
-    b.open("${w.origin}/t/th_act_03")?
     b.press("Alt+t")?
-    b.wait_for("Ichor was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
+    b.see("Looking for a title", "#toasts")?
+    queue_until(mut b, "the worker gave this conversation a new title", "(t => !!t && !t.includes('Provisional title 714') && /sunset|sail|ship|dusk|sea/i.test(t))(document.querySelector('#head .title')?.textContent)")?
     b.press("Control+Shift+s")?
     b.see("Settled", "#toasts")?
-    b.go("/t/th_act_03")?
+    b.go("/t/$id")?
     b.wait_for("it is settled", "$part === 'settled'")?
     b.press("Control+Shift+s")?
     b.wait_for("and open again with the same keys", "$part === 'active'")?
@@ -199,7 +202,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("a field for the name", "document.activeElement.matches('[data-c=\"rename.title\"]')")?
     b.press("Escape")?
     take_action(mut b, "Agents of this thread")?
-    b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
+    b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.party\"][aria-current=page]')")?
     take_action(mut b, "Fork from here")?
     b.wait_for("a fork is open", "location.pathname.startsWith('/t/') && location.pathname !== '/t/th_act_02'")?
     b.open("${w.origin}/t/th_act_02")?
@@ -248,7 +251,6 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Ocean", "#matches")?
     b.press("Escape")?
     b.press("Escape")?
-    // The links, files and new threads of a project are in the steps before and in the part `going`.
     b.proves("t3.keys.palette-actions")
 }
 
@@ -351,7 +353,7 @@ priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("ArrowRight")?
     b.wait_for("right goes back to the models", "$focus === 'picker.find'")?
     b.press("ArrowRight")?
-    b.wait_for("and on to the efforts", "['picker.effort', 'picker.option'].includes($focus)")?
+    b.wait_for("and on to the efforts", "$focus === 'god.level'")?
     b.press("Escape")?
     for i in [2u64, 1] {
         b.press("Control+Shift+m")?
@@ -360,7 +362,7 @@ priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.wait_for("only Claude", "$PICKED_SIDE === 'claude/'")?
         let wanted = b.words_of("$PICKER_ROWS[${i - 1}].value")?
         b.press("Control+$i")?
-        b.wait_for("the row with the number $i is chosen", "document.querySelector('[data-c=\"workspace-model.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open')")?
+        b.wait_for("the row with the number $i is chosen, and focus returns to the model button", "document.querySelector('[data-c=\"workspace-model.model\"]').value === '$wanted' && !document.querySelector('#model-picker:popover-open') && $focus === 'workspace-model.model'")?
     }
     b.proves("t3.keys.model-picker")
 

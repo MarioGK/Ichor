@@ -27,6 +27,10 @@ pub fn places_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let settings = try places_settings(mut b, w)
     b.end_feature(move settings)
 
+    b.feature("The palette and recent places")
+    let recent = try places_recent(mut b, w, south)
+    b.end_feature(move recent)
+
     b.feature("Old shortcuts")
     let keys = try places_keys(mut b, w, south)
     b.end_feature(move keys)
@@ -44,7 +48,7 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.see("Light both piers", "home.mission")?
     b.look("places-home")?
     // Something happens in a project while the page is open.
-    b.wait_for("a thread in the south", "fetch('/t', { method: 'POST', body: new URLSearchParams({ text: 'Count the lamps', project: '${south[3..].clone()}' }) }).then(r => r.text()).then(() => true)")?
+    let _ = w.start_thread("South pier", "Count the lamps")?
     b.wait_for("the card says it, and comes first", "document.querySelector('[data-c=\"overview.project\"]').innerText.includes('South pier') && document.querySelector('[data-c=\"overview.project\"]').innerText.includes('Waiting for a server')")?
     b.click_for("home.mission", .Page("/m/mi_"))?
     b.click_for("mission.menu", .Text("Give up"))?
@@ -69,7 +73,7 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.open("${w.origin}/no/such/place")?
     b.see("There is nothing at this address")?
     b.look("places-nowhere")?
-    b.click_for("missing.home", .Text("What should happen?"))?
+    b.click_for("missing.home", .Text("Welcome to Ichor"))?
     b.proves("old.nav.unknown-page")
 }
 
@@ -119,6 +123,48 @@ priv fn places_settings(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("old.nav.settings-search")
 }
 
+priv fn places_recent(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
+    b.step("Open a non-first destination from mixed palette results by keyboard")?
+    b.open("${w.origin}/asks")?
+    b.press("Control+k")?
+    b.fill("palette.search", "South pier")?
+    b.see("South pier", "palette.project")?
+    b.fill("palette.search", ":clock")?
+    b.see("Clock", "palette.setting")?
+    b.fill("palette.search", "Talk 1")?
+    b.wait_for("several matching threads", "document.querySelectorAll('#matches [data-c=\"palette.thread\"]').length >= 2")?
+    let next = b.read("document.querySelectorAll('#matches .item')[1].getAttribute('href')")?
+    if !next.starts_with("/t/th_talk_") { fail Fault.Wrong("The second result is not a matching conversation: $next") }
+    b.press("ArrowDown")?
+    b.wait_for("the second choice is selected", "document.querySelectorAll('#matches .item')[1].getAttribute('aria-selected') === 'true'")?
+    b.press("Enter")?
+    at_page(mut b, next)?
+    take_action(mut b, "Settings")?
+    at_page(mut b, "/settings")?
+    b.proves("old.nav.palette")
+
+    b.step("The last eight places come first in their workspace, including a repository")?
+    let expected: Vec<str> = []
+    for path in ["/t/th_talk_11", "/t/th_talk_05", "/t/th_talk_08", "/t/th_talk_04", "/t/th_talk_09", south.clone(), "/t/th_talk_01", "/t/th_talk_06", "/t/th_talk_02"] {
+        b.open("${w.origin}$path")?
+        b.wait_for("the latest visit is recorded", "new Promise(done => setTimeout(() => done(true), 1300))")?
+        let order = expected.clone()
+        expected = [path.clone()]
+        expected.append_move(move order)
+    }
+    b.open("${w.origin}/asks")?
+    b.press("Control+k")?
+    let paths = "[...document.querySelectorAll('#matches a.item')].slice(0,8).map(a=>a.pathname)"
+    b.wait_for("eight distinct visits in reverse order", "JSON.stringify($paths) === ${quoted(std.json.encode(expected.slice(0,8)))}")?
+    b.press("Escape")?
+    let _ = b.call_god(w, "Harbor", "Care for the piers.")?
+    let _ = b.new_workspace(w, "Dry dock")?
+    b.press("Control+k")?
+    b.wait_for("the other workspace has its own recent places", "document.querySelector('#matches .item') && !$paths.some(path=>${std.json.encode(expected)}.includes(path))")?
+    b.press("Escape")?
+    b.proves("old.nav.palette-recents")
+}
+
 priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
     b.step("g and a letter, with a hint, and only for a moment")?
     b.open("${w.origin}/t")?
@@ -132,12 +178,14 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
         b.press("g")?
         b.press(go.0)?
         at_page(mut b, go.1)?
+        if go.0 == "c" { b.click_for("new-workspace.close", .Any)? }
     }
-    let _ = b.new_workspace(w, "Dry dock")?
+    if !b.sees("Harbor", "side.workspace")? { let _ = b.call_god(w, "Harbor", "Care for the piers.")? }
+    if !b.sees("Dry dock", "side.workspace")? { let _ = b.new_workspace(w, "Dry dock")? }
     b.open("${w.origin}/t")?
     b.press("g")?
     b.press("2")?
-    here_is(mut b, "Main")?
+    here_is(mut b, "Harbor")?
     unfocus(mut b)?
     b.press("g")?
     b.press("1")?
@@ -146,8 +194,8 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Control+k")?
     b.fill("palette.search", "switch the workspace")?
     b.press("Enter")?
-    b.pick("palette.workspace", "Main", .Any)?
-    here_is(mut b, "Main")?
+    b.pick("palette.workspace", "Harbor", .Any)?
+    here_is(mut b, "Harbor")?
     b.proves("old.nav.chords")
 
     b.step("The shortcuts for places and work")?
@@ -175,8 +223,11 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Alt+Shift+1")?
     b.wait_for("the first chat", "location.pathname === $chats[0]")?
     b.press("Alt+j")?
+    b.wait_for("the next chat", "$chats.length > 1 && location.pathname === $chats[1]")?
+    unfocus(mut b)?
     b.press("Alt+k")?
     b.wait_for("down and up again", "location.pathname === $chats[0]")?
+    unfocus(mut b)?
     b.press("Alt+`")?
     b.wait_for("the last place", "location.pathname !== $chats[0]")?
     b.press("Control+b")?
@@ -190,8 +241,12 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Alt+m")?
     b.press("Alt+b")?
     b.wait_for("the panel is closed", "!($panel)")?
+    b.go("/asks")?
+    b.go("/settings")?
     b.press("Control+[")?
+    at_page(mut b, "/asks")?
     b.press("Control+]")?
+    at_page(mut b, "/settings")?
     b.proves("old.nav.shortcuts")
 
     b.step("The same from the palette")?
@@ -213,11 +268,11 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     at_page(mut b, "/p")?
     take_action(mut b, "New workspace")?
     at_page(mut b, "/settings/workspaces")?
+    b.click_for("new-workspace.close", .Any)?
     take_action(mut b, "Switch the workspace")?
     b.pick("palette.workspace", "Dry dock", .Any)?
     here_is(mut b, "Dry dock")?
     b.proves("old.nav.palette-actions")
-    b.proves("old.nav.palette")
 }
 
 /// Runs an action by its name from the palette.
