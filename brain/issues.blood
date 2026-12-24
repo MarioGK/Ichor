@@ -257,7 +257,7 @@ pub fn World.thread_pull_more_act(mut w: World, q: Req, t: Thread) -> Reply need
 
 /// The page of an issue whose tracker Noe does not know.
 pub fn World.issue_key_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
-    let key = q.at(1)
+    let key = url_word(q.at(1))
     let (sample, threads) = w.threads_of_key(q.workspace, key)
     let h = http.HtmlBuf.new()
     bar(mut h, if sample is .Some(s) { s.key.clone() } else { key.clone() }, "Issues")

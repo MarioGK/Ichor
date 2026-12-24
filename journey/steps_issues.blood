@@ -99,6 +99,7 @@ priv fn issue_project(mut b: Browser, w: World, name: str, url: str) needs { Dri
 
 priv fn issue_empty_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("No issues without a project")?
+    b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")?
     b.press("g")?
     b.press("i")?
     b.see("No issues yet")?
@@ -477,11 +478,11 @@ priv fn issue_public_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
 
 /// Everything that the tools do, by a real model. The forge itself says what arrived.
 priv fn issue_tool_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    let model = tools_open(mut b, w)?
     b.step("A model lists, reads, files, comments, moves and links issues")?
-    let model = w.model(.Claude)?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Orchard", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Do these steps in order with the tools of Noe for issues, and nothing else. 1. Call list_issues. 2. Call list_issue_templates. 3. Call create_issue with the title `Pest: ants`, the body `### What eats them\n\nAnts`, the labels `pests` and the assignees `ann`. 4. Call read_issue for issue 1. 5. Call comment_on_issue for issue 1 with the body `A model was here`. 6. Call set_issue_state for issue 3 with the state `Closed`. 7. Call link_issue for issue 4 and then for the address ${fj.web}/bob/orchard/issues/2. 8. Call unlink_issue for issue 4. 9. Call list_thread_issues. At the end write the title of the pull request that closes issue 1, and then the word DONE.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.read("location.pathname")?

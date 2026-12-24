@@ -13,6 +13,8 @@ pub struct IssueState {
     pub jobs: Vec<IssueJob> = [],
     /// Jobs that wait or run, by their key, and since when.
     pub busy: Map<str, u64> = Map.new(),
+    /// Issues that changed while they were being read, so that answer may be old. They are read once more.
+    pub again: Set<str> = Set.new(),
     pub lists: Map<str, IssueListed> = Map.new(),
     pub seen: Map<str, IssueSeen> = Map.new(),
     /// Labels and people, and templates, of a place.
@@ -118,6 +120,13 @@ pub fn World.want_issues(mut w: World, workspace: str, host: str, scope: str, as
     let have = match w.issuing.lists.get_view(issue_list_key(workspace, host, scope, ask)) { .Some(l) => l.at, .None => 0 }
     if !force && have > 0 && ask.more.is_empty() && !w.issue_stale(workspace, host, scope, have) { return }
     let _ = w.issue_want(IssueJob { workspace: workspace.clone(), work: .List { host: host.clone(), scope: scope.clone(), ask: ask.clone(), count: ISSUES_FIRST } })
+}
+
+/// An issue has changed. A read that is on its way already may not know it, so another one follows.
+priv fn World.read_issue_anew(mut w: World, workspace: str, at: IssueRef) needs { std.sys.Clock } {
+    let j = IssueJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }
+    let key = issue_job_key(j)
+    if !w.issue_want(move j) { let _ = w.issuing.again.insert(key) }
 }
 
 /// Somebody has an issue open.
@@ -260,7 +269,9 @@ priv fn do_issue_job(p: TrackerPlace, j: IssueJob, seen: Option<IssueSeen>) -> R
 // --- What came back ---
 
 pub fn World.issue_heard(mut w: World, j: IssueJob, news: Result<IssueNews, ForgeFault>) needs { Change } {
-    let _ = w.issuing.busy.remove(issue_job_key(j))
+    let key = issue_job_key(j)
+    let _ = w.issuing.busy.remove(key)
+    if w.issuing.again.remove(key) { if j.work is .Read { at } { w.read_issue_anew(j.workspace, at) } }
     if news is .Err(f) {
         w.issue_failed(j, f)
         return
@@ -326,7 +337,7 @@ pub fn World.issue_heard(mut w: World, j: IssueJob, news: Result<IssueNews, Forg
         .Act { at, act } => {
             w.forge_say(j.user, j.form, true, issue_act_word(act))
             // The page shows it as soon as the tracker says so itself.
-            let _ = w.issue_want(IssueJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+            w.read_issue_anew(ws, at)
         }
     }
     if !j.call.is_empty() { w.finish_pull_call(j.call, j.turn, true, w.issue_answer(j, got)) }
@@ -459,7 +470,7 @@ pub fn World.issue_failed(mut w: World, j: IssueJob, f: ForgeFault) needs { Chan
         }
         .Act { at, .. } => {
             // What the page showed ahead of the tracker is not true.
-            let _ = w.issue_want(IssueJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+            w.read_issue_anew(ws, at)
         }
         _ => {}
     }

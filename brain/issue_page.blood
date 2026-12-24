@@ -11,11 +11,14 @@ priv const ISSUE_BODY: u64 = 65_536
 pub fn issue_topic(workspace: str, at: IssueRef, user: str, thread: str) -> str { "issue:$workspace:${topic_word(at.path())}:${person_key(user)}:$thread" }
 
 pub fn World.issue_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
-    let at = w.issue_at(q.workspace, std.text.join(q.path.slice(1, q.path.len()), "/"))?
+    let words: Vec<str> = []
+    for p in q.path.slice(1, q.path.len()) { words.push(url_word(p)) }
+    let at = w.issue_at(q.workspace, std.text.join(words, "/"))?
     let thread = match w.threads.find(q.asked("thread")) { .Some(t) => if t.workspace == q.workspace { t.id.clone() } else { "" }, .None => "" }
     let topic = issue_topic(q.workspace, at, q.user, thread)
     let seen = w.issue_seen(q.workspace, at)
-    let title = match seen { .Some(s) => if s.whole.issue.title.is_empty() { at.key.clone() } else { "${s.whole.issue.shown} ${s.whole.issue.title}" }, .None => at.key.clone() }
+    let plain = if (std.num.parse_u64(at.key) ?? 0) > 0 { "${at.scope} #${at.key}" } else { at.key.clone() }
+    let title = match seen { .Some(s) => if s.whole.issue.title.is_empty() { plain.clone() } else { "${s.whole.issue.shown} ${s.whole.issue.title}" }, .None => plain.clone() }
     let h = http.HtmlBuf.with_capacity(65_536)
     bar(mut h, title, "Issues")
     if !thread.is_empty() { kit.button(mut h, "issue.thread", "Back to the thread", "chat/blue", .Icon, .Go("/t/$thread")) }

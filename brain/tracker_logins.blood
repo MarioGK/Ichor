@@ -129,6 +129,13 @@ pub fn World.issue_hosts(w: World, workspace: str) -> Vec<(str, TrackerKind)> {
     out
 }
 
+/// A part of an address as it was before `url_part`.
+pub fn url_word(text: str) -> str {
+    let out = ""
+    try { std.url.decode_component(text, mut out)? } catch { std.Malformed { .. } => return text.clone() }
+    out
+}
+
 /// `github.com/owner/name/12` from the address of a page of Noe.
 pub fn World.issue_at(w: World, workspace: str, path: str) -> Option<IssueRef> {
     let host = path.split("/")[0].clone()
