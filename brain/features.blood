@@ -194,6 +194,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "cards" => .Some(Drawn { topic: "thread:$id", html: w.draw_cards(w.threads.rows.get_cloned(id)?) })
         "opening" => .Some(Drawn { topic: "thread:$id", html: w.draw_opening(w.threads.rows.get_cloned(id)?) })
         "strip" => .Some(Drawn { topic: "strip:$id", html: w.draw_strip(id) })
+        "beside" => .Some(Drawn { topic: "beside:$id", html: w.draw_beside(id) })
         "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
         "plan-saved" => w.draw_plan_saved(part)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -230,7 +231,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("strip:") { return [topic.clone()] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

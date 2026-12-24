@@ -188,6 +188,7 @@ pub fn World.tick_agents(mut w: World) {
     w.agents_moved = Set.new()
     w.touch("agentlist")
     let projects: Set<str> = Set.new()
+    for id in moved { w.touch("beside:$id") }
     for id in moved { if w.threads.find(id) is .Some(t) { if !t.project.is_empty() { let _ = projects.insert(t.project.clone()) } } }
     for p in projects.items() { w.touch("strip:$p") }
 }

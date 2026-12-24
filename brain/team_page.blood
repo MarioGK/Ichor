@@ -22,7 +22,8 @@ priv fn long_words(ms: u64) -> str {
 }
 
 pub fn World.team_word(w: World, t: Thread) -> str {
-    if !w.open_asks(t.id).is_empty() { return "Needs input" }
+    let asks = w.open_asks(t.id)
+    if !asks.is_empty() { return if asks.any({ a => !(a.request is .None) }) { "Needs approval" } else { "Needs input" } }
     if t.turn.is_empty() && t.state == .Idle && w.busy_children(t.id) > 0 { return "Waits for subagents" }
     if t.state == .Idle { if w.newest_turn(t.id) is .Some(x) { if x.state == .Stopped { return "Stopped" } } }
     if t.state == .Idle { "Done" } else { word_of(t) }
@@ -75,7 +76,12 @@ pub fn World.team_bar(w: World, mut h: http.HtmlBuf, t: Thread) {
 }
 
 /// The tab Subagents.
-pub fn World.team_panel(w: World, mut h: http.HtmlBuf, t: Thread, mut on: Vec<str>) needs { std.sys.Clock } {
+pub fn World.team_panel(w: World, mut h: http.HtmlBuf, q: Req, t: Thread, mut on: Vec<str>) needs { std.sys.Clock } {
+    let open = q.asked("agent")
+    if !open.is_empty() && w.team(t.id).any({ x => x.id == open }) {
+        w.beside_panel(mut h, q, open, mut on)
+        return
+    }
     on.push("team:${t.id}")
     h.safe(w.draw_team(t.id))
 }
@@ -131,10 +137,11 @@ pub fn World.draw_team(w: World, thread: str) -> http.SafeHtml needs { std.sys.C
 priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread) needs { std.sys.Clock } {
     kit.open(mut h, "div", [("class", "line team-row"), ("id", "team-${t.id}")])
     kit.dot(mut h, w.team_tone(t), w.team_word(t))
-    kit.open(mut h, "a", [("class", "grow"), ("href", "/t/${t.id}"), ("data-c", "team.open")])
+    kit.open(mut h, "a", [("class", "grow"), ("href", "?panel=subagents&agent=${t.id}"), ("data-c", "team.open")])
     kit.elem(mut h, "span", [("class", "name")], t.title)
     kit.elem(mut h, "span", [("class", "muted small")], "${w.team_word(t)} · ${w.team_facts(t)}")
     kit.close(mut h, "a")
+    kit.button(mut h, "team.main", "Open in the main view", "out", .Icon, .Go("/t/${t.id}"))
     if w.is_at_work(t.id) { kit.button(mut h, "team.stop", "Stop", "stop", .Icon, .Post("/t/$parent/stop-child/${t.id}")) }
     kit.end(mut h)
 }
@@ -150,13 +157,64 @@ pub fn World.parent_line(w: World, mut h: http.HtmlBuf, t: Thread) {
     kit.close(mut h, "a")
 }
 
+/// Why nobody can write here, or nothing. An archived thread says it with a line of its own.
+pub fn World.closed_words(w: World, q: Req, t: Thread) -> str {
+    if w.is_helper(t.id) { return "${t.provider.title()} started this subagent and leads it, so it takes no messages. Write to the thread that it works for." }
+    if !q.rights.contains(EVERYTHING) && !q.rights.contains("threads.write") { return "You are a viewer here, so you can read this and not write. An owner of ${w.workspace_name(t.workspace)} can change that." }
+    ""
+}
+
 /// Stands where the composer is, in a thread that takes no messages, and says why.
-pub fn World.read_only(w: World, mut h: http.HtmlBuf, t: Thread) {
+pub fn World.read_only(w: World, mut h: http.HtmlBuf, t: Thread, why: str) {
     kit.open(mut h, "div", [("class", "read-only"), ("id", "read-only")])
     kit.icon(mut h, "eye/slate")
-    kit.elem(mut h, "span", [("class", "grow")], "${t.provider.title()} started this subagent and leads it, so it takes no messages. Write to the thread that it works for.")
-    kit.button(mut h, "read-only.parent", "Open that thread", "", .Plain, .Go("/t/${w.root_of(t.id)}"))
+    kit.elem(mut h, "span", [("class", "grow")], why)
+    if w.is_helper(t.id) { kit.button(mut h, "read-only.parent", "Open that thread", "", .Plain, .Go("/t/${w.root_of(t.id)}")) }
     kit.end(mut h)
+}
+
+/// A subagent in the panel, beside the thread that it works for. It is drawn again at most once a second.
+pub fn World.draw_beside(w: World, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    kit.open(mut h, "div", [("id", "beside"), ("class", "beside")])
+    if w.threads.rows.get_cloned(thread) is .Some(t) {
+        kit.div(mut h, "line")
+        kit.dot(mut h, w.team_tone(t), w.team_word(t))
+        kit.elem(mut h, "b", [("class", "grow")], t.title)
+        kit.elem(mut h, "span", [("class", "muted small")], "${w.team_word(t)} · ${w.team_facts(t)}")
+        kit.end(mut h)
+        let ids = w.turn_ids(thread)
+        let from: u64 = if ids.len() > 3 { ids.len() - 3 } else { 0 }
+        for i in from..ids.len() { w.draw_turn(mut h, thread, ids[i]) }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The panel with one subagent: what it does, and a field to write to it.
+priv fn World.beside_panel(w: World, mut h: http.HtmlBuf, q: Req, child: str, mut on: Vec<str>) needs { std.sys.Clock } {
+    let .Some(t) = w.threads.rows.get_cloned(child) else { return }
+    on.push("beside:$child")
+    kit.div(mut h, "line")
+    kit.open(mut h, "a", [("class", "btn ghost"), ("href", "?panel=subagents"), ("data-c", "beside.back")])
+    kit.icon(mut h, "left")
+    h.text("All subagents")
+    kit.close(mut h, "a")
+    kit.elem(mut h, "span", [("class", "grow")], "")
+    kit.button(mut h, "beside.main", "Open in the main view", "out", .Ghost, .Go("/t/$child"))
+    kit.end(mut h)
+    h.safe(w.draw_beside(child))
+    let why = w.closed_words(q, t)
+    if !why.is_empty() {
+        kit.say(mut h, "muted small", why)
+        return
+    }
+    kit.open(mut h, "form", [("class", "line"), ("id", "beside-form"), ("data-on:submit__prevent", "@post('/t/$child/say', {contentType: 'form'}); evt.target.reset()")])
+    kit.open(mut h, "input", [("name", "text"), ("data-c", "beside.text"), ("class", "grow"), ("aria-label", "Write to ${t.title}"), ("placeholder", "Write to this subagent"), ("autocomplete", "off"), ("required", "")])
+    hidden(mut h, "model", model_key(t.provider, t.model))
+    hidden(mut h, "effort", t.effort)
+    kit.button(mut h, "beside.send", "Send", "send", .Plain, .Submit)
+    kit.close(mut h, "form")
 }
 
 /// The thread at the top of a family.

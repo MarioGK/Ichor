@@ -193,6 +193,17 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.see("Too long: only the first 40,000 characters are read", ".length-line.over")?
     b.look("soul-too-long")?
     b.proves("old.bot.soul-limit")
+    b.wait_for("the editor uses the height", "document.querySelector('[data-c=\"files.text\"]').getBoundingClientRect().height > innerHeight * 0.4")?
+    b.fill("files.text", "# Me\n\n**Flour** is my work.\n")?
+    b.click("files.preview")?
+    b.wait_for("the preview is drawn", "document.querySelector('#editor-preview strong')?.textContent === 'Flour'")?
+    b.click("files.preview-close")?
+    b.wait_for("the focus is in the text", "(document.querySelector('[data-c=\"files.text\"]').focus(), true)")?
+    b.press("Control+s")?
+    b.wait_for("the file is saved", "location.pathname.endsWith('/files/SOUL.md')")?
+    b.see("is my work", ".drawn")?
+    b.proves("old.bot.soul")
+    b.open("$miller/edit/SOUL.md")?
     b.fill("files.text", "# Me\n")?
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.open("$miller/edit/SOUL.md")?
@@ -247,6 +258,23 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.see("Always round to whole grams.", "#bot-rules")?
     b.see("Learned", "#bot-rules")?
     b.proves("old.bot.rules")
+
+    b.step("The skills of the bot are a list, with a switch")?
+    b.see("Learned", "#own-skills")?
+    b.look("own-skills")?
+    b.click("own-skill.on")?
+    b.wait_for("the file has another name", "document.querySelector('[data-c=\"own-skill.open\"]')?.href.endsWith('/SKILL.off.md')")?
+    b.click("own-skill.on")?
+    b.wait_for("the file has its name back", "document.querySelector('[data-c=\"own-skill.open\"]')?.href.endsWith('/SKILL.md')")?
+    b.click_for("own-skill.edit", .Page("/edit/skills/"))?
+    b.wait_for("the editor", "document.querySelector('[data-c=\"files.text\"]')")?
+    b.fill("files.text", "---\nname: Grain sums\ndescription: Use this for sacks of grain.\n---\n\nAdd the weights.\n")?
+    b.click_for("files.save", .Page("SKILL.md"))?
+    b.open("$miller/rules")?
+    b.see("Grain sums", "#own-skills")?
+    b.see("Use this for sacks of grain.", "#own-skills")?
+    b.click_and_answer("own-skill.delete", true, .Gone("Grain sums"))?
+    b.proves("old.bot.skills-list")
 
     b.step("A person takes a conversation over, and others wait until it is given back")?
     b.open(miller)?

@@ -123,7 +123,10 @@ pub fn World.server_named(w: World, t: Thread, name: str) -> Result<str, str> {
 
 priv fn World.list_models(w: World, by: Caller, a: ListModels) -> Result<str, str> {
     let server = if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }
-    .Ok(w.models_as_text(by.thread.workspace, a.search, server))
+    let modes: Vec<str> = []
+    let most = w.mode_of(by.thread)
+    for m in [wire.Mode.Ask, .Edits, .Auto, .Full] { if m.rank() <= most.rank() { modes.push("${mode_key(m)} (${mode_name(m)})") } }
+    .Ok("${w.models_as_text(by.thread.workspace, a.search, server)}\nPermission of what you start: ${std.text.join(modes, ", ")}. Without a choice it is yours, ${mode_key(most)}.")
 }
 
 /// The models of a workspace, for a model. With a server only those that it can run.

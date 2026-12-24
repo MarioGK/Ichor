@@ -68,6 +68,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
         "Settings" => w.bot_settings(mut h, b)
         "Rules" => {
             on.push("bot-rules:${b.id}")
+            on.push("bot-skills:${b.id}")
             w.rules_tab(mut h, b, q.asked("edit"))
         }
         "Compare" => {
@@ -401,6 +402,7 @@ pub fn World.draw_bot_part(w: World, kind: str, rest: str) -> Option<Drawn> need
     let b = w.bots.rows.get_cloned(id)?
     match kind {
         "bot" => .Some(Drawn { topic: "bot:$id", html: w.draw_bot_home(b) })
+        "bot-skills" => .Some(Drawn { topic: "bot-skills:$id", html: w.draw_own_skills(id) })
         "bot-rules" => .Some(Drawn { topic: "bot-rules:$id", html: w.draw_bot_rules(id) })
         "bot-agents" => .Some(Drawn { topic: "bot-agents:$id", html: w.draw_bot_agents(b) })
         "bot-note" => .Some(Drawn { topic: "bot-note:$id", html: w.draw_bot_note(id) })

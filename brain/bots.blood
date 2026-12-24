@@ -230,6 +230,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
         "trial" => w.trial_act(q, b)
         "agents" => w.agent_act(q, b)
         "rules" => w.rules_change(q, b)
+        "preview" => .Draw(preview_of(short(q.field("text"), 200_000)))
         "look" => {
             w.bot_look(q, b)
             .Done

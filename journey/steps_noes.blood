@@ -205,6 +205,7 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.open("${w.origin}/settings/links")?
     b.see("· Auto-accept edits ·", "#noes")?
     b.proves("t3.links.link-request")
+    b.proves("t3.card.link-machine")
     b.patience_ms = was
 }
 

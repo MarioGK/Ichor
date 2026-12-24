@@ -68,6 +68,7 @@ pub fn World.tick(mut w: World) needs { Change } {
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
 pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     w.branch_answer(part, answer)
+    w.own_skill_answer(part, answer)
     w.reviews_answer(part, answer)
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }

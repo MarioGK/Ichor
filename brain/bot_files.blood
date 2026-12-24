@@ -287,6 +287,7 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         hidden(mut h, "was", sha256(text))
         kit.div(mut h, "line")
         crumbs(mut h, b, path)
+        if path.ends_with(".md") { kit.button(mut h, "files.preview", "Preview", "eye", .Ghost, .Here("@post('/b/${b.id}/preview', {contentType: 'form'})")) }
         kit.button(mut h, "files.cancel", "Cancel", "", .Ghost, .Go(file_url(b.id, "files", path)))
         kit.button(mut h, "files.save", "Save", "", .Main, .Submit)
         kit.end(mut h)
@@ -301,9 +302,23 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         h.raw("\n")
         h.text(text)
         kit.close(mut h, "textarea")
+        h.raw("<div id=\"editor-preview\"></div>")
         kit.end(mut h)
     }
     kit.end(mut h)
+}
+
+/// The text of the editor as people read it, below the field.
+pub fn preview_of(text: str) -> str {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "editor-preview"), ("class", "card md-preview")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "muted small grow")], "Preview")
+    kit.button(mut h, "files.preview-close", "Close the preview", "x", .Icon, .Here("document.getElementById('editor-preview').replaceWith(Object.assign(document.createElement('div'), { id: 'editor-preview' }))"))
+    kit.end(mut h)
+    kit.markdown(mut h, text)
+    kit.end(mut h)
+    h.finish().into_str()
 }
 
 priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<Answer>) needs { std.sys.Clock } {

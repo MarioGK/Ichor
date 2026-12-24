@@ -128,7 +128,8 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     w.stamp_place(mut h, t)
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
-    if w.is_helper(id) { w.read_only(mut h, t) } else { w.composer(mut h, q, id, "/t/$id/say") }
+    let closed = w.closed_words(q, t)
+    if !closed.is_empty() { w.read_only(mut h, t, closed) } else if !t.is_archived() { w.composer(mut h, q, id, "/t/$id/say") }
     kit.end(mut h)
     w.room_dialog(mut h, id)
     .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })

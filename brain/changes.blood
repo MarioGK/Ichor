@@ -89,7 +89,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     kit.end(mut h)
     kit.div(mut h, "panel-body")
     if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
-    else if tab == "subagents" && a.thread is .Some(t) { w.team_panel(mut h, t, mut on) }
+    else if tab == "subagents" && a.thread is .Some(t) { w.team_panel(mut h, q, t, mut on) }
     else if tab == "linked" { w.linked_panel(mut h, q, mut on) }
     else if a.thread is .Some(t) {
         if tab == "changes" && t.project.is_empty() && t.bot.is_empty() && t.host.is_empty() {

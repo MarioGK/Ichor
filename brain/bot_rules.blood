@@ -112,6 +112,9 @@ pub fn World.rules_tab(w: World, mut h: http.HtmlBuf, b: Bot, edit: str) {
     kit.end(mut h)
     kit.form_end(mut h, "rule", if mine { "Save" } else { "Add" })
     h.safe(w.draw_bot_rules(b.id))
+    kit.open(mut h, "div", [("data-init", "@post('/b/${b.id}/rules/skill/look')")])
+    h.safe(w.draw_own_skills(b.id))
+    kit.end(mut h)
 }
 
 pub fn World.draw_bot_rules(w: World, bot: str) -> http.SafeHtml {
@@ -146,6 +149,7 @@ pub fn World.draw_bot_rules(w: World, bot: str) -> http.SafeHtml {
 pub fn World.rules_change(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
     let id = q.at(3)
     if id == "learn" { return w.learn_act(b) }
+    if id == "skill" { return w.own_skill_act(q, b) }
     let text = one_line(q.field("text")).trim()
     if id == "new" || q.at(4) == "save" {
         if text.is_empty() { return .Wrong { form: "rule", message: "Write a rule first." } }
@@ -302,7 +306,7 @@ pub fn World.learning_notes(mut w: World, bot: str) -> str needs { Change } {
     s
 }
 
-priv const LEARN_WORDS: str = "Look at the requests below that people make again and again. For each kind of work that you can do better with written steps, write or improve one skill: `skills/<short-name>/SKILL.md`, which begins with a head between two lines of `---` that has `name:` and `description:` (when to use it), and then says in short steps how the work is done, what a good result is, and which rules count. Change a skill that is there instead of adding a second one. Write nothing for work that a skill would not help. Then say in one sentence what you learned."
+priv const LEARN_WORDS: str = "Look at the requests below that people make again and again. For each kind of work that you can do better with written steps, write or improve one skill: `skills/<short-name>/SKILL.md`, which begins with a head between two lines of `---` that has `name:`, `description:` (when to use it) and `learned: true`, and then says in short steps how the work is done, what a good result is, and which rules count. Change a skill that is there instead of adding a second one. Write nothing for work that a skill would not help. Then say in one sentence what you learned."
 
 /// Makes or opens the routine with which a bot learns.
 priv fn World.learn_act(mut w: World, b: Bot) -> Reply needs { Change } {

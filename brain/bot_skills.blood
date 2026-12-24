@@ -1,0 +1,95 @@
+/// The skills in the repository of a bot, as a list: what each one is for, whether the bot learned it by itself, and a switch.
+/// A skill that is off has its file under another name, so that no program finds it.
+namespace brain
+
+priv const OWN_SKILLS_LIST: str = "for f in skills/*/SKILL.md skills/*/SKILL.off.md; do [ -f \"$$f\" ] && { printf '=== %s\\n' \"$$f\"; head -c 1500 \"$$f\"; printf '\\n'; }; done; true"
+
+priv struct OwnSkill { folder: str, name: str = "", about: str = "", learned: bool = false, off: bool = false }
+
+pub fn World.ask_own_skills(mut w: World, b: Bot) needs { Change } { w.look(b.host, home_place(b), .Run { command: OWN_SKILLS_LIST.clone(), seconds: 20 }, "bot-skills:${b.id}") }
+
+priv fn own_skills_of(text: str) -> Vec<OwnSkill> {
+    let out: Vec<OwnSkill> = []
+    let lines = text.lines()
+    for at in 0..lines.len() {
+        let line = lines[at].clone()
+        if line.starts_with("=== skills/") {
+            let words = line.replace("=== skills/", "").split("/")
+            out.push(OwnSkill { folder: words[0].clone(), name: words[0].clone(), off: line.ends_with("SKILL.off.md") })
+            continue
+        }
+        if out.is_empty() { continue }
+        let i = out.len() - 1
+        if line.starts_with("name:") { out[i].name = line.replace("name:", "").replace("\"", "").trim().clone() }
+        if line.starts_with("description:") { out[i].about = line.replace("description:", "").replace("\"", "").trim().clone() }
+        if line.trim() == "learned: true" { out[i].learned = true }
+    }
+    out
+}
+
+/// Below the rules of a bot. The list is on its server, so the page asks for it when it opens.
+pub fn World.draw_own_skills(w: World, bot: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "own-skills"), ("class", "stack")])
+    kit.elem(mut h, "h2", [], "Skills of its own")
+    let seen = w.seen.get_cloned("bot-skills:$bot")
+    if seen is .None { kit.say(mut h, "muted", "Asks its server…") }
+    if seen is .Some(a) {
+        let ran = std.json.decode<wire.Ran>(a.text) ?? wire.Ran { exit: 1, output: "" }
+        let list = own_skills_of(ran.output)
+        if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
+        else if list.is_empty() { kit.say(mut h, "muted", "None yet. The bot writes them itself, or learns them from repeated work. Skills for everybody are in Settings.") }
+        else {
+            kit.div(mut h, "list")
+            for s in list {
+                kit.div(mut h, "line bot-rule own-skill")
+                let box: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "own-skill.on"), ("aria-label", "In use: ${s.name}"), ("data-on:change", "@post('/b/$bot/rules/skill/switch/${s.folder}')")]
+                if !s.off { box.push(("checked", "")) }
+                kit.open(mut h, "input", box)
+                kit.open(mut h, "a", [("class", "grow"), ("href", file_url(bot, "files", "skills/${s.folder}/${if s.off { "SKILL.off.md" } else { "SKILL.md" }}")), ("data-c", "own-skill.open")])
+                kit.elem(mut h, "div", [], s.name)
+                kit.elem(mut h, "small", [("class", "muted")], if s.about.is_empty() { s.folder } else { "${s.folder} · ${s.about}" })
+                kit.close(mut h, "a")
+                if s.learned { kit.badge(mut h, .Idle, "Learned") }
+                kit.button(mut h, "own-skill.edit", "Edit SKILL.md", "edit", .Icon, .Go(file_url(bot, "edit", "skills/${s.folder}/${if s.off { "SKILL.off.md" } else { "SKILL.md" }}")))
+                kit.button(mut h, "own-skill.delete", "Delete", "trash", .Icon, .Sure { url: "/b/$bot/rules/skill/delete/${s.folder}", question: "Delete the skill ${s.name}?" })
+                kit.end(mut h)
+            }
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// `/b/<bot>/rules/skill/<verb>/<folder>`.
+pub fn World.own_skill_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
+    if q.at(4) == "look" {
+        w.ask_own_skills(b)
+        return .Done
+    }
+    let folder = q.at(5)
+    if folder.is_empty() || folder.starts_with("-") || folder.starts_with(".") { return .Missing }
+    // It becomes a word of a command.
+    for i in 0..folder.len() {
+        let c = folder.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c > 127) { return .Say("The name of this folder has signs that are not allowed here. Use Files.") }
+    }
+    let command = match q.at(4) {
+        "switch" => "cd 'skills/$folder' && if [ -f SKILL.md ]; then git mv -f SKILL.md SKILL.off.md 2>/dev/null || mv SKILL.md SKILL.off.md; else git mv -f SKILL.off.md SKILL.md 2>/dev/null || mv SKILL.off.md SKILL.md; fi"
+        "delete" => "rm -rf 'skills/$folder'"
+        _ => return .Missing
+    }
+    w.look(b.host, home_place(b), .Run { command, seconds: 20 }, "bot-skills-set:${b.id}:$folder")
+    .Done
+}
+
+/// A skill was switched or deleted: that is a commit like every other change.
+pub fn World.own_skill_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("bot-skills-set:") {
+        let (id, folder) = split_part(part[15..part.len()].clone())
+        let .Some(b) = w.bots.rows.get_cloned(id) else { return }
+        w.look(b.host, home_place(b), .Commit { message: "Change the skill $folder in Noe" }, "bot-skills-kept:$id")
+    }
+    if part.starts_with("bot-skills-kept:") { if w.bots.rows.get_cloned(part[16..part.len()].clone()) is .Some(b) { w.ask_own_skills(b) } }
+}

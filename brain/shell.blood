@@ -95,7 +95,7 @@ priv fn view_of(q: Req) -> str {
     let out = "/${std.text.join(q.path, "/")}"
     let aside = !q.asked("panel").is_empty()
     for p in q.query {
-        let own = match p.0 { "panel" | "mode" | "path" | "mission" => true, _ => false }
+        let own = match p.0 { "panel" | "mode" | "path" | "mission" | "agent" => true, _ => false }
         if !(aside && own) { out.push("&${p.0}=${p.1}") }
     }
     out

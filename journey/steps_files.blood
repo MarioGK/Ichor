@@ -411,6 +411,7 @@ priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.attach("shelf.upload", sample_paths(w, ["harbour.png"]))?
     b.see("harbour.png", "files.file")?
     b.pick("files.file", "harbour.png", .Page("/files/files/harbour.png"))?
+    b.proves("old.bot.files")
     b.wait_for("the picture of the bot", "document.querySelector('.picture-box img')?.naturalWidth")?
     b.look("files-bot-picture")?
 }

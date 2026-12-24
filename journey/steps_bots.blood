@@ -217,6 +217,7 @@ priv fn give_work(mut b: Browser) needs { Drive } fails { Fault } {
     // While the bot reads the result, the conversation is in the list of running work.
     go_later(mut b, "bot.conversation", "Getting started")?
     b.see("Chooser finished: Pick a number")?
+    b.proves("old.bot.one-per-project")
 }
 
 priv fn pause_bot(mut b: Browser) needs { Drive } fails { Fault } {

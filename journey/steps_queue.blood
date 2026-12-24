@@ -246,10 +246,14 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.look("queue-team")?
     b.pick("team.stop", "Count the cherry trees", .Sends("/stop-child/"))?
     b.see("6 of 7 at work", "#team")?
-    b.pick("team.open", "Count the cherry trees", .Page("/t/th_"))?
+    b.pick("team.open", "Count the cherry trees", .Page("agent=th_"))?
+    b.see("Count the cherry trees", "#beside .mine")?
+    b.see("Stopped", "#beside")?
+    b.click_for("beside.main", .Page("/t/th_"))?
     b.see("Subagent of", "thread.parent")?
     b.gone("Waiting for a server", "#head")?
     b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
+    b.click_for("beside.back", .Gone("All subagents"))?
     b.click_and_answer("team.stop-all", true, .Text("None works right now"))?
 
     b.step("Stop of the thread stops its subagents, and settling waits for them")?
@@ -533,11 +537,33 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Chooser\", the model $model and this task: \"Call the tool ask_user with the question Which number? and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then reply only with the word ASKING and end your turn. When the result arrives, reply only with NUMBER= and the number, without a space.")?
     queue_later(mut b, "Which number?", "#asks")?
     b.see("Chooser", "#asks")?
+    open_panel(mut b, "subagents")?
+    b.see("Needs input", "#team")?
     b.see("a subagent needs you", "#queue")?
     b.look("queue-child-asks")?
     b.pick("asks.option", "7", .Gone("Which number?"))?
     queue_says(mut b, "NUMBER=7")?
     b.proves("t3.threads.delegate.questions")
+
+    b.step("A subagent works beside its thread in the panel, and says that it needs an approval")?
+    b.pick("team.open", "Chooser", .Page("agent=th_"))?
+    b.see("The number is 7", "#beside .it .md")?
+    b.look("queue-beside")?
+    b.fill("beside.text", "Run the shell command: sleep 9. Then reply only with the word BESIDE.")?
+    b.click_for("beside.send", .Sends("/say"))?
+    queue_later(mut b, "sleep 9", "#beside")?
+    queue_later(mut b, "BESIDE", "#beside .it .md")?
+    b.see("ASKING", "#turns .it .md")?
+    b.click_for("beside.back", .Gone("All subagents"))?
+    queue_quiet(mut b)?
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Asker\", the model $model, the mode ask and this task: \"Run the shell command: touch asked.txt. Then reply only with the word TOUCHED.\" Then reply only with the word SENT and end your turn. When the result arrives, reply only with the word FINAL.")?
+    queue_later(mut b, "Needs approval", "#team")?
+    b.see("touch asked.txt", "#asks")?
+    b.see("haiku", "#team")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    queue_says(mut b, "FINAL")?
+    b.proves("t3.threads.delegate.panel")
+    close_panel(mut b)?
 }
 
 // --- Threads that reach each other ---
@@ -663,6 +689,9 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_send(mut b, "Do exactly this. Call the tool list_models with the search haiku and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10. Then reply only with the word FAR.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
     queue_later(mut b, "GONE", "#turns .it .md")?
     queue_tool(mut b, "list models", model)?
+    queue_tool(mut b, "list models", "effort: ")?
+    queue_tool(mut b, "list models", "Permission of what you start: ask (Ask first), edits (Accept edits), auto (Automatic), full (Full permission)")?
+    b.proves("t3.threads.delegate.capabilities")
     b.pick("about.open", "Far away", .Page("/t/th_"))?
     queue_later(mut b, "sleep 10", "item.command")?
     let far = b.where()?.split("/t/")[1].clone()

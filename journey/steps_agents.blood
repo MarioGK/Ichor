@@ -149,6 +149,13 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Settled", "#stand")?
     b.click_for("stand.open", .Gone("Open again"))?
     b.proves("t3.card.status-line")
+    b.open("${w.origin}/t/th_done_3")?
+    b.click_for("thread.menu", .Text("Archive"))?
+    b.click("thread.archive")?
+    b.see("It takes no messages.", "#stand")?
+    b.open("${w.origin}/t/th_done_3")?
+    b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
+    b.click_for("stand.unarchive", .Gone("It takes no messages."))?
 
     b.step("An error stays until somebody has seen it")?
     b.open("${w.origin}/t/th_admin")?
