@@ -250,7 +250,7 @@ old.git.multi-repo	proven	Switch between repositories	The panel changes between 
 old.git.push	proven	Push and publish a branch	Push, or Publish when the branch has no remote yet.
 old.git.stage	proven	Stage single files	Stage and unstage a file or all; partly staged files have a mark.
 old.git.status	proven	Branch, ahead and behind	Current branch, its remote and how many commits are ahead or behind.
-old.git.worktrees	open	List and create worktrees	Worktrees with branch; create with a name and base; open one in the panel.
+old.git.worktrees	proven	List and create worktrees	Worktrees with branch; create with a name and base; open one in the panel.
 old.limits.credits	open	Credits and grants	Extra use in dollars, reset credits with their end, renewal day of the plan.
 old.limits.meters	open	What is left of each plan	For Claude, Codex, Antigravity and GLM: 5-hour and 7-day windows with rest, time of reset, plan and state (ready, low, critical, used up).
 old.limits.no-data	proven	Say why a provider has no limits	Lists accounts without data with the reason and a link to sign in.
@@ -570,8 +570,8 @@ t3.backup.local-storage-merge	proven	Drafts and layout move to new app	Drafts, l
 t3.branches.create	proven	Create a branch	Typing a new name in the list offers to create it and switch to it.
 t3.branches.moved-notice	proven	Notice when the branch changed	When the branch of a thread changed outside, a notice says from which to which.
 t3.branches.show	proven	Branch of the thread	The current branch is shown at the thread and can be copied; a removed checkout or detached HEAD is named.
-t3.branches.status	open	Live Git status	Changed files with lines, ahead and behind of upstream and default branch, and the pull request are kept current through a stream.
-t3.branches.switch	open	Switch to another branch	Pick a local or remote branch in a searchable list (mod+shift+g); uncommitted changes come along or block it with a message. A branch checked out in another worktree moves the thread there.
+t3.branches.status	proven	Live Git status	Changed files with lines, ahead and behind of upstream and default branch, and the pull request are kept current through a stream.
+t3.branches.switch	proven	Switch to another branch	Pick a local or remote branch in a searchable list (mod+shift+g); uncommitted changes come along or block it with a message. A branch checked out in another worktree moves the thread there.
 t3.browser-agent.act	open	Agent uses a page	Click with button and count, type, press, hover, scroll, select, drag, upload of up to 20 files; by reference, selector or place.
 t3.browser-agent.dialog	open	Agent answers dialogs	Accept or dismiss with text; HTTP sign-in only by a person.
 t3.browser-agent.evaluate	open	Agent runs JavaScript	Value up to 64 kB.
@@ -902,23 +902,23 @@ t3.generate.pull-request	dropped	Title and text of a pull request	Written from t
 t3.generate.title	proven	Title of a thread	A text model names a new thread after its first message.
 t3.generate.title-again	proven	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
 t3.generate.title-rules	proven	Own rules for titles	Instructions for titles, for everything or one project.
-t3.generated-text.model	open	Own model for these texts	A separate model writes commits, pull requests and branch names; without one the general text model is used.
+t3.generated-text.model	proven	Own model for these texts	A separate model writes commits, pull requests and branch names; without one the general text model is used.
 t3.generated-text.pr-text	dropped	Title and text of a pull request	Generated from commits, diff and up to 16 kB of the conversation of the thread.
 t3.generated-text.small-api	open	Small model by API for short texts	OpenAI, Anthropic, OpenRouter or a compatible address (Ollama, LM Studio) writes short texts, with Test and list of models.
-t3.generated-text.style	open	Style of commits and pull requests	Repository conventions (from the history), Conventional Commits, or own instructions; default for the environment and override for a project.
+t3.generated-text.style	proven	Style of commits and pull requests	Repository conventions (from the history), Conventional Commits, or own instructions; default for the environment and override for a project.
 t3.generated-text.template	dropped	Use the template of the repository	The pull request template of the repository is filled in; a switch turns this off. GitHub, GitLab, Azure DevOps and Forgejo.
 t3.git.askpass	proven	Keep a helper for Git sign-in	T3CODE_GIT_PRESERVE_ASKPASS=1 lets background fetches use GIT_ASKPASS.
 t3.git.cancel	proven	Cancel a push	Cancel stops a running push or commit; finished commits stay.
 t3.git.commit	proven	Commit with a message	Commits all changes of the folder after a dialog that shows branch and files.
 t3.git.commit-files	proven	Commit only some files	Files can be left out in the dialog; the counts follow.
-t3.git.commit-generated	open	Message written by a model	An empty message is generated from the diff with the model and style of the settings.
-t3.git.commit-new-branch	open	Commit on a new branch	On the default branch the dialog warns and offers a new branch with a generated name.
+t3.git.commit-generated	proven	Message written by a model	An empty message is generated from the diff with the model and style of the settings.
+t3.git.commit-new-branch	proven	Commit on a new branch	On the default branch the dialog warns and offers a new branch with a generated name.
 t3.git.conflicts	open	Hand conflicts to an agent	A pull request with conflicts offers 'Resolve conflicts': an agent checks the branch out in a thread and gets the task as a draft.
 t3.git.default-branch-warning	open	Question before pushing to the default branch	'Commit & push to default branch?' with the way out 'Check out feature branch & continue'.
 t3.git.details-row	proven	Git actions beside the thread	The Git row can be shown or hidden in the thread details; hidden by default.
 t3.git.errors	open	Clear reasons when Git fails	Known failures have own texts: sign-in, unknown host key, rejected push, branch in use, hook failed, unreachable remote.
 t3.git.one-click	open	Commit, push and pull request together	One button offers the next useful step: commit, push, pull request or all in a row, and after success the next one or 'Open PR'.
-t3.git.progress	open	Progress with output of hooks	Shows branch, commit, push and pull request as steps, and the output of Git hooks while they run. A commit may take 10 minutes.
+t3.git.progress	proven	Progress with output of hooks	Shows branch, commit, push and pull request as steps, and the output of Git hooks while they run. A commit may take 10 minutes.
 t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a branch that diverged is refused with a hint.
 t3.git.push	proven	Push the branch	Pushes and sets the upstream; says when nothing is to push, HEAD is detached or the branch is behind.
 t3.git.push-hooks	dropped	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
@@ -2018,7 +2018,7 @@ t3.worktree-cleanup.inactive	proven	Remove worktrees after days without activity
 t3.worktree-cleanup.keep-rule	proven	What counts as work to keep	Keep worktrees with uncommitted changes (default: tracked edits and untracked files), any local files (also ignored ones except node_modules) or only edited tracked files. Active and shared ones are never removed.
 t3.worktree-cleanup.low-disk	proven	Warning when the disk is full	A notice says that agents fail soon and points to removing worktrees.
 t3.worktree-cleanup.merged	dropped	Remove merged worktrees	When the pull request is merged and its commits are in the default branch, squash and rebase merges on GitHub included.
-t3.worktree-cleanup.on-delete	open	Remove with the last deleted thread	When the last thread of a worktree is deleted, a safe worktree goes too; without the rule the app asks 'Delete the worktree too?'.
+t3.worktree-cleanup.on-delete	proven	Remove with the last deleted thread	When the last thread of a worktree is deleted, a safe worktree goes too; without the rule the app asks 'Delete the worktree too?'.
 t3.worktree-cleanup.per-project	proven	Own cleanup rules for a project	Inherit, off or custom rules for each project.
 t3.worktree-cleanup.run-now	proven	Clean up now with a report	'Delete now' runs the rules and lists what was removed, kept and why, and folders without a thread (never removed); up to 200 entries, sizes included.
 t3.worktree-cleanup.scratch	proven	Clean up scratch folders	The rules for inactive and settled threads also remove folders without project, unless they hold a Git repository or belong to an active task.
@@ -2029,7 +2029,7 @@ t3.worktrees.branch-from-title	open	Branch named after the task	The temporary br
 t3.worktrees.branch-prefix	open	Prefix for branch names	New branches start with a prefix, t3/ by default; it can be empty.
 t3.worktrees.branch-semantic	open	Names such as feat/ or fix/	Mode 'semantic' lets the model choose the prefix; mode 'custom' takes own instructions and adds nothing.
 t3.worktrees.copy-path	proven	Copy the path of the folder	The workspace label in the thread copies its full path.
-t3.worktrees.create	open	Own worktree for a thread	'New worktree' gives a thread its own branch and folder, so threads do not disturb each other.
+t3.worktrees.create	proven	Own worktree for a thread	'New worktree' gives a thread its own branch and folder, so threads do not disturb each other.
 t3.worktrees.current-checkout	open	Work in the shared checkout	A thread can work in the project folder itself, on its current branch, with other threads and with your editor.
 t3.worktrees.fast-checkout	open	Fast checkout by copy on write	On macOS new worktrees are cloned from a cached checkout with APFS (Git 2.42 or newer); falls back for other drives, sparse checkouts, LFS and filters.
 t3.worktrees.handoff-tool	open	Agent moves itself to a worktree	t3_worktree_handoff makes a branch and worktree (base, from origin, run setup, prompt for the next turn), ends the turn and goes on there.
@@ -2037,10 +2037,10 @@ t3.worktrees.location	open	Choose where worktrees are stored	A path for each mac
 t3.worktrees.move-machine	proven	Move a thread with its code	A thread goes to another linked machine with conversation, branch, commits that were not pushed and uncommitted changes; the old copy becomes read-only.
 t3.worktrees.restore-missing	open	Make a missing worktree again	When the folder of a thread is gone it is checked out again from its branch before the next turn, submodules included. Left-over node_modules is cleared, own files never.
 t3.worktrees.reuse	dropped	New thread in an existing worktree	'New thread in this worktree', the choice 'Previous worktree' in a draft (mod+shift+l) or the branch picker put a new thread into a worktree that exists.
-t3.worktrees.setup-cancel	open	Cancel the preparation	A running preparation can be cancelled; the thread goes back to a draft.
-t3.worktrees.setup-progress	open	Steps while a worktree is prepared	Shows check project, fetch, check out files with percent, submodules, setup script with its last lines and start agent, each pending, running, done, skipped, warning or failed.
+t3.worktrees.setup-cancel	proven	Cancel the preparation	A running preparation can be cancelled; the thread goes back to a draft.
+t3.worktrees.setup-progress	proven	Steps while a worktree is prepared	Shows check project, fetch, check out files with percent, submodules, setup script with its last lines and start agent, each pending, running, done, skipped, warning or failed.
 t3.worktrees.shared-guard	open	Block a branch switch while others work	Threads that share a checkout block a branch switch while one of them runs, and the message names them.
-t3.worktrees.sparse	open	Check out only some files	worktreeSparsePatternsPath names a file with sparse-checkout patterns (Git 2.35 or newer); when the file is missing the worktree fails instead of taking everything.
+t3.worktrees.sparse	proven	Check out only some files	worktreeSparsePatternsPath names a file with sparse-checkout patterns (Git 2.35 or newer); when the file is missing the worktree fails instead of taking everything.
 t3.worktrees.start-from-origin	open	Start from the newest remote state	Fetches and starts from the tracked remote branch, else the same name on origin, else the local branch. Switch per thread, default in Settings.
 t3.worktrees.status-tool	open	Agent asks about its worktree	t3_worktree_status gives path, branch and project root; t3_worktree_list lists branches with their folders.
 t3.worktrees.subfolder-project	proven	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
