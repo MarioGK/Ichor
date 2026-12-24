@@ -26,7 +26,7 @@ pub fn World.library_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.input(mut h, "library", kit.Field { name: "text", label: "Instructions · Markdown", kind: "area", value: words, hint: "8 KiB per scope. Keep detailed procedures in skills." })
         kit.form_end(mut h, "library", "Save instructions")
         let learned = w.learned_words(space)
-        if !learned.is_empty() { kit.elem(mut h, "h3", [], "Lessons"); kit.elem(mut h, "pre", [], learned) }
+        if !learned.is_empty() { kit.elem(mut h, "h3", [], "Lessons"); kit.elem(mut h, "pre", [("id", "library-lessons")], learned) }
         let guidance = w.model_rules(space)
         if !guidance.is_empty() { kit.elem(mut h, "h3", [], "Which model for what"); kit.elem(mut h, "pre", [], guidance) }
         kit.elem(mut h, "h3", [], "Import from a folder or Git")

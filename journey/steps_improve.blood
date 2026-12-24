@@ -47,7 +47,7 @@ pub fn improve_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.feature("Instructions in a repository")
     let delivery = try improve_delivery(mut b, w)
     b.end_feature(move delivery)
-    b.feature("Bot care")
+    b.feature("What a God does by itself")
     improve_live(mut b, w)?
 }
 
@@ -188,7 +188,7 @@ priv fn improve_examples(mut b: Browser, w: World, model: str, chat: str, routin
     b.open(chat)?
     b.see("Learned:", "#turns .rule-note")?
     b.open("${w.origin}/settings/instructions")?
-    b.see("kilograms", "pre")?
+    b.see("kilograms", "#library-lessons")?
     b.open(chat)?
     b.see("Tested and saved", "#turns .rule-note")?
     let name = b.read("document.querySelector('#turns .rule-note span') && [...document.querySelectorAll('#turns .rule-note span')].find(x=>x.innerText.startsWith('Tested and saved ')).innerText.split(' ')[3]")?
@@ -199,7 +199,7 @@ priv fn improve_examples(mut b: Browser, w: World, model: str, chat: str, routin
     b.open(chat)?
     b.pick("care.undo", "Learned:", .Text("Undone · Learned:"))?
     b.open("${w.origin}/settings/instructions")?
-    b.gone("kilograms", "pre")?
+    b.gone("kilograms", "#library-lessons")?
     b.proves("ichor.self.correction")
     b.open(routines)?
     b.click_for("care-improve.run", .Text("Nothing new to improve."))?
@@ -223,10 +223,12 @@ priv fn improve_reject(mut b: Browser, w: World, model: str, chat: str, routines
 }
 
 priv fn improve_tools(mut b: Browser, w: World, model: str, chat: str) needs { Drive } fails { Fault } {
-    b.step("The bot reads and changes the three kinds of workspace entries")?
+    b.step("The God reads and changes the three kinds of workspace entries")?
     b.open(chat)?
     improve_say(mut b, model, "Use the Ichor agent_library tool, via tool_call if needed. Read workspace instructions, append the exact line 'Orchard key: WREN19.' with save, and read them back. Create a skill orchard-notes with SKILL.md front matter, description 'Format orchard notes' and body 'Write WREN21.' Change it to 'Write WREN22.' and read it back. Reply only LIBRARY22.", "LIBRARY22")?
-    b.wait_for("the new skill and old instructions in the tool replies", "['WREN22','Juniper59'].every(t=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(t)))")?
+    // The chat with a God keeps its steps under Details.
+    tool_heard(mut b, "Juniper59")?
+    tool_heard(mut b, "WREN22")?
     b.open("${w.origin}/settings/instructions")?
     if !b.value("library.text")?.contains("WREN19") || !b.value("library.text")?.contains("Juniper59") { fail Fault.Wrong("The bot did not preserve the workspace instructions") }
     b.see("Added orchard-notes")?

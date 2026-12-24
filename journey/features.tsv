@@ -58,14 +58,14 @@ ichor.quest.notify	proven	Quiet progress	Only completed quests, questions and fa
 ichor.self.instructions	proven	Scoped instructions	The owner saves all-workspace and individual Markdown separately and can undo an edit.
 ichor.self.skills	proven	Skill history	Create, change, remove and undo a shared skill in Ichor.
 ichor.self.servers	proven	Server history	Import a server, change it, then restore the previous definition.
-ichor.self.import	open	Standalone import	Preview a copy of TerraScale, refuse an oversized skill with the limit, import instructions and a multi-file skill, identify duplicates and keep the files after the source disappears.
+ichor.self.import	proven	Standalone import	Preview a copy of TerraScale, refuse an oversized skill with the limit, import instructions and a multi-file skill, identify duplicates and keep the files after the source disappears.
 ichor.self.delivery	proven	Agent instructions	A live agent follows both sets of instructions alongside AGENTS.md and CLAUDE.md.
 ichor.self.tools	open	Bot library tools	The bot reads, creates and changes library entries for the owner.
-ichor.self.routines	open	Quiet routines	Tidy up and Improve have separate switches, schedules and run now controls and skip idle runs.
-ichor.self.tidy	open	Automatic tidy-up	A real tidy-up changes memory without approval, with one small reversible chat entry.
+ichor.self.routines	proven	Quiet routines	Tidy up and Improve have separate switches, schedules and run now controls and skip idle runs.
+ichor.self.tidy	proven	Automatic tidy-up	A real tidy-up changes memory without approval, with one small reversible chat entry.
 ichor.self.correction	open	Learn a correction	An owner correction produces an instruction and the owner can undo it in chat.
 ichor.self.repetition	open	Learn a skill	Three similar tasks yield a skill after a real trial on a completed case.
-ichor.self.reject	open	Reject a bad skill	A failed trial on a real past case prevents installation.
+ichor.self.reject	proven	Reject a bad skill	A failed trial on a real past case prevents installation.
 ichor.artifacts.setup	open	Prepare an Artifacts connection	Source control links to Cloudflare token creation, explains the exact permissions, rejects malformed account IDs and clears the token without saving it.
 ichor.artifacts.connect	open	Connect Cloudflare Artifacts	Verify access before saving the encrypted token in the workspace vault. Keep it out of the page, agent logs and stored plaintext.
 ichor.artifacts.check	open	Check the connection	Ask Cloudflare for namespaces again using the saved key and show the result.
