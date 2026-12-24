@@ -4,6 +4,8 @@
  * much later, only when the work is saved. Every step is written down in the Server document, so a restart goes on.
  */
 import * as a37 from "./agent37.ts"
+import { origin } from "./auth.ts"
+import * as relay from "./relay.ts"
 import { allowed, running, wanting } from "./servers.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
@@ -115,32 +117,38 @@ function tell(reason: string | undefined) {
 
 // --- A new machine ---
 
-const NEEDS = ["GITHUB_TOKEN", "RENT_MODEL_URL", "RENT_MODEL_KEY"]
+/** What Ichor itself needs, to lend it to the machines through the relay. */
+const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy", GITHUB_TOKEN: "a token for GitHub" }
 const missing = () => {
-  const names = NEEDS.filter(n => !secret(n))
-  if (names.length) return `No machine can be made: ${names.join(", ")} ${names.length > 1 ? "are" : "is"} missing.`
+  const lacking = Object.entries(NEEDS).filter(([name]) => !secret(name)).map(([name, what]) => `${what} (${name})`)
+  if (!origin) lacking.unshift("the address under which machines reach it (ICHOR_ORIGIN)")
+  if (lacking.length) return `No machine can be made. Ichor still needs ${new Intl.ListFormat("en").format(lacking)}.`
 }
 
 /**
  * Makes a machine ready, and does it again after each wake: a fresh boot has lost the running programs. The base image
  * is Debian 12 with Node 24, git and curl; the user `node` has no root, so everything goes into the home folder.
+ * No key of the owner comes here: models and GitHub are reached through the relay of Ichor, with the machine's token.
  */
 const SETUP = `set -e
 umask 077
 export PATH="$HOME/.npm-global/bin:$PATH"
 mkdir -p ~/.ichor ~/.codex ~/.config/opencode
 { echo 'export PATH="$HOME/.npm-global/bin:$PATH"'
-  for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY GH_TOKEN; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
+  for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
 } > ~/.ichor/env.new
 changed=; cmp -s ~/.ichor/env.new ~/.ichor/env || changed=1
 mv ~/.ichor/env.new ~/.ichor/env
 grep -qs ichor/env ~/.profile || echo '. "$HOME/.ichor/env"' >> ~/.profile
-git config --global credential.helper store
+git config --global --unset-all credential.helper || true
+git config --global "credential.$ICHOR_ORIGIN.helper" store
+git config --global --unset-all "url.$ICHOR_ORIGIN/relay/git/.insteadOf" || true
+for u in https://github.com/ git@github.com: ssh://git@github.com/; do git config --global --add "url.$ICHOR_ORIGIN/relay/git/.insteadOf" "$u"; done
 git config --global user.name >/dev/null || git config --global user.name Ichor
 git config --global user.email >/dev/null || git config --global user.email ichor@localhost
-printf 'https://x-access-token:%s@github.com\\n' "$GH_TOKEN" > ~/.git-credentials
+printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICHOR_ORIGIN#*://}" > ~/.git-credentials
 code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
-[ "$code" = 200 ] || { echo "The machine cannot use RENT_MODEL_URL (HTTP $code). It has to be reachable from the internet." >&2; exit 3; }
+[ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
 command -v t3 claude codex opencode >/dev/null && [ "$(command -v t3 claude codex opencode | wc -l)" = 4 ] ||
   npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai >~/.ichor/npm.log 2>&1 ||
   { tail -3 ~/.ichor/npm.log >&2; exit 4; }
@@ -160,8 +168,8 @@ t3 thread list --project "$HOME" --json >/dev/null 2>&1 || t3 project add "$HOME
 async function setup(instance: string) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
-  const url = secret("RENT_MODEL_URL")!.replace(/\/+$/, "").replace(/\/v1$/, ""), token = secret("RENT_MODEL_KEY")!
-  const r = await a37.exec(instance, SETUP, { ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token, GH_TOKEN: secret("GITHUB_TOKEN")!, T3_VERSION: process.env.RENT_T3_VERSION || "nightly" }, "", 600_000)
+  const token = relay.issue(instance)
+  const r = await a37.exec(instance, SETUP, { ICHOR_ORIGIN: origin, ANTHROPIC_BASE_URL: `${origin}/relay/model`, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token, T3_VERSION: process.env.RENT_T3_VERSION || "nightly" }, "", 600_000)
   if (!r.ok) throw new Error(`The machine could not be set up: ${r.err}`)
 }
 
@@ -197,7 +205,7 @@ async function make() {
     problem = undefined
   } catch (e) {
     // Nothing ran on it yet, so nothing is lost. A lost answer to the create is found again by comparing with the list.
-    if (instance) { await a37.remove(instance); remove("server", id) }
+    if (instance) { relay.revoke(instance); await a37.remove(instance); remove("server", id) }
     else if (e instanceof a37.Refused) remove("server", id)
     throw e
   }
@@ -208,6 +216,8 @@ async function wake(s: Machine) {
   const no = missing() ?? await barred(id)
   if (no) throw new Error(no)
   a37.wanted.delete(id)
+  // What it had before the sleep is over. The setup gives it a new token.
+  relay.revoke(id)
   change(s.id, { on: false }, { state: "making", idle_since: undefined })
   try {
     await a37.start(id)
@@ -231,7 +241,10 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   // A machine that was never ready has nothing new to save, and keeps what was known before.
   let unsaved = s.rented.why
   if (s.rented.state === "awake") {
-    const r = await Promise.race([park(s).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    // Saving the work is Ichor's own step, also when the machine's token is refused already.
+    const pass = { origin, token: relay.issue(s.rented.instance, "park", patience + 60_000) }
+    const r = await Promise.race([park(s, pass).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    relay.revoke(s.rented.instance, "park")
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
     if (how === "idle" && busyRuns(id).length) return change(id, { on: true }, { idle_since: undefined })
   }
@@ -242,10 +255,12 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     change(id, {}, { state: "awake", why: why(e) })
     throw e
   }
+  relay.revoke(s.rented.instance)
 }
 
 async function leave(s: Machine) {
   change(s.id, { on: false }, { state: "leaving" })
+  relay.revoke(s.rented.instance)
   await a37.remove(s.rented.instance)
   remove("server", s.id)
 }
@@ -300,6 +315,9 @@ function tick() {
   const limits = JSON.stringify(rent())
   if (limits !== asked) { asked = limits; failed = 0; problem = undefined }
   const list = machines()
+  // The tokens of the machines that are awake go on, and what has lost its right is cut off.
+  for (const s of list.filter(awake)) relay.keep(s.rented.instance)
+  relay.sweep()
 
   for (const s of list.filter(s => s.rented.state === "awake" && busyRuns(s.id).length)) {
     if (s.rented.idle_since !== undefined) change(s.id, {}, { idle_since: undefined })
@@ -375,6 +393,7 @@ export async function stopAll() {
   halted = true
   count()
   tell("Everything is stopped until you say go.")
+  relay.revokeAll()
   if (!a37.key()) return
   // A step that runs sees the switch and ends early. Then this is the step, so that the loop does not put a
   // machine to sleep while its turns are still being stopped.

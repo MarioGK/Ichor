@@ -24,9 +24,9 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
   const away = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awake = live.server.filter(s => s.on && s.load?.online).length
 
-  const row = (id: string, to: string, name: string, seed: string, second: string, at: number | undefined, ask: number, work: number) =>
+  const row = (kind: "workspace" | "room", id: string, to: string, name: string, second: string, at: number | undefined, ask: number, work: number) =>
     <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
-      <Tile name={name} seed={seed} />
+      <Tile kind={kind} id={id} />
       <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
       <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} quests need you` : "Needs you") : second}</small>
       {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
@@ -37,7 +37,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
     <div className="rail-list">
       {!guest && <ul>{projects.map(p => {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
-        return row(p.id, `w/${p.id}`, p.name, p.id, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
+        return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
       })}</ul>}
       {!guest && <button className="quiet add" onClick={() => go("settings")}><Icon name="plus" size={15} />Add a workspace</button>}
       {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
@@ -45,7 +45,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
       <ul>{rooms.map((r: Room) => {
         const m = latest(live, m => m.room === r.id), who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
         const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q)).length
-        return row(r.id, `r/${r.id}`, r.name, r.id, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, live.quest.filter(q => q.room === r.id && busy(q)).length)
+        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, live.quest.filter(q => q.room === r.id && busy(q)).length)
       })}</ul>
     </div>
     <footer>

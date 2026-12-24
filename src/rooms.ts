@@ -40,8 +40,8 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks } as Message : undefined
     }
     case "user": {
-      const { id, name, email, picture, role, at, seen } = doc as Docs["user"]
-      return s.members.has(id) ? { id, name, picture, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
+      const { id, name, email, role, at, seen } = doc as Docs["user"]
+      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
     }
     case "quest": {
       const { id, n, project, room, title, state, plan, at } = doc as Docs["quest"]

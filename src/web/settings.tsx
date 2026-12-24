@@ -85,7 +85,7 @@ export function RoomSettings({ room }: { room: Room }) {
       <section><h2>People</h2>
         <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
           const u = live.user.find(u => u.id === id)
-          return <li key={id}><Person user={u} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
+          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
             {owner && id !== room.owner && <Sure className="quiet" ask="Remove from room?" onYes={() => order("room.kick", { id: room.id, user: id })}>Remove</Sure>}</li>
         })}</ul>
         {owner ? <>
@@ -125,7 +125,7 @@ export function Device() {
         </form>
       </section>}
       <section><h2>Account</h2>
-        {live.me && <ul className="people"><li><Person user={live.me} name={live.me.name || "Owner"} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "guest" ? "guest" : "owner"}</small></span></li></ul>}
+        {live.me && <ul className="people"><li><Person id={live.me.id} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "guest" ? "guest" : "owner"}</small></span></li></ul>}
         <form method="post" action="/auth/logout"><button>Sign out</button></form>
         <p><small>{live.store ? live.store.ok ? live.store.kind === "file" ? "Everything is kept in a file on the server." : "Everything is kept at TerraScale." : "The store does not answer. Changes are kept and sent later." : ""}</small></p>
         <p><small>Version {live.version.slice(0, 9) || "unknown"}</small></p>

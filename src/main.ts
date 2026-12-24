@@ -1,7 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
-import { base, bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
@@ -9,6 +9,7 @@ import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
 import * as push from "./push.ts"
+import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
@@ -38,7 +39,7 @@ if (!dev) {
 }
 
 const safety = {
-  "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${base}; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   // Invitations and the owner's link must not travel on to other sites.
@@ -289,9 +290,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
+  const ip = caller(r, s.requestIP(r)?.address ?? "")
+  // Rented machines, with tokens of their own and no session.
+  if (first === "relay") {
+    if (stopping) return new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } })
+    return relay(r, url, ip, () => s.timeout(r, 0))
+  }
   if (first === "api") return api(r, url, s)
 
-  const ip = caller(r, s.requestIP(r)?.address ?? "")
   const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
   const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
   const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
@@ -361,7 +367,8 @@ const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
   development: dev ? { hmr: true, console: true } : false,
-  maxRequestBodySize: MOST + 1024 * 1024,
+  // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
+  maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   // In development Bun serves the page itself, with hot reload.
   routes: dev ? { "/": html } : {},
   async fetch(r, s) {

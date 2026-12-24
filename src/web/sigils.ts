@@ -1,0 +1,57 @@
+import s00 from "./sigils/00-vacant.svg"
+import s01 from "./sigils/01-fang.svg"
+import s02 from "./sigils/02-thorn-crown.svg"
+import s03 from "./sigils/03-split-heart.svg"
+import s04 from "./sigils/04-eye.svg"
+import s05 from "./sigils/05-chalice.svg"
+import s06 from "./sigils/06-sickle-moon.svg"
+import s07 from "./sigils/07-spider-lily.svg"
+import s08 from "./sigils/08-serpent.svg"
+import s09 from "./sigils/09-anvil-drop.svg"
+import s10 from "./sigils/10-key.svg"
+import s11 from "./sigils/11-hourglass.svg"
+import s12 from "./sigils/12-broken-halo.svg"
+import s13 from "./sigils/13-heavy-drop.svg"
+import s14 from "./sigils/14-dagger.svg"
+import s15 from "./sigils/15-crossed-blades.svg"
+import s16 from "./sigils/16-spider.svg"
+import s17 from "./sigils/17-scythe.svg"
+import s18 from "./sigils/18-double-axe.svg"
+import s19 from "./sigils/19-trident.svg"
+import s20 from "./sigils/20-bell.svg"
+import s21 from "./sigils/21-moth.svg"
+import s22 from "./sigils/22-scorpion.svg"
+import s23 from "./sigils/23-feather.svg"
+import s24 from "./sigils/24-three-slashes.svg"
+import s25 from "./sigils/25-flame.svg"
+import s26 from "./sigils/26-lightning.svg"
+import s27 from "./sigils/27-antlers.svg"
+import s28 from "./sigils/28-rose.svg"
+import s29 from "./sigils/29-curtain.svg"
+import s30 from "./sigils/30-lantern.svg"
+import s31 from "./sigils/31-broken-chain.svg"
+import s32 from "./sigils/32-anchor.svg"
+import s33 from "./sigils/33-vein-tree.svg"
+import s34 from "./sigils/34-splash.svg"
+import s35 from "./sigils/35-spine.svg"
+import s36 from "./sigils/36-tower.svg"
+import s37 from "./sigils/37-shards.svg"
+import s38 from "./sigils/38-star.svg"
+import s39 from "./sigils/39-wave.svg"
+import s40 from "./sigils/40-eclipse.svg"
+import s41 from "./sigils/41-helix.svg"
+import s42 from "./sigils/42-pomegranate.svg"
+import s43 from "./sigils/43-death-cap.svg"
+import s44 from "./sigils/44-portcullis.svg"
+import s45 from "./sigils/45-arrow.svg"
+import s46 from "./sigils/46-scales.svg"
+
+/** Abstract blood sigils for Leaders, workspaces, rooms and people. `leader.avatar` counts from 1. */
+export const sigils = [
+  s01, s02, s03, s04, s05, s06, s07, s08, s09, s10, s11, s12, s13, s14, s15, s16,
+  s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27, s28, s29, s30, s31, s32,
+  s33, s34, s35, s36, s37, s38, s39, s40, s41, s42, s43, s44, s45, s46,
+]
+
+export const sigil = (avatar: number) => sigils[(Math.max(1, Math.floor(avatar) || 1) - 1) % sigils.length]!
+export const vacant = s00

@@ -1,8 +1,9 @@
 /** Small pieces that many parts of the page share. */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
-import type { Leader, Quest, User } from "../types.ts"
+import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
-import { portrait } from "./faces.ts"
+import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
 
@@ -55,17 +56,23 @@ const watch = (f: () => void) => {
 export const useNow = () => useSyncExternalStore(watch, () => tick)
 
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
-const initials = (name: string) => name.trim().split(/[\s._-]+/).slice(0, 2).map(w => [...w][0] ?? "").join("").toUpperCase() || "?"
+const pick = (id: string) => sigils[hash(id) % sigils.length]!
 
-/** The picture of a workspace: its letters in forged silver, with a blade of crimson that is its own. */
-export const Tile = ({ name, seed = name }: { name: string; seed?: string }) =>
-  <span className="tile" style={{ "--turn": `${(hash(seed) % 8) * 45}deg` } as React.CSSProperties} aria-hidden="true">{initials(name)}</span>
-export const Person = ({ user, name }: { user?: User; name?: string }) => user?.picture && safeLink(user.picture)
-  ? <img className="person" src={user.picture} alt="" referrerPolicy="no-referrer" />
-  : <span className="person" aria-hidden="true">{initials(user?.name || name || "?")}</span>
-export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) => leader
-  ? <img className="face" src={portrait(leader.avatar)} alt="" width={size} height={size} />
-  : <span className="face nobody" style={{ width: size, height: size }} aria-hidden="true"><img src={mark} alt="" /></span>
+/** One framed blood sigil. The frame shape tells the kind of avatar apart at a glance. */
+export function Sigil({ kind, src, size, dashed }: { kind: FrameKind; src: string; size: number; dashed?: boolean }) {
+  const f = frames[kind]
+  return <svg className="sigil" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+    <path d={f.d} fill={frameStyle.fill} stroke={frameStyle.stroke} strokeWidth={frameStyle.strokeWidth} strokeLinejoin={frameStyle.strokeLinejoin} strokeDasharray={dashed ? frameStyle.dash : undefined} />
+    <image href={src} x={f.x} y={f.y} width={f.s} height={f.s} />
+  </svg>
+}
+
+export const Tile = ({ kind, id, size = 40 }: { kind: "workspace" | "room"; id: string; size?: number }) =>
+  <Sigil kind={kind} src={pick(id)} size={size} />
+export const Person = ({ id, size = 32 }: { id?: string; size?: number }) =>
+  <Sigil kind="person" src={pick(id ?? "")} size={size} />
+export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) =>
+  <Sigil kind="leader" src={leader ? sigil(leader.avatar) : vacant} size={size} dashed={!leader} />
 
 /** For what cannot be taken back: the first click asks, the second does it. */
 export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {
