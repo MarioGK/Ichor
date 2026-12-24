@@ -76,7 +76,7 @@ pub fn World.local_project(mut w: World, start: ProjectLaunch) -> Result<str, st
     if !w.settle_workspace(mut q, "", false, false) { return .Err("No access to this workspace.") }
     if w.refusal(q, true) is .Some(why) { w.audit_refused(q, why); return .Err(why.clone()) }
     let before = w.audit_before(q)
-    let answer = w.api_project(q, start.body)?
+    let answer = w.folder_project_request(q, start.body)?
     w.audit_after(q, before, .Done)
     .Ok(answer)
 }
