@@ -47,6 +47,15 @@ pub fn World.scan_forges(mut w: World, only_new: bool) needs { Change } {
 priv fn World.touch_all_forges(mut w: World) { for id in w.workspace_ids() { w.touch("forges:$id") } }
 
 pub fn World.forge_answer(mut w: World, part: str, a: Answer) needs { Change } {
+    if part.starts_with("forge-git:") {
+        let _ = w.seen.remove(part)
+        let id = split_part(part).1
+        let .Some(s) = w.forging.servers.remove(id) else { return }
+        s.result = if a.error.is_empty() { a.text.clone() } else { a.error.clone() }
+        w.forging.servers.insert(id, move s)
+        w.touch_all_forges()
+        return
+    }
     if part.starts_with("forge-install:") {
         let _ = w.seen.remove(part)
         let id = split_part(part).1
@@ -229,6 +238,7 @@ priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, h
         kit.elem(mut h, "strong", [], title)
         kit.elem(mut h, "code", [("class", "grow muted small")], "${p.name} ${p.version}")
         if s.installing.is_empty() && !s.asking { forge_install_button(mut h, host.id, p.name, "Update or repair") }
+        if w.may_use_servers(workspace) { forge_browser_button(mut h, host.id, p.name) }
         if kind.is_some() { if p.accounts.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], if p.problem.is_empty() { "Not signed in" } else { p.problem }) } }
         kit.end(mut h)
         for a in p.accounts {
@@ -239,6 +249,9 @@ priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, h
             kit.elem(mut h, "span", [("class", "grow small")], "${if a.user.is_empty() { "Signed in" } else { a.user }} at ${forge_host(a.web)}${if a.problem.is_empty() { "" } else { ". ${a.problem}" }}")
             if mine { kit.elem(mut h, "span", [("class", "muted small")], "Used by Noe") }
             else if a.problem.is_empty() && p.problem.is_empty() { kit.button(mut h, "forges.take", "Use in Noe", "", .Plain, .Post("/settings/source/take/${host.id}/${p.name}/${topic_word(a.web)}/${topic_word(a.user)}")) }
+            if a.problem.is_empty() && ["gt", "gh", "origin"].contains(p.name) {
+                kit.button(mut h, "forges.git", "Use for Git", "", .Plain, .Sure { url: "/settings/source/git/${host.id}/${p.name}/${topic_word(a.web)}/${topic_word(a.user)}", question: "Configure Git on ${host.name} to use ${p.name} for ${forge_host(a.web)}? This changes the credential helper for everyone using Git on this server." })
+            }
             kit.end(mut h)
         }
         if kind.is_some() && p.accounts.is_empty() && p.problem.is_empty() { kit.elem(mut h, "p", [("class", "muted small")], "Use Sign in above to connect this workspace with a token.") }
@@ -302,6 +315,8 @@ pub fn install_hint(name: str) -> str {
 pub fn World.forge_hosts_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     let ws = q.workspace.clone()
     match q.at(2) {
+        "browser" => .Some(w.forge_browser_login(q))
+        "git" => .Some(w.forge_git_act(q))
         "install" => {
             if !q.can(EVERYTHING) { return .Some(.Say("Only the installation owner can change server programs.")) }
             let id = q.at(3)

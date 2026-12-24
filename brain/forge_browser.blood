@@ -1,0 +1,54 @@
+/// A server sign-in belongs to the owner. The link and code travel on the same private stream as a provider sign-in.
+namespace brain
+
+fn forge_browser_button(mut h: http.HtmlBuf, host: str, program: str) {
+    if !["az", "origin", "cafe", "src", "glab"].contains(program) { return }
+    kit.button(mut h, "forges.browser", "Sign in with $program", "", .Plain, .Sure { url: "/settings/source/browser/$host/$program", question: "Start a sign-in with $program? It will be available to Git and other programs on this server." })
+}
+
+fn World.forge_browser_login(mut w: World, q: Req) -> Reply needs { Change } {
+    let host = q.at(3)
+    let program = q.at(4)
+    if !q.can(EVERYTHING) || !w.is_owner(q.user) || !w.may_use_servers(q.workspace) { return .Missing }
+    if !["az", "origin", "cafe", "src", "glab"].contains(program) { return .Missing }
+    if !w.online(host) { return .Say("This server is disconnected.") }
+    let .Some(kind) = kind_of_program(program) else { return .Missing }
+    let provider = wire.Provider.Other { id: "forge-$program" }
+    let way = forge_traits(kind).home
+    let id = new_id("pty")
+    let old: Vec<str> = []
+    w.terminals.for_each({ key, t => if t.user == q.user && t.host == host { if t.login is .Some(l) { if l.provider == provider { old.push(key.clone()) } } } })
+    for key in old {
+        let _ = w.terminals.remove(key)
+        let _ = w.order(host, .Terminal { id: key.clone(), place: .Login { provider: provider.clone() }, what: .Close })
+    }
+    w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(SignIn { provider: provider.clone(), way: way.clone() }) })
+    let _ = w.order(host, .Terminal { id: id.clone(), place: .Login { provider, way }, what: .Open { cols: 100, rows: 30 } })
+    .Go("/fleet/$host/login/$id")
+}
+
+fn World.forge_browser_page(w: World, host: Host, q: Req, provider: wire.Provider) -> Page {
+    let id = q.at(3)
+    let h = http.HtmlBuf.new()
+    let title = "Sign in with ${provider.name()[6..]} on ${host.name}"
+    bar(mut h, title)
+    kit.button(mut h, "forges.back", "Source control", "left", .Plain, .Go("/settings/source"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap login-page\">")
+    h.safe(w.draw_login(id))
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title, on: ["screen:${sha256(q.user)}:$id"], main: h.finish() }
+}
+
+fn World.forge_git_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(3)
+    let program = q.at(4)
+    let web = from_topic(q.at(5))
+    let user = from_topic(q.at(6))
+    if !q.can(EVERYTHING) || !w.may_use_servers(q.workspace) || !w.online(id) { return .Missing }
+    let .Some(s) = w.forging.servers.get_view(id) else { return .Missing }
+    if !s.programs.any({ p => p.name == program && p.accounts.any({ a => a.web == web && a.user == user && a.problem.is_empty() }) }) { return .Missing }
+    w.look(id, .Packs, .Agent(.ForgeGit { program, web, user }), "forge-git:$id")
+    .Say("Configuring Git…")
+}

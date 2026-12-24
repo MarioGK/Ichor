@@ -603,6 +603,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
         rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
         rule("POST /settings/source/install/*/*", EVERYTHING, "Installed a forge program")
+        rule("POST /settings/source/browser/*/*", EVERYTHING, "Started a forge sign-in on a server")
+        rule("POST /settings/source/git/**", EVERYTHING, "Configured Git for a forge on a server")
         rule("POST /settings/source/**", "accounts.manage", "Changed the sign-ins to forges")
         // Issues.
         rule("GET /issues/**", "threads.read")

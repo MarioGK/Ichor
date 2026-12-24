@@ -40,6 +40,10 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
     let programs = try forge_program_steps(mut b, w, fj, gt)
     b.end_feature(move programs)
 
+    b.feature("A Gitea sign-in for Git on a worker")
+    let git = try forge_git_steps(mut b, w, fj)
+    b.end_feature(move git)
+
     b.feature("A forge that limits requests")
     let limits = try forge_limit_steps(mut b, mut w, fj)
     b.end_feature(move limits)
@@ -57,7 +61,7 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
 
     for f in FORGE_ACCOUNTS {
         b.feature("An account at ${f.0}")
-        let account = try forge_account_steps(mut b, f.0, f.1)
+        let account = try forge_account_steps(mut b, w, f.0, f.1)
         b.end_feature(move account)
     }
 }
@@ -68,10 +72,24 @@ priv const FORGE_ACCOUNTS: [(str, str); 6] = [
     ("GitCafe", "NOE_TEST_GITCAFE_TOKEN_FILE"), ("TanStack Source", "NOE_TEST_TANSTACK_TOKEN_FILE"), ("Cursor Origin", "NOE_TEST_ORIGIN_TOKEN_FILE"),
 ]
 
-priv fn forge_account_steps(mut b: Browser, name: str, variable: str) needs { Drive } fails { Fault } {
-    b.step("Sign in to $name, and write to a repository for tests")?
-    // Nobody has made an account for tests yet. A sign-in of the owner must never be used for writing.
-    fail Fault.Missing("There is no account for tests at $name. Its sign-in, publishing and changes of pull requests are built and have not been tried. $variable is the place for a token.")
+priv fn forge_account_steps(mut b: Browser, w: World, name: str, variable: str) needs { Drive } fails { Fault } {
+    b.step("Check the sign-in at $name with a dedicated test account")?
+    let file = std.sys.Env.var_non_empty(variable) ?? fail Fault.Missing("No dedicated test account for $name ($variable). Sign-in, publishing and pull request changes are unverified.")
+    let token = (std.sys.Fs.read_text(file) ?? "").trim()
+    if token.is_empty() { fail Fault.Missing("The test account file for $name is empty or unavailable.") }
+    for kind in brain.FORGE_KINDS {
+        let t = brain.forge_traits(kind)
+        if t.name != name { continue }
+        b.open("${w.origin}/settings/source")?
+        b.click_for("forges.add", .Text("Sign in to a forge"))?
+        b.choose("forge.kind", t.key)?
+        if kind == .Bitbucket { if std.sys.Env.var_non_empty("NOE_TEST_BITBUCKET_EMAIL") is .Some(mail) { b.fill("forge.mail", mail)? } }
+        b.fill("forge.value", token)?
+        b.click_for("forge.save", .Text("Signed in to ${t.home} as"))?
+        if !w.places_with(token)?.is_empty() || !b.value("forge.value")?.is_empty() { fail Fault.Wrong("$name token was readable after sign-in.") }
+    }
+    b.step("Publish and change pull requests at $name")?
+    fail Fault.Missing("No disposable repository for writing at $name. The journey never changes an existing account's repositories.")
 }
 
 priv fn offer_is(name: str, on: bool) -> str { "document.querySelector('[data-c=\"forges.offer\"][data-kind=\"$name\"]')?.getAttribute('aria-checked') === '$on'" }
@@ -103,7 +121,7 @@ priv fn server_signs_in(w: World, program: str, args: Vec<str>, token: str) need
     let child = std.sys.spawn_stdin(c) catch { e => fail Fault.Wrong("$program does not start: $e") }
     let _ = try child.write_all(std.bytes.of_str("$token\n").view_of())
     let out = child.close() catch { e => fail Fault.Wrong("$program did not end: $e") }
-    if !(out.status is .Code(0)) { fail Fault.Wrong("$program could not sign in: ${out.stderr}") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$program could not sign in.") }
 }
 
 priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
@@ -135,12 +153,19 @@ priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: Forge
     b.step("No token can be read anywhere")?
     for token in [fj.token("ann")?, gt.token("ann")?, fj.token("bob")?] {
         b.wait_for("the page does not have the token", "!document.documentElement.outerHTML.includes(${std.json.encode(token)})")?
-        // The programs keep their own copy in the home folder of the work server.
-        let places = w.places_with(token)?.filter { p => !p.contains("forgejo-cli") && !p.contains("gitea-cli") }
+        let places = w.places_with(token)?
         if !places.is_empty() { fail Fault.Wrong("a token of a forge can be read in ${std.text.join(places, ", ")}") }
     }
     b.proves("t3.forges.settings-page")
     b.proves("t3.forges.tokens")
+}
+
+priv fn forge_git_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Use the worker's gt sign-in for Git at its Forgejo only")?
+    b.open("${w.origin}/settings/source")?
+    b.click_and_answer("forges.git", true, .Text("Git now uses gt for ${fj.web}."), "bob at 127.0.0.1:${fj.port}")?
+    let config = std.sys.Fs.read_text("${w.folder}/workers/.gitconfig") ?? ""
+    if !config.contains(fj.web) || !config.contains("gt") || config.contains(fj.token("bob")?) { fail Fault.Wrong("Git did not get a helper scoped to the Forgejo instance.") }
 }
 
 /// A real Caddy in front of the real Forgejo, as many people have one. It puts the forge below a path, and it can refuse

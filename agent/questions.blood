@@ -36,6 +36,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     }
     if what is .Agent(.Forges) { return std.json.encode(forge_programs(setup)) }
     if what is .Agent(.ForgeInstall { program }) { return forge_install(setup, program)? }
+    if what is .Agent(.ForgeGit { program, web, user }) { return forge_setup_git(setup, program, web, user)? }
     if what is .Agent(.ForgeToken { program, web, user }) { return forge_token(setup, program, web, user)? }
     if what is .StopPort { thread, port } {
         let folder = if std.os.target() is .MacOs { folder_of(setup, place)?.path } else { "" }
