@@ -180,6 +180,7 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     cli_run("cd '$tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode; chmod 500 bin", "the old OpenCode cannot come back")?
     defer { let _ = try move_shell(w, tools, "chmod 700 bin") }
     w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
+    b.open("about:blank")?
     w.restart_brain()?
     w.start_agents_again()?
     b.open("${w.origin}/settings/providers")?

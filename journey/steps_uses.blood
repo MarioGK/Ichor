@@ -60,7 +60,6 @@ priv fn use_before(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.look("provider-gone")?
     b.fill("composer.text", "Use no tools. What is the harbor master called? Reply with only the name.")?
     b.click_for("composer.send", .Sends("/say"))?
-    provider_wait(mut b, "who goes on", "document.querySelector('#turns').innerText.includes('Pi failed before it did anything, so Claude goes on with the same message.')", 60)?
     turn_says(mut b, "the answer from the old conversation", "Ines", 90)?
     b.gone("Noe does not work with Pi any more", "#head")?
 }

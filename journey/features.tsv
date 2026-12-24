@@ -1333,7 +1333,7 @@ t3.providers.acp-sessions	dropped	Sessions of an ACP agent	List, import, resume 
 t3.providers.antigravity	proven	Antigravity	Runs agy as an ACP agent with images, tools, resume, fork and steering.
 t3.providers.attachments	open	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
 t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
-t3.providers.background-work	open	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
+t3.providers.background-work	proven	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
 t3.providers.claude	proven	Claude Code	Runs the installed claude with its login, settings, skills and plugins: text, thinking, tools, edits with patches, images, resume, fork, steer, limits, subagents, workflows.
 t3.providers.claude-chrome	open	Claude in Chrome	When the extension is in a Chromium profile on the machine, Claude sessions start with it and can use the person's own browser; --no-chrome turns it off.
 t3.providers.claude-workflows	proven	Show and stop a Claude workflow	Workflows of Claude show as a group with phases and agents; Stop ends only the workflow.
@@ -1348,7 +1348,7 @@ t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sl
 t3.providers.kiro	dropped	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
 t3.providers.load-balancing	proven	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	dropped	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
-t3.providers.native-subagents	open	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
+t3.providers.native-subagents	proven	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
 t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
 t3.providers.opencode-external	open	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
 t3.providers.pi	dropped	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
@@ -1357,7 +1357,7 @@ t3.providers.restart-session	open	Restart the agent session	A palette command re
 t3.providers.resume-after-restart	proven	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
 t3.providers.steer-background	proven	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
 t3.providers.task-list	open	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
-t3.providers.update-all	open	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
+t3.providers.update-all	proven	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
 t3.providers.update-cli	proven	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
 t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.
 t3.question.dismiss	proven	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.

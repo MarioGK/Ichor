@@ -16,6 +16,9 @@ priv const ASIDE_BYTES: u64 = 4000
 /// Time for Claude Code to go on by itself after its background work is done.
 priv const GO_ON_NS: u64 = 10_000_000_000
 
+/// How often Claude Code is asked to move a command to the background.
+priv const FREE_NS: u64 = 3_000_000_000
+
 /// What a turn has beside itself.
 struct Beside {
     helpers: Map<str, wire.Subagent> = Map.new(),
@@ -36,6 +39,8 @@ struct Beside {
     /// Subagents of Antigravity whose steps are read, and when that was last.
     tales: Map<str, Tale> = Map.new(),
     told_at: u64 = 0,
+    /// When Claude Code was asked last to free its commands, or 0.
+    freed_at: u64 = 0,
     /// The running turn of each subagent of Codex.
     turns: Map<str, str> = Map.new(),
 }
@@ -226,10 +231,19 @@ fn Live.claude_goes_on(mut l: Live) needs { Report } {
 }
 
 /// A command or subagent that the model waits for goes on in the background, so that it reads a new message at once.
-fn Live.claude_frees(mut l: Live) {
+fn Live.claude_frees(mut l: Live) needs { std.sys.Clock } {
     let waits = false
     for id in l.calls.keys_view() { if l.calls.get_view(id) is .Some(i) { if i.kind == .Command || i.tool == "Task" || i.tool == "Agent" { waits = true } } }
-    if waits { l.send(r#"{"type":"control_request","request_id":"noe-free","request":{"subtype":"background_tasks"}} "#.trim().clone()) }
+    if !waits { return }
+    l.beside.freed_at = std.sys.Clock.now()
+    l.send(r#"{"type":"control_request","request_id":"noe-free","request":{"subtype":"background_tasks"}} "#.trim().clone())
+}
+
+/// Claude Code cannot free a command in its first seconds, and says nothing about it. So it is asked again as long as a
+/// message waits to be read.
+fn Live.claude_frees_again(mut l: Live) needs { std.sys.Clock } {
+    if l.beside.freed_at == 0 || std.sys.Clock.now() < l.beside.freed_at + FREE_NS { return }
+    if l.steers.any({ s => s.way == .Sent }) { l.claude_frees() } else { l.beside.freed_at = 0 }
 }
 
 /// A workflow is a subagent with one below it for each of its agents. Their titles begin with their phase.
