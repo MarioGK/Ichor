@@ -397,6 +397,12 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     else if state == .Finished && !w.pref(.Thread(turn.thread.clone()), "mcp.unfinished").is_empty() { w.set_pref(.Thread(turn.thread.clone()), "mcp.unfinished", "") }
     w.end_secret_requests(id)
     for key in w.tool_waits.keys() { if w.tool_waits.get_view(key) is .Some(x) && x.turn == id { let _ = w.tool_waits.remove(key) } }
+    for key in w.new_projects.keys() {
+        if w.connecting.open.get_cloned(key) == .Some(id.clone()) {
+            let _ = w.new_projects.remove(key)
+            let _ = w.connecting.open.remove(key)
+        }
+    }
     for key in w.connecting.open.keys() { if key.starts_with("el_") && w.connecting.open.get_cloned(key) == .Some(id.clone()) { let _ = w.connecting.open.remove(key) } }
     // Text that never finished is kept as it is.
     let open: Vec<(str, Partial)> = []

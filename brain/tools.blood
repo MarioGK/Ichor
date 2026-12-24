@@ -120,7 +120,8 @@ pub fn read_args<T: std.Json>(args: str) -> Result<T, str> {
 pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -> http.Response needs { Change } {
     let .Some(by) = w.caller(token) else { return http.Response.status(401) }
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
-    if !w.turn_rights(turn, by.thread).contains("threads.write") { return http.Response.status(403) }
+    let rights = w.turn_rights(turn, by.thread)
+    if !rights.contains("threads.write") || !rights.contains("threads.read") { return http.Response.status(403) }
     if what == "eager" { return w.mcp_startup(by) }
     if what == "mcp-failure" {
         let issue = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }

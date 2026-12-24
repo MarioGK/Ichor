@@ -228,14 +228,20 @@ priv fn noes_ask_there(mut b: Browser, other: World, model: str) needs { Drive }
 priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
     b.step("The list says when a machine does not answer, and Forget ends the link on both sides")?
     let line = noes_code(mut b, other, "read")?
+    let sessions_here = "[...document.querySelectorAll('[data-c=\"links.end\"]')].map(e => e.getAttribute('data-on:click'))"
+    let before = b.read("JSON.stringify($sessions_here)")?
     b.open("${w.origin}/settings/links")?
     b.fill("links.list", line)?
     b.click_for("links.add", .Text("· Read only ·"))?
+    b.open("${other.origin}/settings/links")?
+    let recent = b.read("$sessions_here.find(s => !$before.includes(s)) || ''")?
+    if recent.is_empty() { fail Fault.Wrong("The new link did not get a session.") }
+    b.open("${w.origin}/settings/links")?
     b.click_and_answer("links.forget", true, .Text("is over on both sides"))?
     b.see("No other Noe is linked.", "#noes")?
     b.cookie(other.origin, "noe_session", other.cookie)?
     b.open("${other.origin}/settings/links")?
-    b.wait_for("the last session is gone over there", "![...document.querySelectorAll('[data-c=\"links.end\"]')].some(e => e.closest('.line').innerText.includes('Read only · used just now'))")?
+    b.wait_for("the specific session is gone over there", "!$sessions_here.includes(${std.json.encode(recent)})")?
 
     // Now the other side ends it.
     let again = noes_code(mut b, other, "read")?

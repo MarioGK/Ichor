@@ -176,7 +176,7 @@ priv fn World.link_redeemed(mut w: World, try_id: str, user: str, workspace: str
         .Ok(x) => {
             let at = now()
             // A second link to the same Noe takes the place of the first one.
-            for old in w.links.rows.values() { if old.url == url && old.workspace == workspace { w.forget_link(old, false) } }
+            for old in w.links.rows.values() { if old.url == url && old.workspace == workspace { w.forget_link(old, true) } }
             let id = new_id("ln")
             w.linking.words.insert(id.clone(), x.0.token.clone())
             w.links.put(Link { id: id.clone(), workspace: workspace.clone(), user: user.clone(), name: x.0.name.clone(), url: url.clone(), sealed: x.1.clone(), level: x.0.level.clone(), made: at, seen: at, asked: at })

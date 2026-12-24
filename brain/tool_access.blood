@@ -23,6 +23,18 @@ pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { st
 
 pub fn tool_name(entry: str) -> str { (try std.json.Cursor.new(entry).str_or("name", "")).ok() ?? "" }
 
+/// Personal preferences belong to the person who actually started this turn. A later participant,
+/// a webhook and an agent finishing work for a parent must never select an account for them.
+priv fn World.personal_tool(w: World, turn: Turn, t: Thread) -> bool needs { std.sys.Clock } {
+    let .Some(user) = w.person_of(turn.tool_session) else { return false }
+    let .Some(prompt) = w.items.find(turn.prompt) else { return false }
+    if prompt.author != .Person || prompt.from != user { return false }
+    for id in w.shown_items(t.id) {
+        if w.items.find(id) is .Some(i) && i.n > prompt.n && i.author == .Person && i.from != user { return false }
+    }
+    true
+}
+
 pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> needs { std.sys.Clock } {
     let .Some(turn) = w.turns.find(by.turn) else { return [] }
     let rights = w.turn_rights(turn, by.thread)
@@ -57,6 +69,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
             "pull_request_create" => rights.contains("git.write")
+            "read_look" | "set_look" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true
         }
         enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full)

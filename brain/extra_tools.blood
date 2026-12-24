@@ -147,7 +147,7 @@ pub fn World.project_initialized(mut w: World, part: str, answer: Answer) needs 
     if t.turn != turn { return }
     if !answer.error.is_empty() { w.finish_pull_call(id, turn, false, answer.error); return }
     let by = Caller { thread: t, turn: turn.clone() }
-    if !answer.text.starts_with("/") || !answer.text.ends_with("/origins/$id.git") || w.allowed_tools(by, [ManageProject.entry()]).is_empty() {
+    if !answer.text.starts_with("/") || !answer.text.ends_with("/origins/$id.git") || !w.turn_rights(x, by.thread).contains("git.write") || w.allowed_tools(by, [ManageProject.entry()]).is_empty() {
         w.finish_pull_call(id, turn, false, "Could not register this repository.")
         return
     }
