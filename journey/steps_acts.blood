@@ -392,9 +392,13 @@ priv fn acts_usage(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/asks")?
     b.press("Control+u")?
     at_page(mut b, "/settings/usage")?
-    for go in [("t", "tokens"), ("c", "cost"), ("Control+Shift+1", "day"), ("Control+Shift+2", "week"), ("Control+Shift+3", "month"), ("Control+Shift+4", "quarter"), ("l", "limits")] {
+    for go in [
+        ("t", "tokens", "Read anew"), ("c", "cost", "Saved by the cache"), ("Control+Shift+1", "day", "In the last 24 hours, by hour"), ("Control+Shift+2", "week", "In the last 7 days, by day"),
+        ("Control+Shift+3", "month", "In the last 30 days, by day"), ("Control+Shift+4", "quarter", "In the last 90 days, by day"), ("l", "limits", "What the bars show"),
+    ] {
         b.press(go.0)?
         b.wait_for("${go.0} shows ${go.1}", "document.querySelector('[data-c=\"usage.${go.1}\"]')?.getAttribute('aria-pressed') === 'true'")?
+        b.wait_for("the page is about ${go.1}", "document.querySelector('#main').textContent.includes('${go.2}') || !!document.querySelector('#main [aria-label=\"${go.2}\"]')")?
     }
     b.proves("t3.keys.usage")
 }

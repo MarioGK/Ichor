@@ -639,6 +639,18 @@ priv fn look_of_terminals(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.look("terminal-settings")?
     b.fill("terminal-look.size", "21")?
     b.click_for("terminal-look.save", .Text("The size goes from 8 to 20."))?
+    b.fill("terminal-look.size", "7")?
+    b.click_for("terminal-look.save", .Any)?
+    b.see("The size goes from 8 to 20.")?
+    for size in ["8", "20"] {
+        open_settings(mut b, "terminal", "/settings/terminal")?
+        b.fill("terminal-look.size", size)?
+        b.click_for("terminal-look.save", .Text("Saved."))?
+        b.open(thread_address(w, "terminal"))?
+        shell_ready(mut b)?
+        b.wait_for("letters of $size pixels", "getComputedStyle(document.querySelector('.terms .screen')).fontSize === '${size}px'")?
+    }
+    open_settings(mut b, "terminal", "/settings/terminal")?
     b.fill("terminal-look.size", "18")?
     b.fill("terminal-look.font", "Courier New")?
     b.click_for("terminal-look.save", .Text("Saved."))?
@@ -647,6 +659,17 @@ priv fn look_of_terminals(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.wait_for("larger letters in the font", "(() => { const s = getComputedStyle(document.querySelector('.terms .screen')); return s.fontSize === '18px' && s.fontFamily.startsWith('\"Courier New\"') })()")?
     shell_run(mut b, "echo \"columns $$(tput cols)\"")?
     b.wait_for("fewer columns for the program", "$SHELL_LINES.some(l => /^columns \\d+$$/.test(l) && Number(l.slice(8)) < 45)")?
+    let paint = "(s => s.color + ' on ' + s.backgroundColor)(getComputedStyle(document.querySelector('.terms .screen')))"
+    let colors: Vec<str> = []
+    for mode in ["Light", "Dark"] {
+        b.open("${w.origin}/settings/look")?
+        b.choose("look.mode", mode)?
+        b.wait_for("the page is $mode", "document.documentElement.dataset.shown === '${std.text.lower(mode)}'")?
+        b.open(thread_address(w, "terminal"))?
+        shell_ready(mut b)?
+        colors.push(b.read(paint)?)
+    }
+    if colors[0] == colors[1] { fail Fault.Wrong("The terminal has the same colors in the light and the dark theme: ${colors[0]}") }
     b.proves("t3.terminal.font")
     b.proves("t3.appearance.font-terminal")
 

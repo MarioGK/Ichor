@@ -20,7 +20,7 @@ pub fn places_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.end_feature(move home)
 
     b.feature("Saved views")
-    let views = try places_views(mut b, w)
+    let views = try places_views(mut b, w, south)
     b.end_feature(move views)
 
     b.feature("Search in Settings")
@@ -77,7 +77,7 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.proves("old.nav.unknown-page")
 }
 
-priv fn places_views(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn places_views(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
     b.step("Save a thread as a view, open it from the list, and take it out")?
     b.open("${w.origin}/t/th_talk_04")?
     views(mut b)?
@@ -95,7 +95,14 @@ priv fn places_views(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Save this page", "#matches")?
     b.wait_for("the list is empty", "!document.querySelector('[data-c=\"palette.view\"]')")?
     b.press("Escape")?
-    b.proves("old.nav.saved-views")
+
+    b.step("A project is a view too, also after a reload")?
+    b.open("${w.origin}$south")?
+    views(mut b)?
+    b.click_for("palette.keep-view", .Text("View saved."))?
+    b.open("${w.origin}/asks")?
+    views(mut b)?
+    b.pick("palette.view", "South pier", .Page(south))?
 }
 
 priv fn views(mut b: Browser) needs { Drive } fails { Fault } {
@@ -163,6 +170,13 @@ priv fn places_recent(mut b: Browser, w: World, south: str) needs { Drive } fail
     b.wait_for("the other workspace has its own recent places", "document.querySelector('#matches .item') && !$paths.some(path=>${std.json.encode(expected)}.includes(path))")?
     b.press("Escape")?
     b.proves("old.nav.palette-recents")
+
+    b.step("Views belong to their workspace")?
+    here_is(mut b, "Dry dock")?
+    views(mut b)?
+    b.wait_for("no view of the other workspace", "!document.querySelector('[data-c=\"palette.view\"]')")?
+    b.press("Escape")?
+    b.proves("old.nav.saved-views")
 }
 
 priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
