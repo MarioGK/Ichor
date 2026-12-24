@@ -1,10 +1,29 @@
 /// The last check belongs to a particular plan. Neither its author nor the lead can sign it off.
 namespace brain
 
+priv fn World.quest_bot_default(w: World, workspace: str) -> str {
+    for m in w.menu_models(workspace) { if m.provider == .Claude && m.id == "opus" { return m.key.clone() } }
+    ""
+}
+
+/// The server must actually offer the alternative. Respect the workspace's configured fallback first.
+priv fn World.quest_alternative(w: World, t: Thread, host: Host) -> Option<(wire.Provider,str)> needs { std.sys.Clock } {
+    let chosen = w.free_model(t.workspace, t.provider) ?? ""
+    let menu = w.menu_models(t.workspace)
+    for prefer in [true,false] {
+        for m in menu {
+            if (prefer && m.key != chosen) || m.provider == t.provider { continue }
+            if !w.offers_on(host,t.workspace).any({ o => o.provider == m.provider && o.signed_in && o.models.contains(m.id) }) { continue }
+            if w.all_used_up(t.workspace,m.provider,m.id).is_none() { return .Some((m.provider.clone(),m.id.clone())) }
+        }
+    }
+    .None
+}
+
 /// Heartbeats can be several seconds behind a burst of new assignments.
-priv fn World.quest_load(w: World, host: str) -> u64 {
+priv fn World.quest_load(w: World, host: str, placing: bool = false) -> u64 {
     let active: u64 = 0
-    w.threads.rows.for_each({ _, t => if t.host == host && !t.turn.is_empty() && t.state == .Running { active += 1 } })
+    w.threads.rows.for_each({ _, t => if t.host == host && !t.turn.is_empty() && (t.state == .Running || (placing && t.state == .Queued && !t.task.is_empty())) { active += 1 } })
     match w.loads.get_view(host) { .Some(load) => std.num.max(load.turns, active), .None => active }
 }
 
@@ -16,11 +35,10 @@ priv fn World.checked_task(w: World, t: Task) -> bool {
         t.evidence.any({ e => e.kind != "answer" && !e.text.trim().is_empty() })
 }
 
-priv fn World.quest_proven(w: World, m: Mission, all: Vec<Task>) -> bool {
+priv fn World.quest_checked(w: World, m: Mission, all: Vec<Task>) -> bool {
     if m.state != .Running || (m.large && !m.approved) || m.whole.is_empty() { return false }
     let .Some(whole) = w.tasks.find(m.whole) else { return false }
     if !whole.integration || whole.mission != m.id || whole.after.is_empty() || !w.checked_task(whole) { return false }
-    if !m.project.is_empty() && (m.delivered.is_empty() || m.delivered != whole.revision_data.commit) { return false }
     let count: u64 = 0
     for t in all {
         if t.state == .Dropped || t.id == m.whole { continue }

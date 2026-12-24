@@ -329,6 +329,7 @@ priv fn let_go(by: Caller, t: Task) -> Option<str> {
     if t.thread != by.thread.id { return .Some("Another conversation works on this task now. End your turn.") }
     if t.state == .Done || t.state == .Dropped { return .Some("This task is over. End your turn.") }
     if t.state == .Checking { return .Some("The task is being checked. End your turn.") }
+    if t.state != .Running { return .Some("This task is no longer running. End your turn.") }
     .None
 }
 
@@ -422,7 +423,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
 }
 
 priv const LEAD: str = """
-    You lead a mission in Noe. The first message says what the person wants. You plan it with the `noe` tools and see it through. You do not do the tasks yourself.
+    You lead a quest in Noe. Plan the requested outcome with the `noe` tools and see it through. Never do the tasks yourself.
 
     How it works:
     - Call `plan_mission` in your first turn. Do not ask first, unless the person wants that. Write down what you assume in the outcome. The person can change everything while it runs.
@@ -436,7 +437,7 @@ priv const LEAD: str = """
     """
 
 priv const WORKER: str = """
-    You do one task of a mission in Noe. The message has the task, and says when it is done.
+    You do one task of a quest in Noe. The message has the task and the acceptance test.
 
     - Do this task and nothing else. Other tasks have their own workers.
     - When it is done, prove it: call `add_evidence` of the `noe` tools for each proof, such as a command with its real output, a path or a commit. Then call `finish_task`.

@@ -69,16 +69,14 @@ priv fn World.did_something(w: World, turn: Turn) -> bool {
 }
 
 /// Who goes on with the message of a turn that failed at once, or nobody.
-pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> {
+pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> needs { std.sys.Clock } {
     // Without its folder no provider can work.
     if end.missing { return .None }
     if end.result == .Quota && !end.cut_off {
         let t = w.threads.rows.get_cloned(turn.thread)?
         if t.task.is_empty() || t.hush == .Stopped || w.pref(.Thread(t.id.clone()), "fallback.prompt") == turn.prompt { return .None }
         let host = w.hosts.rows.get_cloned(turn.host)?
-        let next = w.other_model(t.workspace, host, turn.provider, turn.model)?
-        if next.0 != turn.provider { return .Some(next) }
-        return .None
+        return w.quest_alternative(t, host)
     }
     if end.result != .Failed || end.cut_off || w.did_something(turn) { return .None }
     let t = w.threads.rows.get_cloned(turn.thread)?
@@ -99,6 +97,7 @@ pub fn World.fall_back(mut w: World, turn: Turn, next: (wire.Provider, str)) nee
     w.set_pref(.Thread(t.id.clone()), "fallback.prompt", turn.prompt)
     let was = w.provider_title(turn.provider)
     if !w.change_provider(t, next.0, next.1).is_empty() { return }
+    if !t.task.is_empty() { w.set_pref(.Thread(t.id.clone()), "account.profile", "") }
     w.tell_thread(t.id, "$was is unavailable, so ${w.provider_title(next.0)} goes on with the same message.")
     let _ = w.turns.edit(turn.id, { mut x => x.provider = next.0.clone(); x.model = next.1.clone() })
     w.retry_later(t.id, turn.id, 0)

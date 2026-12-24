@@ -132,6 +132,7 @@ pub fn World.peer(w: World, by: Caller, id: str) -> Result<Thread, str> {
 priv fn World.open_peer(w: World, by: Caller, id: str) -> Result<Thread, str> {
     let t = w.peer(by, id)?
     if t.id == by.thread.id { return .Err("This is your own conversation.") }
+    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
     if w.is_helper(t.id) { return .Err("The provider leads this subagent. It takes no messages.") }
     if w.is_room(t.id) { return .Err("This is a room. Only people write there.") }
     .Ok(t)

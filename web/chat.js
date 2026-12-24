@@ -145,7 +145,7 @@
     document.querySelector('[data-c="message.prompt-link"]').hidden = !picked.dataset.own
     const steps = Number(picked.dataset.steps), mission = document.querySelector('[data-c="message.mission"]')
     mission.hidden = !steps
-    mission.querySelector('span').textContent = `Make it a mission with ${steps} tasks`
+    mission.querySelector('span').textContent = `Make it a quest with ${steps} tasks`
     speakWord()
   }, true)
 

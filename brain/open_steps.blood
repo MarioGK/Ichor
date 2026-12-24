@@ -71,12 +71,12 @@ pub fn World.mission_from_message(mut w: World, q: Req, t: Thread) -> Reply need
     if i.thread != t.id || i.author != .Person || i.kind != .Text { return .Missing }
     let (steps, in_order) = steps_in(i.text)
     if steps.is_empty() { return .Say("This message has no list of steps.") }
-    if steps.len() > 40 { return .Say("This message has ${steps.len()} steps. A mission begins with 40 at most.") }
+    if steps.len() > 40 { return .Say("This message has ${steps.len()} steps. A quest begins with 40 at most.") }
     let id = w.start_mission(q.user, NewMission { goal: i.text.clone(), workspace: t.workspace.clone(), bot: t.bot.clone(), project: t.project.clone(), model: model_key(t.provider, t.model) })
     w.revise(id, "", q.user, "Took ${steps.len()} tasks from a message.")
     let before = ""
     for s in steps {
-        let row = PlanRow { id: "", title: short(one_line(s), 160), detail: if s.len() > 160 { s.clone() } else { "" } }
+        let row = PlanRow { id: "", title: short(one_line(s), 160), detail: if s.len() > 160 { s.clone() } else { "" }, done_when: "Verify the requested outcome and record the test and output: $s" }
         if in_order && !before.is_empty() { row.after = [before.clone()] }
         before = w.put_task(id, row)
     }

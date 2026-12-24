@@ -81,7 +81,8 @@ priv fn deliver_quest(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, 
     let main = quest_main(setup, path, url)?
     if quest_head(setup, path)? != commit { fail Refused { text: "The checked worktree changed before delivery." } }
     if main != commit {
-        if pushed || main != base || !git_ok(setup, path, ["merge-base", "--is-ancestor", main.clone(), commit.clone()]) { fail Refused { text: "Main changed. Check the combined work again." } }
+        if !pushed && main != base { return wire.QuestResult { base: main } }
+        if pushed || !git_ok(setup, path, ["merge-base", "--is-ancestor", main.clone(), commit.clone()]) { fail Refused { text: "Main changed. Check the combined work again." } }
         let _ = git(setup, path, ["push", "origin", "${commit}:refs/heads/main"])?
         if quest_main(setup, path, url)? != commit { fail Refused { text: "Main does not contain the tested commit at its tip." } }
     }

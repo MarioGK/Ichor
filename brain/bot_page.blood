@@ -124,7 +124,7 @@ priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.dialog(mut h, "new-bot", "New bot")
     kit.form_open(mut h, "bot-new", "/b/new")
-    w.inputs(mut h, "bot-new", BotForm {}, q.workspace, "", "")
+    w.inputs(mut h, "bot-new", BotForm { model: w.quest_bot_default(q.workspace) }, q.workspace, "", "")
     kit.form_end(mut h, "bot-new", "Create bot")
     kit.end(mut h)
     if q.asked("new") == "1" { kit.elem(mut h, "span", [("data-init", "document.getElementById('new-bot').showPopover()")], "") }

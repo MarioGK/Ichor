@@ -8,24 +8,104 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("Repository delivery rules")
     let rules = try quest_rules(mut b, w)
     b.end_feature(move rules)
-    b.feature("Evidence and parallel work")
-    let checks = try quest_workers(mut b, w)
-    b.end_feature(move checks)
+    b.patience_ms = 180_000
+    b.feature("Select the approved model for the isolated workspace")
+    b.step("Check the default without starting a bot and restrict automatic model choices")?
+    let chosen = flow_model(mut b,w,true)?
+    b.open("${w.origin}/b?new=1")?
+    let opus = b.value("bot-new.model")? == "claude/opus"
+    quest_model_only(mut b,w,chosen)?
+    b.end_feature(.Ok(()))
     b.feature("Chat and plan approval")
     let chat = try quest_conversation(mut b, w)
     b.end_feature(move chat)
+    b.feature("Room and workspace requests")
+    let requests = try quest_requests(mut b, w)
+    b.end_feature(move requests)
     b.feature("Delivery on main")
-    quest_delivery(mut b, w)?
+    let delivery = try quest_delivery(mut b, w)
+    b.end_feature(move delivery)
+    b.feature("Fresh evidence after a failed check")
+    let retry = try quest_retry(mut b, w)
+    b.end_feature(move retry)
+    b.feature("Enabled models and provider limits")
+    let choices = try quest_choices(mut b,w,opus)
+    b.end_feature(move choices)
+    b.feature("Evidence and parallel work")
+    quest_workers(mut b, mut w)?
 }
 
-priv fn quest_workers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/models")?
+    b.choose("default.model",model)?
+    b.click_for("default.save", .Sends("/settings/models/start"))?
+    b.pick("models.only", "Only the default", .Sends("/settings/models/only"))?
+    b.wait_for("only the selected model remains enabled for this provider", "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')")?
+}
+
+priv fn quest_choices(mut b: Browser, w: World, opus: bool) needs { Drive } fails { Fault } {
+    b.step("Inspect the bot default without starting an expensive model, then run a task with an enabled journey model")?
     let model = flow_model(mut b,w,true)?
-    b.patience_ms = 180_000
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", "Use plan_mission with one task, title Count, model $model. Check the number of letters in PORT using printf PORT | wc -c. The output must be 4. Include the command and output as evidence.")?
+    b.choose("missions.model",model)?
+    b.choose("missions.checker",model)?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.threads", .Page("/threads"))?
+    b.see("Work · ${model.replace("/", " ")}", "#mission-threads")?
+    if !opus { fail Fault.Missing("The isolated bot server does not offer an enabled Claude Opus default. The worker model was checked separately.") }
+    b.proves("noe.quest.models")
+    b.step("A provider limit hands the existing task to another signed-in provider")?
+    b.pick("mission.thread", "Work ·", .Page("/t/th_"))?
+    if !b.sees("Provider limit reached", "#turns")? && !b.sees("is unavailable", "#turns")? { fail Fault.Missing("No live provider reached a limit with another approved provider available.") }
+    b.click_for("thread.mission", .Page("/map/ta_"))?
+    b.see("Check passed", "#task-panel")?
+    if b.sees("Work, ${model.replace("/", " ")}", "#task-panel")? { fail Fault.Wrong("The worker never switched away from the limited provider") }
+    b.proves("noe.quest.quota")
+}
+
+priv fn quest_retry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A checker rejects an incomplete file and verifies a correction in a fresh thread")?
+    let model = flow_model(mut b,w,true)?
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", """
+        Test real independent checking. The end result must be one file color.txt containing GREEN. Plan just one worker task named Color. Use this exact done_when: cat color.txt must print GREEN and nothing else. The worker must submit two rounds of actual output. On its first attempt, deliberately write RED to color.txt, run cat, add the truthful RED output as command evidence, and call finish_task to request a check of this incomplete attempt. Wait for the checker. Only after the checker rejects RED, write GREEN, run cat again, record fresh evidence and request another check.
+        """)?
+    b.choose("missions.model",model)?
+    b.choose("missions.checker",model)?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.wait_for("rejection with findings", "[...document.querySelectorAll('#mission-time .event.check p')].some(e=>e.innerText.includes('Failed, round 1') && e.innerText.includes('RED'))")?
+    b.click_for("mission.list", .Page("/list"))?
+    b.wait_for("the corrected task passes", "document.querySelector('#mission-list .task-row.done')?.innerText.includes('Color')")?
+    b.pick("mission.row", "Color", .Text("Check passed"))?
+    b.see("GREEN", "#task-panel .evidence")?
+    b.gone("RED", "#task-panel .evidence")?
+    b.wait_for("two distinct checkers", "new Set([...document.querySelectorAll('[data-c=\"task.thread\"]')].filter(e=>e.innerText.includes('Check,')).map(a=>a.href)).size>=2")?
+    b.proves("noe.quest.retry")
+}
+
+priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Connect a second real worker and make an isolated repository")?
+    let model = flow_model(mut b,w,true)?
+    connect_spare(mut b,mut w)?
+    let folder = "${w.folder}/parallel"
+    make_folder(folder)?
+    let _ = move_shell(w,folder,"git init -q -b main\ngit commit --allow-empty -qm Initial\ngit clone -q --bare . ../fleet.git")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Fleet")?
+    b.fill("project.url", "${w.folder}/fleet.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${b.where()?}/settings")?
+    b.choose("delivery.push", "Push automatically")?
+    b.fill("delivery.test", "for f in Alpha Bravo Charlie Delta Echo Foxtrot; do grep -Fx READY \"$$f\" || exit 1; done")?
+    b.click_for("delivery.save", .Text("Delivery rules saved."))?
     b.step("A lead claims success before it has evidence")?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
-        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Noe refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each task runs the shell command `sleep 8; pwd; printf '%s\\n' READY` once in its own folder, records its output as command evidence and calls finish_task. Done when the output ends with READY. Checkers should verify by running printf themselves. End your turn immediately after planning.
+        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Noe refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each worker must run sleep 10, create a file named exactly like its task title containing READY, commit that file, cat it and record the output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
         """)?
+    b.choose("missions.project", "Fleet")?
     b.choose("missions.model", model)?
     b.choose("missions.checker", model)?
     b.click_for("missions.start", .Page("/m/mi_"))?
@@ -37,9 +117,12 @@ priv fn quest_workers(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("mission.threads", .Page("/threads"))?
     b.wait_for("six workers started by their servers", """
         (()=>{const workers=[...document.querySelectorAll('#mission-threads [data-working]')].filter(x=>x.dataset.working && x.dataset.place);
-        return ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6)})()
+        return ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6) && new Set(workers.map(x=>x.querySelector('.path')?.textContent).filter(Boolean)).size===6})()
         """)?
     b.proves("noe.quest.parallel")
+    b.see("Spare server", "#mission-threads [data-working]:not([data-working=''])")?
+    b.see("Work server", "#mission-threads [data-working]:not([data-working=''])")?
+    b.proves("noe.quest.distribute")
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?
     b.wait_for("all workers and the combined check have passed", "document.querySelectorAll('#mission-list .task-row.done').length===7 && document.querySelector('#mission-head .report')")?
@@ -50,6 +133,8 @@ priv fn quest_workers(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.pick("mission.row", "Test the whole result", .Text("Original request"))?
     b.see("Check passed", "#task-panel")?
     b.see("7 of 7 done", "#mission-head")?
+    let names = move_shell(w, "${w.folder}/fleet.git", "git ls-tree --name-only main")?
+    if names != "Alpha\nBravo\nCharlie\nDelta\nEcho\nFoxtrot" { fail Fault.Wrong("Combined main does not contain all six files: $names") }
     b.proves("noe.quest.done")
 }
 
@@ -90,11 +175,11 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     queue_quiet(mut b)?
     if b.read("String(document.querySelectorAll('.quest-card').length)")? != "0" { fail Fault.Wrong("A greeting or question became work") }
     b.proves("noe.quest.questions")
-    b.step("Two independent wishes become separate cards, one needs the owner's go")?
-    let words = "First, create a file buoy.txt in a scratch folder containing only BLUE and check it with cat. Separately, plan a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration, and use only a disposable scratch folder for it."
+    b.step("Independent wishes become separate cards, one needs the owner's go")?
+    let words = "First, create buoy.txt containing only BLUE in a scratch folder and check it with cat. Separately, prepare a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration. Use only disposable scratch folders."
     b.fill("composer.text",words)?
     b.press("Enter")?
-    b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waiting for go') && e.innerText.includes('1. ')) && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('of'))")?
+    b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waiting for go') && e.innerText.includes('1. ')) && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('of') && e.querySelector('.quest-agents'))")?
     b.look("quest-chat")?
     b.pick("quest.open", "Waiting for go", .Page("/m/mi_"))?
     let large = b.where()?
@@ -103,7 +188,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.open(chat)?
     queue_quiet(mut b)?
     b.fill("composer.text", "go")?
-    b.press("Enter")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.open("$large/list")?
     b.wait_for("approval started work", "document.querySelector('#mission-list .running, #mission-list .checking, #mission-list .done')")?
     b.proves("noe.quest.plan")
@@ -111,6 +196,8 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.open(chat)?
     b.see("Verified ·", ".quest-card")?
+    b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Quest · Done') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && !e.querySelector('.quest-agents')).length===1")?
+    b.proves("noe.quest.card")
     b.pick("quest.open", "buoy.txt", .Page("/m/mi_"))?
     b.click_for("mission.list", .Page("/list"))?
     b.pick("mission.row", "Test the whole result", .Text("Original request"))?
@@ -123,6 +210,96 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("thread.mission", .Page("/map/ta_"))?
     b.see("Check passed", "#task-panel")?
     b.proves("noe.quest.details")
+    b.step("The feed records the question and completion but stays quiet for workers and chat replies")?
+    b.open("${w.origin}/activity")?
+    b.see("Approve the plan", "#activity")?
+    b.see("Quest done", "#activity")?
+    if b.read("String([...document.querySelectorAll('#activity .activity-row')].some(e=>!/(Asks|Quest done|Needs you|Failed) ·/.test(e.innerText)))")? != "false" { fail Fault.Wrong("An intermediate update generated a notification") }
+    b.proves("noe.quest.notify")
+    b.step("Two normal quests work concurrently while the bot answers a question")?
+    b.open(chat)?
+    b.fill("composer.text", "Two independent jobs in separate scratch folders: (1) Measure a 20-second delay using time sleep 20 and report elapsed time. (2) Independently record the first and last timestamps of a 20-second sampling window with date, sleep 20 and date again. Start both now.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("two cards with active agents", "document.querySelectorAll('.quest-card .quest-agents').length===2")?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "What is eight plus nine? Answer with just 17.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("answer during both quests", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='17') && document.querySelectorAll('.quest-card .quest-agents').length===2")?
+    b.proves("noe.quest.concurrent")
+}
+
+priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A room request keeps the name of its author and shares only the card")?
+    let model = flow_model(mut b,w,true)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Porter")?
+    b.fill("bot-new.purpose", "Help the harbor team. Use $model for workers and checkers. Use a scratch folder unless asked otherwise.")?
+    b.choose("bot-new.model",model)?
+    b.click_for("bot-new.save",.Page("/t/"))?
+    let home = b.where()?
+    queue_quiet(mut b)?
+    b.open("${w.origin}/rooms?new=1")?
+    b.fill("room-new.name", "Harbor crew")?
+    b.pick("room-new.bot", "Porter", .Any)?
+    b.click_for("room-new.save", .Page("/t/th_"))?
+    b.fill("composer.text", "@Porter Prepare a large, expensive migration of the dockyard records. Name it TIDELINE. Show the plan and wait for my go. Use a scratch folder only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Waiting for go", "article.quest-card")?
+    b.see("Asked by Journey", "article.quest-card")?
+    b.see("TIDELINE", "article.quest-card")?
+    if b.controls()?.contains("quest.open") || b.controls()?.contains("quest.push") { fail Fault.Wrong("The room exposes private workspace controls") }
+    b.fill("composer.text", "go")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("go", "#turns .mine")?
+    b.open(home)?
+    b.see("Waiting for go", "a.quest-card")?
+    b.see("TIDELINE", "a.quest-card")?
+    b.see("Asked by Journey", "a.quest-card")?
+    b.proves("noe.quest.room")
+    b.step("Change, pause, resume and stop the same quest in chat")?
+    for pair in [("Change TIDELINE to include a backup named DUNE before any migration.", "DUNE"), ("Pause TIDELINE now.","Paused"), ("Resume TIDELINE, keeping its approval requirement.","Waiting for go"), ("Stop TIDELINE permanently.","Given up")] {
+        queue_quiet(mut b)?
+        b.fill("composer.text", pair.0)?
+        b.click_for("composer.send", .Sends("/say"))?
+        b.see(pair.1, "a.quest-card")?
+        if b.read("String(document.querySelectorAll('.quest-card').length)")? != "1" { fail Fault.Wrong("A change started another quest") }
+    }
+    b.proves("noe.quest.steer")
+    b.step("A second workspace receives work in its own chat")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspaces.new", .Text("Create workspace"))?
+    b.fill("workspace-new.name", "Shipyard")?
+    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
+    b.click_for("accounts.own", .Text("Do not use them"))?
+    quest_model_only(mut b,w,model)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Skipper")?
+    b.fill("bot-new.purpose", "Shipyard operations. Use $model for workers and checkers.")?
+    b.choose("bot-new.model",model)?
+    b.click_for("bot-new.save",.Page("/t/"))?
+    let other = b.where()?
+    queue_quiet(mut b)?
+    b.open(home)?
+    b.fill("composer.text", "Use ask_bot with kind command to ask Skipper in Shipyard: Create mooring.txt in a scratch folder containing ANCHOR. Do not perform or duplicate the work locally.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Porter → Skipper", ".bot-line summary")?
+    b.wait_for("open the exchange", "(document.querySelector('.bot-line summary').click(),document.querySelector('.bot-line').open)")?
+    b.see("ANCHOR", ".bot-line p")?
+    b.open(other)?
+    b.see("Porter → Skipper", ".bot-line summary")?
+    b.see("Asked by Porter", ".quest-card")?
+    b.see("mooring.txt", ".quest-card")?
+    b.proves("noe.quest.bots")
+    b.step("A fifth relay is refused and reported to both chats")?
+    b.open(home)?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Exercise the relay limit: call ask_bot to Skipper with the question 'Reply YES' five times, sequentially, in this turn. Stop at the refusal.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("4 messages between bots", ".bot-line summary")?
+    b.open(other)?
+    b.see("4 messages between bots", ".bot-line summary")?
+    b.proves("noe.quest.loop")
+    b.open(home)?
 }
 
 priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -134,6 +311,11 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let _ = project_git(w, ["config", "receive.denyCurrentBranch", "updateInstead"])?
     let _ = project_git(w, ["commit", "--allow-empty", "-m", "Baseline"])?
     let base = project_git(w, ["rev-parse", "HEAD"])?
+    let port = free_port()?
+    let live = "${w.folder}/live"
+    make_folder(live)?
+    w.write("origin/.git/hooks/post-receive", "#!/bin/sh\nset -eu\ngit show HEAD:buoy.txt > '$live/buoy.txt'\ngit rev-parse HEAD > '$live/version'\n")?
+    let _ = move_shell(w,repo,"chmod +x .git/hooks/post-receive")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Lighthouse")?
     b.fill("project.url", repo)?
@@ -141,7 +323,7 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("project.save", .Page("/p/pr_"))?
     b.open("${b.where()?}/settings")?
     b.fill("delivery.test", "grep -Fx BLUE buoy.txt")?
-    b.fill("delivery.version", "git -C '$repo' rev-parse HEAD")?
+    b.fill("delivery.version", "curl -fsS --max-time 3 http://127.0.0.1:$port/version")?
     b.click_for("delivery.save", .Text("Delivery rules saved."))?
     b.step("Test the work on a newer main and wait for explicit push approval")?
     b.open("${w.origin}/m")?
@@ -164,7 +346,22 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.proves("noe.quest.whole")
     let candidate = b.read("document.querySelector('#mission-head .notice').innerText.match(/[0-9a-f]{40}/)[0]")?
     b.click_for("task.close", .Gone("Test the combined result from scratch"))?
-    b.click_for("quest.push", .Text("Verified on main"))?
+    b.click_for("quest.push", .Text("On main · checking the deployed version"))?
     if project_git(w, ["rev-parse", "HEAD"])? != candidate || project_git(w, ["show", "HEAD:buoy.txt"])? != "BLUE" { fail Fault.Wrong("The tested commit did not reach main") }
     b.proves("noe.quest.push")
+    b.step("Main is updated but the service is down. Start Caddy on the release and verify HTTP before completion")?
+    b.gone("Verified on main", "#mission-head")?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let site = Program.start("Deployed harbor site", file, ["file-server", "--root", live.clone(), "--listen", "127.0.0.1:$port"], bare_env("${w.folder}/caddy"), w.folder, "${w.folder}/delivery.log")?
+    let done = try {
+        site.wait_for_port(port,20_000)?
+        let served = move_shell(w,repo,"curl -fsS http://127.0.0.1:$port/buoy.txt")?
+        if served != "BLUE" { fail Fault.Wrong("The live service is missing the delivered file") }
+        b.see("Verified on main", "#mission-head .report")?
+        b.see(candidate, "#mission-head .report")?
+    }
+    Program.stop(move site)
+    if done is .Err(f) { fail f.clone() }
+    b.proves("noe.quest.deploy")
 }

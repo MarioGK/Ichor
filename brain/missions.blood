@@ -14,6 +14,7 @@ priv const QUOTA_MS: u64 = 1_800_000
 pub struct NewMission {
     pub goal: str,
     pub original: str = "",
+    pub requested_by_turn: str = "",
     pub requester: str = "",
     pub room: str = "",
     pub large: bool = false,
@@ -44,7 +45,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
-        original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requester: n.requester.clone(), room: n.room.clone(), large: n.large,
+        original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requested_by_turn: n.requested_by_turn.clone(), requester: n.requester.clone(), room: n.room.clone(), large: n.large,
         id: id.clone(), workspace, title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
         playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
     })
@@ -337,12 +338,12 @@ priv fn is_ready(t: Task, all: Vec<Task>) -> bool {
 
 /// Starts what can start. A task that goes on is first, because its worker already knows the work.
 priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
-    if m.state != .Running || (m.large && !m.approved) { return }
+    if m.state != .Running || (m.large && !m.approved) || !m.problem.is_empty() { return }
     let all = w.tasks_of(m.id)
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
         for t in all {
-            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on { continue }
+            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on || w.is_busy(t.thread) { continue }
             if t.person {
                 w.needs_person(t, "This is yours to do.")
                 continue
@@ -573,13 +574,14 @@ priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
     w.tell_lead(m.id, text)
 }
 
-priv fn World.set_problem(mut w: World, mission: str, why: str) needs { Change } {
+priv fn World.set_problem(mut w: World, mission: str, why: str, push: str = "") needs { Change } {
     let was = match w.missions.find(mission) { .Some(m) => !m.problem.is_empty(), .None => false }
-    let _ = w.missions.edit(mission, { mut x => x.problem = why.clone() })
+    let _ = w.missions.edit(mission, { mut x => x.problem = why.clone(); x.push_request = push.clone() })
     if was != !why.is_empty() { if why.is_empty() { w.milestone_mission(mission, "workflow.run_resumed", []) } else { w.milestone_mission(mission, "workflow.run_paused", [("reason", why.clone())]) } }
     if why.is_empty() { w.touch_mission(mission) } else {
-        w.note(mission, "", "question", "noe", why)
-        w.activity_mission(mission, "", .Blocked, why)
+        let question = !push.is_empty()
+        w.note(mission, "", if question { "question" } else { "failure" }, "noe", why)
+        w.activity_mission(mission, "", if question { .Blocked } else { .Failure }, why)
     }
 }
 
@@ -594,7 +596,11 @@ pub fn results_of(all: Vec<Task>) -> str {
 
 priv fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
     let .Some(current) = w.missions.rows.get_cloned(id) else { return }
-    if !w.quest_proven(current, w.tasks_of(id)) { return }
+    if !w.quest_checked(current, w.tasks_of(id)) { return }
+    if !current.project.is_empty() {
+        let .Some(whole) = w.tasks.find(current.whole) else { return }
+        if current.delivered.is_empty() || current.delivered != whole.revision_data.commit { return }
+    }
     let at = now()
     let _ = w.missions.edit(id, { mut m =>
         m.state = .Done

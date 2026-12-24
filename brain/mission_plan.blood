@@ -42,6 +42,7 @@ pub fn World.revise(mut w: World, mission: str, task: str, by: str, text: str) n
         x.whole = ""
         x.delivered = ""
         x.push_ok = ""
+        x.push_request = ""
         x.pushed_at = 0
         x.probe_at = 0
         x.report = ""
@@ -109,7 +110,7 @@ pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
         x.place = row.place
     })
     w.touch_mission(t.mission)
-    if t.state == .Done || t.state == .Dropped || (t.state == .Planned && !other_worker) { return }
+    if t.state == .Done || t.state == .Dropped || (t.state == .Planned && t.thread.is_empty() && !other_worker) { return }
     // It never ran, so there is nothing to start again. It keeps waiting for its time or its mission.
     if t.state == .Waiting && t.wait != .Lead && t.thread.is_empty() { return }
     if other_worker || other_text || old.after != row.after {
@@ -191,6 +192,7 @@ pub fn World.undo_plan(mut w: World, e: TaskEvent, by: str) -> bool needs { Chan
     w.revise(e.mission, "", by, "Went back to the plan before revision ${e.revision}.")
     let _ = w.missions.edit(e.mission, { mut m => m.outcome = copy.outcome.clone() })
     for t in w.tasks_of(e.mission) {
+        if t.integration || t.state == .Done { continue }
         let old: Option<PlanRow> = .None
         for r in copy.tasks { if r.id == t.id { old = .Some(r.clone()) } }
         let .Some(row) = old else {
@@ -224,7 +226,9 @@ pub fn World.move_task(mut w: World, t: Task, up: bool, by: str) -> bool needs {
 /// Makes a running thread the work of a new task.
 pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, by: str) -> Result<str, str> needs { Change } {
     let .Some(th) = w.threads.rows.get_cloned(thread) else { return .Err("Choose a thread.") }
-    if w.missions.find(mission) is .Some(m) { if m.workspace != th.workspace { return .Err("Choose a thread.") } }
+    if w.missions.find(mission) is .Some(m) {
+        if m.workspace != th.workspace || is_at_home(th) || (!th.project.is_empty() && th.project != m.project) { return .Err("Choose a worker thread in this workspace and repository.") }
+    }
     if w.mission_of(th).is_some() { return .Err("This thread already belongs to a mission.") }
     w.revise(mission, "", by, "Took over the thread \"${th.title}\".")
     let id = w.put_task(mission, PlanRow { id: "", title: th.title.clone(), done_when: done_when.clone(), bot: if th.agent.is_empty() { th.bot.clone() } else { "" }, agent: th.agent.clone() })
@@ -251,6 +255,7 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
         m.state = if planned { .Running } else { .Planning }
         m.nudges = 0
         m.problem = ""
+        m.push_request = ""
         m.ended = 0
     })
     w.note(id, "", "state", by, "Goes on.")
@@ -280,6 +285,7 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
     let _ = w.missions.edit(m.id, { mut x =>
         x.state = .Dropped
         x.problem = ""
+        x.push_request = ""
         x.ended = at
     })
     w.note(m.id, "", "state", by, "Given up.")

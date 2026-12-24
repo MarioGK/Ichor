@@ -24,6 +24,7 @@ pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
     match m.state {
         .Done => (.Good, "Done"), .Dropped => (.Idle, "Given up"), .Paused => (.Idle, "Paused")
         .Planning | .Running => {
+            if !m.problem.is_empty() && m.push_request.is_empty() { return (.Bad, "Failed") }
             if c.asks > 0 || !m.problem.is_empty() || !w.open_ask_of(m).is_empty() { return (.Ask, "Needs you") }
             if m.state == .Planning { return (.Busy, "Planning") }
             if m.large && !m.approved { return (.Ask, "Waiting for go") }
@@ -361,7 +362,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     if !m.problem.is_empty() {
         kit.div(mut h, "notice")
         kit.elem(mut h, "span", [("class", "grow")], m.problem)
-        if m.problem.starts_with("Push ") && w.tasks.find(m.whole) is .Some(whole) {
+        if !m.push_request.is_empty() && w.tasks.find(m.whole) is .Some(whole) {
             kit.button(mut h, "quest.push", "Push to main", "check", .Main, .Post("/m/$id/push/${m.whole}/${whole.revision_data.commit}"))
         } else { kit.button(mut h, "mission.ask-lead", "Ask the lead again", "", .Plain, .Post("/m/$id/resume")) }
         kit.end(mut h)
@@ -499,7 +500,9 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], t.title)
-        kit.say(mut h, "muted small", "${if t.id == m.thread { "Lead" } else if t.checks { "Check" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}")
+        let server = match w.hosts.find(t.host) { .Some(host) => " · ${host.name}", .None => "" }
+        kit.say(mut h, "muted small", "${if t.id == m.thread { "Lead" } else if t.checks { "Check" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
+        if !t.branch.is_empty() && !t.project.is_empty() { kit.elem(mut h, "small", [("class", "path")], t.branch) }
         kit.end(mut h)
         kit.elem(mut h, "span", [("class", "muted small num")], kit.ago(t.updated, now()))
         kit.close(mut h, "a")
@@ -725,10 +728,10 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
         "push" => {
-            if w.rank_in(q.user, m.workspace) != .Some(Rank.Owner) || q.workspace != m.workspace || m.state != .Running || q.at(3) != m.whole || !m.problem.starts_with("Push ") { return .Missing }
+            if w.rank_in(q.user, m.workspace) != .Some(Rank.Owner) || q.workspace != m.workspace || m.state != .Running || q.at(3) != m.whole || q.at(4) != m.push_request { return .Missing }
             let .Some(whole) = w.tasks.rows.get_cloned(m.whole) else { return .Missing }
             if !w.checked_task(whole) || q.at(4).is_empty() || q.at(4) != whole.revision_data.commit { return .Missing }
-            let _ = w.missions.edit(id, { mut x => x.push_ok = q.at(4); x.problem = "" })
+            let _ = w.missions.edit(id, { mut x => x.push_ok = q.at(4); x.push_request = ""; x.problem = "" })
             w.note(id, m.whole, "check", q.user, "Approved ${q.at(4)} for main.")
         }
         "ask-plan" if m.state == .Planning && w.tasks_of(id).is_empty() => {
@@ -741,7 +744,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         "edit" => {
             let form = try { EditMission.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "mission.edit", message } }
             // Only the outcome is part of the plan, so a new title alone is no revision.
-            if form.outcome != m.outcome && m.state != .Planning && m.state != .Paused { w.revise(id, "", q.user, "Changed the outcome.") }
+            if form.outcome != m.outcome && m.state != .Planning { w.revise(id, "", q.user, "Changed the outcome.") }
             let _ = w.missions.edit(id, { mut x =>
                 x.title = form.title.clone()
                 x.outcome = form.outcome.clone()
@@ -841,10 +844,11 @@ priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change
             return .Go("/m/${m.id}/map/${t.id}")
         }
         "check" => {
-            if t.state != .NeedsYou || t.summary.is_empty() { return .Say("There is nothing to check now.") }
+            if t.state != .NeedsYou || t.summary.is_empty() || t.evidence.is_empty() || t.revision_data.commit.is_empty() { return .Say("There is nothing to check now.") }
             let _ = w.tasks.edit(t.id, { mut x =>
                 x.state = .Checking
                 x.check_thread = ""
+                x.pending_verdict = ""
                 x.wait_note = ""
                 x.reminded = false
             })

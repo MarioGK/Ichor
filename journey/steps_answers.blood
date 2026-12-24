@@ -215,14 +215,14 @@ priv fn answers_mission(mut b: Browser, model: str) needs { Drive } fails { Faul
     let _ = render_ask(mut b, model, "Reply with only the word Noted.\n\n- Boil the water\n- Warm the pot\n- Pour the tea")?
     render_wait_end(mut b)?
     b.wait_for("the menu of the message", "(document.querySelector('#turns .mine [data-c=\"message.more\"]').click(), true)")?
-    b.see("Make it a mission with 3 tasks", "message.mission")?
+    b.see("Make it a quest with 3 tasks", "message.mission")?
     b.press("Escape")?
     // The sentences of a person count too, when they begin with the word of a task, in both languages.
     b.fill("composer.text", "Crie um bule azul. Teste o bule com chá. Reply with only the word Certo.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Certo", "#turns .it .md")?
     b.wait_for("the menu of the second message", "([...document.querySelectorAll('#turns .mine [data-c=\"message.more\"]')].at(-1).click(), true)")?
-    b.see("Make it a mission with 2 tasks", "message.mission")?
+    b.see("Make it a quest with 2 tasks", "message.mission")?
     b.press("Escape")?
     b.wait_for("an answer has no such thing", "(document.querySelector('#turns .it [data-c=\"message.more\"]').click(), document.querySelector('[data-c=\"message.mission\"]').hidden)")?
     b.press("Escape")?

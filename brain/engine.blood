@@ -210,7 +210,9 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
         if room == 0 || w.drains(h.id) { continue }
         if !t.task.is_empty() {
             let reported = match w.loads.get_view(h.id) { .Some(l) => l.turns, .None => 0 }
-            room = std.num.max(1, room * (1 + reported) / (1 + w.quest_load(h.id)))
+            let used = w.quest_load(h.id, true)
+            if h.limit > 0 && used >= h.limit { continue }
+            if used > reported { room = std.num.max(1, room / (1 + used - reported)) }
         }
         // A machine that was recently offline comes last.
         let offline_at = std.num.parse_u64(w.pref(.Workspace(""), "fleet.offline.${h.id}")) ?? 0

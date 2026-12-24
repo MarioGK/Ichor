@@ -85,10 +85,11 @@ priv fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
         }
     }
     if waiting { kit.say(mut h, "quest-ask", if room { "Waiting for the workspace owner" } else { "Write “go” to approve ${m.title}." }) }
-    if !active.is_empty() { kit.say(mut h, "muted small", std.text.join(active, " · ")) }
+    if !active.is_empty() { kit.say(mut h, "quest-agents muted small", std.text.join(active, " · ")) }
+    if !room && m.pushed_at > 0 && m.state == .Running { kit.say(mut h, "muted small", "On main · checking the deployed version") }
     if !room && !m.problem.is_empty() { kit.say(mut h, "quest-ask", m.problem) }
     if m.state == .Done {
-        kit.elem(mut h, "span", [], short(m.report, 320))
+        kit.elem(mut h, "span", [], if room { "Completed and independently checked." } else { short(m.report, 320) })
         if !room && w.tasks.find(m.whole) is .Some(k) {
             if k.evidence.get_view(0) is .Some(e) { kit.elem(mut h, "small", [("class", "quest-proof")], "Verified · ${short(e.text, 180)}") }
         }

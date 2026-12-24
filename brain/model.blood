@@ -516,6 +516,7 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 pub struct Mission {
     pub id: str,
     pub original: str = "",
+    pub requested_by_turn: str = "",
     pub requester: str = "",
     pub room: str = "",
     pub large: bool = false,
@@ -523,6 +524,7 @@ pub struct Mission {
     pub whole: str = "",
     pub delivered: str = "",
     pub push_ok: str = "",
+    pub push_request: str = "",
     pub pushed_at: u64 = 0,
     pub probe_at: u64 = 0,
     /// The workspace it belongs to. Empty is the first one.

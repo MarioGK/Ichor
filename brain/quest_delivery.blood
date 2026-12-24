@@ -78,11 +78,9 @@ priv fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Cha
     let .Some(p) = w.projects.rows.get_cloned(m.project) else { w.set_problem(m.id, "The repository is missing."); return }
     let data = whole.revision_data.clone()
     if data.commit.is_empty() || data.base.is_empty() || data.output.is_empty() || p.archived { w.set_problem(m.id, "Missing repository checks."); return }
-    let ready = m.clone()
-    ready.delivered = data.commit.clone()
-    if !w.quest_proven(ready, w.tasks_of(m.id)) { return }
+    if !w.quest_checked(m, w.tasks_of(m.id)) { return }
     if w.quest_push(p) != "auto" && m.push_ok != data.commit && m.pushed_at == 0 {
-        w.set_problem(m.id, "Push ${data.commit} to main?")
+        w.set_problem(m.id, "Push ${data.commit} to main?", data.commit)
         return
     }
     let part = "deliver:${m.id}:${m.whole}:${data.commit}"
@@ -92,7 +90,13 @@ priv fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Cha
             w.set_problem(m.id, if a.error.is_empty() { "No delivery receipt arrived." } else { a.error.clone() })
             return
         }
-        if result.base != data.commit { w.set_problem(m.id, "Main changed before delivery."); return }
+        if result.base != data.commit {
+            if result.base.is_empty() { w.set_problem(m.id, "The worker could not verify main."); return }
+            w.drop_task(whole, "Main advanced before delivery. A new combined test is required.")
+            let _ = w.missions.edit(m.id, { mut x => x.whole = ""; x.push_ok = ""; x.probe_at = 0 })
+            w.note(m.id, whole.id, "check", "noe", "Main advanced. Testing again on ${result.base}.")
+            return
+        }
         if result.commit == data.commit {
             let _ = w.missions.edit(m.id, { mut x => x.delivered = data.commit.clone() })
             w.note(m.id, whole.id, "check", "noe", "Verified ${data.commit} on main and all configured deployment checks passed.")
