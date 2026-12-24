@@ -63,6 +63,7 @@ pub const LIST: [(str, u64, u64, u64); 42] = [
 @derive(std.Json, std.Eq)
 pub struct Price {
     pub model: str = "",
+    pub host: str = "",
     pub input: u64 = 0,
     pub cached: u64 = 0,
     pub output: u64 = 0,
@@ -144,8 +145,15 @@ pub fn price_name(model: str) -> str {
     name
 }
 
-pub fn World.rate_of(w: World, model: str) -> Option<Rate> {
+priv fn rate_key(model: str, host: str) -> str { if host.is_empty() { model.clone() } else { "$host\n$model" } }
+
+pub fn World.rate_of(w: World, model: str, host: str = "") -> Option<Rate> {
     if model.is_empty() { return .None }
+    if !host.is_empty() {
+        for name in [std.text.lower(model.trim()), price_name(model)] {
+            if w.rates.get_cloned(rate_key(name, host)) is .Some(r) { return .Some(r) }
+        }
+    }
     // A price for exactly this name goes first.
     if w.rates.get_cloned(std.text.lower(model.trim())) is .Some(r) { return .Some(r) }
     w.rates.get_cloned(price_name(model))
@@ -155,13 +163,15 @@ pub fn World.rate_of(w: World, model: str) -> Option<Rate> {
 priv fn times(tokens: u64, rate: u64) -> u64 { std.num.min(tokens, 10_000_000_000) * std.num.min(rate, 1_000_000_000) / 1_000_000 }
 
 /// What these tokens cost. `.None` when nobody knows the price of the model.
-priv fn World.cost_of(w: World, u: wire.Used) -> Option<u64> {
-    let r = w.rate_of(u.model)?
+priv fn World.cost_of(w: World, u: wire.Used, host: str) -> Option<u64> {
+    let r = w.rate_of(u.model, host)?
     // Claude Code and OpenCode count with the higher prices of long prompts too, which a sum of tokens does not show.
     if !r.own && u.micros > 0 { return .Some(u.micros) }
     // Claude and GPT take a quarter more for what they put into the cache.
     let name = price_name(u.model)
-    let extra = if r.written > 0 { times(u.written, r.written - std.num.min(r.written, r.input)) } else if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { times(u.written, r.input) / 4 } else { 0 }
+    let written = std.num.min(u.input, u.written)
+    if r.written > 0 { return .Some(times(u.input - written, r.input) + times(written, r.written) + times(u.cached, r.cached) + times(u.output, r.output)) }
+    let extra = if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { times(written, r.input) / 4 } else { 0 }
     .Some(times(u.input, r.input) + extra + times(u.cached, r.cached) + times(u.output, r.output))
 }
 
@@ -250,19 +260,19 @@ pub fn World.counted_in(w: World, turn: Turn) -> Vec<wire.Used> {
 }
 
 /// `speed` is the one that the turn had. A program that counts dollars itself has the surcharge in its sum already.
-pub fn World.tally_used(w: World, u: wire.Used, speed: str = "") -> CostSum {
+pub fn World.tally_used(w: World, u: wire.Used, speed: str = "", host: str = "") -> CostSum {
     let t = CostSum { input: u.input, cached: u.cached, output: u.output, thinking: u.thinking }
-    let Option.Some(m) = w.cost_of(u) else {
+    let Option.Some(m) = w.cost_of(u, host) else {
         t.unpriced = t.tokens()
         t.unsaved = u.cached
         return t
     }
     t.micros = m
-    let r = w.rate_of(u.model) ?? Rate {}
+    let r = w.rate_of(u.model, host) ?? Rate {}
     let more = match speed { "fast" | "priority" => r.fast, "ultrafast" => r.ultrafast, _ => 0 }
     if more > 100 && !r.own {
         // A sum in dollars is only trusted when it is higher than the usual price.
-        let usual = w.cost_of(wire.Used { micros: 0, ..u.clone() }) ?? m
+        let usual = w.cost_of(wire.Used { micros: 0, ..u.clone() }, host) ?? m
         if u.micros > usual { t.premium = u.micros - usual } else {
             t.premium = usual * (more - 100) / 100
             t.micros = usual + t.premium
@@ -274,7 +284,7 @@ pub fn World.tally_used(w: World, u: wire.Used, speed: str = "") -> CostSum {
 
 pub fn World.tally_turn(w: World, turn: Turn) -> CostSum {
     let t = CostSum {}
-    for u in w.counted_in(turn) { t.add(w.tally_used(u, turn.speed)) }
+    for u in w.counted_in(turn) { t.add(w.tally_used(u, turn.speed, turn.host)) }
     t.turns = 1
     if t.unpriced > 0 { t.blind = 1 }
     if turn.started > 0 && turn.ended > turn.started { t.ms = turn.ended - turn.started }
@@ -290,7 +300,7 @@ pub fn World.count_costs(mut w: World) {
     for p in w.public_list() { w.public_models.insert(p.model.clone(), p.clone()) }
     for p in w.public_list() { w.rates.insert(p.model.clone(), Rate { input: p.input, cached: if p.cached == 0 { p.input } else { p.cached }, output: p.output, written: p.written, fast: p.fast, ultrafast: p.ultrafast }) }
     for (short_name, long) in [("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")] { if w.rates.get_cloned(long) is .Some(r) { w.rates.insert(short_name.clone(), r) } }
-    for p in w.setting().prices { w.rates.insert(p.model.clone(), Rate { input: p.input, cached: p.cached, output: p.output, written: p.written, own: true }) }
+    for p in w.setting().prices { w.rates.insert(rate_key(p.model, p.host), Rate { input: p.input, cached: p.cached, output: p.output, written: p.written, own: true }) }
     w.usage_rules = w.read_usage_rules()
     let sums: Map<str, CostSum> = Map.new()
     w.turns.rows.for_each({ _, turn =>
@@ -566,12 +576,15 @@ pub fn World.prices_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(c) = output else { return .Wrong { form: "price", message: "Write the output as a number, for example 4.40." } }
             let .Some(d) = dollars(f.written) else { return .Wrong { form: "price", message: "Write the input that the cache keeps as a number, for example 1.75." } }
             if std.num.max(std.num.max(a, d), std.num.max(b, c)) > 1_000_000_000 { return .Wrong { form: "price", message: "A price can be at most 1000 dollars." } }
-            s.prices.retain({ p => p.model != model })
-            s.prices.push(Price { model, input: a, cached: b, output: c, written: d })
+            let host = q.field("host")
+            if model.contains("\n") || model.is_empty() { return .Wrong { form: "price", message: "Write one model name." } }
+            if !host.is_empty() && !w.hosts.has(host) { return .Wrong { form: "price", message: "That server is gone. Choose another and save again." } }
+            s.prices.retain({ p => p.model != model || p.host != host })
+            s.prices.push(Price { model, host, input: a, cached: b, output: c, written: d })
         }
         "unprice" => {
             let model = q.asked("model")
-            s.prices.retain({ p => p.model != model })
+            s.prices.retain({ p => p.model != model || p.host != q.asked("host") })
         }
         "rule" => return w.save_usage_rule(q)
         "unrule" => return w.drop_usage_rule(q)

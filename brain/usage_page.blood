@@ -66,7 +66,7 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
         for u in w.counted_in(turn) {
             let name = if u.model.is_empty() { "Default model of ${title_of(turn.provider)}" } else { u.model.clone() }
             if !v.model.is_empty() && name != v.model { continue }
-            let t = w.tally_used(u, turn.speed)
+            let t = w.tally_used(u, turn.speed, turn.host)
             whole.add(t)
             if turn.ended < from { continue }
             put_tally(mut s.models, name, t)
@@ -104,7 +104,7 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
             if at_ms + long < from { continue }
             let name = w.count_rule(provider, r.used.model) ?? continue
             if !v.model.is_empty() && name != v.model { continue }
-            let t = w.tally_used(wire.Used { model: name.clone(), ..r.used.clone() }, r.speed)
+            let t = w.tally_used(wire.Used { model: name.clone(), ..r.used.clone() }, r.speed, r.host)
             if at_ms < from { s.before.add(t); continue }
             s.sum.add(t)
             let _ = s.sessions.insert("${r.provider}:${r.session}")
@@ -395,8 +395,10 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     for p in own {
         let away = "/settings/usage/unprice?model="
         std.url.encode_component(mut away, p.model)
+        if !p.host.is_empty() { away.push("&host="); std.url.encode_component(mut away, p.host) }
         kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow")], p.model)
+        let who = if p.host.is_empty() { "" } else { match w.hosts.find(p.host) { .Some(x) => " · ${x.name}", .None => " · removed server" } }
+        kit.elem(mut h, "span", [("class", "grow")], "${p.model}$who")
         kit.elem(mut h, "span", [("class", "num")], "${price_words(Rate { input: p.input, cached: p.cached, output: p.output })}${if p.written > 0 { " · ${money(p.written)} kept" } else { "" }}")
         kit.button(mut h, "price.remove", if LIST.any({ x => x.0 == p.model }) || list.list.any({ x => x.model == p.model }) { "Use the list price" } else { "Remove" }, "", .Ghost, .Post(away))
         kit.end(mut h)
@@ -415,7 +417,12 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     kit.say(mut h, "muted small", "Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.")
     kit.end(mut h)
     kit.dialog(mut h, "price-form", "Set a price")
-    kit.form(mut h, "price", "/settings/usage/price", PriceForm { model: q.asked("model") }, "Save price")
+    kit.form_open(mut h, "price", "/settings/usage/price")
+    let servers: Vec<(str, str)> = [("", "All servers")]
+    for x in w.hosts.rows.values() { servers.push((x.id.clone(), x.name.clone())) }
+    select(mut h, "price.host", "host", "Server for this price", servers, "")
+    for f in PriceForm.fields(PriceForm { model: q.asked("model") }) { kit.input(mut h, "price", f) }
+    kit.form_end(mut h, "price", "Save price")
     kit.end(mut h)
 
     kit.card(mut h, "What counts", "Leave a model out of all sums, or count one model as another, for example a preview as its final version.")
@@ -458,7 +465,7 @@ pub fn World.export_usage(w: World, q: Req) -> Option<http.Response> needs { std
             if w.bots.find(x.bot) is .Some(b) { bot = b.name.clone() }
         }
         for u in w.counted_in(t) {
-            let sum = w.tally_used(u, t.speed)
+            let sum = w.tally_used(u, t.speed, t.host)
             let cost = if sum.unpriced > 0 { "" } else { "${sum.micros / 1_000_000}.${"${1_000_000 + sum.micros % 1_000_000}"[1..7]}" }
             let when = std.time.format_rfc3339(std.time.Timestamp { ns: t.ended.to_i64() * 1_000_000 })
             if lines {

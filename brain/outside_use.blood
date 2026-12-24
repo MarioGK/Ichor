@@ -34,7 +34,7 @@ pub fn World.outside_rows(w: World) -> Vec<wire.Past> {
             let key = "${r.provider}|${r.session}|${r.used.model}|${r.day}|${r.speed}"
             if seen.contains(key) { continue }
             own.push(key)
-            out.push(r.clone())
+            out.push(wire.Past { host: h.id.clone(), ..r.clone() })
         }
         for k in own { let _ = seen.insert(k.clone()) }
     }

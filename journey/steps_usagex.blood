@@ -131,18 +131,31 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.look("usage-no-price")?
     b.click_for("usage.set-price", .Page("view=prices"))?
     b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.input", "99")?
+    b.click_for("price-form.close", .Gone("Save price"))?
+    b.click_for("price.open", .Text("Save price"))?
+    if !b.value("price.input")?.is_empty() || !b.value("price.host")?.is_empty() { fail Fault.Wrong("Closing kept the unsaved rates") }
+    b.choose("price.host", "Work server")?
     b.fill("price.model", "harbor-9")?
     b.fill("price.input", "10")?
     b.fill("price.cached", "1")?
     b.fill("price.written", "12")?
+    b.fill("price.output", "bad")?
+    b.click_for("price.save", .Text("Write the output as a number"))?
+    if b.value("price.written")? != "12" { fail Fault.Wrong("A failed save lost the rates") }
     b.fill("price.output", "50")?
-    b.click_for("price.save", .Text("harbor-9"))?
+    b.click_for("price.save", .Text("harbor-9 · Work server"))?
     b.click_for("usage.cost", .Page("view=cost"))?
     b.gone("without a price")?
     b.wait_for("the cache saved something", "[...document.querySelectorAll('#usage .tile')].find(e => e.innerText.includes('Saved by the cache')).innerText.includes('$$')")?
     b.proves("t3.usage.cache-savings")
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("price.remove", .Gone("$$12.00 kept"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.see("2 turns have tokens without a price: harbor-9")?
+    b.proves("t3.usage.own-prices")
+    b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("Count $ran"))?
 
     b.step("Read the public list of prices")?
