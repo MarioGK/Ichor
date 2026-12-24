@@ -191,7 +191,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see(model, ".quest-card .quest-models")?
     b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Quest · Done') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && !e.querySelector('.quest-agents')).length===1")?
     b.proves("noe.quest.card")
-    b.pick("quest.open", "buoy.txt", .Page("/m/mi_"))?
+    b.pick("quest.open", "Quest · Done", .Page("/m/mi_"))?
     b.click_for("quest.original", .Any)?
     b.see(words, "#mission-head .quest-request[open] p")?
     b.click_for("quest.original", .Any)?
@@ -249,24 +249,24 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("room-new.save", .Page("/t/th_"))?
     b.fill("composer.text", "@Porter Prepare a large, expensive migration of the dockyard records. Name it TIDELINE. Show the plan and wait for my go. Use a scratch folder only.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("Waiting for go", "article.quest-card")?
-    b.see("Asked by Journey", "article.quest-card")?
-    b.see("TIDELINE", "article.quest-card")?
+    b.see("Waiting for go", "#turns article.quest-card")?
+    b.see("Asked by Journey", "#turns article.quest-card")?
+    b.see("TIDELINE", "#turns article.quest-card")?
     if b.controls()?.contains("quest.open") || b.controls()?.contains("quest.push") { fail Fault.Wrong("The room exposes private workspace controls") }
     b.fill("composer.text", "go")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("go", "#turns .mine")?
     b.open(home)?
-    b.see("Waiting for go", "a.quest-card")?
-    b.see("TIDELINE", "a.quest-card")?
-    b.see("Asked by Journey", "a.quest-card")?
+    b.see("Waiting for go", "#turns a.quest-card")?
+    b.see("TIDELINE", "#turns a.quest-card")?
+    b.see("Asked by Journey", "#turns a.quest-card")?
     b.proves("noe.quest.room")
     b.step("Change, pause, resume and stop the same quest in chat")?
     for pair in [("Change TIDELINE to include a backup named DUNE before any migration.", "DUNE"), ("Pause TIDELINE now.","Paused"), ("Resume TIDELINE, keeping its approval requirement.","Waiting for go"), ("Stop TIDELINE permanently.","Given up")] {
         queue_quiet(mut b)?
         b.fill("composer.text", pair.0)?
         b.click_for("composer.send", .Sends("/say"))?
-        b.see(pair.1, "a.quest-card")?
+        b.see(pair.1, "#turns a.quest-card")?
         if b.read("String(document.querySelectorAll('.quest-card').length)")? != "1" { fail Fault.Wrong("A change started another quest") }
     }
     b.proves("noe.quest.steer")
