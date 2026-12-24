@@ -151,6 +151,9 @@ pub enum Question {
     Skill { url: str = "", branch: str = "", folder: str = "" },
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
+    /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
+    Snapshots { work: SnapshotWork },
+    Compare { ask: Compare },
 }
 
 pub const AT_WORK: str = "The bot works in this folder."
@@ -173,7 +176,11 @@ pub struct Commit { pub id: str, pub author: str, pub at: u64, pub title: str, p
 @derive(std.Json, std.Eq)
 pub struct Changes { pub branch: str, pub ahead: u64 = 0, pub behind: u64 = 0, pub files: Vec<Changed> = [], pub patch: str = "" }
 @derive(std.Json, std.Eq)
-pub struct Changed { pub path: str, pub added: u64 = 0, pub removed: u64 = 0, pub status: str = "M" }
+pub struct Changed {
+    pub path: str, pub added: u64 = 0, pub removed: u64 = 0, pub status: str = "M",
+    /// A file that is not text. `note` says what is known about it, such as its size before and after.
+    pub binary: bool = false, pub note: str = "",
+}
 @derive(std.Json, std.Eq)
 pub struct Ran { pub exit: i64, pub output: str }
 @derive(std.Json, std.Eq)
@@ -331,6 +338,11 @@ pub struct End {
     pub forgot: bool = false,
     /// The same tokens by model. Agents from before this field leave it empty.
     pub used: Vec<Used> = [],
+    /// Whether the files were kept before and after the turn, and what changed in each repository. See `snapshots.blood`.
+    pub snapshot: Snapshot = Snapshot {},
+    pub repos: Vec<TurnRepo> = [],
+    /// The server stopped or restarted while it ran, so nobody meant it to end.
+    pub cut_off: bool = false,
 }
 
 @derive(Copy, std.Json, std.Eq, std.Show)

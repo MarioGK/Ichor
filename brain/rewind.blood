@@ -23,13 +23,15 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
         return .Some(.Draw(w.draw_away_items(t, a).into_str()))
     }
+    if what == "go-on" || what == "retry" { return .Some(w.go_on_act(q, t)) }
     let known = ["fork", "edit", "again", "rewrite", "back"]
     if !known.any({ k => k == what }) { return .None }
     if is_tidy(t) { return .Some(.Say("A tidy-up cannot be changed or copied.")) }
-    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.tip(t), .None)}")) }
+    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.tip(t), .None, q.asked("folder") == "same")}")) }
     if what == "back" {
         if !t.turn.is_empty() { return .Some(busy()) }
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
+        if q.at(4) == "files" { return .Some(w.back_with_files(t, a, q.user)) }
         w.branch_off(id, a.to, WENT_BACK)
         return .Some(.Done)
     }
@@ -37,23 +39,31 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     if i.thread != id { return .Some(.Missing) }
     if what == "fork" {
         // A message of a person becomes the draft of the fork, so that it can be asked in another way.
-        let url = if i.author == .Person { w.fork_at(t, item_before(t, i.n), .Some(i)) } else { w.fork_at(t, i.n, .None) }
+        let url = if i.author == .Person { w.fork_at(t, item_before(t, i.n), .Some(i), false) } else { w.fork_at(t, i.n, .None, false) }
         return .Some(.Go("/t/$url"))
     }
     if i.author != .Person || i.kind != .Text { return .Some(.Say("Only messages of people can be changed.")) }
-    if what == "edit" { return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.", "Send").into_str())) }
+    if what == "edit" {
+        let (about, more) = w.files_offer(t, i)
+        return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.${if about.is_empty() { "" } else { " $about" }}", "Send", more).into_str()))
+    }
     if !t.turn.is_empty() { return .Some(busy()) }
     let text = if what == "again" { i.text.clone() } else { q.field("text") }
     if text.trim().is_empty() { return .Some(.Say("Write something first.")) }
+    if q.field("files") == "back" { return .Some(w.go_back_with_files(t, i, q.user, text)) }
     w.branch_off(id, item_before(t, i.n), WENT_BACK)
     w.say(id, .Person, q.user, text, i.files)
     .Some(.Draw(edit_closed()))
 }
 
+/// What the model hears when only the conversation went back.
+pub fn World.went_back(w: World) -> str { WENT_BACK }
+
 priv fn busy() -> Reply { .Say("The model works right now. Stop it first, then go back.") }
 
 /// The one place for editing, above the composer: an earlier message or a waiting one.
-pub fn edit_box(control: str, url: str, text: str, hint: str, save: str) -> http.SafeHtml {
+/// `files` is the name of a second button that also puts the files back.
+pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "edit-box")])
     kit.open(mut h, "form", [("class", "card edit-box"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
@@ -61,6 +71,12 @@ pub fn edit_box(control: str, url: str, text: str, hint: str, save: str) -> http
     kit.div(mut h, "line")
     kit.elem(mut h, "span", [("class", "muted small grow")], hint)
     kit.button(mut h, "$control.cancel", "Cancel", "", .Ghost, .Here("document.getElementById('edit-box').replaceChildren()"))
+    if !files.is_empty() {
+        kit.open(mut h, "button", [("type", "submit"), ("class", "btn"), ("name", "files"), ("value", "back"), ("data-c", "$control.files")])
+        kit.icon(mut h, "undo")
+        kit.elem(mut h, "span", [], files)
+        kit.close(mut h, "button")
+    }
     kit.button(mut h, "$control.save", save, "", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -116,6 +132,7 @@ pub fn World.draw_marks(w: World, mut h: http.HtmlBuf, t: Thread, marks: Vec<Awa
         kit.icon(mut h, "clock")
         kit.elem(mut h, "span", [("class", "grow")], if count == 1 { "Put away: $first" } else { "Put away, $count messages: $first" })
         kit.button(mut h, "away.read", "Read", "", .Ghost, .Post("/t/${t.id}/away/${a.id}"))
+        if !w.pref(.Thread(t.id.clone()), "undo.files.${a.id}").is_empty() { kit.button(mut h, "away.files", "With its files", "undo", .Ghost, .Post("/t/${t.id}/back/${a.id}/files")) }
         kit.button(mut h, "away.back", "Go back to this", "", .Plain, .Post("/t/${t.id}/back/${a.id}"))
         kit.end(mut h)
         kit.open(mut h, "div", [("id", "read-${a.id}")])
@@ -174,8 +191,9 @@ priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml {
 
 // --- Forks ---
 
-/// A new thread with the conversation up to the item `n`, its memory and its files.
-priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> str needs { Change } {
+/// A new thread with the conversation up to the item `n`, its memory and its files. With `same` it works in the folder of
+/// the old one instead of a copy.
+pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same: bool) -> str needs { Change } {
     let source = w.memory_at(t, n)
     let id = w.create_thread(NewThread {
         title: "${t.title} (fork)", workspace: t.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: t.project.clone(),
@@ -194,13 +212,19 @@ priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> s
         w.add_item(move i)
     }
     let bot_files = w.place_of(t, t.branch) is .Bot { .. }
-    let files = !bot_files && !t.host.is_empty()
+    let shared = same && !bot_files && !t.host.is_empty()
+    let files = !bot_files && !shared && !t.host.is_empty()
     // A machine that sleeps wakes up for the first turn and copies then.
     let reachable = (w.online(t.host) || w.can_wake(t.host)) && w.can_fork(t.host)
     source.n = count
     let _ = w.threads.edit(id, { mut x =>
         x.source = source.clone()
-        x.aside = if files && reachable { COPIED } else if bot_files { SAME_FILES } else { "" }
+        x.aside = if files && reachable { COPIED } else if bot_files || shared { SAME_FILES } else { "" }
+        if shared {
+            x.host = t.host.clone()
+            x.branch = t.branch.clone()
+            x.folder = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
+        }
         if files && reachable {
             x.host = t.host.clone()
             x.copy_from = t.id.clone()

@@ -39,6 +39,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_accounts()
     w.watch_threads()
     w.tick_connections()
+    w.tick_go_on()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
@@ -53,6 +54,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.accounts_answer(part, answer)
     w.rewind_answer(part, answer)
     if part.starts_with("text-service:") { w.service_answered(part, answer) }
+    if part.starts_with("goback:") { w.files_are_back(part, answer) }
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
     if part.starts_with("skill-get:") { w.skill_answer(part, answer) }
 }

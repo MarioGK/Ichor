@@ -1,0 +1,110 @@
+/// Turns that were cut off. A person can let the model go on where it stopped, or start the message again. When a server
+/// restarts, its turns go on by themselves, unless its setting says no.
+namespace brain
+
+priv const GO_ON: str = "Go on where you stopped. Your last turn was cut off, so a command or another action that it began may have finished, or may still run. Before you do something again that changes anything, look whether it already happened. If you cannot tell, say so and do not repeat it. Work that you had in the background is gone."
+/// So often in a row, for a turn that brings its own server down.
+priv const GO_ON_TIMES: u64 = 3
+/// The server that stopped has to come back first.
+priv const GO_ON_AFTER: u64 = 3_000
+
+/// The last turn, when it did not reach its end and nothing runs or waits.
+priv fn World.cut_turn(w: World, t: Thread) -> Option<Turn> {
+    if !t.turn.is_empty() || w.is_room(t.id) || !t.room.is_empty() { return .None }
+    let ids = w.shown_items(t.id)
+    let k = ids.len()
+    while k > 0 {
+        k -= 1
+        let .Some(x) = w.items.find(ids[k]) else { continue }
+        let .Some(turn) = w.turns.rows.get_cloned(x.turn) else { continue }
+        return if turn.state == .Stopped || turn.state == .Failed { .Some(turn) } else { .None }
+    }
+    .None
+}
+
+/// The row under a turn that did not end by itself.
+pub fn World.draw_cut(w: World, mut h: http.HtmlBuf, turn: Turn) {
+    if turn.state != .Stopped && turn.state != .Failed { return }
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    let last = w.cut_turn(t)
+    if !(last is .Some(_)) { return }
+    if last is .Some(x) { if x.id != turn.id { return } }
+    kit.open(mut h, "div", [("class", "line turn-cut"), ("id", "cut-${turn.id}")])
+    kit.elem(mut h, "span", [("class", "muted small grow")], if turn.state == .Stopped { "This turn was interrupted." } else { "This turn failed." })
+    if turn.started > 0 { kit.button(mut h, "turn.go-on", "Go on", "play", .Plain, .Post("/t/${t.id}/go-on")) }
+    kit.button(mut h, "turn.retry", "Try again", "reload", .Ghost, .Post("/t/${t.id}/retry"))
+    kit.end(mut h)
+}
+
+/// `/t/<thread>/go-on` and `/t/<thread>/retry`.
+pub fn World.go_on_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let .Some(turn) = w.cut_turn(t) else { return .Say("There is no turn to go on with.") }
+    if q.at(2) == "go-on" {
+        w.start_turn(t.id, .Noe, "", GO_ON, [])
+        return .Done
+    }
+    // The same message once more, in its place. What it began is put away, like with "Send again".
+    let .Some(i) = w.items.rows.get_cloned(turn.prompt) else { return .Missing }
+    w.branch_off(t.id, item_before(t, i.n), w.went_back())
+    w.say(t.id, i.author, i.from, i.text, i.files)
+    .Done
+}
+
+pub fn World.goes_on(w: World, host: str) -> bool { w.pref_or(.Host(host.clone()), "go-on", "on") == "on" }
+
+/// After the end of a turn that its server cut off.
+pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
+    if !w.goes_on(x.host) || !t.turn.is_empty() || t.hush == .Stopped { return }
+    let times = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "go-on.times")) ?? 0
+    if times >= GO_ON_TIMES {
+        w.tell_thread(t.id, "The server stopped $GO_ON_TIMES times while this ran, so Noe does not go on by itself. Press Go on when it should try once more.")
+        w.set_pref(.Thread(t.id.clone()), "go-on.times", "")
+        return
+    }
+    w.set_pref(.Thread(t.id.clone()), "go-on.times", "${times + 1}")
+    w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER}")
+}
+
+/// A turn that reached its end begins the count again.
+pub fn World.note_whole(mut w: World, thread: str) needs { store.Db } {
+    if !w.pref(.Thread(thread.clone()), "go-on.times").is_empty() { w.set_pref(.Thread(thread.clone()), "go-on.times", "") }
+}
+
+/// Every second: turns that go on by themselves, as soon as their server is back.
+pub fn World.tick_go_on(mut w: World) needs { Change } {
+    let ready: Vec<str> = []
+    let at = now()
+    w.prefs.rows.for_each({ id, p =>
+        if id.starts_with("thread:") { for v in p.values { if v.name == "go-on.at" && (std.num.parse_u64(v.value) ?? 0) <= at { ready.push(id[7..id.len()].clone()) } } }
+    })
+    for id in ready {
+        let .Some(t) = w.threads.rows.get_cloned(id) else {
+            w.set_pref(.Thread(id.clone()), "go-on.at", "")
+            continue
+        }
+        if !w.online(t.host) && w.hosts.has(t.host) { continue }
+        w.set_pref(.Thread(id.clone()), "go-on.at", "")
+        // A person was faster.
+        if w.cut_turn(t) is .None { continue }
+        w.tell_thread(id, "The server restarted while this ran. The model goes on where it stopped.")
+        w.start_turn(id, .Noe, "", GO_ON, [])
+    }
+}
+
+/// The switch on the card of a server.
+pub fn World.draw_go_on(w: World, mut h: http.HtmlBuf, host: str) {
+    kit.open(mut h, "label", [("class", "line small muted go-on-switch")])
+    let name = match w.hosts.find(host) { .Some(x) => x.name.clone(), .None => "the server" }
+    let a: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "fleet.go-on"), ("data-on:change", "@post('/fleet/$host/go-on')")]
+    if w.goes_on(host) { a.push(("checked", "")) }
+    kit.open(mut h, "input", a)
+    kit.elem(mut h, "span", [], "After a restart of $name its turns go on by themselves")
+    kit.close(mut h, "label")
+}
+
+pub fn World.switch_go_on(mut w: World, host: str) needs { store.Db } {
+    let on = w.goes_on(host)
+    w.set_pref(.Host(host.clone()), "go-on", if on { "off" } else { "" })
+}

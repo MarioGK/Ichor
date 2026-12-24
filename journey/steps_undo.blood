@@ -1,7 +1,211 @@
-/// Undo, rewind and diffs.
+/// Undo, rewind and diffs: the files of every turn are kept, go back together with the conversation, and can be compared.
+/// The steps look at the folder of the thread itself, because only that says whether files really went back.
 namespace journey
 
 pub fn undo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    undo_ready(mut b, w)?
+    undo_ground(w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+    let thread = undo_kept(mut b, w, model)?
+    undo_back(mut b, w, thread)?
+}
+
+priv fn undo_ready(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+}
+
+/// Turns that a server cut off. It has a server and a database of its own, because it stops them.
+pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+
+    b.step("Go on with a turn that a person stopped, and start it again")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Run the shell command sleep 9 now. When it is done, reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("sleep 9", "item.command")?
+    b.click_for("thread.stop", .Text("This turn was interrupted."))?
+    b.look("undo-interrupted")?
+    b.click_for("turn.go-on", .Text("Go on where you stopped."))?
+    undo_said(mut b, "cedar")?
+    b.fill("composer.text", "Run the shell command sleep 8 now. When it is done, reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 8", "item.command")?
+    b.click_for("thread.stop", .Text("This turn was interrupted."))?
+    b.click_for("turn.retry", .Gone("This turn was interrupted."))?
+    // The message was sent again without writing it, and the first try is put away.
+    b.see("Put away", "#turns .away")?
+    undo_said(mut b, "birch")?
+
+    b.step("A turn goes on by itself after its server restarted")?
+    b.fill("composer.text", "Run the shell command sleep 12 now. When it is done, reply with the word aspen in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 12", "item.command")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.see("The model goes on where it stopped.", "#turns")?
+    undo_said(mut b, "aspen")?
+    b.proves("t3.threads.rewind.retry")
+
+    b.step("With the switch off a turn stays where the server left it")?
+    let thread = b.where()?
+    b.patience_ms = usual
+    b.open("${w.origin}/fleet")?
+    b.wait_for("every server goes on at first", "[...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].length === 2 && [...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].every(e => e.checked)")?
+    b.pick("fleet.go-on", "Work server", .Sends("/go-on"))?
+    b.look("undo-switch")?
+    b.open(thread)?
+    b.patience_ms = 90_000
+    b.fill("composer.text", "Run the shell command sleep 13 now. When it is done, reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 13", "item.command")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.see("This turn failed.", "#turns")?
+    nap(7000)
+    b.see("This turn failed.", "#turns")?
+    b.proves("t3.threads.rewind.continue-after-restart")
+}
+
+/// Small models do not always keep to capital letters.
+priv fn undo_said(mut b: Browser, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("the model said $word", "[...document.querySelectorAll('#turns .it > .md')].some(e => e.innerText.trim().toLowerCase().replace(/[^a-z]/g, '') === '$word')")?
+}
+
+priv fn undo_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+priv fn undo_run(folder: str, home: str, program: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command(program)
+    c.cwd = folder.clone()
+    c.env = .Some(bare_env(home))
+    c.args = args.clone()
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start $program: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$program ${std.text.join(args, " ")} failed: ${out.stderr}") }
+    out.stdout.trim()
+}
+
+priv fn undo_git(w: World, folder: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let all: Vec<str> = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    all.append_cloned(args)
+    undo_run(folder, w.folder, "git", all)?
+}
+
+priv fn undo_shell(w: World, folder: str, text: str) -> str needs { Drive } fails { Fault } { undo_run(folder, w.folder, "sh", ["-c", text.clone()])? }
+
+/// The repository of the project, with text, a picture and a file for tests.
+priv fn undo_ground(w: World) needs { Drive } fails { Fault } {
+    let repo = "${w.folder}/garden"
+    make_folder("$repo/beds")?
+    let _ = undo_shell(w, repo, "printf 'beans\\npeas\\n' > plan.md; seq 1 60 > beds/rows.txt; echo old > old.txt; printf 'P\\0NG12345' > photo.png")?
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Plant the garden"]]
+    for args in commands { let _ = undo_git(w, repo, args)? }
+}
+
+/// The worktree of a thread on the worker.
+priv fn undo_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    let home = "${w.folder}/workers/data/projects"
+    for e in (std.sys.Fs.list(home) ?? []) { if std.sys.Fs.exists("$home/${e.name}/trees/$thread") ?? false { return "$home/${e.name}/trees/$thread" } }
+    fail Fault.Wrong("the worker has no folder for $thread")
+}
+
+priv fn undo_text(folder: str, name: str) -> str needs { Drive } { std.sys.Fs.read_text("$folder/$name") ?? "" }
+
+priv fn undo_same(what: str, has: str, want: str) fails { Fault } { if has != want { fail Fault.Wrong("$what is \"$has\" and not \"$want\"") } }
+
+/// Lets the model run one command and waits until it is done.
+priv fn undo_do(mut b: Browser, command: str, word: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", "Run exactly this shell command, once, and nothing else: $command\nThen reply with the word $word in capital letters only.")?
+    if b.where()?.contains("/t/th_") { b.click_for("composer.send", .Sends("/say"))? } else { b.click_for("composer.send", .Page("/t/th_"))? }
+    undo_said(mut b, word)?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+}
+
+priv fn undo_kept(mut b: Browser, w: World, model: str) -> str needs { Drive } fails { Fault } {
+    b.step("Every turn keeps the files before and after it")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md", "maple")?
+    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let tree = undo_tree(w, thread)?
+    let refs = undo_git(w, tree, ["for-each-ref", "--format=%(refname)", "refs/noe/snapshots/$thread"])?.split("\n")
+    if refs.len() != 2 || !refs[0].ends_with("-after") || !refs[1].ends_with("-before") { fail Fault.Wrong("the snapshots are ${std.text.join(refs, ", ")}") }
+    undo_same("the new file before the turn", undo_shell(w, tree, "git cat-file -e ${refs[1]}:herbs.txt 2>/dev/null && echo there || echo missing")?, "missing")?
+    undo_same("the new file after the turn", undo_git(w, tree, ["show", "${refs[0]}:herbs.txt"])?, "mint")?
+    // Neither the index nor the branch knows of it.
+    undo_same("what is staged", undo_git(w, tree, ["diff", "--cached", "--name-only"])?, "")?
+    undo_same("the last commit", undo_git(w, tree, ["log", "-1", "--format=%s"])?, "Plant the garden")?
+    undo_do(mut b, "echo sage >> herbs.txt && git add -A && git -c user.name=J -c user.email=j@example.com commit -qm 'Add sage'", "birch")?
+    thread
+}
+
+priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    let tree = undo_tree(w, thread)?
+    b.step("Files do not go back while Git is busy in the folder")?
+    std.sys.write_text("$tree/mine.txt", "written by hand\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    let lock = "${undo_git(w, tree, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?}.lock"
+    std.sys.write_text(lock, "") catch { e => fail Fault.Wrong("cannot write: $e") }
+    b.pick("message.edit", "echo sage", .Text("Put files back too"))?
+    b.look("undo-edit")?
+    b.fill("message.text", "Reply with the word cedar in capital letters only.")?
+    b.click_for("message.files", .Text("Another Git command works in this folder"))?
+    b.look("undo-locked")?
+    b.click_for("goback.close", .Gone("Another Git command"))?
+    undo_said(mut b, "birch")?
+    undo_same("the file after a refusal", undo_text(tree, "herbs.txt"), "mint\nsage\n")?
+    std.sys.Fs.remove(lock) catch { e => fail Fault.Wrong("cannot remove the lock: $e") }
+
+    b.step("Go back to an earlier message together with the files")?
+    b.pick("message.edit", "echo sage", .Text("Put files back too"))?
+    b.fill("message.text", "Reply with the word cedar in capital letters only.")?
+    b.click_for("message.files", .Text("The files went back to this point"))?
+    undo_said(mut b, "cedar")?
+    b.gone("echo sage", "#turns .turn")?
+    undo_same("the file that the turn changed", undo_text(tree, "herbs.txt"), "mint\n")?
+    undo_same("the file written by hand", undo_text(tree, "mine.txt"), "")?
+    undo_same("the deleted file", undo_text(tree, "old.txt"), "")?
+    undo_same("the branch", undo_git(w, tree, ["log", "-1", "--format=%s"])?, "Add sage")?
+
+    b.step("Return to the version that was put away, with its files")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.look("undo-away")?
+    b.click_for("away.files", .Sends("/files"))?
+    undo_said(mut b, "birch")?
+    undo_same("the file of the other version", undo_text(tree, "herbs.txt"), "mint\nsage\n")?
+    undo_same("the file written by hand", undo_text(tree, "mine.txt"), "written by hand\n")?
+
+    b.step("A folder that was cleaned up is made again")?
+    let home = std.path.parent(std.path.parent(tree) ?? "") ?? ""
+    let _ = undo_git(w, "$home/repo.git", ["worktree", "remove", "--force", tree.clone()])?
+    b.pick("message.edit", "echo mint", .Text("Put files back too"))?
+    b.fill("message.text", "Reply with the word aspen in capital letters only.")?
+    b.click_for("message.files", .Text("The files went back to this point"))?
+    undo_said(mut b, "aspen")?
+    undo_same("the first file", undo_text(tree, "plan.md"), "beans\npeas\n")?
+    undo_same("the file from before", undo_text(tree, "old.txt"), "old\n")?
+    undo_same("the file that came later", undo_text(tree, "herbs.txt"), "")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("Files stay when another thread works in the same folder")?
+    b.click_for("thread.menu", .Text("Fork in the same folder"))?
+    b.click_for("thread.fork-same", .Text("(fork)"))?
+    b.open("${w.origin}/t/$thread")?
+    b.pick("message.edit", "word aspen", .Text("Put files back too"))?
+    b.click_for("message.files", .Text("Files can only go back in a folder that belongs to this thread alone"))?
+    b.click_for("message.cancel", .Gone("Files stay as they are now."))?
+    undo_said(mut b, "aspen")?
 }

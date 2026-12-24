@@ -123,9 +123,10 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     drop_skills(crew.setup, turn)
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
-    list_files(crew.setup, folder, before, mut end)
+    list_files(crew.setup, folder, turn, before, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."
+        end.cut_off = true
     }
     end
 }

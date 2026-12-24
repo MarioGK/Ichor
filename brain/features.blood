@@ -127,6 +127,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
+        "goback" => w.draw_going_back(id)
         "file" => w.draw_file(part)
         "browser" => w.draw_browser(id)
         "login" => w.draw_login_part(id)

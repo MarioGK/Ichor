@@ -1,0 +1,75 @@
+/// Snapshots of the files of a thread, and comparing two states of them. Every turn keeps one before and one after it, by
+/// the names `<turn>-before` and `<turn>-after`. The server has them, and Noe knows only the names.
+namespace wire
+
+@derive(std.Json, std.Eq)
+pub enum SnapshotWork {
+    /// Keeps the files as they are now under a name. The answer is `Snapshot`.
+    Take { name: str },
+    /// Puts the files of every repository in the folder back to a snapshot, or to the one named `other` where the first
+    /// is missing. All of them or none. The answer is `Restored`.
+    Restore { name: str, other: str = "" },
+    /// Forgets snapshots.
+    Drop { names: Vec<str> },
+}
+
+/// `ready`, `missing` when it took too long, `error`, or empty where nothing keeps snapshots, such as a plain folder.
+@derive(std.Json, std.Eq)
+pub struct Snapshot {
+    pub state: str = "", pub note: str = "",
+    /// The repositories that were kept, by their folder. The folder itself is empty.
+    pub repos: Vec<str> = [],
+}
+
+/// What a turn changed in one repository. `path` is its folder, and empty for the folder of the thread itself. `more` files
+/// are only counted.
+@derive(std.Json, std.Eq)
+pub struct TurnRepo { pub path: str = "", pub files: Vec<Changed> = [], pub more: u64 = 0 }
+
+/// `undo` is the name of a snapshot from right before, so that this can be taken back too.
+@derive(std.Json, std.Eq)
+pub struct Restored { pub undo: str = "", pub repos: Vec<RestoredRepo> = [] }
+/// `why` says why a repository stayed as it is. Empty when it went back.
+@derive(std.Json, std.Eq)
+pub struct RestoredRepo { pub path: str = "", pub files: u64 = 0, pub why: str = "" }
+
+/// Which two states are compared.
+@derive(std.Json, std.Eq)
+pub enum Sides {
+    /// What is not committed, new files included.
+    Working,
+    /// Everything since the branch left its base, also what is not committed. `base` is empty for the usual one.
+    Branch { base: str = "" },
+    Commit { id: str },
+    /// What one turn changed, without what a pull, merge or rebase brought in.
+    Turn { turn: str },
+    /// From before the turn `first` until after the turn `last`.
+    Turns { first: str, last: str },
+}
+
+@derive(std.Json, std.Eq)
+pub struct Compare {
+    pub sides: Sides,
+    /// The repository inside of the folder. Empty is the folder itself.
+    pub repo: str = "",
+    /// Leaves out lines where only white space changed.
+    pub calm: bool = false,
+    /// Patches only for these files. Empty takes the first ones.
+    pub files: Vec<str> = [],
+}
+
+/// The answer to `Compare`. `files` are all of them, tracked ones first, and `patch` has the first ones. The patches of
+/// `later` have to be asked for.
+@derive(std.Json, std.Eq)
+pub struct Compared {
+    pub branch: str = "",
+    pub base: str = "",
+    /// Branches to compare with, those of this repository and those of its server.
+    pub bases: Vec<str> = [],
+    /// Folders of the repositories inside of the folder.
+    pub repos: Vec<str> = [],
+    pub commit: Option<Commit> = Option.None,
+    pub files: Vec<Changed> = [],
+    pub patch: str = "",
+    pub later: Vec<str> = [],
+}

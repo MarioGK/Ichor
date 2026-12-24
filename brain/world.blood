@@ -117,6 +117,8 @@ pub struct World {
     /// What each thread has used, and the prices of the models. See `costs.blood`.
     pub tallies: Map<str, CostSum> = Map.new(),
     pub rates: Map<str, Rate> = Map.new(),
+    /// People who went back and wait for the files. See `undo_files.blood`.
+    pub files_back: Map<str, FilesBack> = Map.new(),
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }

@@ -206,52 +206,31 @@ pub fn add_files(setup: Setup, mut told: wire.Turn, mut images: Vec<str>) needs 
     if !lines.is_empty() { told.prompt.push("\n\nThe person attached these files. Read them where they are:$lines") }
 }
 
-/// The files of a folder before a turn: a Git tree, or without Git the size and time of each file.
-pub struct FilesBefore { tree: str = "", stamps: Map<str, str> = Map.new(), skip: bool = false }
+/// The files of a folder before a turn: a snapshot, and without Git also the size and time of each file.
+pub struct FilesBefore { kept: wire.Snapshot = wire.Snapshot {}, stamps: Map<str, str> = Map.new(), plain: bool = false, skip: bool = false }
 
 priv const LISTED: u64 = 200
 priv const WALKED: u64 = 5000
 
 /// A turn that Noe commits lists its files by the commit, so there is nothing to remember.
 pub fn files_before(setup: Setup, folder: Folder, turn: wire.Turn) -> FilesBefore needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    if folder.base.is_empty() { return FilesBefore { stamps: stamps_of(folder.path) } }
-    if !turn.commit.is_empty() { return FilesBefore { skip: true } }
-    let tree = file_tree_of(setup, folder.path)
-    FilesBefore { skip: tree.is_empty(), tree }
+    if !turn.commit.is_empty() && !folder.base.is_empty() { return FilesBefore { skip: true } }
+    let plain = folder.base.is_empty()
+    FilesBefore { kept: snapshot_before(setup, folder, turn), stamps: if plain { stamps_of(folder.path) } else { Map.new() }, plain }
 }
 
-/// Puts what the turn made or changed into its end. Deleted files have nothing to show.
-pub fn list_files(setup: Setup, folder: Folder, before: FilesBefore, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Puts what the turn made or changed into its end. `End.files` leaves out deleted files, because they have nothing to show.
+pub fn list_files(setup: Setup, folder: Folder, turn: wire.Turn, before: FilesBefore, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let found: Vec<str> = end.files.clone()
-    if !before.tree.is_empty() {
-        let after = file_tree_of(setup, folder.path)
-        if !after.is_empty() && after != before.tree {
-            found = zero_list(git(setup, folder.path, ["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", before.tree.clone(), after]) ?? "")
-        }
-    } else if !before.skip {
+    if !before.skip { snapshot_after(setup, folder, turn, before.kept, mut end) }
+    if before.plain {
         stamps_of(folder.path).for_each({ path, stamp => if (before.stamps.get_cloned(path) ?? "") != stamp { found.push(path.clone()) } })
         found.sort()
+    } else {
+        for r in end.repos { for f in r.files { if f.status != "D" { found.push(if r.path.is_empty() { f.path.clone() } else { "${r.path}/${f.path}" }) } } }
     }
     end.files = []
     for path in found { if end.files.len() < LISTED && has("${folder.path}/$path") { end.files.push(path.clone()) } }
-}
-
-/// Everything in a worktree as a Git tree, new files included. A copy of the index leaves the real one alone.
-priv fn file_tree_of(setup: Setup, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    let index = "${setup.data}/tmp/turn-${digest(path)[0..12]}-${std.sys.Clock.now()}"
-    let tree = try {
-        let real = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
-        make_folder("${setup.data}/tmp")?
-        let _ = try std.sys.Fs.copy_file(real, index)
-        let added = git_raw(setup, path, ["add", "-A"], index)?
-        if !(added.status is .Code { code: 0 }) { "" } else {
-            let out = git_raw(setup, path, ["write-tree"], index)?
-            if out.status is .Code { code: 0 } { out.stdout.trim() } else { "" }
-        }
-    } catch { Refused { .. } => "" }
-    let _ = try std.sys.Fs.remove(index)
-    let _ = try std.sys.Fs.remove("$index.lock")
-    tree
 }
 
 priv fn stamps_of(root: str) -> Map<str, str> needs { std.sys.Fs } {

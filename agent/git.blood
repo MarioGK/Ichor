@@ -1,8 +1,6 @@
 /// Runs the `git` program. Arguments never pass through a shell.
 namespace agent
 
-priv const MINUTE: u64 = 60_000_000_000
-
 /// Runs Git in a folder and returns what it wrote, or fails with what it complained about.
 pub fn git(setup: Setup, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
     let out = git_raw(setup, folder, args, "")?
@@ -17,8 +15,8 @@ pub fn git_ok(setup: Setup, folder: str, args: Vec<str>) -> bool needs { std.sys
     out.status is .Code { code: 0 }
 }
 
-/// Runs Git whatever its exit code is. `index` is another index file, or empty.
-pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str) -> std.sys.Output needs { std.sys.Process } fails { Refused } {
+/// Runs Git whatever its exit code is. `index` is another index file, or empty. `limit` is in nanoseconds.
+pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str, limit: u64 = 900_000_000_000) -> std.sys.Output needs { std.sys.Process } fails { Refused } {
     let cmd = std.sys.command("git")
     cmd.args = ["-c", "core.quotepath=off", "--literal-pathspecs"]
     for a in args { cmd.args.push(a.clone()) }
@@ -30,9 +28,9 @@ pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str) -> std.sys
     // The hook in the repository of a bot lets only Noe commit.
     env.push("NOE_GIT=1")
     cmd.env = .Some(move env)
-    cmd.timeout_ns = 15 * MINUTE
+    cmd.timeout_ns = limit
     std.sys.Process.run_status(cmd) catch {
-        e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than 15 minutes." } else { "Git did not start: $e" } }
+        e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than ${limit / 1_000_000_000} seconds." } else { "Git did not start: $e" } }
     }
 }
 

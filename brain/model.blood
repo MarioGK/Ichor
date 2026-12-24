@@ -230,6 +230,9 @@ pub struct Turn {
     pub error: str = "",
     pub commit: str = "",
     pub files: Vec<str> = [],
+    /// Whether its files were kept before and after it, and what it changed. See `wire/snapshots.blood`.
+    pub snapshot: wire.Snapshot = wire.Snapshot {},
+    pub repos: Vec<wire.TurnRepo> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
     /// The account of Antigravity that it got.

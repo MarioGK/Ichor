@@ -1,0 +1,159 @@
+/// Putting the files of a thread back together with the conversation. The server keeps a snapshot before and after every
+/// turn (`agent/snapshots.blood`), and `Turn.snapshot` says whether that worked. The files go back first, and only when
+/// they are back does the conversation follow.
+namespace brain
+
+priv const WENT_BACK_WITH_FILES: str = "The person went back to this point of the conversation, and the files of the folder went back with it: they are as they were at this point. Commits that were made since then are still in the branch. Forget what may have happened after it, and read the files again before you rely on what you remember of them."
+
+/// Somebody who went back and waits for the files. Only in memory: after a restart they ask again.
+pub struct FilesBack { pub item: str = "", pub to: u64 = 0, pub user: str = "", pub text: str = "", pub files: Vec<str> = [] }
+
+/// The snapshots for a place in the conversation: its name, another one to take when that is missing, and whether more than
+/// one repository goes back.
+priv struct BackTo { name: str, other: str = "", many: bool = false }
+
+/// The turn that begins with this message, when its server kept the files before it.
+priv fn World.files_at(w: World, t: Thread, i: Item) -> Option<BackTo> {
+    let name = first_turn(i.turn)
+    let turn = w.turns.rows.get_cloned(name)?
+    // A message that was sent to a running turn has no snapshot of its own.
+    if !w.begins_turn(i) { return .None }
+    let last = w.turn_before(t, i)
+    let other = match last { .Some(x) => if x.snapshot.state == "ready" { "${x.id}-after" } else { "" }, .None => "" }
+    // A turn that was cut off never reported, but its first snapshot is there.
+    let own = turn.snapshot.state == "ready" || (turn.snapshot.state.is_empty() && turn.started > 0 && !t.project.is_empty())
+    if !own && other.is_empty() { return .None }
+    let repos: Vec<str> = turn.snapshot.repos.clone()
+    if repos.is_empty() { if last is .Some(x) { repos = x.snapshot.repos.clone() } }
+    .Some(BackTo { name: "${turn.id}-before", other, many: repos.len() > 1 || (repos.len() == 1 && !repos[0].is_empty()) })
+}
+
+priv fn World.begins_turn(w: World, i: Item) -> bool {
+    for id in w.by_thread.get_cloned(i.thread) ?? [] {
+        if w.items.find(id) is .Some(x) { if x.turn == i.turn { return x.id == i.id } }
+    }
+    false
+}
+
+/// The last turn before this message that ran.
+priv fn World.turn_before(w: World, t: Thread, i: Item) -> Option<Turn> {
+    let ids = w.items_to(t, item_before(t, i.n))
+    let k = ids.len()
+    while k > 0 {
+        k -= 1
+        let .Some(x) = w.items.find(ids[k]) else { continue }
+        if w.turns.rows.get_cloned(first_turn(x.turn)) is .Some(turn) { if turn.started > 0 { return .Some(turn) } }
+    }
+    .None
+}
+
+/// What the box for editing says about files, and the button that puts them back.
+pub fn World.files_offer(w: World, t: Thread, i: Item) -> (str, str) {
+    match w.files_at(t, i) {
+        .Some(b) => if b.many { ("Putting the repositories back too also undoes your own changes in them since then. Commits stay.", "Put repositories back too") }
+            else { ("Putting the files back too also undoes your own changes since then. Commits stay.", "Put files back too") }
+        .None => ("", "")
+    }
+}
+
+/// The thread whose folder this one uses.
+priv fn World.folder_owner(w: World, t: Thread) -> str {
+    if t.folder.is_empty() { return t.id.clone() }
+    if w.threads.rows.get_cloned(t.folder) is .Some(other) { if other.id != t.id { return w.folder_owner(other) } }
+    t.folder.clone()
+}
+
+/// Why the files of a thread cannot go back: somebody else works on the same ones. Empty when they can.
+pub fn World.shared_files(w: World, t: Thread) -> str {
+    if w.place_of(t, t.branch) is .Bot { .. } { return "Files can only go back in a folder that belongs to one thread. The files of a bot belong to all of its conversations." }
+    let home = w.folder_owner(t)
+    let other = ""
+    w.threads.rows.for_each({ id, x =>
+        if id != t.id && x.workspace == t.workspace && (!x.settled || !x.turn.is_empty()) && !x.host.is_empty() && w.folder_owner(x) == home { other = x.title.clone() }
+    })
+    if other.is_empty() { "" } else { "Files can only go back in a folder that belongs to this thread alone. \"$other\" works in the same folder. Settle it first, or go back without the files." }
+}
+
+/// Asks the server to put the files back. The conversation follows when they are there, see `World.files_are_back`.
+pub fn World.go_back_with_files(mut w: World, t: Thread, i: Item, user: str, text: str) -> Reply needs { Change } {
+    let .Some(b) = w.files_at(t, i) else { return .Say("The files were not kept at this message. Go back without them.") }
+    let why = w.shared_files(t)
+    if !why.is_empty() { return .Say(why) }
+    if !w.online(t.host) { return .Say(w.why_away(t.host, "The server with these files is not connected. Try again when it is back, or go back without the files.")) }
+    if w.files_back.contains(t.id) { return .Say("The files of this thread are on their way back already.") }
+    w.files_back.insert(t.id.clone(), FilesBack { item: i.id.clone(), to: item_before(t, i.n), user: user.clone(), text: text.clone(), files: i.files.clone() })
+    w.look(t.host, w.place_of(t, t.branch), .Snapshots { work: .Restore { name: b.name.clone(), other: b.other.clone() } }, "goback:${t.id}")
+    .Draw("<div id=\"edit-box\"><div class=\"card line\"><span class=\"dot busy\"></span>The files go back…</div></div>")
+}
+
+/// The server answered. Files that could not go back leave the conversation as it is.
+pub fn World.files_are_back(mut w: World, part: str, answer: Answer) needs { Change } {
+    let id = part[7..part.len()].clone()
+    let .Some(b) = w.files_back.remove(id) else { return }
+    if !answer.error.is_empty() { return }
+    let _ = w.seen.remove(part)
+    let done = std.json.decode<wire.Restored>(answer.text) ?? wire.Restored {}
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    if !t.turn.is_empty() {
+        w.tell_thread(id, "The files went back, but the model started to work meanwhile, so the conversation stayed as it is.")
+        return
+    }
+    let old = w.open_strand(t)
+    w.branch_off(id, b.to, WENT_BACK_WITH_FILES)
+    // Whoever returns to the version that was put away can have its files again.
+    if w.threads.find(id) is .Some(x) { if !old.is_empty() || x.strands.len() > 1 { w.set_pref(.Thread(id.clone()), "undo.files.${x.strands[x.strands.len() - 2].id}", done.undo) } }
+    w.tell_thread(id, back_report(done, !t.project.is_empty()))
+    if !b.text.is_empty() { w.say(id, .Person, b.user, b.text, b.files) }
+    if w.seen.contains("diff:$id") { w.refresh_changes(id) }
+    w.touch("goback:$id")
+}
+
+priv fn World.open_strand(w: World, t: Thread) -> str { if t.strands.is_empty() { "" } else { t.strands[t.strands.len() - 1].id.clone() } }
+
+/// What went back, and by name what did not.
+priv fn back_report(done: wire.Restored, project: bool) -> str {
+    let files: u64 = 0
+    let back: Vec<str> = []
+    let kept: Vec<str> = []
+    let whole = false
+    for r in done.repos {
+        if !r.why.is_empty() { kept.push(if r.path.is_empty() { "the folder itself" } else { r.path.clone() }) }
+        else {
+            files += r.files
+            if r.path.is_empty() { whole = true } else { back.push(r.path.clone()) }
+        }
+    }
+    let count = if files == 1 { "1 file" } else { "$files files" }
+    let text = if back.is_empty() { "The files went back to this point: $count changed." } else { "The repositories went back to this point: ${std.text.join(back, ", ")}${if whole { " and the folder around them" } else { "" }}, $count changed." }
+    if !kept.is_empty() { text.push(" There was no snapshot from that time for ${std.text.join(kept, ", ")}, so nothing changed there.") }
+    if !whole && !project { text.push(" Files outside of a repository stayed as they are.") }
+    text
+}
+
+/// The box above the composer after the files went back, or why they did not.
+pub fn World.draw_going_back(w: World, id: str) -> Option<Drawn> {
+    let h = http.HtmlBuf.new()
+    let error = match w.seen.get_view("goback:$id") { .Some(a) => a.error.clone(), .None => "" }
+    if error.is_empty() { h.raw(edit_closed()) } else {
+        kit.open(mut h, "div", [("id", "edit-box")])
+        kit.div(mut h, "card line")
+        kit.elem(mut h, "span", [("class", "wrong grow"), ("role", "alert")], error)
+        kit.button(mut h, "goback.close", "Close", "x", .Icon, .Here("document.getElementById('edit-box').replaceChildren()"))
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    .Some(Drawn { topic: "thread:$id", html: h.finish() })
+}
+
+/// Goes to a version that was put away, together with the files that it had.
+pub fn World.back_with_files(mut w: World, t: Thread, a: Away, user: str) -> Reply needs { Change } {
+    let name = w.pref(.Thread(t.id.clone()), "undo.files.${a.id}")
+    if name.is_empty() { return .Missing }
+    let why = w.shared_files(t)
+    if !why.is_empty() { return .Say(why) }
+    if !w.online(t.host) { return .Say(w.why_away(t.host, "The server with these files is not connected. Try again when it is back.")) }
+    if w.files_back.contains(t.id) { return .Say("The files of this thread are on their way back already.") }
+    w.files_back.insert(t.id.clone(), FilesBack { to: a.to, user: user.clone() })
+    w.look(t.host, w.place_of(t, t.branch), .Snapshots { work: .Restore { name } }, "goback:${t.id}")
+    .Draw("<div id=\"edit-box\"><div class=\"card line\"><span class=\"dot busy\"></span>The files go back…</div></div>")
+}

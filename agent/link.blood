@@ -171,7 +171,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             if !crew.turns.expect(turn.id) { return }
             if crew.is_stopping() || !(crew.work.try_send(.Turn(turn.clone())) is .Ok(_)) {
                 crew.turns.leave(turn.id)
-                Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server is stopping. Try again in a minute." } })
+                Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server is stopping. Try again in a minute.", cut_off: true } })
             }
         }
         .Steer { turn, text } => {
@@ -237,7 +237,7 @@ priv fn lost_order(crew: Crew, order: wire.Order) needs { Report, Outbox } {
     match order.body {
         .Turn { turn } => {
             if Outbox.waits("turn:${turn.id}") { return }
-            Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server restarted while this ran. Write a message to continue." } })
+            Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server restarted while this ran. Write a message to continue.", cut_off: true } })
         }
         .Ask { .. } | .Forget { .. } => {
             if Outbox.waits("order:${order.id}") { return }
