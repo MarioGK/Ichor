@@ -201,6 +201,8 @@ priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: s
     walls_move(mut b, "Acme gods")?
     let _ = move_shell(w, w.folder, "box/podman pause ichor-bots-${boxes.mark}-gods")?
     b.see("Moving to Acme gods", "#moving")?
+    // An open page complains while nobody answers.
+    b.open("about:blank")?
     let restarted = try w.restart_brain()
     let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
     restarted?
