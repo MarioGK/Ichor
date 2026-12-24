@@ -24,6 +24,7 @@ pub struct PostQuest {
     @kit.Args(about: "True for large, expensive, risky or ambiguous work. Show the plan and wait for the owner's go.") pub large: bool = false,
     @kit.Args(required: true, about: "Short result and how to verify it") pub goal: str = "",
     @kit.Args(about: "Existing Quest ID for a change") pub quest: str = "",
+    @kit.Args(about: "Another distinct wish from an already posted note") pub split: bool = false,
     pub project: str = "",
 }
 
@@ -148,6 +149,12 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
     let id = a.quest.trim()
     if id.is_empty() {
         let project = w.project_or_error(bot, a.project)?
+        for e in entries {
+            for key in e.missions {
+                if w.missions.find(key) is .Some(old) && old.bot == bot && old.goal == a.goal.trim() && old.notes == keys && old.project == project { return .Ok("Already posted: $key.") }
+                if !a.split { return .Err("${e.id} already belongs to $key. Set quest to update it, or split=true for a distinct wish.") }
+            }
+        }
         id = w.assign_quest(QuestPost {
             bot: bot.clone(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
             requester: w.name_from(notes[0].from), words: words.clone(), result: a.goal.trim(), large: a.large,
