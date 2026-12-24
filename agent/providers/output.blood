@@ -132,12 +132,3 @@ fn edit_patch(file: str, old: str, new: str) -> str {
     let lines: u64 = if old == "" { 0 } else { old.split("\n").len() }
     "--- a/$path\n+++ b/$path\n@@ -$from,$lines +1,${new.split("\n").len()} @@\n$minus+${new.replace("\n", "\n+")}\n"
 }
-
-/// The code of a command that a program only says in words at the end of the output.
-fn exit_in_words(output: str) -> Option<i64> {
-    let words = "Command exited with code "
-    let text = output.trim().clone()
-    let at = (try text.rfind(words)).ok()?
-    if text[at..text.len()].contains("\n") { return .None }
-    (try std.num.parse_i64(text[at + words.len()..text.len()].clone())).ok()
-}
