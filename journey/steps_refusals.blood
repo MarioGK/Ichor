@@ -3,18 +3,20 @@ namespace journey
 
 pub fn refusals_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
-    let model = move_begin(mut b, mut w)?
+    let _ = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
-    move_large_files(mut b, w, project, model)?
-    move_refusals(mut b, w, project, model)?
+    move_threads(mut b, mut w, project, [("th_boats", "Boats", true), ("th_piers", "Piers", true)])?
+    move_large_files(mut b, w)?
+    move_refusals(mut b, w)?
 }
 
 /// One reason after the other, each found by "Try again".
-priv fn move_refusals(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
+priv fn move_refusals(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A move that would lose work is refused with the path and what to do")?
-    let way = move_quick(mut b, w, project, model)?
-    let id = move_id(mut b)?
+    let way = move_first_way()
+    let id = "th_piers"
+    b.open("${w.origin}/t/$id")?
     let home = move_tree(w, way.from, id)?
     let _ = move_shell(w, home, "git switch -qc side; printf 'left\n' > pier.txt; git commit -qam left; git switch -q noe/$id; printf 'right\n' > pier.txt; git commit -qam right; git merge side >/dev/null 2>&1 || true")?
     move_start(mut b, false)?
@@ -38,10 +40,7 @@ priv fn move_refusals(mut b: Browser, w: World, project: str, model: str) needs 
     b.step("A branch with other commits on the new server is never overwritten")?
     move_other_branch(w, way, id)?
     move_again(mut b, "on the new server has commits that this thread does not have")?
-    move_say(mut b, "Do not run anything. Reply with the word cedar in capital letters only.")?
-    move_word(mut b, "cedar")?
     b.click_for("move.dismiss", .Gone("Could not move to"))?
-    b.proves("t3.threads.move.failure")
 }
 
 pub fn move_again(mut b: Browser, why: str) needs { Drive } fails { Fault } {
@@ -55,10 +54,11 @@ priv fn move_other_branch(w: World, way: MoveWay, id: str) needs { Drive } fails
     let _ = move_shell(w, "${w.folder}/${way.to}/data/$repo", "git update-ref refs/heads/noe/$id $$(git commit-tree -p refs/remotes/origin/main -m 'Somebody else' refs/remotes/origin/main^{tree})")?
 }
 
-priv fn move_large_files(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
+priv fn move_large_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Files of Git LFS arrive as pointers, and those that nobody has are refused")?
-    let way = move_quick(mut b, w, project, model)?
-    let id = move_id(mut b)?
+    let way = move_first_way()
+    let id = "th_boats"
+    b.open("${w.origin}/t/$id")?
     let from = move_tree(w, way.from, id)?
     let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n"
     let _ = move_shell(w, from, "printf '*.psd filter=lfs diff=lfs merge=lfs -text\n' > .gitattributes; printf '$pointer' > boat.psd; git add -A; git commit -qm 'A large boat'")?

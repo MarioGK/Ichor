@@ -186,7 +186,7 @@ priv fn World.fail_move(mut w: World, id: str, why: str) needs { Change } {
     })
     w.touch("moving:$id")
     w.touch("head:$id")
-    let told = if m.by_model { "The move of this thread to ${w.server_name(m.to)} failed. $why\nThe thread is still on the same server, with the same files. Tell the person in one sentence, and say what they can do." } else { "" }
+    let told = if m.by_model { "The move of this thread to ${w.server_name(m.to)} failed. $why\nThe thread is still on the same server, with the same files. Run nothing and change nothing now. Only tell the person in one sentence, and say what they can do." } else { "" }
     w.go_on_after_move(id, told)
 }
 

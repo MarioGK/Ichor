@@ -193,16 +193,32 @@ pub fn move_reasons(mut b: Browser, w: World, way: MoveWay) needs { Drive } fail
     b.open(thread)?
 }
 
-/// A new thread in the project with one short turn.
-pub fn move_quick(mut b: Browser, w: World, project: str, model: str) -> MoveWay needs { Drive } fails { Fault } {
-    b.open(project)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    move_word(mut b, "maple")?
-    move_done(mut b)?
-    move_way(w, move_id(mut b)?)
+/// Threads that exist already, each with its folder on the first server for work, so that no model has to answer first.
+/// Each one is an id, a title and whether it belongs to the project.
+pub fn move_threads(mut b: Browser, mut w: World, project: str, list: Vec<(str, str, bool)>) needs { Drive } fails { Fault } {
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let id = project.split("/p/")[1].clone()
+    let threads: Vec<brain.Thread> = []
+    for x in list { threads.push(brain.Thread { id: x.0.clone(), title: x.1.clone(), named: true, project: if x.2 { id.clone() } else { "" }, host: "ho_workers", created: at, updated: at }) }
+    w.write_threads(threads)?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("all servers are back", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    for x in list {
+        b.open("${w.origin}/t/${x.0}?panel=files")?
+        let tree = if x.2 { "projects/*/trees/${x.0}" } else { "scratch/${x.0}" }
+        let limit = ticks() + 60_000
+        while move_shell(w, "${w.folder}/workers/data", "ls -d $tree 2>/dev/null || true")?.is_empty() {
+            if ticks() > limit { fail Fault.Wrong("the folder of ${x.0} was not made") }
+            nap(200)
+        }
+    }
+    close_panel(mut b)?
 }
+
+pub fn move_first_way() -> MoveWay { MoveWay { from: "workers", from_name: "Work server", to: "spare", to_name: "Spare server" } }
 
 /// Waits until the model wrote this word. The cheap models do not always keep to capital letters.
 pub fn move_word(mut b: Browser, word: str) needs { Drive } fails { Fault } {

@@ -6,9 +6,10 @@ pub fn moving_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let model = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
+    move_threads(mut b, mut w, project, [("th_big", "A large file", true), ("th_loose", "A folder of its own", false)])?
+    moving_restart(mut b, mut w)?
+    moving_scratch(mut b, w)?
     moving_pending(mut b, w, project, model)?
-    moving_restart(mut b, mut w, project, model)?
-    moving_scratch(mut b, w, model)?
     moving_asked(mut b, w, project, model)?
 }
 
@@ -39,10 +40,11 @@ priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs
     b.proves("t3.threads.move.when-turn-ends")
 }
 
-priv fn moving_restart(mut b: Browser, mut w: World, project: str, model: str) needs { Drive } fails { Fault } {
+priv fn moving_restart(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A move goes on after the brain and the new server restarted in the middle")?
-    let way = move_quick(mut b, w, project, model)?
-    let id = move_id(mut b)?
+    let way = move_first_way()
+    let id = "th_big"
+    b.open("${w.origin}/t/$id")?
     let from = move_tree(w, way.from, id)?
     let _ = move_shell(w, from, "head -c 45000000 /dev/urandom > big.bin; git add big.bin; git commit -qm big")?
     let thread = b.where()?
@@ -59,16 +61,11 @@ priv fn moving_restart(mut b: Browser, mut w: World, project: str, model: str) n
     b.proves("t3.threads.move.recovery")
 }
 
-priv fn moving_scratch(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+priv fn moving_scratch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A thread without a project takes its folder along")?
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    move_word(mut b, "maple")?
-    move_done(mut b)?
-    let id = move_id(mut b)?
-    let way = move_way(w, id)
+    let way = move_first_way()
+    let id = "th_loose"
+    b.open("${w.origin}/t/$id")?
     let from = "${w.folder}/${way.from}/data/scratch/$id"
     let to = "${w.folder}/${way.to}/data/scratch/$id"
     let _ = move_shell(w, from, "printf 'hello\\n' > note.txt; mkdir -p a/b node_modules/x; printf 1 > a/b/deep.txt; printf 2 > node_modules/x/i.js; printf 'S=1' > .env; printf 'S=2' > .env.local; printf '*.log\\n' > .gitignore; printf 3 > run.log; ln -s note.txt link")?
@@ -115,9 +112,19 @@ priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs {
     b.gone("the word hazel", "#moving .move-card")?
     let way = move_way(w, move_id(mut b)?)
     b.see(way.to_name, "#moving .move-server")?
+    let from = move_tree(w, way.from, move_id(mut b)?)?
+    // A merge that somebody began and did not finish.
+    let _ = move_shell(w, from, "git switch -qc side; git commit -q --allow-empty -m side; git switch -q -; git commit -q --allow-empty -m own; git merge -q --no-commit --no-ff side")?
     b.click_for("move.save", .Sends("/move/start"))?
+    b.see("A merge is not finished", "#moving")?
+    // The model that asked hears of it, in the same thread on the same server.
+    b.see("The move of this thread to ${way.to_name} failed.", "#turns")?
+    move_done(mut b)?
+    let _ = move_shell(w, from, "git commit -qm merged")?
+    b.proves("t3.threads.move.failure")
+    b.click_for("move.again", .Sends("/move/again"))?
     move_landed(mut b, 1)?
-    move_word(mut b, "walnut")?
+    b.wait_for("the model goes on with its own words", "document.querySelector('#turns .turn:last-of-type .it .md')?.innerText.toLowerCase().includes('walnut')")?
     move_done(mut b)?
     let _ = move_tree(w, way.to, move_id(mut b)?)?
     for row in ["t3.threads.move.agent-asks", "t3.card.handoff", "t3.tools.thread-handoff"] { b.proves(row) }
