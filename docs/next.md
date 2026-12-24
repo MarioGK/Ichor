@@ -40,6 +40,8 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Where code goes.** New features live in new files: `brain/<feature>.blood`, `web/<feature>.css` (it joins the other styles by itself), `journey/steps_<feature>.blood`. Shared files such as `features.blood`, `hooks.blood`, `tools.blood`, `model.blood`, `wire.blood` and `package.blood` get only the few lines that join a feature. Give private helpers and constants names with the feature in them: a package is one namespace, so two helpers named `row` collide.
 
+**Chips.** Something that a person puts into a message besides words is a chip: a link `[label](noe:kind/value)` in the text, so a message stays Markdown. The page adds one with `noe.chip({kind, label, value})`; a value of any length is fine. A new kind needs a line in `chip_kinds`, what a model reads in `World.chip_says`, and what a click shows in `World.chip_card`, all in `brain/chips.blood`. What the lists after `@`, `/`, `$` and `#` offer is in `brain/suggest.blood`. Notices at the composer are `noe.note({id, text, tone, actions})`, and small controls go into `#composer-extra`. The field is `<noe-editor>`: find it with `#composer [name=text]`, never with `textarea`, because a person can choose either.
+
 **Old data stays readable.** The live database is in use. New fields need a default. Never rename or remove a stored field.
 
 **The journey.** Every control has `data-c` and a step that uses it and waits for its effect. A new feature adds a part: a file with one function, and one line in `all_parts` and `live` in `journey/steps.blood`. A part makes everything it needs. Never start the sign-in of a provider in a step with a copied sign-in: that ends the real one.
