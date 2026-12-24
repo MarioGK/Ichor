@@ -1,0 +1,94 @@
+/// Quiet threads and their pull requests: which ones settle by themselves, and which ones stay. The threads are written into
+/// the database, because nobody waits ten days for a test. It needs no model.
+namespace journey
+
+pub fn mergequiet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    w.vault()?
+    w.brain_env = ["NOE_PULL_WATCH_SECONDS=4"]
+    w.restart_brain()?
+    b.enter(w)?
+    let fj = merge_forge(w, "forgejo")?
+    let done = try mergequiet_day(mut b, mut w, fj)
+    fj.stop()
+    done?
+}
+
+/// Whether the page with settled threads lists this one.
+priv fn mergequiet_settled(mut b: Browser, title: str) -> bool needs { Drive } fails { Fault } {
+    b.read("[...document.querySelectorAll('.work-row [data-c=\"threads.open\"]')].some(e => e.textContent === ${std.json.encode(title)}) ? 'yes' : 'no'")? == "yes"
+}
+
+priv fn mergequiet_wait(mut b: Browser, w: World, title: str) needs { Drive } fails { Fault } {
+    // Noe looks for quiet threads once in a minute.
+    let end = ticks() + 100_000
+    while ticks() < end {
+        b.open("${w.origin}/t?state=settled")?
+        if mergequiet_settled(mut b, title)? { return }
+        nap(3000)
+    }
+    fail Fault.Wrong("the thread $title did not settle")
+}
+
+priv fn mergequiet_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    merge_sign_in(mut b, w, fj)?
+    let project = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let ids: Vec<(str, str, str)> = []
+    for branch in ["oak", "elm", "fir"] {
+        let n = mergemore_pull(fj, branch, "main", "")?
+        ids.push((branch.clone(), n.clone(), mergemore_part(fj, n, "head", "sha")?))
+    }
+    merge_status(fj, ids[1].2, "build", "pending", "Waits")?
+
+    b.step("Settle threads after one quiet day, and keep those with an open pull request")?
+    b.open("${w.origin}/settings/threads")?
+    b.fill("thread-settings.days", "1")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.click("pull-settings.keep")?
+    b.click_for("pull-settings.save", .Sends("/settings/threads/pulls"))?
+
+    b.step("Four threads that were quiet for ten days")?
+    w.stop_brain()?
+    let old = brain.now() - 10 * 86_400_000
+    let threads: Vec<brain.Thread> = []
+    let links: Vec<brain.PullLink> = []
+    let host = "127.0.0.1:${fj.port}"
+    for i in 0..4 {
+        let title = ["Quiet oak", "Quiet elm", "Quiet fir", "Quiet nothing"][i].clone()
+        let id = "th_quiet$i"
+        threads.push(brain.Thread { id: id.clone(), title, named: true, project: project.clone(), created: old, updated: old })
+        if i == 3 { continue }
+        let at = brain.PullRef { host: host.clone(), repo: "bob/garden", number: std.num.parse_u64(ids[i].1) ?? 0 }
+        links.push(brain.PullLink {
+            id: brain.link_id(id, at), thread: id, at, url: "${fj.web}/bob/garden/pulls/${ids[i].1}", from: "person", head: ids[i].0.clone(), base: "main", sha: ids[i].2.clone(), heard: old, created: old,
+            watch: if i == 1 { brain.PullWatch { on: true, since: old, by_person: true } } else { brain.PullWatch {} },
+        })
+    }
+    w.write_more(threads, [], links, [])?
+    w.start_brain()?
+
+    b.step("The one without a pull request settles, and the others stay")?
+    mergequiet_wait(mut b, w, "Quiet nothing")?
+    for title in ["Quiet oak", "Quiet elm", "Quiet fir"] { if mergequiet_settled(mut b, title)? { fail Fault.Wrong("$title settled although its pull request is open") } }
+
+    b.step("A thread whose checks are watched counts as working")?
+    b.open("${w.origin}/t/th_quiet1?panel=prs")?
+    b.see("1 running", "#thread-prs")?
+    b.wait_for("the list says so", "!!document.querySelector('#side-list [title=\"Watching checks\"]')")?
+
+    b.step("A thread settles when its pull request is merged")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls/${ids[2].1}/merge", "{\"Do\":\"merge\"}")?
+    b.open("${w.origin}/t/th_quiet2?panel=prs")?
+    b.click_for("prs.refresh", .Sends("/refresh"))?
+    merge_state(mut b, merge_row(fj, ids[2].1), "Merged")?
+    mergequiet_wait(mut b, w, "Quiet fir")?
+
+    b.step("Without the choice an open pull request keeps nothing open, but a watched one does")?
+    b.open("${w.origin}/settings/threads")?
+    b.click("pull-settings.keep")?
+    b.click_for("pull-settings.save", .Sends("/settings/threads/pulls"))?
+    mergequiet_wait(mut b, w, "Quiet oak")?
+    if mergequiet_settled(mut b, "Quiet elm")? { fail Fault.Wrong("the watched thread settled") }
+    b.proves("t3.pr-links.settle")
+    b.proves("t3.pr-watch.working")
+}

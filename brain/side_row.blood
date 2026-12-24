@@ -91,7 +91,10 @@ pub fn World.row_pull(w: World, mut h: http.HtmlBuf, t: Thread) {
         let label = "#${l.at.number}"
         let extra = pull_checks_word(l.checks)
         let tip = "${pull_link_state_word(l)}${if extra.is_empty() { "" } else { " · $extra" }}${if l.fit == .Conflicts { " · Conflicts" } else { "" }}"
-        kit.elem(mut h, "small", [("class", "row-tag pr-badge"), ("title", tip)], label)
+        kit.open(mut h, "small", [("class", "row-tag pr-badge"), ("title", tip), ("data-state", std.text.lower(link_sign(l).1))])
+        kit.icon(mut h, link_sign(l).0)
+        h.text(label)
+        kit.close(mut h, "small")
     }
 }
 

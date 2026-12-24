@@ -111,6 +111,22 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
     let head = mergetools_head(gt, n)?
     mergetools_ask(mut b, "pull_request_merge", "number: $n. expected_head: $head. method: squash.")?
     gt.wait_for("bob", "$path/$n", "\"merged\":true")?
+
+    b.step("It lets one merge by itself, and merges a stack")?
+    let kite = mergemore_pull(gt, "kite", "main", "")?
+    let sha = mergetools_head(gt, kite)?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
+    merge_status(gt, sha, "build", "pending", "Waits")?
+    mergetools_ask(mut b, "pull_request_merge", "number: $kite. expected_head: $sha. auto: true.")?
+    if gt.says("bob", "$path/$kite")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged before its check passed") }
+    merge_status(gt, sha, "build", "success", "It flies")?
+    gt.wait_for("bob", "$path/$kite", "\"merged\":true")?
+    let _ = merge_call(gt, "bob", "PATCH", "/repos/bob/garden/branch_protections/main", "{\"enable_status_check\":false,\"status_check_contexts\":[]}")?
+    let low = mergemore_pull(gt, "stone", "main", "")?
+    let top = mergemore_pull(gt, "wall", "stone", "")?
+    mergetools_ask(mut b, "pull_request_merge", "number: $top. expected_head: ${mergetools_head(gt, top)?}. stack: true.")?
+    for one in [low, top] { gt.wait_for("bob", "$path/$one", "\"merged\":true")? }
+    b.proves("t3.pr-tools.merge")
 }
 
 /// A tool answered with this text. The answer can be folded.

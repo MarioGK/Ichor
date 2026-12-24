@@ -123,11 +123,35 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.gone("watched", row)?
     let _ = b.read("fetch('/threads/open', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
 
-    b.step("A merge ends the watch and settles the thread")?
+    b.step("Archiving ends it as well")?
+    b.click_for("prs.watch", .Text("watched"))?
+    let _ = b.read("fetch('/threads/archive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    b.gone("watched", row)?
+    let _ = b.read("fetch('/threads/unarchive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+
+    b.step("Without any check the model hears so after a while")?
+    let bare = mergemore_pull(fj, "bare", "main", "")?
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", bare)?
+    b.click_for("pull-link.save", .Text("Build the bare"))?
+    let _ = b.read("(document.querySelector('${merge_row(fj, bare)} [data-c=\"prs.watch\"]').click(), 'ok')")?
+    mergewatch_told(mut b, "No check has reported on", 1)?
+    let _ = b.read("(document.querySelector('${merge_row(fj, bare)} [data-c=\"prs.watch\"]').click(), 'ok')")?
+
+    b.step("A merge ends the watch")?
     let _ = undo_shell(w, g.tree, "git fetch -q http://127.0.0.1:${fj.port}/bob/garden.git main && git -c user.name=J -c user.email=j@example.com merge -q -X ours --no-edit FETCH_HEAD && git push -q http://bob:$$(cat '${fj.folder}/bob.token')@127.0.0.1:${fj.port}/bob/garden.git HEAD:refs/heads/$branch")?
     b.click_for("prs.watch", .Text("watched"))?
     nap(6000)
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls/$n/merge", "{\"Do\":\"merge\"}")?
     mergewatch_told(mut b, "It was merged into main by bob.", 1)?
     b.gone("watched", row)?
+
+    b.step("Eight answers that do not come end the watch, and the model hears why")?
+    let _ = b.read("(document.querySelector('${merge_row(fj, bare)} [data-c=\"prs.watch\"]').click(), 'ok')")?
+    b.see("watched", merge_row(fj, bare))?
+    let _ = merge_call(fj, "bob", "DELETE", "/repos/bob/garden", "")?
+    b.patience_ms = 150_000
+    mergewatch_told(mut b, "it could not be read 8 times in a row", 1)?
+    b.gone("watched", merge_row(fj, bare))?
+    b.proves("t3.pr-watch.limits")
 }

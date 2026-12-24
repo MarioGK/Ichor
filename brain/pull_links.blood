@@ -37,7 +37,7 @@ pub struct PullLink {
     pub stack_tried: u64 = 0,
 }
 
-priv fn link_id(thread: str, at: PullRef) -> str { "pk_${sha256("$thread ${std.text.lower(at.path())}")[0..24]}" }
+pub fn link_id(thread: str, at: PullRef) -> str { "pk_${sha256("$thread ${std.text.lower(at.path())}")[0..24]}" }
 
 /// The pull requests of a thread, the oldest link first.
 pub fn World.links_of(w: World, thread: str) -> Vec<PullLink> {

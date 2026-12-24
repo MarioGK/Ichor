@@ -24,7 +24,7 @@ priv fn mergemore_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive }
 }
 
 /// A branch with one new file, and its pull request. Returns the number.
-priv fn mergemore_pull(s: ForgeServer, branch: str, base: str, text: str) -> str needs { Drive } fails { Fault } {
+pub fn mergemore_pull(s: ForgeServer, branch: str, base: str, text: str) -> str needs { Drive } fails { Fault } {
     let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/branches", "{\"new_branch_name\":\"$branch\",\"old_branch_name\":\"$base\"}")?
     let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/contents/$branch.txt", "{\"branch\":\"$branch\",\"message\":\"Build the $branch\",\"content\":\"eAo=\"}")?
     let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/pulls", "{\"head\":\"$branch\",\"base\":\"$base\",\"title\":\"Build the $branch\",\"body\":${std.json.encode(text)}}")?
@@ -38,7 +38,7 @@ priv fn mergemore_link(mut b: Browser, s: ForgeServer, n: str) needs { Drive } f
     b.wait_for("the row of #$n is read", "document.querySelector('${merge_row(s, n)}')?.dataset.head")?
 }
 
-priv fn mergemore_part(s: ForgeServer, n: str, part: str, field: str) -> str needs { Drive } fails { Fault } {
+pub fn mergemore_part(s: ForgeServer, n: str, part: str, field: str) -> str needs { Drive } fails { Fault } {
     let x = std.json.Value.parse(s.says("bob", "/repos/bob/garden/pulls/$n")?) catch { _ => fail Fault.Wrong("the forge sent no pull request") }
     brain.jtext(if part.is_empty() { x } else { brain.jpart(x, part) }, field)
 }
@@ -91,11 +91,52 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
         let n = mergemore_pull(fj, branch, "main", "")?
         merge_linked(mut b, w, g)?
         mergemore_link(mut b, fj, n)?
+        if way == "rebase" {
+            // Somebody pushes after Noe has read it.
+            let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/late.txt", "{\"branch\":\"$branch\",\"message\":\"Build the $branch higher\",\"content\":\"eAo=\"}")?
+            let head = mergemore_part(fj, n, "head", "sha")?
+            merge_menu(mut b, "#$n")?
+            b.click_and_answer("prs.merge-$way", false, .Any)?
+            b.click_and_answer("prs.merge-$way", true, .Text("There are new commits. Load them before you merge."))?
+            if fj.says("bob", "$path/$n")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged with a commit that nobody saw") }
+            b.click_for("prs.refresh", .Sends("/refresh"))?
+            b.wait_for("the new commit is known", "document.querySelector('${merge_row(fj, n)}').dataset.head === '$head'")?
+        }
         merge_menu(mut b, "#$n")?
         b.click_and_answer("prs.merge-$way", true, .Text("Merged."))?
         fj.wait_for("bob", "$path/$n", "\"merged\":true")?
         if !mergemore_message(fj)?.starts_with("Build the $branch") { fail Fault.Wrong("$way made a commit of its own") }
     }
+
+    b.step("Only the ways that the repository allows are offered")?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden", "{\"allow_rebase\":false,\"allow_rebase_explicit\":false,\"allow_fast_forward_only_merge\":false}")?
+    let tent = mergemore_pull(fj, "tent", "main", "")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, tent)?
+    merge_menu(mut b, "#$tent")?
+    b.wait_for("two ways are left", "[...document.querySelectorAll('[data-c^=\"prs.merge-\"]')].map(e => e.dataset.c).join() === 'prs.merge-merge,prs.merge-squash'")?
+    b.proves("t3.pr-merge.merge")
+
+    b.step("The row offers what helps most: merging, a review, conflicts")?
+    let row = merge_row(fj, tent)
+    b.wait_for("merging", "!!document.querySelector('$row [data-c=\"prs.merge\"]')")?
+    b.click_for("prs.to-draft", .Text("This is a draft now."))?
+    b.wait_for("a review", "document.querySelector('$row [data-c=\"prs.ready\"]')?.innerText === 'Ready for review'")?
+    b.wait_for("the head has the state", "document.querySelector('#head .pull-mark')?.title.includes('#$tent: Draft')")?
+    b.pick("prs.ready", "bob/garden #$tent", .Text("Ready for review."))?
+    merge_status(fj, mergemore_part(fj, tent, "head", "sha")?, "lint", "failure", "Too long")?
+    merge_refresh(mut b, w, g, "Checks: 1 failed")?
+    b.wait_for("failing checks", "!!document.querySelector('$row [data-c=\"prs.fix\"]')")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/tent.txt", "{\"branch\":\"main\",\"message\":\"Another tent\",\"content\":\"b3RoZXIK\"}")?
+    merge_refresh(mut b, w, g, "Conflicts with main")?
+    b.pick("prs.solve", "bob/garden #$tent", .Text("Bring main into the branch tent, resolve the conflicts"))?
+    b.click_for("thread.stop", .Any)?
+    // The card beside a row of the list has all of them, with the sign of their state.
+    let card = b.read("fetch('/card/t/${g.thread}', {method: 'POST'}).then(r => r.text())")?
+    if !card.contains("data-state=\"open\"") || !card.contains("#$tent") || !card.contains("data-state=\"merged\"") { fail Fault.Wrong("the card of the thread does not show its pull requests: $card") }
+    b.proves("t3.pr-links.badge")
+    let _ = merge_call(fj, "bob", "PATCH", "$path/$tent", "{\"state\":\"closed\"}")?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden", "{\"allow_rebase\":true,\"allow_rebase_explicit\":true,\"allow_fast_forward_only_merge\":true}")?
 
     b.step("Merge by itself when the checks pass, and take that back")?
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
@@ -163,6 +204,19 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 90_000
     b.wait_for("the model knows which one", "[...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.includes('$last')")?
+
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let _ = b.read("""
+        (() => {
+            const from = document.querySelector('ROW'), to = document.querySelector('#composer'), data = new DataTransfer()
+            const at = to.getBoundingClientRect()
+            const send = (el, type) => el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: data, clientX: at.x + 20, clientY: at.y + 20}))
+            send(from, 'dragstart'); send(to, 'dragover'); send(to, 'drop')
+            return 'ok'
+        })()
+        """.replace("ROW", merge_row(fj, last)))?
+    b.wait_for("the dragged row is a chip", "document.querySelector('#composer [data-kind=\"pull\"]')?.textContent.includes('#$last')")?
+    b.proves("t3.pr-links.context")
 
     b.step("The thread settles when its last pull request is merged")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
