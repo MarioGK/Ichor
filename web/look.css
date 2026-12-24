@@ -112,8 +112,6 @@ html[data-motion="less"] * { animation: none !important; transition: none !impor
 .side-list > * { flex: none; }
 
 /* The time of a message */
-.said-at { display: block; color: var(--faint); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-.mine > .said-at { text-align: right; margin-top: 2px; }
 html[data-times="off"] .said-at { display: none; }
 
 /* A test version is told apart from the real one */

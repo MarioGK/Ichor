@@ -518,7 +518,7 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
 
     b.step("When each message was written, in the zone of the browser and on the clock of the person")?
     let clock = "(n => { const t = document.querySelector(n); return new Date(Number(t.dataset.at)) })('#i-it_0190bbbbbbbb0000000005 .said-at')"
-    b.wait_for("the hour of now", "document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent === $clock.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })")?
+    b.wait_for("the hour of now", "document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent === $clock.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })")?
     b.wait_for("a day for older ones", "document.querySelector('#i-it_0190bbbbbbbb0000000002 .said-at').textContent.includes(new Date($at).toLocaleDateString('en', { month: 'short' }))")?
     b.look("look-thread")?
     with_look(mut b, w, "look.times", "")?

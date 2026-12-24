@@ -7,7 +7,9 @@ const byId = id => document.getElementById(id)
 // --- Times ---
 
 // The brain writes the moment, and only the browser knows the zone. `data-form="short"` is for rows.
-const clock = () => ({ '12': { hour12: true }, '24': { hourCycle: 'h23' } })[root.dataset.clock] ?? {}
+// Without a choice, English has 24 hours like the rest of Noe, and 12 in the regions that use them. See `Voice.clock_time`.
+const clock = () => ({ '12': { hour12: true }, '24': { hourCycle: 'h23' } })[root.dataset.clock]
+  ?? (root.lang === 'en' && !['US', 'CA', 'AU', 'IN'].includes(root.dataset.region) ? { hourCycle: 'h23' } : {})
 const place = () => root.dataset.region ? `${root.lang.split('-')[0]}-${root.dataset.region}` : root.lang
 function write(el) {
   const at = new Date(Number(el.dataset.at)), now = new Date(), same = at.toDateString() === now.toDateString()
