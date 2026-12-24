@@ -38,6 +38,8 @@ pub struct Connection {
     /// The client that a person registered by hand, when the server does not take new ones by itself.
     pub client: str = "",
     pub client_secret: str = "",
+    /// The other Noe that this is, see `links.blood`. Its address and token come from there.
+    pub link: str = "",
     /// The bot that proposed it, why, and the question about it. It does nothing until a person accepts it.
     pub proposed: str = "",
     pub why: str = "",

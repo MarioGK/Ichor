@@ -180,6 +180,26 @@ pub fn commands() -> Vec<Command> {
     all
 }
 
+/// The commands of a person: those above, and one for each action of the projects that they may enter, `script.<id>.run`.
+pub fn World.commands_for(w: World, user: str) -> Vec<Command> {
+    let all = commands()
+    for a in w.actions.rows.values() {
+        if !w.may_enter(user, a.workspace) { continue }
+        let of = match w.projects.find(a.project) { .Some(p) => " in ${p.name}", .None => "" }
+        let keys: Vec<(str, str)> = if a.keys.is_empty() { [] } else { [(a.keys.clone(), "")] }
+        all.push(Command { id: "script.${a.id}.run", group: "Project scripts", name: "${a.name}$of", keys, act: "run:script:${a.id}", words: a.command.clone(), quiet: true })
+    }
+    all
+}
+
+/// An action changed, and with it the commands of everybody.
+pub fn World.touch_commands(mut w: World) {
+    for u in w.users.rows.keys() {
+        w.touch("keys:${person_key(u)}")
+        w.touch("keylist:${person_key(u)}")
+    }
+}
+
 /// A shortcut: keys such as `mod+shift+s` or `g h`, the command and the condition. `mod` is Cmd on a Mac and else Ctrl. The
 /// condition `false` keeps a command without keys.
 @derive(std.Json, std.Eq)
@@ -211,7 +231,7 @@ pub fn Command.rules(c: Command) -> Vec<KeyRule> {
 /// The keys of one command as this person reads them, for a line of a menu.
 pub fn World.key_note(w: World, user: str, id: str) -> str {
     let found = ""
-    for r in w.key_rules(user, commands()) { if r.command == id && r.when != "false" { found = r.key.clone() } }
+    for r in w.key_rules(user, w.commands_for(user)) { if r.command == id && r.when != "false" { found = r.key.clone() } }
     if found.is_empty() { "" } else { keys_text(found) }
 }
 
@@ -234,7 +254,7 @@ priv struct SentCommands { commands: Vec<SentCommand>, rules: Vec<KeyRule> }
 
 /// The list for `web/keys.js`. It is on every page and is drawn again on all devices when a shortcut changes.
 pub fn World.draw_commands(w: World, user: str) -> http.SafeHtml {
-    let all = commands()
+    let all = w.commands_for(user)
     let sent = SentCommands { commands: [], rules: w.key_rules(user, all) }
     for c in all { sent.commands.push(SentCommand { id: c.id.clone(), name: c.name.clone(), act: c.act.clone() }) }
     let h = http.HtmlBuf.with_capacity(32_768)

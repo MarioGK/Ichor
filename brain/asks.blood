@@ -122,7 +122,7 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) need
         kit.close(mut h, "section")
         return
     }
-    if a.secret.is_empty() {
+    if a.kind == "link" { w.link_card(mut h, a) } else if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
         w.proposal_link(mut h, a.id)
         if !a.options.is_empty() {
@@ -206,6 +206,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !a.fields.is_empty() { return w.secret_request_act(q, a) }
     if a.request.is_some() { return w.request_act(q, a) }
     if w.offer_act(q, a.clone()) is .Some(r) { return r }
+    if w.link_ask_act(q, a.clone()) is .Some(r) { return r }
     // A value for the vault must not end up in the conversation.
     if !a.secret.is_empty() && (q.at(2) == "answer" || q.at(2) == "pick") { return .Missing }
     match q.at(2) {
@@ -245,7 +246,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
 }
 
-priv fn World.answer_ask(mut w: World, move a: Ask, user: str, text: str) -> Reply needs { Change } {
+pub fn World.answer_ask(mut w: World, move a: Ask, user: str, text: str) -> Reply needs { Change } {
     w.answer_for(a, .Person, user, text)
     .Done
 }

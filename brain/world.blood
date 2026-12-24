@@ -42,6 +42,7 @@ pub struct World {
     pub elastics: store.Table<Elastic>,
     pub prefs: store.Table<Prefs>,
     pub visits: store.Table<Visits>,
+    pub links: store.Table<Link>,
     pub chips: store.Table<Chip>,
     pub forge_logins: store.Table<ForgeLogin>,
     pub pull_desks: store.Table<PullDesk>,
@@ -121,6 +122,8 @@ pub struct World {
     /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
     pub connecting: ConnectionState = ConnectionState {},
     pub fetching: Map<str, SkillFetch> = Map.new(),
+    /// Codes, tokens and work of links to other Noes. See `links.blood`.
+    pub linking: LinkState = LinkState {},
     /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
     pub bot_due: Map<str, u64> = Map.new(),
     pub bot_sent: Map<str, Keeping> = Map.new(),
@@ -198,6 +201,7 @@ pub fn collections() -> Vec<str> {
         "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
         "machine_pools", "machines", "elastic", "prefs",
         "visits",
+        "noe_links",
         "chips",
         "forge_logins", "pull_desks",
         "pull_links",
@@ -224,6 +228,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
         machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?, prefs: store.Table.load()?,
         visits: store.Table.load()?,
+        links: store.Table.load()?,
         chips: store.Table.load()?,
         forge_logins: store.Table.load()?, pull_desks: store.Table.load()?,
         pull_links: store.Table.load()?,

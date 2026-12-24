@@ -297,6 +297,12 @@
     await navigator.clipboard.writeText(location.origin + location.pathname)
     noe.say('Link copied.')
   }
+  functions.popout = () => {
+    const id = location.pathname.match(/^\/t\/([\w-]+)/)?.[1]
+    if (!id) return false
+    window.open(location.pathname, 'noe-' + id, 'popup,width=760,height=900')
+  }
+  functions.popout.can = () => location.pathname.startsWith('/t/')
   // `sidebar` is in `side.js`, with the width of the menu.
   noe.say = words => {
     const note = document.createElement('div')

@@ -790,18 +790,10 @@
   addEventListener('keydown', e => {
     const field = e.target.closest?.('[data-shortcut]'), keys = noe.keys.written(e)
     if (!keys || PLAIN.includes(e.key)) return
-    if (field) {
-      e.preventDefault()
-      field.value = e.key === 'Backspace' || e.key === 'Delete' ? '' : keys
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-      return
-    }
-    if (!(e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.key)) || e.defaultPrevented) return
-    const b = [...document.querySelectorAll('[data-action-keys]')].find(x => x.dataset.actionKeys === keys)
-    if (!b) return
+    if (!field) return
     e.preventDefault()
-    e.stopPropagation()
-    start(b.dataset.run)
+    field.value = e.key === 'Backspace' || e.key === 'Delete' ? '' : keys
+    field.dispatchEvent(new Event('input', { bubbles: true }))
   }, true)
 
   // What `brain/commands.blood` calls `run:drawer`, `run:terminal:<what>` and `run:action:<address>`.
@@ -818,6 +810,10 @@
   }
   noe.commands.terminal.can = what => what === 'new' ? !!thread() : !!front()
   noe.commands.action = url => { start(url) }
+  // The keys of an action are a command like any other, `script.<id>.run`. It works where the thread has the action.
+  const script = id => document.querySelector(`[data-run$="/run/${CSS.escape(id)}"]`)
+  noe.commands.script = id => { start(script(id).dataset.run) }
+  noe.commands.script.can = id => !!script(id)
 
   window.noe.drawer = toggle
   window.noe.terminals = inDrawer

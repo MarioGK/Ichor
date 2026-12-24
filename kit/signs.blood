@@ -34,6 +34,8 @@ pub fn sign_of(name: str) -> str {
         "People" | "Who may sign in" => "users/blue"
         "Servers" | "Sign-ins of the servers" => "server/sky"
         "Agent 37" => "cloud/sky"
+        "Other Noes" | "Link another Noe" | "Linked" => "globe/sky"
+        "Let another Noe in" => "key/sky"
         "Models" => "spark/violet"
         "Texts" => "edit/pink"
         "Tools" => "tool/orange"

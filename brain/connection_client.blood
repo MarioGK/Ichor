@@ -312,6 +312,7 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
         let job: Option<ConnectionJob> = .None
         world.with_mutex { mut w => if w.connecting.jobs.len() > 0 { job = (try w.connecting.jobs.remove(0)).ok() } }
         let .Some(j) = job else {
+            if serve_link(world, config) { continue }
             std.sys.Clock.sleep(std.time.millis(40))
             continue
         }
@@ -321,11 +322,20 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                 world.with_mutex { mut w => w.connection_tested(j.connection, found) }
             }
             .Call { call, turn, thread, tool, input } => {
-                let said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
-                    .Ok(result) => wire.mcp_called(result)
-                    .Err(why) => wire.Called { text: why, failed: true }
+                let until = now() + TOOL_MS
+                let said = wire.Called { text: "", failed: true }
+                loop {
+                    said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
+                        .Ok(result) => wire.mcp_called(result)
+                        .Err(why) => wire.Called { text: why, failed: true }
+                    }
+                    // Another Noe answers at once how a thread stands. Waiting for it happens here.
+                    if tool != "wait_for_thread" || said.failed || !said.text.contains("\"working\":true") || now() > until || Halting.halting() { break }
+                    std.sys.Clock.sleep(std.time.seconds(2))
+                    continue
                 }
                 world.with_mutex { mut w =>
+                    if w.connections.find(j.connection) is .Some(c) { if !c.link.is_empty() { said.text = said.text.replace("noe-link:", "/t/$thread?panel=linked&file=${c.link}/") } }
                     let _ = w.connecting.open.remove(call)
                     w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(said.text), failed: said.failed, content: w.mask(said.content) }, turn: turn.clone(), at: now() })
                 }
@@ -399,6 +409,10 @@ priv fn World.lock_connection(mut w: World, id: str) needs { Change } {
 /// The address and the headers of a server with the values of the vault in them.
 pub fn World.connection_place(w: World, id: str, thread: str) -> Result<McpPlace, str> {
     let .Some(c) = w.connections.rows.get_cloned(id) else { return .Err("This server was removed.") }
+    if !c.link.is_empty() {
+        let old = w.connecting.sessions.get_cloned("$id/$thread")
+        return w.link_place(c.link, match old { .Some(p) => p.session.clone(), .None => "" }, match old { .Some(p) => p.version.clone(), .None => "" })
+    }
     let t = w.threads.rows.get_cloned(thread) ?? Thread { id: "", workspace: c.workspace.clone() }
     let headers: Vec<(str, str)> = []
     for h in c.headers { headers.push((h.name.clone(), w.fill(h.value, t, c.id)?)) }

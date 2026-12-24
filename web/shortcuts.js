@@ -22,7 +22,7 @@
   let last = { at: 0, keys: '' }
   addEventListener('keydown', e => {
     const field = e.target
-    if (!field.matches?.('[data-catch-keys]') || (e.key === 'Tab' && !e.ctrlKey && !e.metaKey)) return
+    if (!field.matches?.('.key-rule [data-catch-keys]') || (e.key === 'Tab' && !e.ctrlKey && !e.metaKey)) return
     e.preventDefault()
     e.stopImmediatePropagation()
     if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) { field.value = ''; last = { at: 0, keys: '' }; return clash(field) }
@@ -35,7 +35,7 @@
     last = { at: Date.now(), keys }
     clash(field)
   }, true)
-  document.addEventListener('input', e => { if (e.target.matches?.('[data-catch-keys]')) clash(e.target) })
+  document.addEventListener('input', e => { if (e.target.matches?.('.key-rule [data-catch-keys]')) clash(e.target) })
 
   // Says at once who has these keys already.
   async function clash(field) {

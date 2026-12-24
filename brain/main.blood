@@ -89,6 +89,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
         loaded.open_connections(config.age_key)
+        loaded.open_links(config.age_key)
         loaded.open_forges(config.age_key)
         loaded.open_push(config.age_key)
         loaded.open_hooks(config.age_key)

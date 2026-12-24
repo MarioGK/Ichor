@@ -30,7 +30,7 @@ pub fn World.shortcuts_page(w: World, q: Req) -> Page {
 priv fn taken_text() -> str { "${keys_text("mod+n")}, ${keys_text("mod+t")}, ${keys_text("mod+w")} and ${keys_text("ctrl+tab")}" }
 
 pub fn World.draw_key_list(w: World, user: str) -> http.SafeHtml {
-    let all = commands()
+    let all = w.commands_for(user)
     let rules = w.key_rules(user, all)
     let own = w.own_key_rules(user)
     let owners = KeyOwners.of(rules, all)
@@ -158,7 +158,7 @@ priv fn key_problem(key: str) -> str {
 
 /// The inside of the dialog for one command. `said` is a message below the keys.
 priv fn World.draw_key_form(w: World, user: str, c: Command, said: str) -> http.SafeHtml {
-    let all = commands()
+    let all = w.commands_for(user)
     let rules = w.key_rules(user, all)
     let mine: Vec<KeyRule> = rules.filter { r => r.command == c.id && r.when != "false" }
     let owners = KeyOwners.of(rules, all)
@@ -244,7 +244,7 @@ pub fn World.shortcuts_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.keep_key_rules(user, read.0)
         return .Say(if read.1 == 0 { "Shortcuts saved." } else if read.1 == 1 { "Shortcuts saved. 1 wrong rule was left out." } else { "Shortcuts saved. ${read.1} wrong rules were left out." })
     }
-    let all = commands()
+    let all = w.commands_for(user)
     let .Some(c) = all.filter({ x => x.id == q.asked("command") }).get_cloned(0) else { return .Missing }
     if q.at(2) == "edit" { return .Draw(w.draw_key_form(user, c, "").into_str()) }
     // What the command has now becomes the own choice, with the change in it.
@@ -282,6 +282,6 @@ pub fn World.shortcuts_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// `POST /settings/keys/clash` with `key` and `when`: who has these keys already.
 pub fn World.key_clash(w: World, q: Req) -> str {
-    let all = commands()
+    let all = w.commands_for(q.user)
     KeyOwners.of(w.key_rules(q.user, all), all).clashes(KeyRule { key: q.field("key"), command: q.asked("command"), when: q.field("when").trim().clone() })
 }

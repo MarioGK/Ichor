@@ -46,7 +46,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let refused: Option<(u16, str)> = .None
         world.with_mutex { mut w =>
             if path.starts_with("/hook/") { refused = w.hook_door(path, req) }
-            known = if path.starts_with("/hook/") { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else if token.is_empty() { w.session_with(cookie, false).is_some() } else { w.session_with(token, true).is_some() }
+            known = if path.starts_with("/hook/") || (path == "/link/redeem" && (std.num.parse_u64(req.header("content-length") ?? "") ?? 99_999) < 8000) { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else if token.is_empty() { w.session_with(cookie, false).is_some() } else { w.session_with(token, true).is_some() }
         }
         if refused is .Some(no) { return .Reply(http.Response.text(no.0, no.1)) }
         if known { .Proceed } else { .Reply(http.Response.status(401)) }
@@ -72,6 +72,19 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 return .Reply(pair_call(world, config, second, std.bytes.to_str(req.body_bytes()) ?? "", sender_of(req), req.header("user-agent") ?? "", if own.is_empty() { "" } else { sha256(own) }))
             }
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
+            // Another Noe shows a code and gets its token, and a person comes from there.
+            "link" if second == "redeem" => {
+                let given = LinkGiven {}
+                if meta.route_id == POST { world.with_mutex { mut w => given = w.redeem_link(std.bytes.to_str(req.body_bytes()) ?? "", sender_of(req)) } }
+                return .Reply(http.Response.json(200, given))
+            }
+            "link" if second == "enter" => {
+                let into: Option<(str, str)> = .None
+                world.with_mutex { mut w => into = w.enter_link(http.Form.get_cloned(query, "code") ?? "", req.header("user-agent") ?? "", sender_of(req)) }
+                let .Some(x) = into else { return .Reply(http.Response.html(403, login_page(config, "This way in was used already or is older than a minute. Open the thread again."))) }
+                let set = http.Cookie.format(config.cookie("noe_session"), x.0, config.cookie_options(LINK_DAYS * 86_400)) ?? ""
+                return .Reply(http.Response.empty(302).with_header("Location", x.1).with_header("Set-Cookie", set))
+            }
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
             "agent" if second == "line" => {
                 let host = ""
@@ -163,6 +176,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
+            if first == "link" {
+                let said: Option<str> = .None
+                world.with_mutex { mut w => said = w.link_post(mut q, std.bytes.to_str(req.body_bytes()) ?? "") }
+                if second == "leave" { cut_off(world, lives) }
+                return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
+            }
             if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q))) }
             let held: Option<(str, Vec<str>)> = .None
             world.with_mutex { mut w => held = w.hold_keys(mut q) }

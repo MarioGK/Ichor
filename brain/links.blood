@@ -1,0 +1,673 @@
+/// Links to other Noes, for example that of another place or person. Servers of one Noe need no link.
+///
+/// A link is made with a code from there (`link_door.blood`) and becomes a connection like any MCP server: the models here
+/// get the tools of the other side under its name, `pier__start_thread`. The token is encrypted with age, and only the
+/// brain uses it. A link goes one way, does not lead on to a third Noe, and ends after 30 days without use.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "noe_links")
+pub struct Link {
+    pub id: str,
+    pub workspace: str = "",
+    /// Who made it.
+    pub user: str = "",
+    pub name: str = "",
+    /// The address of the other Noe, without a path.
+    pub url: str = "",
+    pub sealed: str = "",
+    pub level: str = "read",
+    pub made: u64 = 0,
+    /// When it answered last, and what was wrong the last time it did not.
+    pub seen: u64 = 0,
+    pub asked: u64 = 0,
+    pub error: str = "",
+    /// The other side ended it, or it was not used for 30 days.
+    pub over: bool = false,
+    /// The forges that the other side lets this one use: `git.example.com=forgejo`, and whether it may also act there.
+    pub forges: Vec<str> = [],
+    pub acts: bool = false,
+}
+
+/// Only in memory.
+pub struct LinkState {
+    pub codes: Map<str, LinkCode> = Map.new(),
+    pub entries: Map<str, LinkEntry> = Map.new(),
+    pub tried_at: u64 = 0,
+    pub tries: u64 = 0,
+    pub words: Map<str, str> = Map.new(),
+    pub jobs: Vec<LinkWork> = [],
+    /// The machines that somebody links right now, by the workspace: what was asked, and how it went.
+    pub batches: Map<str, Vec<LinkTry>> = Map.new(),
+    /// Threads over there that somebody looks at, as `link/thread`.
+    pub views: Map<str, LinkView> = Map.new(),
+    /// The address that a person goes to after "Open there", by `user/link`.
+    pub doors: Map<str, str> = Map.new(),
+    /// Requests to a forge for another Noe, and their answers until they are fetched.
+    pub errands: Map<str, ForgeErrand> = Map.new(),
+}
+@derive(std.Json)
+pub struct ForgeErrand { pub done: bool = false, pub status: u64 = 0, pub headers: Vec<wire.Pair> = [], pub body: str = "", pub error: str = "" }
+@derive(std.Json)
+pub struct ForgeErrandAsk { pub id: str = "", pub host: str = "", pub method: str = "GET", pub path: str = "", pub body: str = "", pub accept: str = "" }
+pub struct LinkTry { pub id: str, pub url: str, pub code: str, pub said: str = "", pub ok: bool = false, pub busy: bool = true }
+pub struct LinkView { pub thread: DoorThread = DoorThread {}, pub error: str = "", pub at: u64 = 0, pub asked: u64 = 0 }
+
+pub enum LinkWork {
+    /// `back_level` lets the other side in too. Empty does not.
+    Redeem { try_id: str, user: str, workspace: str, url: str, code: str, back_level: str },
+    Ping { link: str },
+    Look { link: str, thread: str },
+    Enter { link: str, thread: str, user: str },
+    Leave { url: str, word: str },
+    /// Asks a forge with a sign-in of this Noe, for the other side of a link.
+    Forge { id: str, place: ForgePlace, ask: ForgeAsk },
+}
+
+pub fn World.link_job(mut w: World, move work: LinkWork) { w.linking.jobs.push(move work) }
+pub fn World.touch_noes(mut w: World, workspace: str) { w.touch("noes:${workspace_key(workspace)}") }
+
+/// Decrypts the tokens. Runs once at the start.
+pub fn World.open_links(mut w: World, key_file: str) needs { std.sys.Process, std.sys.Stdio } {
+    let all: Vec<(str, str, str)> = []
+    w.links.rows.for_each({ id, l => all.push((id.clone(), l.name.clone(), l.sealed.clone())) })
+    for l in all { match unseal(key_file, l.2) { .Ok(t) => w.linking.words.insert(l.0.clone(), t.trim().clone()), .Err(_) => std.sys.Stdio.eprintln("the link to ${l.1} cannot be read") } }
+}
+
+/// Every ten minutes each link is asked whether it still works.
+pub fn World.tick_links(mut w: World) needs { std.sys.Clock } {
+    let at = now()
+    let due: Vec<str> = []
+    w.links.rows.for_each({ id, l => if !l.over && l.asked + 600_000 < at { due.push(id.clone()) } })
+    for id in due {
+        if w.links.rows.get_cloned(id) is .Some(l) { if (w.linking.views.get_cloned("ping/$id") ?? LinkView {}).asked + 600_000 > at { continue } }
+        w.linking.views.insert("ping/$id", LinkView { asked: at })
+        w.link_job(.Ping { link: id.clone() })
+    }
+}
+
+/// Takes one piece of work, if there is any. The tasks for MCP servers call it.
+pub fn serve_link(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config) -> bool needs { Change, Outside } {
+    let job: Option<LinkWork> = .None
+    world.with_mutex { mut w => if w.linking.jobs.len() > 0 { job = (try w.linking.jobs.remove(0)).ok() } }
+    let .Some(j) = job else { return false }
+    match j {
+        .Redeem { try_id, user, workspace, url, code, back_level } => {
+            let ask = LinkRedeem { code }
+            world.with_mutex { mut w =>
+                ask.name = w.own_link_name()
+                if !back_level.is_empty() {
+                    ask.back = w.origin.clone()
+                    ask.back_code = w.make_link_code(user, workspace, back_level)
+                }
+            }
+            let done = redeem_at(config, url, ask)
+            world.with_mutex { mut w => w.link_redeemed(try_id, user, workspace, url, done) }
+        }
+        .Ping { link } => {
+            let said = ask_link(world, link, "about", "{}")
+            world.with_mutex { mut w =>
+                w.link_answered(link, said.is_ok(), match said { .Ok(_) => "", .Err(e) => e.clone() })
+                if said is .Ok(text) { w.link_learned(link, text) }
+            }
+        }
+        .Look { link, thread } => {
+            let said = ask_link(world, link, "read_thread", "{\"thread\":${std.json.encode(thread)}}")
+            world.with_mutex { mut w => w.link_seen(link, thread, said) }
+        }
+        .Enter { link, thread, user } => {
+            let said = ask_noe(world, link, "/link/door", "{\"thread\":${std.json.encode(thread)}}")
+            world.with_mutex { mut w =>
+                let to = match said { .Ok(a) if a.status == 200 => a.body.trim().clone(), _ => "" }
+                if to.is_empty() { to = "${match w.links.find(link) { .Some(l) => l.url.clone(), .None => "" }}/t/$thread" }
+                w.linking.doors.insert("$user/$link", to)
+                w.touch("linked:$link:$thread")
+            }
+        }
+        .Forge { id, place, ask } => {
+            let e = match forge_send(place, ask) {
+                .Ok(a) => {
+                    let kept: Vec<wire.Pair> = []
+                    for h in a.headers { for n in ["link", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset", "x-total-count", "content-type"] { if h.0 == n { kept.push(wire.Pair { name: h.0.clone(), value: h.1.clone() }) } } }
+                    ForgeErrand { done: true, status: a.status, headers: kept, body: a.body.clone() }
+                }
+                .Err(f) => ForgeErrand { done: true, error: f.text() }
+            }
+            world.with_mutex { mut w => w.linking.errands.insert(id, e.clone()) }
+        }
+        .Leave { url, word } => { let _ = curl(CurlAsk { url: "$url/link/leave", headers: [("Authorization", "Bearer $word")], body: "{}", limit_ms: 15_000 }) }
+    }
+    true
+}
+
+priv fn redeem_at(config: Config, url: str, ask: LinkRedeem) -> Result<(LinkGiven, str), str> needs { Outside } {
+    let a = curl(CurlAsk { url: "$url/link/redeem", headers: [("Content-Type", "application/json")], body: std.json.encode(ask), limit_ms: 20_000 })?
+    let given = std.json.decode<LinkGiven>(a.body) catch { std.json.Bad { .. } => return .Err("There is no Noe at this address that can be linked. It answered with status ${a.status}.") }
+    if !given.error.is_empty() { return .Err(given.error) }
+    if given.token.is_empty() { return .Err("There is no Noe at this address that can be linked. It answered with status ${a.status}.") }
+    let sealed = seal(config.age_key, given.token)?
+    .Ok((given, sealed))
+}
+
+/// A request with the token of a link.
+priv fn ask_noe(world: std.sync.Shared<std.sync.Mutex<World>>, link: str, path: str, body: str) -> Result<CurlAnswer, str> needs { Outside } {
+    let at: Option<(str, str)> = .None
+    world.with_mutex { mut w => if w.links.find(link) is .Some(l) { if w.linking.words.get_cloned(link) is .Some(word) { at = .Some((l.url.clone(), word)) } } }
+    let .Some(p) = at else { return .Err("This link is gone.") }
+    curl(CurlAsk { url: "${p.0}$path", headers: [("Authorization", "Bearer ${p.1}"), ("Content-Type", "application/json")], body: body.clone(), limit_ms: 30_000 })
+}
+
+/// Calls one tool of the other side.
+priv fn ask_link(world: std.sync.Shared<std.sync.Mutex<World>>, link: str, tool: str, args: str) -> Result<str, str> needs { Outside } {
+    let a = ask_noe(world, link, "/link/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}")?
+    if a.status == 401 || a.status == 403 { return .Err(LINK_OVER) }
+    if a.status != 200 { return .Err("It answered with status ${a.status}.") }
+    let result = try { std.bytes.to_str(std.json.Cursor.new(a.body).field("result")?.raw()?) ?? "{}" } catch { std.json.Bad { .. } => return .Err("Its answer cannot be read.") }
+    let said = wire.mcp_called(result)
+    if said.failed { .Err(said.text) } else { .Ok(said.text) }
+}
+priv const LINK_OVER: str = "The other side ended this link, or it was not used for 30 days."
+
+priv fn World.link_redeemed(mut w: World, try_id: str, user: str, workspace: str, url: str, done: Result<(LinkGiven, str), str>) needs { Change } {
+    let said = ""
+    match done {
+        .Err(why) => { said = why.clone() }
+        .Ok(x) => {
+            let at = now()
+            // A second link to the same Noe takes the place of the first one.
+            for old in w.links.rows.values() { if old.url == url && old.workspace == workspace { w.forget_link(old, false) } }
+            let id = new_id("ln")
+            w.linking.words.insert(id.clone(), x.0.token.clone())
+            w.links.put(Link { id: id.clone(), workspace: workspace.clone(), user: user.clone(), name: x.0.name.clone(), url: url.clone(), sealed: x.1.clone(), level: x.0.level.clone(), made: at, seen: at, asked: at })
+            let taken: Vec<str> = []
+            for c in w.connections.rows.values() { if c.workspace == workspace { taken.push(c.name.clone()) } }
+            let short_name = tool_word(x.0.name)
+            let name = short_name.clone()
+            let n: u64 = 2
+            while taken.contains(name) { name = "$short_name-$n"; n += 1 }
+            let co = new_id("co")
+            w.connections.put(Connection { id: co.clone(), workspace: workspace.clone(), name, url: "$url/link/mcp", link: id, created: at })
+            w.test_connection(co)
+        }
+    }
+    let list = w.linking.batches.get_cloned(workspace) ?? []
+    for i in 0..list.len() {
+        if list[i].id != try_id { continue }
+        list[i].busy = false
+        list[i].ok = said.is_empty()
+        list[i].said = said.clone()
+    }
+    w.linking.batches.insert(workspace.clone(), move list)
+    w.touch_noes(workspace)
+}
+
+/// "Pier of Anna" as `pier-of-anna`, for the names of its tools.
+priv fn tool_word(name: str) -> str {
+    let out = ""
+    let plain = plain_text(name)
+    for i in 0..plain.len() {
+        let b = plain.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { out.push(plain[i..i + 1]) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { "noe" } else { short_ascii(out, 24) }
+}
+priv fn short_ascii(text: str, max: u64) -> str { if text.len() <= max { text.clone() } else { text[0..max].clone() } }
+
+priv fn World.link_answered(mut w: World, id: str, ok: bool, why: str) needs { Change } {
+    let .Some(l) = w.links.rows.get_cloned(id) else { return }
+    let at = now()
+    let _ = w.links.edit(id, { mut x =>
+        x.asked = at
+        x.error = why.clone()
+        if ok { x.seen = at }
+        if why == LINK_OVER { x.over = true }
+    })
+    w.touch_noes(l.workspace)
+}
+
+priv fn World.link_seen(mut w: World, link: str, thread: str, said: Result<str, str>) needs { Change } {
+    let key = "$link/$thread"
+    let old = w.linking.views.get_cloned(key) ?? LinkView {}
+    let v = LinkView { thread: old.thread.clone(), at: now(), asked: old.asked }
+    match said {
+        .Ok(text) => match (try std.json.decode<DoorThread>(text)) { .Ok(t) => { v.thread = t.clone() }, .Err(_) => { v.error = "Its answer cannot be read." } }
+        .Err(why) => { v.error = why.clone() }
+    }
+    w.linking.views.insert(key, v)
+    w.link_answered(link, said.is_ok(), match said { .Ok(_) => "", .Err(e) => e.clone() })
+    w.touch("linked:$link:$thread")
+}
+
+/// Ends a link here, and with `tell` also over there.
+priv fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
+    if tell { if w.linking.words.get_cloned(l.id) is .Some(word) { w.link_job(.Leave { url: l.url.clone(), word }) } }
+    let _ = w.linking.words.remove(l.id)
+    for c in w.connections.rows.values() { if c.link == l.id { w.drop_connection(c.id) } }
+    w.links.drop(l.id)
+}
+
+/// The address and the token of a link, for the connection that it is.
+pub fn World.link_place(w: World, link: str, session: str, version: str) -> Result<McpPlace, str> {
+    let .Some(l) = w.links.find(link) else { return .Err("This link is gone.") }
+    let .Some(word) = w.linking.words.get_cloned(link) else { return .Err("The token of this link cannot be read. Link it again.") }
+    .Ok(McpPlace { url: "${l.url}/link/mcp", headers: [("Authorization", "Bearer $word")], session: session.clone(), version: version.clone() })
+}
+
+/// What `about` said of the forges over there.
+priv fn World.link_learned(mut w: World, id: str, text: str) needs { store.Db } {
+    let forges: Vec<str> = []
+    let acts = false
+    for line in text.lines() {
+        if !line.starts_with("Pull requests: ") { continue }
+        for x in line[15..line.len()].clone().split(" ") { if x == "act" { acts = true } else if x.contains("=") { forges.push(x.clone()) } }
+    }
+    let _ = w.links.edit(id, { mut l =>
+        l.forges = forges.clone()
+        l.acts = acts
+    })
+}
+
+/// A linked Noe that asks this forge with its own sign-in.
+pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<ForgePlace> {
+    for l in w.links.rows.values() {
+        if l.workspace != workspace || l.over { continue }
+        for f in l.forges {
+            if !f.starts_with("$host=") { continue }
+            let kind = kind_named(f[host.len() + 1..f.len()].clone())?
+            let web = forge_web(kind, host)
+            return .Some(ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web, token: w.linking.words.get_cloned(l.id)?, viewer: l.name.clone(), through: l.url.clone() })
+        }
+    }
+    .None
+}
+
+/// The same request, made by the linked Noe. It answers with a number at once, and the result is fetched.
+pub fn forge_through(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
+    let e = ForgeErrandAsk { host: p.host.clone(), method: ask.method.clone(), path: ask.path.clone(), body: ask.body.clone(), accept: ask.accept.clone() }
+    let until = now() + 40_000
+    loop {
+        let a = match curl(CurlAsk { url: "${p.through}/link/forge", headers: [("Authorization", "Bearer ${p.token}"), ("Content-Type", "application/json")], body: std.json.encode(e), limit_ms: 15_000 }) {
+            .Ok(x) => x.clone()
+            .Err(why) => return .Err(.Broken("${p.viewer}: $why"))
+        }
+        if a.status != 200 { return .Err(.Locked("${p.viewer} does not let this Noe use its sign-in for ${p.host}.")) }
+        let got = std.json.decode<ForgeErrand>(a.body) catch { std.json.Bad { .. } => return .Err(.Broken("The answer of ${p.viewer} cannot be read.")) }
+        if !got.error.is_empty() { return .Err(.Refused("${p.viewer}: ${got.error}")) }
+        if got.done {
+            let headers: Vec<(str, str)> = []
+            for h in got.headers { headers.push((h.name.clone(), h.value.clone())) }
+            return .Ok(CurlAnswer { status: got.status, headers, body: got.body })
+        }
+        // The first answer has the number in its body.
+        if e.id.is_empty() { e.id = got.body.clone() }
+        if now() > until || Halting.halting() { return .Err(.Broken("${p.viewer} did not answer in time.")) }
+        std.sys.Clock.sleep(std.time.millis(150))
+        continue
+    }
+}
+
+// --- For models ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_linked_noes", about: "Lists other Noes that are linked: their names, what a link may do, and whether they answer. Their tools are here under their names, such as pier__start_thread, to start, message, read and wait for threads there.")
+priv struct ListLinkedNoes {}
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "ask_for_link", about: "Asks the person to link another Noe that is not linked yet. It links nothing by itself: a card appears, and the person chooses the machine and the access or declines.")
+priv struct AskForLink { @kit.Args(about: "What you need it for, in one sentence", required: true) pub why: str = "" }
+
+pub fn noe_tools() -> Vec<str> { [ListLinkedNoes.entry(), AskForLink.entry()] }
+
+pub fn World.noe_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    match name {
+        "list_linked_noes" => {
+            let lines: Vec<str> = []
+            for l in w.links.rows.values() {
+                if l.workspace != by.thread.workspace { continue }
+                let tools = ""
+                for c in w.connections.rows.values() { if c.link == l.id { tools = c.name.clone() } }
+                lines.push("${l.name}  (${link_level_name(l.level)}, ${link_word(l)}): tools ${tools}__about, ${tools}__start_thread and others")
+            }
+            .Some(.Ok(if lines.is_empty() { "No other Noe is linked. ask_for_link asks the person for one." } else { std.text.join(lines, "\n") }))
+        }
+        "ask_for_link" => .Some(match read_args<AskForLink>(args) {
+            .Ok(a) => {
+                if a.why.trim().is_empty() { return .Some(.Err("Say what you need it for.")) }
+                w.ask_person(by, short(a.why.trim(), 400), "link")
+                .Ok("The person sees a card and decides. End your turn now. You hear what they did with their answer.")
+            }
+            .Err(e) => .Err(e.clone())
+        })
+        _ => .None
+    }
+}
+
+priv fn World.ask_person(mut w: World, by: Caller, question: str, kind: str) needs { Change } {
+    let id = new_id("as")
+    w.asks.put(Ask { id: id.clone(), thread: by.thread.id.clone(), question: question.clone(), kind: kind.clone(), at: now() })
+    w.touch("asks:${by.thread.id}")
+    w.touch("asklist")
+    w.touch("head:${by.thread.id}")
+    w.touch("side")
+    w.activity_asked(id)
+}
+
+/// The card for `ask_for_link`: the machine with its code, and what the models here may do there.
+pub fn World.link_card(w: World, mut h: http.HtmlBuf, a: Ask) {
+    kit.elem(mut h, "h3", [], "Link another Noe?")
+    kit.say(mut h, "plain", a.question)
+    kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/asks/${a.id}/link', {contentType: 'form'})")])
+    let known: Vec<(str, str)> = [("", "Another address")]
+    for l in w.links.rows.values() { if l.over { known.push((l.url.clone(), "${l.name}, whose link ended")) } }
+    if known.len() > 1 { select(mut h, "link-ask.known", "known", "Machine", known, "") }
+    kit.open(mut h, "input", [("name", "address"), ("data-c", "link-ask.address"), ("aria-label", "Address of the other Noe"), ("placeholder", "https://noe.example.com"), ("autocomplete", "off")])
+    kit.open(mut h, "input", [("name", "code"), ("data-c", "link-ask.code"), ("aria-label", "Code"), ("placeholder", "Code from Settings, Other Noes there. It says what this Noe may do."), ("autocomplete", "off")])
+    kit.div(mut h, "line")
+    kit.button(mut h, "link-ask.link", "Link", "", .Main, .Submit)
+    kit.button(mut h, "link-ask.decline", "Decline", "", .Ghost, .Post("/asks/${a.id}/decline"))
+    kit.end(mut h)
+    kit.close(mut h, "form")
+}
+
+pub fn World.link_ask_act(mut w: World, q: Req, a: Ask) -> Option<Reply> needs { Change } {
+    if a.kind != "link" { return .None }
+    if q.at(2) == "decline" {
+        w.answer_ask(a.clone(), q.user, "I do not want to link another Noe. Go on without it.")
+        return .Some(.Done)
+    }
+    if q.at(2) != "link" { return .None }
+    if !q.can("access.write") { return .Some(.Refused("You may not link another Noe.")) }
+    let address = if q.field("known").is_empty() { q.field("address") } else { q.field("known") }
+    let url = match link_address(address) { .Ok(u) => u.clone(), .Err(why) => return .Some(.Say(why.clone())) }
+    if q.field("code").trim().is_empty() { return .Some(.Say("Enter the code from the other Noe.")) }
+    w.start_links(q.user, q.workspace, [(url.clone(), q.field("code").trim().clone())], "")
+    w.answer_ask(a.clone(), q.user, "I am linking ${host_of_url(url)}. Call list_linked_noes in a moment.")
+    .Some(.Say("Linking ${host_of_url(url)}."))
+}
+
+/// The address of a Noe without a path. An address without a scheme gets `https`.
+priv fn link_address(text: str) -> Result<str, str> {
+    let t = text.trim()
+    if t.is_empty() { return .Err("Enter the address of the other Noe.") }
+    let url = origin_of(if t.contains("://") { t.clone() } else { "https://$t" })
+    check_address(url)?
+    .Ok(url)
+}
+
+priv fn World.start_links(mut w: World, user: str, workspace: str, list: Vec<(str, str)>, back_level: str) needs { Change } {
+    let tries: Vec<LinkTry> = []
+    for x in list {
+        let id = random_hex(6)
+        tries.push(LinkTry { id: id.clone(), url: x.0.clone(), code: x.1.clone() })
+        w.link_job(.Redeem { try_id: id, user: user.clone(), workspace: workspace.clone(), url: x.0.clone(), code: x.1.clone(), back_level: back_level.clone() })
+    }
+    w.linking.batches.insert(workspace.clone(), move tries)
+    w.touch_noes(workspace)
+}
+
+// --- The page ---
+
+priv fn link_word(l: Link) -> str { if l.over { "expired" } else if !l.error.is_empty() { "does not answer" } else { "reachable" } }
+
+pub fn World.links_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Other Noes")
+    // Somebody comes from another Noe that wants a link and has no code yet.
+    let asks = match link_address(q.asked("ask")) { .Ok(u) if !q.asked("ask").is_empty() => u.clone(), _ => "" }
+    if !asks.is_empty() {
+        kit.card(mut h, "${host_of_url(asks)} wants a link", "Its models could then work here with the rights that you choose. You go back there with a code.")
+        kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/links/allow', {contentType: 'form'})")])
+        hidden(mut h, "to", asks)
+        level_menu(mut h, "links.allow-level", "read")
+        kit.button(mut h, "links.allow", "Allow", "", .Main, .Submit)
+        kit.close(mut h, "form")
+        kit.end(mut h)
+    }
+    kit.card(mut h, "Link another Noe", "Models here can then start, message, read and wait for threads there. It needs a code from there: Settings, Other Noes, Let another Noe in. Links go one way.")
+    kit.open(mut h, "form", [("class", "form"), ("id", "links-form"), ("data-on:submit__prevent", "@post('/settings/links/add', {contentType: 'form'})")])
+    kit.open(mut h, "textarea", [("name", "list"), ("data-c", "links.list"), ("rows", "2"), ("spellcheck", "false"), ("aria-label", "Addresses with their codes"), ("placeholder", "https://noe.example.com ABCD-1234-ABCD-1234\nOne line for each machine")])
+    if !q.asked("address").is_empty() { h.text("${q.asked("address")} ${q.asked("code")}") }
+    kit.close(mut h, "textarea")
+    kit.div(mut h, "line")
+    kit.open(mut h, "label", [("class", "check")])
+    kit.open(mut h, "input", [("type", "checkbox"), ("name", "back"), ("value", "on"), ("data-c", "links.back")])
+    h.text("Also link back, with ")
+    kit.close(mut h, "label")
+    level_menu(mut h, "links.level", "read")
+    kit.end(mut h)
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "links.ask", "Without a code: ask there", "out", .Ghost, .Here("@post('/settings/links/ask', {contentType: 'form'})"))
+    kit.button(mut h, "links.add", "Link", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    h.safe(w.draw_noes(q.workspace))
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Other Noes", on: ["noes:${workspace_key(q.workspace)}"], main: h.finish() }
+}
+
+priv fn level_menu(mut h: http.HtmlBuf, control: str, chosen: str) { select(mut h, control, "level", "What it may do", link_levels(), chosen) }
+
+pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    kit.open(mut h, "div", [("id", "noes"), ("class", "stack")])
+    let batch = w.linking.batches.get_cloned(workspace) ?? []
+    if !batch.is_empty() {
+        kit.div(mut h, "card")
+        for t in batch {
+            kit.div(mut h, "line")
+            kit.badge(mut h, if t.busy { .Busy } else if t.ok { .Good } else { .Bad }, if t.busy { "Linking" } else if t.ok { "Linked" } else { "Failed" })
+            kit.elem(mut h, "span", [("class", "grow")], "${host_of_url(t.url)}${if t.said.is_empty() { "" } else { ": ${t.said}" }}")
+            kit.end(mut h)
+        }
+        // Those that failed stay chosen, for another try with a new code.
+        let failed: Vec<str> = []
+        for t in batch { if !t.busy && !t.ok { failed.push("${t.url} ${t.code}") } }
+        if !failed.is_empty() { kit.button(mut h, "links.again", if failed.len() == 1 { "Try the failed one again" } else { "Try the ${failed.len()} failed ones again" }, "reload", .Plain, .Post("/settings/links/again")) }
+        kit.end(mut h)
+    }
+    kit.card(mut h, "Linked", "")
+    let any = false
+    for l in w.links.rows.values() {
+        if l.workspace != workspace { continue }
+        any = true
+        kit.div(mut h, "line link-row")
+        kit.badge(mut h, if l.over { .Bad } else if l.error.is_empty() { .Good } else { .Ask }, if l.over { "Expired" } else if l.error.is_empty() { "Reachable" } else { "Does not answer" })
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "b", [], l.name)
+        let left = l.seen + LINK_DAYS * 86_400_000
+        kit.say(mut h, "muted small", "${host_of_url(l.url)} · ${link_level_name(l.level)} · ${if l.over { l.error.clone() } else if !l.error.is_empty() { l.error.clone() } else { "ends after 30 days without use, in ${if left > at { (left - at) / 86_400_000 } else { 0 }} days" }}")
+        kit.end(mut h)
+        if !l.over { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
+        kit.button(mut h, "links.forget", "Forget", "", .Ghost, .Sure { url: "/settings/links/forget/${l.id}", question: "End the link to ${l.name}?" })
+        kit.end(mut h)
+    }
+    if !any { kit.say(mut h, "muted", "No other Noe is linked. The servers of this Noe need no link, they are on Servers.") }
+    kit.end(mut h)
+
+    kit.card(mut h, "Let another Noe in", "A code works once, for ten minutes. Below Full, its models only change threads that they started.")
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/links/code', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("name", "name"), ("value", w.own_link_name()), ("data-c", "links.name"), ("aria-label", "The name of this Noe over there"), ("title", "The name of this Noe over there"), ("autocomplete", "off")])
+    level_menu(mut h, "links.code-level", "read")
+    kit.button(mut h, "links.code", "Make a code", "key", .Plain, .Submit)
+    kit.close(mut h, "form")
+    h.raw("<div id=\"link-code\"></div>")
+    w.sessions.rows.for_each({ id, s =>
+        if s.kind == "link" && s.until > at && s.within.contains(workspace_key(workspace)) {
+            kit.div(mut h, "line link-row")
+            kit.div(mut h, "grow")
+            kit.elem(mut h, "b", [], s.label)
+            kit.say(mut h, "muted small", "${link_level_name(w.link_level(id))} · used ${kit.ago(s.seen, at)}")
+            kit.end(mut h)
+            kit.open(mut h, "form", [("data-on:change", "@post('/settings/links/pulls/$id', {contentType: 'form'})")])
+            select(mut h, "links.pulls", "pulls", "Pull requests with the sign-ins of this Noe", [("off", "No pull requests"), ("read", "Read pull requests"), ("act", "Read and act")], w.link_pulls(id))
+            kit.close(mut h, "form")
+            kit.button(mut h, "links.end", "End", "", .Ghost, .Sure { url: "/settings/links/end/$id", question: "End the link of ${s.label}?" })
+            kit.end(mut h)
+        }
+    })
+    kit.end(mut h)
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let level = if link_levels().any({ l => l.0 == q.field("level") }) { q.field("level") } else { "read" }
+    match q.at(2) {
+        "code" => {
+            let name = short(q.field("name").trim(), 40)
+            if !name.is_empty() && name != w.own_link_name() { w.set_pref(.Workspace(""), "link.name", if name == host_of_url(w.origin) { "" } else { name }) }
+            let h = http.HtmlBuf.new()
+            kit.open(mut h, "div", [("id", "link-code"), ("class", "stack")])
+            kit.say(mut h, "token", "${w.origin} ${w.make_link_code(q.user, q.workspace, level)}")
+            kit.say(mut h, "muted small", "Paste this line on the other Noe in Settings, Other Noes. It is shown only now.")
+            kit.end(mut h)
+            .Draw(h.finish().into_str())
+        }
+        "add" => {
+            let list: Vec<(str, str)> = []
+            for line in q.field("list").lines() {
+                let words = line.trim().replace("\t", " ").split(" ").filter { x => !x.is_empty() }
+                if words.is_empty() { continue }
+                if words.len() != 2 { return .Say("Write an address and a code in each line.") }
+                match link_address(words[0]) { .Ok(u) => list.push((u.clone(), words[1].clone())), .Err(why) => return .Say(why.clone()) }
+            }
+            if list.is_empty() { return .Say("Write an address and a code.") }
+            if list.len() > 50 { return .Say("Link up to 50 machines at once.") }
+            w.start_links(q.user, q.workspace, list, if q.field("back") == "on" { level } else { "" })
+            .Done
+        }
+        "again" => {
+            let failed: Vec<(str, str)> = []
+            for t in w.linking.batches.get_cloned(q.workspace) ?? [] { if !t.busy && !t.ok { failed.push((t.url.clone(), t.code.clone())) } }
+            if !failed.is_empty() { w.start_links(q.user, q.workspace, failed, "") }
+            .Done
+        }
+        // The person signs in over there, chooses what this Noe may do, and comes back with a code.
+        "ask" => {
+            let words = q.field("list").trim().split(" ")
+            match link_address(words[0]) {
+                .Ok(u) => {
+                    let coded = ""
+                    std.url.encode_component(mut coded, w.origin)
+                    .Leave("$u/settings/links?ask=$coded")
+                }
+                .Err(why) => .Say(why.clone())
+            }
+        }
+        "allow" => {
+            let to = match link_address(q.field("to")) { .Ok(u) => u.clone(), .Err(why) => return .Say(why.clone()) }
+            let mine = ""
+            std.url.encode_component(mut mine, w.origin)
+            .Leave("$to/settings/links?address=$mine&code=${w.make_link_code(q.user, q.workspace, level)}")
+        }
+        "renew" => {
+            let .Some(l) = w.links.find(q.at(3)) else { return .Missing }
+            if l.workspace != q.workspace { return .Missing }
+            w.link_job(.Ping { link: l.id.clone() })
+            .Say("Asking ${l.name}.")
+        }
+        "forget" => {
+            let .Some(l) = w.links.rows.get_cloned(q.at(3)) else { return .Missing }
+            if l.workspace != q.workspace { return .Missing }
+            let away = l.over || !l.error.is_empty()
+            w.forget_link(l, true)
+            w.touch_noes(q.workspace)
+            .Say(if away { "Forgotten here. ${l.name} did not answer the last time, so end it there too: Settings, Other Noes." } else { "The link to ${l.name} is over on both sides." })
+        }
+        "end" | "pulls" => {
+            let id = q.at(3)
+            let .Some(s) = w.sessions.rows.get_cloned(id) else { return .Missing }
+            if s.kind != "link" || !s.within.contains(workspace_key(q.workspace)) { return .Missing }
+            if q.at(2) == "end" {
+                w.close_session(id)
+                w.drop_prefs(.Host("link-$id"))
+            } else { w.set_pref(.Host("link-$id"), "pulls", if q.field("pulls") == "read" || q.field("pulls") == "act" { q.field("pulls") } else { "" }) }
+            w.touch_noes(q.workspace)
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+// --- A thread over there, in the panel ---
+
+/// `?panel=linked&file=<link>/<thread>` shows a thread of a linked Noe, live and read only.
+pub fn World.linked_panel(w: World, mut h: http.HtmlBuf, q: Req, mut on: Vec<str>) needs { std.sys.Clock } {
+    let parts = q.asked("file").split("/")
+    let link = parts[0].clone()
+    let thread = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let ok = match w.links.find(link) { .Some(l) => l.workspace == q.workspace, .None => false }
+    if !ok || thread.is_empty() { return kit.empty(mut h, "This link is gone", "The thread is on another Noe that is not linked any more.") }
+    on.push("linked:$link:$thread")
+    // It asks as long as somebody looks.
+    kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/linked/$link/$thread/look')"), ("data-on-interval__duration.2s", "@post('/linked/$link/$thread/look')")], "")
+    h.safe(w.draw_linked(link, thread))
+}
+
+pub fn World.draw_linked(w: World, link: str, thread: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let v = w.linking.views.get_cloned("$link/$thread") ?? LinkView {}
+    let l = w.links.rows.get_cloned(link) ?? Link { id: "" }
+    kit.open(mut h, "div", [("id", "linked"), ("class", "stack linked")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h2", [("class", "grow cut")], if v.thread.title.is_empty() { "A thread on ${l.name}" } else { v.thread.title.clone() })
+    if !v.thread.state.is_empty() { kit.badge(mut h, if v.thread.working { .Busy } else if v.thread.state == "Failed" { .Bad } else if v.thread.state == "Needs you" { .Ask } else { .Idle }, v.thread.state) }
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "muted small grow")], "On ${l.name}, read only. Files and pictures stay there.")
+    kit.button(mut h, "linked.enter", if l.level == "full" { "Connect to interact" } else { "Open there" }, "out", .Plain, .Post("/linked/$link/$thread/enter"))
+    kit.end(mut h)
+    if !v.error.is_empty() { kit.say(mut h, "wrong", v.error) }
+    if v.at == 0 { kit.say(mut h, "muted", "Asking ${l.name}…") }
+    if v.thread.earlier > 0 { kit.say(mut h, "muted small", "${v.thread.earlier} earlier entries are only there.") }
+    for i in v.thread.items {
+        kit.open(mut h, "article", [("class", match i.who { "person" => "mine", "bot" => "mine bot", "model" => "it", _ => "note" })])
+        kit.markdown(mut h, i.text)
+        kit.close(mut h, "article")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.linked_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let link = q.at(1)
+    let thread = q.at(2)
+    let .Some(l) = w.links.find(link) else { return .Missing }
+    if l.workspace != q.workspace { return .Missing }
+    let key = "$link/$thread"
+    if q.at(3) == "look" {
+        // Many windows ask as one.
+        let v = w.linking.views.get_cloned(key) ?? LinkView {}
+        if v.asked + 1500 < now() {
+            v.asked = now()
+            w.linking.views.insert(key, v)
+            w.link_job(.Look { link: link.clone(), thread: thread.clone() })
+        }
+        // A page that was asked for over there opens as soon as its address is here.
+        if w.linking.doors.remove("${q.user}/$link") is .Some(to) { return .Leave(to) }
+        return .Done
+    }
+    if q.at(3) == "enter" {
+        w.link_job(.Enter { link, thread, user: q.user.clone() })
+        return .Say("Opening it there.")
+    }
+    .Missing
+}
+
+/// Below a tool call that started a thread on another Noe: the way to it.
+pub fn linked_button(mut h: http.HtmlBuf, output: str) {
+    let at = (try output.find("?panel=linked&file=")).ok() ?? return
+    let rest = output[at..output.len()].clone()
+    let end: u64 = 19
+    while end < rest.len() && ((rest.byte(end) >= 'a' && rest.byte(end) <= 'z') || (rest.byte(end) >= '0' && rest.byte(end) <= '9') || rest.byte(end) == '_' || rest.byte(end) == '/') { end += 1 }
+    kit.button(mut h, "linked.open", "Follow the thread there", "globe/sky", .Plain, .Go(rest[0..end].clone()))
+}
+
+pub fn forge_kind_word(k: ForgeKind) -> str { match k { .GitHub => "github", .Forgejo => "forgejo", .Gitea => "gitea" } }
+priv fn kind_named(word: str) -> Option<ForgeKind> { match word { "github" => .Some(ForgeKind.GitHub), "forgejo" => .Some(ForgeKind.Forgejo), "gitea" => .Some(ForgeKind.Gitea), _ => .None } }

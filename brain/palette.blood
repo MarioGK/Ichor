@@ -140,7 +140,7 @@ priv fn World.palette_new_in(w: World, mut found: Vec<PaletteRow>, q: Req, befor
 }
 
 priv fn World.palette_commands(w: World, mut found: Vec<PaletteRow>, user: str, scope: str) {
-    let all = commands()
+    let all = w.commands_for(user)
     let rules = w.key_rules(user, all)
     for group in command_groups() {
         for c in all {

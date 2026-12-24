@@ -88,6 +88,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" if q.at(1) == "diffs" => .Some(w.diff_settings(q))
         "settings" if q.at(1) == "reading" => .Some(w.reading_page(q))
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
+        "settings" if q.at(1) == "links" => .Some(w.links_page(q))
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
@@ -114,6 +115,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }
     if w.actions_change(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "links" { return w.links_act(q) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
@@ -142,6 +144,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "ports" => w.ports_act(q)
         "browser" => w.browser_act(q)
         "menu" => w.menu_act(q)
+        "linked" => w.linked_act(q)
         "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
@@ -158,6 +161,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
+    if kind == "noes" { return .Some(Drawn { topic: part.clone(), html: w.draw_noes(workspace_id(id)) }) }
+    if kind == "linked" { return .Some(Drawn { topic: part.clone(), html: w.draw_linked(split_part(id).0, split_part(id).1) }) }
     if kind == "keylist" { return .Some(Drawn { topic: part.clone(), html: w.draw_key_list(w.person_by_key(id)) }) }
     if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
@@ -196,7 +201,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") ||  topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {

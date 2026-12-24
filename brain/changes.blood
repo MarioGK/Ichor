@@ -19,7 +19,7 @@ pub fn World.about(w: World, q: Req) -> Option<About> {
     }
 }
 
-priv fn is_panel_tab(name: str) -> bool { panel_tabs().any({ t => t.0 == name }) }
+priv fn is_panel_tab(name: str) -> bool { name == "linked" || panel_tabs().any({ t => t.0 == name }) }
 
 /// The tab to show: the one in the address, or the last one of this browser.
 priv fn panel_tab(q: Req) -> str {
@@ -38,7 +38,8 @@ pub fn panel_open(q: Req) -> bool {
 /// What the browser remembers after this address. Empty when the address says nothing about the panel.
 pub fn panel_choice(q: Req) -> str {
     if q.asked("panel") == "off" { return "off-${panel_tab(q)}" }
-    if is_panel_tab(q.asked("panel")) { q.asked("panel") } else { "" }
+    // A thread of another Noe is not what the next page should show.
+    if is_panel_tab(q.asked("panel")) && q.asked("panel") != "linked" { q.asked("panel") } else { "" }
 }
 
 /// The one button that opens and closes the panel. It lies above the page, so that it is always in the same place.
@@ -89,6 +90,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     kit.div(mut h, "panel-body")
     if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
     else if tab == "agents" && a.thread is .Some(t) { w.team_panel(mut h, t, mut on) }
+    else if tab == "linked" { w.linked_panel(mut h, q, mut on) }
     else if a.thread is .Some(t) {
         if tab == "changes" && t.project.is_empty() && t.bot.is_empty() && t.host.is_empty() {
             kit.empty(mut h, "No repository", "This thread belongs to no project and no bot, so there are no changes to show.")

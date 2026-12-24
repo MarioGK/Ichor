@@ -377,6 +377,7 @@ pub fn World.actions_change(mut w: World, q: Req) -> Option<Reply> needs { Chang
         }
         _ => return .Some(.Missing)
     }
+    w.touch_commands()
     // The heads of the open threads show the button.
     let shown: Vec<str> = []
     w.threads.rows.for_each({ tid, t => if !t.settled && !t.project.is_empty() && (project.is_empty() || t.project == project) { shown.push(tid.clone()) } })

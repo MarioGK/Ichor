@@ -375,6 +375,8 @@ pub struct Ask {
     pub workspace: str = "",
     pub turn: str = "",
     pub by: str = "",
+    /// `link` asks for a link to another Noe. Empty is a usual question.
+    pub kind: str = "",
 }
 
 /// `value` is encrypted with age. The key is only on the brain.

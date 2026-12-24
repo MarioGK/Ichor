@@ -1,0 +1,226 @@
+/// Two Noes that link each other. The second one is as real as the first: its own brain, database, servers and person. It
+/// answers at `localhost`, so that the browser keeps its cookies apart from those of the first one.
+namespace journey
+
+pub fn noes_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    let other = World.plan("${w.folder}/pier")
+    let done = try with_other(mut b, mut w, mut other)
+    // It ends and deletes its database whatever happened.
+    if World.close(move other) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    match done { .Ok(_) => (), .Err(f) => fail f.clone() }
+}
+
+priv fn with_other(mut b: Browser, mut w: World, mut other: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("A second Noe with its own brain, database and servers")?
+    w.vault()?
+    make_folder(other.folder)?
+    other.lay_ground()?
+    other.origin = "http://localhost:${free_port()?}"
+    other.start_brain()?
+    other.start_agents()?
+    b.enter(other)?
+    b.fill_project("Pier lamps", "${other.folder}/lamps")?
+    b.enter(w)?
+    noes_link(mut b, w, other)?
+    b.end_feature(.Ok(()))
+
+    b.feature("Many machines")
+    let several = try noes_several(mut b, w, other)
+    b.end_feature(move several)
+
+    b.feature("Agents on linked Noes")
+    let agents = try noes_agents(mut b, w, other)
+    b.end_feature(move agents)
+
+    b.feature("The end of a link")
+    let over = try noes_over(mut b, w, other)
+    b.end_feature(move over)
+}
+
+/// Makes a project on the page for them.
+priv fn Browser.fill_project(mut b: Browser, name: str, url: str) needs { Drive } fails { Fault } {
+    b.click_for("project.list", .Page("/p"))?
+    b.fill("project.name", name)?
+    b.fill("project.url", url)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+}
+
+/// Makes a code on the other Noe and returns its line. The browser is there afterwards.
+priv fn noes_code(mut b: Browser, other: World, level: str) -> str needs { Drive } fails { Fault } {
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/settings/links")?
+    b.fill("links.name", "Pier")?
+    if level != "read" { b.choose("links.code-level", level)? }
+    b.click_for("links.code", .Text("Paste this line on the other Noe"))?
+    b.words_of("document.querySelector('#link-code .token').innerText.trim()")?
+}
+
+priv fn noes_link(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
+    b.step("Link another Noe with a code, one way, and back when somebody wants it")?
+    b.open("${w.origin}/settings/links")?
+    b.see("No other Noe is linked.", "#noes")?
+    b.look("noes-empty")?
+    b.wait_for("five levels, the lowest is chosen", "(s => s.length === 5 && s.value === 'read' && [...s.options].map(o => o.text).join() === 'Read only,Supervised,Auto-accept edits,Auto,Full')(document.querySelector('[data-c=\"links.code-level\"]'))")?
+    b.fill("links.list", "${other.origin} AAAA-BBBB-CCCC-DDDD")?
+    b.click_for("links.add", .Text("This code is wrong, used or older than ten minutes."))?
+    let line = noes_code(mut b, other, "supervised")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text("Reachable"))?
+    b.see("Pier", "#noes")?
+    b.see("Supervised", "#noes")?
+    b.see("ends after 30 days without use", "#noes")?
+    b.look("noes-linked")?
+    // The same code does not work twice.
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text("This code is wrong, used or older than ten minutes."))?
+    b.open("${other.origin}/settings/links")?
+    b.see("Supervised · used", "#noes")?
+    b.see("No other Noe is linked.", "#noes")?
+
+    b.step("Link without a code: ask over there, choose what is allowed, and link back at the same time")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", other.origin)?
+    b.click_for("links.ask", .Page("/settings/links?ask="))?
+    b.see("wants a link", "#main")?
+    b.choose("links.allow-level", "full")?
+    b.look("noes-allow")?
+    b.click_for("links.allow", .Page("address="))?
+    b.wait_for("back on the first Noe with the code", "location.origin === '${w.origin}' && /[A-F0-9]{4}-/.test(document.querySelector('[data-c=\"links.list\"]').value)")?
+    b.click("links.back")?
+    b.choose("links.level", "auto")?
+    b.click_for("links.add", .Text("Linked"))?
+    b.see("· Full ·", "#noes")?
+    b.wait_for("one link to this Noe, not two", "document.querySelectorAll('[data-c=\"links.renew\"]').length === 1")?
+    b.click_for("links.renew", .Text("in 30 days"))?
+    b.open("${other.origin}/settings/links")?
+    b.see("Reachable", "#noes")?
+    b.see("· Auto ·", "#noes")?
+    b.proves("t3.links.link")
+}
+
+priv fn noes_several(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
+    b.step("Link several machines at once: each has its own result, and the failed ones can be tried again")?
+    let line = noes_code(mut b, other, "full")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", "$line\nhttp://localhost:9 AAAA-BBBB-CCCC-DDDD\n${other.origin} AAAA-BBBB-CCCC-0000")?
+    b.click("links.back")?
+    b.click_for("links.add", .Text("Linking"))?
+    b.wait_for("one is linked and two are not", "(t => t.filter(x => x === 'Linked').length === 1 && t.filter(x => x === 'Failed').length === 2)([...document.querySelectorAll('#noes > .card:first-child .badge')].map(e => e.innerText))")?
+    b.look("noes-several")?
+    b.click_for("links.again", .Text("Linking"))?
+    b.wait_for("only the failed ones were tried again", "(t => t.length === 2 && t.every(x => x === 'Failed'))([...document.querySelectorAll('#noes > .card:first-child .badge')].map(e => e.innerText))")?
+    b.see("· Full ·", "#noes")?
+    b.proves("t3.links.link-several")
+}
+
+priv fn noes_ask(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+}
+
+priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    let was = b.patience_ms
+    b.patience_ms = 150_000
+    b.step("A model starts a thread on the linked Noe, waits for it, and writes into it")?
+    noes_ask(mut b, w, model, "Call the Noe tool list_linked_noes. Then call pier__start_thread with the text 'Reply only with the word lantern.' and the model claude/$model. Then call pier__wait_for_thread for it. Then call pier__send_message for the same thread with the text 'Reply only with the word beacon.' and wait for it again. At the end tell me both words that you got.")?
+    b.see("lantern", "#turns .it .md")?
+    b.see("beacon", "#turns .it .md")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let mine = b.where()?
+
+    b.step("Its thread over there opens in the panel, live and read only, and one click leads there")?
+    b.click_for("linked.open", .Page("panel=linked"))?
+    b.see("beacon", "#linked .it")?
+    b.see("read only", "#linked")?
+    b.wait_for("nothing to write with in the panel", "!document.querySelector('#panel textarea, #panel [name=text]')")?
+    b.look("noes-panel")?
+    // Something happens over there while somebody looks from here.
+    let there = b.words_of("location.search.split('/').at(-1)")?
+    b.wait_for("the first page keeps its thread", "location.href.startsWith('${mine.split("?")[0].clone()}')")?
+    b.click_for("linked.enter", .Page("/t/$there"))?
+    b.wait_for("signed in on the other Noe, at the thread", "location.origin === '${other.origin}' && !!document.querySelector('[data-c=\"composer.send\"]')")?
+    b.choose("composer.effort", "low")?
+    b.fill("composer.text", "Reply only with the word harbor.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.open(mine)?
+    b.click_for("linked.open", .Page("panel=linked"))?
+    b.see("harbor", "#linked .it")?
+    b.proves("t3.links.link-read-thread")
+
+    b.step("Below Full a link only changes what it started, and with Read only it starts nothing")?
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    noes_ask_there(mut b, other, model)?
+    let foreign = b.words_of("location.pathname.split('/').at(-1)")?
+    let line = noes_code(mut b, other, "supervised")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text("· Supervised ·"))?
+    noes_ask(mut b, w, model, "Call the Noe tool pier__send_message with the thread $foreign and the text 'hello'. It will be refused. Repeat the exact words of the answer.")?
+    b.see("only change threads that it started", "#turns")?
+    let low = noes_code(mut b, other, "read")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", low)?
+    b.click_for("links.add", .Text("· Read only ·"))?
+    noes_ask(mut b, w, model, "Which tools do you have whose name begins with pier__? List all of their names, then call pier__read_thread for the thread $foreign and tell me the word that the model answered there.")?
+    b.see("anchor", "#turns .it .md")?
+    b.wait_for("it has no tool that starts something", "!document.querySelector('#turns .it:last-of-type')?.innerText.includes('pier__start_thread')")?
+    b.proves("t3.links.link-agent-tools")
+
+    b.step("A model asks for a link, and a card lets the person decline or choose")?
+    noes_ask(mut b, w, model, "Call the Noe tool ask_for_link with the reason 'I need the machine with the big disk', then end your turn.")?
+    b.see("Link another Noe?", "#asks")?
+    b.see("big disk", "#asks")?
+    b.look("noes-card")?
+    b.click_for("link-ask.decline", .Gone("Link another Noe?"))?
+    b.see("I do not want to link another Noe", "#turns .mine")?
+    noes_ask(mut b, w, model, "Call the Noe tool ask_for_link with the reason 'I need the machine with the big disk', then end your turn. When you hear that it is linked, call list_linked_noes and tell me the access that it has.")?
+    b.see("Link another Noe?", "#asks")?
+    let asked = b.where()?
+    let more = noes_code(mut b, other, "edits")?
+    b.open(asked)?
+    b.fill("link-ask.address", other.origin)?
+    b.fill("link-ask.code", more.split(" ")[1].clone())?
+    b.click_for("link-ask.link", .Gone("Link another Noe?"))?
+    b.see("I am linking localhost", "#turns .mine")?
+    b.open("${w.origin}/settings/links")?
+    b.see("· Auto-accept edits ·", "#noes")?
+    b.proves("t3.links.link-request")
+    b.patience_ms = was
+}
+
+/// A thread of the person over there, which no link has started.
+priv fn noes_ask_there(mut b: Browser, other: World, model: str) needs { Drive } fails { Fault } {
+    noes_ask(mut b, other, model, "Reply only with the word anchor.")?
+    b.see("anchor", "#turns .it .md")?
+}
+
+priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
+    b.step("The list says when a machine does not answer, and Forget ends the link on both sides")?
+    let line = noes_code(mut b, other, "read")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text("· Read only ·"))?
+    b.click_and_answer("links.forget", true, .Text("is over on both sides"))?
+    b.see("No other Noe is linked.", "#noes")?
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/settings/links")?
+    b.wait_for("the last session is gone over there", "![...document.querySelectorAll('[data-c=\"links.end\"]')].some(e => e.closest('.line').innerText.includes('Read only · used just now'))")?
+
+    // Now the other side ends it.
+    let again = noes_code(mut b, other, "read")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", again)?
+    b.click_for("links.add", .Text("· Read only ·"))?
+    b.open("${other.origin}/settings/links")?
+    b.wait_for("every session of a link ends", "(async () => { for (const e of [...document.querySelectorAll('[data-c=\"links.end\"]')]) { const to = e.getAttribute('data-on:click').match(/@post\\(\"([^\"]+)/)[1]; await (await fetch(to, { method: 'POST', body: new URLSearchParams() })).text() } return true })()")?
+    b.wait_for("nobody is let in", "!document.querySelector('[data-c=\"links.end\"]')")?
+    b.open("${w.origin}/settings/links")?
+    b.click_for("links.renew", .Text("Expired"))?
+    b.see("The other side ended this link", "#noes")?
+    b.click_and_answer("links.forget", true, .Text("so end it there too"))?
+    b.proves("t3.links.link-forget")
+}

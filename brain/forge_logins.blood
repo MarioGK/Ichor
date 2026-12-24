@@ -153,6 +153,10 @@ priv fn World.vault_word(w: World, workspace: str, name: str) -> str {
 /// Where to ask about a repository, and as whom.
 pub fn World.forge_place(w: World, workspace: str, host: str, repo: str) -> Result<ForgePlace, ForgeFault> {
     if w.forge_off(workspace, host) { return .Err(.Locked("$host is switched off in Settings, Source control.")) }
+    // Without a sign-in of its own, a linked Noe that allows it is asked.
+    if !w.forge_logins_in(workspace).any({ l => l.host == host && w.values.contains(l.id) }) && (host != "github.com" || w.github_token(workspace, "").is_empty()) {
+        if w.link_for_forge(workspace, host) is .Some(p) { return .Ok(p) }
+    }
     let .Some(kind) = w.forge_kind_at(workspace, host) else { return .Err(.Locked("Noe does not know what $host is. Sign in to it in Settings, Source control.")) }
     let all = w.forge_logins_in(workspace).filter { l => l.host == host }
     let owner = repo[0..repo.find("/") ?? repo.len()].clone()
