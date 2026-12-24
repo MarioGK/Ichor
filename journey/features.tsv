@@ -619,7 +619,7 @@ t3.cli.doctor	proven	t3 doctor	Checks database size and settings files, names an
 t3.cli.environment	proven	t3 environment name, link, list, unlink	Names the installation on every device or links another one with an address, pairing code and access level (default approval-required); list says whether each answers now.
 t3.cli.mcp-url	proven	t3 mcp url	Prints the MCP address of the running server; --json also says whether it goes through T3 Connect.
 t3.cli.project	proven	t3 project add, remove, rename	add <path> [--title] [--track folder], remove <id or path> [--force also deletes threads], rename <id> <title>. Works also while the server is off.
-t3.cli.service-update	open	t3 serve, up, service, update, status, pair	Start the server, set up remote access, run it as a service, update or change channel, show how it can be reached, print a pairing link and QR code.
+t3.cli.service-update	proven	t3 serve, up, service, update, status, pair	Start the server, set up remote access, run it as a service, update or change channel, show how it can be reached, print a pairing link and QR code.
 t3.cli.theme	proven	t3 theme set, clear, show	Publishes a theme file or picks a built-in one as default for every client of the server.
 t3.cli.thread-configure	proven	t3 thread configure, settle, unsettle	Prints or changes provider, model and options of a thread; a running turn keeps its model and blocks a provider change. settle and unsettle file it away or bring it back.
 t3.cli.thread-env	proven	Thread id in the environment of agents	Shells of a thread have T3CODE_THREAD_ID and T3CODE_WORKTREE_PATH, so scripts can address their own thread.
@@ -1160,7 +1160,7 @@ t3.outside.import-cli-sessions	open	Import chats of the CLIs	Scans the machine f
 t3.outside.mcp-events	proven	Events for other agents	Outside agents poll, stream or get signed webhooks for turns, approvals, guests, pull requests and workflows; leases up to 1 hour, last 1,000 events.
 t3.outside.mcp-guide	open	Guide to connect another app	Palette action and Settings show the steps and commands for Claude Code, Codex and ChatGPT with the address to copy, or a warning when it cannot be reached.
 t3.outside.mcp-server	proven	T3 as an MCP server for other agents	https://<address>/mcp with OAuth (no client id needed): Claude Code, Codex, ChatGPT or any MCP client can list projects and threads, start, message, wait for and stop threads, and manage tasks, issues and pull requests. Tools that act as a running thread are not offered; project or thread must be named.
-t3.outside.revoke	open	See and end access of apps	Settings, Sharing and access lists connected apps with name, level, last use; each can be revoked.
+t3.outside.revoke	proven	See and end access of apps	Settings, Sharing and access lists connected apps with name, level, last use; each can be revoked.
 t3.outside.setup-dialog	open	Guide to connect an app	'Use T3 Code in another app (MCP)' in the palette: choose Claude, Codex, ChatGPT, Poke or another, the level, then one click or commands to copy, with a one-time code and its end time.
 t3.panel.maximize	proven	Make the panel large	mod+alt+e fills the window; 'Open in main view'.
 t3.panel.reopen	proven	Open a closed tab again	mod+shift+t brings back the last closed tabs in order.

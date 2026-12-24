@@ -135,7 +135,7 @@ priv fn chat_marker(data: str, provider: wire.Provider, session: str) -> str {
 }
 
 pub fn remember_chat(data: str, provider: wire.Provider, session: str) needs { std.sys.Fs, std.sys.Stdio } {
-    if session.is_empty() || data.is_empty() || (provider != .Claude && provider != .Codex && provider.name() != "pi") { return }
+    if session.is_empty() || data.is_empty() || (provider != .Claude && provider != .Codex) { return }
     let marker = chat_marker(data, provider, session)
     if has(marker) { return }
     try {

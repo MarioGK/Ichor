@@ -283,6 +283,7 @@ priv fn cli_line_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     if w.noe_ends(0, ["repo", "list", id.clone()])?.contains(other) { fail Fault.Wrong("Detach did not remove the association") }
 
     b.step("Archive a project, and remove one")?
+    b.open("${w.origin}/settings/devices")?
     let _ = w.noe_says(["project", "archive", id.clone()], "Archived")?
     if w.noe_ends(0, ["project", "list"])?.contains("High tides") { fail Fault.Wrong("An archived project is still listed") }
     let _ = w.noe_says(["project", "list", "--archived"], "archived")?

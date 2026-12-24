@@ -237,7 +237,7 @@ pub fn events(c: EventsCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.maybe("workspace", workspace)
             show(run(l, "emit_event", a.json())?, json, ["run"])?
         }
-        .Replay { run: id, json } => done(act(l, "/settings/events/log/$id", a)?, json, "Sent to the rules again.")?
+        .Replay { run: id, json } => done(act(l, "/settings/events/log/$id/again", a)?, json, "Sent to the rules again.")?
     }
 }
 

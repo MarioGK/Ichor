@@ -1,4 +1,4 @@
-/// Conversations that somebody had with Claude Code outside of Noe, on the same server.
+/// Conversations that somebody had with Claude Code and Codex outside of Noe, on the same server.
 namespace journey
 
 /// One question to the real Claude Code, in the home folder of the server for work, as a person has it in a terminal.
@@ -17,6 +17,20 @@ priv fn World.talk_outside(w: World, model: str, folder: str, words: str) needs 
     c.timeout_ns = 180_000_000_000
     let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("Claude Code does not start: $e") }
     if !(out.status is .Code(0)) { fail Fault.Wrong("Claude Code ended with ${out.status}: ${brain.short(out.stdout, 400)} ${brain.short(out.stderr, 400)}") }
+}
+
+priv fn imported_thread(threads: str, title: str, provider: str) -> str fails { Fault } {
+    let id = ""
+    if (std.json.Value.parse(threads) ?? .Null) is .List { items } {
+        for i in 0..items.len() {
+            if brain.jtext(items[i], "title").contains(title) && brain.jtext(items[i], "model").starts_with("$provider/") {
+                if !id.is_empty() { fail Fault.Wrong("The $provider conversation was imported twice") }
+                id = brain.jtext(items[i], "id")
+            }
+        }
+    }
+    if id.is_empty() { fail Fault.Wrong("The $provider conversation was not imported") }
+    id
 }
 
 pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -60,17 +74,28 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     must_be("No duplicate thread", json_at(kites, "1.id")?, "")?
 
     b.step("The imported thread goes on and remembers")?
-    let other = ""
-    if (std.json.Value.parse(threads) ?? .Null) is .List { items } {
-        for i in 0..items.len() {
-            if brain.jtext(items[i], "title").contains("GRANITE") {
-                if !other.is_empty() { fail Fault.Wrong("The plain folder was imported twice") }
-                other = brain.jtext(items[i], "id")
-            }
-        }
-    }
-    if other.is_empty() { fail Fault.Wrong("The plain folder was not imported") }
+    let other = imported_thread(threads, "GRANITE", "claude")?
+    let _ = w.noe_says(["thread", "configure", other.clone(), "--model", "claude/$model"], "claude/$model")?
     let said = w.noe_ends(0, ["thread", "send", other, "Which word in capital letters did you answer before? Answer only with that word.", "--wait"])?
     if !said.contains("GRANITE") { fail Fault.Wrong("It does not remember: $said") }
+
+    b.step("A second provider in the same folder adds just its own conversation")?
+    let codex = w.model(.Codex)?
+    let home = "${w.folder}/workers"
+    let program = std.sys.Fs.resolve("out/journey/tools/codex") catch { _ => fail Fault.Missing("Codex is not installed") }
+    let c = std.sys.command(program)
+    c.args = ["exec", "--skip-git-repo-check", "--model", codex.clone(), "Answer only with the word JUNIPER."]
+    c.cwd = "$home/notes"
+    c.env = .Some(bare_env(home))
+    c.timeout_ns = 180_000_000_000
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("Codex did not start: $e") }
+    if !(out.status is .Code(0)) || !out.stdout.contains("JUNIPER") { fail Fault.Wrong("Codex did not answer in the plain folder") }
+    b.pick("chats.scan", "Look on Work server", .Text("JUNIPER"))?
+    b.wait_for("one new conversation in the same folder", "[...document.querySelectorAll('.import-folder')].some(e => e.innerText.includes('/notes') && e.innerText.includes('2 conversations') && e.innerText.includes('Import 1'))")?
+    b.pick("import.take", "Import 1", .Gone("Import 1"))?
+    let after = w.noe_ends(0, ["thread", "list", "--json"])?
+    let added = imported_thread(after, "JUNIPER", "codex")?
+    let imported = w.noe_ends(0, ["thread", "show", added, "--json"])?
+    if !json_at(imported, "messages.1.text")?.contains("JUNIPER") { fail Fault.Wrong("The Codex answer was not imported") }
     b.proves("t3.outside.import-cli-sessions")
 }
