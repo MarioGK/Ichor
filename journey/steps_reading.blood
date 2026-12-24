@@ -22,8 +22,6 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         }
         items.push(brain.Item { id: "it_reading_$n", thread: "th_reading", turn: "tu_reading_$n", n, author: .Person, text, at: at + n * 60_000 })
     }
-    // What a routine told this thread. It is long, so it is one line until somebody opens it.
-    items.push(brain.Item { id: "it_reading_76", thread: "th_reading", turn: "tu_reading_76", n: 76, author: .Ichor, text: "The routine [Morning tea](/t/th_other) is done.\n\nIt boiled the water.\n\nIt poured the cups.\n\nIt washed the pot with care.", at: at + 76 * 60_000 })
     items.push(brain.Item { id: "it_other_1", thread: "th_other", turn: "tu_other_1", n: 1, author: .Person, text: "Nothing to see.", at })
     w.write_talk(threads, items)?
     w.start_brain()?
@@ -35,7 +33,7 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let turns = "document.querySelectorAll('#scroll .turn').length"
     b.wait_for("only the newest turns are there", "$turns === 30")?
     b.wait_for("the first of them does not move", "(async () => { const b = $READING_BOX, first = document.querySelector('#turns .turn'); b.scrollTop = 150; await new Promise(r => setTimeout(r)); const top = first.getBoundingClientRect().top; for (let i = 0; i < 100 && $turns === 30; i++) await new Promise(r => setTimeout(r, 50)); return $turns === 60 && Math.abs(first.getBoundingClientRect().top - top) < 3 })()")?
-    b.see("Show 16 older", "thread.older")?
+    b.see("Show 15 older", "thread.older")?
     b.click_for("thread.older", .Text("Entry number 7 of"))?
     b.proves("t3.scroll.older")
     b.proves("old.chat.earlier")
@@ -47,9 +45,6 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the end, without the button", "$READING_END && document.querySelector('#to-end').hidden")?
 
     b.end_feature(.Ok(()))
-    b.feature("Other senders")
-    let reading_sender_done = try reading_sender(mut b, thread)
-    b.end_feature(move reading_sender_done)
     b.feature("What happened to a thread")
     let reading_marks_done = try reading_marks(mut b, w)
     b.end_feature(move reading_marks_done)
@@ -58,18 +53,48 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let found = try reading_find(mut b, thread)
     b.end_feature(move found)
     reading_map(mut b, thread)
+    b.feature("Other senders")
+    let reading_sender_done = try reading_sender(mut b, w)
+    b.end_feature(move reading_sender_done)
     b.feature("A conversation with a model")
     reading_live(mut b, w)?
 }
 
-priv fn reading_sender(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
-    b.step("A message of a routine is one line with its sender, which leads to its source")?
-    b.open(thread)?
-    b.see("Routine", "message.sender")?
-    b.gone("It washed the pot with care.", "#i-it_reading_76 .md")?
+priv fn reading_source(mut b: Browser, name: str, source: str, words: str) needs { Drive } fails { Fault } {
+    b.wait_for("one collapsed line from $name with its source", "(s=>s && !s.parentElement.open && s.querySelector('b').innerText === '$name' && s.querySelector('a')?.pathname === '/t/$source' && s.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(s).lineHeight) && !s.parentElement.querySelector('.md').checkVisibility())(document.querySelector('[data-c=\"message.sender\"]'))")?
     b.look("message-sender")?
-    b.click_for("message.sender", .Text("It washed the pot with care."))?
-    b.click_for("message.source", .Page("/t/th_other"))?
+    b.click_for("message.sender", .Text(words.clone()))?
+    b.see(words, ".sender[open] .md")?
+    b.click_for("message.source", .Page("/t/$source"))?
+}
+
+priv fn reading_sender(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A message from another thread and the return notification link to their senders")?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    defer { b.patience_ms = usual }
+    b.patience_ms = 120_000
+    let receiver = b.start_thread(w, "-", "Reply only READY.", model, ["--title", "Kitchen"])?
+    px_reply(mut b, "READY")?
+    let lines = "Water boiled.\n\nTea brewed.\n\nCups filled.\n\nPot washed."
+    let sender = b.start_thread(w, "-", "Call Ichor message_thread once with thread $receiver, wake true and this exact multiline text: Reply with these four paragraphs only, no tools:\n\n$lines\n\nEnd your own turn with SENT. When the notification comes say DONE.", model, ["--title", "Pantry"])?
+    b.open("${w.origin}/t/$receiver")?
+    reading_source(mut b, "Pantry", sender, "Cups filled.")?
+    reading_source(mut b, "Kitchen", receiver, "Pot washed.")?
+    b.step("A scheduled report links to the actual run")?
+    workspace_model(mut b, w, model)?
+    let chat = b.call_god(w, "Kettle", "Acknowledge reports with OK.", model)?
+    b.go("/routines/new")?
+    b.fill("routines.name", "Morning tea")?
+    b.fill("routines.instructions", "Use no tools. Reply in four paragraphs exactly as follows:\n\n$lines")?
+    b.choose("routines.result", "Also to Kettle")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    let run = move_id(mut b)?
+    px_reply(mut b, "Pot washed.")?
+    b.open(chat)?
+    b.click_for("turn.details", .Text("Routine"))?
+    reading_source(mut b, "Routine", run, "Pot washed.")?
     b.proves("t3.message.sender")
 }
 
@@ -184,7 +209,7 @@ priv fn reading_strip(mut b: Browser, thread: str) needs { Drive } fails { Fault
     b.open(thread)?
     let strips = "[...document.querySelectorAll('#turn-rail button')]"
     let last = "$strips.at(-1).dataset.for.split('_').at(-1)"
-    b.wait_for("a line for each message that fits, and the last one is marked", "$strips.length > 15 && $last === '75' && $strips.at(-1).hasAttribute('aria-current')")?
+    b.wait_for("every rail target matches the messages that fit, and the last one is marked", "(() => { const room = Math.max(1, Math.floor(($READING_BOX.clientHeight - 80) / 24)), own = [...document.querySelectorAll('#scroll .turn .mine:not(.bot)')].slice(-room); return own.length === $strips.length && own.every((e,i)=>e.id === $strips[i].dataset.for) && $last === '75' && $strips.at(-1).hasAttribute('aria-current') })()")?
     b.wait_for("the pointer rests on a line", "(e => (e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })), true))(document.querySelector('#turn-rail [data-for=\"i-it_reading_60\"]'))")?
     b.see("Entry number 60", "#turn-card")?
     b.look("thread-strip")?
@@ -230,7 +255,7 @@ priv fn reading_keys(mut b: Browser, thread: str) needs { Drive } fails { Fault 
 priv fn reading_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Start a conversation with a published page and a folded sentence")?
     let model = "claude/${w.model(.Claude)?}"
-    let thread = render_ask(mut b, w, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Ichor with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
+    let thread = render_ask(mut b, w, model, "First write one sentence containing the concatenation of Quill and wort as one word. Then call show_page of Ichor with title Swatch and a single HTML paragraph containing the concatenation of Zeph and yrine as one word. Then reply with only the word Finale.")?
     render_wait_end(mut b)?
     b.see("Finale", "#turns .it .md")?
     b.end_feature(.Ok(()))
@@ -263,7 +288,7 @@ priv fn reading_top_message(mut b: Browser, thread: str) needs { Drive } fails {
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("the answer is longer than the window, and its start is still there", "document.querySelector('#to-end').checkVisibility() && $gap >= 0 && $gap < 40")?
-    b.wait_for("the button says what waits", "['Working', 'Scroll to end'].includes(document.querySelector('#to-end span').innerText) || /new/.test(document.querySelector('#to-end span').innerText)")?
+    b.wait_for("the button identifies work still in progress", "document.querySelector('.turn.runs') && /^(Working|[1-9][0-9]* new)$/.test(document.querySelector('#to-end span').innerText)")?
     b.patience_ms = usual
     render_wait_end(mut b)?
     b.proves("t3.scroll.to-end")
@@ -280,7 +305,7 @@ priv fn reading_follow(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 400")?
     b.wait_for("somebody goes to the end", "($READING_BOX.scrollTop = 1e9, new Promise(r => setTimeout(() => r(true), 100)))")?
     b.wait_for("the end moves on and stays in view", "(async () => { const b = $READING_BOX, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 100; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollHeight >= h + 100 && $READING_END })()")?
-    b.wait_for("after scrolling up the place stays", "(async () => { const b = $READING_BOX; b.scrollTop -= 600; await new Promise(r => setTimeout(r, 100)); const at = b.scrollTop, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 60; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollTop === at })()")?
+    b.wait_for("after scrolling up the place stays while more text arrives", "(async () => { const b = $READING_BOX; b.scrollTop -= 600; await new Promise(r => setTimeout(r, 100)); const at = b.scrollTop, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 60; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollHeight >= h + 60 && b.scrollTop === at && !$READING_END })()")?
     b.patience_ms = usual
     render_wait_end(mut b)?
     b.proves("t3.scroll.follow")
@@ -299,7 +324,7 @@ priv fn reading_folds(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.open(thread)?
     b.press("Control+f")?
     b.fill("find.text", "quillwort")?
-    b.wait_for("a hidden sentence is opened and marked", "(r => r && r.toString().toLowerCase() === 'quillwort' && r.startContainer.parentElement.checkVisibility())([...(CSS.highlights.get('found-now') ?? [])][0])")?
+    b.wait_for("a hidden sentence is opened and marked", "(r => r && r.toString().toLowerCase() === 'quillwort' && r.startContainer.parentElement.closest('.turn-work[open] .it .md') && r.startContainer.parentElement.checkVisibility())([...(CSS.highlights.get('found-now') ?? [])][0])")?
     b.press("Escape")?
     render_choice(mut b, w, "chat.activity", "all")?
     b.proves("t3.find.reveal")
@@ -320,10 +345,11 @@ priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     let line = "[...document.querySelectorAll('#scroll article')].filter(e => getComputedStyle(e, '::before').content.includes('New since your last visit'))"
     b.wait_for("the line is above the first new message", "$line.length === 1 && $line[0].innerText.includes('the word Afterword')")?
     b.look("new-since")?
-    let row = "[...document.querySelectorAll('#side [data-menu*=\"$id\"], #side a[href=\"/t/$id\"]')][0]"
-    b.go("/asks")?
+    let row = "document.querySelector('.work-row[data-menu=\"/menu/t/$id\"]')"
+    b.go("/t")?
     b.wait_for("the menu of the thread", "($row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 150, clientY: 330})), true)")?
     b.click_for("thread.unread", .Sends("/threads/unread"))?
+    b.go("/t")?
     b.wait_for("the menu offers the way back", "($row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 150, clientY: 330})), true)")?
     b.see("Mark as read", "#context-menu")?
     b.press("Escape")?

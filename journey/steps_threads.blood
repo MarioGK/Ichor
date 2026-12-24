@@ -137,7 +137,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/t")?
     b.gone("Blue notebook", "threads.open")?
     find_result(mut b, "Blue notebook")?
-    b.pick("palette.thread", "Blue notebook", .Page(original))?
+    b.pick("palette.thread", "Blue notebook", .Page(original.clone()))?
     thread_menu(mut b)?
     b.pick("thread.settle", "Open again", .Sends("/settle"))?
     b.open("${w.origin}/t")?

@@ -20,7 +20,7 @@ pub fn World.message_foot(w: World, mut h: http.HtmlBuf, i: Item, mark: str) nee
 /// from. Returns false when the message is short or of a person, and is drawn like any other.
 pub fn World.draw_sender(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
     if i.kind != .Text || (i.author != .Bot && i.author != .Ichor) || w.is_room(i.thread) || (i.text.len() < 240 && i.text.split("\n").len() < 4) { return false }
-    let place = if w.bots.has(i.from) { "/b/${i.from}" } else { first_place(i.text) }
+    let place = if w.bots.has(i.from) { "/b/${i.from}" } else if w.threads.has(i.from) { "/t/${i.from}" } else { first_place(i.text) }
     kit.open(mut h, "details", [("class", "sender"), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "message.sender")])
     if i.author == .Bot && w.bots.has(i.from) { w.picture(mut h, .Bot(i.from.clone())) }
