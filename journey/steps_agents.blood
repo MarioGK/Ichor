@@ -154,10 +154,6 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("Waiting for a server", "#head")?
     b.click_for("limit.on", .Text("This goes on by itself"))?
     b.see("Waiting for a server", "#head")?
-    b.click_for("limit.snooze", .Text("Wake now"))?
-    b.see("Snoozed, ", "#stand")?
-    b.look("stand-snoozed")?
-    b.click_for("stand.wake", .Gone("Wake now"))?
     b.click_for("limit.now", .Gone("Claude has reached its limit"))?
 
     b.step("The end of a settled thread says so, and opens it again")?

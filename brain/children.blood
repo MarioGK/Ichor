@@ -150,7 +150,6 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     let item = w.tell_about(parent, id)
     w.children.put(Child { id: id.clone(), parent: parent.clone(), turn: p.turn.clone(), task: c.task.trim(), item, together: c.together, at: now() })
     if !c.shape.is_empty() { w.ask_for_data(id, c.shape) }
-    w.copy_access(parent, id)
     if !c.role.is_empty() { w.set_pref(.Thread(id.clone()), "delegate.role", c.role) }
     if c.committed { w.set_pref(.Thread(id.clone()), "delegate.committed", "on") }
     if same && c.own_folder { w.fetch_files(id) }
@@ -158,11 +157,6 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     w.say(id, author, from, assignment, [])
     w.touch_family(id)
     .Ok(id)
-}
-
-/// A child may never do more than its parent, so it gets the same choices about permission.
-priv fn World.copy_access(mut w: World, from: str, to: str) needs { store.Db } {
-    for p in w.prefs_from(.Thread(from.clone()), "access.") { w.set_pref(.Thread(to.clone()), p.name, p.value) }
 }
 
 /// An entry in a thread about another one: a subagent, or a thread that was started there. The page draws its state.
