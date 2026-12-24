@@ -195,6 +195,8 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
     }
     let most = w.app_ceiling(q.session)
     let mode = w.first_mode(q.workspace, n.project)
+    let limit = mode_of_key(w.policy.maximum) ?? wire.Mode.Full
+    if limit.rank() < most.rank() { most = limit }
     if mode.rank() > most.rank() { mode = most }
     if !a.mode.trim().is_empty() {
         let .Some(m) = mode_of_key(std.text.lower(a.mode.trim())) else { return .Err("The mode is ask, edits, auto or full.") }
@@ -214,7 +216,12 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         if !problem.is_empty() { return .Err(problem) }
     }
     let id = w.create_thread(n)
-    if !a.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", a.base.trim()) }
+    if !a.base.trim().is_empty() {
+        w.set_pref(.Thread(id.clone()), "start.base", a.base.trim())
+        w.set_pref(.Thread(id.clone()), "suite.base", a.base.trim())
+        w.set_pref(.Thread(id.clone()), "start.mode", "worktree")
+        let _ = w.threads.edit(id, { mut t => t.folder = "" })
+    }
     if !a.branch.trim().is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = a.branch.trim() }) }
     if !a.schema.trim().is_empty() { w.ask_for_data(id, a.schema.trim()) }
     w.speak(id, q.user, a.message, [])

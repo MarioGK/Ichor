@@ -353,10 +353,15 @@ priv fn cli_thread_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 
     b.step("Show and change the model")?
     let _ = w.noe_says(["thread", "configure", id.clone()], "claude/$model")?
+    let configured = w.noe_ends(0, ["thread", "configure", id.clone(), "--model", "claude/$model", "--option", "effort=low", "--json"])?
+    must_be("New effort", json_at(configured, "effort")?, "low")?
+    must_be("Saved effort", json_at(w.noe_ends(0, ["thread", "show", id.clone(), "--json"])?, "thread.effort")?, "low")?
     let bad = w.noe_ends(1, ["thread", "configure", id.clone(), "--model", "claude/none-like-this"])?
     if !bad.contains("must be one of") { fail Fault.Wrong("The error is: $bad") }
 
     b.step("A model that asks: exit status 2, needs input, and the message is the answer")?
+    let listener = cli_token(w, "Questions", "read")?
+    let before = json_at(event_ask(w, listener, "events/poll", "{\"name\":\"thread.needs_input\"}")?, "result.cursor")?
     let asks = w.noe(["thread", "send", id.clone(), "Call the tool ask_user of noe with the question: Which color? Then end your turn. When the answer comes, repeat only the color in capital letters.", "--wait"])?
     if asks.code != 2 || !asks.err.contains("Which color?") { fail Fault.Wrong("With a question it ended with ${asks.code}: ${asks.out} ${asks.err}") }
     if !w.noe_ends(0, ["thread", "list"])?.contains("$id  needs input") { fail Fault.Wrong("The list does not say that it needs input") }
@@ -364,6 +369,11 @@ priv fn cli_thread_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     if !no.contains("Answer its question first") { fail Fault.Wrong("--fresh was taken while a question is open: $no") }
     let color = w.noe_ends(0, ["thread", "send", id.clone(), "teal", "--wait"])?
     if !color.contains("TEAL") { fail Fault.Wrong("The answer did not arrive: $color") }
+    for change in ["needs_input", "input_resolved"] {
+        let news = event_ask(w, listener, "events/poll", "{\"name\":\"thread.$change\",\"cursor\":\"$before\",\"arguments\":{\"threadIds\":[\"$id\"]}}")?
+        must_be("Question event", json_at(news, "result.events.0.data.kind")?, "user_input")?
+        must_be("One event per transition", json_at(news, "result.events.1.eventId")?, "")?
+    }
 
     b.step("A fresh memory, and a failure with status 1")?
     let blank = w.noe_ends(0, ["thread", "send", id.clone(), "Answer only with the word PEBBLE.", "--fresh", "--wait"])?
@@ -388,6 +398,33 @@ priv fn cli_thread_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     must_be("The boats", json_at(data, "boats")?, "12")?
     let _ = w.noe_ends(1, ["thread", "start", "-", "x", "--output-schema", "{nonsense"])?
     let _ = w.noe_ends(1, ["thread", "start", "-", "x", "--worktree", "main"])?
+
+    b.step("Start from a branch, choose the model options and generate a title")?
+    let repo = "${w.folder}/tides"
+    let _ = project_git_at(w, repo, ["switch", "-c", "spring"])?
+    std.sys.write_text("$repo/season", "SPRING87") catch { _ => fail Fault.Wrong("Cannot write the branch marker") }
+    let _ = project_git_at(w, repo, ["add", "season"])?
+    let _ = project_git_at(w, repo, ["commit", "-qm", "Begin spring"])?
+    let _ = project_git_at(w, repo, ["switch", "main"])?
+    let path = "${w.folder}/person/tides-copy"
+    let p = w.noe_ends(0, ["project", "add", path.clone()])?
+    let prompt = "Read the season file and the current Git branch. Answer only with the file contents and branch name."
+    let tree = w.noe_ends(0, ["thread", "start", path.clone(), prompt.clone(), "--generate-title", "--worktree", "spring", "--branch", "check/tides", "--provider", "claude", "--model", model.clone(), "--option", "effort=medium", "--option", "effort=low", "--wait", "--json"])?
+    let reply_tree = json_at(tree, "reply")?
+    if !reply_tree.contains("SPRING87") || !reply_tree.contains("check/tides") { fail Fault.Wrong("Unexpected worktree: $reply_tree") }
+    must_be("The chosen project", json_at(tree, "thread.project")?, p)?
+    must_be("The last option", json_at(tree, "thread.effort")?, "low")?
+    let until = ticks() + 45_000
+    loop {
+        let current = w.noe_ends(0, ["thread", "list", p.clone(), "--json"])?
+        let title = json_at(current, "0.title")?
+        if !title.is_empty() && !prompt.starts_with(title) && title != "New thread" { break }
+        if ticks() > until { fail Fault.Wrong("No title was generated: $title") }
+        nap(400)
+        continue
+    }
+    b.proves("t3.cli.thread-start")
+    b.proves("t3.outside.cli-thread")
 
     b.step("Shells of a thread know their thread and its folder")?
     let shell = w.noe_ends(0, ["thread", "send", id.clone(), "Run exactly this command in your shell and answer only with its output: echo \"$$NOE_THREAD|$$NOE_FOLDER|$$(pwd)\"", "--wait"])?

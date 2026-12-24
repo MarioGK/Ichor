@@ -13,6 +13,8 @@ priv fn wait_workflow(w: World, id: str, text: str) needs { Drive } fails { Faul
 
 pub fn cli_workflows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A script starts a workflow once and withdraws an open question")?
+    let token = cli_token(w, "Workflow observer", "read")?
+    let from = json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\"}")?, "result.cursor")?
     b.open("${w.origin}/settings/flows")?
     b.click_for("flows.enable", .Text("New file"))?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
@@ -46,6 +48,11 @@ pub fn cli_workflows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = w.noe_ends(0, signal)?
     let _ = w.noe_ends(0, ["workflow", "signal", "27", "--workflow", "locks", "--channel", "east"])?
     wait_workflow(w, first, "{\"a\":42,\"b\":27}")?
+    for change in ["run_started", "needs_input", "input_resolved", "run_ended"] {
+        let got = event_ask(w, token, "events/poll", "{\"name\":\"workflow.$change\",\"cursor\":\"$from\",\"arguments\":{\"workflowRunIds\":[\"$first\"]}}")?
+        must_be("The workflow of $change", json_at(got, "result.events.0.data.workflowRunId")?, first)?
+        must_be("No duplicate $change", json_at(got, "result.events.1.eventId")?, "")?
+    }
     let second = json_at(w.noe_ends(0, ["workflow", "start", "locks", "--input", "2", "--json"])?, "id")?
     wait_workflow(w, second, "first (wait): waiting")?
     let _ = w.noe_says(["workflow", "list", "--status", "waiting", "--tag", "river", "--subject", "lock"], second)?
