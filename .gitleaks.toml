@@ -1,0 +1,7 @@
+# The scan for secrets in CI. These three are invented for the journey, or the example of the WebSocket standard.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Values that the journey makes up"
+regexes = ['''madeUpForTheJourney''', '''k3Jq9ZtR7w''', '''dGhlIHNhbXBsZSBub25jZQ==''']

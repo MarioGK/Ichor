@@ -9,7 +9,8 @@ on:
 permissions:
   contents: read
 
-# Beta builds and runs main by itself, see docs/deploy.md. This checks it and publishes the agents for the other servers.
+# Beta runs main by itself, see docs/deploy.md: the job `brain` builds what it runs, and waits for nothing else. The rest checks
+# main and publishes the agents for the other servers.
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -80,6 +81,31 @@ jobs:
         with:
           name: agent-${{ matrix.os }}
           path: out/ichor-*
+
+  brain:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: ./.github/actions/blood
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/release
+          # One after the other: together they need more memory than this machine has.
+          blood build agent.main -o out/release/ichor-agent
+          blood build brain.main -o out/release/ichor-brain
+          cp -R web out/release/web
+          cp THIRD_PARTY_NOTICES.md out/release/web/
+          git show -s --format='%ct%n%s' HEAD > out/release/notes
+          echo ichor-docs-v1 > out/release/data-format
+          cd out
+          tar czf ichor-linux-arm64.tar.gz -C release .
+          sha256sum ichor-linux-arm64.tar.gz > ichor-linux-arm64.tar.gz.sha256
+          gh release create "brain-$GITHUB_SHA" --target "$GITHUB_SHA" --latest=false --title "Brain ${GITHUB_SHA:0:12}" \
+            --notes "What beta runs for $GITHUB_SHA" ichor-linux-arm64.tar.gz ichor-linux-arm64.tar.gz.sha256
 
   release:
     needs: [checks, test, agent]
