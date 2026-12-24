@@ -397,7 +397,13 @@ pub fn do_pull_tool(p: ForgePlace, t: PullTool) -> Result<PullToolNews, ForgeFau
     .Ok(PullToolNews { text, pull: .Some(fresh) })
 }
 
-priv fn tool_list(p: ForgePlace, repo: str, a: PullRequestList) -> Result<str, ForgeFault> needs { Outside } {
+priv fn tool_list(place: ForgePlace, repo: str, a: PullRequestList) -> Result<str, ForgeFault> needs { Outside } {
+    // Without the name of the person the forge would answer with the pull requests of everybody.
+    let p = place.clone()
+    if !a.involvement.is_empty() && p.viewer.is_empty() {
+        if p.token.is_empty() { return .Err(.Missing("Noe is not signed in at ${p.host}, so it does not know which pull requests are yours. Leave out involvement.")) }
+        p = ForgePlace { viewer: forge_me(p)?.login, ..place.clone() }
+    }
     let most = std.num.clamp(if a.limit == 0 { 30 } else { a.limit }, 1, 100)
     let ask = PullAsk { state: if a.state.is_empty() { "open" } else { a.state.clone() }, who: a.involvement.clone(), text: a.query.clone(), more: a.cursor.clone() }
     let rows: Vec<Pull> = []
