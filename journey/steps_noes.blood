@@ -271,17 +271,14 @@ priv fn noes_forge(mut b: Browser, w: World, other: World, s: ForgeServer) needs
     take_action(mut b, "Link a pull request")?
     b.fill("palette.search", "${s.web}/bob/cellar/pulls/1")?
     b.press("Enter")?
-    b.wait_for("nobody here knows this forge", "!document.querySelector('#thread-state').dataset.pull")?
+    b.wait_for("it is linked by its address", "document.querySelector('#thread-state').dataset.pull.startsWith('#1 ')")?
+    b.open("${thread}?panel=prs")?
+    b.see("bob/cellar", "#panel")?
+    // Nobody here can read this forge, so its title stays unknown.
+    b.gone("Store the wine", "#panel")?
 
     b.step("The other Noe lets this one read: its pull request is here, and nothing can be written")?
     noes_pulls_choice(mut b, w, other, "read")?
-    b.open(thread)?
-    take_action(mut b, "Link a pull request")?
-    b.fill("palette.search", "${s.web}/bob/cellar/pulls/1")?
-    b.press("Enter")?
-    b.wait_for("it is linked", "document.querySelector('#thread-state').dataset.pull.startsWith('#1 ')")?
-    b.open("${thread}?panel=linked-items")?
-    b.see("#1 bob/cellar", "#panel")?
     b.open("${thread}?panel=prs")?
     b.see("Store the wine", "#panel")?
     let model = w.model(.Claude)?

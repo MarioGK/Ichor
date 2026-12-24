@@ -331,8 +331,7 @@ priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("nothing is split from outside", "document.querySelectorAll('#drawer .console').length <= 1")?
     if !b.controls()?.contains("terminal.keys") {
         b.click_for("terminal.open", .Sends("/new"))?
-        let made = try b.wait_for("a terminal", "!!document.querySelector('#drawer .console')")
-        if made is .Err(_) { fail Fault.Wrong(b.words_of("JSON.stringify(performance.getEntriesByType('resource').slice(-9).map(e => [e.name.slice(0, 200), e.responseStatus, Math.round(e.startTime), Math.round(e.duration)])) + document.querySelector('#toasts').innerText + (document.querySelector('#live-drawer')?.outerHTML ?? 'no live-drawer') + document.body.dataset.live")?) }
+        b.wait_for("the terminal comes with the live connection of the drawer", "!!document.querySelector('#drawer .console')")?
     }
     shell_ready(mut b)?
     shell_run(mut b, "mkdir -p lights && echo 'the lamp is out' > lights/north-lamp.txt && echo ready")?
