@@ -145,11 +145,9 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("file-search")?
     b.pick("files.hit", "docs/guide.md:1", .Page("mode=read"))?
     b.see("# River guide", ".code")?
-    b.click_for("files.edit", .Text("Save"))?
     b.look("file-editor")?
     b.fill("files.text", "# Canal routes\n")?
-    b.click_for("files.save", .Text("Saved."))?
-    b.click_for("files.code", .Page("mode=read"))?
+    b.see("Saved.", "#shelf-saved")?
     b.see("# Canal routes", ".code")?
     close_panel(mut b)?
 
@@ -195,7 +193,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_and_answer("changes.revert", true, .Text("Revert \"Describe canal routes\""))?
     close_panel(mut b)?
     open_panel(mut b, "files")?
-    b.pick("files.open", "docs", .Text("guide.md"))?
+    // The folder is still open from before.
     b.pick("files.open", "guide.md", .Text("River guide"))?
     b.see("River guide", ".panel .md")?
     close_panel(mut b)?

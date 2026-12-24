@@ -1,0 +1,32 @@
+/* The right panel: free tabs, its width, and the window size. */
+/* The edge is narrow, so that it covers nothing beside it. What takes the pointer lies in it. */
+.sash-edge { position: absolute; inset: 0 auto 0 -4px; width: 8px; overflow: hidden; z-index: 3; }
+.sash { position: absolute; inset: 0 -8px; touch-action: none; cursor: col-resize; outline: none; }
+.sash::after { content: ""; position: absolute; inset: 0 11px; transition: background .12s; }
+.sash:is(:hover, :focus-visible)::after { background: var(--accent); }
+.sizing * { cursor: col-resize !important; user-select: none; }
+.sizing iframe { pointer-events: none; }
+.panel-head { gap: 2px; }
+#panel-strip { flex: 1; min-width: 0; }
+.panel .panel-head .tabs { align-items: center; }
+.ptab { display: inline-flex; align-items: center; flex: none; border-radius: 7px; }
+.panel .panel-head .ptab a { padding-right: 2px; background: none; }
+.ptab a span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.ptab a small { color: var(--faint); font-size: 11.5px; }
+.ptab.passing a span { font-style: italic; }
+.ptab.unsaved a span::after { content: " •"; color: var(--busy); }
+.ptab[data-shown="true"] { background: var(--active); }
+.ptab .close { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 3px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--faint); cursor: pointer; }
+.ptab .close:hover { background: var(--raised); color: var(--text); }
+.ptab .close svg { width: 12px; height: 12px; }
+.panel-head .dragged { opacity: .6; }
+/* An open file always has its name, also with little room. */
+@container (max-width: 620px) { .panel-head .ptab a:not([aria-current="page"]) > span { display: inline; } .panel-head .ptab a:not([aria-current="page"]) small { display: none; } }
+.tab-name { width: 120px !important; min-height: 24px !important; padding: 1px 6px !important; font-size: 13px !important; }
+.menu.free { position: fixed; margin: 0; inset: auto; position-area: none; max-width: min(340px, calc(100vw - 12px)); max-height: calc(100dvh - 12px); overflow: auto; }
+.menu.free hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
+.menu.free .item:disabled { opacity: .5; cursor: default; }
+.menu.free .item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 860px) {
+  .ptab .close { width: 28px; height: 28px; }
+}

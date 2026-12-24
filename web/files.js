@@ -229,7 +229,9 @@ async function noeUpload(input, files) {
       name.textContent = `${file.name}: ${noeProblem(e)}`
     }
   }
-  document.querySelector('[data-shelf]')?.dispatchEvent(new Event('refresh'))
+  // An open editor stays as it is.
+  if (byId('desk')) noeDesk.refresh()
+  if (!document.querySelector('form[data-edit]')) document.querySelector('[data-shelf]')?.dispatchEvent(new Event('refresh'))
 }
 
 addEventListener('change', e => {
@@ -254,6 +256,12 @@ addEventListener('drop', e => {
 function noeSaved(form) {
   clearTimeout(form.limit)
   form.saving = false
+  const said = form.querySelector('#shelf-saved')
+  if (said.textContent === 'Saving…') {
+    said.className = 'wrong'
+    said.textContent = 'Not saved. Noe does not answer.'
+  }
+  form.dispatchEvent(new CustomEvent('noe-saved', {bubbles: true, detail: !said.classList.contains('wrong')}))
   if (form.again && form.isConnected) form.requestSubmit()
 }
 addEventListener('submit', e => {
@@ -268,6 +276,7 @@ addEventListener('submit', e => {
   }
   form.again = false
   form.saving = true
+  form.sent = form.querySelector('textarea').value
   form.querySelector('#shelf-saved').textContent = 'Saving…'
   form.limit = setTimeout(() => noeSaved(form), 70000)
 }, true)
@@ -276,7 +285,8 @@ document.addEventListener('datastar-fetch', e => {
 })
 addEventListener('input', e => {
   const form = e.target.closest?.('form[data-autosave]')
-  if (!form) return
+  // While somebody has to choose between two texts, nothing is written.
+  if (!form || form.stuck) return
   clearTimeout(form.pause)
   form.pause = setTimeout(() => form.requestSubmit(), 1500)
 })

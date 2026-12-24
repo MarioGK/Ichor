@@ -123,7 +123,7 @@
     const candidates = all(c)
     let list = candidates.filter(el => !text || short(el.innerText).includes(text) || el.value === text)
     // An icon button can be identified by its row, for example the server being removed.
-    if (!list.length && text) list = candidates.filter(el => (el.closest('.line') ?? el.closest('article'))?.innerText.includes(text))
+    if (!list.length && text) list = candidates.filter(el => (el.closest('.line, .tree-row') ?? el.closest('article'))?.innerText.includes(text))
     const no = why => { last = null; return { ok: false, why } }
     if (!list.length) {
       const hidden = document.querySelector(`[data-c="${CSS.escape(c)}"]`)
@@ -321,7 +321,8 @@
   }
 
   function pale(el, css, label, out) {
-    if (isOff(el)) return
+    // The words over a page of a PDF have no color: they are there to be marked and copied.
+    if (isOff(el) || el.closest('.textLayer')) return
     const s = style(el)
     const size = parseFloat(s.fontSize)
     const need = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700) ? 3 : 4.5

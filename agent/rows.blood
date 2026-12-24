@@ -1,0 +1,49 @@
+/// Looking into SQLite databases: the tables, and one page of rows. The file is only opened for reading.
+namespace agent
+
+priv const ROW_PAGE: u64 = 50
+priv const ROW_COLUMNS: u64 = 50
+priv const ROW_TABLES: u64 = 100
+priv const CELL_BYTES: u64 = 500
+
+pub fn table_rows(path: str, table: str, from: u64) -> wire.Rows needs { std.sys.Fs } fails { Refused } {
+    let db = bsqlite.Database.open(path) catch { e => fail no_rows(e) }
+    defer bsqlite.Database.close(move db)
+    try { read_rows(mut db, table, from)? } catch {
+        Refused { text } => fail Refused { text }
+        e => fail no_rows(e)
+    }
+}
+
+priv fn no_rows(e: bsqlite.Error) -> Refused { Refused { text: "This database cannot be read: $e" } }
+
+priv fn read_rows(mut db: bsqlite.Database, table: str, from: u64) -> wire.Rows needs { std.sys.Fs } fails { bsqlite.Error, Refused } {
+    let out = wire.Rows {}
+    let names = db.query("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT $ROW_TABLES")?
+    for row in names.rows { out.tables.push(cell_text(row.vals[0])) }
+    if out.tables.is_empty() { return out }
+    out.table = if table.is_empty() { out.tables[0].clone() } else { table.clone() }
+    // Only a name that is really there gets into the question, and quotes in it are doubled.
+    if !out.tables.contains(out.table) { fail Refused { text: "There is no table with this name." } }
+    let name = "\"${out.table.replace("\"", "\"\"")}\""
+    let count = db.query("SELECT count(*) FROM $name")?
+    if count.cell(0, 0) is .Some(v) { out.total = std.num.parse_u64(cell_text(v)) ?? 0 }
+    let found = db.query("SELECT * FROM $name LIMIT $ROW_PAGE OFFSET $from")?
+    for i in 0..std.num.min(found.columns.len(), ROW_COLUMNS) { out.columns.push(found.columns[i].name.clone()) }
+    for row in found.rows {
+        let cells: Vec<str> = []
+        for i in 0..std.num.min(row.vals.len(), ROW_COLUMNS) { cells.push(cell_text(row.vals[i])) }
+        out.rows.push(cells)
+    }
+    out
+}
+
+priv fn cell_text(v: bsqlite.OwnedVal) -> str {
+    match v {
+        .Null => "NULL"
+        .Int(n) => "$n"
+        .Real(x) => "$x"
+        .Text(t) => clip(std.text.from_utf8_lossy(t), CELL_BYTES)
+        .Blob(b) => "${b.len()} bytes"
+    }
+}

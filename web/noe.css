@@ -22,7 +22,7 @@
   --blue: light-dark(#0f62c9, #5cabff); --violet: light-dark(#6a45d0, #ab90ff); --pink: light-dark(#ad2676, #f582c2); --teal: light-dark(#085c55, #35d0c0); --orange: light-dark(#a3460b, #ff9d5e); --green: light-dark(#10703f, #4bd693); --sky: light-dark(#0a6884, #57d8fa); --slate: light-dark(#51607a, #9fb0c8); --clay: light-dark(#9c4726, #e8906f);
   /* Code */
   --code-bg: var(--card); --code-text: var(--text); --code-out: light-dark(#2f3744, #d4d4d4); --code-count: light-dark(#5f6876, #7d7d7d);
-  --code-keyword: light-dark(#6a3fc4, #c4a7ff); --code-string: light-dark(#17703d, #8fd9a8); --code-comment: light-dark(#5d6674, #808080); --code-number: light-dark(#9a4c08, #f5b36b); --code-type: light-dark(#0b6680, #7fd3e8); --code-function: light-dark(#1a5bc0, #8ab8ff); --code-property: light-dark(#7d5a06, #e8c98a); --code-mark: light-dark(#59626f, #a1a1a1);
+  --code-keyword: light-dark(#6a3fc4, #c4a7ff); --code-string: light-dark(#17703d, #8fd9a8); --code-comment: light-dark(#59616e, #8b8b8b); --code-number: light-dark(#9a4c08, #f5b36b); --code-type: light-dark(#0b6680, #7fd3e8); --code-function: light-dark(#1a5bc0, #8ab8ff); --code-property: light-dark(#7d5a06, #e8c98a); --code-mark: light-dark(#59626f, #a1a1a1);
   /* A terminal: its paper, its words, its cursor and its sixteen colors */
   --screen-bg: var(--card); --screen-text: var(--text); --screen-cursor: light-dark(#14181f66, #ffffff80);
   --a0: light-dark(#5b6472, #6b6b6b); --a1: light-dark(#bd2a26, #f7655f); --a2: light-dark(#0a7044, #3ecf8e); --a3: light-dark(#7d5a06, #e8c35a); --a4: light-dark(#2360cf, #6ea8fe); --a5: light-dark(#6a3fc4, #c4a7ff); --a6: light-dark(#0b6680, #62d0dc); --a7: light-dark(#3a4351, #d4d4d4);

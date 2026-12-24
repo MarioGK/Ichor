@@ -1,0 +1,219 @@
+/// Looking around in a folder: the tree with the marks of Git, names that fit loosely, lines with a text, and files
+/// elsewhere on the server that a person reads.
+namespace agent
+
+/// How many names the search for a file knows.
+priv const NAMES_KNOWN: u64 = 25_000
+/// The most names of one folder in the tree.
+priv const TWIG_NAMES: u64 = 5000
+/// Folders with only one folder in them become one row, up to this depth.
+priv const JOINED: u64 = 12
+
+/// A path for reading. A whole path may lead out of the folder when `outside` allows it, but never to what Noe itself
+/// keeps on this server, to other threads, or to the usual places of keys.
+pub fn somewhere(setup: Setup, folder: str, path: str, outside: bool) -> str needs { std.sys.Fs } fails { Refused } {
+    if !outside || !path.starts_with("/") { return inside(folder, path)? }
+    let found = try inside(folder, path)
+    if found is .Ok(full) { return full.clone() }
+    if path.contains("\0") { fail closed_place() }
+    let full = std.sys.Fs.resolve(path) catch { e => fail refused(e) }
+    let data = std.sys.Fs.resolve(setup.data) catch { e => fail refused(e) }
+    if full == data || full.starts_with("$data/") { fail closed_place() }
+    for start in ["/proc", "/sys", "/dev", "/run/secrets", "/etc/shadow", "/etc/ssh"] { if full == start || full.starts_with("$start/") { fail closed_place() } }
+    for part in full.split("/") {
+        match std.text.ascii_lower_str(part) {
+            ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".netrc" | ".docker" | ".password-store" | ".credentials.json" | "auth.json" => fail closed_place()
+            _ => {}
+        }
+    }
+    full
+}
+
+priv fn closed_place() -> Refused { Refused { text: "Noe does not open files at this place." } }
+
+/// The names in some folders, each with what Git says about it.
+pub fn twigs_of(setup: Setup, root: str, git_folder: bool, folders: Vec<str>) -> Vec<wire.Twig> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<wire.Twig> = []
+    for f in folders {
+        if out.len() >= 200 { break }
+        let twig = wire.Twig { path: f.clone() }
+        try {
+            let full = inside(root, f)?
+            twig.stamp = folder_stamp(full)
+            twig.entries = twig_names(full)?
+            if git_folder { mark_names(setup, root, f, mut twig.entries) }
+        } catch { Refused { text } => twig.error = text }
+        out.push(move twig)
+    }
+    out
+}
+
+priv fn twig_names(full: str) -> Vec<wire.Entry> needs { std.sys.Fs } fails { Refused } {
+    let folders: Vec<wire.Entry> = []
+    let files: Vec<wire.Entry> = []
+    for e in (std.sys.Fs.list(full) catch { e => fail refused(e) }) {
+        if e.name == ".git" || folders.len() + files.len() >= TWIG_NAMES { continue }
+        if e.kind == .Dir {
+            folders.push(wire.Entry { name: joined_name(full, e.name), folder: true })
+        } else {
+            let size = try { std.sys.Fs.stat("$full/${e.name}")?.len } catch { _ => 0 }
+            files.push(wire.Entry { name: e.name.clone(), folder: false, size })
+        }
+    }
+    folders.sort_by({ a, b => by_name(a.name, b.name) })
+    files.sort_by({ a, b => by_name(a.name, b.name) })
+    folders.append_move(move files)
+    folders
+}
+
+priv fn by_name(a: str, b: str) -> Ordering {
+    let (x, y) = (std.text.lower(a), std.text.lower(b))
+    if x < y { .Less } else if x > y { .Greater } else { .Equal }
+}
+
+/// `src/main/java` when there is nothing else on the way.
+priv fn joined_name(above: str, name: str) -> str needs { std.sys.Fs } {
+    let out = name.clone()
+    for _ in 0..JOINED {
+        let next = std.sys.Fs.list("$above/$out") ?? []
+        if next.len() != 1 || next[0].kind != .Dir || next[0].name == ".git" { break }
+        out = "$out/${next[0].name}"
+    }
+    out
+}
+
+priv fn mark_names(setup: Setup, root: str, folder: str, mut entries: Vec<wire.Entry>) needs { std.sys.Process } {
+    let args: Vec<str> = ["status", "--porcelain=v1", "--no-renames", "--ignored=matching", "-z", "--"]
+    args.push(if folder.is_empty() { "." } else { folder.clone() })
+    let out = git_raw(setup, root, args, "") catch { _ => return }
+    if !(out.status is .Code { code: 0 }) { return }
+    let above = if folder.is_empty() { "" } else { "$folder/" }
+    let marks: Map<str, str> = Map.new()
+    let deep: Set<str> = Set.new()
+    for line in zero_list(out.stdout) {
+        if line.len() < 4 { continue }
+        let state = line[0..2].clone()
+        let path = line[3..line.len()].clone()
+        if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        let mark = if state == "!!" { "ignored" } else if state == "??" || state.starts_with("A") { "new" } else { "changed" }
+        marks.insert(path.clone(), mark.clone())
+        if mark == "ignored" { continue }
+        // Every folder above a change has one in it.
+        loop {
+            let up = std.path.parent(path) ?? ""
+            if up.is_empty() || !deep.insert(up.clone()) { break }
+            path = up
+            continue
+        }
+    }
+    let all = if folder.is_empty() { "" } else { marks.get_cloned(folder) ?? "" }
+    for e in mut entries {
+        let path = "$above${e.name}"
+        e.mark = marks.get_cloned(path) ?? all
+        if e.folder && e.mark.is_empty() {
+            // One row can stand for several folders.
+            let part = above.clone()
+            for name in e.name.split("/") {
+                part.push(name)
+                if (marks.get_cloned(part) ?? "") == "ignored" { e.mark = "ignored" }
+                part.push("/")
+            }
+            if deep.contains(path) { e.mark = "changed" }
+        }
+    }
+}
+
+/// What changes when somebody writes: for a folder its names with sizes and times, for a file the same of itself.
+pub fn stamps(setup: Setup, root: str, folders: Vec<str>, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in folders {
+        if out.len() >= 300 { break }
+        let full = inside(root, f) catch { _ => { out.push(""); continue } }
+        out.push(folder_stamp(full))
+    }
+    for f in files {
+        if out.len() >= 400 { break }
+        let full = somewhere(setup, root, f, true) catch { _ => { out.push(""); continue } }
+        let st = std.sys.Fs.stat(full) catch { _ => { out.push(""); continue } }
+        out.push("${st.len}:${st.modified.ns}")
+    }
+    out
+}
+
+priv fn folder_stamp(full: str) -> str needs { std.sys.Fs } {
+    let seen = ""
+    for e in (std.sys.Fs.list(full) ?? []) {
+        if e.name == ".git" { continue }
+        let st = std.sys.Fs.lstat("$full/${e.name}") catch { _ => continue }
+        seen.push("${e.name}:${st.len}:${st.modified.ns}\n")
+    }
+    digest(seen)[0..16].clone()
+}
+
+/// Every file that Git does not ignore, or everything without Git.
+priv fn known_names(setup: Setup, root: str, git_folder: bool) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let names: Vec<str> = []
+    if git_folder { names = zero_list(git(setup, root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"])?) } else { wander(root, "", mut names) }
+    names.truncate(NAMES_KNOWN)
+    names
+}
+
+priv fn wander(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" }) ?? []) {
+        if out.len() >= NAMES_KNOWN || e.name == ".git" || e.name == "node_modules" { continue }
+        let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        if e.kind == .Dir { wander(root, path, mut out) } else { out.push(path) }
+    }
+}
+
+/// The best first: letters in their order are enough, and the name counts more than its folders.
+pub fn names_like(setup: Setup, root: str, git_folder: bool, text: str, limit: u64) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let names = known_names(setup, root, git_folder)?
+    let most = std.num.clamp(limit, 1, 200)
+    let want = text.trim().replace(" ", "")
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let found: Vec<(i64, u64)> = []
+    for i in 0..names.len() {
+        let score = if want.is_empty() { 0 } else { m.score_only(want, names[i]) ?? continue }
+        let leaf = std.path.file_name(names[i]) ?? names[i].clone()
+        if !want.is_empty() {
+            if m.score_only(want, leaf) is .Some(own) { score += own * 2 }
+            if std.text.lower(leaf) == std.text.lower(want) { score += 100_000 }
+        }
+        found.push((score, i))
+    }
+    found.sort_by({ a, b =>
+        if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else if names[a.1].len() < names[b.1].len() { .Less } else if names[a.1].len() > names[b.1].len() { .Greater } else { .Equal }
+    })
+    let out: Vec<str> = []
+    for f in found { if out.len() < most { out.push(names[f.1].clone()) } }
+    out
+}
+
+pub struct Wanted { pub text: str, pub case: bool = false, pub word: bool = false, pub regex: bool = false, pub limit: u64 = 500 }
+
+pub fn lines_with(setup: Setup, root: str, git_folder: bool, want: Wanted) -> wire.Lines needs { std.sys.Process } fails { Refused } {
+    let out = wire.Lines {}
+    if want.text.trim().is_empty() { return out }
+    let most = std.num.clamp(want.limit, 1, 500)
+    let args: Vec<str> = ["grep", "-n", "-z", "-I", "--no-color", "--max-count=100", if git_folder { "--untracked" } else { "--no-index" }, if want.regex { "-E" } else { "-F" }]
+    if !want.case { args.push("-i") }
+    if want.word { args.push("-w") }
+    args.push("-e")
+    args.push(want.text.clone())
+    let found = git_raw(setup, root, args, "")?
+    // Exit code 1 means that nothing was found.
+    if !(found.status is .Code { code: 0 }) && !(found.status is .Code { code: 1 }) {
+        fail Refused { text: if want.regex { "This is not a usable regular expression." } else { clip(found.stderr.trim(), 500) } }
+    }
+    for line in found.stdout.lines() {
+        let part = line.split("\0")
+        if part.len() < 3 { continue }
+        if out.hits.len() >= most {
+            out.more = true
+            break
+        }
+        out.hits.push(wire.Hit { path: part[0].clone(), line: std.num.parse_u64(part[1]) ?? 0, text: clip(part[2], 400) })
+    }
+    out
+}

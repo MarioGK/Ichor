@@ -48,7 +48,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
-        .Read { path } => read(inside(f.path, path)?)?
+        .Read { path } => read_text(inside(f.path, path)?)?
         .Write { path, text, was } => {
             let full = inside(f.path, path)?
             if !was.is_empty() && digest(std.sys.Fs.read_text(full) ?? "") != was {
@@ -65,7 +65,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Agent(.ModelFile { name, args, protected }) => mcp_file_work(f.path, name, args, protected)?
         .Skill { folder, .. } => own_skill(f, folder)?
         .Keep { files, message } => keep_notes(setup, f, files, message)?
-        .Files { work } => file_work(setup, place, f.path, work)?
+        .Files { work } => file_work(setup, place, f.path, f.base, work)?
         .Agent(.StageAttachment { thread, file, name, path }) => stage_attachment(setup, f.path, thread, file, name, path)?
         .Agent(.Worktree { thread, branch, base }) => tool_worktree(setup, place, f, thread, branch, base)?
         .Snapshots { work } => snapshot_work(setup, place, f, work)?
@@ -186,7 +186,7 @@ priv fn list(path: str) -> str needs { std.sys.Fs } fails { Refused } {
     std.json.encode(folders)
 }
 
-priv fn read(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Refused } {
     let st = std.sys.Fs.stat(path) catch { e => fail refused(e) }
     if st.kind != .File { fail Refused { text: "This is not a file." } }
     if st.len > TEXT_LIMIT { fail Refused { text: "This file is too large to show." } }

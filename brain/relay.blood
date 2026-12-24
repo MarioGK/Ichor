@@ -36,6 +36,8 @@ pub struct Passage {
     /// An order for the next piece is out.
     asked: bool = true,
     packing: bool = false,
+    /// A whole path, which may lead out of the folder for reading.
+    outside: bool = false,
     /// An HTML page gets the script of the locked frame.
     page: bool = false,
     piece: std.bytes.Bytes = std.bytes.Bytes.new(),
@@ -84,7 +86,16 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
             let name = file_name_of(s.path)
             p.end = std.u64.MAX
             p.packing = q.asked("pack") == "1"
-            if p.packing {
+            p.outside = may_name_places(q) && s.path.starts_with("/")
+            let inner = q.asked("inside")
+            if !inner.is_empty() && !p.packing {
+                // One file of an archive. The server takes it out first. Only pictures, sound and film keep their type.
+                p.packing = true
+                let kind = kind_of_file(inner)
+                head = raw_head(file_name_of(inner), q.asked("download") == "1", !(kind == .Image || kind == .Drawing || kind == .Sound || kind == .Film))
+                let part = match kind_of_file(name) { .Office | .Book => true, _ => false }
+                what = .Some(.Files { work: .Unpack { path: p.path.clone(), inside: inner, most: if part { wire.PART_BYTES } else { 10_485_760 } } })
+            } else if p.packing {
                 head = [("Content-Type", "application/gzip"), ("Content-Disposition", save_as("${if name.is_empty() { "files" } else { name }}.tar.gz")), ("Content-Security-Policy", QUIET_RULES)]
                 what = .Some(.Files { work: .Pack { path: p.path.clone() } })
             } else {
@@ -127,7 +138,7 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
         _ => {
             let .Some(c) = change else { return .Reply(http.Response.status(404)) }
             what = .Some(c.ask.clone())
-            head = [("Content-Type", "text/html; charset=utf-8")]
+            head = [("Content-Type", if c.is_data() { "application/json" } else { "text/html; charset=utf-8" })]
             p.errand = .Change(c.clone())
         }
     }
@@ -170,7 +181,7 @@ priv fn range_of(header: str, size: u64) -> Option<(u64, u64)> {
 }
 
 priv fn Passage.next_piece(p: Passage) -> wire.FileWork {
-    .Give { id: p.id.clone(), path: p.path.clone(), from: p.next, size: std.num.min(wire.PIECE, p.end - p.next) }
+    .Give { id: p.id.clone(), path: p.path.clone(), from: p.next, size: std.num.min(wire.PIECE, p.end - p.next), outside: p.outside }
 }
 
 /// Answers for windows that are gone.
@@ -283,6 +294,7 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             if p.packing {
                 p.packing = false
                 p.place = .Packs
+                p.outside = false
                 p.path = answer.text.clone()
                 p.asked = false
             }
@@ -300,6 +312,16 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             .Done
         }
         .Change(c) => {
+            // A whole path can name a file in the folder. When it does not, the file is only for reading.
+            if c.may_look_outside(answer.error) {
+                let again = c.clone()
+                again.outside = true
+                again.ask = again.outside_ask()
+                p.at = now()
+                world.with_mutex { mut w => w.look(p.host, p.place.clone(), again.ask.clone(), "relay:${p.id}") }
+                p.errand = .Change(move again)
+                return .Wait
+            }
             if answer.error.is_empty() { world.with_mutex { mut w => w.shelf_changed(c) } }
             // A long file is more than a connection takes at once.
             let html = std.bytes.Bytes.new()

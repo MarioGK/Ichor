@@ -51,7 +51,7 @@ pub fn all_parts() -> Vec<str> {
         "tools",
         "cli",
         "terminal",
-        "editor",
+        "editor", "editing", "finding", "filelinks", "previews", "papers",
         "browserx",
         "devices",
         "git",
@@ -457,6 +457,31 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "editor" => {
             b.feature("Files and the editor")
             let done = try editor_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "editing" => {
+            b.feature("The code editor")
+            let done = try editing_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "finding" => {
+            b.feature("Finding files, and what can be done with them")
+            let done = try finding_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "filelinks" => {
+            b.feature("Links to files")
+            let done = try filelinks_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "previews" => {
+            b.feature("Previews")
+            let done = try previews_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "papers" => {
+            b.feature("Documents and books")
+            let done = try papers_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "browserx" => {

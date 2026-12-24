@@ -333,8 +333,8 @@
   let shown = view()
   addEventListener('noe-page', () => {
     const now = view(), here = shown.split('?')[0] === location.pathname
-    // A closed panel, or a file or side thread that gave its place to another view.
-    if (shown && here && now !== shown && (!now || /[?&](file|path|mission|other)=/.test(shown))) noe.closed(shown)
+    // A closed panel, or a file that gave its place to another view.
+    if (shown && here && now !== shown && (!now || (/[?&](file|path|mission|other)=/.test(shown) && !noe.tabs?.has(shown)))) noe.closed(shown)
     shown = now
   })
   run.reopen = () => {

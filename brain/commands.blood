@@ -143,8 +143,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.pastePlain", group: "Composer", name: "Paste as plain text", keys: [("mod+shift+v", "composerFocus")], act: "run:pastePlain", words: "raw text unformatted", sign: "paste/slate" },
 
         Command { id: "rightPanel.toggle", group: "Panel", name: "Show or hide the panel", keys: [("mod+alt+b", ""), ("alt+b", FREE)], act: "click:panel.toggle", words: "right side", sign: "panel/slate" },
-        Command { id: "rightPanel.toggleMaximized", group: "Panel", name: "Panel over the whole window", keys: [("mod+alt+e", ""), ("alt+m", FREE)], act: "click:panel.full", words: "maximize full", sign: "full/slate" },
-        Command { id: "rightPanel.wide", group: "Panel", name: "Wide panel", act: "click:panel.wide", words: "width", sign: "wide/slate" },
+        Command { id: "rightPanel.toggleMaximized", group: "Panel", name: "Panel over the whole window", keys: [("mod+alt+e", ""), ("alt+m", FREE)], act: "run:panelFull", words: "maximize full", sign: "full/slate" },
+        Command { id: "rightPanel.wide", group: "Panel", name: "Wide panel", act: "run:panelWide", words: "width", sign: "wide/slate" },
         Command { id: "rightPanel.new", group: "Panel", name: "New tab in the panel", keys: [("mod+t", "rightPanelOpen && !terminalFocus")], act: "click:browser.new or menu:panel", quiet: true },
         Command { id: "rightPanel.close", group: "Panel", name: "Close the panel or its tab", keys: [("mod+w", FREE), ("alt+w", FREE)], act: "run:closePanel", quiet: true },
         Command { id: "view.reopenClosed", group: "Panel", name: "Open the last closed tab again", keys: [("mod+shift+t", ""), ("alt+shift+t", FREE)], act: "run:reopen", words: "reopen undo close", sign: "undo/slate" },
@@ -158,7 +158,9 @@ pub fn commands() -> Vec<Command> {
 
         Command { id: "filePicker.toggle", group: "Files and code", name: "Go to a file", keys: [("mod+p", "!terminalFocus && threadOpen")], act: "run:goToFile", words: "open find", sign: "files/sky" },
         Command { id: "projectSearch.toggle", group: "Files and code", name: "Search in the files", keys: [("mod+shift+f", FREE)], act: "run:searchFiles", words: "grep content project", sign: "search/sky" },
-        Command { id: "editor.openFavorite", group: "Files and code", name: "Open in the editor", keys: [("mod+o", "")], act: "click:editor.open", words: "code cursor zed", sign: "code/violet" },
+        Command { id: "editor.openFavorite", group: "Files and code", name: "Open in the editor", keys: [("mod+o", "")], act: "run:openInEditor", words: "code cursor zed", sign: "code/violet" },
+        Command { id: "files.find", group: "Files and code", name: "Find in the open file", keys: [("mod+f", "fileFocus")], act: "run:findInFile", words: "search replace", sign: "search/sky" },
+        Command { id: "files.tree", group: "Files and code", name: "Show or hide the tree of files", act: "click:files.tree", words: "folders explorer", sign: "files/sky" },
 
         Command { id: "terminal.new", group: "Terminal", name: "New terminal", keys: [("mod+n", "terminalFocus && isMac"), ("ctrl+alt+n", "terminalFocus && !isMac")], act: "run:terminal:new", sign: "terminal/slate" },
         // In a shell Ctrl+D is the end of the input and Ctrl+W takes a word away, so only a Mac has these with `mod`.

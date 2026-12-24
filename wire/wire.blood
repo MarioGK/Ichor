@@ -281,7 +281,13 @@ pub struct NoteLine { pub key: str, pub text: str }
 pub struct SignIn { pub email: str = "", pub access: str = "", pub refresh: str = "", pub until: str = "" }
 
 @derive(std.Json, std.Eq)
-pub struct Entry { pub name: str, pub folder: bool, pub size: u64 = 0 }
+pub struct Entry {
+    pub name: str,
+    pub folder: bool,
+    pub size: u64 = 0,
+    /// What Git says in the tree: `new`, `changed`, `ignored`, or empty.
+    pub mark: str = "",
+}
 @derive(std.Json, std.Eq)
 pub struct Commit { pub id: str, pub author: str, pub at: u64, pub title: str, pub body: str = "" }
 @derive(std.Json, std.Eq)

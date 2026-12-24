@@ -286,11 +286,13 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             // of the person.
             let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
             // The page in a closed frame gets its answer elsewhere, and nobody says so here.
+            // The end of a script of a worker is told to the worker and not to the page.
+            if url.ends_with("/worker.js") || url.ends_with("/libheif.js") { return }
             if p.str_or("type", "")? != "Document" || p.str_or("frameId", "")? == b.frame {
                 b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
                 b.asked_by.insert(p.str_or("requestId", "")?, p.str_or("loaderId", "")?)
             }
-            if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
+            if !early && !url.ends_with("/notify/look") && !url.contains("/stamps?") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
             let id = p.str_or("requestId", "")?
@@ -603,6 +605,67 @@ pub fn Browser.sweep(mut b: Browser, control: str, text: str, onto: str) needs {
     b.check()?
 }
 
+/// Drags a control onto the middle of what a CSS selector finds.
+pub fn Browser.drag_onto(mut b: Browser, control: str, text: str, css: str) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    b.pull_mouse(from, at[0], at[1])?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+/// Drags a control by some pixels, such as the bar between two columns.
+pub fn Browser.pull(mut b: Browser, control: str, right: f64) needs { Drive } fails { Fault } {
+    let from = b.reach(control, "")?
+    b.begin(control, "")?
+    b.pull_mouse(from, from.x + right, from.y)?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+priv fn Browser.pull_mouse(mut b: Browser, from: Spot, x: f64, y: f64) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${from.x + (x - from.x) * part},\"y\":${from.y + (y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":$x,\"y\":$y}")?
+}
+
+/// Clicks a control with another button of the mouse, `right` or `middle`.
+pub fn Browser.press_on(mut b: Browser, button: str, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
+    let at = b.reach(control, text)?
+    b.begin(control, text)?
+    let place = "\"button\":\"$button\",\"clickCount\":1,\"x\":${at.x},\"y\":${at.y}"
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${at.x},\"y\":${at.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",$place}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",$place}")?
+    b.wait_effect(control, effect)?
+    b.settle()?
+    b.check()?
+}
+
+/// Writes at the cursor, as a person does, key by key.
+pub fn Browser.type_keys(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    for c in text.chars() {
+        let one = std.json.encode(std.text.from_scalar(c))
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":$one,\"text\":$one}")?
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":$one}")?
+    }
+}
+
+/// The text on the clipboard of the browser.
+pub fn Browser.clipboard(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+    decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+}
+
 /// Click the visible button and supply real files to the input that opened the chooser.
 pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Option<bool> = Option.None) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
@@ -908,6 +971,7 @@ pub fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     }
     let (code, number, text): (str, u64, str) = match key {
         "Enter" => ("Enter", 13, "\r"), "Escape" => ("Escape", 27, ""), "Tab" => ("Tab", 9, ""), "Backspace" => ("Backspace", 8, "")
+        "F1" => ("F1", 112, "")
         "ArrowUp" => ("ArrowUp", 38, ""), "ArrowDown" => ("ArrowDown", 40, ""), "ArrowLeft" => ("ArrowLeft", 37, ""), "ArrowRight" => ("ArrowRight", 39, "")
         "PageUp" => ("PageUp", 33, ""), "PageDown" => ("PageDown", 34, ""), "End" => ("End", 35, ""), "Home" => ("Home", 36, ""), "ContextMenu" => ("ContextMenu", 93, "")
         "Delete" => ("Delete", 46, ""), "F2" => ("F2", 113, ""), "F5" => ("F5", 116, ""), "F6" => ("F6", 117, ""), "F10" => ("F10", 121, "")
@@ -1043,6 +1107,34 @@ pub fn Browser.drag_by(mut b: Browser, control: str, x: i64) needs { Drive } fai
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${from.x + x.to_f64()},\"y\":${from.y}}")?
     b.wait_effect(control, .Any)?
     let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
+}
+
+// --- The wheel and fingers ---
+
+priv fn Browser.middle_of(mut b: Browser, css: str) -> Vec<f64> needs { Drive } fails { Fault } {
+    decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+}
+
+/// Turns the wheel over the middle of what a CSS selector finds. Up is less than 0.
+pub fn Browser.wheel_on(mut b: Browser, css: str, down: f64) needs { Drive } fails { Fault } {
+    let at = b.middle_of(css)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${at[0]},\"y\":${at[1]},\"deltaX\":0,\"deltaY\":$down}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Two fingers over the middle of what a CSS selector finds, `from` pixels apart at first and `to` at the end.
+pub fn Browser.pinch(mut b: Browser, css: str, from: f64, to: f64) needs { Drive } fails { Fault } {
+    let at = b.middle_of(css)?
+    let steps: u64 = 8
+    for i in 0..=steps {
+        let half = (from + (to - from) * i.to_f64() / steps.to_f64()) / 2.0
+        let points = "[{\"x\":${at[0] - half},\"y\":${at[1]},\"id\":0},{\"x\":${at[0] + half},\"y\":${at[1]},\"id\":1}]"
+        let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"${if i == 0 { "touchStart" } else { "touchMove" }}\",\"touchPoints\":$points}")?
+    }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
     b.settle()?
     b.check()?
 }

@@ -57,7 +57,8 @@ pub fn file_target(url: str, folder: str) -> Option<(str, u64)> {
         let parts = path.split(":")
         if parts.len() < 2 { break }
         let last = parts[parts.len() - 1].clone()
-        let n = std.num.parse_u64(last) ?? 0
+        if last.is_empty() { break }
+        let n = if last.byte(last.len() - 1) >= '0' && last.byte(last.len() - 1) <= '9' && !last.contains(".") { first_number(last) } else { 0 }
         if n == 0 { break }
         line = n
         path = path[0..path.len() - last.len() - 1].clone()
@@ -98,7 +99,11 @@ priv fn file_address(base: str, url: str, folder: str) -> Option<str> {
     let (path, line) = file_target(url, folder)?
     let out = base.clone()
     std.url.encode_component(mut out, path)
-    if line > 0 { out.push("&line=$line") }
+    if line > 0 {
+        out.push("&line=$line")
+        let to = end_line(url)
+        if to > line { out.push("&to=$to") }
+    }
     .Some(out)
 }
 
@@ -175,3 +180,14 @@ priv fn text_with_files(mut h: http.HtmlBuf, links: FileLinks, text: str) {
     h.raw(text[from..text.len()].clone())
 }
 priv fn is_gap(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '(' || c == ')' || c == '[' || c == ']' }
+
+/// `name:12-20` and `name#L12-L20` end at 20. 0 when there is only one line.
+priv fn end_line(url: str) -> u64 {
+    let at = url.rfind("-") ?? return 0
+    let head = url[0..at].clone()
+    let from = head.rfind("#") ?? (head.rfind(":") ?? return 0)
+    let start = head[from + 1..head.len()].clone()
+    if start.is_empty() || first_number(start) == 0 { return 0 }
+    let rest = url[at + 1..url.len()].clone()
+    first_number(rest)
+}

@@ -95,6 +95,7 @@
     previewFocus: () => focus('.browser-page, .browser-view, #browser'),
     previewOpen: () => seen(document.querySelector('#panel .browser-page, #panel #browser')),
     rightPanelOpen: () => seen(byId('panel')),
+    fileFocus: () => !!noe.fileFocus?.(),
     modelPickerOpen: () => seen(document.querySelector('[data-picker=model]:popover-open')),
     paletteOpen: () => !!byId('palette')?.matches(':popover-open'),
     usagePageOpen: () => location.pathname === '/settings/usage',

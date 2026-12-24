@@ -862,7 +862,7 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 /// Marks whole lines of the file in the panel, as with the mouse.
 priv fn undo_mark(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
-    b.wait_for("lines are marked", "(() => { const l = document.querySelectorAll('#panel .code[data-path] .cl'), r = document.createRange(); r.setStart(l[${from - 1}], 0); r.setEnd(l[${to - 1}], l[${to - 1}].childNodes.length); l[${from - 1}].scrollIntoView({ block: 'center' }); getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return true })()")?
+    b.wait_for("lines are marked", "noeEdit.mark?.($from, $to) && (document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })), true)")?
     b.wait_for("the choices are there", "document.querySelector('#pick-bar:popover-open')")?
 }
 

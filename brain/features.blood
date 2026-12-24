@@ -185,6 +185,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "guest" => w.guest_submit_act(q)
         "changes" => w.changes_act(q)
         "diffs" => w.diff_act(q)
+        "words" => draw_words(q)
         "attach" => w.attach_act(q)
         "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)

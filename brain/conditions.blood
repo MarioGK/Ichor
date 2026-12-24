@@ -7,7 +7,7 @@ pub fn key_facts() -> Vec<(str, str)> {
     [
         ("terminalFocus", "a terminal has the focus"), ("terminalOpen", "a terminal is open"),
         ("previewFocus", "the browser of a thread has the focus"), ("previewOpen", "the browser of a thread is open"),
-        ("rightPanelOpen", "the panel is open"), ("modelPickerOpen", "the list of models is open"), ("paletteOpen", "the palette is open"),
+        ("rightPanelOpen", "the panel is open"), ("fileFocus", "an open file was used last"), ("modelPickerOpen", "the list of models is open"), ("paletteOpen", "the palette is open"),
         ("usagePageOpen", "the page Usage is open"), ("settingsOpen", "Settings is open"), ("threadOpen", "a thread is open"),
         ("draftThreadRoute", "a new thread is being written"), ("composerFocus", "the message field has the focus"), ("composerEmpty", "the message field is empty"), ("questionOpen", "a question of the model is open"),
         ("turnRunning", "the model works"), ("editableFocus", "a field has the focus"),

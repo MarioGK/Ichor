@@ -65,14 +65,6 @@ pub fn panel_edge(mut h: http.HtmlBuf) {
     ], "")
 }
 
-/// Wide, and over the whole window.
-priv fn panel_sizes(mut h: http.HtmlBuf) {
-    kit.open(mut h, "span", [("class", "panel-sizes")])
-    kit.button(mut h, "panel.wide", "Wide panel", "wide", .Icon, .Here("noe.commands.panelWide()"))
-    kit.button(mut h, "panel.full", "Panel over the whole window", "full", .Icon, .Here("noe.commands.panelFull()"))
-    kit.close(mut h, "span")
-}
-
 /// The panel. `on` gets the topics that its tab listens to. Links in it start with `?panel=`, so they keep the page.
 pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
@@ -95,8 +87,13 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
         if tab == "linked-items" { name = "Linked items" }
     }
     kit.div(mut h, "panel-head")
+    // `panel.js` adds the open files and keeps the order.
+    h.raw("<div id=\"panel-strip\">")
     kit.tabs(mut h, "panel", links, name)
-    panel_sizes(mut h)
+    kit.end(mut h)
+    h.raw("<button type=\"button\" id=\"panel-more\" class=\"btn ghost icon\" data-c=\"panel.more\" title=\"Tabs of the panel\" aria-label=\"Tabs of the panel\" aria-haspopup=\"menu\">")
+    kit.icon(mut h, "more")
+    h.raw("</button>")
     kit.end(mut h)
     kit.div(mut h, "panel-body")
     if tab == "thread" && a.thread is .Some(t) { w.side_thread_panel(mut h, t, q, mut on) }
@@ -117,7 +114,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
         } else {
             match tab {
                 "changes" => { w.suite_part(mut h, t); w.diff_panel(mut h, t, q) }
-                "files" => file_panel(mut h, t.id, q)
+                "files" => w.file_panel(mut h, t, q)
                 "terminal" => {
                     on.push("shell:${t.id}")
                     w.terminal_panel(mut h, t, q)

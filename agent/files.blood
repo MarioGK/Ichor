@@ -4,16 +4,25 @@ namespace agent
 
 priv const HOUR_MS: u64 = 3_600_000
 
-pub fn file_work(setup: Setup, place: wire.Place, folder: str, work: wire.FileWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn file_work(setup: Setup, place: wire.Place, folder: str, base: str, work: wire.FileWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match work {
-        .Peek { path } => {
-            let full = inside(folder, path)?
+        .Look { path } => read_text(somewhere(setup, folder, path, true)?)?
+        .Tree { folders } => std.json.encode(twigs_of(setup, folder, !base.is_empty(), folders))
+        .Stamps { folders, files } => std.json.encode(stamps(setup, folder, folders, files))
+        .Names { text, limit } => std.json.encode(names_like(setup, folder, !base.is_empty(), text, limit)?)
+        .Lines { text, case, word, regex, limit } => std.json.encode(lines_with(setup, folder, !base.is_empty(), Wanted { text: text.clone(), case, word, regex, limit })?)
+        .Inside { path } => std.json.encode(archive_names(somewhere(setup, folder, path, true)?)?)
+        .Unpack { path, inside: name, most } => unpack_one(setup, somewhere(setup, folder, path, true)?, name, std.num.min(most, wire.PART_BYTES))?
+        .Rows { path, table, from } => std.json.encode(table_rows(somewhere(setup, folder, path, true)?, table, from)?)
+        .Where { path } => inside(folder, path)?
+        .Peek { path, outside } => {
+            let full = somewhere(setup, folder, path, outside)?
             let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
             if st.kind != .File && st.kind != .Dir { fail Refused { text: "This is not a file." } }
             std.json.encode(wire.FileInfo { folder: st.kind == .Dir, size: st.len })
         }
-        .Give { id, path, from, size } => {
-            give_piece(setup, id, inside(folder, path)?, from, std.num.min(size, wire.PIECE))?
+        .Give { id, path, from, size, outside } => {
+            give_piece(setup, id, somewhere(setup, folder, path, outside)?, from, std.num.min(size, wire.PIECE))?
             ""
         }
         .Take { id, key, path, from, total, over } => {

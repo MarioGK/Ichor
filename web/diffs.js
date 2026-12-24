@@ -308,6 +308,9 @@
 
   const bar = make('div', { id: 'pick-bar', class: 'menu', popover: 'manual', role: 'toolbar', 'aria-label': 'For the marked lines' })
   function picked() {
+    // The editor knows by itself what is marked in it, see `code.js`.
+    const own = window.noeEdit?.picked?.()
+    if (own) return { side: '', ...own }
     const s = getSelection()
     if (!s.rangeCount || s.isCollapsed) return null
     const range = s.getRangeAt(0), code = range.commonAncestorContainer

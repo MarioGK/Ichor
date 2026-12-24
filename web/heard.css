@@ -62,6 +62,4 @@ html { overscroll-behavior-x: none; }
 #panel-edge:focus-visible { outline: none; }
 .resizing, .resizing * { cursor: col-resize !important; user-select: none; }
 .resizing iframe { pointer-events: none; }
-.panel-sizes { margin-left: auto; display: flex; flex: none; }
-.panel-sizes .btn { width: 30px; }
-@media (max-width: 1100px) { #panel-edge, .panel-sizes { display: none; } }
+@media (max-width: 1100px) { #panel-edge { display: none; } }

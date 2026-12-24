@@ -11,6 +11,11 @@ pub fn files_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.step("Choose to save files with a button")?
+    open_settings(mut b, "files", "/settings/files")?
+    b.look("files-settings")?
+    b.click("file-settings.autosave")?
+    b.click_for("file-settings.save", .Text("Settings saved."))?
     let thread = attach_files(mut b, w)?
     look_at_attachments(mut b, w)?
     work_in_folder(mut b, w, thread)?
@@ -76,7 +81,7 @@ priv fn sample_paths(w: World, names: Vec<str>) -> Vec<str> {
 }
 
 /// Runs a check that takes time in the page, such as a request, and waits until it says yes.
-priv fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { Fault } {
+pub fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { Fault } {
     b.wait_for("the question can be asked", "((async () => { $code })().then(x => { window.answered = x === true ? 'yes' : 'no: ' + x }, e => { window.answered = 'no: ' + e }), window.answered = '', true)")?
     b.wait_for(what, "window.answered")?
     b.wait_for(what, "window.answered === 'yes'")?
@@ -157,9 +162,9 @@ priv fn look_at_attachments(mut b: Browser, w: World) needs { Drive } fails { Fa
 
     b.step("A PDF opens in the viewer of the browser")?
     b.pick("composer.sent", "paper.pdf", .Page("file=fi_"))?
-    b.wait_for("the PDF has its frame", "document.querySelector('iframe.paper')")?
+    b.wait_for("the PDF is drawn", "document.querySelector('.pdf canvas')")?
     ask_page(mut b, "the PDF arrives whole and with its own rules", """
-        const answer = await fetch(document.querySelector('iframe.paper').src), text = await answer.text()
+        const answer = await fetch(document.querySelector('.viewer').dataset.src), text = await answer.text()
         const rules = answer.headers.get('content-security-policy')
         return answer.headers.get('content-type') === 'application/pdf' && rules.includes("script-src 'none'") && text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF')
         """)?
@@ -201,7 +206,7 @@ priv fn on_disk(w: World, thread: str, path: str, text: str) needs { Drive } fai
 priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Make a file and a folder in the files panel")?
     open_panel(mut b, "files")?
-    b.see("This folder is empty.", "#shelf-view")?
+    b.see("This folder is empty.", "#tree")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.look("files-new")?
     b.click_for("shelf-new.close", .Gone("New file or folder"))?
@@ -217,6 +222,8 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.click_for("files.save", .Sends("/save"))?
     on_disk(w, thread, "notes.md", "# Harbour\n\nSee [the tide](tide.txt:2).\n\n![Harbour](harbour.png)\n")?
     b.see("Saved.", "#shelf-saved")?
+
+    b.proves("old.editor.new-file")
 
     b.step("Saving keeps the text when the file changed meanwhile")?
     b.fill("files.text", "# Mine\n")?
@@ -242,7 +249,7 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.fill("files.search", "high at one")?
     b.click_for("files.find", .Text("tide.txt:2"))?
     b.pick("files.hit", "tide.txt:2", .Page("line=2"))?
-    b.see("high at one", ".cl.here")?
+    b.see("high at one", ".cm-here")?
     b.look("files-line")?
 }
 
@@ -255,7 +262,6 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.look("files-markdown")?
     b.click_for("files.code", .Page("mode=read"))?
     b.see("# Harbour", ".code")?
-    b.click_for("files.edit", .Page("mode=edit"))?
     b.click_for("files.preview", .Page("mode=view"))?
 
     b.step("A page with a script stays in its frame")?
@@ -299,8 +305,8 @@ priv fn move_files(mut b: Browser, w: World, thread: str) needs { Drive } fails 
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "plans")?
     b.click_for("shelf.make-folder", .Page("path=plans"))?
-    b.click_for("files.root", .Page("mode=list&path="))?
-    b.pick("files.more", "tide.txt", .Page("mode=manage"))?
+    b.press_on("right", "files.open", "tide.txt", .Text("Rename, move or delete"))?
+    b.click_for("files.manage", .Page("mode=manage"))?
     b.look("files-manage")?
     b.fill("shelf.to", "notes.md")?
     b.click_for("shelf.move", .Text("There is already something with this name."))?
@@ -308,28 +314,29 @@ priv fn move_files(mut b: Browser, w: World, thread: str) needs { Drive } fails 
     b.click_for("shelf.move", .Page("path=plans%2Ftide.txt"))?
     b.see("high at one", ".code")?
     on_disk(w, thread, "plans/tide.txt", "low\nhigh at one\nlow again\n")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    manage_open_file(mut b)?
     b.fill("shelf.to", "copy.txt")?
     b.click_for("shelf.copy", .Page("path=copy.txt"))?
     on_disk(w, thread, "copy.txt", "low\nhigh at one\nlow again\n")?
 
     b.step("Delete a file and bring it back")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    manage_open_file(mut b)?
     b.click("shelf.download")?
     b.click_and_answer("shelf.drop", true, .Text("Deleted copy.txt."))?
     on_disk(w, thread, "copy.txt", "")?
     b.look("files-deleted")?
     b.click_for("shelf.undo", .Page("mode=view&path=copy.txt"))?
     b.see("high at one", ".code")?
-    b.click_for("files.more", .Page("mode=manage"))?
+    manage_open_file(mut b)?
     b.click_and_answer("shelf.drop", true, .Text("Deleted copy.txt."))?
     b.click_for("shelf.folder", .Page("mode=list"))?
     b.see("notes.md", "files.open")?
     b.gone("copy.txt", "files.open")?
 
     b.step("Download a folder as an archive")?
+    // It is still open. The first click closes it, and either one chooses it.
     b.pick("files.open", "plans", .Page("path=plans"))?
-    b.see("tide.txt", "files.open")?
+    b.pick("files.open", "plans", .Text("tide.txt"))?
     ask_page(mut b, "the archive is a whole one", """
         const answer = await fetch(document.querySelector('[data-c="shelf.pack"]').href), bytes = await answer.arrayBuffer()
         const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
@@ -340,12 +347,17 @@ priv fn move_files(mut b: Browser, w: World, thread: str) needs { Drive } fails 
     b.click_for("files.up", .Page("path=plans"))?
 }
 
+/// Goes to the page about the file that is open.
+priv fn manage_open_file(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("files.menu", .Text("Rename, move or delete"))?
+    b.click_for("files.manage", .Page("mode=manage"))?
+}
+
 priv fn save_by_itself(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Files save by themselves when the setting is on")?
     let here = b.where()?
     b.click_for("side.settings", .Page("/settings"))?
     b.click_for("settings.files", .Page("/settings/files"))?
-    b.look("files-settings")?
     b.click("file-settings.autosave")?
     b.click_for("file-settings.save", .Text("Settings saved."))?
     b.open(here)?

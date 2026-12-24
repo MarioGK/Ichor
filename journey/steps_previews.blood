@@ -1,0 +1,416 @@
+/// Previews of many kinds of files. The files in `journey/samples` are real ones, made by LibreOffice, Git, tar, SQLite and
+/// other programs. Nothing in them may run, and nothing may leave its archive.
+namespace journey
+
+/// Puts samples into the folder of a thread.
+priv fn preview_samples(d: Desk, names: Vec<str>) needs { Drive } fails { Fault } {
+    for n in names {
+        let bytes = std.sys.Fs.read("journey/samples/$n") catch { e => fail Fault.Wrong("the sample $n is missing: $e") }
+        std.sys.Fs.write("${d.folder}/$n", bytes) catch { e => fail Fault.Wrong("cannot write $n: $e") }
+    }
+}
+
+/// Runs a command on this machine, for files that are too large to keep.
+priv fn preview_command(command: str) needs { Drive } fails { Fault } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", command.clone()]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start sh: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$command failed: ${out.stderr}") }
+}
+
+priv fn preview_open(mut b: Browser, d: Desk, name: str) needs { Drive } fails { Fault } {
+    editor_open(mut b, d, "view", name)?
+    b.wait_for("nothing of a file runs in Noe", "window.escaped === undefined")?
+}
+
+pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let d = editor_desk(mut b, w)?
+    b.pull("panel.resize", -300.0)?
+    preview_samples(d, ["harbour.zip", "harbour.jar", "harbour.tar", "harbour.tgz", "keys.txt.gz", "harbour.dmg", "fleet.sqlite", "boats.ipynb", "boat.tiff", "boat.heic", "bell.wav", "boat.webm", "paper.rtf", "paper.pdf", "locked.pdf"])?
+    preview_words(mut b, d)?
+    preview_archives(mut b, d)?
+    preview_tables(mut b, d)?
+    preview_pictures(mut b, d)?
+    preview_pdf(mut b, d)?
+    preview_long(mut b, d)?
+}
+
+/// Every kind that is text, drawn and as its source.
+priv fn preview_words(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Markdown with a picture, a link, a table and a diagram")?
+    editor_write("${d.folder}/drawing.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><script>top.escaped = 1</script><rect width=\"120\" height=\"80\" fill=\"#3ecf8e\"/></svg>")?
+    editor_write("${d.folder}/all.md", "# Everything\n\nThe [tide](docs/tide.md) and a needle.\n\n![Drawing](drawing.svg)\n\n| Boat | Length |\n|---|---|\n| Red | 12 |\n\n```mermaid\nflowchart LR\n  Quay --> Sea\n```\n\nAnother needle.\n")?
+    preview_open(mut b, d, "all.md")?
+    b.wait_for("the picture, the table and the diagram", "document.querySelector('.panel .md img')?.naturalWidth === 120 && document.querySelector('.panel .md td').textContent.includes('Red') && document.querySelector('.panel .md .diagram svg').textContent.includes('Sea')")?
+    b.look("previews-markdown")?
+    b.wait_for("follow the link", "(document.querySelector('.panel .md a').click(), true)")?
+    b.see("The tide is high at noon.", ".panel .md")?
+    preview_open(mut b, d, "all.md")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("| Boat | Length |", ".cm-content")?
+    b.click_for("files.preview", .Page("mode=view"))?
+    b.proves("t3.previews.markdown")
+
+    b.step("Find in drawn Markdown")?
+    b.press("Control+f")?
+    b.fill("find.text", "needle")?
+    b.see("1 of 2", ".find-bar")?
+    b.press("Enter")?
+    b.see("2 of 2", ".find-bar")?
+    b.wait_for("the matches are marked in the page", "CSS.highlights.get('noe-found')?.size === 2 && CSS.highlights.get('noe-found-now')?.size === 1")?
+    b.look("previews-find")?
+    b.press("Escape")?
+    b.wait_for("the bar is closed", "!document.querySelector('.find-bar') && !CSS.highlights.get('noe-found')?.size")?
+
+    b.step("A page, a drawing, JSON and tables, each with its source")?
+    editor_write("${d.folder}/page.html", "<p id=\"said\">Locked page</p><script>try { top.escaped = 1 } catch { document.getElementById('said').textContent = 'Locked in' }</script>")?
+    preview_open(mut b, d, "page.html")?
+    b.wait_for("the page is in a locked frame", "document.querySelector('.frame iframe')?.getAttribute('sandbox') === 'allow-scripts' && window.escaped === undefined")?
+    b.click("files.alone")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("Locked page", ".cm-content")?
+    b.proves("t3.previews.html")
+    preview_open(mut b, d, "drawing.svg")?
+    b.wait_for("the drawing is a picture", "document.querySelector('.picture-box img')?.naturalWidth === 120 && window.escaped === undefined")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("top.escaped", ".cm-content")?
+    b.proves("t3.previews.svg")
+    editor_write("${d.folder}/tide.json", "{\"high\":[\"noon\",\"midnight\"]}")?
+    preview_open(mut b, d, "tide.json")?
+    b.see("\"high\": [", ".panel .code")?
+    b.wait_for("with colors", "document.querySelector('.panel .code [class^=t-]')")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("{\"high\":[\"noon\"", ".cm-content")?
+    b.proves("t3.previews.json")
+    preview_command("awk 'BEGIN { print \"number\\tboat\"; for (i = 1; i <= 60000; i++) printf \"%d\\tBoat %d\\n\", i, i }' > '${d.folder}/boats.tsv' && tr '\\t' ',' < '${d.folder}/boats.tsv' > '${d.folder}/boats.csv'")?
+    for name in ["boats.csv", "boats.tsv"] {
+        preview_open(mut b, d, name)?
+        b.see("60,000 rows, 2 columns", ".sheet")?
+        b.wait_for("go to the end", "(x => { x.scrollTop = x.scrollHeight; return true })(document.querySelector('.sheet-box'))")?
+        b.see("Boat 60000", ".sheet")?
+        b.wait_for("only the rows in view are drawn", "document.querySelectorAll('.sheet-row').length < 200")?
+    }
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("Boat 1", ".cm-content")?
+    b.proves("t3.previews.table")
+
+    b.step("Copy a picture, and save any file")?
+    b.open("${d.page}?panel=files")?
+    b.press_on("right", "files.open", "drawing.svg", .Text("Copy file"))?
+    b.click_for("file.copy", .Text("The picture is copied."))?
+    let _ = b.clipboard() catch { Fault.Wrong(_) => "", Fault.Missing(_) => "" }
+    ask_page(mut b, "the clipboard has a picture", "return (await navigator.clipboard.read())[0].types.includes('image/png')")?
+    b.press_on("right", "files.open", "boats.csv", .Text("Download"))?
+    b.click("file.download")?
+    ask_page(mut b, "any file comes whole and as a download", "const r = await fetch('/raw/t/${d.thread}?path=boat.webm&download=1'); return r.headers.get('content-disposition').startsWith('attachment') && (await r.arrayBuffer()).byteLength === 2345")?
+    b.proves("t3.files.download")
+}
+
+priv fn preview_archives(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Look into archives as if they were folders")?
+    for name in ["harbour.zip", "harbour.jar", "harbour.tar", "harbour.tgz", "harbour.dmg"] {
+        preview_open(mut b, d, name)?
+        b.see("Papers", "archive.open")?
+        b.pick("archive.open", "Papers", .Text("keys.txt"))?
+        b.pick("archive.open", "keys.txt", .Text("under the third stone"))?
+        b.see("The keys are under the third stone.", ".cm-content")?
+        b.click_for("archive.up", .Gone("under the third stone"))?
+        b.click_for("archive.root", .Text(if name == "harbour.dmg" { "readme.md" } else { "readme.md" }))?
+    }
+    preview_open(mut b, d, "keys.txt.gz")?
+    b.pick("archive.open", "keys.txt", .Text("under the third stone"))?
+    b.look("previews-archive-text")?
+    b.click("archive.download")?
+
+    b.step("A picture in an archive shows, a file of 11 MB does not, and no name leads out")?
+    preview_open(mut b, d, "harbour.zip")?
+    b.look("previews-archive")?
+    b.see("11.0 MB", ".viewer")?
+    b.pick("archive.open", "Papers", .Text("boat.png"))?
+    b.pick("archive.open", "boat.png", .Any)?
+    b.wait_for("the picture from the archive", "document.querySelector('.viewer img')?.naturalWidth === 48")?
+    b.click_for("archive.root", .Text("big.txt"))?
+    b.pick("archive.open", "big.txt", .Text("Files in an archive open up to 10 MB."))?
+    if std.sys.Fs.exists("${d.folder}/../outside.txt") ?? true { fail Fault.Wrong("a file left its archive") }
+    preview_command("head -c 300000000 /dev/zero | gzip > '${d.folder}/bomb.gz'")?
+    preview_open(mut b, d, "bomb.gz")?
+    b.see("This archive is too large when it is unpacked.", ".viewer")?
+    b.proves("t3.previews.archive")
+}
+
+priv fn preview_tables(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Tables of an SQLite database, page by page")?
+    preview_open(mut b, d, "fleet.sqlite")?
+    b.see("Rows 1 to 50 of 120", ".viewer")?
+    b.see("Boat 50", ".grid-table")?
+    b.see("NULL", ".grid-table")?
+    b.look("previews-sqlite")?
+    b.click_for("base.next", .Text("Rows 51 to 100 of 120"))?
+    b.click_for("base.next", .Text("Rows 101 to 120 of 120"))?
+    b.see("Boat 120", ".grid-table")?
+    b.click_for("base.before", .Text("Rows 51 to 100 of 120"))?
+    b.choose("base.table", "piers")?
+    b.see("North", ".grid-table")?
+    let wide = "create table wide (c0 integer"
+    for i in 1..60 { wide.push(", c$i integer") }
+    preview_command("python3 -c \"import sqlite3; c = sqlite3.connect('${d.folder}/wide.db'); c.execute('$wide)'); [c.execute('create table t%d (a)' % i) for i in range(110)]; c.execute('insert into wide (c0, c49, c55) values (7, 49, 55)'); c.commit()\"")?
+    preview_open(mut b, d, "wide.db")?
+    b.wait_for("100 tables at most", "document.querySelectorAll('[data-c=\"base.table\"] option').length === 100")?
+    b.proves("t3.previews.sqlite")
+
+    b.step("A notebook with its saved outputs, and nothing in it runs")?
+    preview_open(mut b, d, "boats.ipynb")?
+    b.see("Boats by day", ".notebook")?
+    b.see("boat 1", ".notebook")?
+    b.see("ZeroDivisionError: division by zero", ".notebook")?
+    b.see("Red whale", ".notebook")?
+    b.see("In [1]", ".notebook")?
+    b.wait_for("the picture is there, the code has colors, and no address of the file is used", "document.querySelector('.notebook .cell img').naturalWidth === 48 && document.querySelector('.notebook .t-kw') && !document.querySelector('.notebook [href], .notebook [src^=http]')")?
+    b.look("previews-notebook")?
+    b.wait_for("still nothing ran", "window.escaped === undefined")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("nbformat", ".cm-content")?
+    let many = ""
+    for i in 0..505 { many.push("${if i > 0 { "," } else { "" }}{\"cell_type\":\"raw\",\"metadata\":{},\"source\":\"cell $i\"}") }
+    editor_write("${d.folder}/many.ipynb", "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[$many]}")?
+    preview_open(mut b, d, "many.ipynb")?
+    b.see("Only the first 500 of 505 cells are shown.", ".viewer")?
+    b.proves("t3.previews.notebook")
+
+    b.step("Rich text, diagrams and fonts")?
+    preview_open(mut b, d, "paper.rtf")?
+    b.see("Harbour report", ".document")?
+    b.see("A second page after the break.", ".document")?
+    b.wait_for("bold words are bold, and there are two pages", "[...document.querySelectorAll('.sheet-page span')].some(s => s.textContent.includes('bold crane') && s.style.fontWeight === '600') && document.querySelectorAll('.sheet-page').length === 2")?
+    b.look("previews-rtf")?
+    let pages = "{\\rtf1 "
+    for i in 0..510 { pages.push("Page $i\\page ") }
+    editor_write("${d.folder}/long.rtf", "$pages}")?
+    preview_open(mut b, d, "long.rtf")?
+    b.see("Only the first 500 pages are shown.", ".viewer")?
+    b.proves("t3.previews.rtf")
+    editor_write("${d.folder}/ferry.mmd", "flowchart LR\n  Quay --> Ferry\n  Ferry --> Island\n")?
+    preview_open(mut b, d, "ferry.mmd")?
+    b.wait_for("the diagram is drawn", "document.querySelector('.panel .diagram svg')?.textContent.includes('Island')")?
+    b.look("previews-diagram")?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("flowchart LR", ".cm-content")?
+    b.click_for("files.preview", .Page("mode=view"))?
+    editor_write("${d.folder}/broken.mmd", "this is no diagram\n")?
+    preview_open(mut b, d, "broken.mmd")?
+    b.see("this is no diagram", ".panel .code")?
+    b.proves("t3.previews.mermaid")
+    let font = std.sys.Fs.read("web/pdf-6.5.438/LiberationSans-Regular.ttf") catch { e => fail Fault.Wrong("$e") }
+    std.sys.Fs.write("${d.folder}/sans.ttf", font) catch { e => fail Fault.Wrong("$e") }
+    preview_open(mut b, d, "sans.ttf")?
+    b.see("The quick brown fox", ".font-sample")?
+    b.wait_for("the sample has the font of the file", "[...document.fonts].some(f => f.family === 'noe-sample' && f.status === 'loaded') && getComputedStyle(document.querySelector('.font-sample p')).fontFamily.includes('noe-sample')")?
+    b.fill("font.text", "Red whale")?
+    b.see("Red whale", ".font-sample")?
+    b.look("previews-font")?
+    preview_command("head -c 11000000 /dev/zero > '${d.folder}/huge.ttf'")?
+    preview_open(mut b, d, "huge.ttf")?
+    b.see("Noe shows fonts up to 10 MB.", ".viewer")?
+    b.proves("t3.previews.font")
+}
+
+priv fn preview_pictures(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Photos in TIFF and HEIC, with zoom by buttons, wheel and two fingers")?
+    for name in ["boat.tiff", "boat.heic"] {
+        preview_open(mut b, d, name)?
+        b.wait_for("$name is decoded", "document.querySelector('.picture-box img')?.naturalWidth === 48 && document.querySelector('.picture-box img').naturalHeight === 32")?
+        b.wait_for("the water is green and the sky is blue", "(c => { const i = document.querySelector('.picture-box img'); c.width = 48; c.height = 32; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const [r, g] = x.getImageData(24, 28, 1, 1).data, [, , b] = x.getImageData(4, 4, 1, 1).data; return g > 170 && r < 110 && b > 80 })(document.createElement('canvas'))")?
+    }
+    b.look("previews-photo")?
+    b.click_for("picture.full", .Text("100%"))?
+    b.click_for("picture.larger", .Text("150%"))?
+    b.click_for("picture.smaller", .Text("75%"))?
+    b.click_for("picture.fit", .Gone("75%"))?
+    let width = "document.querySelector('.picture-box img').getBoundingClientRect().width"
+    b.wait_for("remember the width", "(window.before = $width) > 0")?
+    b.wheel_on(".picture-box img", -120.0)?
+    b.wait_for("the wheel makes it larger", "$width > before * 1.1")?
+    b.pinch(".picture-box", 60.0, 180.0)?
+    b.wait_for("two fingers make it larger", "$width > before * 2.5")?
+    preview_command("python3 -c \"import struct; open('${d.folder}/wide.tiff', 'wb').write(b'II*\\0\\x08\\0\\0\\0' + struct.pack('<H', 4) + b''.join(struct.pack('<HHII', t, 4, 1, v) for t, v in ((256, 9000), (257, 9000), (273, 8), (279, 8))) + b'\\0\\0\\0\\0')\"")?
+    preview_open(mut b, d, "wide.tiff")?
+    b.see("up to 32 megapixels", ".viewer")?
+    b.proves("t3.previews.image")
+
+    b.step("Sound and film play, from any place in them")?
+    preview_open(mut b, d, "bell.wav")?
+    b.wait_for("the sound has its length", "document.querySelector('audio')?.duration > 0.2")?
+    b.wait_for("it plays", "(a => { a.muted = true; a.play().catch(() => {}); return a.currentTime > 0 })(document.querySelector('audio'))")?
+    preview_open(mut b, d, "boat.webm")?
+    b.wait_for("the film has a picture and a length", "document.querySelector('video')?.videoWidth === 48 && document.querySelector('video').readyState >= 1")?
+    b.wait_for("it goes to another place", "(v => { v.currentTime = 1; return v.currentTime >= 0.9 && !v.seeking })(document.querySelector('video'))")?
+    b.look("previews-film")?
+    b.proves("t3.previews.audio-video")
+}
+
+priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("A PDF with pages, zoom, search and links, also on a phone")?
+    preview_open(mut b, d, "paper.pdf")?
+    b.see("Page 1 of 2", ".pdf-tools")?
+    b.see("Harbour report", ".textLayer")?
+    b.look("previews-pdf")?
+    b.click_for("pdf.next", .Text("Page 2 of 2"))?
+    b.click_for("pdf.before", .Text("Page 1 of 2"))?
+    for _ in 0..12 { b.click("pdf.larger")? }
+    b.see("300%", ".pdf-tools")?
+    b.click_for("pdf.smaller", .Text("240%"))?
+    b.click_for("pdf.width", .Gone("240%"))?
+    b.wait_for("the page is as wide as its place", "(p => Math.abs(p.offsetWidth - (document.querySelector('.pdf-box').clientWidth - 24)) < 3)(document.querySelector('.pdf-page'))")?
+    b.click("pdf.find")?
+    b.fill("find.text", "second")?
+    b.see("1 of 2", ".find-bar")?
+    b.click_for("find.next", .Text("2 of 2"))?
+    b.see("Page 2 of 2", ".pdf-tools")?
+    b.click("find.close")?
+    b.proves("t3.files.find")
+    b.wait_for("a link leads to the web, in another tab", "document.querySelector('.pdf-link')?.href === 'https://example.com/boats' && document.querySelector('.pdf-link').target === '_blank'")?
+    b.size(390, 844)?
+    editor_open(mut b, d, "view", "paper.pdf")?
+    b.see("Harbour report", ".textLayer")?
+    b.wait_for("the page fits the phone", "document.querySelector('.pdf-page').offsetWidth < 390")?
+    b.size(1280, 800)?
+    b.step("A PDF with a password opens after the right one")?
+    preview_open(mut b, d, "locked.pdf")?
+    b.fill("viewer.password", "rope")?
+    b.click_for("viewer.unlock", .Text("This password does not fit."))?
+    b.look("previews-password")?
+    b.fill("viewer.password", "anchor")?
+    b.click_for("viewer.unlock", .Text("Page 1 of 2"))?
+    b.see("Harbour report", ".textLayer")?
+    b.proves("t3.previews.pdf")
+}
+
+priv fn preview_long(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Long files: colors and line numbers, and only the lines in view are drawn")?
+    preview_command("awk 'BEGIN { for (i = 1; i <= 200000; i++) printf \"const boat%d = \\\"red\\\"\\n\", i }' > '${d.folder}/long.js'")?
+    editor_open(mut b, d, "read", "long.js")?
+    b.see("const boat1 =", ".cm-content")?
+    b.wait_for("it has colors, and few lines are in the page", "document.querySelector('.cm-line .t-kw') && document.querySelectorAll('.cm-line').length < 300")?
+    b.click_for("editor.line", .Text("Ln 1"))?
+    b.fill("editor.line-number", "199999")?
+    b.press("Enter")?
+    b.see("const boat199999 =", ".cm-content")?
+    b.see("only for reading", ".viewer")?
+    b.click_for("editor.wrap", .Text("Wrap on"))?
+    b.click_for("editor.wrap", .Text("Wrap off"))?
+    b.look("previews-long")?
+
+    b.step("A file of 80 MB with four million lines is loaded after a question")?
+    preview_command("awk 'BEGIN { for (i = 1; i <= 4000000; i++) printf \"line %d of the log\\n\", i }' > '${d.folder}/huge.log'")?
+    editor_open(mut b, d, "read", "huge.log")?
+    b.see("It comes from another machine", ".viewer")?
+    b.look("previews-ask")?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let loaded = try b.click_for("viewer.load", .Text("line 1 of the log"))
+    b.patience_ms = usual
+    loaded?
+    b.see("4,000,001 lines", ".viewer")?
+    b.fill("long.line", "3999999")?
+    b.press("Enter")?
+    b.see("line 3999999 of the log", ".long-box")?
+    b.wait_for("only the lines in view are drawn", "document.querySelectorAll('.long-row').length < 200")?
+    b.click("long.wrap")?
+    b.wait_for("long lines can wrap", "getComputedStyle(document.querySelector('.long-row code')).whiteSpace === 'pre-wrap'")?
+    b.look("previews-huge")?
+    b.proves("t3.previews.large-remote")
+    preview_command("rm '${d.folder}/huge.log' && truncate -s 270000000 '${d.folder}/giant.log'")?
+    editor_open(mut b, d, "read", "giant.log")?
+    b.see("Noe shows files of this kind up to", ".viewer")?
+    b.proves("t3.previews.code")
+}
+
+// --- Documents ---
+
+pub fn papers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let d = editor_desk(mut b, w)?
+    b.pull("panel.resize", -300.0)?
+    preview_samples(d, ["paper.docx", "paper.odt", "sheet.xlsx", "sheet.ods", "show.pptx", "show.odp", "locked.docx", "locked.odt", "story.epub", "shop.epub"])?
+    for name in ["paper.docx", "paper.odt"] {
+        b.step("The pages of $name")?
+        preview_open(mut b, d, name)?
+        b.see("Harbour report", ".sheet-page h1")?
+        b.see("First pier", ".sheet-page")?
+        b.see("Drop the anchor", ".sheet-page")?
+        b.wait_for("bold and italic words, a table, a picture, a list, and a second page", "(p => p.length === 2 && p[1].textContent.includes('A second page after the break.') && !p[0].textContent.includes('A second page') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('bold crane') && s.style.fontWeight === '600') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('slanted boats') && s.style.fontStyle === 'italic') && [...p[0].querySelectorAll('td')].some(t => t.textContent.trim() === 'Red') && p[0].querySelector('img')?.naturalWidth === 48 && p[0].querySelector('.list-sign'))([...document.querySelectorAll('.sheet-page')])")?
+        b.wait_for("the link leads to the web, in another tab", "document.querySelector('[data-c=\"document.link\"]')?.href === 'https://example.com/boats'")?
+        b.look("papers-${name.replace(".", "-")}")?
+    }
+    b.click("document.link")?
+    for name in ["sheet.xlsx", "sheet.ods"] {
+        b.step("The sheets of $name")?
+        preview_open(mut b, d, name)?
+        b.see("Red whale", ".workbook")?
+        b.see("2026-12-24", ".workbook")?
+        b.see("12.5%", ".workbook")?
+        b.see("1,234,567.50", ".workbook")?
+        b.see("2 rows, 4 columns", ".workbook")?
+        b.look("papers-${name.replace(".", "-")}")?
+        b.pick("book.sheet", "Piers", .Text("North pier"))?
+        b.gone("Red whale", ".workbook")?
+        b.pick("book.sheet", "Boats", .Text("Red whale"))?
+    }
+    b.step("A sheet with more than 250,000 rows shows the first ones, and is still fast")?
+    preview_command("python3 -c \"import zipfile; z = zipfile.ZipFile('${d.folder}/large.xlsx', 'w', zipfile.ZIP_DEFLATED); s = zipfile.ZipFile('${d.folder}/sheet.xlsx'); [z.writestr(n, s.read(n)) for n in s.namelist() if n != 'xl/worksheets/sheet1.xml']; z.writestr('xl/worksheets/sheet1.xml', '<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData>' + ''.join('<row r=\\\"%d\\\"><c r=\\\"A%d\\\"><v>%d</v></c></row>' % (i, i, i) for i in range(1, 250011)) + '</sheetData></worksheet>'); z.close()\"")?
+    preview_open(mut b, d, "large.xlsx")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let there = try b.see("Only the first 250,000 rows", ".workbook")
+    b.patience_ms = usual
+    there?
+    b.wait_for("go to the end", "(x => { x.scrollTop = x.scrollHeight; return true })(document.querySelector('.workbook .sheet-box'))")?
+    b.see("250000", ".book-row")?
+    b.wait_for("only the rows in view are drawn", "document.querySelectorAll('.book-row').length < 200")?
+    for name in ["show.pptx", "show.odp"] {
+        b.step("The slides of $name")?
+        preview_open(mut b, d, name)?
+        b.see("Harbour slides", ".slide")?
+        b.see("A yellow box", ".slide")?
+        b.wait_for("the picture and the color of the box", "[...document.querySelectorAll('.slide img')].some(i => i.naturalWidth === 48) && [...document.querySelectorAll('.slide-board *')].some(e => getComputedStyle(e).backgroundColor === 'rgb(255, 209, 102)')")?
+        b.wait_for("both slides are there", "document.querySelectorAll('.slide').length === 2")?
+        b.look("papers-${name.replace(".", "-")}")?
+        b.see("The second slide", ".slide")?
+    }
+    for name in ["locked.docx", "locked.odt"] {
+        b.step("$name asks for its password, which stays in the browser")?
+        preview_open(mut b, d, name)?
+        b.fill("viewer.password", "rope")?
+        b.click_for("viewer.unlock", .Text("This password does not fit."))?
+        b.fill("viewer.password", "anchor")?
+        b.click_for("viewer.unlock", .Text("Harbour report"))?
+        b.see("A second page after the break.", ".sheet-page")?
+        b.wait_for("the picture is unlocked too", "document.querySelector('.sheet-page img')?.naturalWidth === 48")?
+    }
+    preview_command("truncate -s 53000000 '${d.folder}/heavy.docx'")?
+    preview_open(mut b, d, "heavy.docx")?
+    b.see("up to 50 MB", ".viewer")?
+    b.proves("t3.previews.office")
+
+    b.step("Read a book: chapters, size of the text, pictures, sound and film")?
+    preview_open(mut b, d, "story.epub")?
+    b.see("A boat came in at dawn.", ".book-page")?
+    b.see("The Harbour, A. Keeper", ".viewer")?
+    b.wait_for("the picture, and no script of the book", "document.querySelector('.book-page img')?.naturalWidth === 48 && window.escaped === undefined && !document.querySelector('.book-page script')")?
+    b.look("papers-book")?
+    b.pick("book.link", "a storm", .Text("The wind rang the bell."))?
+    b.see("2 of 2", ".book-tools")?
+    b.wait_for("sound and film of the book", "document.querySelector('.book-page audio')?.duration > 0.2 && document.querySelector('.book-page video')?.videoWidth === 48")?
+    b.click_for("book.before", .Text("A boat came in at dawn."))?
+    b.click_for("book.next", .Text("The wind rang the bell."))?
+    b.choose("book.chapter", "The quay")?
+    b.see("A boat came in at dawn.", ".book-page")?
+    let size = "parseFloat(getComputedStyle(document.querySelector('.book-page p')).fontSize)"
+    b.wait_for("the usual size", "(window.usual = $size) > 10")?
+    b.click("book.larger")?
+    b.wait_for("the text is larger", "$size > usual * 1.1")?
+    b.click("book.smaller")?
+    b.wait_for("and smaller again", "Math.abs($size - usual) < 0.1")?
+    preview_open(mut b, d, "shop.epub")?
+    b.see("This book has a copy protection.", ".viewer")?
+    b.proves("t3.previews.epub")
+}

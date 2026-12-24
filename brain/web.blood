@@ -7,7 +7,7 @@ priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
 /// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; connect-src 'self' https://open-vsx.org https://openvsx.eclipsecontent.org; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self'; connect-src 'self' https://open-vsx.org https://openvsx.eclipsecontent.org; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", voice: str = "" }
@@ -68,7 +68,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if !ok { return .Reply(http.Response.text(403, "Organization policy does not allow this connection.")) }
         }
         match first {
-            "web" => return .Reply(if second == "app.webmanifest" { phone_manifest(world, config, req) } else { asset(config, second, http.Form.get_cloned(query, "v") ?? "") })
+            "web" => return .Reply(if second == "app.webmanifest" { phone_manifest(world, config, req) } else { asset(config, if in_own_folder(second) { "$second/${parts.get_cloned(2) ?? ""}" } else { second }, http.Form.get_cloned(query, "v") ?? "") })
             "_noe" => return .Reply(health(world, config, second))
             "join" => {
                 let said: (u16, str) = (404, "")

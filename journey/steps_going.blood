@@ -392,10 +392,13 @@ priv fn going_panel(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+Alt+e")?
     b.wait_for("and back", "document.querySelector('#panel').getBoundingClientRect().width < 500")?
     b.proves("t3.keys.panel-toggle")
+    b.click_for("panel.more", .Text("Wide panel"))?
     b.click_for("panel.wide", .Any)?
     b.wait_for("a wide panel", "document.querySelector('#panel').getBoundingClientRect().width > innerWidth * .55")?
+    b.click_for("panel.more", .Text("Fill the window"))?
     b.click_for("panel.full", .Any)?
-    b.wait_for("the button does it too", "document.querySelector('#panel').getBoundingClientRect().width === innerWidth")?
+    b.wait_for("the menu does it too", "document.querySelector('#panel').getBoundingClientRect().width === innerWidth")?
+    b.click_for("panel.more", .Text("Back beside the page"))?
     b.click_for("panel.full", .Any)?
     b.proves("old.nav.panel-full")
     b.size(1900, 900)?
