@@ -1,0 +1,90 @@
+/// Execute TypeScript only here, on a worker. The run token never enters the script, its arguments or its environment.
+namespace agent
+
+pub fn workflow_call(token: str, data: str) -> str needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("node")
+    cmd.args = ["--no-warnings", "--permission", "--max-old-space-size=96", "-e", FLOW_DRIVER.clone()]
+    cmd.env = .Some([])
+    cmd.timeout_ns = 12_000_000_000
+    let result = try {
+        let child = std.sys.spawn_stdin(cmd)?
+        let _ = try child.write_all(std.bytes.of_str(data).view_of())
+        child.close()?
+    } catch { std.sys.IoError { .. } => fail Refused { text: "The worker needs Node 24 or newer. Scripts have 12 seconds per step." } }
+    if !(result.status is .Code { code: 0 }) || result.stdout.len() > 160_000 { fail Refused { text: "Workflow failed on the worker. Check Node 24 and keep step results under 160 kB." } }
+    "${token}:${result.stdout}"
+}
+
+/// A named operation yields its call and suspends. On the next pass it returns its durable result.
+/// Unresolved promises let every branch of Promise.all reach the next operation in the same pass.
+priv const FLOW_DRIVER: str = """
+    const vm = require('node:vm'), types = require('node:module');
+    const data = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+    const emit = value => process.stdout.write(JSON.stringify(value));
+    try {
+      const source = types.stripTypeScriptTypes(data.source).replace('export default workflow(', 'workflow(');
+      const context = vm.createContext({input: JSON.stringify(data)}, {codeGeneration:{strings:false,wasm:false},microtaskMode:'afterEvaluate'});
+      vm.runInContext(`
+        'use strict';
+        const d=JSON.parse(input), calls=[], used=new Set(), final={calls}, definitions=[];
+        const workflow=(name, options, run)=>definitions.push({name,options,run});
+        const json=v=>JSON.stringify(v===undefined?null:v);
+        const error=e=>String(e.message||e).slice(0,1000);
+        const verify=(v,s)=>{
+          if (!s) return true;
+          if (typeof s==='string') return s==='array'?Array.isArray(v):typeof v===s;
+          if (Array.isArray(s)) return Array.isArray(v)&&v.every(x=>verify(x,s[0]));
+          return v!=null && typeof v==='object' && Object.keys(s).every(k=>verify(v[k],s[k]));
+        };
+        const forever=()=>new Promise(()=>{});
+        async function call(kind,key,options={},fn) {
+          if (!key || typeof key!=='string'||key.length>100||used.has(key)) throw Error('Use a unique name for each step: '+key);
+          used.add(key);
+          const old=d.steps.find(s=>s.name===key);
+          if(old && old.kind!==kind) throw Error('Step changed: '+key);
+          if(old?.state==='done') return JSON.parse(old.value);
+          if(old && old.state!=='retry' && old.state!=='validate') return forever();
+          const c={kind,name:key,options:json(options),value:'null'};
+          calls.push(c);
+          try {
+            if(kind==='code') c.value=json(await fn());
+            if(kind==='store') {
+              let db=Object.fromEntries(d.store.map(p=>[p.name,JSON.parse(p.value)]));
+              c.value=json(await fn(db)); c.writes=Object.entries(db).map(([name,v])=>({name,value:json(v)}));
+            }
+            if(kind==='agent' && old?.state==='validate') {
+              let result=JSON.parse(old.value);
+              if(!verify(result,options.returns)) throw Error('Expected '+json(options.returns));
+              c.value=json({value:result,thread:old.thread}); c.valid=true;
+            }
+            if(kind==='code' && !verify(JSON.parse(c.value),options.returns)) throw Error('Wrong result for '+key);
+          } catch(e) { c.error=error(e) }
+          return forever();
+        }
+        const step=(key,fn,options)=>call('code',key,options,fn), agent=(key,o)=>call('agent',key,o), ask=(key,o)=>call('ask',key,o);
+        const sleep=(key,ms)=>call('sleep',key,{ms}), wait=(key,channel,ms=0)=>call('wait',key,{channel,ms});
+        const signal=(key,channel,value,run='')=>call('signal',key,{channel,value,run}), signalAll=(key,channel,value)=>call('signalAll',key,{channel,value});
+        const invoke=(key,flow,payload)=>call('invoke',key,{flow,payload}), start=(key,flow,payload)=>call('start',key,{flow,payload}), cancel=(key,run,reason)=>call('cancel',key,{run,reason});
+        const transaction=(key,fn)=>call('store',key,{},fn);
+        const store={transaction,get:(key,k)=>transaction(key,db=>db[k]),set:(key,k,v)=>transaction(key,db=>db[k]=v),update:(key,k,fn)=>transaction(key,db=>db[k]=fn(db[k]))};
+        const stop=reason=>{final.stopped=String(reason);return forever()};
+        const progress=(title,tags=[],subject='')=>Object.assign(final,{title,tags,subject});
+      `,context,{timeout:1000});
+      new vm.Script(source,{filename:'workflow.ts'}).runInContext(context,{timeout:1000});
+      vm.runInContext(`
+        (async()=>{
+          if(definitions.length!==1) throw Error('Define one workflow per file.');
+          const {name,options:o,run}=definitions[0];
+          if(!name||!Number.isSafeInteger(o.version)||o.version<1||typeof run!=='function') throw Error('Provide name, positive version and body.');
+          Object.assign(final,{name,version:o.version,limit:o.concurrency||0,pool:o.pool||'',places:o.places||0,cleanup:!!o.onEnd,schedule:o.schedule||'',trigger:o.trigger||''});
+          if(d.check) return;
+          if(d.ending) { await o.onEnd({id:d.id,state:d.ending,result:d.result}); final.cleaned=true; return }
+          const v=await run(JSON.parse(d.payload),d.id);
+          if(!verify(v,o.returns)) throw Error('Wrong workflow result');
+          final.result=json(v);
+        })().catch(e=>final.error=error(e));
+      `,context,{timeout:5000});
+      const out=vm.runInContext('JSON.stringify(final)',context,{timeout:1000});
+      process.stdout.write(out);
+    } catch(e) { emit({error:String(e.stack||e).split('\\n').slice(0,6).join('\\n').slice(0,1200)}) }
+    """

@@ -160,6 +160,8 @@ pub enum Question {
     Branch { name: str },
     /// Runs a command and waits for it. The answer is `Ran`.
     Run { command: str, seconds: u64 = 120 },
+    /// One decision of a workflow, with a single-use token for its calls.
+    Workflow { token: str, data: str },
     /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
     Paths,
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
