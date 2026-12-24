@@ -9,10 +9,27 @@ priv fn said_to(mut b: Browser, address: str, fields: str) -> str needs { Drive 
 
 pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Archive a thread")?
+    // It has a side chat, and a guest watches it.
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    let beside = old_thread("orchard_side", "Beside the orchard", keeping_project(w, "Orchard")?, 3_600_000)
+    w.write_threads([beside])?
+    let of: Vec<brain.Prefs> = [brain.Prefs { id: "thread-th_orchard_side", values: [wire.Pair { name: "side.of", value: "th_orchard_3" }] }]
+    w.write_rows(of)?
+    w.write_people([], [("guest-side-journey", brain.Session { id: "", user: PERSON, kind: "guest", label: "Gus", limited: true, rights: ["threads.read"], within: [brain.workspace_key("first")], only: "th_orchard_3", ends: at + 3_600_000, until: at + 3_600_000 })], [])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/shares")?
+    b.click_for("shares.guest-toggle", .Text("Enabled"))?
+    b.open("${w.origin}/t")?
+    if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status != 200 { fail Fault.Wrong("The guest cannot see the thread before it is archived") }
     b.pick("side.thread", "Orchard work 3", .Page("/t/th_orchard_3"))?
     from_menu(mut b, "Orchard work 3", "thread.archive", .Text("Archived."))?
     b.wait_for("the list goes on with another thread", "location.pathname !== '/t/th_orchard_3'")?
     b.gone("Orchard work 3", "side.thread")?
+    if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status == 200 { fail Fault.Wrong("The link of the guest still works") }
+    let gone_along = "fetch('/t/th_orchard_side').then(r => r.text()).then(t => t.includes('It takes no messages.'))"
+    b.wait_for("the side chat went along", gone_along)?
     find_nothing(mut b, "Orchard work 3")?
     b.open("${w.origin}/t?q=Orchard")?
     b.see("Orchard work", "threads.open")?
@@ -24,6 +41,7 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if !said_to(mut b, "/t/th_orchard_3/say", "{text: 'Hello'}")?.contains("takes no messages") { fail Fault.Wrong("An archived thread took a message") }
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
     b.see("Orchard work 3", "side.thread")?
+    b.wait_for("the side chat is back too", "$gone_along.then(x => !x)")?
 
     b.step("Archiving asks first when somebody wants that, and never while something runs")?
     b.open("${w.origin}/settings/list")?
@@ -228,7 +246,6 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let _ = said_to(mut b, "/t/th_harbor_7/rename", "{title: 'Harbor work 7'}")?
     b.see("Harbor work 7", "side.thread")?
     b.proves("t3.threads.title.rename")
-    b.proves("old.threads.rename")
 
     b.step("Choose what a row shows")?
     b.open("${w.origin}/settings/list")?
@@ -399,7 +416,6 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 15_000
     for title in ["Quiet for six days", "Quiet pinned", "Quiet and never", "Quiet with news", "Quiet orchard"] { b.gone(title, "threads.open")? }
     b.proves("t3.threads.pin.pin")
-    b.proves("old.threads.pin")
 
     b.step("A thread that somebody opens again stays open")?
     unfold(mut b, "Settled", "settled")?

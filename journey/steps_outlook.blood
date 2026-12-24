@@ -5,7 +5,7 @@ namespace journey
 pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A model organizes other threads and its own")?
     living_begin(mut b, w)?
-    let prompt = "Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; and at last action settle without a thread. Then reply only with the word ORDERLY."
+    let prompt = "Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; then the tool message_thread of the server noe with thread th_orchard_2 and the text HELLOTHERE, which is refused; and at last organize_thread with action settle without a thread. Then reply only with the word ORDERLY."
     let own = live_thread(mut b, w, prompt)?
     b.patience_ms = 150_000
     b.see("ORDERLY", "#turns .it .md")?
@@ -16,6 +16,9 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     settlepull_part(mut b, "harbor_6", "settled")?
     b.open("${w.origin}/settings/archive")?
     b.see("Orchard work 2", "archive.open")?
+    b.open("${w.origin}/t/$own")?
+    b.see("failed", "turn.work")?
+    if w.documents("items")?.any({ d => d.contains("HELLOTHERE") && d.contains("\"thread\":\"th_orchard_2\"") }) { fail Fault.Wrong("A model wrote into an archived thread") }
     b.open("${w.origin}/t/$own")?
     b.fill("composer.text", "Call the tool organize_thread of the server noe five times: action unpin with thread th_card_b; action wake with thread th_harbor_9; action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
     b.click_for("composer.send", .Sends("/say"))?

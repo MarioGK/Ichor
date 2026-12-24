@@ -344,7 +344,7 @@ old.terminal.split	proven	Split a terminal	Right or down, up to 4 in a tab.
 old.terminal.tabs	proven	Tabs for terminals	Up to 8, with arrow keys, name from folder or program, close with the middle button.
 old.terminal.watch	proven	Watch the terminal of another person	People without the right to write see the same screen.
 old.threads.archive	proven	Archive a thread for me	Leaves the list; Settings lists archived ones of all projects with search and restore.
-old.threads.pin	proven	Pin a thread	Stays on top, only for this person.
+old.threads.pin	open	Pin a thread	Stays on top, only for this person.
 old.threads.rename	open	Own name for a thread	Up to 120 characters, only for this person; reset to the title.
 old.threads.settle	proven	Settle a thread	Marks work as finished.
 old.threads.show-hidden	proven	Show archived and snoozed in place	A row says how many are hidden and shows them.
