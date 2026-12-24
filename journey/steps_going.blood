@@ -183,6 +183,12 @@ priv fn going_recent(mut b: Browser, w: World) needs { Drive, http.HostLookup } 
     b.fill("palette.search", "open before")?
     b.pick("palette.command", "Thread that was open before", .Any)?
     b.wait_for("the thread before", "location.pathname === window.wanted")?
+    // Whoever left a chat for another page comes back to it with one entry of the palette.
+    b.go("/t/th_talk_03")?
+    b.go("/asks")?
+    take_action(mut b, "Thread that was open before")?
+    at_page(mut b, "/t/th_talk_03")?
+    b.proves("old.nav.reopen")
 }
 
 priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {

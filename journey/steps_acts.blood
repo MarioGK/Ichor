@@ -124,7 +124,7 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.press("Control+Shift+d")?
     // This machine has no microphone, and the bar of the dictation says so.
     b.wait_for("dictation answers in the message", "document.querySelector('#composer [role=group][aria-label=Dictation]')?.innerText.length > 5")?
-    b.click("voice.dismiss")?
+    b.click_for("voice.dismiss", .Gone("Record again"))?
     b.proves("t3.keys.composer-pickers")
 }
 
@@ -357,6 +357,7 @@ priv fn acts_picker(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+1")?
     b.wait_for("the first model of Claude is chosen, and focus returns to the model button", "$model.value === '$first' && !document.querySelector('#model-picker:popover-open') && $focus === 'workspace-model.model'")?
     b.press("Control+Shift+m")?
+    b.wait_for("the search has the focus", "$focus === 'picker.find'")?
     b.press("ArrowRight")?
     b.wait_for("right goes on to the levels of the chosen model", "$focus === 'god.level'")?
     b.press("Escape")?

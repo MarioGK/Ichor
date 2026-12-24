@@ -114,6 +114,7 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.fill("composer.text", "Remember the word willow.")?
     b.press("Enter")?
     b.see("Remember the word willow.", "#queue")?
+    b.wait_for("the field is empty again", "!document.querySelector('#composer [name=text]').value")?
     b.press("Alt+ArrowUp")?
     b.wait_for("the message is in the field again", "document.querySelector('#composer.changing [name=text]')?.value === 'Remember the word willow.'")?
     b.press("Escape")?

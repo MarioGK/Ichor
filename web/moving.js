@@ -130,7 +130,8 @@
       numbered = nine()
       number()
       const side = byId('side')
-      if (side) redraw.observe(side, { childList: true, subtree: true })
+      // A line that is drawn again can stay the same element with another address, and it loses its number then.
+      if (side) redraw.observe(side, { childList: true, subtree: true, attributeFilter: ['href', 'data-jump'] })
     }, 250)
   }, true)
   addEventListener('keyup', e => { if (['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) drop() }, true)

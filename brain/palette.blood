@@ -188,6 +188,8 @@ priv fn rank_found(move found: Vec<PaletteRow>, term: str, v: Visits, at: u64) -
             else if plain_text(f.keywords).contains(term) { score = std.num.max(score, 350) }
         }
         if score <= 0 { continue }
+        // Who types the whole name of something means that.
+        if plain_text(f.name) == term { score += 1000 }
         if !f.url.is_empty() && !command {
             score += std.num.min((heat.get_cloned(f.url) ?? 0) / 20, 190).to_i64()
             if f.url == picked { score += 400 }
