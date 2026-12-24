@@ -127,7 +127,7 @@ priv fn draw_pooled(mut h: http.HtmlBuf, own: Vec<LimitSource>, at: u64) {
 }
 
 priv fn World.draw_limit_source(w: World, mut h: http.HtmlBuf, workspace: str, s: LimitSource, at: u64) needs { std.sys.Clock } {
-    kit.div(mut h, "limit-source")
+    kit.open(mut h, "div", [("class", "limit-source"), if s.hub { ("data-hub", "") } else { ("data-source", "plan") }])
     kit.div(mut h, "line")
     kit.elem(mut h, "h4", [("class", "grow"), ("translate", "no")], s.name)
     let plan = ""

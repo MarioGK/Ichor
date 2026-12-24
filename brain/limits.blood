@@ -12,6 +12,7 @@ pub struct LimitSource {
     pub credits: Vec<wire.Credit> = [],
     /// The server that can use a saved reset, or empty.
     pub host: str = "",
+    pub hub: bool = false,
     /// Why it is not used now, or nothing.
     pub closed: str = "",
     /// Its limits count for everything that uses the provider, because a person said so.
@@ -71,7 +72,7 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
     for a in w.limit_addresses(workspace) {
         for x in a.accounts {
             let provider = provider_of(if a.counts_for.is_empty() { x.provider.clone() } else { a.counts_for.clone() }) ?? wire.Provider.Other { id: a.name.clone() }
-            out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, limits: x.limits.clone(), credits: x.credits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
+            out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, hub: a.kind == "hub", limits: x.limits.clone(), credits: x.credits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
         }
     }
     out
@@ -81,7 +82,7 @@ priv fn same_windows(a: Vec<wire.Quota>, b: Vec<wire.Quota>) -> bool {
     if a.is_empty() || a.len() != b.len() || !a.any({ q => q.until > 0 }) { return false }
     for i in 0..a.len() {
         let gap = if a[i].until > b[i].until { a[i].until - b[i].until } else { b[i].until - a[i].until }
-        if a[i].name != b[i].name || gap > 120 { return false }
+        if a[i].name != b[i].name || a[i].plan != b[i].plan || a[i].used != b[i].used || a[i].period != b[i].period || gap > 120 { return false }
     }
     true
 }

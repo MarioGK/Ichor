@@ -292,6 +292,7 @@ priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("The surcharge for a fast turn is listed apart")?
     b.open(w.origin)?
     let model = w.model(.Codex)?
+    codex_priority(mut b, "codex/$model")?
     b.choose("composer.model", "codex/$model")?
     b.click_for("composer.effort", .Text("Speed"))?
     b.pick("picker.option", "priority", .Any)?

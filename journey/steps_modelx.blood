@@ -4,8 +4,8 @@ namespace journey
 pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
-    picker_steps(mut b, w)?
-    b.end_feature(.Ok(()))
+    let picker = try picker_steps(mut b, w)
+    b.end_feature(move picker)
     b.feature("Options of the model")
     let selected = try option_steps(mut b, w)
     b.end_feature(move selected)
@@ -19,7 +19,13 @@ pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let custom = try project_models_steps(mut b, w)
     b.end_feature(move custom)
     b.feature("Codex options")
-    codex_steps(mut b, w)?
+    let speed = try codex_steps(mut b, w)
+    b.end_feature(move speed)
+    b.feature("Codex access")
+    let access = try codex_extra(mut b, w, true)
+    b.end_feature(move access)
+    b.feature("Codex persistent effort")
+    codex_extra(mut b, w, false)?
 }
 
 /// A model named in a message, for a helper. The thread itself keeps its own model.
@@ -91,6 +97,7 @@ priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Codex says which speeds, efforts and access programs its models have")?
     let model = "codex/${w.model(.Codex)?}"
     b.open(w.origin)?
+    codex_priority(mut b, model)?
     b.choose("composer.model", model)?
     b.click_for("composer.effort", .Text("Speed"))?
     b.pick("picker.option", "priority", .Any)?
@@ -101,17 +108,17 @@ priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Comet", "#turns .it .md")?
     b.wait_for("the thread kept the speed", "document.querySelector('#composer [name=\"option.speed\"]')?.value === 'priority'")?
     b.proves("t3.models.provider-options")
+}
 
-    b.end_feature(.Ok(()))
-    b.feature("Codex access")
-    let access = try codex_extra(mut b, w, true)
-    b.end_feature(move access)
-    b.feature("Codex persistent effort")
-    codex_extra(mut b, w, false)?
+fn codex_priority(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    if b.read("String(JSON.parse(document.querySelector('[data-c=\"picker.row\"][value=\"$model\"]')?.dataset.knobs || '[]').some(k=>k.id==='speed' && k.choices.some(c=>c.id==='priority')))")? != "true" {
+        fail Fault.Missing("Codex did not offer priority for $model.")
+    }
 }
 
 priv fn codex_extra(mut b: Browser, w: World, cyber: bool) needs { Drive } fails { Fault } {
     b.step(if cyber { "Choose the access program" } else { "Choose Persistent and check its cost warning" })?
+    let _ = w.model(.Codex)?
     b.open(w.origin)?
     let condition = if cyber { "e.dataset.knobs.includes('\"cyber\"')" } else { "e.dataset.efforts.includes('persistent')" }
     let key = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].find(e => e.value && $condition)?.value || ''")?
@@ -268,6 +275,7 @@ priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose("texts.next", "off")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open(w.origin)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
     b.fill("composer.text", "Reply only with the word Cedar. Use no tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_over(mut b)?

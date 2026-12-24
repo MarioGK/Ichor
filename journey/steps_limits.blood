@@ -57,6 +57,7 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.see("All 2 accounts · 7 days", "#limits .pooled")?
     b.wait_for("a part for each account", "document.querySelector('#limits .pool').querySelectorAll('.pool-part').length === 2")?
     b.see("Refills: ", "#limits .pooled")?
+    b.wait_for("both accounts give their share back on the day of refill", "[...document.querySelectorAll('#limits .pooled')].some(e => /Home plan in [^:]+: \\+10%/.test(e.innerText) && /Work plan in [^:]+: \\+35%/.test(e.innerText))")?
     b.see("Use next: Home plan", "#limits")?
     b.see("Work plan runs out in", "#limits .limit-move")?
     b.look("limits")?
@@ -98,10 +99,30 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
     limits_wait(mut b, "The answer is not JSON of version 1.")?
     b.click_and_answer("address.remove", true, .Gone("My plans"))?
-    spent_steps(mut b, w, port, folder)?
-    b.open("${w.origin}/settings/usage?view=limits")?
-    b.click_and_answer("address.remove", true, .Gone("Team budget"))?
+    b.end_feature(.Ok(()))
+    b.feature("When a provider is used up")
+    let spent = try spent_steps(mut b, w, port, folder)
+    b.end_feature(move spent)
+    b.feature("Accounts on two machines")
+    let pooled = try pooled_steps(mut b, mut w)
+    b.end_feature(move pooled)
+    b.feature("Limits of a hub")
+    let hub = try hub_steps(mut b, w)
+    b.end_feature(move hub)
+    b.feature("Plan meters")
+    let meters = try plan_meters(mut b, w)
+    b.end_feature(move meters)
+    b.feature("Saved resets")
+    let credits = try credit_steps(mut b, w)
+    b.end_feature(move credits)
+    b.feature("Limits of other providers")
+    plan_windows(mut b, w)?
+}
 
+priv fn pooled_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Remove any provider-wide budget before comparing machines")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    if b.sees("Team budget")? { b.click_and_answer("address.remove", true, .Gone("Team budget"))? }
     b.step("A real provider says what is left of its plan")?
     let _ = w.model(.Antigravity)?
     b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
@@ -122,15 +143,44 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.patience_ms = usual
     one?
     b.proves("t3.usage.limits-pooled")
-    b.end_feature(.Ok(()))
-    b.feature("Limits of a hub")
-    let hub = try hub_steps(mut b, w)
-    b.end_feature(move hub)
-    b.feature("Saved resets")
-    let credits = try credit_steps(mut b, w)
-    b.end_feature(move credits)
-    b.feature("Limits of other providers")
+}
+
+/// Only dedicated test plans can be added. Never use a login from the owner's browser.
+priv fn add_test_plan(mut b: Browser, w: World, kind: str, env: str, url: str) needs { Drive } fails { Fault } {
+    let key = std.sys.Env.var_non_empty("NOE_JOURNEY_$env") ?? fail Fault.Missing("No test account for $kind.")
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_for("address.add", .Text("What is there"))?
+    b.fill("address.name", "Test $kind")?
+    b.choose("address.kind", kind)?
+    if !url.is_empty() { b.fill("address.url", url)? }
+    if kind == "Claude plan" {
+        let org = std.sys.Env.var_non_empty("NOE_JOURNEY_CLAUDE_ORG") ?? fail Fault.Missing("No test organization of Claude.")
+        b.fill("address.org", org)?
+    }
+    let entered = try b.fill("address.value", key)
+    if entered.is_err() { fail Fault.Wrong("Could not enter the key for $kind.") }
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    if kind == "CLIProxyAPI" { b.wait_for("a plan from the hub", "document.querySelector('.limit-source[data-hub] .limit-window')")? }
+    else { b.wait_for("$kind returned windows", "[...document.querySelectorAll('.limit-source')].some(e => e.innerText.includes('$kind') && e.querySelector('.limit-window'))")? }
+}
+
+priv fn plan_meters(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Check the plans and windows of Claude, Codex, Antigravity and GLM")?
+    add_test_plan(mut b, w, "GLM Coding Plan", "GLM_PLAN_KEY", "https://api.z.ai")?
+    for provider in ["claude", "codex", "antigravity", "opencode"] {
+        let card = "#limits [data-provider=$provider] .limit-source"
+        if b.read("String(!!document.querySelector('$card'))")? != "true" { fail Fault.Missing("No $provider subscription in this workspace.") }
+        b.wait_for("$provider shows both windows, balance, state and refill", "[...document.querySelectorAll('$card')].some(e => ['5 hours','7 days'].every(k=>[...e.querySelectorAll('.limit-window')].some(x=>x.innerText.includes(k) && x.innerText.includes('% left') && x.innerText.includes('starts again in'))) && /Ready|Low|Critical|Used up/.test(e.innerText) && e.querySelector('.badge.idle'))")?
+    }
+    b.proves("old.limits.meters")
+}
+
+priv fn plan_windows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("OpenCode Go, Console budgets, Grok Build and Muse report their windows")?
+    add_test_plan(mut b, w, "OpenCode Go", "GO_PLAN_KEY", "")?
+    let console = std.sys.Env.var_non_empty("NOE_JOURNEY_CONSOLE_URL") ?? fail Fault.Missing("No test Console server.")
+    add_test_plan(mut b, w, "OpenCode Console", "CONSOLE_PLAN_KEY", console)?
+    add_test_plan(mut b, w, "Grok Build", "GROK_PLAN_KEY", "")?
     b.open("${w.origin}/settings/usage?view=limits")?
     for (provider, label) in [("opencode", "Go"), ("opencode", "budget"), ("cursor", "Monthly Auto"), ("cursor", "Monthly API"), ("muse", "Session"), ("muse", "7 days")] {
         if b.read("String(document.querySelector('#limits [data-provider=$provider]')?.innerText.includes('$label'))")? != "true" { fail Fault.Missing("The test workspace has no $provider plan with $label usage.") }
@@ -170,12 +220,13 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
     b.click_for("address.save", .Sends("/settings/usage/address"))?
     limits_wait(mut b, "accounts, asked")?
     let empty = b.sees("0 accounts, asked")?
-    if !empty {
-        for name in ["codex", "claude", "cursor"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] .limit-window')")? }
-    }
-    b.click_and_answer("address.remove", true, .Gone("Team hub"))?
+    if empty { b.click_and_answer("address.remove", true, .Gone("Team hub"))? }
     b.step("A hub with Codex, Claude and Grok accounts")?
-    if empty { fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.") }
+    if empty {
+        let test_url = std.sys.Env.var_non_empty("NOE_JOURNEY_HUB_URL") ?? fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.")
+        add_test_plan(mut b, w, "CLIProxyAPI", "HUB_KEY", test_url)?
+    }
+    for name in ["codex", "claude", "cursor"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] [data-hub] .limit-window')")? }
     b.proves("t3.usage.cliproxy-hub")
 }
 
@@ -183,6 +234,7 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
 priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Codex says its plan, saved resets and extra use")?
     let _ = w.model(.Codex)?
+    if std.sys.Env.var_non_empty("NOE_JOURNEY_CLAUDE_PLAN_KEY").is_some() { add_test_plan(mut b, w, "Claude plan", "CLAUDE_PLAN_KEY", "")? }
     b.open("${w.origin}/settings/usage?view=limits")?
     b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
     let usual = b.patience_ms

@@ -231,7 +231,10 @@ priv fn agy_quotas() -> Vec<wire.Quota> needs { std.sys.Process } {
     cmd.args = ["usage", "--json"]
     cmd.timeout_ns = QUOTA_MS * 1_000_000
     let text = try { std.sys.Process.run_status(cmd)?.stdout.clone() } catch { _ => return [] }
-    let groups = field(std.json.Value.parse(text) ?? .Null, "command.data.groups")
+    let data = field(std.json.Value.parse(text) ?? .Null, "command.data")
+    let groups = field(data, "groups")
+    let plan = word(data, "plan")
+    if plan.is_empty() { plan = word(data, "tier") }
     let out: Vec<wire.Quota> = []
     for i in 0..groups.len() {
         let g = groups.at(i) ?? .Null
@@ -240,7 +243,7 @@ priv fn agy_quotas() -> Vec<wire.Quota> needs { std.sys.Process } {
             let b = buckets.at(j) ?? .Null
             let left = field(b, "remaining_fraction").as_f64() ?? 1.0
             let window = match word(b, "window") { "weekly" => "7 days", "5h" => "5 hours", other => other.clone() }
-            out.push(wire.Quota { provider: .Antigravity, name: "$window, ${word(g, "name")}", period: period_of(window), used: 100 - std.num.min(100, std.f64.round(left * 100.0).to_u64()), until: moment(field(b, "reset_time")) })
+            out.push(wire.Quota { provider: .Antigravity, name: "$window, ${word(g, "name")}", period: period_of(window), used: 100 - std.f64.round(std.num.clamp(left, 0.0, 1.0) * 100.0).to_u64(), until: moment(field(b, "reset_time")), plan: plan.clone() })
         }
     }
     out
