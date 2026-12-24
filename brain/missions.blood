@@ -70,8 +70,27 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
 pub fn World.tasks_of(w: World, mission: str) -> Vec<Task> {
     let out: Vec<Task> = []
     w.tasks.rows.for_each({ _, t => if t.mission == mission { out.push(t.clone()) } })
+    ordered_tasks(move out)
+}
+
+pub fn ordered_tasks(move out: Vec<Task>) -> Vec<Task> {
     out.sort_by({ a, b => if a.place < b.place { .Less } else if a.place > b.place { .Greater } else { a.n.cmp(b.n) } })
     out
+}
+
+/// Index only the Quests being rendered, scanning the task table once per page.
+pub fn World.page_tasks(w: World, ids: Set<str>) -> Map<str, Vec<Task>> {
+    let groups: Map<str, Vec<Task>> = Map.new()
+    if !ids.is_empty() {
+        w.tasks.rows.for_each({ _, t =>
+            if ids.contains(t.mission) {
+                let tasks = groups.remove(t.mission) ?? []
+                tasks.push(t.clone())
+                groups.insert(t.mission.clone(), move tasks)
+            }
+        })
+    }
+    groups
 }
 
 /// The mission that a thread belongs to: as its lead, as the work on a task or as a check.

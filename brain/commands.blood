@@ -253,8 +253,20 @@ priv struct SentCommands { commands: Vec<SentCommand>, rules: Vec<KeyRule> }
 
 /// The list for `web/keys.js`. It is on every page and is drawn again on all devices when a shortcut changes.
 pub fn World.draw_commands(w: World, user: str) -> http.SafeHtml {
+    if w.actions.len() == 0 && w.pref(.Person(user.clone()), KEY_PREF).is_empty() { return w.standard_commands.clone() }
     let all = w.commands_for(user)
-    let sent = SentCommands { commands: [], rules: w.key_rules(user, all) }
+    command_html(all, w.key_rules(user, all))
+}
+
+priv fn default_commands() -> http.SafeHtml {
+    let all = commands()
+    let rules: Vec<KeyRule> = []
+    for c in all { rules.append_move(c.rules()) }
+    command_html(all, move rules)
+}
+
+priv fn command_html(all: Vec<Command>, move rules: Vec<KeyRule>) -> http.SafeHtml {
+    let sent = SentCommands { commands: [], rules: move rules }
     for c in all { sent.commands.push(SentCommand { id: c.id.clone(), name: c.name.clone(), act: c.act.clone() }) }
     let h = http.HtmlBuf.with_capacity(32_768)
     kit.elem(mut h, "i", [("id", "commands"), ("hidden", ""), ("data-list", std.json.encode(sent))], "")

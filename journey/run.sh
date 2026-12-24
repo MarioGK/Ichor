@@ -29,6 +29,10 @@ if [[ -z ${ICHOR_TERRASCALE_URL:-} && -z ${ICHOR_TERRASCALE_KEY_FILE:-} ]]; then
         echo "There is no local TerraScale server. ICHOR_JOURNEY_CLOUD=1 uses the one in the cloud." >&2; exit 1
     fi
 fi
+case ${ICHOR_TERRASCALE_URL:-} in
+    http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) ;;
+    *) echo 'The journey requires a local TerraScale server.' >&2; exit 1 ;;
+esac
 # Some machines reach Claude Code through a gateway with a key of their own.
 keys="$HOME/.config/homelab/agents.env"
 if [[ -z ${ICHOR_SKIP_MODELS:-} && -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then

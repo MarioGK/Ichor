@@ -32,14 +32,18 @@ pub fn World.draw_board_of(w: World, bot: str) -> http.SafeHtml needs { std.sys.
     over.sort_by({ a, b => b.ended.cmp(a.ended) })
     let left = over.len() - std.num.min(over.len(), BOARD_OVER)
     over.truncate(BOARD_OVER)
+    let shown: Set<str> = Set.new()
+    for m in open { let _ = shown.insert(m.id.clone()) }
+    for m in over { let _ = shown.insert(m.id.clone()) }
+    let groups = w.page_tasks(shown)
     let quests: Vec<kit.GuildQuest> = []
     let waits: u64 = 0
     for m in open {
-        let q = w.guild_quest(m, 0)
+        let q = w.guild_quest_tasks(m, 0, false, ordered_tasks(groups.remove(m.id) ?? []))
         if q.look == .Asks || q.look == .Stuck { waits += 1 }
         quests.push(move q)
     }
-    for m in over { quests.push(w.guild_quest(m, 0)) }
+    for m in over { quests.push(w.guild_quest_tasks(m, 0, false, ordered_tasks(groups.remove(m.id) ?? []))) }
     let line = if open.is_empty() { "Nothing is under way" } else if open.len() == 1 { "1 quest is under way" } else { "${open.len()} quests are under way" }
     if waits > 0 { line = "$line, $waits ${if waits == 1 { "waits" } else { "wait" }} for you" }
     if quests.is_empty() && notes.is_empty() && tasks.is_empty() {

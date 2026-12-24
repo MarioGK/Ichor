@@ -8,6 +8,7 @@ pub fn all_parts() -> Vec<str> {
         "quests",
         "receipts",
         "grow",
+        "fast",
         "guild",
         "party",
         "titles",
@@ -89,6 +90,11 @@ pub fn all_parts() -> Vec<str> {
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks, http.SseHub } {
     match part {
+        "fast" => {
+            b.feature("A busy workspace")
+            let done = try fast_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
         "threads" => {
             b.feature("Threads")
             let done = try threads_steps(mut b, mut w)

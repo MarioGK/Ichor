@@ -85,6 +85,8 @@ pub struct World {
     /// Commands of projects, the threads that were settled at the last look, and what waits to run for them. See
     /// `actions.blood`.
     pub actions: store.Table<Action>,
+    /// Only built-in commands and their default shortcuts. Contains no project or user data.
+    pub standard_commands: http.SafeHtml = default_commands(),
     pub settled_seen: Set<str> = Set.new(),
     pub settled_known: bool = false,
     pub settle_line: Vec<(str, str)> = [],

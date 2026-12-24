@@ -85,7 +85,14 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
         return h.finish()
     }
-    page_head(mut h, title, w.web_files, w.look_now(q), !q.at(1).is_empty() && (q.at(0) == "t" || q.at(0) == "b" || q.at(0) == "p" || q.at(0) == "m"))
+    // In a partial navigation the browser keeps its head, theme and scripts. Only the title changes.
+    if q.part {
+        h.raw("<!doctype html><html><head><meta charset=\"utf-8\"><title>")
+        h.text(title)
+        h.raw("</title></head>")
+    } else {
+        page_head(mut h, title, w.web_files, w.look_now(q), !q.at(1).is_empty() && (q.at(0) == "t" || q.at(0) == "b" || q.at(0) == "p" || q.at(0) == "m"))
+    }
     let about = if p.panel.is_some() { Option<About>.None } else { w.about(q) }
     let listen: Vec<str> = []
     let panel: Option<http.SafeHtml> = p.panel.clone()

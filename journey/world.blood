@@ -103,8 +103,14 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     let push = free_port()?
     let ports = free_port()?
     w.ports_at = free_port()?
-    // The TerraScale of this run: a local server when `run.sh` found one, else the one in the cloud.
-    let terrascale = std.sys.Env.var_non_empty("ICHOR_TERRASCALE_URL") ?? "https://terrascale.tech"
+    // Also protect a direct invocation of blood test without the runner.
+    let terrascale = std.sys.Env.var_non_empty("ICHOR_TERRASCALE_URL") ?? fail Fault.Missing("The journey needs a local TerraScale server.")
+    let address = terrascale.split(":")
+    let db_port = std.num.parse_u64(address[address.len() - 1]) ?? 0
+    let local: Vec<str> = ["http://127.0.0.1:$db_port", "http://localhost:$db_port", "http://[::1]:$db_port"]
+    if db_port == 0 || db_port > 65535 || !local.contains(terrascale) {
+        fail Fault.Missing("The journey needs a local TerraScale server.")
+    }
     let terrascale_host = terrascale.replace("https://", "").replace("http://", "")
     let gate = here("deploy/ports.caddy")?
     w.write("Caddyfile", """

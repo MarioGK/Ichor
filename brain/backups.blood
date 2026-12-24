@@ -262,15 +262,17 @@ priv fn Recovery.put(mut r: Recovery, db: store.Config, part: BackupPart) needs 
         let start = "{\"id\":${std.json.encode(id)}"
         if !row.starts_with(start) { fail backup_fault("A document has an invalid id.") }
         let data = if row.len() == start.len() + 1 { "{}" } else { "{${row[start.len() + 1..]}" }
-        ops.push("{\"op\":\"Upsert\",\"collection\":\"${part.collection}\",\"id\":${std.json.encode(id)},\"data\":$data}")
-        size += row.len()
-        if size >= 2_000_000 || ops.len() == 200 {
-            let _ = r.call(db, .Post, "/transactions", "{\"operations\":[${std.text.join(ops, ",")}]}")?
+        let op = "{\"op\":\"Upsert\",\"collection\":\"${part.collection}\",\"id\":${std.json.encode(id)},\"data\":$data}"
+        // TerraScale takes at most 2 MiB in one request, so the size counts before the document is in it.
+        if !ops.is_empty() && (size + op.len() + 1 > 1_800_000 || ops.len() == 200) {
+            let _ = r.call(db, .Post, "/transactions", "{\"returnDocuments\":false,\"operations\":[${std.text.join(ops, ",")}]}")?
             ops.clear()
             size = 0
         }
+        size += op.len() + 1
+        ops.push(move op)
     }
-    if !ops.is_empty() { let _ = r.call(db, .Post, "/transactions", "{\"operations\":[${std.text.join(ops, ",")}]}")? }
+    if !ops.is_empty() { let _ = r.call(db, .Post, "/transactions", "{\"returnDocuments\":false,\"operations\":[${std.text.join(ops, ",")}]}")? }
 }
 
 priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, c: Backup, stop: std.sync.Atomic<bool>) needs { http.Client, std.sys.Fs, std.sys.Process } fails { BackupFault } {

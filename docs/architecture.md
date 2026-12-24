@@ -35,9 +35,11 @@ Everything the brain knows is in memory, in one `World` behind one lock (`brain/
 
 A function that changes something leaves three things in the `World`:
 
-1. **Changed documents.** Each one is first written to a journal on the disk of beta and then sent to TerraScale in batches. When TerraScale does not answer, Ichor goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
+1. **Changed documents.** Each one is first written to a journal on the disk of beta and then sent to TerraScale in batches. When TerraScale does not answer, Ichor goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start. A batch holds writes and deletes in one transaction of at most 1.8 MB. When TerraScale names a document that it refuses, that one goes to `refused.jsonl` and the others are sent again.
 2. **Parts of pages to draw again**, by name, such as `head:<thread>` or `turn:<turn>`.
 3. **Orders for agents.** They are repeated until the agent confirms them.
+
+At its start the brain reads the whole database with `GET /databases/{db}/export`, in parts that fit into its memory (`store/start.blood`). It takes a part only with its last line, which says that nothing is missing, and only from a copy that has everything up to the saved bookmark.
 
 No function of the `World` waits for a network, a process or a model.
 

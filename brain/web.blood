@@ -12,7 +12,7 @@ priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; s
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", way: str = "" }
 
-pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random, http.HostLookup } {
+pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, store.Db, std.sys.Clock, std.sys.Random, http.HostLookup } {
     let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
     defer close_lives(move lives)
     // When each request began, for `traces.blood`.
@@ -499,6 +499,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         spans.with { mut l => begun = l.remove(meta.conn_id.raw()) }
         if begun is .Some(x) {
             let took = (std.sys.Clock.now() - x.0) / 1000
+            if !x.1 && head.status == 200 {
+                if (try head.headers.set("Server-Timing", "ichor;dur=${took / 1000}.${(took / 100) % 10}")).is_err() {
+                    std.sys.Stdio.eprintln("Cannot add the page duration to Server-Timing")
+                }
+            }
             let failed = head.status >= 500
             world.with_mutex { mut w => w.trace(Span { name: w.span_name(x.1, x.2), at: now(), us: took, failed }) }
         }
@@ -759,7 +764,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
     .Reply(http.Response.status(404))
 }
 
-priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, req: http.Request, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change } {
+priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, req: http.Request, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change, std.sys.Stdio } {
     if what == "login" {
         if config.client_id.is_empty() { return http.Response.html(503, login_page(config, "Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
         let state = random_hex(16)
@@ -788,6 +793,11 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
         logins.with { mut l => login = l.remove(state) }
         let .Some(l) = login else { return http.Response.html(400, login_page(config, "This sign-in is too old. Start again.")) }
         if l.at + LOGIN_MS < now() { return http.Response.html(400, login_page(config, "This sign-in is too old. Start again.")) }
+        let error = http.Form.get_cloned(query, "error") ?? ""
+        if !error.is_empty() {
+            std.sys.Stdio.eprintln("Sign-in authorize: ${oauth_words(error, http.Form.get_cloned(query, "error_description") ?? "", [code.clone(), state.clone(), l.verifier.clone()])}")
+            return http.Response.html(502, login_page(config, if error == "access_denied" { "The sign-in was not allowed. Start again." } else { "TerraScale refused the sign-in. Start again." }))
+        }
         let person = match fetch_person(config, code, l.verifier) {
             .Ok(p) => p.clone()
             .Err(why) => return http.Response.html(502, login_page(config, why))

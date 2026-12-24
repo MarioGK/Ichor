@@ -1,0 +1,304 @@
+/// Timing on a real database and a real browser. Use the same data and delay for each run.
+namespace journey
+
+priv fn fast_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    let other = World.plan("${w.folder}/login")
+    let result = try fast_run(mut b, mut w, mut other)
+    if World.close(move other) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    if result is .Err(f) { fail f.clone() }
+}
+
+priv fn fast_run(mut b: Browser, mut w: World, mut other: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    make_folder(other.folder)?
+    other.lay_ground()?
+    b.step("A workspace with 500 messages, 50 Quests and 20,000 documents")?
+    w.stop_brain()?
+    let at = brain.now() - 60_000
+    let s = Seeds {}
+    let gods: Vec<brain.Bot> = [brain.Bot { id: "bo_fast", name: "Harbour", main: "th_fast", paused: true }]
+    w.write_rows<brain.Bot>(gods)?
+    s.threads.push(brain.Thread { id: "th_fast", title: "Harbour", named: true, bot: "bo_fast", created: at, updated: at + 500 })
+    for n in 1..=500 {
+        s.items.push(brain.Item { id: "it_fast_$n", thread: "th_fast", turn: "tu_fast_$n", n, author: .Person, text: "Log entry $n from the harbour. Please check the berth and the date on the manifest.", at: at + n })
+    }
+    for n in 1..=50 {
+        s.missions.push(brain.Mission { id: "mi_fast_$n", title: "Inspect berth $n", bot: "bo_fast", asked_in: "th_fast", state: .Paused, created: at + n })
+        for k in 1..=5 { s.tasks.push(brain.Task { id: "ta_fast_${n}_$k", mission: "mi_fast_$n", n: k, title: "Check line $k", state: .Done }) }
+    }
+    for n in 1..=19_200 { s.prefs.push(brain.Prefs { id: "thread-th_fast_$n" }) }
+    w.seed(s)?
+    let port = free_port()?
+    let log = "${w.folder}/delay.log"
+    let relay = Program.start("Database round trip", real_python()?, [here("journey/latency.py")?, "$port", w.api.split(":")[2].clone(), w.origin.split(":")[2].clone()], w.env("delay")?, w.folder, log)?
+    defer Program.stop(move relay)
+    relay.wait_for_port(port, READY_MS)?
+    fast_sends(mut b, w, port, log)?
+    b.step("Restart over a 30 ms round trip with the bookmark from the writes")?
+    let before = fast_log(log)?.len()
+    let direct = std.mem.replace(mut w.api, "http://127.0.0.1:$port")
+    let start = ticks()
+    let ready = try w.start_brain()
+    w.api = direct
+    if ready is .Err(f) { fail f.clone() }
+    let elapsed = ticks() - start
+    let (documents, parts) = fast_export(log, before)?
+    b.say("Restart: $elapsed ms, $documents documents in $parts requests")
+    if documents < 20_000 || parts > 3 { fail Fault.Wrong("Expected 20,000 documents in at most three requests") }
+    b.enter(w)?
+    b.open("${w.origin}/t/th_fast")?
+    b.see("Log entry 500", "#turns")?
+
+    b.step("An export that ends in the middle is read again")?
+    w.stop_brain()?
+    w.write("cut", "")?
+    let mark = fast_log(log)?.len()
+    direct = std.mem.replace(mut w.api, "http://127.0.0.1:$port")
+    let again = try w.start_brain()
+    w.api = direct
+    if again is .Err(f) { fail f.clone() }
+    if std.sys.Fs.exists("${w.folder}/cut") ?? true { fail Fault.Wrong("The export was not cut off") }
+    if !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("Reading the database again") { fail Fault.Wrong("Half of an export passed for the whole database") }
+    let (whole, _) = fast_export(log, mark)?
+    if whole < documents + 10_000 { fail Fault.Wrong("The first part was not read a second time") }
+    b.open("${w.origin}/m/board")?
+    b.wait_for("all 50 Quests after the cut", "document.querySelectorAll('#guild-board a[href^=\"/m/mi_fast_\"]').length === 50")?
+    b.open("${w.origin}/t/th_fast")?
+    b.see("Log entry 500", "#turns")?
+    b.proves("ichor.fast.start")
+    b.end_feature(.Ok(()))
+    b.feature("Page timings")
+    let painted = try fast_pages(mut b, w)
+    b.end_feature(move painted)
+    b.feature("TerraScale connections and sign-in")
+    fast_connection(mut b, w, mut other, port, log)?
+    b.step("The client retries when the local proxy is gone")?
+    fast_reject(mut b, other, "no answer")?
+    b.proves("ichor.fast.signin")
+}
+
+priv fn fast_log(log: str) -> Vec<str> needs { Drive } fails { Fault } {
+    (std.sys.Fs.read_text(log) catch { _ => fail Fault.Wrong("No notes from the database relay") }).lines()
+}
+
+/// How many documents the exports after line `from` gave, and in how many requests.
+priv fn fast_export(log: str, from: u64) -> (u64, u64) needs { Drive } fails { Fault } {
+    let documents: u64 = 0
+    let parts: u64 = 0
+    let lines = fast_log(log)?
+    for i in from..lines.len() {
+        let x = lines[i].split(" ")
+        if x[0] == "query" { fail Fault.Wrong("The start read a collection by itself") }
+        if x[0] != "export" { continue }
+        if x[3] != "1" { fail Fault.Wrong("A database read had no bookmark") }
+        documents += std.num.parse_u64(x[1]) ?? 0
+        parts += 1
+    }
+    (documents, parts)
+}
+
+/// The store itself against the real server, with the relay in between that counts. The brain does not run meanwhile.
+priv fn fast_sends(mut b: Browser, w: World, port: u16, log: str) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    let folder = "${w.folder}/seed"
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: "http://127.0.0.1:$port", key: key.clone(), database: w.database.clone(), folder: folder.clone() }) } {
+                try {
+                    b.step("120 new collections need two requests, and none when they are there")?
+                    let names: Vec<str> = []
+                    for c in brain.collections() { names.push(c.clone()) }
+                    for n in 1..=120 { names.push("fast_extra_$n") }
+                    store.Db.open(names)?
+                    store.Db.open(names)?
+                    if fast_since(log, 0)? != ["collections 100 201", "collections 20 201"] { fail Fault.Wrong("The collections were not made in two requests") }
+                    b.proves("ichor.fast.collections")
+
+                    b.step("Large documents go together, and no request passes 1.8 MB")?
+                    let from = fast_log(log)?.len()
+                    let text = ""
+                    for _ in 0..40_000 { text.push("0123456789") }
+                    for n in 1..=9 { store.Db.put("fast_extra_1", "large_$n", "{\"id\":\"large_$n\",\"text\":\"$text\"}") }
+                    while store.Db.send()? > 0 {}
+                    let sent = fast_since(log, from)?
+                    let sizes: Vec<str> = []
+                    for line in sent {
+                        let x = line.split(" ")
+                        let size = std.num.parse_u64(x[1]) ?? 0
+                        if x[0] != "send" || x[4] != "200" || size > 1_800_000 { fail Fault.Wrong("A request was too large or refused: $line") }
+                        sizes.push("${size / 1000} KB")
+                    }
+                    b.say("Nine documents of 400 KB in ${sent.len()} requests: ${std.text.join(sizes, ", ")}")
+                    if sent.len() != 3 || store.Db.rows("fast_extra_1")?.len() != 9 { fail Fault.Wrong("Expected all nine documents in three requests") }
+                    b.proves("ichor.fast.batches")
+
+                    b.step("Writes and deletes share one request, and one refused document does not hold up the others")?
+                    from = fast_log(log)?.len()
+                    for n in 1..=9 { store.Db.drop("fast_extra_1", "large_$n") }
+                    store.Db.drop("fast_extra_1", "never_there")
+                    store.Db.put("fast_extra_1", "berth_1", "{\"id\":\"berth_1\"}")
+                    store.Db.put("fast_extra_1", "not allowed", "{\"id\":\"not allowed\"}")
+                    store.Db.put("fast_extra_1", "berth_2", "{\"id\":\"berth_2\"}")
+                    while store.Db.send()? > 0 {}
+                    let shapes: Vec<str> = []
+                    for line in fast_since(log, from)? { let x = line.split(" "); shapes.push("${x[0]} ${x[2]} ${x[3]} ${x[4]}") }
+                    if shapes != ["send 3 10 400", "send 2 10 200"] { fail Fault.Wrong("Expected one refused request and one with all the others: ${std.text.join(shapes, ", ")}") }
+                    let rows = store.Db.rows("fast_extra_1")?
+                    if rows.len() != 2 || !rows[0].contains("berth_1") || !rows[1].contains("berth_2") { fail Fault.Wrong("The other changes did not arrive") }
+                    let aside = (std.sys.Fs.read_text("$folder/refused.jsonl") ?? "").lines()
+                    if aside.len() != 1 || !aside[0].contains("not allowed") { fail Fault.Wrong("The refused document was not kept") }
+                    b.proves("ichor.fast.deletes")
+                } catch {
+                    store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message")
+                    Fault.Wrong(why) => fail Fault.Wrong(why.clone())
+                    Fault.Missing(why) => fail Fault.Missing(why.clone())
+                }
+            }
+        }
+    }
+}
+
+/// The notes about writes after line `from`.
+priv fn fast_since(log: str, from: u64) -> Vec<str> needs { Drive } fails { Fault } {
+    let out: Vec<str> = []
+    let lines = fast_log(log)?
+    for i in from..lines.len() { if lines[i].starts_with("send ") || lines[i].starts_with("collections ") || lines[i].starts_with("alone ") { out.push(lines[i].clone()) } }
+    out
+}
+
+priv fn fast_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Open the menu, chat and Quest board")?
+    // Register before phone.js, which handles the menu click on window and stops propagation.
+    let _ = b.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"window.addEventListener('click', e => window.measureClick?.(e.timeStamp), true)\"}")?
+    for _ in 0..3 {
+        b.size(390, 844)?
+        b.open("${w.origin}/m/tavern")?
+        fast_click(mut b, .Menu)?
+        b.size(1280, 800)?
+        fast_click(mut b, .Chat)?
+        b.see("Log entry 500", "#turns")?
+        b.open("${w.origin}/m/tavern")?
+        fast_click(mut b, .Board)?
+        b.wait_for("all 50 Quests", "document.querySelectorAll('#guild-board a[href^=\"/m/mi_fast_\"]').length === 50")?
+    }
+    b.proves("ichor.fast.chat")
+    b.proves("ichor.fast.menu")
+    b.proves("ichor.fast.board")
+}
+
+@derive(Copy)
+priv enum TimedPage { Menu, Chat, Board }
+
+priv fn fast_click(mut b: Browser, page: TimedPage) needs { Drive } fails { Fault } {
+    let (name, control, selector, path) = match page {
+        .Menu => ("menu", "side.open", "#side", "/")
+        .Chat => ("chat", "side.workspace", "#turns", "/t/th_fast")
+        .Board => ("board", "tavern.quest-board", "#guild-board", "/m/board")
+    }
+    let _ = b.read("""
+        (() => {
+          window.paintTime = 0
+          window.measureClick = start => {
+            delete window.measureClick
+            function ready() {
+              const node = document.querySelector('$selector')
+              if (!node?.checkVisibility() || document.documentElement.hasAttribute('data-visiting') ||
+                  (node.id === 'side' && node.getBoundingClientRect().left < 0) || location.pathname !== '$path') return requestAnimationFrame(ready)
+              requestAnimationFrame(() => { window.paintTime = Math.ceil(performance.now() - start) })
+            }
+            requestAnimationFrame(ready)
+          }
+          return ''
+        })()
+        """)?
+    b.click(control)?
+    b.wait_for("the painted $name", "window.paintTime > 0")?
+    let click = b.read("String(window.paintTime)")?
+    let ms = b.read("fetch('$path', {cache:'no-store'}).then(async r => {await r.text(); return r.ok ? r.headers.get('Server-Timing')?.split('dur=')[1] ?? '' : ''})")?
+    b.say("$name: click to paint $click ms, full page on server $ms ms")
+    if (std.num.parse_f64(ms) ?? 100.0) >= 100.0 { fail Fault.Wrong("No server time below 100 ms for $name") }
+}
+
+/// The actual Ichor authorization server returns invalid_grant for an expired code. Keep it
+/// separate from the client brain so neither connection needs an external identity provider.
+priv fn fast_connection(mut b: Browser, w: World, mut other: World, delay: u16, log: str) needs { Drive } fails { Fault } {
+    b.step("Sign-in retries a rejected grant within the callback deadline")?
+    let front = free_port()?
+    let before = free_port()?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/usr/bin/caddy"]) ?? fail Fault.Missing("Caddy is not installed")
+    w.write("timing.caddy", """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        import ${here("deploy/terrascale.caddy")?}
+        http://127.0.0.1:$front {
+            reverse_proxy /oauth/token 127.0.0.1:$delay
+            reverse_proxy /ready 127.0.0.1:$delay {
+                import database-transport
+            }
+            reverse_proxy ${other.api}
+        }
+        http://127.0.0.1:$before {
+            reverse_proxy 127.0.0.1:$delay
+        }
+        """)?
+    let proxy = Program.start("Caddy for timing", caddy, ["run", "--config", "${w.folder}/timing.caddy", "--adapter", "caddyfile"], w.env("timing")?, w.folder, "${w.folder}/timing.log")?
+    defer Program.stop(move proxy)
+    proxy.wait_for_port(front, READY_MS)?
+    let pair = "curl -fsS -m 5 -o /dev/null http://127.0.0.1:$before/ready -o /dev/null http://127.0.0.1:$front/ready"
+    let _ = run_here(pair)?
+    let quiet = ticks()
+    let original = std.mem.replace(mut other.api, "http://127.0.0.1:$front")
+    other.write("no-oauth.json", "{\"client_id\":\"journey\"}")?
+    let started = try other.start_brain()
+    other.api = original
+    if started is .Err(f) { fail f.clone() }
+    fast_reject(mut b, other, "HTTP 400 invalid_grant: ")?
+    b.step("The words of the server about a refused sign-in are in the log")?
+    let begun = other.direct(.Nobody, .Get, "/auth/login")?
+    let kept = begun.cookie.split(";")[0].clone()
+    let state = http.Cookie.get(kept, "ichor_login") ?? fail Fault.Wrong("Missing login state")
+    let page = run_here("curl -sS -m 5 -b '$kept' '${other.origin}/auth/callback?error=access_denied&error_description=Not+today+$state&state=$state'")?
+    if !page.contains("The sign-in was not allowed.") { fail Fault.Wrong("The page does not say that the sign-in was not allowed") }
+    let words = std.sys.Fs.read_text("${other.folder}/brain.log") ?? ""
+    if !words.contains("Sign-in authorize: access_denied: Not today [hidden]") || words.contains(state) { fail Fault.Wrong("The log has not the words of the server, or a secret") }
+    let gaps: Vec<u64> = []
+    for line in (std.sys.Fs.read_text(log) ?? "").lines() {
+        if !line.starts_with("retry ") { continue }
+        if !line.ends_with(" 1") { fail Fault.Wrong("Sign-in changed the request when retrying") }
+        gaps.push(std.num.parse_u64(line.split(" ")[1]) ?? 0)
+    }
+    if gaps.len() != 2 || gaps[0] < 300 || gaps[0] >= 900 || gaps[1] < 900 { fail Fault.Wrong("Expected two retries after 300 and 900 ms") }
+    b.say("Intervals between identical token requests: ${gaps[0]} and ${gaps[1]} ms, including the round trip")
+    b.step("Compare Caddy's default and deployment settings after 125 quiet seconds")?
+    let spent = ticks() - quiet
+    if spent < 125_000 { nap((125_000 - spent).to_i64()) }
+    let _ = run_here(pair)?
+    let sockets: Vec<str> = []
+    for line in (std.sys.Fs.read_text(log) ?? "").lines() { if line.starts_with("connection ") { sockets.push(line.clone()) } }
+    if sockets.len() != 4 { fail Fault.Wrong("Expected four requests to the local TerraScale server") }
+    b.say("Connection reused after 125 seconds: default ${sockets[0] == sockets[2]}, deployment ${sockets[1] == sockets[3]}")
+    if sockets[1] != sockets[3] { fail Fault.Wrong("Caddy opened a new database connection") }
+    b.proves("ichor.fast.connections")
+}
+
+priv fn fast_reject(mut b: Browser, other: World, reason: str) needs { Drive } fails { Fault } {
+    let login = other.direct(.Nobody, .Get, "/auth/login")?
+    if login.status != 302 || !login.cookie.starts_with("ichor_login=") { fail Fault.Wrong("Sign-in did not start") }
+    let cookie = login.cookie.split(";")[0].clone()
+    let state = http.Cookie.get(cookie, "ichor_login") ?? fail Fault.Wrong("Missing login state")
+    let code = brain.random_hex(24)
+    let at = ticks()
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty, http.ClientFetch(LOCAL) } {
+        try {
+            let ask = http.ClientRequest.get("${other.origin}/auth/callback?state=$state&code=$code").with_header("Cookie", cookie)?
+            if http.Client.execute(ask)?.status != 502 { fail Fault.Wrong("The expired code was not rejected") }
+        } catch { _ => fail Fault.Wrong("The callback did not reject the expired code") }
+    }
+    let elapsed = ticks() - at
+    let trace = std.sys.Fs.read_text("${other.folder}/brain.log") ?? ""
+    b.say("Token request ($reason): $elapsed ms")
+    if elapsed < 1200 || elapsed > 5000 || trace.split("Sign-in token: $reason").len() != 4 || trace.contains(code) || trace.contains(state) { fail Fault.Wrong("Expected three rejected token requests without credentials in the log") }
+}

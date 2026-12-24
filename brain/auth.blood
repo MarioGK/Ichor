@@ -68,8 +68,55 @@ pub fn login_url(config: Config, verifier: str, state: str) -> str {
     url
 }
 
+/// The error code of a server and its words for the log. Whatever it repeats of `hide` is left out.
+pub fn oauth_words(error: str, description: str, hide: Vec<str>) -> str {
+    let said = if description.is_empty() { error.clone() } else { "$error: $description" }
+    for word in hide { if !word.is_empty() { said = said.replace(word, "[hidden]") } }
+    let out = ""
+    let n: u64 = 0
+    for c in said.chars() {
+        if n == 300 { break }
+        n += 1
+        // One line, whatever the server sends.
+        if c < 32 || c == 127 { out.push(" ") } else { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+/// Each leg retries only its own request. A lost userinfo reply must never spend the code again.
+/// Never log the request, the response body or the transport error: all can contain credentials. Only the error code and
+/// the description of the server go to the log, without what is in `hide`.
+priv fn login_request(step: str, ask: http.ClientRequest, hide: Vec<str>, until: u64) -> Option<http.ClientResponse> needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let delays: Vec<u64> = [0, 300, 900]
+    for delay in delays {
+        if std.sys.Clock.now() + (delay + 1) * 1_000_000 >= until { break }
+        if delay > 0 { std.sys.Clock.sleep(std.time.millis(delay.to_i64())) }
+        let at = std.sys.Clock.now()
+        if at + 1_000_000 >= until { break }
+        let request = ask.clone().with_timeout(http.ClientTimeout { total_ms: (until - at) / 1_000_000 })
+        let reply = http.Client.execute(request) catch {
+            http.ClientError.Request { kind, .. } => {
+                std.sys.Stdio.eprintln("Sign-in $step: no answer")
+                match kind {
+                    .Connect { .. } | .Dns { .. } | .Timeout { .. } | .Transport { .. } => continue
+                    _ => return .None
+                }
+            }
+            http.ClientError.Response { status, .. } => { std.sys.Stdio.eprintln("Sign-in $step: HTTP $status, unreadable reply"); return .None }
+        }
+        if reply.is_ok() { return .Some(move reply) }
+        let answer = std.json.Cursor.new(reply.body)
+        let error = answer.str_or("error", "") ?? ""
+        std.sys.Stdio.eprintln("Sign-in $step: HTTP ${reply.status} ${oauth_words(error, answer.str_or("error_description", "") ?? "", hide)}")
+        if error != "invalid_grant" { return .None }
+    }
+    .None
+}
+
 /// Turns the code of the callback into a person. `Err` says in plain words what went wrong.
-priv fn fetch_person(config: Config, code: str, verifier: str) -> Result<Person, str> needs { http.Client } {
+priv fn fetch_person(config: Config, code: str, verifier: str) -> Result<Person, str> needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let until = std.sys.Clock.now() + 5_000_000_000
+    let failed = "TerraScale did not confirm the sign-in. Try again."
     let form = "grant_type=authorization_code&code="
     std.url.encode_component(mut form, code)
     form.push("&code_verifier=$verifier&redirect_uri=")
@@ -78,16 +125,23 @@ priv fn fetch_person(config: Config, code: str, verifier: str) -> Result<Person,
     std.url.encode_component(mut form, config.client_id)
     form.push("&client_secret=")
     std.url.encode_component(mut form, config.client_secret)
-    let person = try {
-        let ask = http.ClientRequest.post("${config.terrascale}/oauth/token").with_text_body(form)
-            .with_header("Content-Type", "application/x-www-form-urlencoded")?
-            .with_timeout(http.ClientTimeout { total_ms: 10_000 })
-        let tokens = http.Client.execute(ask)?.filter_status_ok()?.json<Tokens>()?
-        let me = http.ClientRequest.get("${config.terrascale}/oauth/userinfo").with_bearer(tokens.access_token)?
-            .with_timeout(http.ClientTimeout { total_ms: 10_000 })
-        http.Client.execute(me)?.filter_status_ok()?.json<Person>()?
-    } catch { _ => return .Err("TerraScale did not confirm the sign-in. Try again.") }
-    if person.sub.is_empty() || person.email.is_empty() { return .Err("TerraScale did not send an email address.") }
+    let ask = http.ClientRequest.post("${config.terrascale}/oauth/token").with_text_body(form)
+        .with_header("Content-Type", "application/x-www-form-urlencoded") ?? return .Err(failed)
+    let token = login_request("token", ask, [code.clone(), verifier.clone(), config.client_secret.clone()], until) ?? return .Err(failed)
+    let tokens = token.json<Tokens>() ?? Tokens {}
+    if tokens.access_token.is_empty() {
+        std.sys.Stdio.eprintln("Sign-in token: HTTP ${token.status}, missing access token")
+        return .Err(failed)
+    }
+    let me = http.ClientRequest.get("${config.terrascale}/oauth/userinfo").with_bearer(tokens.access_token) catch {
+        _ => { std.sys.Stdio.eprintln("Sign-in token: HTTP ${token.status}, invalid access token"); return .Err(failed) }
+    }
+    let info = login_request("userinfo", me, [tokens.access_token.clone()], until) ?? return .Err(failed)
+    let person = info.json<Person>() ?? Person {}
+    if person.sub.is_empty() || person.email.is_empty() {
+        std.sys.Stdio.eprintln("Sign-in userinfo: HTTP ${info.status}, missing identity")
+        return .Err("TerraScale did not send an email address.")
+    }
     .Ok(person)
 }
 

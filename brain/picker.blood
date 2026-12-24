@@ -81,7 +81,7 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     picker_side(mut h, "", "All models", "layers", "")
     picker_side(mut h, "favorites", "Favorites", "star", "")
     let states: Vec<(wire.Provider, PickState)> = []
-    for p in w.shown_providers(workspace) {
+    for p in w.providers_in(menu) {
         let state = w.pick_state(workspace, p)
         picker_side(mut h, "${name_of(p)}/", w.provider_title(p), kit.sign_of(title_of(p)), state.word)
         states.push((p.clone(), state))
@@ -128,8 +128,12 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
 
 /// The built-in providers, and every other one that a server has.
 pub fn World.shown_providers(w: World, workspace: str) -> Vec<wire.Provider> {
+    w.providers_in(w.menu_models(workspace))
+}
+
+priv fn World.providers_in(w: World, menu: Vec<ModelRow>) -> Vec<wire.Provider> {
     let out = w.providers()
-    for m in w.menu_models(workspace) { if !out.contains(m.provider) { out.push(m.provider.clone()) } }
+    for m in menu { if !out.contains(m.provider) { out.push(m.provider.clone()) } }
     out
 }
 

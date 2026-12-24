@@ -13,14 +13,22 @@ pub fn Table.new<T>() -> Table<T> { Table<T> { rows: std.OrderedMap.new<str, T>(
 
 pub fn Table.load<T: Doc + std.Json>() -> Table<T> needs { Db, std.sys.Stdio } fails { DbError } {
     let t = Table.new<T>()
-    for json in Db.rows(name_of<T>())? {
-        let doc = std.json.decode<T>(json) catch {
-            e => {
-                std.sys.Stdio.eprintln("a document of ${name_of<T>()} cannot be read: $e")
-                continue
+    let name = name_of<T>()
+    let cursor = ""
+    loop {
+        let (rows, next) = Db.page(name, cursor)?
+        for json in rows {
+            let doc = std.json.decode<T>(json) catch {
+                e => {
+                    std.sys.Stdio.eprintln("a document of $name cannot be read: $e")
+                    continue
+                }
             }
+            t.rows.insert(id_of(doc), move doc)
         }
-        t.rows.insert(id_of(doc), move doc)
+        if next.is_empty() { break }
+        cursor = move next
+        continue
     }
     t
 }

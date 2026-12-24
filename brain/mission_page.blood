@@ -120,20 +120,23 @@ pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { st
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "missions"), ("class", "stack missions")])
     w.workboard(mut h, workspace)
-    let you: Vec<Mission> = []
-    let running: Vec<Mission> = []
-    let over: Vec<Mission> = []
+    let you: Vec<QuestRow> = []
+    let running: Vec<QuestRow> = []
+    let over: Vec<QuestRow> = []
+    let shown: Set<str> = Set.new()
+    w.missions.rows.for_each({ id, m => if m.workspace == workspace { let _ = shown.insert(id.clone()) } })
+    let groups = w.page_tasks(shown)
     let ids = w.missions.rows.keys()
     ids.reverse()
     for id in ids {
-        let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
+        let .Some(m) = w.missions.find(id) else { continue }
         if m.workspace != workspace { continue }
-        if m.state == .Done || m.state == .Dropped {
-            over.push(m)
-            continue
-        }
-        let s = w.mission_state(m, tally(w.tasks_of(id)))
-        if s.0 == .Ask { you.push(m) } else { running.push(m) }
+        let tasks = ordered_tasks(groups.remove(id) ?? [])
+        let count = tally(tasks)
+        let state = w.mission_state(m, count)
+        let row = QuestRow { id: id.clone(), tasks: move tasks, count, state }
+        if m.state == .Done || m.state == .Dropped { over.push(move row) }
+        else if row.state.0 == .Ask { you.push(move row) } else { running.push(move row) }
     }
     if you.is_empty() && running.is_empty() && over.is_empty() {
         kit.empty(mut h, "No quests yet", "Ask your God for work. Each Quest shows its plan, progress and checks here.")
@@ -145,25 +148,25 @@ pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { st
     h.finish()
 }
 
-priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list: Vec<Mission>) needs { std.sys.Clock } {
+priv struct QuestRow { id: str, tasks: Vec<Task>, count: Tally, state: (kit.Tone, str) }
+
+priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list: Vec<QuestRow>) needs { std.sys.Clock } {
     if list.is_empty() { return }
     kit.elem(mut h, "h2", [("class", "group")], title)
     kit.div(mut h, "list")
-    for m in list {
-        let tasks = w.tasks_of(m.id)
-        let c = tally(tasks)
-        let s = w.mission_state(m, c)
+    for row in list {
+        let .Some(m) = w.missions.find(row.id) else { continue }
         kit.open(mut h, "a", [("href", "/m/${m.id}"), ("class", "mission-row"), ("data-c", "missions.open")])
-        kit.dot(mut h, s.0, s.1)
+        kit.dot(mut h, row.state.0, row.state.1)
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], m.card_title())
-        let line = s.1.clone()
-        if c.all > 0 { line = "$line, ${c.done} of ${c.all} done" }
-        if s.0 == .Ask { for t in tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } } }
+        let line = row.state.1.clone()
+        if row.count.all > 0 { line = "$line, ${row.count.done} of ${row.count.all} done" }
+        if row.state.0 == .Ask { for t in row.tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } } }
         if !m.problem.is_empty() { line = "$line. ${m.problem}" }
         kit.say(mut h, "muted small cut", line)
         kit.end(mut h)
-        draw_steps(mut h, tasks)
+        draw_steps(mut h, row.tasks)
         kit.elem(mut h, "span", [("class", "muted small num when")], kit.ago(if m.ended > 0 { m.ended } else { m.created }, now()))
         kit.close(mut h, "a")
     }

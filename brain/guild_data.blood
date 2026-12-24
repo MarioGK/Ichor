@@ -111,10 +111,13 @@ priv fn guild_proof(e: Evidence) -> Option<kit.GuildProof> {
 
 /// For a row of the board `parts` is 0, for the card in the chat 1, and for the page 2.
 pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -> kit.GuildQuest needs { std.sys.Clock } {
+    w.guild_quest_tasks(m, parts, room, w.tasks_of(m.id))
+}
+
+pub fn World.guild_quest_tasks(w: World, m: Mission, parts: u64, room: bool, move tasks: Vec<Task>) -> kit.GuildQuest needs { std.sys.Clock } {
     let at = now()
-    let tasks = w.tasks_of(m.id)
     tasks.retain({ t => t.state != .Dropped })
-    let s = w.quest_state(m.id) ?? return kit.GuildQuest { id: m.id.clone(), title: m.card_title() }
+    let s = w.quest_state_with(m, tasks)
     let look = quest_look(s.state)
     let q = kit.GuildQuest { id: m.id.clone(), title: s.title.clone(), look, done: s.done, total: s.total, asker: m.requester.clone() }
     if !room { q.page = "/m/${m.id}" }

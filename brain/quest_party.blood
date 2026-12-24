@@ -132,12 +132,16 @@ priv fn World.party_member(w: World, move x: PartyMember) -> PartyMember {
 
 pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
     let m = w.missions.find(id)?
+    .Some(w.quest_state_with(m, w.tasks_of(id)))
+}
+
+pub fn World.quest_state_with(w: World, m: Mission, tasks: Vec<Task>) -> QuestState {
     let state = match m.state {
         .Done => "delivered", .Dropped => "stopped", .Paused => "paused"
         .Planning => if m.assignment == "open" { "posted" } else { "forming" }
         .Running => "running"
     }
-    let x = QuestState { id: id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.card_title(), state,
+    let x = QuestState { id: m.id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.card_title(), state,
         assignment: m.assignment.clone(), claimed_at: m.claimed_at, first_part: m.first_part.clone(), second_part: m.second_part.clone(),
         words: m.original.clone(), result: m.goal.clone(), done_when: m.done_when.clone(), requester: m.requester.clone(), notes: m.notes.clone(),
         leader: w.party_member(PartyMember {
@@ -154,7 +158,7 @@ pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
     }
     let checking = false
     let waiting = false
-    for t in w.tasks_of(id) {
+    for t in tasks {
         if t.state == .Dropped { continue }
         x.total += 1
         if t.state == .Done { x.done += 1 }
@@ -174,7 +178,7 @@ pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
         else if x.needs_go || waiting || !m.push_request.is_empty() { x.state = "waiting" }
         else if checking { x.state = "trial" }
     }
-    .Some(x)
+    x
 }
 
 /// Pass the last seen sequence to read later changes, including multiple events in one millisecond.

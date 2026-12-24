@@ -113,7 +113,9 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         let names: Vec<str> = []
         for c in collections() { names.push(c.clone()) }
         store.Db.open(names)?
+        store.Db.read_ahead(names)?
         let loaded = World.load()?
+        store.Db.forget()
         if !loaded.load_account_policy(config.data) { fail store.DbError { status: 0, message: "Managed policy refused startup." } }
         let project_link = ""
         if !launch.body.is_empty() {

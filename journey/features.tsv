@@ -2069,6 +2069,15 @@ ichor.workspace.older	proven	Older data stays readable	Bots and threads from bef
 ichor.workspace.oldest-god	proven	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
 ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
 ichor.words.pages	proven	The words of the owner	All pages, their labels and hints, and the palette say God, Leader, party and quest, and never bot, mission or adventurer.
+ichor.fast.start	open	Start with a large database	At least 20,000 documents come in at most three requests over a 30 ms round trip, always with the bookmark. An export that ends in the middle is read again.
+ichor.fast.batches	open	Requests of a safe size	Large documents go to TerraScale together, and no request passes 1.8 MB.
+ichor.fast.deletes	open	Writes and deletes together	They share one request. A document that TerraScale refuses is set aside, and the others arrive with the next request.
+ichor.fast.collections	open	Make collections at once	One request makes up to 100 missing collections. Those that are there cause no request.
+ichor.fast.connections	open	Keep the database connection	Caddy reuses a TerraScale connection after more than two quiet minutes.
+ichor.fast.signin	open	Recover a sign-in	Retry invalid_grant or a missing response after 300 and 900 ms, with one five-second deadline. The log has the error code and the words of the server, and no secrets.
+ichor.fast.menu	open	Open the menu	The server returns a page including the workspace menu in under 100 ms.
+ichor.fast.chat	open	Open the workspace chat	The server takes under 100 ms for a chat with 500 items.
+ichor.fast.board	open	Open the Quest board	The server takes under 100 ms for a board with 50 Quests.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.

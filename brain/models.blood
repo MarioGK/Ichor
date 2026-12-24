@@ -100,35 +100,36 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
     let off = as_set(c.off)
     let stars = as_set(c.favorites)
     let out: Vec<ModelRow> = []
+    // Resolving accounts and endpoints copies the whole catalog. Do that once per host.
+    let offers: Vec<wire.Offer> = []
+    w.hosts.rows.for_each({ _, h => offers.append_move(w.offers_on(h, workspace)) })
     for p in w.providers() {
         if !w.policy.allows(p) { continue }
         let from = out.len()
         let at: Map<str, u64> = Map.new()
-        w.hosts.rows.for_each({ _, h =>
-            for o in w.offers_on(h, workspace) {
-                if o.provider != p { continue }
-                for i in 0..o.models.len() {
-                    let id = o.models[i].clone()
-                    let place = at.lookup(id) ?? out.len()
-                    if place == out.len() {
-                        at.insert(id.clone(), place)
-                        out.push(ModelRow { key: model_key(p, id), provider: p.clone(), id: id.clone(), name: id.clone() })
-                    }
-                    if o.signed_in { out[place].servers += 1 }
-                    // An agent from before the details sends only the ids.
-                    if i >= o.details.len() || o.details[i].id != id || out[place].known { continue }
-                    out[place].known = true
-                    if !o.details[i].name.is_empty() { out[place].name = o.details[i].name.clone() }
-                    out[place].efforts = o.details[i].efforts.clone()
-                    out[place].context = o.details[i].context
-                    out[place].effort = o.details[i].effort.clone()
-                    out[place].knobs = o.details[i].knobs.clone()
-                    out[place].released = o.details[i].released
-                    out[place].audio = o.details[i].audio
-                    out[place].pick = o.details[i].pick
+        for o in offers {
+            if o.provider != p { continue }
+            for i in 0..o.models.len() {
+                let id = o.models[i].clone()
+                let place = at.lookup(id) ?? out.len()
+                if place == out.len() {
+                    at.insert(id.clone(), place)
+                    out.push(ModelRow { key: model_key(p, id), provider: p.clone(), id: id.clone(), name: id.clone() })
                 }
+                if o.signed_in { out[place].servers += 1 }
+                // An agent from before the details sends only the ids.
+                if i >= o.details.len() || o.details[i].id != id || out[place].known { continue }
+                out[place].known = true
+                if !o.details[i].name.is_empty() { out[place].name = o.details[i].name.clone() }
+                out[place].efforts = o.details[i].efforts.clone()
+                out[place].context = o.details[i].context
+                out[place].effort = o.details[i].effort.clone()
+                out[place].knobs = o.details[i].knobs.clone()
+                out[place].released = o.details[i].released
+                out[place].audio = o.details[i].audio
+                out[place].pick = o.details[i].pick
             }
-        })
+        }
         let offered = out.len() - from
         for key in kept {
             let .Some(m) = split_model(key) else { continue }
