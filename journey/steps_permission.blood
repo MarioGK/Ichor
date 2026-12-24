@@ -516,7 +516,8 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("give.save", .Sends("/give"))?
     asked_long(mut b, "the command got the right value, in the same turn", "$ALL_WORK.includes('${brain.sha256(ONCE)}') && document.querySelectorAll('#turns .turn').length === 1")?
     b.wait_for("the visible one too, and the path is gone at the second reading", "(t => t.includes('anna@example.com') && /No such file/i.test(t))($ALL_WORK)")?
-    asked_long(mut b, "the model is done", model_says("/entered/i"))?
+    // A cheap model sometimes explains the second reading instead of the one word.
+    asked_long(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#turns .it .md')")?
     if b.read("document.documentElement.outerHTML")?.contains(ONCE) { fail Fault.Wrong("The page shows the value") }
     let places = w.places_with(ONCE)?
     if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }

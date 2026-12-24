@@ -262,7 +262,7 @@ old.ops.vpn	proven	NetBird network for nodes	Lists peers of NetBird and makes ke
 old.policy.auto-merge	dead	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
 old.policy.freeze	dead	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
 old.policy.pow	dead	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
-old.policy.protected	open	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
+old.policy.protected	proven	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
 old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
