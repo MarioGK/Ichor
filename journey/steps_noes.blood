@@ -357,6 +357,8 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
     // The browser drags between two windows. This is one window, so what the first page gives goes to the second one by hand.
     b.wait_for("the page takes what is dropped", """
         (() => {
+          window.dragged = []
+          for (const name of ['pointerdown', 'dragstart', 'drop', 'dragend']) addEventListener(name, e => window.dragged.push(name + ' ' + (e.target.dataset?.c || e.target.id || e.target.localName)), true)
           addEventListener('dragover', e => e.preventDefault(), true)
           addEventListener('drop', e => { e.preventDefault(); window.dropped = e.dataTransfer.getData('application/x-noe-thread') }, true)
           return true
@@ -364,8 +366,8 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
         """)?
     let link = "[...document.querySelectorAll('#main a[href^=\"/t/th_\"]')][0]"
     b.drag_from_to(link, "document.querySelector('#side')", 3_000)?
-    b.wait_for("what the thread gives along", "JSON.parse(window.dropped || '{}').text?.startsWith('# ')")?
-    let given = b.read("window.dropped")?
+    let given = b.read("window.dropped ?? ''")?
+    if !given.contains("\"text\":\"# ") { fail Fault.Wrong("The thread gave \"$given\" along, after ${b.read("window.dragged.join(', ')")?}") }
     b.open(w.origin)?
     b.wait_for("the drop", """
         (() => {

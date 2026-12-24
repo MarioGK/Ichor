@@ -946,24 +946,9 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
         b.fill("composer.text", "/goal ")?
         b.press("Enter")?
         b.wait_for("goal status shown", "document.getElementById('turns').innerText.includes('Current goal')")?
-        // It stays at the end of the thread with its buttons, and the words do the same as the buttons.
-        b.wait_for("the goal is at the end of the thread", "(c => c && c.getBoundingClientRect().top >= [...document.querySelectorAll('#turns .turn')].at(-1).getBoundingClientRect().bottom - 2 && c.innerText.includes('Second interrupting goal'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
-        b.fill("composer.text", "/goal pause")?
-        b.press("Enter")?
-        b.see("Resume", "goal.resume")?
-        b.fill("composer.text", "/goal resume")?
-        b.press("Enter")?
-        b.wait_for("it runs again", "!!document.querySelector('[data-c=\"goal.pause\"]')")?
         b.click_for("goal.clear", .Text("Goal cleared."))?
-        b.fill("composer.text", "/goal Third goal")?
-        b.press("Enter")?
-        b.wait_for("third goal set", "!!document.querySelector('[data-c=\"goal.clear\"]')")?
-        b.fill("composer.text", "/goal clear")?
-        b.press("Enter")?
-        b.wait_for("the word took it away", "!document.querySelector('[data-c=\"goal.clear\"]')")?
         let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
         b.proves("t3.threads.goal.command")
-        b.proves("t3.command.goal")
 
         // Resume servers for live t3_thread_search agent tool call!
         open_settings(mut b, "servers", "/settings/servers")?

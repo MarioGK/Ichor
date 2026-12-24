@@ -117,7 +117,7 @@ old.composer.model	open	Choose the model for a conversation	Menu with a column o
 old.composer.model-filter	open	Filter models by provider in the menu	A column of provider icons limits the list to one provider or to favorites.
 old.composer.model-gone	open	Say when the saved model is gone	The menu says that the saved model is unavailable and asks for another.
 old.composer.plan-mode	proven	Plan or Build	A switch sends the turn in plan mode: the model has no writing tools and only plans.
-old.composer.queue	open	Queue for the next message	Drafts wait above the composer with Send now, Edit in composer and Discard (after a question).
+old.composer.queue	proven	Queue for the next message	Drafts wait above the composer with Send now, Edit in composer and Discard (after a question).
 old.composer.quickbar	proven	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
 old.composer.refresh-models	open	Refresh the list of models	Button that asks Codex or OpenCode for their models again.
 old.composer.secret-guard	proven	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
@@ -605,7 +605,7 @@ t3.cli.usage	proven	t3 usage limits, tokens, cost	Prints one JSON object from ca
 t3.cli.workflow	proven	t3 workflow commands	start (--input JSON, --key), list (--status, --tag, --subject, --limit, --before), show, resume, cancel --reason, questions --kind, signal (--run with --wait, or --workflow with --channel, --id), withdraw, hooks, store list, set, delete.
 t3.command.clear	open	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
 t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads the session to OpenAI and shows its id with Copy ID.
-t3.command.fork	open	/fork	Opens a new thread with the conversation up to the last completed reply.
+t3.command.fork	proven	/fork	Opens a new thread with the conversation up to the last completed reply.
 t3.command.goal	open	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	open	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
 t3.command.model	proven	/model	Opens the model picker from any line.
@@ -627,7 +627,7 @@ t3.composer.hero	proven	Start page with the project in its heading	A new thread 
 t3.composer.host-pick	open	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
 t3.composer.length-limit	proven	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
 t3.composer.lists	proven	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
-t3.composer.multiple-models	open	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
+t3.composer.multiple-models	proven	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
 t3.composer.not-connected	proven	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
 t3.composer.open-prompt-link	proven	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
 t3.composer.optimistic	proven	Message appears at once	The sent message is in the thread immediately with 'Sending…' and is replaced by the stored one.
@@ -669,7 +669,7 @@ t3.context.goal	open	Native goals of a provider	/goal <objective> keeps the agen
 t3.context.idle-compact-before	open	Compact just before the cache expires	Setting 'Before the cache expires': the server sends /compact shortly before the end of the cache while it is cheap; missed ones fall back to the offer. Modes: when you return (default), before, never; with an override per account. Scheduled tasks that continue a thread compact after a run when the next one comes later than the cache.
 t3.context.idle-compact-return	open	Offer to compact after a pause	For an idle Claude thread over 200,000 tokens whose prompt cache has expired (about 1 hour with a subscription, 5 minutes with an API key) a chip Compact stands beside Send. A click changes it to Keep.
 t3.context.provider-switch-context	open	Carry the conversation to another provider	Changing the provider in a thread gives the new one the conversation as text, within a token budget that fits its context.
-t3.context.review-comment	open	Comments on lines as chips	A comment on lines of a diff or file goes into the draft as a chip with the excerpt, up to 16,000 characters of text and 32,000 of diff, and is sent with the message.
+t3.context.review-comment	proven	Comments on lines as chips	A comment on lines of a diff or file goes into the draft as a chip with the excerpt, up to 16,000 characters of text and 32,000 of diff, and is sent with the message.
 t3.context.sent-view	open	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
 t3.context.terminal	open	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
 t3.context.unknown	open	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.

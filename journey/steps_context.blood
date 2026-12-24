@@ -21,6 +21,58 @@ pub fn talk_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     composer_section(mut b, "Side chats", try context_side(mut b, w, thread))
     composer_section(mut b, "What the model gets", try context_model(mut b, w, thread))
     composer_section(mut b, "Memory", try context_memory(mut b, w, thread))
+    composer_section(mut b, "Goals", try context_goal(mut b, w))
+}
+
+/// Last, because it pauses the server.
+priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A goal goes on over several turns until it is met")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open(w.origin)?
+    context_offered(mut b, model)?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.fill("composer.text", "Reply only with the word Ready. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    context_done(mut b)?
+    let turns = "document.querySelectorAll('#turns .turn').length"
+    b.fill("composer.text", "/goal Use no tools. In your first answer write only the word ANCHOR. When you are asked to continue, write only the word SAIL and then [GOAL_MET].")?
+    b.press("Enter")?
+    b.see("Goal set:", "#turns")?
+    b.see("Goal met:", "#turns")?
+    b.wait_for("both answers are there", "(t => t.some(x => x.includes('ANCHOR')) && t.some(x => x.includes('SAIL')))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText)) && $turns >= 3")?
+    b.gone("Goal", "goal.clear")?
+    let thread = b.where()?
+
+    b.step("A goal is shown at the end of the thread, and is paused, resumed and cleared with words and buttons")?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(thread)?
+    context_goal_says(mut b, "/goal Reach the far pier")?
+    b.wait_for("the goal is at the end of the thread", "(c => c && c.getBoundingClientRect().top >= [...document.querySelectorAll('#turns .turn')].at(-1).getBoundingClientRect().bottom - 2 && c.innerText.includes('Reach the far pier'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
+    context_goal_says(mut b, "/goal")?
+    b.see("Current goal (active): Reach the far pier", "#turns")?
+    context_goal_says(mut b, "/goal pause")?
+    b.see("Resume", "goal.resume")?
+    b.look("context-goal")?
+    b.click_for("goal.resume", .Text("Goal resumed:"))?
+    b.see("Pause", "goal.pause")?
+    b.click_for("goal.pause", .Text("Goal paused:"))?
+    context_goal_says(mut b, "/goal resume")?
+    b.see("Pause", "goal.pause")?
+    context_goal_says(mut b, "/goal clear")?
+    b.see("Goal cleared.", "#turns")?
+    b.wait_for("it is gone from the end of the thread", "!document.querySelector('[data-c=\"goal.clear\"]')")?
+    context_goal_says(mut b, "/goal Reach the near pier")?
+    b.click_for("goal.clear", .Gone("Clear goal"))?
+    b.proves("t3.command.goal")
+}
+
+priv fn context_goal_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    // The list of commands closes first, so that Enter sends.
+    b.press("Escape")?
+    b.press("Enter")?
+    composer_is(mut b, "")?
 }
 
 priv fn context_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
