@@ -276,6 +276,8 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see("The Leader sent the checked result", "#mission-time")?
     b.see("The God checked the delivery", "#mission-time")?
     b.proves("ichor.quest.leader")
+    b.open(chat)?
+    quest_failure(mut b,w)?
     b.step("Three normal Quests work concurrently while the God answers a question")?
     b.open(chat)?
     b.fill("composer.text", "Start three independent Quests now, each in a separate scratch folder. (1) Measure elapsed time for sleep 30 using time. (2) Record the first and last UTC timestamps of a 30-second sampling window with date, sleep 30 and date again. (3) Create tide.txt containing HIGH, check it still contains HIGH after sleep 30 with grep. Report each separately.")?
@@ -288,6 +290,9 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("answer during three Quests", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='17') && $three")?
     b.look("quest-concurrent")?
     b.proves("ichor.quest.concurrent")
+}
+
+priv fn quest_failure(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A failed Quest reaches the feed alongside the question and delivery")?
     let failed = "Post a small Quest named SHOAL now. Have its Leader look for the required shoal-manifest.txt in the new scratch folder. It must already exist. If missing, the Leader must immediately report the failure with quest_blocked, naming shoal-manifest.txt and asking for the missing manifest. Do not invent it or create any files."
     helm_send(mut b,failed)?
@@ -383,6 +388,9 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     for page in [home.clone(),other.clone()] {
         b.open(page)?
         b.see("Porter → Skipper · What is 18 plus 13", ".bot-line summary")?
+        b.pick("quest.exchange", "What is 18 plus 13", .Any)?
+        b.see("HARBOR followed by the number", ".bot-line[open] p")?
+        b.pick("quest.exchange", "What is 18 plus 13", .Any)?
         b.see("Skipper → Porter · HARBOR 31", ".bot-line summary")?
         b.pick("quest.exchange", "HARBOR 31", .Any)?
         b.see("HARBOR 31", ".bot-line[open] p")?
@@ -456,6 +464,7 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.proves("ichor.quest.push")
     b.step("Keep the Quest open through an outage and a reachable old release, then serve the checked version")?
     quest_unfinished(mut b,w,id,"service offline after pushing main")?
+    let first_probe = quest_record(w,id)?.probe_at
     b.gone("Verified on main", "#mission-head")?
     b.open("${w.origin}/m/$id")?
     mark_page(mut b)?
@@ -465,7 +474,7 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let done = try {
         site.wait_for_port(port,20_000)?
         let until = ticks() + 60_000
-        while (std.sys.Fs.read_text("${w.folder}/observed-version") ?? "").trim() != base {
+        while (std.sys.Fs.read_text("${w.folder}/observed-version") ?? "").trim() != base || quest_record(w,id)?.probe_at <= first_probe {
             if ticks() >= until { fail Fault.Wrong("The deployment probe did not reach the old version.") }
             nap(250)
         }

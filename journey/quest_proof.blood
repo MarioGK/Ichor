@@ -37,17 +37,17 @@ priv fn quest_relays(mut b: Browser, w: World, home: str, other: str) needs { Dr
                 input.push(item.text)
             }
         }
-        let quiet = false
+        let quiet: Set<str> = Set.new()
         for raw in w.documents("threads")? {
             let th = std.json.decode<brain.Thread>(raw) ?? continue
             if th.queue.any({ q => q.way == "bot-question" && q.text.contains("BUOYFIVE") }) { fail Fault.Wrong("The refused question was queued.") }
-            if th.id == recipient && th.turn.is_empty() && th.queue.is_empty() { quiet = true }
+            if (th.id == recipient || th.id == sender || th.id == receiver) && th.turn.is_empty() && th.queue.is_empty() { let _ = quiet.insert(th.id.clone()) }
         }
-        if answer && rejected && quiet && ["BUOYONE","BUOYTWO","BUOYTHREE","BUOYFOUR"].all({ mark => input.split(mark).len() == 2 }) {
+        if answer && rejected && quiet.len() == 3 && input.split("BUOY").len() == 5 && ["BUOYONE","BUOYTWO","BUOYTHREE","BUOYFOUR"].all({ mark => input.split(mark).len() == 2 }) {
             b.say("$recipient received four questions once each, no fifth question and no pending turn. The earlier answer reached $sender.")
             return
         }
-        if ticks() >= until { fail Fault.Wrong("Missing four delivered questions, refusal or idle recipient: $recipient, returned answer=$answer, refusal=$rejected, idle=$quiet.") }
+        if ticks() >= until { fail Fault.Wrong("Missing four delivered questions, refusal or idle chats: $recipient, returned answer=$answer, refusal=$rejected, idle=${quiet.len()} of 3.") }
         nap(500)
     }
 }
