@@ -5,6 +5,8 @@ pub fn doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("The check names wrong settings and files that cannot be read")?
     b.open("about:blank")?
     w.stop_brain()?
+    let down = w.noe(["status", "--json"])?
+    if down.code == 0 || !down.err.contains("does not answer") { fail Fault.Wrong("The status command did not detect that Noe had stopped") }
     // Sign-ins that are over, as they pile up in months.
     let at = brain.now()
     let old: Vec<(str, brain.Session)> = []
@@ -13,6 +15,10 @@ pub fn doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     w.brain_env.push("NOE_LEAST_DISK_GB=plenty")
     w.start_brain()?
     b.enter(w)?
+    let up = w.noe_ends(0, ["status", "--json"])?
+    must_be("The address after restart", json_at(up, "address")?, w.origin)?
+    must_be("The version after restart", json_at(up, "version")?, "dev")?
+    b.proves("old.cli.up")
     let found = w.noe(["doctor", "--dry-run"])?
     if found.code != 1 { fail Fault.Wrong("With a file that cannot be read it ended with ${found.code}: ${found.out}") }
     for part in ["NOE_LEAST_DISK_GB is \"plenty\" and has to be a whole number", "NOE_OAUTH_FILE names the file ${w.folder}/no-oauth.json, which cannot be read", "TerraScale answers.", "3 sign-ins", "A repair would do this:"] {

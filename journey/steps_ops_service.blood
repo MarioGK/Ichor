@@ -149,6 +149,14 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.see("Running $target")?
     b.proves("t3.update.server")
     ops_tracks(mut b, mut w, root, version, target)?
+    b.step("The command line sees the installation and pairs another device")?
+    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Service operator", "usual")?}\n")?
+    let status = w.noe_ends(0, ["status", "--json"])?
+    must_be("The service address", json_at(status, "address")?, w.origin)?
+    let qr = w.noe_ends(0, ["pair", "--label", "New tablet"])?
+    if !qr.contains("█") || !qr.contains("▀") || !qr.contains("${w.origin}/pair#c=") { fail Fault.Wrong("Missing QR code or pairing address") }
+    let _ = w.noe_says(["auth", "pairing", "list"], "New tablet")?
+    b.proves("t3.cli.service-update")
     b.open(service_page)?
     b.click_for("service.status", .Text("Running $target"))?
     b.step("Remove only the service, repair it and keep environment settings and agent data through uninstall")?

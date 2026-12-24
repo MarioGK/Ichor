@@ -151,6 +151,18 @@ priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fai
     b.patience_ms = 60_000
     b.wait_for("it is connected with its version", "(t => t.includes('Linux') && t.includes('111111111111') && !t.includes('Connecting'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
     for row in ["t3.environments.add-command", "t3.environments.add", "old.fleet.add"] { b.proves(row) }
+    let root = "${w.folder}/quay"
+    if (std.sys.Fs.read_text("$root/brain") ?? "").trim() != w.origin || (std.sys.Fs.read_text("$root/token") ?? "").trim() != token || !(std.sys.Fs.exists("$root/data") ?? false) { fail Fault.Wrong("The installer did not initialize the worker address, token and data directory") }
+    let machines = w.direct(by_cookie(w.cookie), .Get, "/api/list_servers")?
+    let rows = std.json.Value.parse(machines.text) ?? .Null
+    let worker = false
+    if rows is .List { items } {
+        for i in 0..items.len() {
+            if brain.jtext(items[i], "name") == "Quay" && brain.jtext(items[i], "role") == "work" && brain.jflag(items[i], "connected") { worker = true }
+        }
+    }
+    if !worker { fail Fault.Wrong("The new machine did not join in its chosen role") }
+    b.proves("old.cli.init")
 
     b.step("Choose the server for a new thread, and see its machine beside the thread")?
     b.open(w.origin)?

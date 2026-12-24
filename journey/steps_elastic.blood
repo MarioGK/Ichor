@@ -72,6 +72,11 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     b.click_for("machines.start", .Text("· Being made"))?
     b.see("· Starting", "#elastic")?
     if own_instances(w, key)?.len() != 1 { fail Fault.Wrong("Agent 37 does not have exactly one machine of this run") }
+    b.proves("old.cli.image")
+    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Machine operator", "usual")?}\n")?
+    let _ = w.noe_says(["sandbox", "budget"], "Small machines")?
+    let machine = json_at(w.noe_ends(0, ["sandbox", "list", "--json"])?, "0.id")?
+    if machine.is_empty() { fail Fault.Wrong("The new machine is absent from the command line") }
     open_settings(mut b, "servers", "/settings/servers")?
     b.see("Starting", "#fleet")?
     open_settings(mut b, "agent-37", "/settings/elastic")?
@@ -82,6 +87,7 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     b.see("Machines may run", "#elastic")?
     b.click_and_answer("elastic.stop", true, .Text("Everything is stopped"))?
     b.see("· Asleep", "#elastic")?
+    let _ = w.noe_says(["sandbox", "list"], "Asleep")?
     b.look("elastic")?
 
     b.step("Wake the machine and delete it")?
@@ -93,6 +99,7 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     b.click_and_answer("machine.delete", true, .Gone("· Waking up"))?
     b.gone("· Being deleted", "#elastic")?
     if own_instances(w, key)?.len() != 0 { fail Fault.Wrong("The machine is still at Agent 37") }
+    if w.noe_ends(0, ["sandbox", "list", "--json"])?.contains(machine) { fail Fault.Wrong("A deleted machine is still listed") }
 
     b.step("Delete the rest")?
     b.click_and_answer("machines.delete", true, .Text("No machines yet"))?
