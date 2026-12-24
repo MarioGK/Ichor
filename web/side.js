@@ -1,4 +1,4 @@
-// The list on the left: choosing several threads, dragging, swiping, keys, renaming in place, drafts, the card beside a row,
+// The list on the left: choosing several threads, dragging, swiping, keys, renaming in place, the card beside a row,
 // the filter by project, and the width of the list. The brain draws the list again at any time, so nothing here keeps an
 // element for long, and everything listens on the document.
 //
@@ -427,9 +427,7 @@
     picked.has(id) ? picked.delete(id) : picked.add(id)
     paint()
     return [...picked]
-  }, drafts }
-
-  // --- What was typed and not sent ---
+  } }
 
   // A dialog of a menu opens with its `data-init`, and that runs again only when it is new on the element.
   document.addEventListener('toggle', e => {
