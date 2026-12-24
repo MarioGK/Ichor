@@ -496,6 +496,14 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
 
 }
 
+priv fn event_held_tide(mut b: Browser, w: World, github: Sender, routine: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/events")?
+    expect_status(github.send("workflow_run", "d-tide-held", workflow_body(143))?, 202, "a workflow for the routine")?
+    b.see("Held until a server is there, for 24 hours at most", "#eventlog .event:first-of-type")?
+    b.open(routine)?
+    b.wait_for("the routine is still waiting", "!document.querySelector('[data-c=\"routines.thread\"]')")?
+}
+
 priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("A quiet routine with news from its check says nothing when nothing changed")?
     let model = flow_model(mut b,w,true)?
@@ -515,12 +523,9 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
     b.choose("rule.hold", "Keep the event for up to 24 hours")?
     b.click_for("rule.save", .Text("Starts the routine Quiet look"))?
     hold_servers(mut b)?
-    b.open("${w.origin}/settings/events")?
-    expect_status(github.send("workflow_run", "d-13", workflow_body(43))?, 202, "a workflow for the routine")?
-    b.see("Held until a server is there, for 24 hours at most", "#eventlog .event:first-of-type")?
-    b.open(routine)?
-    b.wait_for("the routine is still waiting", "!document.querySelector('[data-c=\"routines.thread\"]')")?
+    let held = try event_held_tide(mut b, w, github, routine)
     release_servers(mut b)?
+    if held is .Err(f) { fail f.clone() }
     b.open(routine)?
     wait_long(mut b, "the held event starts the routine once", "document.querySelectorAll('[data-c=\"routines.thread\"]').length === 1")?
     wait_long(mut b, "a quiet end", "document.querySelector('#routine').innerText.includes('Nothing new, so nobody got a message')")?

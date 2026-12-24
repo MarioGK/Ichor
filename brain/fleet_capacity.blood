@@ -28,5 +28,7 @@ pub fn World.fleet_room(w: World, h: Host, weight: u64) -> u64 {
     if free <= 5 { return 0 }
     let idle = 100 - std.num.min(99, l.cpu)
     let cores = std.num.clamp(h.about.cores, 1, 65_536)
-    2 + weight * cores * idle * free / (1 + l.turns)
+    // Dispatch can send several turns before another load report arrives.
+    let running = std.num.max(l.turns, w.host_work(h.id).0)
+    2 + weight * cores * idle * free / (1 + running)
 }

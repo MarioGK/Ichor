@@ -21,7 +21,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     other.start_brain()?
     other.start_agents()?
     b.enter(w)?
-    let project = move_project(mut b, w)?
+    let _ = move_project(mut b, w)?
     let line = ichors_code(mut b, other, "read")?
     over_link(mut b, w, line, "· Read only ·")?
     b.open("${w.origin}/settings/servers?view=map")?
@@ -80,6 +80,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     let _ = move_shell(w, from, "printf 'four\\n' >> pier.txt; git commit -qam 'A longer pier'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt; printf 'A=1\\n' > .env")?
     let before = move_shell(w, from, MOVE_STATE)?
     b.click("move.ichor")?
+    if b.read("document.querySelector('[data-c=\"move.project\"]').selectedOptions[0].text")? == "Harbor there" { b.choose("move.project", "Harbor again")? }
     b.choose("move.project", "Harbor there")?
     b.click_for("move.save", .Sends("/move/start"))?
     b.see("This thread went on to Pier", "#turns .note")?

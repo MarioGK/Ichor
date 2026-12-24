@@ -264,7 +264,10 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
             if (w.asked_prepare.get_cloned(id) ?? 0) + 21_600_000 <= at { w.prepare_release(id, true) }
             continue
         }
-        if w.runs_on(id) { continue }
+        if w.runs_on(id) {
+            if w.drains(id) && w.hosts.rows.get_cloned(id) is .Some(h) { w.stage_worker(h) }
+            continue
+        }
         w.release_queue.insert(id.clone(), at)
     }
     w.send_queued_updates(at)

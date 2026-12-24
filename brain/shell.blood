@@ -106,6 +106,8 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     ]
     w.phone_body_attrs(q, mut body)
     if q.can("servers.manage") { body.push(("data-manages-servers", "")) }
+    if q.can(EVERYTHING) { body.push(("data-can-check", "")) }
+    if q.can("threads.write") && w.report_mode(q.workspace) != "off" { body.push(("data-can-report", "")) }
     w.limits_of(mut body, q)
     body.push(("data-ichor-version", w.version.clone()))
     body.push(("data-local-usage", w.usage_level(q.session)))

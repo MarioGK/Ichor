@@ -260,14 +260,27 @@
     ;(byId('composer-notes') ?? byId('main'))?.prepend(note)
   }
   // A script or style of an old version is gone: the page loads itself again, once.
-  addEventListener('error', e => {
-    const from = e.target?.src ?? e.target?.href
-    if (!from || !from.includes('/web/') || !['SCRIPT', 'LINK'].includes(e.target.tagName)) return
+  let assetFailed = false
+  function missingAsset(from) {
+    if (assetFailed) return
+    assetFailed = true
+    // Several scripts may fail together. Allow only one automatic reload per page version.
+    const version = document.body.dataset.files || location.pathname
     let again = false
-    try { again = sessionStorage.getItem('ichor-again') !== from; sessionStorage.setItem('ichor-again', from) } catch {}
+    try { again = sessionStorage.getItem('ichor-again') !== version; sessionStorage.setItem('ichor-again', version) } catch {}
     if (again && navigator.onLine) location.reload()
     else broken(`${from.split('?')[0]} did not load`)
+  }
+  addEventListener('error', e => {
+    const from = e.target?.src ?? e.target?.href
+    if (from?.startsWith(location.origin + '/web/') && ['SCRIPT', 'LINK'].includes(e.target.tagName)) missingAsset(from)
   }, true)
+  addEventListener('load', () => {
+    // A blocked module can fail before this deferred script attaches its listener.
+    const module = document.querySelector('script[src*="/datastar.js"]')
+    if (module && !started) missingAsset(module.src)
+    if (!assetFailed) { try { sessionStorage.removeItem('ichor-again') } catch {} }
+  }, { once: true })
 
   // --- Why it does not work ---
 
@@ -351,6 +364,29 @@
 
   // --- The page does not start, or a part of it breaks ---
 
+  function problemReport() {
+    const actual = el('textarea', { 'data-c': 'broken.description', 'aria-label': 'What happened', rows: 3, maxlength: 300, required: '' })
+    const status = el('p', { role: 'status' })
+    const send = button('broken.file', 'File report', async () => {
+      if (!actual.value.trim()) return actual.focus()
+      send.disabled = true
+      const body = { kind: 'bug', subject: 'Ichor startup', expected: 'The page opens and responds.', actual: actual.value.trim(), workspace: document.body.dataset.workspace }
+      try {
+        const response = await fetch('/api/file_report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(ANSWER) })
+        const result = await response.json()
+        if (response.ok && result.id) {
+          status.textContent = 'Filed in Settings, Reports.'
+          actual.readOnly = true
+          return
+        }
+        status.textContent = result.error || 'Could not file the report.'
+      } catch { status.textContent = 'Ichor did not answer. Check Reports before trying again.' }
+      send.disabled = false
+    }, 'btn')
+    return el('details', {}, el('summary', { class: 'btn ghost', 'data-c': 'broken.report' }, 'Report a problem'),
+      el('p', {}, 'Only what you type below goes to the owner of this Ichor. Leave out private details.'), actual, send, status)
+  }
+
   function broken(text, again) {
     if (byId('broken')) return
     const said = [text, location.origin + location.pathname, navigator.userAgent, `page ${document.body?.dataset.files ?? 'unknown'}`, navigator.onLine ? 'online' : 'offline'].join('\n')
@@ -368,6 +404,8 @@
           const at = e.currentTarget
           try { await navigator.clipboard.writeText(said); at.textContent = 'Copied' } catch { at.textContent = 'The browser does not allow to copy' }
         }, 'btn')))
+    if (!again && document.body.hasAttribute('data-can-check')) card.append(el('a', { class: 'btn ghost', 'data-c': 'broken.checks', href: '/settings/checks', target: '_blank', rel: 'noreferrer' }, 'Installation checks'))
+    if (!again && document.body.hasAttribute('data-can-report')) card.append(problemReport())
     if (again) main.replaceChildren(card)
     else main.prepend(card)
   }

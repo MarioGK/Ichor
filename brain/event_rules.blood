@@ -548,5 +548,5 @@ pub fn World.rule_hold(w: World, rule: str) -> str { w.pref(.Host("rule-$rule"),
 priv fn World.rule_has_server(w: World, r: Rule) -> bool needs { std.sys.Clock } {
     if r.action == "wake" { return true }
     let role: wire.Role = if r.action == "bot" { .Bots } else { .Workers }
-    w.hosts.rows.values().any({ h => h.role == role && !h.paused && w.online(h.id) })
+    w.hosts.rows.values().any({ h => h.role == role && !h.paused && w.fleet.streams.contains(h.id) && !w.fleet.left.contains(h.id) && w.reachable(h.id) })
 }

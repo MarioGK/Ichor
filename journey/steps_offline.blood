@@ -59,6 +59,8 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.pick("outbox.edit", "First the pier", .Any)?
     b.click_for("outbox.cancel", .Text("First the pier"))?
     b.look("connection-outbox")?
+    b.pick("outbox.edit", "First the pier", .Any)?
+    b.wait_for("other tabs cannot take the message while it is edited", "navigator.locks.query().then(snapshot => snapshot.held.some(lock => lock.name.startsWith('ichor-letters:')))")?
 
     b.step("More than three minutes later the network is back, and the page is right without a reload")?
     b.patience_ms = 240_000
@@ -74,12 +76,16 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.connection.live-reconnect")
 
     b.step("What was written goes out in its order")?
+    if b.value("outbox.text")? != "First the pier" || b.read("String(ichor.letters.count())")? != "2" { fail Fault.Wrong("reconnecting sent an unfinished edit") }
+    b.fill("outbox.text", "First the pier at dawn")?
+    b.click_for("outbox.save", .Any)?
     b.wait_for("nothing waits any more", "ichor.letters.count() === 0")?
     b.open(first)?
-    b.wait_for("both messages, in order and once", "(t => t.split('First the pier').length === 2 && t.split('Then the old lamp').length === 2 && t.indexOf('First the pier') < t.indexOf('Then the old lamp') && !t.includes('And nothing else'))(document.querySelector('#main').innerText)")?
+    b.wait_for("both messages, in order and once", "(t => t.split('First the pier').length === 2 && t.includes('First the pier at dawn') && t.split('Then the old lamp').length === 2 && t.indexOf('First the pier') < t.indexOf('Then the old lamp') && !t.includes('And nothing else'))(document.querySelector('#main').innerText)")?
 
-    b.step("A new thread written without a connection opens on delivery")?
-    b.open(w.origin)?
+    b.step("An unsent prompt link in a fresh workspace opens its destination on delivery")?
+    b.open("${w.origin}/new?prompt=Buy%20rope")?
+    b.wait_for("the prompt has no existing conversation", "document.querySelector('#composer')?.dataset.post === '/t'")?
     b.cut(true)?
     b.see("This device has no network.", "#connection-strip")?
     offline_say(mut b, "Buy rope for the boat")?
@@ -112,7 +118,8 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("A retry after restart leads to the same new thread")?
     let retry = w.direct(by_cookie(w.cookie), .Post, "/t", "text=Buy+rope+for+the+boat&once=$once")?
     if retry.status != 200 || !retry.text.contains(created) { fail Fault.Wrong("the original thread address was lost after the restart") }
-    b.wait_for("only one new thread", "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].filter(e => e.innerText.includes('Buy rope for the boat')).length === 1")?
+    let matches = w.documents("threads")?.filter { row => row.contains("Buy rope for the boat") }
+    if matches.len() != 1 || !matches[0].contains(created.split("/t/")[1]) { fail Fault.Wrong("The retry did not keep the original thread") }
 
     b.step("A disconnected navigation shows only a retry page")?
     b.wait_for("the retry page is ready", "!!navigator.serviceWorker.controller")?
@@ -121,7 +128,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.stop_brain()?
     b.allow_status(503)
     b.open(first)?
-    b.see("Ichor cannot be reached", "h1")?
+    b.see("Ichor cannot be reached", "[lang=en] h1")?
     b.wait_for("no private history is shown or cached", "!document.body.innerText.includes('First the pier') && caches.keys().then(keys => !keys.includes('ichor-copies'))")?
     w.start_brain()?
     b.click_for("offline.retry", .Text("First the pier"))?
@@ -135,9 +142,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 pub fn offline_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
 
 priv fn offline_thread(mut b: Browser, w: World, text: str) -> str needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", text)?
     b.see(text, "#main")?
     b.where()?
 }
@@ -187,13 +192,14 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/lost/and/found")?
     b.see("There is nothing at this address.", "#main")?
     b.look("connection-missing")?
-    b.click_for("missing.home", .Text("What should happen?"))?
+    b.click_for("missing.home", .Page("/"))?
     b.wait_for("a feature with a mistake", "(ichor.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
     b.go("/asks")?
     b.see("Something went wrong")?
     b.see("the rusty part broke", "#broken")?
     b.look("connection-broken")?
     b.click_for("broken.copy", .Any)?
+    b.wait_for("the error was copied", "navigator.clipboard.readText().then(t => t.includes('the rusty part broke'))")?
     b.wait_for("the mistake is repaired", "(ichor.features.main.splice(ichor.features.main.findIndex(f => f.name === 'rusty'), 1), true)")?
     b.click_for("broken.again", .Text("Nothing needs you"))?
     b.proves("t3.connection.crash-page")
@@ -205,11 +211,20 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("datastar.js did not load", "#broken")?
     b.see("can have names of files", "#broken")?
     b.see("/_ichor/version", "#broken")?
+    b.wait_for("the failed asset retried only once", "sessionStorage.getItem('ichor-again') === document.body.dataset.files && performance.getEntriesByType('navigation')[0].type === 'reload'")?
+    b.click_for("broken.copy", .Text("Copied"))?
+    b.wait_for("the boot failure and network state are copied", "navigator.clipboard.readText().then(t => t.includes('datastar.js did not load') && t.includes('online'))")?
     b.click_for("broken.version", .Any)?
+    b.click_for("broken.report", .Text("File report"))?
+    b.fill("broken.description", "The start page could not load Datastar.")?
+    b.click_for("broken.file", .Text("Filed in Settings, Reports."))?
     b.look("connection-start")?
     let _ = b.call("Network.setBlockedURLs", "{\"urls\":[]}")?
     let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":false}")?
+    b.click_for("broken.checks", .Any)?
     b.click_for("broken.reload", .Gone("Ichor did not start"))?
     b.heard_again()?
+    b.open("${w.origin}/settings/reports")?
+    b.see("The start page could not load Datastar.", "#reports")?
     b.proves("t3.connection.boot-error")
 }

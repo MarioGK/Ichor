@@ -15,7 +15,12 @@ pub fn ways_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let account = try ways_account(mut b, w)
     b.end_feature(move account)
     b.feature("Server routes")
-    ways_routes(mut b, mut w)?
+    let near = ways_routes(mut b, mut w)?
+    b.end_feature(.Ok(()))
+    b.feature("Access through the second address")
+    let remote = try ways_remote(mut b, w, near)
+    b.end_feature(move remote)
+    b.feature("Manage servers from a conversation")
     ways_tools(mut b, w)?
 }
 
@@ -111,7 +116,7 @@ priv fn ways_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.relay.account-page")
 }
 
-priv fn ways_routes(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn ways_routes(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
     b.step("A server knows two addresses of Ichor and uses the first one that answers")?
     let mirror = servers_mirror(mut w)?
     let near = w.open_near()?
@@ -160,18 +165,50 @@ priv fn ways_routes(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.pick("route.remove", near, .Any)?
     b.wait_for("one is left", "document.querySelectorAll('#routes .route').length === 1")?
     b.proves("t3.environments.routes")
-    b.proves("t3.environments.details-page")
     b.wait_for("it is back", "document.querySelector('#host h3').innerText === 'Connected'")?
+    near
+}
+
+/// A second browser origin has no session. Sign in there through Caddy and reach the worker through Ichor.
+priv fn ways_remote(mut b: Browser, w: World, near: str) needs { Drive } fails { Fault } {
+    b.step("A separately paired browser manages a worker through the address of Ichor")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.fill("link.label", "Harbor office")?
+    b.choose("link.address", near)?
+    b.click_for("link.save", .Text("Or type this code"))?
+    let link = b.value("link.shown")?
+    if !link.starts_with("$near/pair#c=") { fail Fault.Wrong("the sign-in link has the wrong address") }
+    b.open(link)?
+    b.click_for("pair.next", .Page("/"))?
+    b.open("$near/fleet")?
+    b.wait_for("all three servers are connected through Ichor", "location.origin === ${quoted(near)} && document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    b.pick("fleet.open", "Quay", .Page("/fleet/ho_"))?
+    b.click_for("mend.log", .Sends("/mend/log"))?
+    b.wait_for("the worker answered through the proxy", "document.querySelector('#host-log')?.innerText.length > 10 && location.origin === ${quoted(near)}")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_and_answer("devices.revoke", true, .Gone("Harbor office"), "Harbor office")?
+    b.allow_status(401)
+    b.open("$near/fleet")?
+    b.wait_for("the signed-out browser no longer sees the servers", "!document.querySelector('#fleet') && !document.body.innerText.includes('Quay')")?
+    b.open("${w.origin}/fleet")?
+    b.see("Quay", "#fleet")?
+    b.proves("t3.relay.remote-anywhere")
 }
 
 priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("A model looks at the servers, changes one, and asks before it adds or removes")?
+    b.step("The owner asks a model to read and change server preferences")?
     let model = "claude/${w.model(.Claude)?}"
     b.patience_ms = 120_000
-    let _ = b.start_thread(w, "-", "This is a test of your ichor tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.", model)?
+    // The CLI token can start work. Only the owner's browser session may change background activity.
+    let _ = b.start_thread(w, "-", "Use no tool. Reply only with READY.", model)?
+    move_word(mut b, "ready")?
+    move_done(mut b)?
+    b.fill("composer.text", "This is a test of your Ichor tools. Call fleet_status, list_servers, read_server with server \"Quay\", then set_server with server \"Quay\", name \"Old quay\", threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
+    b.click_for("composer.send", .Sends("/say"))?
     let thread = b.where()?
     move_word(mut b, "lantern")?
-    b.wait_for("what the tools said", "(t => ['CPU', 'free', 'processors', 'Pressure', 'Linux', 'Version:', 'Background:', 'Workspace defaults:'].every(word => t.includes(word)))(document.querySelector('#turns').textContent)")?
+    b.wait_for("what the tools said", "(t => ['Servers online:', 'Spent today:', 'In 30 days:', 'CPU', 'free', 'processors', 'Pressure', 'Linux', 'Version:', 'Background:', 'Workspace defaults:'].every(word => t.includes(word)))(document.querySelector('#turns').textContent)")?
     b.open("${w.origin}/fleet")?
     b.see("Old quay", "#fleet")?
     b.pick("fleet.open", "Old quay", .Page("/fleet/ho_"))?
@@ -188,21 +225,19 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.value("texts.style")? != "conventional" { fail Fault.Wrong("the model did not set the commit style") }
     b.proves("t3.environments.agent-set-preferences")
 
+    b.step("The model registers and removes the server the owner named")?
     b.open(thread)?
+    move_done(mut b)?
     b.fill("composer.text", "Now call add_server with name \"Pontoon\", role \"workers\" and why \"More room\". Then end your turn.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("May I add the server Pontoon", "#main")?
-    b.look("ways-ask")?
-    b.pick("asks.option", "Yes", .Sends("/pick/"))?
-    b.see("The server is in the list.", "#turns")?
+    b.wait_for("the server was registered", "document.querySelector('#turns').textContent.includes('Server registered.')")?
     b.open("${w.origin}/fleet")?
     b.see("Pontoon", "#fleet")?
     b.open(thread)?
     move_done(mut b)?
-    b.fill("composer.text", "Now call remove_server with server \"Pontoon\" and why \"A test\". Then end your turn.")?
+    b.fill("composer.text", "Please remove server Pontoon. Call remove_server with server \"Pontoon\" and why \"A test\". Then end your turn.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("May I remove the server Pontoon", "#main")?
-    b.pick("asks.option", "Yes", .Sends("/pick/"))?
+    b.wait_for("the model removed Pontoon", "document.querySelector('#turns').textContent.includes('Removal requested for Pontoon.')")?
     b.open("${w.origin}/fleet")?
     b.wait_for("it is gone", "document.querySelector('#fleet') && !document.querySelector('#fleet').innerText.includes('Pontoon')")?
     b.proves("old.fleet.tools")

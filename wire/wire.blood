@@ -45,7 +45,7 @@ pub enum Do {
     /// The thread is finished: remove its worktree if everything in it is committed.
     Forget { place: Place },
     /// Install this version once nothing runs.
-    Update { version: str, mirror: str = "" },
+    Update { version: str, mirror: str = "", standby: bool = false },
     /// Ends the work of an order `Ask` that takes long. Its answer says so.
     Cancel { order: str },
     /// What a person does in the browser of a thread. `site` is the address of Ichor itself, which no browser may open.

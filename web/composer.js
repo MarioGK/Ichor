@@ -430,8 +430,8 @@
     form.busy = false
     form.classList.remove('waits')
     way(form, '')
-    const html = answer?.ok ? await answer.clone().text().catch(() => '') : ''
-    if (isAccepted(html)) {
+    const html = answer?.ok ? await answer.clone().text().catch(() => null) : ''
+    if (html !== null && isAccepted(html)) {
       form.taken = !!row
       ichor.unnote('failed')
       dispatchEvent(new CustomEvent('ichor-sent', { detail: { form, aside, fresh, text } }))
@@ -441,10 +441,11 @@
       return
     }
     row?.remove()
-    if ((!answer || [502, 503, 504].includes(answer.status)) && keepHere(!!row)) return
-    if (row) back(form, area, text, files, answer)
-    else if (!answer) ichor.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Ichor does not answer. It is still here.' })
-    if (answer) await apply(answer)
+    // A gateway can disconnect after the headers. A retry has the original receipt.
+    if ((!answer || html === null || [429, 502, 503, 504].includes(answer.status)) && keepHere(!!row)) return
+    if (row) back(form, area, text, files, html === null ? null : answer)
+    else if (!answer || html === null) ichor.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Ichor does not answer. It is still here.' })
+    if (answer && html !== null) await apply(answer)
   }
   // The message comes back into the field, unless somebody writes the next one already.
   function back(form, area, text, files, answer) {

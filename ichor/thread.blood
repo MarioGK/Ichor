@@ -18,6 +18,7 @@ pub enum ThreadCommand {
         @cli.Command(help: "Name for the new branch") branch: Option<str>,
         @cli.Command(help: "A file with a JSON schema, or the schema itself. The answer is then data that fits it") output_schema: Option<str>,
         @cli.Command(help: "Id or name of the workspace God to talk to") bot: Option<str>,
+        @cli.Command(help: "Id or name of the work server to use", conflicts: "bot") server: Option<str>,
         @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
         @cli.Command(help: "Wait for the end and print the answer") wait: bool,
         json: bool,
@@ -136,7 +137,7 @@ pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
     let a = Args {}
     match c {
-        .Start { project, message, title, generate_title, provider, model, option, worktree, branch, output_schema, bot, workspace, wait, json } => {
+        .Start { project, message, title, generate_title, provider, model, option, worktree, branch, output_schema, bot, server, workspace, wait, json } => {
             a.text("message", message_of(message)?)
             if project != "-" { a.text("project", place(project)?) }
             a.maybe("title", title)
@@ -147,6 +148,7 @@ pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.maybe("branch", branch)
             if output_schema is .Some(s) { a.text("schema", if s.trim().starts_with("{") { s.clone() } else { std.sys.Fs.read_text(s) catch { _ => fail trouble("The file $s cannot be read.") } }) }
             a.maybe("bot", bot)
+            a.maybe("server", server)
             a.maybe("workspace", workspace)
             let body = run(l, "start_thread", a.json())?
             let id = text_of(std.json.Value.parse(body) ?? .Null, "id")

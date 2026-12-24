@@ -6,6 +6,7 @@ namespace brain
 pub struct ApiStartThread {
     @kit.Args(about: "The whole task or question", required: true) pub message: str = "",
     @kit.Args(about: "Id, name or Git address of the project to work in. Without one the thread gets an empty folder.") pub project: str = "",
+    @kit.Args(about: "Id or name of a work server. Leave empty to balance work across servers.") pub server: str = "",
     @kit.Args(about: "A short title. Without one the first words are the title until a model finds a better one.") pub title: str = "",
     @kit.Args(about: "True to let a model write the title from the first message now") pub generate_title: bool = false,
     @kit.Args(about: "provider/model, as list_models shows them. Without one it is the default model.") pub model: str = "",
@@ -199,6 +200,12 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         if !single.is_empty() { return .Err(single) }
         n.bot = b.id.clone()
         if !w.app_is_full(q.session) { return .Err("Only an app with full access can talk to Gods.") }
+    }
+    if !a.server.trim().is_empty() {
+        if !q.can("servers.manage") || !w.app_is_full(q.session) { return .Err("You cannot choose a work server.") }
+        if !n.bot.is_empty() { return .Err("The workspace God already has a server.") }
+        n.host = w.server_named(a.server)?
+        if w.projects.find(n.project) is .Some(p) && !p.folder.is_empty() && p.host != n.host { return .Err("The repository folder is on a different server.") }
     }
     if !a.model.trim().is_empty() {
         let m = w.model_named(q.workspace, a.model, n.project)?

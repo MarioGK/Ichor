@@ -18,6 +18,7 @@ pub struct FleetState {
     pub frozen: Map<str, Frozen> = Map.new(),
     /// Since when each server has another version than this Ichor, and what was counted of its time online.
     pub behind: Map<str, u64> = Map.new(),
+    pub staged: Map<str, u64> = Map.new(),
     pub drain_minutes: u64 = DRAIN_MINUTES,
     pub counted: u64 = 0,
     /// What was spent today and in 30 days, counted every five minutes.

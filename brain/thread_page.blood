@@ -565,6 +565,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         if q.field("triage") == "1" { w.set_pref(.Thread(id.clone()), "triage", "on") }
         w.speak(id, q.user, text, w.keep_files(files))
         w.keep_receipt(q.user, message_receipt(q), id)
+        if q.field("way") == "background" { return w.started_behind(id) }
         return accepted("/t/$id")
     }
     let id = q.at(1)

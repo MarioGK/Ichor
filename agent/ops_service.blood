@@ -23,7 +23,7 @@ pub fn ops_service(crew: Crew, action: str, version: str, mirror: str) -> str ne
     let protected = (std.sys.Fs.read_text(marker) ?? "") == "on"
     let details = "Running ${crew.setup.version} · PID $pid · $turns turns · $terminals terminals · New jobs: ${if protected { "lower priority" } else { "normal priority" }}"
     if action == "protect" || action == "undo" { return details }
-    let managed = !home.is_empty() && (mode == "systemd" || mode == "offline") && crew.setup.update_file == "$root/update" && crew.setup.data == "$root/data" && (std.sys.Fs.resolve("$root/service") ?? "") == "$root/service"
+    let managed = !home.is_empty() && (mode == "systemd" || mode == "offline" || mode == "keep") && crew.setup.update_file == "$root/update" && crew.setup.data == "$root/data" && (std.sys.Fs.resolve("$root/service") ?? "") == "$root/service"
     if !managed {
         if action == "status" { return "$details. Standalone or externally supervised. The user service is unavailable here." }
         fail Refused { text: "This agent is not managed by the user service." }

@@ -178,6 +178,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(host) = w.pick_host(t) else { continue }
         // Pinned folders and mission workers also respect a server pause.
         let .Some(server) = w.hosts.find(host) else { continue }
+        if !w.fleet.streams.contains(host) || w.fleet.left.contains(host) { continue }
         if server.paused || w.capacity_blocked(host) || w.drains(host) { continue }
         if !w.has_account(t, host) { continue }
         if w.held_by_limit(turn, t) { continue }
@@ -217,6 +218,7 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
     let ts = now()
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !h.machine.is_empty() || !w.online(h.id) || w.is_full(h.id) { continue }
+        if !w.fleet.streams.contains(h.id) || w.fleet.left.contains(h.id) { continue }
         if !w.profile_available(h, t, profile) { continue }
         let room = w.fleet_room(h, w.host_weight(h.id))
         if room == 0 || w.drains(h.id) { continue }

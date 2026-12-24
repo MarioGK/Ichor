@@ -142,10 +142,10 @@ pub fn World.queue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
 
 /// The same message once, however often a browser sends it. The browser repeats one when the answer got lost.
 pub fn World.thread_act_once(mut w: World, q: Req) -> Reply needs { Change } {
-    let receipt = message_receipt(q)
-    if receipt.is_empty() { return w.thread_act(q) }
     let who = q.field("letter_owner")
     if !who.is_empty() && who != person_key(q.user) { return .Refused("Sign in as the person who wrote this message.") }
+    let receipt = message_receipt(q)
+    if receipt.is_empty() { return w.thread_act(q) }
     let key = "${q.user}:$receipt"
     if w.sent_once.get_cloned(key) is .Some(html) { return .Draw(html) }
     if w.receipt_for(q.user, receipt) is .Some(url) { return accepted(url) }

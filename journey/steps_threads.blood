@@ -20,12 +20,12 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("fleet.add", .Text("Create token"))?
     b.look("add-server")?
     b.fill("host.name", "Spare server")?
-    b.choose("host.role", "bots")?
+    b.choose("host.role", "Gods")?
     b.click_for("host.save", .Text("Copy this token now"))?
     b.see("ichor_", "#new-token")?
     b.click_for("add-host.close", .Gone("Create token"))?
     b.see("Spare server", "#fleet")?
-    b.wait_for("the new server runs bots", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Spare server') && e.innerText.includes('Bots'))")?
+    b.wait_for("the new server runs Gods", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Spare server') && e.innerText.includes('Gods'))")?
     b.click_and_answer("fleet.remove", true, .Gone("Spare server"), "Spare server")?
     b.wait_for("both original servers remain", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
 

@@ -115,7 +115,7 @@ pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Op
 }
 
 /// A server for the work of threads, by its id or name.
-pub fn World.server_named(w: World, t: Thread, name: str) -> Result<str, str> {
+pub fn World.server_named(w: World, name: str) -> Result<str, str> {
     let want = std.text.lower(name.trim())
     let names: Vec<str> = []
     for h in w.hosts.rows.values() {
@@ -127,7 +127,7 @@ pub fn World.server_named(w: World, t: Thread, name: str) -> Result<str, str> {
 }
 
 priv fn World.list_models(mut w: World, by: Caller, a: ListModels) -> Result<str, str> needs { Change } {
-    let server = if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }
+    let server = if a.server.trim().is_empty() { "" } else { w.server_named(a.server)? }
     .Ok(w.tool_models(by, a, server))
 }
 
@@ -192,7 +192,7 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
         if !problem.is_empty() { return .Err(problem) }
     }
     let id = w.start_child(by.thread.id, .Bot, by.thread.id, ChildWork {
-        task, title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }, own_folder: a.folder == "own" || a.folder == "worktree", together: a.together, shape: a.schema.trim().clone(),
+        task, title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(a.server)? }, own_folder: a.folder == "own" || a.folder == "worktree", together: a.together, shape: a.schema.trim().clone(),
         plan: a.plan,
         role: a.role.clone(), committed: a.folder == "worktree",
     })?

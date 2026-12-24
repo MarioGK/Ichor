@@ -1,6 +1,15 @@
 /// A connected agent looks after its own service.
 namespace brain
 
+/// Ask for a standby once per release. The normal update order remains the only
+/// way to switch versions, and is sent only after all work has finished.
+pub fn World.stage_worker(mut w: World, h: Host) needs { Change } {
+    if !h.about.standby || !w.policy.updates || h.version == w.version || w.version.len() != 64 { return }
+    if (w.fleet.staged.get_cloned(h.id) ?? 0) + 1_800_000 > now() { return }
+    w.fleet.staged.insert(h.id.clone(), now())
+    let _ = w.order(h.id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone(), standby: true })
+}
+
 pub fn World.forget_server(mut w: World, id: str) needs { Change } {
     let _ = w.seen.remove("hostlog:$id")
     let _ = w.hosts.edit(id, { mut h => h.paused = true })
@@ -10,6 +19,7 @@ pub fn World.forget_server(mut w: World, id: str) needs { Change } {
     let _ = w.fleet.strained.remove(id)
     let _ = w.fleet.frozen.remove(id)
     let _ = w.fleet.behind.remove(id)
+    let _ = w.fleet.staged.remove(id)
     let _ = w.fleet.states.remove(id)
     w.touch("fleet")
     w.touch("side")
@@ -35,7 +45,9 @@ pub fn World.draw_mend(w: World, mut h: http.HtmlBuf, x: Host) needs { std.sys.C
     kit.div(mut h, "line")
     if on {
         kit.button(mut h, "mend.log", "Show its log", "list", .Plain, .Post("/fleet/${x.id}/mend/log"))
-        kit.button(mut h, "mend.restart", "Restart the agent", "reload", .Plain, .Sure { url: "/fleet/${x.id}/mend/restart", question: "Start the agent of ${x.name} again? What runs there stops, and can go on afterwards." })
+        if x.about.updates && !w.runs_on(x.id) {
+            kit.button(mut h, "mend.restart", "Restart the agent", "reload", .Plain, .Sure { url: "/fleet/${x.id}/mend/restart", question: "Restart the agent on ${x.name}? It will disconnect briefly." })
+        }
     }
     if on { kit.button(mut h, "mend.service", "Repair", "tool", .Plain, .Go("/settings/service/${x.id}")) }
     else { kit.button(mut h, "mend.line", "Repair", "tool", .Plain, .Post("/fleet/${x.id}/mend/line")) }
@@ -70,6 +82,8 @@ pub fn World.mend_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
                 return .Done
             }
             "restart" => {
+                if !x.about.updates { return .Say("An external service manages this agent.") }
+                if w.runs_on(x.id) { return .Say("Let the current work finish before restarting the agent.") }
                 let _ = w.order(x.id, .Service { what: .Restart })
                 return .Say("The agent starts again.")
             }

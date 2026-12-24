@@ -81,7 +81,8 @@ prepared() {
 
 prepare_release() {
     local v=$1 mirror=${2:-} auto=${3:-no} cost uptime status
-    own_service
+    # An agent that something else starts has nothing to do with the unit of this user.
+    if [[ ${ICHOR_SERVICE_MODE:-systemd} != keep && ${ICHOR_SERVICE_MODE:-systemd} != external ]]; then own_service; fi
     [[ $v =~ ^[a-f0-9]{64}$ && $v != "$(cat "$root/current")" ]] || exit 1
     if [[ -n $mirror ]]; then
         [[ $mirror =~ ^https://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9._/-]+)?$ ]] || exit 1
@@ -158,21 +159,53 @@ write_door() {
     echo "http://127.0.0.1:$port" > door
 }
 
+# The active agent owns the journal until it exits. Start the verified replacement
+# beside it, but let it open the journal only on a matching idle update order.
+stage_worker() {
+    local target mirror
+    target=$(head -n 1 update.stage)
+    mirror=$(sed -n 2p update.stage)
+    rm -f update.stage
+    [[ $target =~ ^[a-f0-9]{64}$ && $target != "$current" ]] || return 0
+    discard_standby
+    standby_version=$target
+    (
+        prepare_release "$target" "$mirror" no
+        prepared "$target" || exit 1
+        export ICHOR_STANDBY=1 ICHOR_VERSION="$target"
+        exec "$root/$target" run --brain "$(cat door)" --token-file "$root/token" --data "$root/data"
+    ) &
+    standby=$!
+}
+
+discard_standby() {
+    if [[ -n ${standby:-} ]]; then
+        kill -TERM "$standby" 2>/dev/null || true
+        wait "$standby" 2>/dev/null || true
+        standby=''
+    fi
+    rm -f update.ready update.start
+}
+
 run_agent() {
     cd "$root"
-    export ICHOR_UPDATE_FILE="$root/update" ICHOR_SERVICE_HOME="$root"
+    export ICHOR_UPDATE_FILE="$root/update" ICHOR_SERVICE_HOME="$root" ICHOR_CAN_STANDBY=1
+    # Not local: the trap at the end still has to know them when a command fails in here.
+    standby='' standby_version=''
+    rm -f update.stage update.ready update.start
     # The agent writes the addresses here when somebody changes them in Ichor.
     export ICHOR_ROUTES_FILE="$root/brain"
     export ICHOR_SERVICE_MODE=external
     if $offline; then export ICHOR_SERVICE_MODE=offline
+    elif [[ ${ICHOR_SERVICE:-} == keep ]]; then export ICHOR_SERVICE_MODE=keep
     elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export ICHOR_SERVICE_MODE=systemd; fi
     if [[ $ICHOR_SERVICE_MODE != external ]]; then export ICHOR_PREPARE_RELEASES=1; fi
     write_door
     if [[ $(cat door) != "$(head -n 1 brain)" ]]; then
         "$root/caddy" run --config "$root/Caddyfile" --adapter caddyfile &
         proxy=$!
-        trap 'kill "$proxy" 2>/dev/null || true' EXIT
     fi
+    trap 'discard_standby; if [[ -n ${proxy:-} ]]; then kill "$proxy" 2>/dev/null || true; fi' EXIT
     current=$(cat current)
     [[ $current == local || $current =~ ^[a-f0-9]{64}$ ]] || { echo 'The installed version is invalid.' >&2; exit 1; }
     next=$current
@@ -211,33 +244,42 @@ run_agent() {
     child=$!
     if $offline; then echo "$child" > service.pid; fi
     trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" || true; exit 0' TERM INT
-    if [[ $next != "$current" ]]; then
-        for ((n=0; n<10; n++)); do
-            sleep 1
-            if ! kill -0 "$child" 2>/dev/null; then break; fi
-        done
-        if ! kill -0 "$child" 2>/dev/null; then
-            echo 'New agent exited during startup. Restoring previous version.' >&2
-            echo 'Startup failed. Restored previous version.' > update-result
-            cp update-result problem
-            wait "$child" || true
-            export ICHOR_VERSION="$current"
-            "$root/$current" run --brain "$(cat door)" --token-file "$root/token" --data "$root/data" &
-            child=$!
-            if $offline; then echo "$child" > service.pid; fi
-        else
-            activate "$next"
-            echo 'Update installed.' > update-result
-            rm -f -- "${root:?}/${current:?}" "$root/$current.sum" problem
+    while :; do
+        if [[ $next != "$current" ]]; then
+            for ((n=0; n<10; n++)); do
+                sleep 1
+                if ! kill -0 "$child" 2>/dev/null; then break; fi
+            done
+            if ! kill -0 "$child" 2>/dev/null; then
+                echo 'New agent exited during startup. Restoring previous version.' >&2
+                echo 'Startup failed. Restored previous version.' > update-result
+                cp update-result problem
+                wait "$child" || true
+                export ICHOR_VERSION="$current"
+                "$root/$current" run --brain "$(cat door)" --token-file "$root/token" --data "$root/data" &
+                child=$!
+                if $offline; then echo "$child" > service.pid; fi
+            else
+                activate "$next"
+                echo 'Update installed.' > update-result
+                rm -f -- "${root:?}/${current:?}" "$root/$current.sum" problem
+            fi
+            current=$(cat current)
+            next=$current
         fi
-    fi
-    if $offline || [[ -n ${proxy:-} ]]; then
         while kill -0 "$child" 2>/dev/null; do
+            if [[ -s update.stage ]]; then stage_worker; fi
+            if [[ $ICHOR_SERVICE_MODE == keep && ( -f restart || -f stop ) ]]; then
+                rm -f restart
+                kill -TERM "$child" || true
+                break
+            fi
             if $offline && [[ -f restart ]]; then
                 rm -- restart
                 kill -TERM "$child" || true
                 wait "$child" || true
                 if [[ -n ${proxy:-} ]]; then kill "$proxy" || true; wait "$proxy" || true; fi
+                discard_standby
                 exec bash "$root/service" --offline --run
             fi
             if [[ -n ${proxy:-} ]] && ! kill -0 "$proxy" 2>/dev/null; then
@@ -246,7 +288,18 @@ run_agent() {
             fi
             sleep 2
         done
-    fi
+        if [[ -z $standby || ! -s update || ! -s update.ready || ! -s token ]] ||
+           [[ $(head -n 1 update) != "$standby_version" || $(cat update.ready) != "$standby_version:$standby" ]] ||
+           ! kill -0 "$standby" 2>/dev/null; then break; fi
+        wait "$child" || true
+        next=$standby_version
+        child=$standby
+        standby=''
+        rm -f update prepared
+        if $offline; then echo "$child" > service.pid; fi
+        mv update.ready update.start
+    done
+    discard_standby
     if $offline && [[ -s update || -f $unit ]] && [[ -x $root/service ]]; then
         wait "$child" || true
         if [[ -n ${proxy:-} ]]; then kill "$proxy" || true; wait "$proxy" || true; fi
@@ -259,13 +312,14 @@ run_agent() {
 # Without systemd this keeps the agent alive, for as long as the machine runs.
 keep_running() {
     cd "$root"
+    rm -f stop restart
     echo $$ > keeper.pid
     trap 'kill -TERM "$inner" 2>/dev/null || true; wait "$inner" || true; rm -f keeper.pid; exit 0' TERM INT
     while [[ -s token ]]; do
         "$root/service" --run >> agent.log 2>&1 &
         inner=$!
         wait "$inner" || true
-        [[ -s token ]] || break
+        [[ -s token && ! -f stop ]] || break
         sleep 5
     done
     rm -f keeper.pid
@@ -397,14 +451,7 @@ remove_service() {
         if ! $offline; then systemctl --user disable ichor-agent.service; fi
         rm -f -- "${unit%/*}/default.target.wants/ichor-agent.service" "$unit"
     fi
-    if [[ $1 == uninstall ]]; then
-        local artifact
-        for artifact in "$root"/*; do
-            if [[ ${artifact##*/} =~ ^[a-f0-9]{64}(\.sum)?$ && -f $artifact ]]; then rm -- "$artifact"; fi
-        done
-        rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
-        rm -f -- "$root/prepared" "$root/service.pid"
-    fi
+    if [[ $1 == uninstall ]]; then remove_files; fi
     if ! $offline; then
         systemctl --user --no-block stop ichor-agent.service
         systemctl --user daemon-reload
@@ -412,9 +459,33 @@ remove_service() {
     echo 'Removed. Data and service.env are kept.'
 }
 
+remove_files() {
+    local artifact
+    for artifact in "$root"/*; do
+        if [[ ${artifact##*/} =~ ^[a-f0-9]{64}(\.sum)?$ && -f $artifact ]]; then rm -- "$artifact"; fi
+    done
+    rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
+    rm -f -- "$root/prepared" "$root/service.pid"
+}
+
 # For provisioning a home in an offline image, never contact the host's user manager.
 if [[ ${1:-} == --offline ]]; then offline=true; shift; fi
 if [[ ${1:-} == --service ]]; then
+    if ! $offline && [[ ${ICHOR_SERVICE_MODE:-} == keep ]]; then
+        # This supervisor owns only its installation folder, never a systemd unit.
+        case ${2:-} in
+            status) echo 'Running in the background until the next machine restart. Log: agent.log' ;;
+            repair|restart)
+                [[ -f $root/service && ! -L $root/service && -s $root/current && -s $root/token ]] || exit 1
+                if [[ $2 == repair ]]; then chmod 700 "$root/service"; fi
+                touch "$root/restart" ;;
+            remove) touch "$root/stop" ;;
+            uninstall) touch "$root/stop"; remove_files ;;
+            prepare) prepare_release "$3" "${4:-}" "${5:-no}" ;;
+            *) exit 1 ;;
+        esac
+        exit 0
+    fi
     case ${2:-} in
         status) service_status ;;
         prepare) prepare_release "$3" "${4:-}" "${5:-no}" ;;
@@ -453,7 +524,7 @@ case ${1:-} in
         rm -f -- "${root:?}/token"
         case "$(service_manager)" in
             systemd) remove_service remove ;;
-            keep) stop_service ;;
+            keep) if [[ ${ICHOR_SERVICE_MODE:-} != keep ]]; then stop_service; fi ;;
         esac
         echo "The agent is stopped. Its data is still in $root/data."
         exit 0 ;;

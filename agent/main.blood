@@ -82,6 +82,7 @@ pub fn main() -> u8 {
                 }
                 .Run { brain, token_file, data } => {
                     let setup = prepare(brain, token_file, data)?
+                    wait_for_handover(setup)?
                     // Two agents in one folder would mix their journals.
                     let alone = std.sys.Fs.open("${setup.data}/lock", .ReadWriteCreate)?
                     defer std.sys.Fs.close_quiet(move alone)
@@ -126,7 +127,7 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
         let name = e.key.to_str() catch { _ => continue }
         // The agent alone reads the collector settings. Never let a terminal,
         // provider SDK or installer inherit the address or private headers.
-        if name.starts_with("OTEL_") || name.starts_with("T3CODE_OTLP_") || name == "CLAUDE_CODE_ENABLE_TELEMETRY" { continue }
+        if name == "ICHOR_STANDBY" || name.starts_with("OTEL_") || name.starts_with("T3CODE_OTLP_") || name == "CLAUDE_CODE_ENABLE_TELEMETRY" { continue }
         let value = e.value.to_str() catch { _ => continue }
         env.push("$name=$value")
     }

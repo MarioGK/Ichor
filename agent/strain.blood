@@ -155,6 +155,7 @@ pub fn machine_facts(setup: Setup) -> wire.Machine needs { std.sys.Fs, std.sys.P
     let m = wire.Machine {
         os: "linux", arch: if arch == "aarch64" { "arm64" } else { arch.clone() },
         user: output("id", ["-un"]).trim(), route: setup.brain.clone(), routes: known_routes(setup), updates: !setup.update_file.is_empty(), reaches: true,
+        standby: std.sys.Env.var("ICHOR_CAN_STANDBY") == .Some("1"),
         problem: clip((std.sys.Fs.read_text("${std.sys.Env.var("ICHOR_SERVICE_HOME") ?? "/nowhere"}/problem") ?? "").trim(), 300),
     }
     for line in read_proc("/proc/stat").lines() { if line.starts_with("cpu") && !line.starts_with("cpu ") { m.cores += 1 } }

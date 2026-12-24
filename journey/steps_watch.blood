@@ -26,6 +26,8 @@ pub fn watch_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let disk = try watch_disk(mut b, mut w)
     b.end_feature(move disk)
     b.feature("Servers often offline")
+    w.stop_spare()?
+    w.start_spare("")?
     watch_days(mut b, mut w)?
 }
 
@@ -74,24 +76,12 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.choose("host-set.weight", "Normal")?
     b.click_for("host-set.save", .Sends("/save"))?
     let _ = move_project(mut b, w)?
-    let on_spare = ""
     for host in ["Work server", "Spare server"] {
-        let other = if host == "Work server" { "Spare server" } else { "Work server" }
-        b.open("${w.origin}/fleet")?
-        b.pick("fleet.pause", other, .Text("Resume"))?
-        if host == "Spare server" {
-            begin_ready(mut b, w, "Harbor", model)?
-            b.see(host, "#thread-machine")?
-            on_spare = b.where()?
-        }
-        let _ = b.start_thread(w, "Harbor", if host == "Work server" { "Reply with the word MARINA only." } else { "Run the command sleep 240 in the foreground and wait for it to end." }, model)?
+        let task = if host == "Work server" { "Reply with the word MARINA only." } else { "Run the command sleep 240 in the foreground and wait for it to end." }
+        let _ = b.start_thread(w, "Harbor", task, model, ["--server", host.clone()])?
         b.wait_for("the chosen worker has the project", "document.querySelector('#thread-machine b')?.textContent === ${quoted(host)}")?
         if host == "Work server" { move_word(mut b, "marina")?; move_done(mut b)? }
         else { b.see("sleep 240", "item.command")? }
-        let active = b.where()?
-        b.open("${w.origin}/fleet")?
-        b.pick("fleet.pause", other, .Gone("Resume"))?
-        b.open(active)?
     }
     let busy = b.where()?
     b.open("${w.origin}/fleet")?
@@ -105,9 +95,7 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     open_server(mut b, w, "Spare server")?
     b.fill("host-set.limit", "1")?
     b.click_for("host-set.save", .Sends("/save"))?
-    b.open(on_spare)?
-    b.fill("composer.text", "Reply with the word PONTOON only.")?
-    b.click_for("composer.send", .Sends("/say"))?
+    let _ = b.start_thread(w, "Harbor", "Reply with the word PONTOON only.", model, ["--server", "Spare server"])?
     b.see("Spare server is at its turn limit (1).", ".why-waiting")?
     let queued = b.where()?
     b.open(busy)?
@@ -154,15 +142,9 @@ priv fn watch_heavy(mut b: Browser, w: World, model: str) needs { Drive } fails 
 priv fn watch_away(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The server of a thread goes away: the thread says so, and a message waits")?
     let name = "Spare server"
-    b.open("${w.origin}/fleet")?
-    b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    let host = watch_new_thread(mut b, w, "", "Reply with the word BREAKWATER only.")?
+    let _ = b.start_thread(w, "-", "Reply with the word BREAKWATER only.", "claude/${w.model(.Claude)?}", ["--server", name.clone()])?
     move_word(mut b, "breakwater")?
     let url = b.where()?
-    b.open("${w.origin}/fleet")?
-    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
-    if host != name { fail Fault.Wrong("The conversation started on $host instead of $name.") }
-    b.open(url)?
     w.stop_spare()?
     b.see("$name is restarting", "#server-away")?
     b.look("watch-away")?
@@ -192,18 +174,16 @@ priv fn watch_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     w.start_spare_on_small_disk(small)?
     b.open(w.origin)?
     open_server(mut b, w, "Spare server")?
-    b.wait_for("a disk of 300 MB that is nearly empty is fine", "/Disk/.test(document.querySelector('#host .load-bars').innerText) && !/out of disk space/.test(document.querySelector('#side .strain')?.innerText ?? '')")?
+    b.wait_for("the new worker reports its small disk with room left", "document.querySelector('#host h3')?.innerText === 'Connected' && /Disk/.test(document.querySelector('#host .load-bars')?.innerText ?? '') && !/out of disk space/.test(document.querySelector('#side .strain')?.innerText ?? '')")?
     w.fill_small_disk(270)?
     b.see("Spare server is almost out of disk space", ".side .strain")?
     b.wait_for("raised and not severe", "!document.querySelector('#side .strain').classList.contains('severe')")?
     w.fill_small_disk(290)?
-    b.wait_for("severe under five percent", "document.querySelector('#side .strain').classList.contains('severe')")?
+    b.wait_for("severe under five percent", "document.querySelector('#side .strain')?.classList.contains('severe')")?
     b.look("watch-disk")?
     w.fill_small_disk(0)?
     b.wait_for("over with enough room", "!/disk space/.test(document.querySelector('#side .strain')?.innerText ?? '')")?
     b.proves("t3.environments.pressure-warning")
-    w.stop_spare()?
-    w.start_spare("")?
 }
 
 priv fn watch_days(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

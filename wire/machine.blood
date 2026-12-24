@@ -18,6 +18,8 @@ pub struct Machine {
     pub routes: Vec<str> = [],
     /// Whether it can install another version by itself.
     pub updates: bool = false,
+    /// The supervisor can start a replacement before the current worker finishes.
+    pub standby: bool = false,
     /// Why the last update did not work, as the service of the agent says it.
     pub problem: str = "",
     /// It knows `Do.Service` and `Question.Service`, and what belongs to it.

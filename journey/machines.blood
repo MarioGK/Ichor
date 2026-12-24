@@ -47,7 +47,7 @@ pub fn caddy_here() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// The program of the installed or the second server, without the shells around it.
-priv fn World.agent_pid(w: World, data: str) -> str needs { Drive } fails { Fault } {
+pub fn World.agent_pid(w: World, data: str) -> str needs { Drive } fails { Fault } {
     let pid = move_shell(w, w.folder, "pgrep -f -- '--data $data' | while read p; do case \"$$(cat /proc/$$p/comm)\" in bash|sh|unshare) ;; *) echo $$p ;; esac; done | head -n 1")?
     if pid.is_empty() { fail Fault.Wrong("no agent runs with the folder $data") }
     pid

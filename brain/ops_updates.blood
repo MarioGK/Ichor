@@ -139,12 +139,17 @@ pub fn World.send_queued_updates(mut w: World, at: u64) needs { Change } {
     for id in w.release_queue.keys() {
         let since = w.release_queue.get_cloned(id) ?? 0
         let done = match w.hosts.find(id) { .Some(h) => h.version == w.version, .None => true }
+        // A long turn must not use up the retry window for a queued installation.
+        if !done && w.policy.updates && w.runs_on(id) {
+            if since + 60_000 <= at { w.release_queue.insert(id.clone(), at) }
+            continue
+        }
         if since + 600_000 <= at || done || !w.policy.updates {
             let _ = w.release_queue.remove(id)
             w.touch("updates")
             continue
         }
-        if !w.online(id) || w.runs_on(id) || (w.update_after.get_cloned(id) ?? 0) > at { continue }
+        if !w.online(id) || !w.fleet.streams.contains(id) || w.fleet.left.contains(id) || (w.update_after.get_cloned(id) ?? 0) > at { continue }
         let pending = false
         w.looks.for_each({ _, x => if x.host == id { pending = true } })
         if pending { continue }

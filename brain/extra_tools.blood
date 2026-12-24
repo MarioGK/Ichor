@@ -91,6 +91,7 @@ priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> n
 }
 
 priv fn World.manage_server(mut w: World, by: Caller, a: ManageServer) -> Result<str, str> needs { Change } {
+    if !w.can_manage_servers(by) { return .Err("You cannot change servers.") }
     let h = w.tool_host(by, a.server)?
     match a.action {
         "pause" | "resume" => { let _ = w.hosts.edit(h.id, { mut x => x.paused = a.action == "pause" }) }

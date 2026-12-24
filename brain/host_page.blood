@@ -115,7 +115,13 @@ pub fn World.version_words(w: World, x: Host) -> (str, bool) needs { std.sys.Clo
 
 /// A server that is always busy would never update. After half an hour it takes no new work, until it has.
 pub const DRAIN_MINUTES: u64 = 30
-pub fn World.drains(w: World, host: str) -> bool needs { std.sys.Clock } { match w.fleet.behind.get_cloned(host) { .Some(since) => since + w.fleet.drain_minutes * 60_000 <= now(), .None => false } }
+pub fn World.drains(w: World, host: str) -> bool needs { std.sys.Clock } {
+    // What runs may end first. A server that only has a terminal open goes on taking work.
+    if w.release_queue.contains(host) && w.runs_on(host) { return true }
+    // Managed agents may be configured for preparation only. Do not strand work on those servers.
+    if w.prepares.contains(host) && !w.track.switched { return false }
+    match w.fleet.behind.get_cloned(host) { .Some(since) => since + w.fleet.drain_minutes * 60_000 <= now(), .None => false }
+}
 
 /// Once a second: since when servers are behind. Every five minutes: who is online.
 pub fn World.tick_hosts(mut w: World) needs { Change } {
@@ -361,6 +367,7 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
             if !w.policy.updates { return .Some(.Say("Updates disabled by ${w.policy.organization}.")) }
             if w.version.len() != 64 || x.version == w.version { return .Some(.Say("It has the version of this Ichor.")) }
             if !w.online(id) { return .Some(.Say("The server is offline. Ichor will try when it reconnects.")) }
+            if w.runs_on(id) { w.stage_worker(x) }
             w.release_queue.insert(id.clone(), now())
             w.send_queued_updates(now())
             w.touch("host:$id")
@@ -381,7 +388,7 @@ pub fn plain_host_address(text: str) -> bool {
     true
 }
 
-priv fn count_chars(text: str) -> u64 {
+pub fn count_chars(text: str) -> u64 {
     let n: u64 = 0
     for _ in text.chars() { n += 1 }
     n
