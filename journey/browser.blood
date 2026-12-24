@@ -33,6 +33,10 @@ pub struct Browser {
     priv moved: bool = false,
     /// The URL reported by Chrome when a link opens a new window.
     pub opened_url: str = "",
+    /// When a step needs to see the content of a new tab, let it finish loading before closing it.
+    priv watched_url: str = "",
+    priv watched_title: str = "",
+    priv watched_tab: str = "",
     priv address: str = "",
     /// The page itself, not a frame in it.
     priv frame: str = "",
@@ -348,9 +352,15 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             // The page stands still until the dialog is answered, so nobody waits for this call.
             let _ = b.send("Page.handleJavaScriptDialog", "{\"accept\":$yes}")?
         }
-        "Target.targetCreated" => {
+        "Target.targetCreated" | "Target.targetInfoChanged" => {
             let t = p.field("targetInfo")?
-            if t.str_or("type", "")? == "page" && t.opt_str("openerId")?.is_some() {
+            if t.str_or("type", "")? != "page" { return }
+            if !b.watched_url.is_empty() {
+                if t.str_or("url", "")? == b.watched_url && t.str_or("targetId", "")? != b.page {
+                    b.watched_title = t.str_or("title", "")?
+                    b.watched_tab = t.str_or("targetId", "")?
+                }
+            } else if method == "Target.targetCreated" && t.opt_str("openerId")?.is_some() {
                 b.moved = true
                 let _ = b.send("Target.closeTarget", "{\"targetId\":\"${t.str_or("targetId", "")?}\"}")?
             }
@@ -865,6 +875,19 @@ pub fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fa
     b.sent = []
     b.asked = []
     b.moved = false
+}
+
+/// Check the actual page title set by a new tab after it renders, including links with rel=noopener.
+pub fn Browser.check_tab(mut b: Browser, control: str, url: str, title: str) needs { Drive } fails { Fault } {
+    b.watched_url = url.clone()
+    b.watched_tab = ""
+    b.watched_title = ""
+    defer { b.watched_url = "" }
+    b.click(control)?
+    let end = ticks() + b.patience_ms
+    while b.watched_title != title && ticks() < end { let _ = b.listen(50)? }
+    if !b.watched_tab.is_empty() { let _ = b.call("Target.closeTarget", "{\"targetId\":${quoted(b.watched_tab)}}")? }
+    if b.watched_title != title { fail Fault.Wrong("The tab for $url has title '${b.watched_title}', expected '$title'.") }
 }
 
 /// A field that changed the page without a request has done its work too, for example a filter.
