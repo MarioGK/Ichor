@@ -41,10 +41,10 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     let slot = if !prefill_text.is_empty() { "link" } else if group.is_empty() { project.clone() } else { group.clone() }
     let scope_id = match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() }
     let draft = if q.is_guest { "draft:$thread:${person_key(q.user)}" } else { "draft:$thread:$slot" }
-    let form: Vec<(str, str)> = [("data-dictionary", if q.is_guest { "" } else { w.pref(.Project(scope_id), "dictionary") }), ("class", "composer"), ("data-draft", draft.clone()), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone())]
+    let form: Vec<(str, str)> = [("data-dictionary", if q.is_guest { "" } else { w.pref(.Project(scope_id.clone()), "dictionary") }), ("class", "composer"), ("data-draft", draft.clone()), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone())]
     if q.is_guest { form.append_move([("data-room-suggest", "/rooms/$thread/suggest"), ("data-suggest", "off"), ("method", "post"), ("action", url.clone())]) }
     else {
-        form.push(("data-scope", scope_id.clone()))
+        form.push(("data-scope", scope_id))
         form.append_move(w.composer_marks(q, draft))
     }
     kit.open(mut h, "form", form)
