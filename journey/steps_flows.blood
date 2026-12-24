@@ -172,7 +172,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("flows.channel", "harbor")?
     b.fill("flows.run", first.replace("$list/run/", ""))?
     b.fill("flows.signal", "\"rising\"")?
-    b.click_for("flows.signal", .Text("Signal sent."))?
+    b.click_for("flows.send", .Text("Signal sent."))?
     b.open("${w.origin}/asks")?
     b.see("Open the pier?")?
     b.fill("flows.kind", "Safety")?

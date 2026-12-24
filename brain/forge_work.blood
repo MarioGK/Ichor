@@ -666,6 +666,7 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
 }
 
 priv fn host_of_job(j: ForgeJob) -> str {
+    if j.work is .Workflow(f) { return f.host.clone() }
     match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
 }
 

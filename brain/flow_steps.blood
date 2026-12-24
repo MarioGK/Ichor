@@ -2,6 +2,7 @@ namespace brain
 
 @derive(std.Json)
 pub struct FlowOptions {
+    pub checkout: str = "", pub effort: str = "",
     pub brief: str = "", pub model: str = "", pub project: str = "", pub base: str = "", pub mode: str = "", pub plan: bool = false,
     pub title: str = "", pub choices: Vec<str> = [], pub reason: bool = false, pub kind: str = "", pub links: Vec<str> = [],
     pub timeout: u64 = 0, pub quiet: u64 = 0, pub channel: str = "", pub ms: u64 = 0,
@@ -83,11 +84,16 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
                 } }
                 if o.brief.trim().is_empty() { s.error = "An agent needs instructions." }
                 if s.error.is_empty() {
-                    s.thread = w.create_thread(n)
-                    w.set_pref(.Thread(s.thread.clone()), "start.base", o.base)
-                    let schema = flow_json(s.options, "returns")
-                    let brief = if schema == "null" { o.brief.clone() } else { "${o.brief}\n\nEnd with JSON only, matching this schema: $schema" }
-                    w.say(s.thread, .Noe, "", brief, [])
+                    n.effort = o.effort.clone()
+                    match w.schedule_thread(n, o.checkout, o.base) {
+                        .Err(why) => { s.error = why.clone() }
+                        .Ok(id) => {
+                            s.thread = id.clone()
+                            let schema = flow_json(s.options, "returns")
+                            let brief = if schema == "null" { o.brief.clone() } else { "${o.brief}\n\nEnd with JSON only, matching this schema: $schema" }
+                            w.say(s.thread, .Noe, "", brief, [])
+                        }
+                    }
                 }
             }
         }
@@ -157,7 +163,7 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
                             s.tries += 1
                             w.say(s.thread, .Noe, "", "The previous turn failed. Try again. ${o.brief}", [])
                         } else { s.error = "Agent stopped. ${t.error}" }
-                    } else if schema == "null" || at >= t.ended + std.num.min(o.quiet, 31_536_000_000) {
+                    } else if at >= t.ended + std.num.min(o.quiet, 31_536_000_000) {
                         let answer = w.last_answer(s.thread, t.id)
                         if schema == "null" { flow_step_done(mut s, "{\"value\":${std.json.encode(answer)},\"thread\":${std.json.encode(s.thread)}}") }
                         else { s.value = answer; s.state = "validate"; r.state = "running" }

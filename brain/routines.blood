@@ -212,7 +212,7 @@ priv fn World.ask_checks(mut w: World) needs { Change } {
         if host.is_empty() { continue }
         if host != r.check_host { let _ = w.routines.edit(r.id, { mut x => x.check_host = host.clone() }) }
         let place: wire.Place = match w.projects.find(r.project) {
-            .Some(p) => .Project { project: p.id.clone(), thread: r.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: "noe/${r.id}" }
+            .Some(p) => .Project { project: p.id.clone(), thread: r.id.clone(), url: p.url.clone(), base: if r.options.base.is_empty() { p.base.clone() } else { r.options.base.clone() }, branch: "noe/${r.id}" }
             .None => .Scratch { thread: r.id.clone() }
         }
         w.look(host, place, .Run { command: r.check.clone(), seconds: 120 }, part)
@@ -299,9 +299,13 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
         }
         n.effort = r.options.effort.clone()
         n.mode = r.options.mode.clone()
-        let made = w.create_thread(n)
-        w.set_pref(.Thread(made.clone()), "start.base", r.options.base)
-        made
+        match w.schedule_thread(n, r.options.checkout, r.options.base) {
+            .Ok(made) => made.clone()
+            .Err(problem) => {
+                w.keep_run(id, Run { at, why: why.clone(), note: problem.clone(), failed: true })
+                return ""
+            }
+        }
     }
     let text = r.instructions.clone()
     if !more.is_empty() { text.push("\n\n---\n\n$more") }
@@ -668,6 +672,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !why.is_empty() { return .Say(why) }
             let thread = w.start_routine(first, "hand", "")
             if thread.is_empty() && r.learns { return .Say("Nothing came back three times yet, so there is nothing to learn.") }
+            if thread.is_empty() { return .Go("/routines/$first") }
             return .Go("/t/$thread")
         }
         "pause" => {
