@@ -99,7 +99,8 @@ a.g-quest:hover { border-color: var(--line-hover); }
 .g-god[data-mood="waits"]::after { padding: 2px; background: var(--ask); }
 .g-god[data-mood="rests"]::before { opacity: 0; }
 .g-god[data-mood="rests"]::after { background: var(--line-strong); }
-.g-god[data-mood="rests"] > * { opacity: .8; }
+/* Letters stay readable */
+.g-god[data-mood="rests"] > img { opacity: .8; }
 .g-god.small { width: 28px; height: 28px; } .g-god.small > b { font-size: 14px; }
 @property --g-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes g-turn { to { --g-turn: 360deg; } }

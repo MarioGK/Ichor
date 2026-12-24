@@ -510,7 +510,7 @@ t3.appearance.color-mode	proven	Light, dark or system mode	System, Light or Dark
 t3.appearance.composer-context	proven	Keep branch controls below the composer	Default off: branch and worktree controls stay visible below the composer after the thread has started; otherwise only before the first message.
 t3.appearance.contrast	proven	Contrast of colors and borders	Slider from 50 to 200 percent, default 100, for text, colors and borders of the whole interface. Reset button.
 t3.appearance.density-touch	proven	Sizes for touch and small screens	Targets grow on touch screens, text fields use 16 px so a phone does not zoom, sheets replace side panels.
-t3.appearance.effort-display	open	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
+t3.appearance.effort-display	proven	Effort as a word or bars	The level of the model of the god shows as its name (default) or as bars.
 t3.appearance.environment-badge	proven	Mark of a test version	Nightly and development builds are told apart in the sidebar head by artwork, a version pill or nothing.
 t3.appearance.font-code	proven	Font and size of code	Monospace font and size 10 to 18, default 12.5, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
 t3.appearance.font-interface	proven	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 14, with preview.
@@ -539,7 +539,7 @@ t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or cho
 t3.appearance.theme-search	dropped	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
 t3.appearance.theme-server-default	proven	Default theme for all clients	ichor theme set <id>, or the menu of a theme, sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show tells it.
 t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
-t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
+t3.appearance.thread-details-items	proven	Choose what thread details show	List of items to show, hide and reorder by dragging: server, folder, open the files, actions, branch, Git, repositories, changes, programs with a port, routines, related threads, limits of the plan, memory of the model, load of the server.
 t3.appearance.time-format	proven	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
 t3.appearance.word-wrap	proven	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
 t3.approval.card	dropped	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.

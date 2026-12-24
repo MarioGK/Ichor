@@ -69,6 +69,10 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 priv fn look_again(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 15_000
     b.size(1280, 800)?
+    b.media([])?
+    b.open("about:blank")?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
+    for path in ["/settings/look/usual", "/settings/look/theme/ichor/use"] { let _ = w.direct(by_cookie(w.cookie), .Post, path, "")? }
     b.open("${w.origin}/settings/look")?
 }
 
@@ -112,6 +116,8 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("a question is a diamond in the menu", "getComputedStyle(document.querySelector('#side .dot.ask')).rotate === '45deg'")?
     b.open("${w.origin}/t/$LOOK_THREAD?panel=details")?
     b.wait_for("what failed is a triangle", "(e => e && getComputedStyle(e).clipPath.startsWith('polygon'))(document.querySelector('#details .dot.bad'))")?
+    // The panel stays shut for the steps after this one.
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=off")?
     b.open("${w.origin}/settings/look")?
     token_is(mut b, "accent", "#ff4d5e")?
     for mode in ["Dark", "Light"] {
@@ -126,10 +132,10 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("signs for a dark and a light tab strip", "[...document.querySelectorAll('link[rel=\"icon\"]')].map(e => e.href.includes('light') + e.media).join() === 'false(prefers-color-scheme: dark),true(prefers-color-scheme: light)'")?
     b.choose("look.mode", "Dark")?
     look_kept(mut b)?
-    b.open("${w.origin}/settings/people")?
-    b.fill("settings.email", "journey@example.com")?
-    b.click_for("settings.add", .Text("Enter a different email address."))?
-    b.wait_for("words with the triangle, and not in crimson", "(e => { const sign = getComputedStyle(e, '::before'); return sign.maskImage.includes('svg') && sign.width === '11px' && getComputedStyle(e).color === 'rgb(255, 139, 77)' })([...document.querySelectorAll('.wrong')].find(e => e.textContent.includes('different')))")?
+    b.open("${w.origin}/settings/terminal")?
+    b.fill("terminal-look.size", "21")?
+    b.click_for("terminal-look.save", .Text("The size goes from 8 to 20."))?
+    b.wait_for("words with the triangle, and not in crimson", "(e => { const sign = getComputedStyle(e, '::before'); return sign.maskImage.includes('svg') && sign.width === '11px' && getComputedStyle(e).color === 'rgb(255, 139, 77)' })([...document.querySelectorAll('.wrong')].find(e => e.textContent.includes('from 8 to 20')))")?
     b.look("brand-wrong")?
 }
 
