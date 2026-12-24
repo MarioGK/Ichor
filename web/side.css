@@ -139,5 +139,4 @@ html[data-dragging], html[data-dragging] * { cursor: grabbing !important; user-s
 /* Gone, it leaves its room to the title. */
 .title-said.over { animation: said-over .3s 8s forwards; }
 @keyframes said-over { to { opacity: 0; visibility: hidden; max-width: 0; margin-left: -8px; } }
-.home-first { justify-content: center; margin: -6px 0 12px; }
 .name.retitling { font-style: italic; color: var(--faint); }

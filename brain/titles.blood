@@ -25,12 +25,3 @@ pub fn World.first_project(w: World, q: Req, group: str) -> str {
     let last = w.pref(.Person(q.user.clone()), "home.project.${workspace_key(q.workspace)}")
     match w.projects.find(last) { .Some(p) => if p.archived || p.workspace != q.workspace { "" } else { last }, .None => "" }
 }
-
-/// Home without any project, in the place of `World.project_picker`: how to get one, or to begin without.
-pub fn home_first(mut h: http.HtmlBuf) {
-    kit.div(mut h, "line home-first")
-    kit.elem(mut h, "span", [("class", "muted")], "What should we work on?")
-    kit.button(mut h, "home.add-project", "Add project", "folder/teal", .Plain, .Go("/p"))
-    kit.button(mut h, "home.no-project", "Start without a project", "chat/blue", .Ghost, .Here("document.querySelector('#composer [name=text]').focus()"))
-    kit.end(mut h)
-}
