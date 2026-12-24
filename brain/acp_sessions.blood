@@ -127,7 +127,7 @@ pub fn World.acp_act(mut w: World, q: Req, host: Host, p: wire.Provider) -> Repl
             shelf.busy = true
             let cursor = if more { shelf.next.clone() } else { "" }
             w.acp_shelves.insert(key.clone(), move shelf)
-            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Sessions { url, cursor } }, "acp-sessions:$key")
+            w.look(host.id, .Packs, .Program(.Acp { provider: p.name(), work: .Sessions { url, cursor } }), "acp-sessions:$key")
             w.touch("providerone:$key")
             .Done
         }
@@ -140,22 +140,22 @@ pub fn World.acp_act(mut w: World, q: Req, host: Host, p: wire.Provider) -> Repl
             }
             let .Some(session) = one else { return .Say("List the sessions again.") }
             if q.at(6) == "delete" {
-                w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Delete { session: session.id.clone() } }, "acp-delete:$key/${session.id}")
+                w.look(host.id, .Packs, .Program(.Acp { provider: p.name(), work: .Delete { session: session.id.clone() } }), "acp-delete:$key/${session.id}")
                 return .Say("Deleting it…")
             }
             if q.at(6) != "import" { return .Missing }
             let part = "acp-load:${new_id("im")}"
             w.acp_imports.insert(part.clone(), AcpImport { host: host.id.clone(), provider: p.clone(), session: session.clone(), project, workspace: q.workspace.clone(), user: q.user.clone() })
-            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Load { session: session.id.clone(), folder: session.folder.clone() } }, part)
+            w.look(host.id, .Packs, .Program(.Acp { provider: p.name(), work: .Load { session: session.id.clone(), folder: session.folder.clone() } }), part)
             .Say("Reading the session…")
         }
         "services" => {
-            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Services }, "acp-services:$key")
+            w.look(host.id, .Packs, .Program(.Acp { provider: p.name(), work: .Services }), "acp-services:$key")
             .Say("Asking the agent…")
         }
         "service" => w.acp_service_act(q, p)
         "logout" => {
-            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .SignOut }, "acp-logout:$key")
+            w.look(host.id, .Packs, .Program(.Acp { provider: p.name(), work: .SignOut }), "acp-logout:$key")
             .Say("Signing out…")
         }
         _ => .Missing

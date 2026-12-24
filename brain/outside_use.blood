@@ -108,7 +108,7 @@ pub fn World.read_outside(mut w: World) needs { Change } {
     let (_, allowed) = w.outside_consent()
     if allowed.is_empty() { return }
     w.outside_asked = now()
-    for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { w.look(h.id, .Packs, .History { programs: allowed.clone(), days: w.outside_days() }, "outside:${h.id}") } }
+    for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { w.look(h.id, .Packs, .Program(.History { programs: allowed.clone(), days: w.outside_days() }), "outside:${h.id}") } }
 }
 
 pub fn World.outside_said(mut w: World, part: str, answer: Answer) needs { Change } {
@@ -127,7 +127,7 @@ pub fn World.outside_said(mut w: World, part: str, answer: Answer) needs { Chang
         o.rows.push(wire.Past { provider: short(r.provider, 40), session: short(r.session, 100), day: bounded(r.day), speed: short(r.speed, 20), last: bounded(r.last), used: used[0].clone() })
     }
     w.set_pref(.Host(host.clone()), FOUND, std.json.encode(o))
-    if found.more { w.look(host, .Packs, .History { programs: w.outside_consent().1, days: w.outside_days() }, part) }
+    if found.more { w.look(host, .Packs, .Program(.History { programs: w.outside_consent().1, days: w.outside_days() }), part) }
 }
 
 /// Every half hour.

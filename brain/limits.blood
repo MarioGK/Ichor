@@ -382,7 +382,7 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
     if w.may_use_servers(workspace) {
         let ready: Vec<str> = []
         for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { ready.push(h.id.clone()) } }
-        for id in ready { w.look(id, .Packs, .Quotas, "limits-host:$id") }
+        for id in ready { w.look(id, .Packs, .Program(.Quotas), "limits-host:$id") }
     }
     let hosts = w.text_hosts("")
     for a in w.limit_addresses(workspace) {

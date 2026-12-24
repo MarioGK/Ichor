@@ -113,7 +113,7 @@ fn World.use_saved_reset(mut w: World, q: Req) -> Reply needs { Change } {
             let pref = "limits.claim.${reset_version(c)}"
             let key = w.pref_or(of, pref, random_hex(16))
             let host = source.host.clone()
-            let what = wire.Question.Reset { provider: c.provider.clone(), credit: c.id.clone(), key: key.clone() }
+            let what = wire.Question.Program(.Reset { provider: c.provider.clone(), credit: c.id.clone(), key: key.clone() })
             if c.provider == .Claude {
                 let hosts = w.text_hosts("")
                 if hosts.is_empty() { return .Say("No server is connected right now.") }

@@ -36,22 +36,22 @@ priv fn read_plan(crew: Crew, provider: wire.Provider) needs { std.sys.Process, 
 }
 
 /// Questions about the programs of the providers and not about a folder.
-pub fn asks_programs(what: wire.Question) -> bool { what is .Offers { .. } || what is .Quotas || what is .Reset { .. } }
+pub fn asks_programs(what: wire.Question) -> bool { what is .Program(.Offers { .. }) || what is .Program(.Quotas) || what is .Program(.Reset { .. }) }
 
 pub fn ask_programs(crew: Crew, what: wire.Question) -> str needs { Outbox, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     match what {
-        .Offers { every, only_every } => {
+        .Program(.Offers { every, only_every }) => {
             crew.look_every.store(every, .Release)
             if only_every { return "" }
             let _ = probe_again(crew)
             if Outbox.is_open() { Outbox.greet(greeting(crew)) }
             ""
         }
-        .Quotas => {
+        .Program(.Quotas) => {
             for p in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity] { read_plan(crew, p) }
             std.json.encode(crew.plans.with({ mut p => wire.Plans { quotas: p.quotas.clone(), credits: p.credits.clone() } }))
         }
-        .Reset { provider, credit, key } => {
+        .Program(.Reset { provider, credit, key }) => {
             if provider != .Codex { fail Refused { text: "Only Codex can use a saved reset from here." } }
             let said = codex_reset(crew.setup, credit, key)?
             read_plan(crew, provider)

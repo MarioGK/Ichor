@@ -351,7 +351,7 @@ pub fn World.look_at_models(mut w: World) -> Reply needs { Change } {
     let n: u64 = 0
     for h in w.hosts.rows.values() {
         if !w.online(h.id) || !w.host_ready(h.id) { continue }
-        w.look(h.id, .Packs, .Offers { every: w.look_every() }, "offers:${h.id}")
+        w.look(h.id, .Packs, .Program(.Offers { every: w.look_every() }), "offers:${h.id}")
         n += 1
     }
     if n == 0 { .Say("No server is connected right now.") } else { .Say("$n ${if n == 1 { "server looks" } else { "servers look" }} at the programs now.") }
@@ -362,5 +362,5 @@ priv fn World.look_every(w: World) -> u64 { std.num.parse_u64(w.pref_or(.Workspa
 /// An agent forgets the interval when it starts again, so it hears it after each greeting that comes without one.
 pub fn World.tell_interval(mut w: World, host: str) needs { Change } {
     let part = "offers:$host"
-    if w.online(host) && w.host_ready(host) { w.look(host, .Packs, .Offers { every: w.look_every(), only_every: true }, part) }
+    if w.online(host) && w.host_ready(host) { w.look(host, .Packs, .Program(.Offers { every: w.look_every(), only_every: true }), part) }
 }

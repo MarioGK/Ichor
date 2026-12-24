@@ -573,7 +573,7 @@ pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: s
     if host.programs.is_empty() || !w.online(host.id) { return .Say("${host.name} is not connected, or runs an older version of Noe.") }
     let part = if what == "cancel" { "setup-cancel:${host.id}" } else { setup_part(host.id, p) }
     let _ = w.seen.remove(part)
-    w.look(host.id, .Packs, .SetUp { provider: p.name(), what: what.clone() }, part)
+    w.look(host.id, .Packs, .Program(.SetUp { provider: p.name(), what: what.clone() }), part)
     w.touch("providerone:${host.id}/${p.name()}")
     .Done
 }
@@ -581,7 +581,7 @@ pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: s
 pub fn World.check_providers(mut w: World, host: Host) -> Reply needs { Change } {
     if !w.online(host.id) { return .Say("${host.name} is not connected.") }
     if host.programs.is_empty() { return .Say("${host.name} runs an older version of Noe. It checks by itself every five minutes.") }
-    w.look(host.id, .Packs, .Probe, "probe:${host.id}")
+    w.look(host.id, .Packs, .Program(.Probe), "probe:${host.id}")
     .Say("Checking ${host.name}…")
 }
 

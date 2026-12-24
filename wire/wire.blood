@@ -192,12 +192,35 @@ pub enum AgentTask {
     ImportSessions { root: str = "", projects: Vec<str> = [], already: Vec<str> = [] },
 }
 
+/// Questions about the programs of the providers.
+@derive(std.Json)
+pub enum ProgramTask {
+    /// Looks at the programs of the providers now: versions, sign-ins and models. The news come as a new `Said.Hello`.
+    /// From then on the agent looks again every so many seconds, or never with 0. `only_every` changes that alone.
+    Offers { every: u64 = 300, only_every: bool = false },
+    /// Asks the programs now what is left of their plans. The answer is `Plans`.
+    Quotas,
+    /// What these programs used outside of Noe, by the names of the providers. The answer is `PastUse`.
+    History { programs: Vec<str>, days: u64 = 92 },
+    /// Uses one saved reset of a plan. The same `key` never uses a second one. The answer is what the provider said.
+    Reset { provider: Provider, credit: str, key: str },
+    /// Sessions and services of an agent that speaks ACP. See `provider.blood`.
+    Acp { provider: str, work: AcpWork },
+    /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
+    /// right now. The answer comes when it is done.
+    SetUp { provider: str, what: str, binary: str = "" },
+    /// Looks again at what this server can run. The answer comes when it is done and the brain knows the result.
+    Probe,
+}
+
 /// Keep the generated JSON reader small enough for the native compiler: Blood 0.0.19 builds an enum like this with 33
 /// variants, and with 34 it stops with "inconsistent unit input". `blood check` does not see that. New questions go into a
 /// group such as `AgentTask`.
 @derive(std.Json)
 pub enum Question {
     Agent(AgentTask),
+    /// The programs of the providers.
+    Program(ProgramTask),
     /// Names in a folder. The answer is `Vec<Entry>`.
     List { path: str },
     Read { path: str },
@@ -251,15 +274,6 @@ pub enum Question {
     Compose { kind: str, url: str, key: str = "", model: str = "", prompt: str = "" },
     /// Ends the program of a thread that listens on this port.
     StopPort { thread: str, port: u64 },
-    /// Looks at the programs of the providers now: versions, sign-ins and models. The news come as a new `Said.Hello`.
-    /// From then on the agent looks again every so many seconds, or never with 0. `only_every` changes that alone.
-    Offers { every: u64 = 300, only_every: bool = false },
-    /// Asks the programs now what is left of their plans. The answer is `Plans`.
-    Quotas,
-    /// What these programs used outside of Noe, by the names of the providers. The answer is `PastUse`.
-    History { programs: Vec<str>, days: u64 = 92 },
-    /// Uses one saved reset of a plan. The same `key` never uses a second one. The answer is what the provider said.
-    Reset { provider: Provider, credit: str, key: str },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
@@ -272,13 +286,6 @@ pub enum Question {
     Compare { ask: Compare },
     /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
     Publish { ask: Publish },
-    /// Sessions and services of an agent that speaks ACP. See `provider.blood`.
-    Acp { provider: str, work: AcpWork },
-    /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
-    /// right now. The answer comes when it is done.
-    SetUp { provider: str, what: str, binary: str = "" },
-    /// Looks again at what this server can run. The answer comes when it is done and the brain knows the result.
-    Probe,
 }
 
 pub const AT_WORK: str = "The bot works in this folder."

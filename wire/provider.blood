@@ -100,7 +100,7 @@ pub struct SignInWay { pub id: str, pub name: str = "", pub about: str = "", pub
 @derive(std.Json, std.Eq)
 pub struct Service { pub id: str, pub api: str = "", pub url: str = "", pub headers: Vec<Pair> = [], pub off: bool = false }
 
-/// What a person does with the sessions and services of an agent that speaks ACP, for `Question.Acp`.
+/// What a person does with the sessions and services of an agent that speaks ACP, for `ProgramTask.Acp`.
 @derive(std.Json)
 pub enum AcpWork {
     /// Its sessions, page by page. With `url` only those in a folder of that Git repository. The answer is `AcpSessions`.

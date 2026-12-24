@@ -199,7 +199,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .Ask { place, what } => {
             // What is stopped waits in the same line, so this does not queue.
-            if what is .SetUp { provider, what: how, .. } && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
+            if what is .Program(.SetUp { provider, what: how, .. }) && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
@@ -239,7 +239,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
 }
 
 priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std.sys.Fs } {
-    let long = match work { .Ask { what, .. } => what is .SetUp { .. }, _ => false }
+    let long = match work { .Ask { what, .. } => what is .Program(.SetUp { .. }), _ => false }
     if (if long { crew.setups.try_send(move work) } else { crew.asks.try_send(move work) }) is .Ok(_) { return }
     Report.say(.Answer { order: id.clone(), error: "The server could not accept this request. Try again." })
     close_question(crew.setup, id)
