@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, golive-release-build]
   pull_request:
-    branches: [main]
+    branches: [main, golive-release-build]
   workflow_dispatch:
 
 permissions:
@@ -83,7 +83,7 @@ jobs:
           path: out/ichor-*
 
   brain:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/golive-release-build' && github.event_name == 'push'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
@@ -109,7 +109,7 @@ jobs:
 
   release:
     needs: [checks, test, agent]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/golive-release-build' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -126,4 +126,4 @@ jobs:
           cd out
           sha256sum ichor-* > SHA256SUMS
           gh release create "agent-$GITHUB_SHA" --target "$GITHUB_SHA" --title "Agent ${GITHUB_SHA:0:12}" \
-            --notes "Ichor agents for $GITHUB_SHA" ichor-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../web/agent.sh ../install/ichor.sh
+            --notes "Ichor agents for $GITHUB_SHA" --prerelease ichor-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../web/agent.sh ../install/ichor.sh
