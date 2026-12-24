@@ -68,7 +68,7 @@ body[data-low-power="on"] *, body[data-low-power="on"] *::before, body[data-low-
 /* Voice read-aloud floating bar */
 .voice-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 68px; z-index: 55; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 10px 28px var(--shade); max-width: calc(100vw - 24px); }
 .voice-bar select.quiet { width: auto; min-height: 30px; }
-[data-c="composer.dictate"].active { color: var(--bad); }
+[data-c="composer.dictate"].active { color: var(--accent); }
 
 /* QR video preview */
 .qr-video { width: 100%; max-height: 260px; border-radius: 8px; background: #000; object-fit: cover; }

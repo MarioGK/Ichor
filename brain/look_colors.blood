@@ -146,7 +146,7 @@ pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wi
         if accent is .Some(a) {
             let shown = readable(a, [page], ink, 3.0)
             let made: Option<Rgb> = match t.name {
-                "accent" | "on" => .Some(shown)
+                "accent" | "accent-deep" | "on" => .Some(shown)
                 "accent-hover" => .Some(mix_colors(shown, ink, 0.25))
                 "accent-ink" => .Some(ink_on(shown))
                 "link" => .Some(readable(a, backs, ink, 4.6))
@@ -158,7 +158,7 @@ pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wi
                 continue
             }
         }
-        if own && t.name != "screen-cursor" && t.name != "accent-ink" {
+        if own && t.name != "screen-cursor" && t.name != "accent-ink" && t.name != "accent-deep" {
             let gray = high - low < 46.0
             let now = if gray { mix_colors(page, ink, std.f64.clamp((c.g - base.g) / span, 0.0, 1.0)) } else { c }
             if !is_quiet(t.name) { now = readable(now, backs, ink, 4.6) }
@@ -172,7 +172,7 @@ pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wi
 /// Black or white, whatever is read better on this color.
 priv fn ink_on(c: Rgb) -> Rgb {
     let white = Rgb { r: 255.0, g: 255.0, b: 255.0 }
-    let dark = Rgb { r: 0.0, g: 21.0, b: 46.0 }
+    let dark = Rgb { r: 11.0, g: 5.0, b: 6.0 }
     if contrast_of(white, c) >= contrast_of(dark, c) { white } else { dark }
 }
 
@@ -186,7 +186,7 @@ priv fn with_contrast(list: Vec<wire.Pair>, contrast: f64) -> Vec<wire.Pair> {
     for p in list {
         let line = is_line(p.name)
         let c = read_color(p.value)
-        if (is_quiet(p.name) && !line) || p.name == "accent" || p.name == "on" || c.is_none() {
+        if (is_quiet(p.name) && !line) || p.name == "accent" || p.name == "accent-deep" || p.name == "accent-hover" || p.name == "on" || c.is_none() {
             out.push(p.clone())
             continue
         }

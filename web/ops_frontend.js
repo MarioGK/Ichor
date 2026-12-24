@@ -2,7 +2,7 @@
 // rules reach the page; no imports, scripts, URLs or generated content.
 (() => {
   const key = 'noe.frontend'
-  const tokens = new Set(['--bg', '--side-bg', '--card', '--raised', '--active', '--line', '--line-strong', '--line-hover', '--line-bright', '--text', '--soft', '--muted', '--faint', '--accent', '--accent-ink', '--accent-hover'])
+  const tokens = new Set(['--bg', '--side-bg', '--card', '--raised', '--active', '--line', '--line-strong', '--line-hover', '--line-bright', '--text', '--soft', '--muted', '--faint', '--accent', '--accent-deep', '--accent-ink', '--accent-hover'])
   // CSSOM expands shorthands before the allowlist is applied.
   const sizes = new Set(['row-gap', 'column-gap', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
     'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'font-size', 'line-height'])

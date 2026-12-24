@@ -55,6 +55,8 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Colors.** Noe has a black mode, a light mode and themes, so a style never has a color of its own. The names are at the top of `web/noe.css`, each with its value on white and on black, and `var(--name)` is all that a feature writes:
 
+- **Crimson is the color of the brand, and there is no blue accent.** `--accent` is for words, lines, rings and dots. A filled surface is `--accent-deep` with `--accent-ink` on it, and `--accent-hover` under the pointer. `--glow` is its light, for example `box-shadow: 0 0 7px var(--glow)`, and only something that lives has it: work that runs, the field that has the focus.
+- **What went wrong is never crimson.** It is ember, `--bad`, and it always has words and the triangle: `kit.badge(.Bad, ...)`, `kit.dot(.Bad, ...)`, `.wrong`, `.toast.bad` and `.note.bad` have it by themselves, anything else takes `mask: var(--sign-wrong) center / contain no-repeat`. "Needs you" is `--ask`, gold, with a diamond as its dot. Delivered is `--good`.
 - Surfaces from the page up: `--bg`, `--card`, `--raised` (pointer on a row), `--active` (chosen or pressed), `--chosen` (a card that is open beside). Behind a dialog: `--shade`.
 - Lines: `--line`, `--line-strong` (around controls), `--line-hover`. Words: `--text`, `--soft`, `--muted`, `--faint`. Links in texts: `--link`.
 - Controls: `--accent` with `--accent-ink` on it, `--on` and `--off` with `--knob` for switches, `--quiet` for a dot or bar that says nothing.

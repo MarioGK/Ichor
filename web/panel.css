@@ -22,7 +22,7 @@
 .ptab a span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .ptab a small { color: var(--faint); font-size: 11.5px; }
 .ptab.passing a span { font-style: italic; }
-.ptab.unsaved a span::after { content: " •"; color: var(--busy); }
+.ptab.unsaved a span::after { content: " •"; color: var(--soft); }
 .ptab[data-shown="true"] { background: var(--active); }
 .ptab .close { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 3px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--faint); cursor: pointer; }
 .ptab .close:hover { background: var(--raised); color: var(--text); }

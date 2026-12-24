@@ -16,7 +16,7 @@
 .git-files { display: grid; }
 .panel .git-file { flex-wrap: nowrap; gap: 8px; min-height: 34px; margin-block: 0; border-top: 1px solid var(--line); }
 .git-box { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--accent-ink); font-size: 13px; line-height: 1; cursor: pointer; }
-.git-box:is([aria-checked="true"], [aria-checked="mixed"]) { background: var(--accent); border-color: var(--accent); }
+.git-box:is([aria-checked="true"], [aria-checked="mixed"]) { background: var(--accent-deep); border-color: var(--accent-deep); }
 .git-box:disabled { opacity: .5; cursor: default; }
 .git-kind { flex: none; width: 12px; text-align: center; font: 600 12px var(--mono); color: var(--muted); }
 .git-kind:is([data-kind="?"], [data-kind="A"]) { color: var(--good); }

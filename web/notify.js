@@ -361,7 +361,7 @@
       if (badgeCount > 0) navigator.setAppBadge?.(badgeCount).catch(() => {})
       else navigator.clearAppBadge?.().catch(() => {})
     }
-    const color = failed ? '#f7655f' : all ? '#3ecf8e' : ''
+    const color = failed ? '#ff8b4d' : all ? '#46cd90' : ''
     const key = document.body?.dataset.workspace
     const picture = key && document.querySelector(`#side img[data-picture="${CSS.escape(key)}"]`)?.getAttribute('src')
     const version = `${picture || ''}:${color}`

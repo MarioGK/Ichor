@@ -12,7 +12,7 @@
 .cost-bar { display: grid; gap: 5px; }
 .meter { display: block; width: 100%; height: 6px; border-radius: 3px; stroke: none; }
 .meter .rail { fill: var(--line); }
-.meter .fill { fill: var(--busy); }
+.meter .fill { fill: var(--slate); }
 .meter.high .fill { fill: var(--ask); }
 .day-table summary { cursor: pointer; color: var(--muted); font-size: 13px; min-height: 24px; width: fit-content; }
 .day-table summary:hover { color: var(--text); }
@@ -34,7 +34,7 @@
 .limit-source h4 { margin: 0; overflow-wrap: anywhere; }
 .limit-next { color: var(--good); }
 .limit-meter { position: relative; height: 8px; border-radius: 4px; background: var(--line); }
-.limit-meter > i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--busy); }
+.limit-meter > i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--slate); }
 .limit-meter.high > i { background: var(--ask); }
 .limit-meter > b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); }
 .pace-over-pace, .pace-used-up { color: var(--ask); }

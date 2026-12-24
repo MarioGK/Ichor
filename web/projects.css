@@ -16,12 +16,12 @@ img.picon { outline: 1px solid #80808030; outline-offset: -1px; }
 @media (hover: hover) { .side-place:hover .folder-fold .picon { opacity: 0; } }
 .folder-fold:focus-visible .picon { opacity: 0; }
 /* The 18 colors, made of those of Noe, so that they fit every theme */
-.pc-gray { --pc: var(--slate) !important; } .pc-red { --pc: var(--bad) !important; } .pc-orange { --pc: var(--orange) !important; } .pc-amber { --pc: var(--ask) !important; }
+.pc-gray { --pc: var(--slate) !important; } .pc-red { --pc: var(--accent) !important; } .pc-orange { --pc: var(--orange) !important; } .pc-amber { --pc: var(--ask) !important; }
 .pc-yellow { --pc: color-mix(in oklab, var(--ask) 65%, var(--green)) !important; } .pc-lime { --pc: color-mix(in oklab, var(--ask) 32%, var(--green)) !important; } .pc-green { --pc: var(--green) !important; }
 .pc-emerald { --pc: color-mix(in oklab, var(--green), var(--teal)) !important; } .pc-teal { --pc: var(--teal) !important; } .pc-cyan { --pc: color-mix(in oklab, var(--teal), var(--sky)) !important; }
 .pc-sky { --pc: var(--sky) !important; } .pc-blue { --pc: var(--blue) !important; } .pc-indigo { --pc: color-mix(in oklab, var(--blue), var(--violet)) !important; } .pc-violet { --pc: var(--violet) !important; }
 .pc-purple { --pc: color-mix(in oklab, var(--violet) 65%, var(--pink)) !important; } .pc-fuchsia { --pc: color-mix(in oklab, var(--violet) 32%, var(--pink)) !important; } .pc-pink { --pc: var(--pink) !important; }
-.pc-rose { --pc: color-mix(in oklab, var(--pink), var(--bad)) !important; }
+.pc-rose { --pc: color-mix(in oklab, var(--pink), var(--accent)) !important; }
 
 .icon-colors { display: flex; flex-wrap: wrap; gap: 4px; }
 .icon-colors label { display: grid; place-items: center; width: 28px; height: 28px; cursor: pointer; }

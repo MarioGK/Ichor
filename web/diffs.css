@@ -24,7 +24,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .dl.picked { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .dl.at { outline: 1px solid var(--accent); outline-offset: -1px; }
 ::highlight(diff-find) { background: color-mix(in srgb, var(--accent) 38%, transparent); }
-::highlight(diff-now) { background: var(--accent); color: var(--accent-ink); }
+::highlight(diff-now) { background: var(--accent-deep); color: var(--accent-ink); }
 
 .diffs h3 { min-width: 0; overflow-wrap: anywhere; }
 .diff-title { flex-wrap: nowrap; }
@@ -40,7 +40,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .tree-folder { color: var(--muted); }
 .tree-folder svg { width: 14px; height: 14px; }
 .tree-file .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-state { width: 12px; font: 600 11.5px var(--mono); color: var(--busy); }
+.tree-state { width: 12px; font: 600 11.5px var(--mono); color: var(--sky); }
 .tree-a { color: var(--plus); }
 .tree-d { color: var(--minus); }
 .diff-both { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }

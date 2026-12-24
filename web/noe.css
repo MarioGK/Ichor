@@ -5,33 +5,37 @@
 :root {
   color-scheme: dark;
   /* Surfaces, from the page up. `--dim` is what a half strong color is mixed with */
-  --bg: light-dark(#ffffff, #000); --side-bg: light-dark(#f6f7f9, #05070a); --card: light-dark(#fafbfc, #0a0c10); --raised: light-dark(#f1f3f6, #12151b); --active: light-dark(#e6eaf0, #161b24);
-  --chosen: light-dark(#eaf1fb, #181818); --dim: light-dark(#ffffff, #111);
+  --bg: light-dark(#ffffff, #000); --side-bg: light-dark(#f7f7f8, #050506); --card: light-dark(#fbfbfc, #09090b); --raised: light-dark(#f2f2f4, #131316); --active: light-dark(#e8e8eb, #1c1c20);
+  --chosen: light-dark(#f8eeef, #1b1315); --dim: light-dark(#ffffff, #111113);
   /* Lines */
-  --line: light-dark(#e2e6ec, #1c212a); --line-strong: light-dark(#c8cfd9, #2c3340); --line-hover: light-dark(#a9b3c1, #3d4758); --line-bright: light-dark(#8390a3, #56647b);
-  --wire: light-dark(#aeb8c6, #3a4557); --wire-done: light-dark(#8c98a9, #4d5a70);
+  --line: light-dark(#e3e3e6, #212227); --line-strong: light-dark(#cacbd1, #35363d); --line-hover: light-dark(#aeb0b8, #4b4d56); --line-bright: light-dark(#888a94, #6b6d78);
+  --wire: light-dark(#b3b5bd, #44464f); --wire-done: light-dark(#92949e, #5b5d68);
   /* Words */
-  --text: light-dark(#14181f, #f6f8fb); --soft: light-dark(#343c48, #cfd6e1); --muted: light-dark(#4f5968, #a2abb9); --faint: light-dark(#586271, #8993a3);
-  --link: light-dark(#0a5bc4, #8cc4ff); --link-line: light-dark(#9dc0ec, #3b6a9c);
-  /* What can be pressed, and what is on or off */
-  --accent: light-dark(#0f5fc9, #4aa3ff); --accent-ink: light-dark(#ffffff, #00152e); --accent-hover: light-dark(#0b51ae, #7cbdff);
-  --on: light-dark(#0f5fc9, #2f8df0); --off: light-dark(#b3bcc9, #333c4b); --knob: #fff; --quiet: light-dark(#97a2b2, #4b5568); --shade: light-dark(rgb(20 28 40 / .38), rgb(0 0 0 / .7)); --shade-soft: light-dark(rgb(20 28 40 / .32), rgb(0 0 0 / .6)); --shade-strong: light-dark(rgb(20 28 40 / .45), rgb(0 0 0 / .75));
-  /* States. Amber only means that something needs a person */
-  --ask: light-dark(#8f5400, #f5a524); --good: light-dark(#0a7044, #3ecf8e); --bad: light-dark(#bd2a26, #f7655f); --busy: light-dark(#2360cf, #6ea8fe); --bad-line: light-dark(#e3a5a2, #6b2624);
-  /* Kinds of things */
-  --blue: light-dark(#0f62c9, #5cabff); --violet: light-dark(#6a45d0, #ab90ff); --pink: light-dark(#ad2676, #f582c2); --teal: light-dark(#085c55, #35d0c0); --orange: light-dark(#a3460b, #ff9d5e); --green: light-dark(#10703f, #4bd693); --sky: light-dark(#0a6884, #57d8fa); --slate: light-dark(#51607a, #9fb0c8); --clay: light-dark(#9c4726, #e8906f);
+  --text: light-dark(#17171a, #f6f6f8); --soft: light-dark(#3a3b41, #d5d6da); --muted: light-dark(#54555d, #a8a9b0); --faint: light-dark(#5d5e67, #8f9098);
+  --link: light-dark(#a80f29, #ff7d8c); --link-line: light-dark(#dfa6af, #7d303b);
+  /* Crimson, the color of the brand: `--accent` for words, lines and dots, `--accent-deep` for a filled surface with
+     `--accent-ink` on it. `--glow` is its light, and only something that lives has it */
+  --accent: light-dark(#b3122c, #ff4a60); --accent-ink: light-dark(#ffffff, #ffffff); --accent-deep: light-dark(#b3122c, #c8102e); --accent-hover: light-dark(#8f0d22, #dd1d3b);
+  --on: light-dark(#b3122c, #c8102e); --off: light-dark(#b7b9c1, #3a3b43); --knob: #fff; --quiet: light-dark(#9a9ca6, #565862); --shade: light-dark(rgb(24 20 22 / .38), rgb(0 0 0 / .7)); --shade-soft: light-dark(rgb(24 20 22 / .32), rgb(0 0 0 / .6)); --shade-strong: light-dark(rgb(24 20 22 / .45), rgb(0 0 0 / .75));
+  --glow: color-mix(in srgb, var(--accent) 55%, transparent);
+  /* States. Amber only means that something needs a person. What went wrong is ember and never crimson, and always has
+     its triangle, `--sign-wrong`, so that nobody has to see the color */
+  --ask: light-dark(#7a5600, #f2bb3a); --good: light-dark(#0a7044, #46cd90); --bad: light-dark(#ad4300, #ff8b4d); --busy: light-dark(#b8203a, #ff5c70); --bad-line: light-dark(#dcae8f, #6e3a1c);
+  --sign-wrong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 .8 15.8 15H.2zM7.1 5.6h1.8l-.3 4.8H7.4zM7.1 11.6h1.8v1.8H7.1z'/%3E%3C/svg%3E");
+  /* Kinds of things: stones and metals, quiet beside the crimson */
+  --blue: light-dark(#2f5f92, #8fb4dc); --violet: light-dark(#6547b8, #b8a0e8); --pink: light-dark(#97336f, #df9cc8); --teal: light-dark(#0a625a, #6cc7bb); --orange: light-dark(#7d5420, #cfa472); --green: light-dark(#1d6b40, #79c994); --sky: light-dark(#1a6680, #86c4da); --slate: light-dark(#565b67, #b0b4be); --clay: light-dark(#8f4a2c, #d39a7d);
   /* Code */
-  --code-bg: var(--card); --code-text: var(--text); --code-out: light-dark(#2f3744, #d4d4d4); --code-count: light-dark(#5f6876, #7d7d7d);
-  --code-keyword: light-dark(#6a3fc4, #c4a7ff); --code-string: light-dark(#17703d, #8fd9a8); --code-comment: light-dark(#59616e, #8b8b8b); --code-number: light-dark(#9a4c08, #f5b36b); --code-type: light-dark(#0b6680, #7fd3e8); --code-function: light-dark(#1a5bc0, #8ab8ff); --code-property: light-dark(#7d5a06, #e8c98a); --code-mark: light-dark(#59626f, #a1a1a1);
+  --code-bg: var(--card); --code-text: var(--text); --code-out: light-dark(#33343a, #d4d4d8); --code-count: light-dark(#62636c, #7f8088);
+  --code-keyword: light-dark(#6a3fc4, #c4a7ff); --code-string: light-dark(#17703d, #8fd9a8); --code-comment: light-dark(#5d5e67, #8f9098); --code-number: light-dark(#9a4c08, #f5b36b); --code-type: light-dark(#0b6680, #7fd3e8); --code-function: light-dark(#2a5a94, #9cc0e6); --code-property: light-dark(#7d5a06, #e8c98a); --code-mark: light-dark(#5d5e67, #a4a5ad);
   /* A terminal: its paper, its words, its cursor and its sixteen colors */
-  --screen-bg: var(--card); --screen-text: var(--text); --screen-cursor: light-dark(#14181f66, #ffffff80);
-  --a0: light-dark(#5b6472, #6b6b6b); --a1: light-dark(#bd2a26, #f7655f); --a2: light-dark(#0a7044, #3ecf8e); --a3: light-dark(#7d5a06, #e8c35a); --a4: light-dark(#2360cf, #6ea8fe); --a5: light-dark(#6a3fc4, #c4a7ff); --a6: light-dark(#0b6680, #62d0dc); --a7: light-dark(#3a4351, #d4d4d4);
-  --a8: light-dark(#5d6674, #8a8a8a); --a9: light-dark(#bf302b, #ff8a85); --a10: light-dark(#0c7246, #6fe0ae); --a11: light-dark(#87610a, #f5d67a); --a12: light-dark(#2763d2, #94c0ff); --a13: light-dark(#754bd1, #d8c4ff); --a14: light-dark(#0c708d, #8ee4ee); --a15: light-dark(#14181f, #fafafa);
+  --screen-bg: var(--card); --screen-text: var(--text); --screen-cursor: light-dark(#17171a66, #ffffff80);
+  --a0: light-dark(#5f616b, #6d6e77); --a1: light-dark(#bd2a26, #f7655f); --a2: light-dark(#0a7044, #3ecf8e); --a3: light-dark(#7d5a06, #e8c35a); --a4: light-dark(#2360cf, #6ea8fe); --a5: light-dark(#6a3fc4, #c4a7ff); --a6: light-dark(#0b6680, #62d0dc); --a7: light-dark(#3c3d44, #d5d6da);
+  --a8: light-dark(#61636d, #8d8e96); --a9: light-dark(#bf302b, #ff8a85); --a10: light-dark(#0c7246, #6fe0ae); --a11: light-dark(#87610a, #f5d67a); --a12: light-dark(#2763d2, #94c0ff); --a13: light-dark(#754bd1, #d8c4ff); --a14: light-dark(#0c708d, #8ee4ee); --a15: light-dark(#17171a, #fafafb);
   /* What a person wrote, and pictures without a paper of their own */
   --mine: color-mix(in srgb, var(--accent) 15%, var(--bg)); --mine-line: color-mix(in srgb, var(--accent) 32%, var(--bg)); --mine-text: var(--text);
-  --check-a: light-dark(#eceff3, #141820); --check-b: light-dark(#ffffff, #0b0e13); --paper: light-dark(#dfe3e9, #2a2a2a);
+  --check-a: light-dark(#ededf0, #161618); --check-b: light-dark(#ffffff, #0c0c0e); --paper: light-dark(#e0e0e4, #2a2a2d);
   /* Rare ones: the edge of an open card, a row that is dragged, a bar without a state, the numbers of a table */
-  --edge: light-dark(#7a8799, #737373); --grab: light-dark(#8390a3, #565656); --bar: light-dark(#97a2b2, #444); --row-count: light-dark(#586271, #8f8f8f);
+  --edge: light-dark(#7a7b84, #73747b); --grab: light-dark(#888a94, #56575f); --bar: light-dark(#9a9ca6, #46474e); --row-count: light-dark(#5d5e67, #8f9098);
   --radius: 10px; --side: 268px;
   --sans: "Geist", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -75,7 +79,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 7px; color: var(--muted); }
 .row > .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: var(--raised); color: var(--text); }
-.side :is(.row, .item)[aria-current="page"] { background: color-mix(in srgb, var(--accent) 17%, var(--bg)); color: var(--text); }
+.side :is(.row, .item)[aria-current="page"] { background: var(--active); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .row .bot-picture { width: 20px; height: 20px; border-radius: 6px; font-size: 10.5px; }
 .row.resting { opacity: .6; }
 .side-title a[aria-current="page"] { color: var(--text); }
@@ -128,7 +132,7 @@ main.main { outline: none; min-width: 0; min-height: 0; display: flex; flex-dire
 /* Controls */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font-weight: 500; font-size: 13.5px; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
 .btn:hover { background: var(--active); border-color: var(--line-hover); }
-.btn.main { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.btn.main { background: var(--accent-deep); color: var(--accent-ink); border-color: var(--accent-deep); font-weight: 600; }
 .btn.main:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { background: var(--raised); color: var(--text); }
@@ -193,8 +197,13 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
 .menu { min-width: 200px; max-height: calc(100dvh - 12px); overflow-y: auto; border-radius: 10px; padding: 5px; inset: auto; position-area: block-end span-inline-start; margin: 4px 0; position-try-fallbacks: flip-block, flip-inline; }
 .badge { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--quiet); flex: none; }
-.dot.busy { background: var(--busy); animation: pulse 1.6s ease-in-out infinite; }
-.dot.good { background: var(--good); } .dot.bad { background: var(--bad); } .dot.ask { background: var(--ask); } .dot.wait { background: transparent; border: 2px solid var(--busy); }
+.dot.busy { background: var(--busy); box-shadow: 0 0 7px var(--glow); animation: pulse 1.6s ease-in-out infinite; }
+.dot.good { background: var(--good); }
+/* A shape for who does not see the colors: a triangle went wrong, a diamond needs somebody */
+.dot.bad { width: 10px; height: 9px; border-radius: 0; background: var(--bad); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dot.ask { border-radius: 1px; background: var(--ask); rotate: 45deg; }
+.badge.bad::before, .wrong:not(:empty, pre)::before, .toast.bad::before, .note.bad::before { content: ""; display: inline-block; flex: none; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; background: var(--bad); mask: var(--sign-wrong) center / contain no-repeat; }
+ .dot.wait { background: transparent; border: 2px solid var(--busy); }
 .badge.good { --tone: var(--good); } .badge.bad { --tone: var(--bad); } .badge.ask { --tone: var(--ask); } .badge.busy, .badge.wait { --tone: var(--busy); }
 .badge:is(.good, .bad, .ask, .busy, .wait) { color: var(--tone); border-color: color-mix(in srgb, var(--tone) 34%, var(--bg)); background: color-mix(in srgb, var(--tone) 12%, var(--bg)); }
 @keyframes pulse { 50% { opacity: .35; } }

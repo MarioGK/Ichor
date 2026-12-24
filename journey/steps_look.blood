@@ -82,7 +82,7 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Noe is black until somebody wants something else")?
     b.open("${w.origin}/")?
     style_is(mut b, "a black page", "body", "backgroundColor", "rgb(0, 0, 0)")?
-    token_is(mut b, "text", "#f6f8fb")?
+    token_is(mut b, "text", "#f6f6f8")?
     open_settings(mut b, "appearance", "/settings/look")?
     b.look("look-page")?
 
@@ -201,7 +201,7 @@ priv fn look_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.pick("theme.use", "Ocean", .Any)?
     token_is(mut b, "bg", "#09141d")?
     for name in ["code-bg", "screen-bg", "code-comment"] {
-        let usual = match name { "code-comment" => "rgb(115, 115, 115)", _ => "rgb(10, 12, 16)" }
+        let usual = match name { "code-comment" => "rgb(143, 144, 152)", _ => "rgb(9, 9, 11)" }
         b.wait_for("--$name is one of the theme too", "(p => { document.body.append(p); p.style.color = 'var(--$name)'; const c = getComputedStyle(p).color; p.remove(); return c !== '$usual' && c !== 'rgb(0, 0, 0)' })(document.createElement('i'))")?
     }
     b.look("look-ocean")?

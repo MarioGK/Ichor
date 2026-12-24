@@ -31,7 +31,7 @@
 .tree-row .turn svg { width: 12px; height: 12px; transition: transform .12s; }
 .tree-row > [aria-expanded="true"] .turn svg { transform: rotate(90deg); }
 .tree-row .mark { font: 600 11px var(--mono); }
-.tree-row .mark.new { color: var(--good); } .tree-row .mark.changed { color: var(--busy); }
+.tree-row .mark.new { color: var(--good); } .tree-row .mark.changed { color: var(--sky); }
 .tree-row.ignored > .item > :is(.name, svg) { opacity: .7; }
 .tree-row > .btn { width: 28px; height: 26px; opacity: 0; }
 .tree-row:is(:hover, :focus-within) > .btn { opacity: 1; }

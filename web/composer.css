@@ -25,7 +25,7 @@ noe-editor .rule:not(.on)::after { content: ""; position: absolute; inset: 50% 0
 noe-editor .ticked { color: var(--muted); text-decoration: line-through; }
 noe-editor .tick { width: 24px; height: 24px; margin: 0 2px 0 -4px; padding: 0; border: 0; background: none; vertical-align: middle; cursor: pointer; }
 noe-editor .tick::before { content: ""; display: block; width: 15px; height: 15px; margin: auto; border: 1.5px solid var(--faint); border-radius: 4px; }
-noe-editor .tick[aria-checked="true"]::before { border-color: var(--accent); background: var(--accent) linear-gradient(var(--accent-ink), var(--accent-ink)) center / 7px 7px no-repeat; }
+noe-editor .tick[aria-checked="true"]::before { border-color: var(--accent-deep); background: var(--accent-deep) linear-gradient(var(--accent-ink), var(--accent-ink)) center / 7px 7px no-repeat; }
 noe-editor :is(.code-ln, .fence) { font: var(--code-size)/1.6 var(--mono); background: color-mix(in srgb, var(--card) 70%, var(--bg)); padding-inline: 10px; }
 noe-editor .fence { color: var(--faint); display: flow-root; }
 noe-editor .fence.first { border-radius: 8px 8px 0 0; padding-top: 4px; } noe-editor .fence.last { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
