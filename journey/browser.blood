@@ -689,7 +689,7 @@ pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Op
 }
 
 /// Replaces the text of a field.
-pub fn Browser.fill(mut b: Browser, control: str, text: str, forwarded_to: str = "") needs { Drive } fails { Fault } {
+pub fn Browser.fill(mut b: Browser, control: str, text: str, forwarded_to: str = "", effect: Effect = Effect.Any) needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
     b.begin(control, "")?
     b.mouse(spot)?
@@ -702,7 +702,7 @@ pub fn Browser.fill(mut b: Browser, control: str, text: str, forwarded_to: str =
         let _ = b.used.insert(control.clone())
     } else {
         if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
-        b.typed_into(control, now.sent)?
+        b.typed_into(control, now.sent, effect)?
     }
     b.settle()?
     b.check()?
@@ -877,10 +877,10 @@ priv fn Browser.late_effect(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 /// A field has a new value. It counts as used once a request carries it or the page reacts.
-priv fn Browser.typed_into(mut b: Browser, control: str, name: str) needs { Drive } fails { Fault } {
+priv fn Browser.typed_into(mut b: Browser, control: str, name: str, effect: Effect = Effect.Any) needs { Drive } fails { Fault } {
     if b.used.contains(control) { return }
     if name.is_empty() {
-        b.wait_effect(control, .Any)?
+        b.wait_effect(control, effect)?
         let _ = b.used.insert(control.clone())
         return
     }

@@ -406,11 +406,28 @@ priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.see("three", ".cm-content")?
     b.click_for("made.file", .Page("path=note-1.txt"))?
     b.wait_for("the link of the model opens the line", "[...document.querySelectorAll('.it .md a')].some(a => a.getAttribute('href').endsWith('path=note-1.txt&line=3'))")?
+    b.step("The open file and the tree follow two writes by a live agent")?
+    b.pull("panel.resize", -300.0)?
+    b.see("note-1.txt", "files.open")?
+    b.gone("dock.txt", "#tree")?
+    b.wait_for("remember the open page and its original text", "(window.watching = document.querySelector('#desk .cm-content'))?.value === 'one\\ntwo\\nthree\\n'")?
+    b.fill("composer.text", "In the same folder run this command: printf 'harbour updated\\n' > note-1.txt && printf 'moored\\n' > dock.txt. Then reply only DOCKREADY.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = FILES_TURN_MS
+    defer { b.patience_ms = usual }
+    tool_response(mut b, "DOCKREADY")?
+    b.see("dock.txt", "files.open")?
+    b.see("harbour updated", "#desk .cm-content")?
+    b.wait_for("the page stayed open on note-1.txt", "window.watching && document.querySelector('#desk').dataset.path === 'note-1.txt' && document.querySelector('#desk .cm-content').value === 'harbour updated\\n'")?
+    editor_disk(disk(w, thread, "note-1.txt"), "harbour updated\n")?
+    editor_disk(disk(w, thread, "dock.txt"), "moored\n")?
+    b.proves("t3.files.live")
 }
 
 priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    let home = make_bot(mut b, w, model)?
     b.step("New, deleted and restored files of the workspace God are commits")?
+    let _ = b.call_god(w, "Harbour", "Keep records of the harbour.", "claude/$model")?
+    let home = w.god_page("Harbour")?
     b.open("$home/files")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "files/pier.md")?

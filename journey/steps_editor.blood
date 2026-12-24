@@ -99,7 +99,7 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.end_feature(move created)
     b.feature("Panel size")
     b.open("${d.page}?panel=files")?
-    let sized = try editor_panel_size(mut b, d)
+    let sized = try editor_panel_size(mut b, w, d)
     b.end_feature(move sized)
     b.feature("Several views in the panel")
     editor_many_tabs(mut b, d)?
@@ -174,7 +174,8 @@ priv fn editor_tree(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("The tree joins single folders, opens them in place, and remembers what is open")?
     b.see("src/main/java/port", "files.open")?
     b.gone("Boat.java", "#tree")?
-    b.pick("files.open", "src/main/java/port", .Text("Boat.java"))?
+    b.pick("files.open", "src/main/java/port", .Sends("/tree?"))?
+    b.see("Boat.java", "files.open")?
     b.pick("files.open", "docs", .Text("tide.md"))?
     b.look("editor-tree")?
     b.open("${d.page}?panel=files")?
@@ -193,6 +194,7 @@ priv fn editor_tree(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.see("new.md", "files.open")?
     let mark = "(path, css) => !!document.querySelector(`#tree [data-path=\"$${path}\"]`)?.matches(css)"
     b.wait_for("ignored files are dimmed", "($mark)('build', '.ignored')")?
+    b.wait_for("ignored labels are fainter than tracked ones", "parseFloat(getComputedStyle(document.querySelector('#tree [data-path=build] .name')).opacity) < parseFloat(getComputedStyle(document.querySelector('#tree [data-path=docs] .name')).opacity)")?
     b.wait_for("a new file has its mark", "($mark)('docs/new.md', ':has(.mark.new)')")?
     b.wait_for("a changed file has its mark", "($mark)('notes.txt', ':has(.mark.changed)')")?
     b.wait_for("the folder above says that something changed", "($mark)('docs', ':has(.mark.changed)')")?
@@ -219,9 +221,7 @@ priv fn editor_tabs_are(mut b: Browser, want: str) needs { Drive } fails { Fault
 
 priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("A click shows a passing tab, and Keep open keeps it")?
-    let names: Vec<str> = []
-    for tab in brain.panel_tabs() { names.push(tab.0.clone()) }
-    let kinds = std.text.join(names, " ")
+    let kinds = "details missions changes files terminal browser subagents"
     b.pick("files.open", "README.md", .Page("path=README.md"))?
     editor_tabs_are(mut b, "$kinds README.md")?
     b.pick("files.open", "notes.txt", .Page("path=notes.txt"))?
@@ -234,6 +234,7 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("panel.more", .Text("Keep open"))?
     b.click("panel.keep")?
     b.pick("panel.tab", "notes.txt", .Page("path=notes.txt"))?
+    b.wait_for("Changes, Terminal and Browser stay beside the kept file", "['Changes','Terminal','Browser','notes.txt'].every(name => [...document.querySelectorAll('#panel-strip [data-key]:not(.passing) span')].some(t => t.textContent === name))")?
     b.proves("t3.files.tabs")
 
     b.step("Two files with one name say their folder, and tabs move, close and come back")?
@@ -321,7 +322,7 @@ priv fn editor_many_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault 
     b.press_on("middle", "panel.tab", "Files 2", .Gone("Files 2"))?
 }
 
-priv fn editor_panel_size(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+priv fn editor_panel_size(mut b: Browser, w: World, d: Desk) needs { Drive } fails { Fault } {
     b.step("The edge of the panel changes its width, for all pages or only for this one")?
     let width = "document.querySelector('#panel').offsetWidth"
     b.wait_for("the usual width", "(window.usual = $width) > 300")?
@@ -333,14 +334,15 @@ priv fn editor_panel_size(mut b: Browser, d: Desk) needs { Drive } fails { Fault
     b.wait_for("the width stays after loading again", "$width > 560")?
     let here = b.read("String($width)")?
     let origin = d.page.split("/t/")[0].clone()
-    b.open("$origin/?panel=missions")?
+    let other = w.start_thread("-", "Compare panel widths")?
+    b.open("$origin/t/$other?panel=missions")?
     b.pull("panel.resize", 100.0)?
     b.wait_for("another page has its own width", "Math.abs($width - $here) > 60")?
     b.open("${d.page}?panel=files")?
     b.wait_for("this one has its own", "Math.abs($width - $here) < 3")?
     b.open("$origin/settings/look")?
     b.click("look.panel.shared")?
-    b.open("$origin/?panel=missions")?
+    b.open("$origin/t/$other?panel=missions")?
     b.pull("panel.resize", 60.0)?
     let shared = b.read("String($width)")?
     b.open("${d.page}?panel=files")?
@@ -398,6 +400,7 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     let file = "${d.folder}/tools/count.py"
     b.step("The editor has colors, line numbers, indent, undo and several cursors, and saves by itself")?
     b.wait_for("words have colors", "document.querySelector('.cm-line .t-kw')?.textContent === 'def' && document.querySelector('.cm-line .t-str')")?
+    b.wait_for("the keyword and string have different colors", "(window.pythonColor = getComputedStyle(document.querySelector('.cm-line .t-kw')).color) !== getComputedStyle(document.querySelector('.cm-line .t-str')).color")?
     b.wait_for("lines have numbers", "[...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].some(g => g.textContent === '8')")?
     b.look("editor-code")?
     b.click_for("editor.line", .Text("Ln 1, Col 1"))?
@@ -470,15 +473,23 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.see("Wrap on", "editor.wrap")?
     b.press("Alt+z")?
     b.see("Wrap off", "editor.wrap")?
+    b.press("Control+Home")?
+    b.type_keys("# A long sentence with spaces that wraps across the visible editor many times. A long sentence with spaces that wraps across the visible editor many times. ")?
+    let height = "document.querySelector('.cm-line').getBoundingClientRect().height"
+    b.wait_for("measure the first line", "(window.oneLine = $height) > 0")?
     b.press("Alt+z")?
     b.see("Wrap on", "editor.wrap")?
     b.wait_for("long lines wrap", "document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")?
+    b.wait_for("the first line takes several rows", "$height > oneLine * 1.5")?
     b.click_for("editor.wrap", .Text("Wrap off"))?
     b.wait_for("they do not any more", "!document.querySelector('.cm-content').classList.contains('cm-lineWrapping') && ($wrap).length")?
+    b.wait_for("the first line fits one row again", "$height === oneLine")?
+    b.fill("files.text", COUNT.replace("blue", "green"))?
     b.choose("editor.language", "Plain text")?
     b.wait_for("plain text has no colors", "!document.querySelector('.cm-line .t-kw')")?
+    b.wait_for("plain text has the normal color", "getComputedStyle(document.querySelector('.cm-line')).color !== pythonColor")?
     b.choose("editor.language", "Python")?
-    b.wait_for("the colors are back", "document.querySelector('.cm-line .t-kw')")?
+    b.wait_for("the colors are back", "document.querySelector('.cm-line .t-kw') && getComputedStyle(document.querySelector('.cm-line .t-kw')).color === pythonColor")?
     b.proves("old.editor.wrap")
     let size = "parseFloat(getComputedStyle(document.querySelector('.cm-content')).fontSize)"
     for _ in 0..7 {
@@ -509,11 +520,6 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("editor.more", .Text("All commands"))?
     b.click("editor.commands")?
     b.press("Escape")?
-
-    b.step("An open file follows the server while nobody writes")?
-    editor_write(file, "print(\"written by an agent\")\n")?
-    editor_text(mut b, "print(\"written by an agent\")\n")?
-    b.proves("t3.files.live")
 
     b.step("At two million bytes the editor can still change and save the entire file")?
     let limit = "${d.folder}/limit.txt"
@@ -570,6 +576,18 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_open(mut b, d, "read", "docs%2Ftide.md")?
     b.fill("files.text", "# Half a sentence\n")?
     b.wait_for("the tab has a dot", "document.querySelector('.ptab.unsaved [data-c=\"panel.tab\"]').textContent.includes('tide.md')")?
+    editor_open(mut b, d, "read", "docs%2Findex.md")?
+    b.fill("files.text", "# Another draft\n")?
+    editor_open(mut b, d, "read", "docs%2Ftide.md")?
+    b.see("Your text from before is back.", "#shelf-choice")?
+    editor_text(mut b, "# Half a sentence\n")?
+    editor_open(mut b, d, "read", "docs%2Findex.md")?
+    b.see("Your text from before is back.", "#shelf-choice")?
+    editor_text(mut b, "# Another draft\n")?
+    b.click_for("files.draft-drop", .Gone("Your text from before is back."))?
+    editor_text(mut b, "# Index\n")?
+    editor_open(mut b, d, "read", "docs%2Ftide.md")?
+    editor_text(mut b, "# Half a sentence\n")?
     b.press_on("middle", "panel.tab", "tide.md", .Gone("Half a sentence"))?
     b.wait_for("the unsaved tab closed", "!document.querySelector('[data-key=\"file:docs/tide.md\"]')")?
     b.proves("old.editor.tabs")
@@ -611,7 +629,12 @@ priv fn editor_search(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.gone("README.md", "finder.hit")?
     b.fill("finder.text", "index")?
     b.see("docs", "finder.hit")?
+    b.wait_for("the shorter of the matching paths comes first", "[...document.querySelectorAll('#finds .find')].map(a => a.title).join(',') === 'docs/index.md,tools/index.md'")?
     b.look("editor-finder")?
+    b.press("Enter")?
+    b.see("Index", "#shelf-view .md h1")?
+    b.wait_for("Enter picked the first result", "new URLSearchParams(location.search).get('path') === 'docs/index.md'")?
+    b.press("Control+p")?
     b.fill("finder.text", "cran")?
     b.see("Crane.java", "finder.hit")?
     b.press("Enter")?
@@ -652,6 +675,21 @@ priv fn editor_search(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.press("Control+Shift+f")?
     b.fill("finder.text", "needle")?
     b.see("500 of more lines", "#finds-note")?
+    b.wait_for("six groups with the first 500 distinct results in order", """
+        (() => {
+            const list = [...document.querySelectorAll('#finds > *')]
+            let i = 0
+            for (let file = 0; file < 6; file++) {
+                const path = 'docs/buoy-' + file + '.txt'
+                if (list[i++]?.querySelector('.find-file b')?.textContent !== path) return false
+                for (let line = 1; line <= (file === 5 ? 50 : 90); line++) {
+                    const row = list[i++]
+                    if (row?.title !== path + ':' + line || row.querySelector('.found')?.textContent !== 'needle ' + (line-1) || row.querySelector('mark')?.textContent !== 'needle') return false
+                }
+            }
+            return i === list.length
+        })()
+        """)?
     b.click_for("finder.names", .Gone("500 of more"))?
     b.click("finder.lines")?
     b.press("Escape")?
@@ -663,11 +701,11 @@ priv fn editor_search(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
 priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { Fault } {
     b.step("The parts of the path open the files beside them")?
     editor_open(mut b, d, "read", "docs%2Findex.md")?
-    b.click_for("files.beside", .Any)?
+    b.click_for("files.beside", .Text("README.md"))?
     b.see("README.md", "#ichor-menu")?
     b.pick("files.sibling", "tools", .Page("path=tools"))?
     b.pick("files.open", "count.py", .Page("count.py"))?
-    b.pick("files.beside", "Files beside count.py", .Any)?
+    b.pick("files.beside", "Files beside count.py", .Text("index.md"))?
     b.see("index.md", "#ichor-menu")?
     b.look("editor-beside")?
     b.pick("files.sibling", "index.md", .Page("tools%2Findex.md"))?
@@ -689,7 +727,7 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     if b.clipboard()? != "[README.md](ichor:file/README.md)" { fail Fault.Wrong("the mention is not on the clipboard") }
     b.press_on("right", "files.open", "README.md", .Text("Copy file"))?
     b.click_for("file.copy", .Text("The text of the file is copied."))?
-    if !b.clipboard()?.contains("Boats come in") { fail Fault.Wrong("the text of the file is not on the clipboard") }
+    if b.clipboard()? != "# Harbour\n\nBoats come in at [high tide](docs/tide.md).\n" { fail Fault.Wrong("The clipboard did not match the complete README.") }
     b.press_on("right", "files.open", "README.md", .Text("Open the code"))?
     b.click_for("file.code", .Page("mode=read"))?
     b.see("# Harbour", ".cm-content")?
@@ -703,9 +741,7 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.click_for("file.open-tab", .Page("path=notes.txt"))?
     b.wait_for("the tab stays", "document.querySelector('[data-key=\"file:notes.txt\"]:not(.passing)')")?
     b.click_for("files.menu", .Text("Download"))?
-    b.wait_for("observe the download link", "(document.addEventListener('click', e => { if (e.target.matches('a[download]')) window.downloadLink = e.target.href }, true), true)")?
-    b.click("file.download")?
-    ask_page(mut b, "the menu downloads the complete file", "const url = new URL(window.downloadLink); const r = await fetch(url); return url.pathname === '/raw/t/${d.thread}' && url.searchParams.get('path') === 'notes.txt' && r.headers.get('content-disposition').includes('attachment') && (await r.text()) === 'one boat\\ntwo boats\\nthree Boats\\nfour ships\\n'")?
+    file_download(mut b, w, d, "notes.txt")?
     b.proves("t3.files.copy-file")
 
     b.step("A row of the tree becomes a mention in the message")?
@@ -735,9 +771,10 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.look("editor-settings")?
     b.open("${d.page}?panel=files&mode=read&path=notes.txt&line=3")?
     b.see("three Boats", ".cm-here")?
-    // The program itself is not on this machine, so the step looks at the link that the browser gets.
-    b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#ichor-open-in'); if (a) { e.preventDefault(); window.opened = a.href } }), true)")?
+    // Observe the browser's handoff without cancelling the link or substituting an application.
+    editor_launches(mut b)?
     b.click_for("files.menu", .Text("Open in Cursor"))?
+    b.wait_for("the menu offers only the three editors chosen in settings", "[...document.querySelectorAll('#ichor-menu [data-c=\"file.open-in\"]')].map(e => e.textContent).join('|') === 'Open in Zed|Open in Cursor|Open in WebStorm'")?
     b.look("editor-open-in")?
     let real_note = std.sys.Fs.resolve("${d.folder}/notes.txt") catch { e => fail Fault.Wrong("$e") }
     b.pick("file.open-in", "Open in WebStorm", .Any)?
@@ -750,12 +787,17 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.wait_for("so does Zed", "window.opened === ${std.json.encode("zed://file$real_note:3")}")?
     b.proves("t3.keys.editor")
     b.open("${d.page}?panel=files")?
-    b.wait_for("watch the links again", "(addEventListener('click', e => { const a = e.target.closest('#ichor-open-in'); if (a) { e.preventDefault(); window.opened = a.href } }), true)")?
+    editor_launches(mut b)?
     b.press_on("right", "files.open", "tools", .Text("Open in Cursor"))?
     b.pick("file.open-in", "Open in Cursor", .Any)?
-    b.wait_for("a folder opens too", "window.opened.startsWith('cursor://file') && window.opened.endsWith('/tools')")?
+    let tools = std.sys.Fs.resolve("${d.folder}/tools") catch { e => fail Fault.Wrong("$e") }
+    b.wait_for("the link names the chosen folder", "window.opened === ${std.json.encode("cursor://file$tools")}")?
     b.proves("t3.open-in.editor-local")
     b.proves("t3.files.menu")
+}
+
+priv fn editor_launches(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("watch uncancelled editor links", "(addEventListener('click', e => { const a = e.target.closest('#ichor-open-in'); if (a) setTimeout(() => { if (!e.defaultPrevented) window.opened = a.href }) }), true)")?
 }
 
 /// Links in a message. Use a real message from the person so the file checks also run without a model.
@@ -789,10 +831,11 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     editor_link(mut b, "elsewhere")?
     b.see("This file lies outside.", "#over")?
     b.see("outside of the folder of the thread, so it is only for reading", "#over .editor-foot")?
-    b.wait_for("nobody can write into it", "document.querySelector('#over .cm-content').getAttribute('aria-readonly') === 'true' || !document.querySelector('#over [data-c=\"files.save\"]')")?
+    editor_read_only(mut b, "#over", outside)?
     b.click_for("over.panel", .Page("path=%2F"))?
     b.see("This file lies outside.", "#panel")?
     b.see("only for reading", "#panel .editor-foot")?
+    editor_read_only(mut b, "#panel", outside)?
     b.proves("old.editor.readonly-note")
     b.look("editor-outside")?
     // What Ichor keeps for itself and the keys of the server stay closed.
@@ -838,6 +881,16 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("$shown?panel=off")?
     b.wait_for("a wide page in light mode", "$frame?.offsetWidth > document.querySelector('#turns').clientWidth && getComputedStyle($frame.querySelector('iframe')).colorScheme.includes('light')")?
     b.proves("t3.previews.html-render")
+}
+
+priv fn editor_read_only(mut b: Browser, root: str, file: str) needs { Drive } fails { Fault } {
+    b.mouse_at("document.querySelector('$root .cm-line')")?
+    b.wait_for("the read-only editor has focus", "document.activeElement.matches('$root .cm-content') && !document.querySelector('$root [data-c=\"files.save\"]')")?
+    b.press("Control+Home")?
+    b.type_keys("EDIT")?
+    b.press("Control+s")?
+    b.wait_for("the text still matches the original", "document.querySelector('$root .cm-content')?.value === 'This file lies outside.\\n' && !document.querySelector('$root .cm-line').textContent.includes('EDIT')")?
+    editor_disk(file, "This file lies outside.\n")?
 }
 
 priv fn editor_link(mut b: Browser, words: str) needs { Drive } fails { Fault } {
