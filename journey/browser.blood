@@ -496,7 +496,8 @@ pub fn Browser.gone(mut b: Browser, text: str, within: str = "") needs { Drive }
 /// Waits until a JavaScript condition is true. `what` says it in words. For what the other functions cannot express.
 pub fn Browser.wait_for(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
-    while !decoded<bool>(b.ask("!!($condition)")?)? {
+    // A promise itself is always true, so its value counts.
+    while !decoded<bool>(b.ask("Promise.resolve($condition).then(x => !!x)")?)? {
         if ticks() > end { fail Fault.Wrong("waited ${b.patience_ms / 1000} seconds: $what") }
         let _ = b.listen(40)?
     }

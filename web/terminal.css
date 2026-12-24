@@ -74,6 +74,7 @@
 #turns [data-c="code.run"], .history [data-c="code.run"] { display: inline-flex; }
 .action-run span { overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
 .bar .action-run + .btn.icon { margin-left: -6px; width: 26px; }
+@media (max-width: 860px) { .bar .action-run + .btn.icon { margin-left: 0; } }
 .action-command { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-row { flex-wrap: nowrap; }
 .action-row .grow { min-width: 0; }

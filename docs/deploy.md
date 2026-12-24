@@ -49,7 +49,7 @@ sense here: the other parts look into files of the programs.
 - `settings`: `NOE_ORIGIN`, `NOE_OWNER` (the email address of the TerraScale account that owns this Noe; without it only
   people on the list can enter), `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
   place as an address for the bots, because containers cannot reach each other on macOS 15). `NOE_ACCOUNTS` is the
-  address and port of the accounts, such as `10.10.10.106:18320`. Without it Noe has no accounts of its own, and every
+  address and port of the accounts, such as `10.10.10.106:18320`. `NOE_PORTS` is optional, see [below](#addresses-for-the-ports-of-threads). Without it Noe has no accounts of its own, and every
   server uses what it is signed in to itself.
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
   identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and
@@ -102,6 +102,42 @@ Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get
 
 The image of the bots has Chromium. After a change in `deploy/Containerfile`, copy `deploy/` again, build the image and run
 `./up.sh bots`. Until then the agent downloads its own Chromium, which lacks the libraries that it needs there.
+
+## Addresses for the ports of threads
+
+A dev server on a worker gets an address of its own, such as `https://5173-0190aaaa.apps.example.com`, for every browser
+of a signed-in person. Without `NOE_PORTS` the page Forwarded ports says that this Noe has no domain for them, and
+nothing listens. To switch it on:
+
+1. Choose a name that only this uses, with a star in front, such as `*.noe-apps.example.com`. A domain of its own is the
+   strongest border. Below the domain of Noe it is safe too, see
+   [architecture.md](architecture.md#the-ports-of-a-thread).
+2. Add a DNS record for the star, to the same address as the one of Noe.
+3. Give the proxy on alpha a certificate for the star. Certificate authorities only give one after a DNS challenge, so
+   Caddy there needs the plugin of the DNS service. It sends these names to `NOE_LISTEN`, as for Noe itself, and has to keep
+   `Host`, pass WebSockets on, not buffer, and not cut long answers:
+
+   ```caddyfile
+   *.noe-apps.example.com {
+   	tls {
+   		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+   	}
+   	reverse_proxy 10.10.10.106:8080 {
+   		flush_interval -1
+   		transport http {
+   			keepalive off
+   		}
+   	}
+   }
+   ```
+
+   `keepalive off` is not needed for safety, because the gate ends every connection itself.
+4. Put `NOE_PORTS='https://*.noe-apps.example.com'` into `~/noe/settings`.
+5. Copy `deploy/` to `~/noe/image`, build the image of the brain, and run `./up.sh brain`.
+
+The workers need nothing: their agents open the lines to the brain, on the way that they use already. An agent outside of
+Tailscale reaches it through the proxy on alpha, which has to pass on `/agent/line`, a connection that changes its protocol
+to `noe-line`.
 
 ## Machines that Noe makes itself
 

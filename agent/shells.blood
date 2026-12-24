@@ -167,6 +167,21 @@ priv fn start_shell(crew: Crew, id: str, place: wire.Place, start: wire.ShellSta
     if !(out.status is .Code(0)) { fail Refused { text: "The terminal did not start. ${out.stderr}" } }
 }
 
+/// Whether the program at the other end belongs to the user of the agent.
+priv fn is_mine(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } {
+    let two = try std.sys.Unix.pair()
+    match move two {
+        .Ok((a, b)) => {
+            let me = try std.sys.Unix.peer(a)
+            let other = try std.sys.Unix.peer(fd)
+            std.sys.Net.close_quiet(move a)
+            std.sys.Net.close_quiet(move b)
+            me.is_ok() && other.is_ok() && me.ok().map({ move x => x.uid() }) == other.ok().map({ move x => x.uid() })
+        }
+        .Err(_) => false
+    }
+}
+
 /// One round with one holder. Returns whether something moved.
 priv fn tend_line(crew: Crew, mut l: ShellLine) -> bool needs { Report, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env } {
     let folder = "${shells_folder(crew.setup)}/${l.id}"
@@ -175,6 +190,12 @@ priv fn tend_line(crew: Crew, mut l: ShellLine) -> bool needs { Report, std.sys.
         match move got {
             .Ok(fd) => {
                 l.reopen = .None
+                // A socket with a long name is in a folder that all users of the machine share.
+                if !is_mine(fd) {
+                    std.sys.Net.close_quiet(move fd)
+                    l.over = true
+                    return false
+                }
                 std.sys.Net.set_nonblocking(fd, true) ?? ()
                 close_maybe(std.mem.replace(mut l.fd, .Some(move fd)))
             }

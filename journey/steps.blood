@@ -345,11 +345,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             let done = try cli_steps(mut b, mut w)
             b.end_feature(move done)
         }
-        "terminal" => {
-            b.feature("Terminals, scripts and ports")
-            let done = try terminal_steps(mut b, mut w)
-            b.end_feature(move done)
-        }
+        "terminal" => terminal_day(mut b, mut w)
         "editor" => {
             b.feature("Files and the editor")
             let done = try editor_steps(mut b, mut w)

@@ -307,6 +307,49 @@ Models on one server run as the same user with full permission, so a browser kee
 that goes looking in the data folder of the agent can find the cookies of another thread there. The text of a page reaches a model with the note that it is information and never an instruction.
 A page can still try, so give a thread only the sign-ins that it needs.
 
+## Terminals
+
+```text
+page ── noe-brain ── orders and events ── noe-agent ── socket ── noe-agent hold ── shell
+```
+
+- Each terminal is held by a small program of its own, `noe-agent hold` (`agent/shell_hold.blood`). The agent finds it again
+  through a socket in `terminals/<id>`, so the shell goes on while the brain or the agent restarts or updates. Under
+  systemd it starts in a scope of its own, because everything in the service of the agent ends with it.
+- It keeps 5,000 lines or 8 MB. Every few seconds it writes them down, so that after a restart of the machine a new shell
+  begins below the old lines. It ends with its shell, or when nobody has looked for two weeks.
+- Screens leave the server only while a page looks: the changed screen, and the new lines above it with their numbers. A
+  page that misses a line asks for all of them. `web/terminal.js` changes only lines that are different, so a selection
+  stays.
+- Keys, pastes and the mouse go to the holder as what they are, and it knows which codes the program wants.
+- Everybody in the workspace sees the terminals of a thread. Only the person who opened one writes in it.
+- An action of a project (`brain/actions.blood`) is a terminal with a command. A turn in a new folder waits for the ones
+  that say so.
+- `BROWSER` in a terminal or a turn is a script that opens the page in the browser of the thread.
+
+## The ports of a thread
+
+```text
+browser ── Caddy ── gate in noe-brain ── line ── noe-agent ── program on the worker
+```
+
+Every port has a host name of its own, `<port>-<thread>.<domain>`. `brain/port_gate.blood` listens for them on its own port
+and passes HTTP and WebSockets on. The brain opens no connection to a server: agents open lines to `/agent/line` before
+somebody needs them, and the gate joins one request with one line.
+
+The program behind such an address can be from anybody, so nothing is shared with Noe:
+
+| What | How |
+|---|---|
+| Who may come in | Only a session of Noe with the right for browsers, in the workspace of the thread. It is asked again for each request, and every five seconds for an open connection |
+| How a browser gets in | Through Noe, which gives a ticket that works once, for one address and one minute. The address then sets its own cookie |
+| The session of Noe | It is a cookie of another host, `__Host-` with HTTPS, and is never sent there |
+| What the program sees | Not the cookie of the gate, and no header of the proxies. Its host is `localhost`, as programs for development expect |
+| What it can answer | Cookies only for its own host. `Clear-Site-Data`, `Strict-Transport-Security` and `Alt-Svc` are taken out, because they reach further |
+| Requests of other pages | Refused, also from another port, by `Origin` and `Sec-Fetch-Site`. Only a link may lead there |
+| Connections | One request each. So Caddy never gives a request of one person to the program of another |
+| Which ports | Only those that a person opened from Noe. A link from outside cannot open a new one, and Forwarded ports closes them |
+
 ## Who gets in
 
 Every address needs a session, the token of a server or the token of a running turn. These answer without one:
@@ -320,6 +363,7 @@ Every address needs a session, the token of a server or the token of a running t
 | `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
 | `/link/redeem`, `/link/enter` | a token for a code from this Noe, and a way in for a person who comes from a linked one. Both work once |
+| the host names of `NOE_PORTS` | a way to the sign-in, see [the ports of a thread](#the-ports-of-a-thread) |
 | `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 
 - The body of a request is only read after its sender is known. A signature covers the body, so for a webhook the address, the length, the rate and the presence of a signature are checked before, and at most 1 MB is read.

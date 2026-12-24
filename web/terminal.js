@@ -44,8 +44,15 @@
     t.watch.observe(screen)
     t.feed = new MutationObserver(() => take(t))
     t.feed.observe(document.getElementById('feed-' + t.id), { childList: true })
-    look(t, { first: 1 })
+    begin(t)
     return t
+  }
+  // A first frame can arrive before the page's live connection opens.
+  async function begin(t) {
+    for (let i = 0; i < 8 && t.end < 0 && shown(t); i++) {
+      await look(t, { first: 1 })
+      await new Promise(done => setTimeout(done, 500 + i * 300))
+    }
   }
   const consoleOf = t => t.screen.closest('.console')
   const mine = t => !t.box.hasAttribute('data-reads') && consoleOf(t)?.dataset.owner === t.box.dataset.me
@@ -76,7 +83,7 @@
     }
   }
   function size(t) {
-    if (shown(t) && !t.looked) return look(t, { first: 1 })
+    if (shown(t) && !t.looked) return begin(t)
     if (!shown(t) || !mine(t)) return
     const m = measure(t), key = `${m.cols}x${m.rows}`
     if (key === t.sized) return
@@ -149,7 +156,7 @@
           if (extra > 0 && !t.stay) s.scrollTop -= height - s.scrollHeight
         }
         t.end = end
-      }
+      } else if (t.end < 0) t.end = 0
       paint(t, now)
     }
     links(t)
@@ -347,7 +354,7 @@
     key(t, e.key, typed ? {} : e)
   })
   document.addEventListener('paste', e => {
-    const t = terms.get(e.target.closest?.('.terms-box .screen'))
+    const t = terms.get(document.activeElement)
     if (!t) return
     e.preventDefault()
     paste(t, e.clipboardData.getData('text'))
@@ -588,7 +595,7 @@
     for (const s of box.querySelectorAll('.screen')) {
       const t = terms.get(s)
       if (!t) attach(s)
-      else if (t.end < 0 && shown(t) && !t.looked) look(t, { first: 1 })
+      else if (t.end < 0 && shown(t) && !t.looked) begin(t)
     }
     if (box.want && want === box.want) {
       box.want = null

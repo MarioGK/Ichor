@@ -65,6 +65,8 @@ priv fn app_name(program: str, command: str) -> str {
     if !runs { return program.clone() }
     let parts = command.split("\0")
     for i in 1..parts.len() {
+        // A program in the command line itself has no better name.
+        if parts[i] == "-c" || parts[i] == "-e" { break }
         if parts[i].is_empty() || parts[i].starts_with("-") { continue }
         let names = parts[i].split("/")
         return clip(names[names.len() - 1], 60)

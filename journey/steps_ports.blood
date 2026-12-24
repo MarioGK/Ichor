@@ -2,6 +2,222 @@
 /// its own behind Caddy, and stopped. It also tries what must not work.
 namespace journey
 
+/// A small web program with a page, a stream, a WebSocket, and answers that try to reach beyond their own address.
+priv const DOCK_PROGRAM: str = r#"import base64, hashlib, http.server, json, os, sys, time
+class Dock(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *a): pass
+    def say(self, body, kind='text/plain', status=200, more=()):
+        data = body.encode()
+        self.send_response(status)
+        for k, v in more: self.send_header(k, v)
+        self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(data))); self.end_headers()
+        if self.command != 'HEAD': self.wfile.write(data)
+    do_HEAD = lambda self: self.do_GET()
+    def do_POST(self): self.say('got ' + self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()[::-1])
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if self.headers.get('Upgrade', '').lower() == 'websocket': return self.socket()
+        if path == '/seen': return self.say(json.dumps([[k, v] for k, v in self.headers.items()]))
+        if path == '/go': return self.say('', status=302, more=[('Location', 'http://localhost:%s/landed?tide=1' % sys.argv[1])])
+        if path == '/bold': return self.say('bold', more=[('Set-Cookie', 'dock=blue; Path=/'), ('Set-Cookie', 'wide=1; Domain=localhost; Path=/'), ('Set-Cookie', 'noe_port=stolen; Path=/'), ('Clear-Site-Data', '"cookies"'), ('Strict-Transport-Security', 'max-age=1; includeSubDomains'), ('Connection', 'keep-alive')])
+        if path == '/drip':
+            self.send_response(200); self.send_header('Content-Type', 'text/plain'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+            for i in range(3):
+                self.wfile.write(b'6\r\ndrop %d\r\n' % i); self.wfile.flush(); time.sleep(.7)
+            return self.wfile.write(b'0\r\n\r\n')
+        self.say('''<!doctype html><html lang="en"><meta charset="utf-8"><title>Dock</title><style>body{background:#fff;color:#111;font:18px sans-serif}</style>
+<h1>The dock at %s</h1><p id="out">waiting</p><p id="drip"></p>
+<script>
+(async () => {
+  const ws = new WebSocket(location.origin.replace('http', 'ws') + '/tide')
+  ws.onmessage = e => { out.textContent = e.data }
+  ws.onopen = () => ws.send('hello from the page')
+  ws.onclose = () => { document.title = 'Closed' }
+  const r = (await fetch('/drip')).body.getReader(), times = []
+  for (let x; !(x = await r.read()).done;) times.push(performance.now())
+  drip.textContent = times.length > 1 && times.at(-1) - times[0] > 900 ? 'came in pieces' : 'came at once'
+})()
+</script></html>''' % path, 'text/html; charset=utf-8')
+    def socket(self):
+        key = base64.b64encode(hashlib.sha1((self.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+        self.send_response(101); self.send_header('Upgrade', 'websocket'); self.send_header('Connection', 'Upgrade'); self.send_header('Sec-WebSocket-Accept', key); self.end_headers()
+        self.close_connection = True
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2 or head[0] & 15 == 8: return
+            size = head[1] & 127
+            mask = self.rfile.read(4); text = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(size)))
+            text = b'echo ' + text
+            self.wfile.write(bytes([129, len(text)]) + text); self.wfile.flush()
+http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Dock).serve_forever()
+"#
+
+/// A python that runs without the home folder of the person: the one of a version manager would not.
+pub fn real_python() -> str needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    find_program("", [], ["/run/current-system/sw/bin/python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"]) ?? fail Fault.Missing("python3 is not installed, and the programs behind the ports are written in it")
+}
+
 pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let _ = (b.name.clone(), w.folder.clone())
+    let python = real_python()?
+    std.sys.write_text("${w.folder}/dock.py", DOCK_PROGRAM) catch { e => fail Fault.Wrong("cannot write the program: $e") }
+    let port = free_port()?
+    b.step("Find a program that listens, with who started it")?
+    shell_run(mut b, "clear; $python ${w.folder}/dock.py $port")?
+    b.see("dock.py :$port", "#ports")?
+    b.see("Terminal", "#ports")?
+    // A port without a web page is no server that somebody could open.
+    let quiet = free_port()?
+    open_terminal(mut b)?
+    shell_run(mut b, "clear; $python -c \"import socket,time; s=socket.create_server(('127.0.0.1',$quiet)); time.sleep(600)\"")?
+    b.wait_for("the program runs", "document.querySelector('.terms-page:not([hidden]) .console').dataset.busy")?
+    nap(7_000)
+    if b.sees(":$quiet", "#ports")? { fail Fault.Wrong("A port that speaks no HTTP is in the list") }
+    b.press("Control+c")?
+    b.look("ports")?
+    b.proves("t3.ports.discover")
+
+    b.step("Open it in the browser of the thread")?
+    b.click_for("port.open", .Page("panel=browser"))?
+    b.see("Dock", "#browser-state")?
+    b.wait_for("its address", "document.querySelector('[data-c=\"browser.url\"]').value === 'http://localhost:$port/'")?
+    b.proves("t3.ports.open")
+
+    let name = "$port-${SHELL_THREAD.replace("th_", "")}"
+    let own = w.ports.replace("*", name)
+    reach_port(mut b, w, own, name)?
+    refuse_others(mut b, w, own, name, port.to_u64())?
+    forward_page(mut b, w, own)?
+    b.step("Stop the program")?
+    b.open(thread_address(w, "terminal"))?
+    b.see("dock.py :$port", "#ports")?
+    b.click_and_answer("port.stop", true, .Gone("dock.py :$port"))?
+    let left = run_here("curl -s -m 2 -o /dev/null http://127.0.0.1:$port/ && echo runs || echo ended")?
+    if left != "ended" { fail Fault.Wrong("The program still answers") }
+    b.wait_for("the shell is free again", "[...document.querySelectorAll('.terms .console')].every(c => !c.dataset.busy)")?
+    b.proves("t3.ports.stop")
+}
+
+priv fn reach_port(mut b: Browser, w: World, own: str, name: str) needs { Drive } fails { Fault } {
+    b.step("Open the port under an address of its own, as on a phone")?
+    b.open(thread_address(w, "terminal"))?
+    b.wait_for("the address", "document.querySelector('[data-c=\"port.address\"]')?.target === '_blank'")?
+    b.click_for("port.copy", .Text("Copied the address."))?
+    if b.read("navigator.clipboard.readText()")? != "$own/" { fail Fault.Wrong("The address is another one") }
+    // Without a new tab, so that this browser can follow.
+    b.read("(document.querySelector('[data-c=\"port.address\"]').target = '', '')")?
+    b.size(390, 844)?
+    b.click_for("port.address", .Page("$own/"))?
+    b.see("The dock at /", "h1")?
+    b.see("echo hello from the page", "#out")?
+    b.see("came in pieces", "#drip")?
+    let _ = b.shot("port-on-a-phone")?
+    b.size(1280, 800)?
+    // The page behind the address is on another origin than Noe, and sees nothing of it.
+    let origin = b.read("location.origin")?
+    if origin != own || origin == w.origin { fail Fault.Wrong("The port has the origin $origin") }
+    if !b.read("document.cookie")?.is_empty() { fail Fault.Wrong("The page can read a cookie") }
+    b.read("fetch('/', { method: 'POST', body: 'edit' }).then(r => r.text()).then(t => t === 'got tide' ? '' : t)")?
+    b.wait_for("a form that the program gets", "fetch('/', { method: 'POST', body: 'edit' }).then(r => r.text()).then(t => t === 'got tide')")?
+    b.wait_for("a redirect that stays at the address", "fetch('/go').then(r => r.url === '$own/landed?tide=1')")?
+    b.proves("t3.ports.open-on-device")
+    let _ = name.clone()
+}
+
+/// What `curl` gets for a request: the status, the headers and the body.
+priv fn curl_port(w: World, own: str, more: str) -> str needs { Drive } fails { Fault } {
+    let words = own.replace("http://", "").split(":")
+    run_here("curl -s -m 10 -i --resolve '${words[0]}:${words[1]}:127.0.0.1' $more")?.replace("\r", "")
+}
+
+priv fn answer_is(what: str, said: str, status: str) fails { Fault } {
+    if !said.starts_with("HTTP/1.1 $status") { fail Fault.Wrong("$what expected $status, received ${said.split("\n")[0]}") }
+}
+
+/// Everything that must not work, asked without a browser.
+priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) needs { Drive } fails { Fault } {
+    b.step("Only signed-in people reach a port, and only from its own page")?
+    let stranger = curl_port(w, own, "'$own/seen'")?
+    answer_is("A stranger", stranger, "401")?
+    let page = curl_port(w, own, "-H 'Accept: text/html' '$own/deep?x=1'")?
+    answer_is("A stranger with a browser", page, "302")?
+    if !page.contains("Location: ${w.origin}/port/$name?to=%2Fdeep%3Fx%3D1") { fail Fault.Wrong("A stranger is sent somewhere else") }
+    answer_is("Noe without a session", run_here("curl -s -i -m 10 '${w.origin}/port/$name'")?, "401")?
+    // The session of Noe is worth nothing here.
+    answer_is("The cookie of Noe", curl_port(w, own, "-H 'Cookie: noe_session=${w.cookie}; noe_port=${w.cookie}' '$own/seen'")?, "401")?
+    // A signed-in browser gets a ticket, which works once.
+    let door = run_here("curl -s -i -m 10 -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/$name?to=%2Fseen'")?.replace("\r", "")
+    answer_is("A signed-in browser", door, "302")?
+    let at = door.find("$own/_noe/enter?ticket=") ?? fail Fault.Wrong("There is no ticket")
+    let ticket = door[at..door.find_from("\n", at) ?? door.len()].clone()
+    let entered = curl_port(w, own, "'$ticket'")?
+    answer_is("The ticket", entered, "302")?
+    let from = (entered.find("noe_port=") ?? fail Fault.Wrong("There is no cookie")) + 9
+    if entered.len() < from + 64 { fail Fault.Wrong("The port cookie is incomplete") }
+    let key = entered[from..from + 64].clone()
+    let set = entered[from..entered.find_from("\n", from) ?? entered.len()].clone()
+    if !set.contains("HttpOnly") || set.contains("Domain") { fail Fault.Wrong("The cookie reaches too far") }
+    let again = curl_port(w, own, "'$ticket'")?
+    if again.contains("Set-Cookie") { fail Fault.Wrong("A ticket worked twice") }
+    let cookie = "-H 'Cookie: noe_port=$key; dock=blue'"
+    let seen = curl_port(w, own, "$cookie -H 'X-Noe-Door: x' -H 'X-Forwarded-Host: evil' '$own/seen'")?
+    answer_is("The person", seen, "200")?
+    if seen.contains(key) || seen.contains("noe_") || seen.contains("X-Noe") || seen.contains("evil") { fail Fault.Wrong("The program sees what belongs to Noe") }
+    if !seen.contains("[\"Host\", \"localhost:$port\"]") || !seen.contains("[\"Cookie\", \"dock=blue\"]") { fail Fault.Wrong("The program misses its host or its own cookie") }
+    if !seen.contains("Connection: close") { fail Fault.Wrong("The connection stays open for the next person") }
+    // Pages of others, also of another port, which the browser counts to the same site.
+    answer_is("A form of another page", curl_port(w, own, "$cookie -X POST -d x -H 'Origin: ${w.ports.replace("*", "1-0190aaaaaaaa0000000001")}' -H 'Sec-Fetch-Site: same-site' '$own/'")?, "403")?
+    answer_is("A picture of another page", curl_port(w, own, "$cookie -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: no-cors' '$own/seen'")?, "403")?
+    answer_is("A frame of another page", curl_port(w, own, "$cookie -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: iframe' '$own/'")?, "403")?
+    let socket = "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='"
+    answer_is("A WebSocket of another page", curl_port(w, own, "$cookie $socket -H 'Origin: ${w.origin}' '$own/tide'")?, "403")?
+    // The cookie of one port opens no other one.
+    let other = w.ports.replace("*", "${port + 1}-${SHELL_THREAD.replace("th_", "")}")
+    answer_is("The cookie at another port", curl_port(w, other, "$cookie '$other/'")?, "401")?
+    // A link from somewhere else cannot give a port an address.
+    let link = run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${port + 1}-${SHELL_THREAD.replace("th_", "")}'")?
+    answer_is("A link from outside", link, "404")?
+
+    b.step("A program cannot reach beyond its address")?
+    let bold = curl_port(w, own, "$cookie '$own/bold'")?
+    answer_is("The bold answer", bold, "200")?
+    if !bold.contains("Set-Cookie: dock=blue; Path=/") || !bold.contains("Set-Cookie: wide=1; Path=/") { fail Fault.Wrong("Its own cookies are missing:\n$bold") }
+    for bad in ["Domain=", "stolen", "Clear-Site-Data", "Strict-Transport-Security", "keep-alive"] { if bold.contains(bad) { fail Fault.Wrong("$bad got through:\n$bold") } }
+    if !bold.contains("frame-ancestors 'self'") { fail Fault.Wrong("Another page can put it into a frame:\n$bold") }
+    // Requests one after the other through the same Caddy, with and without the cookie.
+    for _ in 0..4 {
+        answer_is("The person again", curl_port(w, own, "$cookie '$own/seen'")?, "200")?
+        answer_is("A stranger right after", curl_port(w, own, "'$own/seen'")?, "401")?
+    }
+}
+
+priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails { Fault } {
+    b.step("The page with all forwarded ports")?
+    b.open(w.origin)?
+    b.press("Control+k")?
+    b.fill("palette.search", "forwarded")?
+    b.pick("palette.command", "Forwarded ports", .Page("/ports"))?
+    b.see("$own", ".port-row")?
+    b.look("ports-page")?
+    b.click_for("port.copy", .Text("Copied the address."))?
+    b.fill("ports.port", "9")?
+    b.click_for("ports.add", .Text("9-${SHELL_THREAD.replace("th_", "")}."))?
+    // Nothing listens there, and the page says so.
+    b.allow_status(502)
+    b.read("(document.querySelector('.port-row [data-c=\"port.address\"]').target = '', '')")?
+    b.click_for("port.address", .Text("Nothing listens on port 9"))?
+    b.step("Stop forwarding, for one port and for a server")?
+    b.open("${w.origin}/ports")?
+    b.pick("ports.stop", "//9-", .Gone("//9-"))?
+    b.click_for("ports.of", .Page("/t/"))?
+    // An open page notices within seconds that its port is closed.
+    b.open("$own/")?
+    b.see("echo hello from the page", "#out")?
+    let _ = run_here("curl -s -f -m 10 -X POST -H 'Origin: ${w.origin}' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/ports/$SHELL_THREAD/close/${own.split("://")[1].split("-")[0]}'")?
+    b.wait_for("the WebSocket ended", "document.title === 'Closed'")?
+    b.open("${w.origin}/ports")?
+    b.see("No ports yet")?
+    b.pick("ports.host", "Work server", .Text("Allow addresses"))?
+    answer_is("A port of a server that is off", run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${own.split("://")[1].split(".")[0]}'")?, "302")?
+    b.click_for("ports.host", .Gone("Allow addresses"))?
 }

@@ -5,8 +5,52 @@ namespace journey
 
 pub const SHELL_THREAD: str = "th_0190aaaaaaaa0000000001"
 
-pub fn terminal_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A thread on the work server")?
+/// Several features, so that a mistake in one does not hide the others. Each begins with a terminal of its own.
+pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
+    b.feature("A thread on the work server")
+    let ready = try begin_terminals(mut b, mut w)
+    let fine = ready.is_ok()
+    b.end_feature(move ready)
+    if !fine { return }
+    for part in ["shell", "copy", "scroll", "links", "tabs", "restarts", "drawer", "look", "phone", "watch", "ports", "actions"] {
+        // For work on one of them: NOE_TERMINAL_PARTS=tabs,links
+        let only = std.sys.Env.var("NOE_TERMINAL_PARTS") ?? ""
+        if !only.is_empty() && !only.split(",").contains(part) { continue }
+        b.feature("Terminals: $part")
+        let done = try terminal_part(mut b, mut w, part)
+        b.patience_ms = 15_000
+        let _ = try b.size(1280, 800)
+        let _ = try b.cookie(w.origin, "noe_session", w.cookie)
+        b.end_feature(move done)
+    }
+}
+
+priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } fails { Fault } {
+    if part != "actions" { fresh_terminal(mut b, w)? }
+    match part {
+        "shell" => {
+            type_and_read(mut b)?
+            keys_and_mouse(mut b)?
+        }
+        "copy" => copy_and_find(mut b)?
+        "scroll" => scroll_back(mut b)?
+        "links" => follow_links(mut b, w)?
+        "tabs" => {
+            several_terminals(mut b)?
+            close_terminals(mut b)?
+        }
+        "restarts" => outlive_restarts(mut b, mut w)?
+        "drawer" => drawer_below(mut b, w)?
+        "look" => look_of_terminals(mut b, w)?
+        "phone" => phone_keys(mut b, w)?
+        "watch" => watch_somebody(mut b, w)?
+        "ports" => port_steps(mut b, w)?
+        _ => action_steps(mut b, mut w)?
+    }
+}
+
+priv fn begin_terminals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Write the thread and start again")?
     w.stop_brain()?
     let now = brain.now()
     w.write_threads([brain.Thread { id: SHELL_THREAD, title: "Harbour shell", named: true, host: "ho_workers", created: now, updated: now }])?
@@ -14,20 +58,19 @@ pub fn terminal_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.enter(w)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    type_and_read(mut b, w)?
-    keys_and_mouse(mut b)?
-    copy_and_find(mut b)?
-    scroll_back(mut b)?
-    follow_links(mut b, w)?
-    several_terminals(mut b)?
-    close_terminals(mut b)?
-    outlive_restarts(mut b, mut w)?
-    drawer_below(mut b, w)?
-    look_of_terminals(mut b, w)?
-    phone_keys(mut b, w)?
-    watch_somebody(mut b, w)?
-    port_steps(mut b, w)?
-    action_steps(mut b, w)?
+    b.step("A thread without a terminal")?
+    b.open(thread_address(w, "terminal"))?
+    b.see("No terminal yet", "#panel")?
+    b.look("terminal-empty")?
+}
+
+/// Closes every terminal of the thread and opens a new one.
+priv fn fresh_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Open a terminal")?
+    b.open(thread_address(w, "terminal"))?
+    b.read("Promise.all([...document.querySelectorAll('.terms .console')].map(c => fetch('/terminal/$SHELL_THREAD/' + c.dataset.shell + '/close', { method: 'POST' }))).then(() => '')")?
+    b.see("No terminal yet", "#panel")?
+    open_terminal(mut b)?
 }
 
 // --- For all three files ---
@@ -61,6 +104,11 @@ pub fn shell_says(mut b: Browser, line: str) needs { Drive } fails { Fault } {
     b.wait_for("the line \"$line\"", "$SHELL_LINES.includes(${std.json.encode(line)})")?
 }
 
+/// The letters of the last line that is exactly this, as an expression.
+priv fn line_at(text: str) -> str {
+    "(() => { const l = [...document.querySelectorAll('.terms-page:not([hidden]) .vt-line')].findLast(l => l.textContent.trim() === ${std.json.encode(text)}); if (!l) return null; const r = document.createRange(); r.selectNodeContents(l); return r })()"
+}
+
 priv fn count_lines(mut b: Browser, line: str) -> str needs { Drive } fails { Fault } { b.read("String($SHELL_LINES.filter(l => l === ${std.json.encode(line)}).length)")? }
 
 /// Chooses something from the menu of the terminal.
@@ -71,12 +119,8 @@ priv fn shell_menu_do(mut b: Browser, what: str, effect: Effect) needs { Drive }
 
 // --- The shell ---
 
-priv fn type_and_read(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Open a terminal in the folder of the thread")?
-    b.open(thread_address(w, "terminal"))?
-    b.see("No terminal yet", "#panel")?
-    b.look("terminal-empty")?
-    open_terminal(mut b)?
+priv fn type_and_read(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("A login shell in the folder of the thread")?
     shell_run(mut b, "basename \"$$PWD\"")?
     shell_says(mut b, SHELL_THREAD)?
     shell_run(mut b, "shopt -q login_shell && echo login-yes")?
@@ -158,7 +202,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
     shell_run(mut b, "clear; printf 'herring\\nmackerel\\nherring pie\\n'")?
     shell_says(mut b, "herring pie")?
     // A double click selects a word, as on every page.
-    b.mouse_at("(() => { const r=document.createRange(); r.selectNodeContents([...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'mackerel')); return r })()", "double")?
+    b.mouse_at(line_at("mackerel"), "double")?
     b.wait_for("a selected word", "getSelection().toString().trim() === 'mackerel'")?
     b.press("Control+c")?
     b.see("Copied.", "#toasts")?
@@ -222,7 +266,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
 
     b.step("Put lines of the terminal into a message")?
     b.press("Control+Shift+End")?
-    b.mouse_at("(() => { const r=document.createRange(); r.selectNodeContents([...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'wave 200')); return r })()", "double")?
+    b.mouse_at(line_at("wave 200"), "double")?
     b.wait_for("a selection", "getSelection().toString().length > 0")?
     b.read("(() => { const l = [...document.querySelectorAll('.terms .vt-line')], a = l.find(x => x.textContent.trim() === 'wave 198'), z = l.find(x => x.textContent.trim() === 'wave 200'); getSelection().setBaseAndExtent(a, 0, z, z.childNodes.length); return '' })()")?
     shell_menu_do(mut b, "chat", .Text(" lines "))?
@@ -293,9 +337,29 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("a new tab of this browser", "window.opened === '$long'")?
     b.mouse_at("[...document.querySelectorAll('.term-link')].findLast(l => l.dataset.to === '$long')", "click")?
     b.wait_for("the browser of the thread", "location.search.includes('panel=browser')")?
-    // It never opens Noe itself, which proves that the address arrived there.
-    b.see("This browser cannot open Noe itself.", "#browser-state")?
+    b.wait_for("the whole address, from both lines", "document.querySelector('[data-c=\"browser.url\"]').value === '$long'")?
     b.proves("t3.terminal.links")
+
+    b.step("A command that opens a browser opens the one of the thread")?
+    b.open(thread_address(w, "terminal"))?
+    shell_ready(mut b)?
+    let python = real_python()?
+    let page = "${w.origin.replace("http://127.0.0.1", "http://localhost")}/web/icon.svg?from=a-command"
+    shell_run(mut b, "clear; $python -m webbrowser -t '$page'")?
+    b.see("Opens in the browser of the thread: ", ".terms .screen")?
+    b.see("icon.svg?from=a-command", ".terms .screen")?
+    open_panel(mut b, "browser")?
+    b.wait_for("the page of the command", "document.querySelector('[data-c=\"browser.url\"]').value === '$page'")?
+    // Whoever chose a browser keeps it.
+    std.sys.write_text("${w.folder}/workers/.profile", "export BROWSER=lynx-of-my-own\n") catch { e => fail Fault.Wrong("cannot write the profile: $e") }
+    b.open(thread_address(w, "terminal"))?
+    shell_ready(mut b)?
+    open_terminal(mut b)?
+    shell_run(mut b, "clear; echo \"browser $$BROWSER\"")?
+    let own = try shell_says(mut b, "browser lynx-of-my-own")
+    let _ = try std.sys.Fs.remove("${w.folder}/workers/.profile")
+    if own is .Err(f) { fail f.clone() }
+    b.proves("t3.terminal.browser-links")
 }
 
 // --- Tabs and splits ---
@@ -305,8 +369,6 @@ priv const TAB_NAMES: str = "[...document.querySelectorAll('.terms-tab')].map(t 
 
 priv fn several_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Several terminals with the names of what runs")?
-    open_panel(mut b, "terminal")?
-    b.wait_for("the terminal from before", "document.querySelectorAll('.terms .console').length === 1")?
     open_terminal(mut b)?
     shell_run(mut b, "mkdir -p quay && cd quay && echo here")?
     b.wait_for("a tab with the name of the folder", "$TAB_NAMES[1] === 'quay'")?
@@ -361,7 +423,7 @@ priv fn several_terminals(mut b: Browser) needs { Drive } fails { Fault } {
         b.mouse_at("[...document.querySelectorAll('.terms-tab')].at(-1)", "middle")?
         b.wait_for("one tab less", "document.querySelectorAll('.terms-tab').length === ${7 - i}")?
     }
-    b.pick("terminal.tab", "quay", .Any)?
+    b.pick("terminal.tab", "sh", .Any)?
     b.proves("t3.terminal.several")
     b.proves("old.terminal.tabs")
 }
@@ -410,7 +472,7 @@ priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
-    shell_says(mut b, "while-away")?
+    b.see("while-away", ".terms .screen")?
     shell_run(mut b, "echo \"anchor $$anchor\"")?
     shell_says(mut b, "anchor dropped")?
     b.proves("t3.terminal.persist")
@@ -477,9 +539,11 @@ pub fn run_here(line: str) -> str needs { Drive } fails { Fault } {
 
 priv fn drawer_below(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Terminals below the chat")?
+    b.click_for("terminal.close-tab", .Sends("/close"))?
     b.open("${w.origin}/t/$SHELL_THREAD?panel=off")?
     b.press("Control+j")?
     b.see("No terminal yet", "#drawer")?
+    b.look("terminal-drawer-empty")?
     open_terminal(mut b)?
     shell_run(mut b, "echo in-the-drawer")?
     shell_says(mut b, "in-the-drawer")?
@@ -600,12 +664,14 @@ priv fn phone_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Another person sees the same screen and cannot write")?
+    shell_run(mut b, "echo from-the-owner")?
+    shell_says(mut b, "from-the-owner")?
     open_settings(mut b, "people", "/settings/people")?
     b.fill("settings.email", "guest@example.com")?
     b.click_for("settings.add", .Text("guest@example.com"))?
     b.cookie(w.origin, "noe_session", w.guest)?
     b.open(thread_address(w, "terminal"))?
-    shell_says(mut b, "from-the-phone")?
+    shell_says(mut b, "from-the-owner")?
     b.see("Journey writes", ".terms .console")?
     b.look("terminal-watch")?
     b.mouse_at("document.querySelector('.terms .screen')", "click")?
