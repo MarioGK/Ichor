@@ -34,9 +34,13 @@ priv fn god_shows(i: Item, answer: str) -> bool {
     }
 }
 
+/// An id is two letters, a line and at least eight letters or digits.
 priv fn has_ids(text: str) -> bool {
     for mark in ["mi_", "ta_", "it_", "th_", "ev_", "ag_", "bo_"] {
-        if text.find(mark) is .Ok(at) { if at + 11 < text.len() && !text[at..at + 11].contains(" ") { return true } }
+        let at = text.find(mark) catch { NotFound => continue }
+        let end = at + 3
+        while end < text.len() && ((text.byte(end) >= '0' && text.byte(end) <= '9') || (text.byte(end) >= 'a' && text.byte(end) <= 'z')) { end += 1 }
+        if end >= at + 11 { return true }
     }
     false
 }
