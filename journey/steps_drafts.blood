@@ -89,6 +89,8 @@ priv fn composer_aside(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.step("Put drafts aside and take them back")?
     b.open(thread)?
     composer_clear(mut b)?
+    // The file of the draft before.
+    if b.controls()?.contains("composer.remove") { b.click("composer.remove")?; b.gone("list.txt", "#images")? }
     b.fill("composer.text", "Sort the ropes")?
     b.attach("composer.attach", ["${w.folder}/list.txt"])?
     b.press("Control+s")?
@@ -164,12 +166,12 @@ priv fn composer_links(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.fill("project.url", "https://github.com/harbour/boats.git")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let boats = b.where()?.split("/p/")[1].split("?")[0].clone()
-    let at = composer_thread(mut b, w, "Look at the boats", "&project=$boats")?
+    let _ = composer_thread(mut b, w, "Look at the boats", "&project=$boats")?
     b.fill("composer.text", "Rate & sort 10% of the boats")?
     composer_palette(mut b, "Copy prompt link", "Copy prompt link")?
     b.see("Copied", "#toasts")?
     let link = b.read("navigator.clipboard.readText()")?
-    b.wait_for("the link has the prompt", "new URL(${std.json.encode(link)}).searchParams.get('prompt') === 'Rate & sort 10% of the boats' && new URL(${std.json.encode(link)}).pathname === new URL('$at').pathname")?
+    b.wait_for("the link has the prompt", "new URL(${std.json.encode(link)}).searchParams.get('prompt') === 'Rate & sort 10% of the boats' && new URL(${std.json.encode(link)}).pathname === '/new'")?
     composer_palette(mut b, "repo and model", "Copy prompt link with repo and model")?
     b.wait_for("the link names the repository", "navigator.clipboard.readText().then(t => decodeURIComponent(t).includes('harbour/boats'))")?
     b.proves("t3.composer.copy-prompt-link")

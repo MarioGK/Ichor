@@ -283,15 +283,19 @@
       const picks = (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
       if (e.key === 'Escape') { this.shut = this.want.from; this.close(); return true }
       // The list still belongs to a shorter word. The choice waits for the right one.
-      if (picks && this.drawn !== this.want) {
+      const contents = e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && this.want?.sign === '@' && !!this.form.dataset.thread
+      if ((picks || contents) && this.drawn !== this.want) {
         clearTimeout(this.wait)
-        this.ask().then(() => { if (this.open && this.on) this.take(this.on) })
+        this.ask().then(() => {
+          if (this.open && this.on && (picks || this.on.dataset.kind === 'file')) this.take(this.on, contents)
+          else if (contents) this.area.newLine?.()
+        })
         return true
       }
       if (!list.length) return false
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { this.mark(list[(at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]); return true }
       if (picks && this.on) { this.take(this.on); return true }
-      if (e.key === 'Enter' && e.shiftKey && this.on?.dataset.kind === 'file' && this.form.dataset.thread) { this.take(this.on, true); return true }
+      if (contents && this.on?.dataset.kind === 'file') { this.take(this.on, true); return true }
       return false
     }
   }

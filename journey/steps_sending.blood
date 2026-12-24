@@ -102,6 +102,7 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.open(b.where()?)?
     if b.value("composer.effort")? != "high" || b.value("composer.model")? != model { fail Fault.Wrong("The thread forgot its model or its effort") }
     b.proves("old.composer.effort")
+    composer_rest(mut b, thread)?
     b.choose("composer.model", "")?
     b.fill("composer.text", "As usual")?
     b.click_for("composer.send", .Sends("/say"))?

@@ -145,6 +145,7 @@ priv fn is_chip_id(id: str) -> bool {
 
 /// The value of a chip: from the link, or from the document that the link names. None when that is gone.
 pub fn World.chip_value(w: World, workspace: str, kind: str, value: str) -> Option<str> {
+    if !chip_kinds().any({ k => k.0 == kind }) { return .None }
     if !is_chip_id(value) { return if value.len() > CHIP_SHORT { .None } else { .Some(value.clone()) } }
     let c = w.chips.rows.get_cloned(value)?
     if c.workspace != workspace || c.kind != kind { return .None }

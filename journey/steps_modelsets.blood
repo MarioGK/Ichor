@@ -155,6 +155,8 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.press("Escape")?
     b.proves("t3.model.picker")
     b.proves("t3.models.picker")
+    b.proves("old.composer.model-filter")
+    b.proves("old.composer.model-gone")
 
     b.step("The public list completes what a server does not know about its models")?
     b.open("${w.origin}/settings/usage?view=prices")?
