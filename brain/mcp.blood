@@ -241,7 +241,7 @@ pub fn mcp_thread_call(world: std.sync.Shared<std.sync.Mutex<World>>, asked: Req
                 // Only a turn may issue worker commands, answer as a participant or request credentials.
                 let entries = w.tools_for(by).filter { e =>
                     match tool_name(e) {
-                        "list_projects" | "read_conversation" | "list_thread_pull_requests" | "list_thread_issues" => q.can("threads.read")
+                        "list_projects" | "read_conversation" => q.can("threads.read")
                         "rename_thread" => q.can("threads.write") && w.app_stops_at(q.session, by.thread).is_empty()
                         _ => false
                     }

@@ -514,17 +514,18 @@ priv fn invite_steps(mut b: Browser, w: World, near: str) needs { Drive } fails 
 priv fn refused_everywhere(w: World, word: str, thread: str, rights: Vec<str>) -> u64 needs { Drive } fails { Fault } {
     let n: u64 = 0
     for r in brain.access_rules() {
-        if !r.post || r.right == brain.OWN || rights.contains(r.right) { continue }
+        if r.right == brain.OWN || rights.contains(r.right) { continue }
         let path = ""
         for p in r.path {
             // The first free part is a thread that exists, where a thread belongs.
             path.push("/${if p == "**" { "x" } else if p == "*" { thread } else { p }}")
         }
-        let got = if path.ends_with("/mcp") && path.starts_with("/api/threads/") {
+        let got = if !r.post { w.direct(by_cookie(word), .Get, path)? }
+        else if path.ends_with("/mcp") && path.starts_with("/api/threads/") {
             w.command(by_cookie(word), path, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "")?
         } else { w.direct(by_cookie(word), .Post, path, "text=Changed by a viewer&title=Changed by a viewer&name=Changed&value=changed-value")? }
         // An address of something that does not exist, in a workspace that may be entered, is refused in the same way.
-        if got.status != 403 { fail Fault.Wrong("$path answered ${got.status} to somebody without the right ${r.right}") }
+        if got.status != 403 { fail Fault.Wrong("${if r.post { "POST" } else { "GET" }} $path answered ${got.status} to somebody without the right ${r.right}") }
         n += 1
     }
     for path in ["/something-new", "/t2/$thread/say", "/settings/not-yet-there/save"] {
@@ -610,7 +611,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     let _ = access_status(w, by_cookie(vera), .Post, "/api/threads/$thread/tools", "{\"servers\":{\"example\":true}}", 403)?
     b.see("Tides", "#head")?
     let _ = refused_everywhere(w, vera, thread, [
-        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "source.write", "files.read", "files.write", "access.read", "access.write",
+        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "files.read", "files.write", "access.read", "access.write",
     ])?
     let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 403)?
 

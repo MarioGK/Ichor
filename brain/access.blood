@@ -15,7 +15,7 @@ namespace brain
 // Rights.
 
 /// The word, what it says to people, and the longer form of it.
-pub const RIGHTS: [(str, str, str); 19] = [
+pub const RIGHTS: [(str, str, str); 18] = [
     ("threads.read", "Read threads", "Conversations, bots, missions, rooms and what happened"),
     ("threads.write", "Write in threads", "Send messages, answer questions, run bots, missions and routines"),
     ("settings.write", "Change settings", "Projects, models, skills, events and other choices of a workspace"),
@@ -27,7 +27,6 @@ pub const RIGHTS: [(str, str, str); 19] = [
     ("terminals.read", "See terminals", "What a terminal shows"),
     ("terminals.use", "Use terminals", "Open a terminal and type in it"),
     ("git.write", "Change Git", "Commit, push and revert"),
-    ("source.write", "Change pull requests and issues", "Comment, review and merge with the sign-ins of the workspace"),
     ("files.read", "Read files", "Files of threads and bots"),
     ("files.write", "Change files", "Edit, upload, move and delete files"),
     ("access.read", "See devices and people", "Who is signed in, with which device, and who may enter"),
@@ -107,7 +106,7 @@ priv fn Rank.rights(r: Rank) -> Vec<str> {
         .Viewer => { let out = reading_rights(); out.push("access.write"); out }
         .Collaborator => [
             "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use",
-            "git.write", "source.write", "files.read", "files.write", "access.read", "access.write",
+            "git.write", "files.read", "files.write", "access.read", "access.write",
         ]
         .Owner => all_rights().filter { x => !among(RIGHTS_FOR_ALL, x) }
     }
@@ -404,9 +403,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/people/uninvite/*", "people.write")
         rule("GET /settings/links", "access.read")
         rule("POST /settings/links/code|add|again|ask|allow", "access.write", "Changed the links to other Noes")
-        rule("POST /settings/links/via|renew|forget|end|pulls/*", "access.write", "Changed the links to other Noes")
+        rule("POST /settings/links/via|renew|forget|end/*", "access.write", "Changed the links to other Noes")
         rule("POST /linked/*/*/look|enter", "threads.read")
-        rule("POST /link/mcp|door|forge|leave", "threads.read")
+        rule("POST /link/mcp|door|leave", "threads.read")
         rule("POST /link/arrive/ask|begin|piece|state", "threads.write")
         rule("GET /settings/audit", "audit.read")
         rule("GET /export/audit", "audit.read")
@@ -537,7 +536,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/files", "diagnostics.read")
         rule("GET /settings/flows", "diagnostics.read")
         rule("GET /settings/flows/run|subject|edit/*", "diagnostics.read")
-        rule("GET /settings/issues", "diagnostics.read")
         rule("GET /settings/models", "diagnostics.read")
         rule("GET /settings/projects", "diagnostics.read")
         rule("GET /settings/providers", "diagnostics.read")
@@ -616,7 +614,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /api/threads/*/mcp", "threads.write")
         rule("POST /api/threads/*/send", "threads.write", "Sent a message via API")
         rule("POST /api/threads/*/model", "threads.write", "Changed model via API")
-        rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/usage", "threads.read")
         rule("POST /t/*/limit/now|ask|auto|cancel|use", "threads.write", "Changed how a thread continues after a limit")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
@@ -639,7 +636,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/share", "threads.write", "Shared a frozen copy of a thread")
         rule("POST /t/*/guest/create|stop", "threads.write", "Changed guest sharing of a thread")
         rule("POST /t/*/guest/approve|dismiss/*", "threads.write", "Changed guest sharing of a thread")
-        rule("POST /t/*/recall|go-on|continue|retry|fork|move|mode|issue|retitle|compact|restart|fresh|side", "threads.write", "Changed a thread")
+        rule("POST /t/*/recall|go-on|continue|retry|fork|move|retitle|compact|restart|fresh|side", "threads.write", "Changed a thread")
         rule("POST /t/*/project", "settings.write", "Turned a thread into a project")
         rule("POST /t/*/merge-back", "git.write", "Merged a fork into its parent")
         rule("POST /t/*/child|force-stop|resume|stop-team|stop-with-agents", "threads.write", "Changed a thread")
@@ -654,8 +651,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/queue/*/edit|release|up|down|interrupt|now", "threads.write", "Changed the queue")
         rule("POST /t/*/queue/*/to/*", "threads.write", "Changed the queue")
         rule("POST /t/*/side/close|delete/*", "threads.write", "Changed a side chat")
-        rule("POST /t/*/pull/unlink|watch|unwatch", "threads.write", "Changed a linked pull request")
-        rule("POST /t/*/issue/unlink", "threads.write", "Unlinked an issue")
         rule("POST /threads/archive|custom|delete|forget|group|grouping|move|open|pin|place|read|settle|snooze|tag|tags|unarchive|undo|ungroup|unpin|unread|wake", "threads.write", "Changed several threads")
         rule("POST /rooms/new", "threads.write", "Made a room")
         rule("POST /rooms/*/stop|on|add|limit", "threads.write", "Changed a room")
@@ -737,7 +732,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/accounts/profile-program/*/*/check|update|result", "accounts.manage", "Managed an account program")
         rule("POST /settings/tools/add|check|discover|paste", "accounts.manage", "Changed a tool")
         rule("POST /settings/tools/list", "accounts.manage", "Changed how agents find tools")
-        rule("POST /settings/tools/allowed/reset|revoke|show", "accounts.manage", "Changed allowed tools")
         rule("POST /settings/tools/browser/*/*", "accounts.manage", "Changed a browser tool")
         rule("POST /settings/tools/hide/*/*/*", "accounts.manage", "Changed a tool")
         rule("POST /settings/tools/*/eager|dismiss|save|test|switch|remove|accept|decline|signin|signout", "accounts.manage", "Changed a tool")
@@ -799,7 +793,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/texts/service", "accounts.manage", "Changed a service for small texts")
         rule("POST /settings/texts/models|remove|switch|test/*", "accounts.manage", "Changed a service for small texts")
         rule("POST /settings/threads", "settings.write", "Changed the settings of threads")
-        rule("POST /settings/threads/compact|move|project|pulls", "settings.write", "Changed the settings of threads")
+        rule("POST /settings/threads/compact|move|project", "settings.write", "Changed the settings of threads")
         rule("POST /settings/threads/project/*/usual", "settings.write", "Changed the settings of threads")
         rule("POST /settings/files", "settings.write", "Changed the settings of files")
         rule("POST /settings", "settings.write", "Changed the settings")
@@ -884,27 +878,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /share/send|cancel", "threads.write")
         rule("POST /phone/refresh", OWN)
 
-        // Forges and pull requests.
-        rule("GET /pulls", "threads.read")
-        rule("GET /pulls/media/*", "threads.read")
-        rule("GET /pulls/paper/*/*", "threads.read")
-        rule("GET /pulls/*/*/*/**", "threads.read")
-        rule("POST /pulls/list/*/look|more|refresh", "threads.read")
-        rule("POST /pulls/see/card|hosts", "threads.read")
-        rule("POST /pulls/see/*/job/*", "threads.read")
-        rule("POST /pulls/see/*/look|refresh|load|labels|people|match|more|media|held|preview", "threads.read")
-        rule("POST /pulls/view/save", OWN)
-        rule("POST /pulls/view/delete/*", OWN)
-        rule("POST /pulls/desk/*/note", OWN)
-        rule("POST /pulls/desk/*/code|drop|stop|story/*", OWN)
-        rule("POST /pulls/do/*/merge", "source.write", "Merged a pull request")
-        rule("POST /pulls/do/*/close", "source.write", "Closed a pull request")
-        rule("POST /pulls/do/*/review", "source.write", "Sent a review")
-        rule("POST /pulls/do/*/reopen|ready|draft|comment|title|text|note|reply|replies|resolve|react|labels|reviewers|viewed", "source.write", "Changed a pull request")
-        rule("POST /pulls/work/*/ask|checkout|fix|guide|one|stop", "threads.write", "Gave a pull request to a model")
-        rule("POST /settings/source/reading", OWN)
-        rule("POST /settings/source/azure-org", "settings.write", "Changed the Azure DevOps organization")
-        rule("POST /settings/source/guides", "settings.write", "Changed the review guides")
+        // Git hosts.
         rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
         rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
         rule("POST /settings/source/install/*/*", EVERYTHING, "Installed a forge program")
@@ -914,44 +888,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/source/device/cancel", "accounts.manage", "Cancelled a forge sign-in")
         rule("POST /settings/source/offer|switch/*", "accounts.manage", "Changed the sign-ins to forges")
         rule("POST /settings/source/take/*/*/*/*", "accounts.manage", "Changed the sign-ins to forges")
-        // Issues.
-        rule("GET /issues", "threads.read")
-        rule("GET /issues/*", "threads.read")
-        rule("GET /issues/*/*/*/**", "threads.read")
-        rule("POST /issues/list/*/look|more|refresh", "threads.read")
-        rule("POST /issues/see/*/look|refresh", "threads.read")
-        rule("POST /issues/find", "threads.read")
-        rule("POST /issues/card", "threads.read")
-        rule("POST /issues/made", OWN)
-        rule("POST /issues/view/save", OWN)
-        rule("POST /issues/view/delete/*", OWN)
-        rule("POST /issues/do/*/older", "threads.read")
-        rule("POST /issues/do/*/crowd", "threads.read")
-        rule("POST /issues/do/*/find/*", "threads.read")
-        rule("POST /issues/do/*/edit", "source.write")
-        rule("POST /issues/do/*/say", "source.write", "Commented on an issue")
-        rule("POST /issues/do/*/move/*", "source.write", "Moved an issue to another state")
-        rule("POST /issues/do/*/save", "source.write", "Changed an issue")
-        rule("POST /issues/do/*/label|person/*", "source.write", "Changed an issue")
-        rule("POST /issues/do/*/sign/*/*/on|off", "source.write", "Reacted to an issue")
-        rule("POST /issues/new/*", "threads.read")
-        rule("POST /issues/new", "source.write", "Filed an issue")
-        rule("POST /issues/link/*/on|off/*", "threads.write", "Changed the issues of a thread")
-        rule("POST /issues/work/*", "threads.write", "Started work on an issue")
-        rule("POST /settings/issues/token/*", "accounts.manage", "Connected a tracker")
-        rule("POST /settings/issues/remove/*", "accounts.manage", "Disconnected a tracker")
-        rule("POST /settings/issues/bind/*/on", "settings.write", "Changed the issues of a project")
-        rule("POST /settings/issues/bind/*/first|off/*", "settings.write", "Changed the issues of a project")
-        // Pull requests that are linked to a thread, see `pull_panel.blood`.
-        rule("POST /prs/*/look", "threads.read")
-        rule("POST /prs/*/refresh", "threads.read")
-        rule("POST /prs/*/sort", "threads.read")
-        rule("POST /prs/*/open", "source.write", "Opened a pull request")
-        rule("POST /prs/*/do/*/merge", "source.write", "Merged a pull request")
-        rule("POST /prs/*/do/*/merge-stack", "source.write", "Merged a stack of pull requests")
-        rule("POST /prs/*/do/*/auto-on|auto-off|auto-stack|auto-stack-off|rebase-stack|leave-queue|update|update-rebase|delete-branch|revert|approve|rerun|ready|draft|close|reopen|maintainers-on|maintainers-off", "source.write", "Changed a pull request")
-        rule("POST /prs/*/link", "threads.write", "Linked a pull request")
-        rule("POST /prs/*/drop|watch|unwatch|fix|fix-new|solve/*", "threads.write", "Changed the pull requests of a thread")
         rule("POST /connection/look", OWN)
         rule("POST /api/fleet/spend", "settings.write", "Sent charges of another program")
         // New lines go above this one.
@@ -983,7 +919,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
-        "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
+        "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => id
         "api" => if id == "threads" { next } else { "" }
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
@@ -1053,11 +989,9 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-edit" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "providers" | "providerone" | "updates" | "endpoints" => "diagnostics.read"
         "noes" => "access.read"
-        "prs" => "threads.read"
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
-        "forges" | "trackers" => "diagnostics.read"
-        "pulls" | "pull" | "issues" | "issue" | "issue-new" => "threads.read"
+        "forges" => "diagnostics.read"
         "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" | "welcome" | "import" => "threads.read"
         "widget" | "widgets" => "threads.read"
         "bot" | "bot-skills" | "bot-rules" | "bot-agents" | "bot-note" | "bot-face" | "bot-trials" => "threads.read"

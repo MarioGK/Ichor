@@ -521,6 +521,7 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.secret.request-fields")
     b.proves("t3.secrets.request-fields")
     b.proves("t3.secrets.request-in-turn")
+    b.proves("t3.secrets.mask-output")
 
     b.step("Decline one, and the model hears it")?
     b.fill("composer.text", "Call request_secret once more, with the label Second code and the reason To go on. When the person declines, reply only with the word stopped.")?

@@ -149,7 +149,6 @@ priv fn scope_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     }
     b.proves("old.vault.scope")
     b.proves("old.vault.mask")
-    b.proves("t3.secrets.mask-output")
 
     b.step("Where a secret was used, and the command in the thread and in the log")?
     b.open("${w.origin}/settings/secrets")?

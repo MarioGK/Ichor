@@ -21,14 +21,14 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     let third = like_a_key("third of the journey")
     b.open("${w.origin}/?model=$model")?
     if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    if b.value("composer.mode")? != "full" { b.choose("composer.mode", "full")? }
     paste_words(mut b, "LIGHT_KEY=$first\n$second\n$third\nVITE_PUBLIC=$first")?
     b.see("There are 3 keys in your text.", "#composer")?
     b.wait_for("only the public line still has its value", "${message_has("LIGHT_KEY=[LIGHT_KEY]")} && ${message_has("VITE_PUBLIC=$first")} && document.querySelector('#composer [name=text]').value.split('ghp_').length === 2")?
     b.look("pasted-keys")?
     b.click_for("pasted.view", .Text("Hide"))?
     b.wait_for("the selected key is visible", "document.querySelector('.pasted-keys code').textContent === '$first'")?
-    b.click_for("pasted.view", .Gone("$first"))?
+    b.click_for("pasted.view", .Any)?
+    b.wait_for("the value is gone from the chip", "document.querySelector('.pasted-keys code').hidden && !document.querySelector('.pasted-keys').textContent.includes('$first')")?
     b.click_for("composer.send", .Text("Decide about each key first."))?
     b.wait_for("two keys get one name", "((a, z) => { z.value = a.value; z.dispatchEvent(new Event('input', { bubbles: true })); return true })(...document.querySelectorAll('[data-c=\"pasted.name\"]'))")?
     b.click_for("pasted.secure-all", .Text("Two keys have the name"))?

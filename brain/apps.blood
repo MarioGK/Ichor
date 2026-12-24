@@ -23,7 +23,7 @@ pub struct AppLevel { pub id: str, pub name: str, pub about: str, pub rights: Ve
 pub fn app_levels() -> Vec<AppLevel> {
     let work: Vec<str> = ["threads.read", "threads.write", "files.read", "diagnostics.read"]
     let full: Vec<str> = work.clone()
-    for r in ["files.write", "git.write", "source.write", "settings.write", "browser.use"] { full.push(r.clone()) }
+    for r in ["files.write", "git.write", "settings.write", "browser.use"] { full.push(r.clone()) }
     [
         AppLevel { id: "read", name: "Read only", about: "Reads projects, threads and models. Cannot start, write or change anything.", rights: ["threads.read", "diagnostics.read"] }
         AppLevel { id: "supervised", name: "Supervised", about: "Starts threads that ask before commands and changes of files.", rights: work.clone() }

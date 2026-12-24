@@ -13,7 +13,7 @@ pub fn World.may_steer_as(w: World, session: str, running: Turn, t: Thread) -> b
 pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { std.sys.Clock } {
     if turn.tool_session.is_empty() {
         // A routine or webhook runs without a browser session. It cannot administer the workspace.
-        if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write", "source.write"] }
+        if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write"] }
         return ["threads.read", "threads.write", "files.read", "browser.use"]
     }
     let .Some(s) = w.sessions.find(turn.tool_session) else { return [] }
@@ -53,12 +53,11 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             .Some(r) => r.clone()
             .None => if name.contains("__") && connected.contains(entry) { "threads.write" } else { return false }
         }
-        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == "source.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
+        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
         let enabled = match name {
             "project_create" | "project_clone" | "project_update" | "project_delete" => rights.contains("git.write") && w.personal_tool(turn, by.thread)
             "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
-            "pull_request_create" => rights.contains("git.write")
             "read_look" | "set_look" | "arrange_rows" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true
         }
