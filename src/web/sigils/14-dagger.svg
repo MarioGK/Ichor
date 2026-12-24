@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <path d="M32 3L38 8L35.5 12V19H46L59 27L52 29L42 26L32 61L22 26L12 29L5 27L18 19H28.5V12L26 8Z" fill="#f0203a"/>
+  <path d="M32 3L38 8L35 11.5L32 7L29 11.5L26 8Z" fill="#dde2eb"/>
+  <path d="M5 27L18 19H46L59 27L52 27.5L44 22.5H20L12 27.5Z" fill="#ff7683"/>
+  <path d="M13 24.5L19 21H45L51 24.5L44 24.5H20Z" fill="#dde2eb"/>
+  <path d="M22 26L32 61V26Z" fill="#ff7683"/>
+  <path d="M32 26V61L42 26Z" fill="#f0203a"/>
+  <path d="M30 26H34L32 54Z" fill="#8a0a1a"/>
+  <path d="M25.5 28L29.8 49L27.5 28Z" fill="#ffe3e6"/>
+  <path d="M34 28H39.5L35.5 47Z" fill="#8a0a1a"/>
+  <path d="M29 12H35V19H29Z" fill="#8a0a1a"/>
+  <path d="M29.5 13H31.5V18.5H29.5Z" fill="#ff7683"/>
+  <path d="M49 32C51.2 35.2 52.2 38 51.2 40.2C50.2 42 47 42 46.2 40.2C45.2 38 47 35.2 49 32Z" fill="#f0203a"/>
+  <path d="M49 33C50.2 35.5 50.8 37.8 50.2 39.2C51.2 38.2 51 35.5 49 33Z" fill="#ff7683"/>
+  <path d="M17 31C18.6 33.5 19.2 35.8 18.4 37.2C17.6 38.6 15.2 38.6 14.6 37.2C14 35.8 15.4 33.5 17 31Z" fill="#f0203a"/>
+</svg>
