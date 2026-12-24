@@ -213,4 +213,5 @@ priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
     turn_begin(mut b, w, haiku, "Reply with only the word never.")?
     provider_wait(mut b, "the plain reason", "document.querySelector('#turns').innerText.includes('did not accept the key or sign-in of this server')", 240)?
+    b.proves("t3.providers.account-check")
 }
