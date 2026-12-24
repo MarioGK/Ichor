@@ -477,7 +477,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
     if i.expired { draw_expired(mut h, i) } else { match i.kind {
         .Plan if i.author == .Model => w.draw_plan(mut h, i)
         .Text if i.author == .Model => w.draw_answer(mut h, i)
-        .Text if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text)
+        .Text if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text, i.thread)
         .Text | .Notice | .Failure | .Plan => kit.markdown_with(mut h, i.text, kit.Writing { key: i.id.clone(), math: false })
         .Page if !i.mcp.server.is_empty() => draw_mcp_app(mut h, i)
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}", std.num.parse_u64(i.input) ?? 240)

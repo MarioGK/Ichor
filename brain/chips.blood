@@ -339,13 +339,20 @@ pub fn World.read_mentioned(w: World, by: Caller, a: ReadMentioned) -> Result<st
 priv const CHIP_PLACE: str = "/noe-chip/"
 
 /// A message of a person, with its chips.
-pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str) {
+pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str, thread: str = "") {
+    let ways = by_hand()
+    if !thread.is_empty() && w.threads.find(thread) is .Some(t) && !t.host.is_empty() {
+        // The same file links as in a reply. A path in a message never loads an image by itself.
+        let s = Shelf { kind: "t", id: thread.clone() }
+        ways.links = s.links()
+        ways.links.raw = ""
+    }
     if !text.contains("](noe:") {
-        kit.markdown_with(mut h, text, by_hand())
+        kit.markdown_with(mut h, text, ways)
         return
     }
     let own = http.HtmlBuf.new()
-    kit.markdown_with(mut own, text.replace("](noe:", "](${CHIP_PLACE}"), by_hand())
+    kit.markdown_with(mut own, text.replace("](noe:", "](${CHIP_PLACE}"), ways)
     let html = own.finish().into_str()
     let start = "<a href=\"${CHIP_PLACE}"
     let at: u64 = 0
