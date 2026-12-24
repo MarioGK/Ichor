@@ -5,7 +5,11 @@ noe.quest.assign	open	Assign a Quest	The God assigns a named Leader or supplies 
 noe.quest.join	open	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
 noe.models.chat	open	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
 noe.models.handover	open	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
-noe.models.workspace	open	Choose the workspace god’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. The composer has no model, effort or comparison choices.
+noe.models.workspace	open	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
+noe.god.level	open	Change how hard the God thinks	Chat and workspace settings share one model and level. Keyboard selection keeps an unsent draft.
+noe.god.handover	open	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
+noe.god.pause	open	Pause and resume the God	A note sent while paused waits for the chosen level and is answered after resuming from workspace settings.
+noe.god.identity	open	Set the God’s identity	The workspace name and picture appear in chat. Purpose and owner instructions survive reopening the workspace.
 noe.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
 noe.quest.review	proven	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
 noe.quest.leader	proven	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.

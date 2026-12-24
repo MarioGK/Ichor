@@ -20,7 +20,7 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.fill("workspaces.name", "Home port")?
     b.click_for("workspaces.rename", .Text("Home port"))?
     b.see("Home port", "side.workspace")?
-    b.see("1 person, 0 bots, 1 project")?
+    b.see("1 person, 0 Gods, 1 project")?
     b.see("You are an owner")?
     b.proves("old.workspace.cards")
     b.click_for("workspaces.new", .Text("Create workspace"))?
