@@ -100,7 +100,7 @@ pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Look a repository up at its host before cloning")?
     b.open("${w.origin}/p?add=clone")?
     b.fill("clone.address", "octocat/Hello-World")?
-    b.pick("clone.repository", "https://github.com/octocat/Hello-World.git", .Any)?
+    b.pick("clone.repository", "octocat/Hello-World", .Any)?
     if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The address was not taken over") }
 
     b.step("Choose the connection of a clone")?

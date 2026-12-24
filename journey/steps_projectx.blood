@@ -493,8 +493,8 @@ priv fn px_ask(mut b: Browser, model: str) -> str needs { Drive } fails { Fault 
     b.click_for("composer.send", .Page("/t/th_"))?
     let usual = b.patience_ms
     b.patience_ms = 90_000
+    defer { b.patience_ms = usual }
     b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.patience_ms = usual
     b.where()?.split("/t/")[1].split("?")[0].clone()
 }
 

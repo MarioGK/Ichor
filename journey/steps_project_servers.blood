@@ -10,6 +10,8 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         echo edited > engine.txt; echo untracked > loose.txt
         """)?
     let code = "${w.folder}/code"
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers after the offline launch", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/p")?
     b.click_for("add.several-repositories", .Page("add=repositories"))?
     b.fill("collection.name", "Dock Yard")?
@@ -72,6 +74,7 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("project.open", "Dock Yard", .Page("/p/pr_dock-yard-"))?
     let read = "Call Noe's project_read tool for Dock Yard."
     px_say(mut b, model, "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", "DECKREADY")?
+    open_work(mut b)?
     let _ = px_sh(w, "cat '$root/engine/loose.txt' '$root/web/README.md' | cmp - '$root/seen.txt'")?
     let both = "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('engine (primary)') && e.textContent.includes('web') && e.textContent.includes('file://$code/boat') && e.textContent.includes('$code/engine'))"
     b.wait_for("both checkouts in the worker's tool result", both)?
@@ -86,6 +89,8 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the first bot turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.fill("composer.text", "$read Reply with the two aliases and their branches, primary first.")?
     b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the bot to answer", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('engine') && e.innerText.includes('web')) && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    open_work(mut b)?
     b.wait_for("both checkouts in the bot's tool result", both)?
     b.proves("old.projects.multi-repo")
 }
@@ -169,7 +174,7 @@ pub fn px_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         git init -q -b main code/island
         cd code/island; echo island > hello; printf '.env*\\ncache/\\n' > .gitignore
         git add -A; git commit -qm Island
-        git clone -q --bare . ../island.git; git remote add origin "file://$$PWD/../island.git"
+        git clone -q --bare . ../island.git; git remote add origin "file://$$(cd .. && pwd)/island.git"
         mkdir cache; echo stays > cache/stays; echo chosen > .env; echo private > .env.other
         for i in $$(seq 1 205); do touch .env.test$$i; done
         """)?

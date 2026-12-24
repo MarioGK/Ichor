@@ -67,6 +67,7 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     s.wait_for("ann", "/repos/ann/orchard", "\"private\":true")?
     let orchard = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
     let sha = px_sh(w, "test \"$$(git -C '$orchard' remote get-url origin)\" = '${s.web}/ann/orchard.git'; git -C '$orchard' rev-parse HEAD")?
+    s.wait_for("ann", "/repos/ann/orchard/branches", sha)?
     s.wait_for("ann", "/repos/ann/orchard/branches/main", sha)?
     b.proves("t3.projects.new-with-remote")
     b.step("Publish an existing repository from the branch the person chose")?
@@ -81,6 +82,7 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.choose("publish.way", "HTTPS")?
     b.click_for("publish.save", .Sends("/publish"))?
     b.see("Published. The branch harvest is pushed.", "#project-facts")?
+    s.wait_for("ann", "/repos/ann/vineyard/branches", tip)?
     s.wait_for("ann", "/repos/ann/vineyard/branches/harvest", tip)?
     let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = '${s.web}/ann/vineyard.git'; rm workers/.git-credentials")?
     b.step("Publish a local project and keep its remote on a refused push")?
@@ -167,8 +169,10 @@ pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("project.url", "https://github.com/$repo.git")?
     b.click_for("project.save", .Page("/p/pr_"))?
     px_say(mut b, model, "Write 'local' into check-local.txt. Call Noe's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", "CHECKREAD")?
+    open_work(mut b)?
     b.wait_for("local edits, a compiler error and a failed test in the result", "[...document.querySelectorAll('#turns details')].some(e=>{const t=e.textContent;return t.includes('Commit $failed') && t.includes('check-local.txt') && t.includes(': failure') && /:\\d+ [^\\n]*(compiler|error [A-Z]+\\d+)/i.test(t) && /:\\d+ [^\\n]*test[^\\n]*fail/i.test(t)})")?
     px_say(mut b, model, "Call Noe's repo_status tool for revision $deployed with wait true. Do not run Git. Reply only DEPLOYREAD.", "DEPLOYREAD")?
+    open_work(mut b)?
     b.wait_for("successful checks and deployment of the right commit", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Commit $deployed') && e.textContent.includes(': success') && e.textContent.includes('Deployment: success') && !e.textContent.includes(': running'))")?
     b.proves("old.projects.ci-status")
 }
@@ -194,6 +198,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
     let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
     px_say(mut b, model, "Call Noe's repo_status tool with wait false. Do not run Git yourself. Reply only STATUSDONE.", "STATUSDONE")?
+    open_work(mut b)?
     b.wait_for("unpublished edits and no public checks for this local repository", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Local edits:') && e.textContent.includes('unpublished.txt') && e.textContent.includes('CI and deployment unavailable'))")?
     b.open("$project/settings")?
     b.click_and_answer("publishing.server", true, .Text("Disable on server"), "")?
@@ -205,6 +210,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.proves("old.projects.publish-setting")
     b.step("Publish early through the owner-only repository tool")?
     px_say(mut b, model, "Write 'before' to early.txt. Call Noe's repo_publish tool with ready true to publish now. Do not run Git yourself. After the tool returns reply only EARLYDONE.", "EARLYDONE")?
+    open_work(mut b)?
     let early = px_sh(w, "git -C code/publish.git show main:early.txt | grep -qx before; git -C code/publish.git rev-parse main")?
     b.wait_for("the tool returned the exact published revision", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Published $early to main.'))")?
     b.step("Main advances between the fetch and the first push")?
@@ -287,9 +293,9 @@ pub fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Driv
     else { b.click_for("composer.send", .Page("/t/th_"))? }
     let usual = b.patience_ms
     b.patience_ms = 120_000
+    defer { b.patience_ms = usual }
     tool_response(mut b, reply)?
     b.wait_for("the turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.patience_ms = usual
 }
 
 pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -318,6 +324,8 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("thread.rename", .Text("Rename thread"))?
     b.fill("rename.title", "seashell")?
     b.click_for("rename.save", .Text("seashell"))?
+    b.see("seashell", "#head .title")?
+    b.open("${w.origin}/t/$thread")?
     b.see("seashell", "#head .title")?
     b.click_for("thread.menu", .Text("Turn into project"))?
     b.click_for("thread.to-project", .Sends("/project"))?
@@ -351,6 +359,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Update, list and read the registered project")?
     px_say(mut b, model, "$only Call project_update for Paddle to set name Canoe, pin on, icon letters:CN:blue, settings [project.pull=on, project.model=$model] and scripts JSON with a single action Sail running echo sailing. Call project_list with search Canoe, then project_read for Canoe. Reply only READCANOE.", "READCANOE")?
     b.see("Canoe", "side.project")?
+    open_work(mut b)?
     for text in ["Canoe", to, "Sail: echo sailing", "project.pull = on", "project.model = $model", "Pinned: yes"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
     }
@@ -373,6 +382,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_say(mut b, model, "Do not use tools. Reply only BOARDREADY.", "BOARDREADY")?
     b.open(original)?
     px_say(mut b, model, "$only Call project_delete for Starboard without force. Stop after the refusal. Reply only BOARDKEPT.", "BOARDKEPT")?
+    open_work(mut b)?
     b.wait_for("a refusal naming the thread", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Starboard has 1 thread. With force'))")?
     b.see("Starboard", "side.project")?
     px_say(mut b, model, "$only Delete the test project Starboard and its thread with project_delete and force true. Reply only BOARDCLEARED.", "BOARDCLEARED")?
@@ -397,7 +407,8 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_set(mut b, "access.browser", "Yes", "on")?
     b.open(project)?
     px_say(mut b, model, ask, "BROWSEROPENED")?
-    b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.includes('browser_open'))")?
+    open_work(mut b)?
+    b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes('browser open'))")?
     b.open("${w.origin}/settings/projects")?
     if b.value("setting.access-browser")? != "off" { fail Fault.Wrong("A project override changed the workspace.") }
     b.proves("t3.project-settings.agent-access")
