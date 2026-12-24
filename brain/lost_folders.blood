@@ -6,6 +6,8 @@ priv const LOST_PREF: str = "folder.lost"
 /// How the agent begins its words about it, see `suites.blood` there.
 priv const LOST_WORDS: str = "The folder of the project is gone"
 
+pub fn is_lost_folder_error(error: str) -> bool { error.contains(LOST_WORDS) }
+
 pub fn World.folder_is_lost(w: World, t: Thread) -> bool { w.pref(.Thread(t.id.clone()), LOST_PREF) == "1" }
 
 /// A turn failed because its folder is not there.

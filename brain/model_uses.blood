@@ -16,7 +16,7 @@ priv fn World.did_something(w: World, turn: Turn) -> bool {
 /// Who goes on with the message of a turn that failed at once, or nobody.
 pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> needs { std.sys.Clock } {
     // Without its folder no provider can work.
-    if end.result != .Failed || end.cut_off || end.missing || w.did_something(turn) { return .None }
+    if end.result != .Failed || end.cut_off || end.missing || is_lost_folder_error(end.error) || w.did_something(turn) { return .None }
     let t = w.threads.rows.get_cloned(turn.thread)?
     if !w.falls_back(t.workspace) || t.provider != turn.provider || t.hush == .Stopped || !w.pref(.Thread(t.id.clone()), "account.profile").is_empty() { return .None }
     // Once for a message, so that two providers that fail do not take turns forever.

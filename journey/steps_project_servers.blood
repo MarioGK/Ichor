@@ -95,6 +95,7 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("composer.text", "$read Reply with the two aliases and their branches, primary first.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the bot to answer", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('engine') && e.innerText.includes('web')) && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    if b.controls()?.contains("turn.details") { b.pick("turn.details", "Details", .Any)? }
     open_work(mut b)?
     b.wait_for("both checkouts in the bot's tool result", both)?
     b.proves("old.projects.multi-repo")
@@ -131,6 +132,8 @@ pub fn px_commands(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     if result_offline is .Err(f) { w.start_brain()?; fail f.clone() }
     let path = "${w.folder}/code/launch"
     w.start_brain("", path)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers to reconnect after brain restart", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/p")?
     b.see("launch", "project.open")?
     b.gone("Anchorage", "project.open")?
