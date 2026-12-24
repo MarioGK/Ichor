@@ -26,7 +26,7 @@
   function haptic(ms = 8, kind = 'action') {
     if (!hapticsOn()) return false
     window.dispatchEvent(new CustomEvent('noe-haptic', { detail: { ms, kind } }))
-    try { navigator.vibrate?.(ms) } catch {}
+    if (navigator.userActivation?.hasBeenActive) { try { navigator.vibrate?.(ms) } catch {} }
     return true
   }
 
@@ -369,14 +369,14 @@
       return b
     }
     row.append(
-      mk('multi.settle', 'Settle', () => { window.noe.side.act('settle', ids); setSelectMode(false) }),
+      mk('multi.settle', 'Settle', async () => { await window.noe.side.act('settle', ids); setSelectMode(false) }),
       mk('multi.snooze', 'Snooze', () => {
         const fields = window.noe.side.fieldsFor(ids)
         fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
         window.noe.menu(`/menu/t/${ids[0]}/snooze`, bar, fields)
       }),
-      mk('multi.archive', 'Archive', () => { window.noe.side.act('archive', ids); setSelectMode(false) }),
-      mk('multi.delete', 'Delete', () => { window.noe.post('/threads/delete', window.noe.side.fieldsFor(ids)); setSelectMode(false) }, true),
+      mk('multi.archive', 'Archive', async () => { await window.noe.side.act('archive', ids); setSelectMode(false) }),
+      mk('multi.delete', 'Delete', async () => { await window.noe.post('/threads/delete', window.noe.side.fieldsFor(ids)); setSelectMode(false) }, true),
       mk('multi.cancel', 'Done', () => setSelectMode(false)),
     )
     bar.append(count, row)
@@ -478,32 +478,34 @@
     }
     return el
   }
-  addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch') return
+  addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return
     const scroller = e.target.closest?.('#main .scroll, #side-list')
     if (!scroller || scroller.scrollTop > 0) return
-    pull = { scroller, y: e.clientY, dy: 0 }
+    pull = { scroller, y: e.touches[0].clientY, x: e.touches[0].clientX, dy: 0 }
   }, { passive: true })
-  addEventListener('pointermove', e => {
-    if (!pull || e.pointerType !== 'touch') return
+  addEventListener('touchmove', e => {
+    if (!pull || e.touches.length !== 1) return
     if (pull.scroller.scrollTop > 0) { pull = null; pullBox().hidden = true; return }
-    const dy = e.clientY - pull.y
-    if (dy <= 16) return
+    const dy = e.touches[0].clientY - pull.y
+    const dx = Math.abs(e.touches[0].clientX - pull.x)
+    if (dy <= 14 || dx > dy) return
+    e.preventDefault()
     pull.dy = Math.min(120, dy)
     const box = pullBox()
     box.hidden = false
     box.textContent = pull.dy >= 64 ? 'Release to refresh' : 'Pull to refresh'
     box.style.transform = `translateY(${Math.min(48, pull.dy / 2)}px)`
-  }, { passive: true })
+  }, { passive: false })
   const endPull = async e => {
     if (!pull) return
     const dy = pull.dy
     pull = null
     const box = pullBox()
-    if (e.type === 'pointerup' && dy >= 64) {
+    if (e.type === 'touchend' && dy >= 64) {
       haptic(10, 'refresh')
       box.textContent = 'Refreshing…'
-      await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).catch(() => {})
+      await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
       window.noe?.visit?.(location.href)
       setTimeout(() => { box.hidden = true; box.style.transform = '' }, 400)
     } else {
@@ -511,8 +513,8 @@
       box.style.transform = ''
     }
   }
-  addEventListener('pointerup', endPull)
-  addEventListener('pointercancel', endPull)
+  addEventListener('touchend', endPull)
+  addEventListener('touchcancel', endPull)
 
   // --- Camera input in composer ---
 
@@ -521,7 +523,14 @@
     if (cam && form && !cam._bound) {
       cam._bound = true
       cam.onchange = e => {
-        if (e.target.files?.length) form.attach?.(e.target.files)
+        const files = e.target.files
+        if (files?.length) {
+          if (typeof form.attach === 'function') form.attach(files)
+          else {
+            const pick = form.querySelector('#attach')
+            if (pick?.onchange) pick.onchange({ target: { files, value: '' } })
+          }
+        }
         e.target.value = ''
       }
     }
@@ -854,8 +863,9 @@
   async function onWake(reason) {
     window.dispatchEvent(new CustomEvent('noe-wake', { detail: { reason } }))
     try {
-      const ok = (await fetch('/_noe/livez')).ok
-      if (ok) await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).catch(() => {})
+      const res = await fetch('/_noe/livez')
+      await res.text()
+      if (res.ok) await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
     } catch {}
   }
   addEventListener('online', () => onWake('online'))
@@ -928,7 +938,7 @@
   window.noePhone = {
     swipe: true,
     share, shareToDraft, shareRetry,
-    haptic, toggleSelect, selectThread, setSelectMode,
+    haptic, toggleSelect, selectThread, setSelectMode, selecting: () => selectMode,
     dictate, speak, cite,
     startQrScan, useQrPaste, copyFile,
     openExternal, openEditor, popout,

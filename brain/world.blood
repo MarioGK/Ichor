@@ -177,7 +177,7 @@ pub struct World {
     pub push_private: str = "",
     pub push_problem: str = "",
     pub cleared_notices: Map<str, Vec<str>> = Map.new(),
-    pub shares: Map<str, SharedDraft> = Map.new(),
+    pub shared_drafts: Map<str, SharedDraft> = Map.new(),
     /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
     pub hook_loads: Map<str, HookLoad> = Map.new(),
     pub event_checks: Map<str, u64> = Map.new(),

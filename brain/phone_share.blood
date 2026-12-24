@@ -42,10 +42,10 @@ pub fn share_post(world: std.sync.Shared<std.sync.Mutex<World>>, req: http.Reque
     world.with_mutex { mut w =>
         let cutoff = if now() > SHARE_TTL_MS { now() - SHARE_TTL_MS } else { 0 }
         let old: Vec<str> = []
-        w.shares.for_each({ k, v => if v.created < cutoff { old.push(k.clone()) } })
-        for k in old { let _ = w.shares.remove(k) }
-        if w.shares.len() >= 50 { w.shares.clear() }
-        w.shares.insert(id.clone(), move draft)
+        w.shared_drafts.for_each({ k, v => if v.created < cutoff { old.push(k.clone()) } })
+        for k in old { let _ = w.shared_drafts.remove(k) }
+        if w.shared_drafts.len() >= 50 { w.shared_drafts.clear() }
+        w.shared_drafts.insert(id.clone(), move draft)
     }
     http.Response.empty(303).with_header("Location", "/share/$id")
 }
@@ -56,7 +56,7 @@ pub fn share_file_response(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req
     let idx = (try std.num.parse_u64(q.at(3))).ok() ?? 999
     let found: Option<SharedFile> = .None
     world.with_mutex { mut w =>
-        if w.shares.get_view(id) is .Some(d) {
+        if w.shared_drafts.get_view(id) is .Some(d) {
             if d.user == q.user && idx < d.files.len() { found = .Some(d.files[idx].clone()) }
         }
     }
@@ -206,7 +206,7 @@ priv fn share_combined_text(title: str, text: str, url: str) -> str {
 pub fn World.share_page(w: World, q: Req) -> Page {
     let id = q.at(1)
     let draft = if !id.is_empty() {
-        match w.shares.get_cloned(id) {
+        match w.shared_drafts.get_cloned(id) {
             .Some(d) if d.user == q.user => d
             _ => SharedDraft {}
         }
@@ -294,7 +294,7 @@ pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(1) {
         "cancel" => {
             let sid = q.field("share_id")
-            if w.shares.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shares.remove(sid) } }
+            if w.shared_drafts.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shared_drafts.remove(sid) } }
             .Go("/")
         }
         "send" => {
@@ -311,7 +311,7 @@ pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
             let id = w.create_thread(n)
             w.speak(id, q.user, text, w.keep_files(files))
-            if w.shares.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shares.remove(sid) } }
+            if w.shared_drafts.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shared_drafts.remove(sid) } }
             .Go("/t/$id")
         }
         _ => .Missing

@@ -92,6 +92,7 @@
     } else if (e.shiftKey) {
       for (const x of between(anchor || openThread() || id, id)) picked.add(x)
     } else {
+      if (window.noePhone?.selecting?.()) return
       anchor = id
       if (picked.size) select([])
       return

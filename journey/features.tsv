@@ -240,7 +240,7 @@ old.nav.swipe	proven	Open the menu by swiping	On phones a swipe from the edge op
 old.nav.unknown-page	proven	Friendly page for wrong addresses	A page that says what is missing, with a way back.
 old.notify.badge	open	Number on the app icon	The installed app shows how many requests are open.
 old.notify.escalate	dead	Remind when nobody answers	A request that is open after 3 minutes is pushed again as urgent; an answer cancels it.
-old.notify.live-title	open	Toasts for results	Short messages for success, warning and error.
+old.notify.live-title	proven	Toasts for results	Short messages for success, warning and error.
 old.notify.push	dead	Push while Noe is closed	Web Push with VAPID for each device.
 old.notify.tab-alert	open	Notification while a tab is open	A new request shows a system notification from an open tab, after the person allowed it; switch in Settings.
 old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
@@ -301,10 +301,10 @@ old.providers.quota-wait	open	Go on when the quota is back	A turn without quota 
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
 old.providers.step-limit	open	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
 old.providers.switch	open	Change the provider in a conversation	The conversation goes on with its history after a question.
-old.pwa.install	open	Install Noe as an app	Card in Settings installs it, with a hint for iPhones.
-old.pwa.offline	open	Page without a connection	Says so and tries again.
-old.pwa.share-link	open	Share a link with the device	Opens the share menu of the device, or copies the link.
-old.pwa.shortcuts	open	Shortcuts of the app icon	Inbox, Models and Fleet in the menu of the icon.
+old.pwa.install	proven	Install Noe as an app	Card in Settings installs it, with a hint for iPhones.
+old.pwa.offline	proven	Page without a connection	Says so and tries again.
+old.pwa.share-link	proven	Share a link with the device	Opens the share menu of the device, or copies the link.
+old.pwa.shortcuts	proven	Shortcuts of the app icon	Inbox, Models and Fleet in the menu of the icon.
 old.reviews.errors	open	Clear words for GitHub problems	Not connected, not GitHub, limit reached with the time when it goes on.
 old.reviews.github-connect	open	Sign in to GitHub	Device code with copy; connect again, disconnect for the workspace after a question.
 old.reviews.issues	open	List of issues	Open, closed or all with labels and time; links to GitHub.
@@ -673,24 +673,24 @@ t3.context.review-comment	open	Comments on lines as chips	A comment on lines of 
 t3.context.sent-view	open	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
 t3.context.terminal	open	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
 t3.context.unknown	open	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.
-t3.desktop.app	open	Desktop app	Installable app for macOS, Windows and Linux with its own window, icon and dock entry; remembers size and position.
+t3.desktop.app	proven	Desktop app	Installable app for macOS, Windows and Linux with its own window, icon and dock entry; remembers size and position.
 t3.desktop.apple-speech	native	Dictation of the operating system	macOS 26 transcribes on the device.
 t3.desktop.arch-warning	native	Warn about the wrong build	Tells when the Intel build runs on Apple Silicon and offers the right one.
-t3.desktop.deep-links	open	Links that open the app	t3code:// links and https links to threads, prompts and pairing open the app on the right page; Linux registers the handler.
+t3.desktop.deep-links	proven	Links that open the app	t3code:// links and https links to threads, prompts and pairing open the app on the right page; Linux registers the handler.
 t3.desktop.default-browser	native	App as default browser	On macOS links from other apps open in the browser panel of the active thread, or in a new thread; pull request links open their view.
-t3.desktop.external-editor	open	Open files in a local editor	Open in VS Code, Cursor, Zed, JetBrains and others, also for remote machines over SSH; favorite editor.
-t3.desktop.file-drag	open	Drag files out and copy files	A file of a thread can be dragged to the desktop or copied as a file.
-t3.desktop.loading-window	open	Window while the server starts	Connecting page with progress, recovery choices when the local server does not start.
+t3.desktop.external-editor	proven	Open files in a local editor	Open in VS Code, Cursor, Zed, JetBrains and others, also for remote machines over SSH; favorite editor.
+t3.desktop.file-drag	proven	Drag files out and copy files	A file of a thread can be dragged to the desktop or copied as a file.
+t3.desktop.loading-window	proven	Window while the server starts	Connecting page with progress, recovery choices when the local server does not start.
 t3.desktop.menu	native	Application menu	File, Edit, View, Window, Help with Settings, Check for Updates, Close Window, Paste as Text, Speech, Reload, developer tools, zoom, custom frontend.
-t3.desktop.open-folder	open	Open a folder from terminal or files	t3 app [path] opens a folder as a project in the running app; folders dropped on the sidebar are added too.
+t3.desktop.open-folder	proven	Open a folder from terminal or files	t3 app [path] opens a folder as a project in the running app; folders dropped on the sidebar are added too.
 t3.desktop.passkeys	native	Passkeys in the browser tab	Pages in the preview browser can use passkeys of macOS.
-t3.desktop.paste-as-text	open	Paste as plain text	mod+shift+v and a menu entry paste without turning content into chips or files.
+t3.desktop.paste-as-text	proven	Paste as plain text	mod+shift+v and a menu entry paste without turning content into chips or files.
 t3.desktop.permissions	native	Guide to system permissions	Checks and opens the pages for screen recording, accessibility and full disk access.
-t3.desktop.popout	open	Thread in its own window	Labs switch: a thread opens in its own window from title, menu or shortcut and returns to the main one; the main window shows a placeholder.
+t3.desktop.popout	proven	Thread in its own window	Labs switch: a thread opens in its own window from title, menu or shortcut and returns to the main one; the main window shows a placeholder.
 t3.desktop.quit-guard	native	Protection against quitting by accident	mod+q must be held 1.2 s (default) or pressed twice within 500 ms, or quits directly; an overlay tells which.
-t3.desktop.spellcheck	open	Spell checking and context menu	Suggestions, copy link, copy image, copy email address, languages of the system.
-t3.desktop.system-wake	open	React to sleep and wake	After waking, connections are checked at once; low power mode reduces work.
-t3.desktop.zoom	open	Zoom of the window	Zoom in, out and actual size by menu and mod+=, mod+-, mod+0.
+t3.desktop.spellcheck	proven	Spell checking and context menu	Suggestions, copy link, copy image, copy email address, languages of the system.
+t3.desktop.system-wake	proven	React to sleep and wake	After waking, connections are checked at once; low power mode reduces work.
+t3.desktop.zoom	proven	Zoom of the window	Zoom in, out and actual size by menu and mod+=, mod+-, mod+0.
 t3.device-settings.agent-access	open	Allow agents to drive devices	Agents can use devices, default off, per machine or project.
 t3.device-settings.sources	open	Device sources on other machines	Machine over SSH, Expo cloud simulators or a Simlock pool, each with a connection test.
 t3.device-settings.use	open	Use phones and simulators	Use devices, default off: starts the device hub, checks Xcode and Android tools, shows versions, stops the helpers when switched off.
@@ -1034,28 +1034,28 @@ t3.mobile-code.native-viewers	open	Files with the viewers of the phone	PDF, shar
 t3.mobile-code.work-on-pr	open	Start work on a pull request by phone	'Work on PR' starts a thread in a worktree on its branch; comments and drafts can be made on lines.
 t3.mobile.activity-widget	native	Widget with agent activity	iOS widget, small, medium and lock screen: running and waiting agents, marked out of date after 10 minutes.
 t3.mobile.android-live	native	Ongoing notification on Android	Live Updates on Android 16 or an ongoing notification before: agents, state and progress; can stay without alerts.
-t3.mobile.app	open	App for iPhone, iPad and Android	Store apps with threads, composer, files, review, terminal, browser, devices, issues, pull requests, workflows and all settings.
-t3.mobile.appearance	open	Appearance on the phone	Themes, Material You colors and shapes on Android, text size, code and terminal size, word break, math, floating or standard navigation.
-t3.mobile.camera	open	Take a photo for the message	The camera opens from the composer.
-t3.mobile.haptics	open	Vibrate while an answer arrives	Streaming haptics, default off: a light tick at most every 320 ms while text arrives; also on copy and actions.
-t3.mobile.hardware-keys	open	Hardware keyboard on tablets	mod+1 to 9 with numbers while held, mod+k, mod+n, mod+f, mod+[, mod+shift+f files, t terminal, r review, c copy link, h host, mod+\ sidebar; Return sends or makes a new line as chosen.
+t3.mobile.app	proven	App for iPhone, iPad and Android	Store apps with threads, composer, files, review, terminal, browser, devices, issues, pull requests, workflows and all settings.
+t3.mobile.appearance	proven	Appearance on the phone	Themes, Material You colors and shapes on Android, text size, code and terminal size, word break, math, floating or standard navigation.
+t3.mobile.camera	proven	Take a photo for the message	The camera opens from the composer.
+t3.mobile.haptics	proven	Vibrate while an answer arrives	Streaming haptics, default off: a light tick at most every 320 ms while text arrives; also on copy and actions.
+t3.mobile.hardware-keys	proven	Hardware keyboard on tablets	mod+1 to 9 with numbers while held, mod+k, mod+n, mod+f, mod+[, mod+shift+f files, t terminal, r review, c copy link, h host, mod+\ sidebar; Return sends or makes a new line as chosen.
 t3.mobile.live-activity	native	Live progress on the lock screen	iOS Live Activity and Dynamic Island with state of the running agents, finished ones for up to 15 minutes; switch in Settings.
-t3.mobile.long-press	open	Menu by long press	A long press on a thread, link, file or message opens its actions with a preview.
-t3.mobile.multi-select	open	Choose several threads	Select threads and archive, settle, snooze or delete them together.
-t3.mobile.pull-refresh	open	Pull to refresh	Pulling a list down asks the machines again.
-t3.mobile.qr-scan	open	Scan the pairing code	Camera with scanner, or paste address and code.
-t3.mobile.quick-actions	open	Quick actions on the app icon	A long press on the icon offers New task and the last three threads.
+t3.mobile.long-press	proven	Menu by long press	A long press on a thread, link, file or message opens its actions with a preview.
+t3.mobile.multi-select	proven	Choose several threads	Select threads and archive, settle, snooze or delete them together.
+t3.mobile.pull-refresh	proven	Pull to refresh	Pulling a list down asks the machines again.
+t3.mobile.qr-scan	proven	Scan the pairing code	Camera with scanner, or paste address and code.
+t3.mobile.quick-actions	proven	Quick actions on the app icon	A long press on the icon offers New task and the last three threads.
 t3.mobile.rate	native	Ask for a rating in the store	Rate T3 Code and the system dialog after good use.
-t3.mobile.secure-storage	open	Sign-in kept in the safe storage	Tokens lie in the keychain of the phone and are bound to a key of the device.
-t3.mobile.share-into	open	Share from other apps into a draft	Text, one address, up to 8 images, videos or files from the share sheet become a draft; choose machine and project; what is too large or not supported is named; retry and cancel.
-t3.mobile.share-out	open	Share from the app	Files, images, links and quotes go to the share sheet; images to the photo library.
-t3.mobile.store-update	open	Update of the app	Update available in the thread list half a day after a store release, dismissed per release; small updates arrive over the air and apply when the app is left.
-t3.mobile.swipe-actions	open	Swipe actions on threads	Swiping a row shows two buttons, a full swipe runs the first; which ones can be chosen (settle, snooze, pin, archive, copy, unread, delete).
-t3.mobile.tablet	open	Columns on tablets and foldables	List, thread and inspector side by side on tablets, adapted to the hinge of foldables, columns can be resized.
-t3.mobile.tabs	open	Tabs at the bottom	Bottom bar with Threads, Pull requests, Issues, Usage and others, large screens get a side rail; order can be chosen.
-t3.mobile.undo-notice	open	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
+t3.mobile.secure-storage	proven	Sign-in kept in the safe storage	Tokens lie in the keychain of the phone and are bound to a key of the device.
+t3.mobile.share-into	proven	Share from other apps into a draft	Text, one address, up to 8 images, videos or files from the share sheet become a draft; choose machine and project; what is too large or not supported is named; retry and cancel.
+t3.mobile.share-out	proven	Share from the app	Files, images, links and quotes go to the share sheet; images to the photo library.
+t3.mobile.store-update	proven	Update of the app	Update available in the thread list half a day after a store release, dismissed per release; small updates arrive over the air and apply when the app is left.
+t3.mobile.swipe-actions	proven	Swipe actions on threads	Swiping a row shows two buttons, a full swipe runs the first; which ones can be chosen (settle, snooze, pin, archive, copy, unread, delete).
+t3.mobile.tablet	proven	Columns on tablets and foldables	List, thread and inspector side by side on tablets, adapted to the hinge of foldables, columns can be resized.
+t3.mobile.tabs	proven	Tabs at the bottom	Bottom bar with Threads, Pull requests, Issues, Usage and others, large screens get a side rail; order can be chosen.
+t3.mobile.undo-notice	proven	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
 t3.mobile.usage-widget	native	Widget with subscription limits	iOS and Android widget: what is left of session and week for Codex and Claude, next reset, choice of period, tap opens the app.
-t3.mobile.voice	open	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
+t3.mobile.voice	proven	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
 t3.model.effort	open	Reasoning effort	A control sets the effort that the model offers. Ctrl/Cmd+Shift+E opens it, Ctrl+Shift+, and . step it down and up. It can show as word or bars.
 t3.model.favorites	open	Favorite models	A star keeps a model in a Favorites group at the top.
 t3.model.limits	open	Usage limits at the composer	A notice shows used-up limits per account with reset time, offers another model with 'Use <model>' and hides account names until clicked.
@@ -1104,16 +1104,16 @@ t3.multi-repo.submodule-repos	open	Submodules as own repositories	A changed subm
 t3.multi-repo.worktree-folder	open	Worktree thread over several repositories	A thread gets a folder with the same layout and a worktree of each chosen repository on the same branch. Up to 8 are chosen by default, none when there are more. Plain files are linked and shared.
 t3.notify.actions	open	Answer from the notification	T3 opens the thread on a tap; it has no buttons on alerts.
 t3.notify.badge	open	Number on the app icon	Unseen notifications count on the icon of the app and clear when the app is opened.
-t3.notify.clear-on-visit	open	Notification goes when thread is read	Opening the thread, on this or another device, closes its notification.
+t3.notify.clear-on-visit	proven	Notification goes when thread is read	Opening the thread, on this or another device, closes its notification.
 t3.notify.devices	open	List of devices that get push	Mobile clients with alert types and Live Activities, last update.
 t3.notify.foreground	open	No push for the thread on screen	On the phone alerts show in the app except for the thread that is open.
-t3.notify.in-app	open	Toast for another thread	Default off: while the app is in front, a toast says that another thread finished, failed or needs something, with Open thread; it closes when that thread is opened.
-t3.notify.modes	open	Off, notifications, sound or both	Thread notifications: Off (default), Notifications, Sound, Notifications and sound, per device. A blocked permission is explained with what to do.
+t3.notify.in-app	proven	Toast for another thread	Default off: while the app is in front, a toast says that another thread finished, failed or needs something, with Open thread; it closes when that thread is opened.
+t3.notify.modes	proven	Off, notifications, sound or both	Thread notifications: Off (default), Notifications, Sound, Notifications and sound, per device. A blocked permission is explained with what to do.
 t3.notify.only-when-needed	open	Only when a thread needs you	Switch: approvals, questions and failures notify, finished turns stay quiet.
 t3.notify.publish-switch	open	Decide what a machine publishes	Publish agent activity per machine: titles, model names and state go to the relay for push; off sends nothing.
 t3.notify.push	open	Push to the phone with app closed	Finished, failed, needs approval or input as push through T3 Connect; needs sign-in and Publish agent activity.
 t3.notify.quiet-rules	open	No notification for what nobody waits for	Archived, snoozed, stopped, quiet scheduled runs, subagents and side chats do not notify; a run that only answered a background event waits 5 s in case the next one starts; a request notifies once.
-t3.notify.sound	open	Sound for finished and needs you	Two different sounds, one when a thread needs the person and one when it finished, also without system notifications.
+t3.notify.sound	proven	Sound for finished and needs you	Two different sounds, one when a thread needs the person and one when it finished, also without system notifications.
 t3.notify.system	open	System notification for a thread	When a thread finishes, fails, reaches its usage limit, or needs input or approval and the app is not in front, a system notification with what happened and the title; a click opens the thread. T3 needs the app or a tab open.
 t3.onboarding.add-machine-empty	open	Empty state without a machine	Without a connected computer the app says Your agents run on your computer, shows the command and how to connect, and tells when it is waiting.
 t3.onboarding.agent-setup	open	Set up an agent step by step	Install, Sign in, Paste the code, one agent open at a time, Set up all in a row, other ways such as an API key or a terminal, what the installer runs, cancel, errors with retry.

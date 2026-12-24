@@ -5,7 +5,7 @@ const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><met
 <meta http-equiv="refresh" content="10"><title>Noe cannot be reached</title><style>
 :root { color-scheme: dark; } body { margin: 0; min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; background: #000; color: #fafafa; font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; text-align: center; }
 h1 { margin: 0; font-size: 20px; } p { margin: 0; color: #a1a1a1; } a { justify-self: center; padding: 8px 16px; border: 1px solid #2e2e2e; border-radius: 8px; color: inherit; text-decoration: none; }
-</style></head><body><h1>Noe cannot be reached</h1><p>Your bots go on working. This page tries again every ten seconds.</p><a href="">Try again</a></body></html>`
+</style></head><body><h1>Noe cannot be reached</h1><p>Your bots go on working. This page tries again every ten seconds.</p><a href="" data-c="offline.retry">Try again</a></body></html>`
 
 addEventListener('install', () => skipWaiting())
 addEventListener('activate', event => event.waitUntil((async () => {

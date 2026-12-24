@@ -92,8 +92,8 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
         let is_hidden = hidden_tabs.contains(id)
         kit.div(mut h, "line phone-tab-row")
         kit.icon(mut h, info.3)
-        kit.elem(mut h, "span", [("class", "grow")], info.1)
-        kit.elem(mut h, "span", [("class", "muted small")], if is_hidden { "Hidden" } else { "Shown" })
+        kit.elem(mut h, "span", [("class", "grow phone-tab-name")], info.1)
+        if is_hidden { kit.elem(mut h, "span", [("class", "muted small")], "Hidden") }
         if i > 0 { kit.button(mut h, "phone.tab-up", "Move ${info.1} up", "up", .Icon, .Post("/settings/phone/tab-up/$id")) }
         if i + 1 < order.len() { kit.button(mut h, "phone.tab-down", "Move ${info.1} down", "down", .Icon, .Post("/settings/phone/tab-down/$id")) }
         kit.button(mut h, "phone.tab-toggle", if is_hidden { "Show" } else { "Hide" }, "", .Ghost, .Post("/settings/phone/tab-toggle/$id"))

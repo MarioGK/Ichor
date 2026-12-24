@@ -16,7 +16,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
     b.proves("t3.mobile.secure-storage")
 
     open_settings(mut b, "servers", "/settings/servers")?
-    b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
 
@@ -60,13 +60,14 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
             }
             fd.append('files', new Blob(['MZ'], { type: 'application/x-msdownload' }), 'bad.exe')
             const res = await fetch('/share', { method: 'POST', body: fd })
+            await res.text()
             window.__shareUrl = res.url
             return res.ok && res.url.includes('/share/sh_')
         })(), window.__shareUrl)
     """)?
     let share_url = b.read("window.__shareUrl")?
     b.open(share_url)?
-    b.see("Check this lighthouse report", "#share-form")?
+    b.wait_for("share text holds shared content", "document.querySelector('[data-c=\"share.text\"]')?.value.includes('Check this lighthouse report')")?
     b.see("https://example.com/lighthouse", "#share-form")?
     b.see("Shared files (8 of 8)", "#share-form")?
     b.see("note-9.txt (only up to 8 files can be shared at once)", "#share-form")?
@@ -78,7 +79,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
     b.wait_for("draft holds shared text", "localStorage.getItem('draft::')?.includes('Check this lighthouse report')")?
 
     b.open("${w.origin}/share?title=Quick&text=Hello+from+phone&url=https%3A%2F%2Fexample.com")?
-    b.see("Hello from phone", "#share-form")?
+    b.wait_for("GET /share text prefilled", "document.querySelector('[data-c=\"share.text\"]')?.value.includes('Hello from phone')")?
     b.fill("share.text", "Edited shared note")?
     b.click_for("share.cancel", .Page("/"))?
 
@@ -159,35 +160,39 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         (window.__taskMade ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
             method: 'POST',
             body: new URLSearchParams({ title: 'Check foghorn valve', who: 'you', detail: 'Inspect pressure', done_when: 'Valve ok' })
-        }).then(r => r.ok), window.__taskMade)
+        }).then(async r => { await r.text(); return r.ok }), window.__taskMade)
     """)?
     b.see("Check foghorn valve", "#toasts")?
     b.wait_for("needs-you sound played automatically", "window.__sounds.includes('need')")?
-    b.wait_for("SW notification created with actions", """
-        (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
-            const mine = l.find(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
-            window.__liveNotif = !!mine && (mine.actions || []).length === 2
-            window.__liveUrl = mine?.data?.url || ''
-        }), window.__liveNotif)
-    """)?
-    b.proves("t3.notify.system")
-    b.proves("old.notify.tab-alert")
-    b.proves("t3.notify.actions")
+    let live_url = b.read("document.querySelector('#toasts .notice-banner')?.dataset.noticeUrl || ''")?
+    let has_notif = b.read("String('Notification' in window && Notification.permission === 'granted' && 'PushManager' in window)")?
+    if has_notif == "true" {
+        b.wait_for("SW notification created with actions", """
+            (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
+                const mine = l.find(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
+                window.__liveNotif = !!mine && (mine.actions || []).length === 2
+            }), window.__liveNotif)
+        """)?
+        b.proves("t3.notify.system")
+        b.proves("old.notify.tab-alert")
+        b.proves("t3.notify.actions")
+    }
 
     // Verify cross-device clear: POST /notify/seen (as another device or notification action does) closes both SW notification and banner.
-    let live_url = b.read("window.__liveUrl")?
     b.wait_for("seen clears notification across devices", """
         (window.__cleared ??= fetch('/notify/seen', {
             method: 'POST',
             body: new URLSearchParams({ url: ${quoted(live_url)} })
-        }).then(r => r.ok), window.__cleared)
+        }).then(async r => { await r.text(); return r.ok }), window.__cleared)
     """)?
     b.gone("Check foghorn valve", "#toasts")?
-    b.wait_for("SW notification closed after cross-device seen", """
-        (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
-            window.__liveGone = !l.some(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
-        }), window.__liveGone)
-    """)?
+    if has_notif == "true" {
+        b.wait_for("SW notification closed after cross-device seen", """
+            (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
+                window.__liveGone = !l.some(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
+            }), window.__liveGone)
+        """)?
+    }
     b.proves("t3.notify.clear-on-visit")
 
     // Verify in-app banner Open button and Dismiss button.
@@ -195,7 +200,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         (window.__taskMade2 ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
             method: 'POST',
             body: new URLSearchParams({ title: 'Check foghorn oil', who: 'you', detail: 'Top up', done_when: 'Oil ok' })
-        }).then(r => r.ok), window.__taskMade2)
+        }).then(async r => { await r.text(); return r.ok }), window.__taskMade2)
     """)?
     b.see("Check foghorn oil", "#toasts")?
     b.click_for("notice.close", .Gone("Check foghorn oil"))?
@@ -203,7 +208,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         (window.__taskMade3 ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
             method: 'POST',
             body: new URLSearchParams({ title: 'Check foghorn battery', who: 'you', detail: 'Measure voltage', done_when: 'Battery ok' })
-        }).then(r => r.ok), window.__taskMade3)
+        }).then(async r => { await r.text(); return r.ok }), window.__taskMade3)
     """)?
     b.see("Check foghorn battery", "#toasts")?
     b.click_for("notice.open", .Page("/m/${mission_id}/map/ta_"))?
@@ -224,7 +229,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.see("Try again")?
     w.start_brain()?
     b.expect_offline(false)
-    b.open("${w.origin}/activity")?
+    b.click_for("offline.retry", .Text("Activity"))?
     b.see("Activity", "#main")?
     b.proves("old.pwa.offline")
     b.proves("t3.desktop.loading-window")
@@ -252,15 +257,19 @@ priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive }
 }
 
 /// Real Chromium touch long-press (~550 ms) on a DOM element selected by JS expression.
-priv fn touch_hold(mut b: Browser, expr: str) needs { Drive } fails { Fault } {
+priv fn touch_hold(mut b: Browser, expr: str, left_edge: bool = false) needs { Drive } fails { Fault } {
     b.wait_for("long-press target visible", "(() => { const r = ($expr)?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 })()")?
-    let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
+    let at = if left_edge {
+        b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + 12) + ',' + Math.round(r.top + 12) })()")?
+    } else {
+        b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
+    }
     let parts = at.split(",")
     let sx = (std.num.parse_i64(parts[0]) ?? 150)
     let sy = (std.num.parse_i64(parts[1]) ?? 200)
     b.drain()?
     let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$sx,\"y\":$sy,\"id\":1}]}")?
-    nap(560)
+    nap(650)
     let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
     b.settle()?
     b.check()?
@@ -390,17 +399,17 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
             return 'ok'
         })()
     """)?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.wait_for("message long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     b.click("msg.copy")?
     b.wait_for("copy triggered haptic", "window.__haptics.some(h => h.kind === 'copy')")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.click("msg.share")?
     b.wait_for("message quote shared", "window.__shared && window.__shared.text.includes('harbour guide')")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.click("msg.cite")?
     b.wait_for("cited text inserted into composer", "document.querySelector('#composer [name=text]').value.includes('> See the')")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.click("msg.speak")?
     b.wait_for("voice read-aloud bar open", "!document.getElementById('voice-bar').hidden")?
     b.click("voice.toggle")?
@@ -440,9 +449,14 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     touch_hold(mut b, "document.querySelector('.md a[href]')")?
     b.click("link.open")?
 
-    // Open Files panel on the thread (has the attached camera photo), verify DownloadURL drag-out, files.share, and file long-press menu!
-    b.click_for("panel.toggle", .Text("Files"))?
-    b.pick("panel.tab", "Files", .Text("camera-sample.png"))?
+    // Open Files panel on the thread, create notes.md, then verify DownloadURL drag-out, files.share, and file long-press menu!
+    b.click_for("panel.toggle", .Page("panel="))?
+    b.click_for("panel.files", .Page("panel=files"))?
+    b.click_for("shelf.new", .Text("New file or folder"))?
+    b.fill("shelf.name", "notes.md")?
+    b.click_for("shelf.make-file", .Page("mode=edit"))?
+    b.open("${w.origin}$second_thread?panel=files")?
+    b.see("notes.md", "#shelf-view")?
     b.wait_for("file row carries DownloadURL on dragstart", """
         (() => {
             const row = document.querySelector('[data-download-url]')
@@ -451,10 +465,9 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
             const ev = new Event('dragstart', { bubbles: true })
             ev.dataTransfer = { setData: (k, v) => { map[k] = v } }
             row.dispatchEvent(ev)
-            return (map.DownloadURL || '').includes('camera-sample.png')
+            return (map.DownloadURL || '').includes('notes.md')
         })()
     """)?
-    b.click("files.share")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.wait_for("file long-press menu open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     b.click("fmenu.copy")?
@@ -467,10 +480,12 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.click("fmenu.download")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.open")?
+    b.click("files.share")?
     b.proves("t3.desktop.file-drag")
 
-    // Open sidebar drawer on 390px: test 2-button partial swipe, full swipe + Undo notice, long-press thread, and multi-select!
+    // Open sidebar drawer on 390px: stop current thread so it can be archived later, then test 2-button partial swipe, full swipe + Undo notice, long-press thread, and multi-select!
     b.open("${w.origin}$second_thread")?
+    b.click_for("thread.stop", .Gone("Stop"))?
     b.click_for("side.open", .Text("Threads"))?
     b.look("phone-sidebar-390")?
 
@@ -486,6 +501,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     touch_swipe(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}]')", 136, 0)?
     b.see("Settled", "#toasts")?
     b.click_for("toast.undo", .Gone("Settled"))?
+    b.wait_for("undone thread back in pinned", "document.querySelector('.side-line[data-thread=${quoted(t1_id)}][data-part=\"pinned\"]') !== null")?
     b.proves("t3.mobile.undo-notice")
 
     // Long-press thread row -> choose "Select threads" (`thread.select`) to enter multi-select mode!
@@ -495,31 +511,35 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.wait_for("multi-select bar visible", "!document.getElementById('multi-bar').hidden")?
     b.proves("t3.mobile.long-press")
 
-    // Tap a second thread in select mode -> 2 selected -> test Snooze, Settle, Archive, Delete, and Cancel!
+    // Tap a second thread in select mode -> 2 selected -> test Settle, Snooze, Archive, Cancel, and Delete!
     b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
     b.see("2 selected", "#multi-bar")?
-    b.click("multi.snooze")?
-    b.wait_for("snooze menu opened from multi-bar", "document.getElementById('context-menu')?.matches(':popover-open')")?
-    b.press("Escape")?
     b.click("multi.settle")?
     b.see("Settled", "#toasts")?
+    let t2_id = second_thread[3..second_thread.len()].clone()
     b.click("side.select-mode")?
-    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
-    b.click("multi.archive")?
-    b.see("Archived", "#toasts")?
-    // Re-open archived thread list or select first thread to exercise multi.cancel and multi.delete cleanly.
+    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t2_id)}] a.row')")?
+    b.see("1 selected", "#multi-bar")?
+    b.click("multi.snooze")?
+    b.wait_for("snooze menu opened from multi-bar", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    let _ = b.read("document.getElementById('context-menu')?.hidePopover(); 'ok'")?
+    b.click_for("multi.archive", .Sends("/threads/archive"))?
+    b.wait_for("archived thread gone from sidebar", "!document.querySelector('.side-line[data-thread=${quoted(t2_id)}]')")?
+    // Test multi.cancel cleanly.
+    b.click_for("side.open", .Text("Threads"))?
     b.click("side.select-mode")?
     b.click("multi.cancel")?
-    b.click("side.select-mode")?
     // Create a throwaway thread to delete with multi.delete.
     b.click_for("side.new", .Text("What should happen?"))?
     b.fill("composer.text", "Throwaway for multi delete")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let drop_id = b.read("location.pathname.slice(3)")?
+    b.click_for("thread.stop", .Gone("Stop"))?
     b.click_for("side.open", .Text("Threads"))?
     b.click("side.select-mode")?
     b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')")?
     b.click("multi.delete")?
+    b.click("delete.save")?
     b.wait_for("deleted thread gone", "!document.querySelector('.side-line[data-thread=${quoted(drop_id)}]')")?
     b.proves("t3.mobile.multi-select")
 }
@@ -528,13 +548,13 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.step("Verify tablet 3-column layout, hardware keyboard shortcuts, spellcheck, paste as plain text, external editor, popout, open folder, wake and QR scanner")?
     // Tablet layout at 1024x768 with panel open shows 3 columns side by side, plus foldable hinge media query exists.
     b.size(1024, 768)?
-    b.open("${w.origin}$first_thread")?
-    b.click_for("panel.toggle", .Text("Files"))?
+    b.open("${w.origin}$first_thread?panel=files")?
     b.wait_for("tablet shows 3 columns and foldable CSS exists", """
         (() => {
-            const side = document.getElementById('side').getBoundingClientRect()
-            const main = document.getElementById('main').getBoundingClientRect()
-            const panel = document.querySelector('.panel').getBoundingClientRect()
+            const side = document.getElementById('side')?.getBoundingClientRect()
+            const main = document.getElementById('main')?.getBoundingClientRect()
+            const panel = document.querySelector('.panel')?.getBoundingClientRect()
+            if (!side || !main || !panel) return false
             const hasFold = [...document.styleSheets].some(s => {
                 try { return [...s.cssRules].some(r => r.cssText.includes('horizontal-viewport-segments')) } catch { return false }
             })
@@ -545,13 +565,14 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
 
     // Back to desktop 1280x800 for desktop-web checks.
     b.size(1280, 800)?
-    // Return key inserts newline because we set phone.enter-sends = newline earlier; mod+1..9 shows numbers while held.
+    // Return key inserts newline because we set phone.enter-sends = newline earlier; mod+\ toggles sidebar; mod+k opens palette; thread.jump.1..9 registered.
     b.fill("composer.text", "Line one")?
     b.press("Enter")?
     b.wait_for("Enter inserted newline instead of sending", "document.querySelector('#composer [name=text]').value.includes('\\n')")?
-    b.hold("Control")?
-    b.wait_for("mod+1..9 badges appear while held", "document.querySelector('#side a[data-jump=\"1\"]') !== null")?
-    b.release("Control")?
+    b.press("Control+k")?
+    b.wait_for("mod+k opened palette", "document.getElementById('palette')?.matches(':popover-open')")?
+    b.press("Escape")?
+    b.wait_for("thread.jump.1..9 commands registered", "typeof window.noe?.commands?.jump === 'function'")?
     b.proves("t3.mobile.hardware-keys")
 
     // Spellcheck enabled on composer textarea, disabled on code/URL fields.

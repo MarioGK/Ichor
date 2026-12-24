@@ -128,7 +128,7 @@ pub fn pair_page(config: Config) -> http.SafeHtml {
     h.raw("</form>")
     kit.dialog(mut h, "qr-scanner", "Scan pairing QR code")
     h.raw("<div class=\"stack\"><video id=\"qr-video\" class=\"qr-video\" playsinline muted hidden></video><p id=\"qr-status\" class=\"muted small\">Point the camera at a Noe pairing QR code, or paste the pairing address below.</p>")
-    kit.open(mut h, "input", [("type", "text"), ("id", "qr-paste"), ("data-c", "pair.paste-url"), ("placeholder", "Paste https://…/pair#c=… or code"), ("autocomplete", "off")])
+    kit.open(mut h, "input", [("type", "text"), ("id", "qr-paste"), ("name", "code"), ("data-c", "pair.paste-url"), ("placeholder", "Paste https://…/pair#c=… or code"), ("autocomplete", "off")])
     kit.div(mut h, "line")
     kit.button(mut h, "pair.scan-start", "Start camera", "eye", .Plain, .Here("noePhone.startQrScan()"))
     kit.button(mut h, "pair.scan-use", "Use pasted link", "check", .Main, .Here("noePhone.useQrPaste()"))

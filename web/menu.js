@@ -91,12 +91,13 @@
     }
     swallow = false
     if (e.pointerType !== 'touch') return
+    if (e.target.closest?.('.md a[href]')) return
     const el = e.target.closest?.('[data-menu]')
     if (!el) return
     pressed = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       swallow = true
       touchedAt = performance.now()
-      navigator.vibrate?.(8)
+      if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(8)
       openOn(el, { x: e.clientX, y: e.clientY })
       pressed = null
     }, LONG) }
