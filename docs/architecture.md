@@ -313,13 +313,25 @@ for approval and discards late answers after cancellation. Login and refresh tok
 `GH_TOKEN` or `GITHUB_TOKEN` for github.com, or `GH_ENTERPRISE_TOKEN` for the server named by `GH_HOST`.
 
 `brain/forge.blood` defines the operations a repository host provides: identify the account, find repositories
-and create a repository. `brain/forge_github.blood` implements those operations. A future Cloudflare Artifacts
-implementation can add a `ForgeKind` and supply these operations without changing the worker Git protocol. `brain/forge_work.blood`
+and create a repository. `brain/forge_github.blood` implements those operations for GitHub. `brain/forge_work.blood`
 runs network requests outside the world lock and shares rate limits with GitHub webhook recovery.
 Workers perform clones, fetches and pushes. For HTTPS, `agent/git.blood` configures a credential helper
 for each selected repository. Git operations and full-access project turns with Git write permission outside plan mode receive credentials
 in their process environment. Only use trusted workers and projects. The remote URL and Git configuration
 on disk contain no token. SSH uses the worker’s own key.
+
+**Cloudflare Artifacts.** In Settings → Source control → Open Cloudflare Artifacts, the owner enters an account ID
+and an API token scoped to that account. Account → Artifacts → Read allows listing; Edit is needed for repository
+creation and Git token issuance. Ichor checks the namespace list before saving the encrypted token in the vault.
+The token stays out of the GitHub credential helper, turn environments and the masking lists sent to agents.
+`brain/artifacts_api.blood` calls the [Artifacts REST API](https://developers.cloudflare.com/artifacts/api/rest-api/)
+outside the world lock. The owner selects a repository to clone, publish a local project or store the God’s commits.
+
+For each Git operation, `agent/artifacts.blood` requests access at `POST /agent/artifacts`. The brain checks the
+authenticated server and the exact repository assigned to its project or God, then requests a five-minute repository
+token with read access for clone or fetch and write access for push. The agent sends it in a URL-specific HTTP header
+through the Git process environment. Pull accepts fast-forwards only. Disconnecting deletes the account key and the
+workspace’s repository assignments. Existing tokens expire within five minutes; local copies and Cloudflare data stay.
 
 ## Organizing threads
 
@@ -497,6 +509,8 @@ sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy
 ichor-brain ── curl ── HTTPS ── MCP servers with an address
 ichor-brain ── curl ── HTTPS ── another Ichor that is linked
 ichor-brain ── curl ── HTTPS ── GitHub API
+ichor-brain ── curl ── HTTPS ── Cloudflare Artifacts API
+ichor-agent ── Git ── HTTPS ── Cloudflare Artifacts repository
 ichor-brain ── HTTP inside the home network ── STT proxy (speech to text, at most two requests at once, no audio stored)
 ichor-brain ── curl ── HTTPS ── cloud voices for reading answers aloud (Grok, OpenRouter, ElevenLabs)
 ```
