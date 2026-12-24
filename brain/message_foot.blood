@@ -24,7 +24,7 @@ pub fn World.draw_sender(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
     kit.open(mut h, "details", [("class", "sender"), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "message.sender")])
     if i.author == .Bot && w.bots.has(i.from) { w.picture(mut h, .Bot(i.from.clone())) }
-    else { kit.icon(mut h, if place.starts_with("/m/") { "flag/orange" } else if i.text.starts_with("The routine") { "clock/teal" } else { "bolt/slate" }) }
+    else { kit.icon(mut h, if place.starts_with("/m/") { "quest/orange" } else if i.text.starts_with("The routine") { "clock/teal" } else { "bolt/slate" }) }
     let name = if i.author == .Noe && i.from.is_empty() { if place.starts_with("/m/") { "Quest" } else if i.text.starts_with("The routine") { "Routine" } else { "Noe" } } else { w.name_from(i.from) }
     kit.elem(mut h, "b", [], name)
     kit.elem(mut h, "span", [("class", "grow")], short(one_line(reading_words(i.text.trim().clone())), 160))
@@ -57,7 +57,7 @@ pub fn message_menu(mut h: http.HtmlBuf) {
     kit.menu(mut h, "message-menu")
     kit.button(mut h, "message.link", "Copy link to this message", "out", .Item, .Here("noe.chat.link()"))
     kit.button(mut h, "message.prompt-link", "Copy prompt link", "send", .Item, .Here("noe.chat.prompt()"))
-    kit.button(mut h, "message.mission", "Make it a quest", "flag/orange", .Item, .Here("noe.chat.mission()"))
+    kit.button(mut h, "message.mission", "Make it a quest", "quest/orange", .Item, .Here("noe.chat.mission()"))
     kit.button(mut h, "message.speak", "Read aloud", "play", .Item, .Here("noe.chat.speak()"))
     kit.end(mut h)
 }

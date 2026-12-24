@@ -133,7 +133,7 @@ priv fn tool_sign(name: str) -> str {
     if low.contains("html_preview") || low.contains("show_page") { return "eye/sky" }
     let words: [(str, str); 16] = [
         ("browser", "globe/blue"), ("web", "globe/blue"), ("edit", "edit/teal"), ("write", "edit/teal"), ("patch", "edit/teal"), ("search", "search/blue"), ("grep", "search/blue"),
-        ("glob", "search/blue"), ("mission", "flag/orange"), ("task", "flag/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "bot/violet"), ("read", "file/sky"),
+        ("glob", "search/blue"), ("mission", "quest/orange"), ("task", "quest/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "god/ichor"), ("read", "file/sky"),
     ]
     for w in words { if low.contains(w.0) { return w.1.clone() } }
     "tool/orange"

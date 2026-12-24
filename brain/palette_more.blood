@@ -22,8 +22,8 @@ priv fn World.view_name(w: World, workspace: str, url: str) -> Option<(str, str)
     match parts[1].clone() {
         "t" => match w.threads.find(id) { .Some(t) if t.workspace == workspace => .Some((t.title.clone(), "chat/blue")), _ => .None }
         "p" => match w.projects.find(id) { .Some(p) if p.workspace == workspace => .Some((p.name.clone(), "folder/teal")), _ => .None }
-        "b" => match w.bots.find(id) { .Some(b) if b.workspace == workspace => .Some((b.name.clone(), "bot/violet")), _ => .None }
-        "m" => match w.missions.find(id) { .Some(m) if m.workspace == workspace => .Some((m.title.clone(), "flag/orange")), _ => .None }
+        "b" => match w.bots.find(id) { .Some(b) if b.workspace == workspace => .Some((b.name.clone(), "god/ichor")), _ => .None }
+        "m" => match w.missions.find(id) { .Some(m) if m.workspace == workspace => .Some((m.title.clone(), "quest/orange")), _ => .None }
         _ => .None
     }
 }

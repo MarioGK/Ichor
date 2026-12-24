@@ -95,7 +95,7 @@ priv fn World.offer_bots(w: World, who: Asking, term: str) -> OfferGroup {
     for b in w.bots_near(id, who.workspace) {
         if b == own { continue }
         let .Some(x) = w.bots.find(b) else { continue }
-        if plain_text(x.name).starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "bot/violet", name: x.name.clone(), about: short(one_line(x.purpose), 80), text: "@${x.name} " })) }
+        if plain_text(x.name).starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "god/ichor", name: x.name.clone(), about: short(one_line(x.purpose), 80), text: "@${x.name} " })) }
     }
     OfferGroup { name: "Gods", list: best_offers(move found, FOUND_EACH) }
 }
@@ -311,12 +311,12 @@ pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
         ("clear", "undo/slate", "Start a new session: the model forgets what is above", false, true),
         ("fork", "fork/blue", "Go on in a new thread with this conversation", false, true),
         ("clean-dictation", "pulse/sky", "Use the dictation model to punctuate this draft", true, false),
-        ("goal", "flag/orange", "Keep working until a goal is met", false, true),
+        ("goal", "quest/orange", "Keep working until a goal is met", false, true),
         ("aside", "users/pink", "Write only to people, not to the model", false, true),
         ("stash", "layers/slate", "Put this draft aside", false, false),
         ("usage-limits", "chart/green", "See usage and remaining limits", false, false),
-        ("quest", "flag/orange", "Start a quest with this text", false, false),
-        ("soul", "bot/violet", "Open the soul of the god", false, false),
+        ("quest", "quest/orange", "Start a quest with this text", false, false),
+        ("soul", "god/ichor", "Open the soul of the god", false, false),
         ("fleet", "server/sky", "Look at the servers", false, false),
     ]
 }

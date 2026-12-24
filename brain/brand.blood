@@ -1,0 +1,9 @@
+/// The mark of the brand, in one place. The files are `web/icon.svg` (tab, menu, sign-in, start page, empty pages),
+/// `web/app-192.png` and `web/app-512.png` (installed app, notifications) and `web/badge-96.png` (the small white shape
+/// that Android shows). A new drawing replaces these four files and nothing else.
+namespace brain
+
+/// `lit` puts its light around it: at the sign-in and on the start page, not in the menu.
+pub fn brand_mark(mut h: http.HtmlBuf, files: str, size: u64, lit: bool = false) {
+    kit.open(mut h, "img", [("class", if lit { "brand-mark lit" } else { "brand-mark" }), ("src", file_address("icon.svg", files)), ("width", "$size"), ("height", "$size"), ("alt", "")])
+}

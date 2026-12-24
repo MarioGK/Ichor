@@ -56,7 +56,8 @@ h3 { font-size: 14px; font-weight: 600; }
 a { color: inherit; text-decoration: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 ::placeholder { color: var(--faint); opacity: 1; }
-svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: miter; flex: none; }
+.blade { fill: currentColor; stroke: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -124,8 +125,11 @@ main.main { outline: none; min-width: 0; min-height: 0; display: flex; flex-dire
 /* Signs: an icon in the color of its kind, alone or on a soft square of that color */
 .h-blue { color: var(--blue); } .h-violet { color: var(--violet); } .h-pink { color: var(--pink); } .h-teal { color: var(--teal); }
 .h-orange { color: var(--orange); } .h-green { color: var(--green); } .h-sky { color: var(--sky); } .h-slate { color: var(--slate); }
-.h-amber { color: var(--ask); } .h-clay { color: var(--clay); }
+.h-amber { color: var(--ask); } .h-ichor { color: var(--accent); } .h-clay { color: var(--clay); }
 .glyph { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, currentColor 16%, var(--bg)); }
+/* The mark of the brand. On the start page and at the sign-in it has its light around it */
+.brand-mark { display: block; flex: none; }
+.brand-mark.lit { filter: drop-shadow(0 0 22px color-mix(in srgb, var(--glow) 70%, transparent)); }
 .signed { display: flex; align-items: center; gap: 10px; }
 .bar > .glyph { margin-right: 2px; }
 
@@ -133,6 +137,7 @@ main.main { outline: none; min-width: 0; min-height: 0; display: flex; flex-dire
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font-weight: 500; font-size: 13.5px; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
 .btn:hover { background: var(--active); border-color: var(--line-hover); }
 .btn.main { background: var(--accent-deep); color: var(--accent-ink); border-color: var(--accent-deep); font-weight: 600; }
+.btn.main:active { background: var(--accent-deep); }
 .btn.main:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { background: var(--raised); color: var(--text); }

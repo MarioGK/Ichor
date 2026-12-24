@@ -1,7 +1,8 @@
 /// The picture and the color of each kind of thing. A kind has the same ones in the menu, on its page, in tabs, in the
-/// palette and in empty lists, so people find it by its color. Amber only means that something needs a person.
+/// palette and in empty lists, so people find it by its color. Amber only means that something needs a person, and crimson
+/// (`ichor`) is the god and what is alive.
 ///
-/// A sign is the name of an icon with its color: "flag/orange". Every place that takes the name of an icon takes a sign.
+/// A sign is the name of an icon with its color: "quest/orange". Every place that takes the name of an icon takes a sign.
 namespace kit
 
 /// The sign of a page, a tab or a provider by its name, or nothing.
@@ -17,12 +18,17 @@ pub fn sign_of(name: str) -> str {
         "Search" => "search/blue"
         "Questions" => "bell/amber"
         "Activity" => "pulse/blue"
-        "Bots" | "Agents" | "Agent" | "Subagents" => "bot/violet"
+        "Bots" | "Gods" | "God" => "god/ichor"
+        "Agents" | "Agent" | "Subagents" | "Party" => "party/violet"
+        "Leader" | "Leaders" | "Team" => "leader/orange"
+        "Judge" => "judge/slate"
+        "Board" => "board/clay"
+        "Tavern" => "tavern/orange"
         "Rooms" => "users/pink"
         "Reports" => "flag/slate"
         "Rules" => "list/pink"
         "Projects" => "folder/teal"
-        "Quests" | "Missions" => "flag/orange"
+        "Quests" | "Missions" => "quest/orange"
         "Playbooks" => "book/orange"
         "Details" | "Details of a thread" => "list/blue"
         "Changes" | "Diffs" => "diff/green"
@@ -79,7 +85,7 @@ pub fn sign_of(name: str) -> str {
         "Phone" | "Navigation on phones and tablets" => "frame/blue"
         "Widgets" | "Home Screen widgets" => "frame/teal"
         "Quiet time" => "clock/violet"
-        "For one bot" => "bot/violet"
+        "For one bot" => "god/ichor"
         "Shortcuts" | "With the keyboard" => "key/teal"
         "Reading" => "eye/teal"
         "Appearance" | "Themes" | "Colors" => "sun/pink"
@@ -118,7 +124,7 @@ priv fn sign_in(text: str) -> str {
     let words: [(str, str); 28] = [
         ("action", "Actions"), ("terminal", "Terminal"),
         ("playbook", "Playbooks"), ("mission", "Missions"), ("task", "Missions"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
-        ("bot", "Bots"), ("agent", "Bots"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
+        ("bot", "Bots"), ("agent", "Agents"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
         ("secret", "Secrets"), ("skill", "Skills"), ("mcp", "Tools"), ("machine", "Agent 37"), ("server", "Servers"), ("repository", "Changes"),
         ("thread", "Threads"), ("changes", "Changes"), ("file", "Files"), ("found", "Search"), ("search", "Search"), ("project", "Projects"), ("here yet", "Activity"),
     ]

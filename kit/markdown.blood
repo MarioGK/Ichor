@@ -263,7 +263,7 @@ priv fn quote(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
     if starts(d.out, start, "<p>[!") {
         let end = find(d.out, "]", start)
         let kind = std.text.lower(d.out[start + 5..end].clone())
-        let sign = match kind { "note" => ("Note", "chat/blue"), "tip" => ("Tip", "star/green"), "important" => ("Important", "bell/violet"), "warning" => ("Warning", "flag/orange"), "caution" => ("Caution", "stop/clay"), "insight" => ("Insight", "spark/violet"), _ => ("", "") }
+        let sign = match kind { "note" => ("Note", "chat/blue"), "tip" => ("Tip", "star/green"), "important" => ("Important", "bell/violet"), "warning" => ("Warning", "quest/orange"), "caution" => ("Caution", "stop/clay"), "insight" => ("Insight", "spark/violet"), _ => ("", "") }
         // The marker has its line for itself.
         let next = end + 1
         while next < d.out.len() && d.out.byte(next) == ' ' { next += 1 }

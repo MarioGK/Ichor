@@ -1,18 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <title>Noe</title>
-  <style>@media (prefers-color-scheme: light) { #noe-w stop { stop-color: #1b2433 } }</style>
+  <title>Ichor</title>
   <defs>
-    <linearGradient id="noe-w" x1="47.62" y1="51.76" x2="268.42" y2="460.24" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="72%" stop-color="#ededed"/>
-      <stop offset="100%" stop-color="#d2d2d2"/>
-    </linearGradient>
-    <linearGradient id="noe-b" x1="233.92" y1="244.96" x2="464.38" y2="460.24" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4ee2ff"/>
-      <stop offset="44%" stop-color="#3d9cff"/>
-      <stop offset="100%" stop-color="#1966e6"/>
-    </linearGradient>
+    <linearGradient id="silver" x1="60" y1="70" x2="250" y2="470" gradientUnits="userSpaceOnUse"><stop stop-color="#f4f5f7"/><stop offset=".5" stop-color="#b9bcc4"/><stop offset="1" stop-color="#72757f"/></linearGradient>
+    <linearGradient id="steel" x1="180" y1="70" x2="110" y2="380" gradientUnits="userSpaceOnUse"><stop stop-color="#8b8e98"/><stop offset="1" stop-color="#d9dbe0"/></linearGradient>
+    <radialGradient id="bloom" cx="256" cy="330" r="250" gradientUnits="userSpaceOnUse"><stop stop-color="#ff3a4f"/><stop offset=".38" stop-color="#c8102e"/><stop offset="1" stop-color="#5d0614"/></radialGradient>
+    <g id="wing"><path d="M178 64C92 112 44 196 50 286c4 72 40 126 92 152l0-40c30-8 58 0 78 18 18 16 28 40 30 66 2-62-14-108-52-134l-24 14c-34-22-50-56-40-92l20-12c-18-58-8-126 24-194z" fill="url(#silver)"/><path d="M178 64C118 128 92 206 104 276c8 44 26 78 54 98l24-14c-34-22-50-56-40-92l20-12c-18-58-8-126 16-192z" fill="url(#steel)"/></g>
+    <path id="side" d="M172 172c12 40 52 58 68 98 10 26 10 56 16 90-52-24-92-70-94-122-1-24 4-46 10-66z" fill="url(#bloom)"/>
   </defs>
-  <path d="M 47.62 440.92 V 71.08 Q 47.62 51.76 66.94 51.76 H 149.74 Q 159.4 51.76 164.92 60.04 L 279.74 214.05 L 209.08 267.04 L 135.94 169.52 V 440.92 Q 135.94 460.24 116.62 460.24 H 66.94 Q 47.62 460.24 47.62 440.92 Z" fill="url(#noe-w)"/>
-  <path d="M 464.38 71.08 V 440.92 Q 464.38 460.24 445.06 460.24 H 362.26 Q 352.6 460.24 347.08 451.96 L 232.26 297.95 L 302.92 244.96 L 376.06 342.48 V 71.08 Q 376.06 51.76 395.38 51.76 H 445.06 Q 464.38 51.76 464.38 71.08 Z" fill="url(#noe-b)"/>
+  <use href="#side"/><use href="#side" transform="matrix(-1 0 0 1 512 0)"/>
+  <path d="M256 92c34 52 54 92 54 132 0 52-26 96-54 128-28-32-54-76-54-128 0-40 20-80 54-132z" fill="url(#bloom)" stroke="#1c0307" stroke-width="7"/>
+  <use href="#wing"/><use href="#wing" transform="matrix(-1 0 0 1 512 0)"/>
 </svg>

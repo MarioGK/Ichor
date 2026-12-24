@@ -374,7 +374,7 @@ pub fn guest_entry_page(config: Config) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     page_head(mut h, "Join shared thread", config.files)
     h.raw("<body><main class=\"login pair\">")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
+    brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [("id", "guest-title")], "View shared thread")
     kit.elem(mut h, "p", [("class", "muted"), ("id", "guest-about")], "Enter your name to watch this conversation live and propose messages.")
     h.raw("<form id=\"guest-join\" class=\"form\" autocomplete=\"off\">")

@@ -114,7 +114,7 @@ pub fn pair_page(config: Config) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     page_head(mut h, "Sign in with a link", config.files)
     h.raw("<body><main class=\"login pair\">")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
+    brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [("id", "pair-title")], "Sign in with a link")
     kit.elem(mut h, "p", [("class", "muted"), ("id", "pair-about")], "Paste the code that another device or an owner of this Noe shows you.")
     h.raw("<ul id=\"pair-facts\" class=\"pair-facts\" hidden></ul>")

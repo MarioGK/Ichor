@@ -197,7 +197,7 @@ pub fn World.approval_page(w: World, config: Config, word: str) -> Option<http.S
     let h = http.HtmlBuf.new()
     page_head(mut h, "Waiting for approval", config.files)
     h.raw("<body><main class=\"login\"><meta http-equiv=\"refresh\" content=\"3\">")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
+    brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [], "Compare this code")
     kit.elem(mut h, "p", [("class", "join-code large"), ("id", "approval-code")], code)
     kit.elem(mut h, "p", [("class", "muted")], "Open Noe on a device where you are signed in already. It shows the same code and lets this one in. The code is good for ${std.num.max(1u64, (until - now()) / 60_000)} minutes.")

@@ -31,7 +31,7 @@ select.quiet:hover { background: var(--raised); color: var(--text); }
 select.quiet option { background: var(--card); color: var(--text); }
 .home { max-width: 720px; padding-top: min(calc(22vh / var(--zoom)), 200px); }
 .greet { font-size: 26px; letter-spacing: -.02em; text-align: center; margin-bottom: 8px; }
-.greet-mark { display: block; width: 52px; height: 52px; margin: 0 auto 4px; }
+.home > .brand-mark { margin: 0 auto 4px; }
 /* The light of the logo, only on Home. */
 .scroll:has(> .home) { background: radial-gradient(640px 420px at 50% min(calc(26vh / var(--zoom)), 240px), color-mix(in srgb, var(--accent) 17%, transparent), color-mix(in srgb, var(--violet) 6%, transparent) 55%, transparent 75%); }
 .login { min-height: calc(100dvh / var(--zoom)); display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; }

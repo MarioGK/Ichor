@@ -9,7 +9,7 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     bar(mut h, w.workspace_name(q.workspace))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
-    kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
+    brand_mark(mut h, w.web_files, 72, true)
     kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "Welcome to Noe")
     w.home_welcome_banner(mut h)
     h.safe(w.draw_empty_machine())

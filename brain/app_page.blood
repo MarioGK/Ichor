@@ -6,7 +6,7 @@ namespace brain
 priv fn app_frame(mut h: http.HtmlBuf, config: Config, title: str) {
     page_head(mut h, title, config.files)
     h.raw("<body><main class=\"login connect\">")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
+    brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [], title)
 }
 

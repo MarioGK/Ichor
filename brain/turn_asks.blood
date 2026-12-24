@@ -145,7 +145,7 @@ pub fn World.draw_request(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request
     }
     if !r.by.is_empty() {
         kit.div(mut h, "line")
-        kit.icon(mut h, "bot/violet")
+        kit.icon(mut h, "party/ichor")
         kit.elem(mut h, "b", [], r.by)
         kit.elem(mut h, "span", [("class", "muted small")], "works for this thread")
         if !r.by_item.is_empty() { kit.elem(mut h, "a", [("class", "link small"), ("data-c", "question.helper"), ("href", "/t/${a.thread}#i-${item_key(a.turn, r.by_item)}")], "Its work") }

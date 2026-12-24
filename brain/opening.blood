@@ -12,7 +12,7 @@ pub fn World.draw_opening(w: World, t: Thread) -> http.SafeHtml {
         if !goal.is_empty() {
             kit.open(mut h, "details", [("class", "opening task-banner"), ("data-preserve-attr", "open")])
             kit.open(mut h, "summary", [("data-c", "opening.task")])
-            kit.icon(mut h, "flag/orange")
+            kit.icon(mut h, "quest/orange")
             kit.elem(mut h, "span", [("class", "muted")], "Task")
             kit.elem(mut h, "span", [("class", "name")], short_title(goal))
             kit.close(mut h, "summary")
@@ -41,7 +41,7 @@ priv fn World.mission_opening(w: World, mut h: http.HtmlBuf, m: Mission) {
     let done = tasks.count({ k => k.state == .Done })
     kit.open(mut h, "details", [("class", "opening"), ("open", ""), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "opening.mission")])
-    kit.icon(mut h, "flag/orange")
+    kit.icon(mut h, "quest/orange")
     kit.elem(mut h, "span", [("class", "muted")], "Leads the quest")
     kit.elem(mut h, "span", [("class", "name grow")], m.title)
     if !tasks.is_empty() { kit.elem(mut h, "span", [("class", "muted small num")], "$done of ${tasks.len()} done") }
@@ -77,7 +77,7 @@ priv fn World.flow_run_of(w: World, thread: str) -> Option<FlowRun> {
 priv fn World.flow_opening(w: World, mut h: http.HtmlBuf, r: FlowRun, thread: str) {
     kit.open(mut h, "details", [("class", "opening"), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "opening.flow")])
-    kit.icon(mut h, "flag/orange")
+    kit.icon(mut h, "quest/orange")
     kit.elem(mut h, "span", [("class", "muted")], "Started by the workflow")
     kit.elem(mut h, "span", [("class", "name grow")], if r.title.is_empty() { r.name } else { r.title })
     kit.elem(mut h, "span", [("class", "muted small num")], "${r.steps.count({ s => s.state == "done" })} of ${r.steps.len()} done")

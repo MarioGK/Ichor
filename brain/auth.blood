@@ -165,7 +165,7 @@ pub fn login_page(config: Config, message: str, home: str = "", to: str = "") ->
     let h = http.HtmlBuf.new()
     page_head(mut h, if home.is_empty() { "Sign in to Noe" } else { "Noe" }, config.files)
     h.raw("<body><main class=\"login\">")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
+    brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [], "Noe")
     kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }

@@ -186,7 +186,7 @@ pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys
     for s in w.sessions_of(user) {
         let d = device_of(s.agent)
         kit.open(mut h, "article", [("class", "session"), ("data-key", s.key()), ("data-kind", if s.kind.is_empty() { d.kind.clone() } else { s.kind.clone() })])
-        kit.icon(mut h, if !s.kind.is_empty() { "key/green" } else if d.kind == "bot" { "bot/slate" } else { "globe/blue" })
+        kit.icon(mut h, if !s.kind.is_empty() { "key/green" } else if d.kind == "bot" { "party/slate" } else { "globe/blue" })
         kit.div(mut h, "grow session-about")
         kit.div(mut h, "line")
         kit.elem(mut h, "b", [("translate", "no")], s.name())

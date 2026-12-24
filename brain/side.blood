@@ -234,7 +234,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
         ("data-swipe-left", swipe_left), ("data-swipe-right", swipe_right),
     ])
     kit.div(mut h, "side-head")
-    kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
+    brand_mark(mut h, w.web_files, 22)
     h.raw("<b>Noe</b>")
     if !w.look.stage.is_empty() { kit.elem(mut h, "span", [("class", "stage-mark"), ("translate", "no"), ("title", "This is a test version")], w.look.stage) }
     kit.button(mut h, "palette.open", "Find or open", "search", .Icon, .Show("palette"))

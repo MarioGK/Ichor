@@ -85,7 +85,7 @@
       edit.dataset.c = 'composer.cite-edit'
       edit.tabIndex = -1
       edit.title = edit.ariaLabel = 'Comment on this quote'
-      edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>'
+      edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5l4 4"/><path class="blade" d="M17.3 2l4.7 4.7L9 19.7 2 22l2.3-7zM15.7 5.9 6 15.6l-.8 3.2 3.2-.8 9.7-9.7z"/></svg>'
       el.append(edit)
     }
     return el
