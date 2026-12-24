@@ -41,6 +41,25 @@ pub fn World.set_mode(mut w: World, thread: str, mode: str, plan: str) needs { s
     w.set_pref(.Thread(thread.clone()), PLAN_PREF, if plan == "on" { "on" } else { "" })
 }
 
+/// The permission of a thread that another one starts, as the key of a mode, and whether it only plans. It never gets more
+/// than the one that starts it: a wider wish is refused, and what plans only starts what plans.
+pub fn World.child_mode(w: World, by: Thread, wanted: str, plan: bool) -> Result<(str, str), str> {
+    let most = w.mode_of(by)
+    let only = if plan || w.plans(by) { "on" } else { "" }
+    let key = std.text.lower(wanted.trim())
+    if key.is_empty() { return .Ok((mode_key(most), only)) }
+    let .Some(m) = mode_of_key(key) else { return .Err("The mode must be ask, edits, auto or full.") }
+    if m.rank() > most.rank() { return .Err("This conversation has the permission \"${mode_name(most)}\", so nothing that it starts can have \"${mode_name(m)}\". Leave the mode out, or ask the person.") }
+    .Ok((mode_key(m), only))
+}
+
+/// Why a thread may not write to another one: whoever may do less must not work through one that may do more.
+pub fn World.wider_than(w: World, by: Thread, other: Thread) -> Option<str> {
+    let (mine, its) = (w.mode_of(by), w.mode_of(other))
+    if its.rank() <= mine.rank() && (w.plans(other) || !w.plans(by)) { return .None }
+    .Some("That conversation may do more than this one (${mode_name(its)}), so you cannot write to it. Tell the person what you wanted to say there.")
+}
+
 /// The modes that the servers of a workspace offer for a provider. Empty when nobody knows yet.
 pub fn World.modes_for(w: World, workspace: str, provider: wire.Provider, host: str = "") -> Vec<wire.Mode> {
     let out: Vec<wire.Mode> = []

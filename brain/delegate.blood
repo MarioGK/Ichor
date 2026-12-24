@@ -22,6 +22,8 @@ pub struct DelegateTask {
     @kit.Args(about: "Id or name of another project to work in") pub project: str = "",
     @kit.Args(about: "True to hear of it only when all subagents that you started with this are done. One message has all results.") pub together: bool = false,
     @kit.Args(about: "A JSON schema. The result is then data that fits it.") pub schema: str = "",
+    @kit.Args(about: "What it may do without asking a person. Left out, the same as you. It can never be more than yours.", choices: "ask|edits|auto|full") pub mode: str = "",
+    @kit.Args(about: "True when it should only plan and change nothing") pub plan: bool = false,
     @kit.Args(about: "Wait up to this many seconds for the result, at most 45. 0 does not wait and is best for real work.") pub wait: u64 = 0,
 }
 
@@ -58,10 +60,12 @@ pub struct LaunchOrder {
     /// Id or name. `none` is no project, and empty the one of the thread that asks.
     pub project: str = "",
     pub base: str = "", pub pull_request: u64 = 0,
+    /// See `World.child_mode`.
+    pub mode: str = "", pub plan: bool = false,
 }
 impl kit.ArgValue for LaunchOrder {
     fn json_type() -> str {
-        "\"type\":\"object\",\"required\":[\"task\"],\"properties\":{\"task\":{\"type\":\"string\",\"description\":\"The first message\"},\"title\":{\"type\":\"string\"},\"model\":{\"type\":\"string\",\"description\":\"provider/model\"},\"effort\":{\"type\":\"string\"},\"project\":{\"type\":\"string\",\"description\":\"Id or name of a project, or none for an empty folder. Left out, it is yours.\"},\"base\":{\"type\":\"string\",\"description\":\"The branch to start from\"},\"pull_request\":{\"type\":\"integer\",\"description\":\"Number of a pull request to review\"}}"
+        "\"type\":\"object\",\"required\":[\"task\"],\"properties\":{\"task\":{\"type\":\"string\",\"description\":\"The first message\"},\"title\":{\"type\":\"string\"},\"model\":{\"type\":\"string\",\"description\":\"provider/model\"},\"effort\":{\"type\":\"string\"},\"project\":{\"type\":\"string\",\"description\":\"Id or name of a project, or none for an empty folder. Left out, it is yours.\"},\"base\":{\"type\":\"string\",\"description\":\"The branch to start from\"},\"pull_request\":{\"type\":\"integer\",\"description\":\"Number of a pull request to review\"},\"mode\":{\"type\":\"string\",\"enum\":[\"ask\",\"edits\",\"auto\",\"full\"],\"description\":\"What it may do without asking a person. Never more than yours, which it has when this is left out\"},\"plan\":{\"type\":\"boolean\",\"description\":\"True when it should only plan\"}}"
     }
 }
 
@@ -146,6 +150,7 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
     }
     let id = w.start_child(by.thread.id, .Bot, by.thread.id, ChildWork {
         task: a.task.clone(), title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, own_folder: a.folder == "own", together: a.together, shape: a.schema.trim().clone(),
+        mode: a.mode.clone(), plan: a.plan,
     })?
     if a.wait > 0 { w.wait_in_call(by, id, std.num.min(a.wait, WAIT_LONGEST), true) }
     .Ok("The subagent works in the thread $id: [open it](/t/$id). Its result arrives here as a message. Go on with something else, or end your turn. Do not wait in a loop.")
@@ -258,7 +263,8 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     let project = if o.project.trim() == "none" { "" } else if o.project.trim().is_empty() { by.project.clone() } else { w.project_named(by, o.project)? }
     if project.is_empty() && (!o.base.trim().is_empty() || o.pull_request > 0) { return .Err("A branch and a pull request need a project.") }
     if o.base.trim().starts_with("-") || o.base.contains(" ") { return .Err("This is no name of a branch: ${o.base}") }
-    let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), model, effort: o.effort.trim().clone() })
+    let (mode, plan) = w.child_mode(by, o.mode, o.plan)?
+    let id = w.create_thread(NewThread { mode, plan, title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), model, effort: o.effort.trim().clone() })
     if !o.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", o.base.trim()) }
     let _ = w.tell_about(by.id, id)
     let task = if o.pull_request == 0 { o.task.trim().clone() } else { "Review pull request #${o.pull_request}. Get it with `git fetch origin pull/${o.pull_request}/head` and look at `FETCH_HEAD`.\n\n${o.task.trim()}" }
@@ -308,6 +314,7 @@ priv fn World.manage_queue(mut w: World, by: Caller, a: ManageQueue) -> Result<s
     }
     let .Some(at) = t.queue.find_index({ q => q.id == a.message.trim() }) else { return .Err("No waiting message has the id \"${a.message}\". It may have gone out already. The action list shows them.") }
     let mine = t.queue[at].clone()
+    if a.action != "read" && t.id != by.thread.id { if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) } }
     match a.action {
         "read" => .Ok("From ${w.waiting_from(mine)}:\n\n${mine.text}")
         "edit" => {

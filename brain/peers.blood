@@ -175,6 +175,7 @@ priv fn World.read_peer(w: World, by: Caller, a: ReadPeer) -> Result<str, str> {
 priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<str, str> needs { Change } {
     let t = w.open_peer(by, a.thread)?
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
+    if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }
     if !a.schema.trim().is_empty() {
         let problem = shape_problem(a.schema)
         if !problem.is_empty() { return .Err(problem) }
@@ -213,14 +214,15 @@ priv fn World.answer_question(mut w: World, by: Caller, a: AnswerQuestion) -> Re
     let open = w.open_asks(t.id)
     if a.question.trim().is_empty() {
         let s = ""
-        for x in open { s.push("- ${x.id}: ${one_line(x.question)}${if x.options.is_empty() { "" } else { " (${std.text.join(x.options, " / ")})" }}${if x.secret.is_empty() { "" } else { " Only a person can answer this, because it is a secret." }}\n") }
+        for x in open { s.push("- ${x.id}: ${one_line(x.question)}${if x.options.is_empty() { "" } else { " (${std.text.join(x.options, " / ")})" }}${if x.secret.is_empty() && x.request.is_none() && x.fields.is_empty() { "" } else { " Only a person can answer this." }}\n") }
         return .Ok(if s.is_empty() { "It has no open questions." } else { s })
     }
     if t.id == by.thread.id { return .Err("Only a person answers your own questions.") }
     if a.answer.trim().is_empty() { return .Err("The answer is empty.") }
     for x in open {
         if x.id != a.question.trim() { continue }
-        if !x.secret.is_empty() || !x.bot_name.is_empty() { return .Err("Only a person can answer this one.") }
+        // A running turn waits for these, and what it asks for is a permission, a choice or a password of a person.
+        if !x.secret.is_empty() || !x.bot_name.is_empty() || x.request.is_some() || !x.fields.is_empty() { return .Err("Only a person can answer this one.") }
         w.answer_for(x.clone(), .Bot, by.thread.id, a.answer.trim())
         return .Ok("Answered. The thread goes on.")
     }
@@ -289,6 +291,8 @@ priv fn World.peer_left(w: World, thread: str) -> u64 { std.num.parse_u64(w.pref
 
 priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> needs { Change } {
     let b = w.other_bot(by, a.bot)?
+    // Bots have full permission. A conversation that has to ask cannot get around that through one.
+    if w.mode_of(by.thread) != .Full || w.plans(by.thread) { return .Err("This conversation may not do everything by itself, and bots may. Tell the person what you would ask the bot.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     let left = w.peer_left(by.thread.id)
     if left == 0 { return .Err("$PEER_CHAIN messages between bots followed from the last message of a person. Go on when a person has written again.") }

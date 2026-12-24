@@ -51,6 +51,9 @@ pub struct ChildWork {
     pub own_folder: bool = false,
     pub together: bool = false,
     pub shape: str = "",
+    /// Its permission, and whether it only plans. See `World.child_mode`.
+    pub mode: str = "",
+    pub plan: bool = false,
 }
 
 pub fn World.is_child(w: World, thread: str) -> bool { w.children.has(thread) }
@@ -127,9 +130,10 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     let project = if c.project.is_empty() { p.project.clone() } else { c.project.clone() }
     let same = !at_home && project == p.project && !p.host.is_empty()
     let shares = same && !c.own_folder
+    let (mode, plan) = w.child_mode(p, c.mode, c.plan)?
     let title = if c.title.trim().is_empty() { short_title(c.task) } else { short(one_line(c.title.trim()), 80) }
     let id = w.create_thread(NewThread {
-        title, workspace: p.workspace.clone(), project, parent: parent.clone(), provider: .Some(provider), model, effort,
+        title, workspace: p.workspace.clone(), project, parent: parent.clone(), provider: .Some(provider), model, effort, mode, plan,
         folder: if !shares { "" } else if p.folder.is_empty() { p.id.clone() } else { p.folder.clone() }, host: if same { p.host.clone() } else { "" },
     })
     let _ = w.threads.edit(id, { mut x =>
