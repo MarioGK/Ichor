@@ -193,6 +193,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let end = ticks() + b.patience_ms
     // The database gets it a moment later.
     while !w.documents("bots")?.any({ row => row.contains("\"name\":\"Beacon\"") }) { if ticks() > end { fail Fault.Wrong("The God kept its old name") }; nap(200) }
+    b.proves("old.workspace.rename")
 
     b.step("Repositories come and go")?
     b.click_for("workspace-tab.repositories", .Page("/repositories"))?
