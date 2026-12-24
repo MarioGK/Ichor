@@ -594,7 +594,7 @@ pub fn World.pull_note(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, 
 pub fn World.pull_thread(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, t: PullThread, time: u64, with_code: bool) {
     let key = sha256(t.id)[0..10].clone()
     let old = thread_is_old(t, s)
-    let a: Vec<(str, str)> = [("class", "pr-thread${if t.resolved { " resolved" } else { "" }}${if old { " outdated" } else { "" }}"), ("id", "thread-$key${if with_code { "" } else { "-code" }}"), ("data-preserve-attr", "open")]
+    let a: Vec<(str, str)> = [("class", "pr-thread${if t.resolved { " resolved" } else { "" }}${if old { " outdated" } else { "" }}"), ("id", "thread-$key${if with_code { "" } else { "-code" }}${if t.resolved { "-resolved" } else { "" }}"), ("data-preserve-attr", "open")]
     // What is over is folded.
     if !t.resolved { a.push(("open", "")) }
     kit.open(mut h, "details", a)

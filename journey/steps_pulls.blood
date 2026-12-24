@@ -462,17 +462,15 @@ priv fn pull_live_steps(mut b: Browser, mut w: World, fj: ForgeServer, gt: Forge
     b.open("${w.origin}/pulls?project=")?
     b.see("Plant roses", ".pl-all")?
     let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/2", "{\"title\":\"Sow the wide lawn\"}")?
-    b.wait_for("a second window", "(window.twin = window.open('/p')) && true")?
     let project = pull_project(mut b, w, "Garden")?
-    b.wait_for("it is loaded", "window.twin.document.querySelector('#main') && window.twin.noe")?
     let model = w.model(.Claude)?
-    b.wait_for("a turn in the project begins", "(window.started ??= window.twin.fetch('/t', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'Answer with the word ready and nothing else.', project: '$project', model: 'claude/$model' }) }), true)")?
+    let status = b.read("fetch('/t', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'Answer with the word ready and nothing else.', project: '$project', model: 'claude/$model' }) }).then(r => String(r.status))")?
+    if status != "200" { fail Fault.Wrong("Starting a turn returned $status") }
     let patience = b.patience_ms
     b.patience_ms = 120_000
     let followed = try b.see("Sow the wide lawn", ".pl-all")
     b.patience_ms = patience
     followed?
-    b.wait_for("the other window closes", "(window.twin.close(), true)")?
     b.proves("t3.pr-list.live")
 
     b.step("A hundred projects at once, and more on request")?

@@ -116,7 +116,18 @@ button.pr-sign { cursor: pointer; } button.pr-sign:hover { background: var(--rai
 .dl.pr-on { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .dl.pr-hit > code { background: color-mix(in srgb, var(--accent) 14%, transparent); } .dl.pr-here { box-shadow: inset 3px 0 0 var(--ask); }
 .pr-slot { position: sticky; left: 0; width: 100cqw; max-width: 860px; padding: 8px 12px; font: 14px/1.55 var(--sans); white-space: normal; display: grid; gap: 8px; }
-.patch.split .pr-slot { width: 50cqw; }
+.pr-files.wrap-lines .chg { min-width: 0; }
+.pr-files.wrap-lines .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 861px) {
+  .pr-files.split .chg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; }
+  .pr-files.split .chg.same > .olds { display: block; }
+  .pr-files.split .olds { border-right: 1px solid var(--line); min-width: 0; }
+  .pr-files.split .news { min-width: 0; }
+  .pr-files.split .dl { grid-template-columns: 44px minmax(0, 1fr); }
+  .pr-files.split .olds .dl > i:nth-child(2), .pr-files.split .news .dl > i:first-child { display: none; }
+  .pr-files.split .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .pr-files.split .pr-slot { width: 50cqw; }
+}
 .wrap-lines .chg { min-width: 0; } .wrap-lines .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pr-lost { display: grid; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
 .pr-held { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; }
@@ -129,7 +140,9 @@ button.pr-sign { cursor: pointer; } button.pr-sign:hover { background: var(--rai
   .pr-code-body { grid-template-columns: minmax(0, 1fr); } .pr-tree { display: none; }
 }
 @media (max-width: 600px) {
-  .pr-code-bar input[type=search] { width: 100%; order: 5; } .pr-tick span { position: absolute; clip-path: inset(50%); }
+  .pr-code-bar input[type=search] { width: 100%; order: 5; }
+  .pr-tick { min-width: 28px; justify-content: center; }
+  .pr-tick span { display: none; }
   .pr-file > summary { flex-wrap: wrap; gap: 4px 8px; }
   .patch.split .pr-slot { width: 100cqw; }
 }

@@ -816,7 +816,7 @@ t3.forge-forgejo.sign-in	open	Forgejo and Gitea sign-in	fj 0.6 or gt 2.0, fj fir
 t3.forge-gitcafe.projects	open	Clone from and publish to GitCafe	owner/repo on git.cafe, SSH first.
 t3.forge-gitcafe.pull-requests	open	GitCafe pull requests	Merge (3 methods), restack, stacks with their own merge, replies, resolve, verdicts, reactions, labels, search. No comments on lines.
 t3.forge-gitcafe.sign-in	open	GitCafe sign-in	Saved token, CAFE_TOKEN with CAFE_HOST, or cafe auth login.
-t3.forge-github.accounts	open	Several GitHub accounts	Choose the login for a host, an owner or a repository; hosts can be switched off. Repository wins over owner, host and active login.
+t3.forge-github.accounts	proven	Several GitHub accounts	Choose the login for a host, an owner or a repository; hosts can be switched off. Repository wins over owner, host and active login.
 t3.forge-github.app-sign-in	open	Sign in with the GitHub app	Device code: copy it, approve on GitHub, done; gives a higher limit. Shows where the app is not installed with 'Install on …', manage and sign out.
 t3.forge-github.projects	open	Clone from and publish to GitHub	Look up, clone (HTTPS first) and create repositories under your account or an organization.
 t3.forge-github.pull-requests	open	GitHub pull requests	Everything: merge (3 methods), queue, auto-merge, update, delete branch, revert, approve workflows, range comments, viewed files on the host, artifacts, stacks, labels, reviewers with search, maintainer edits.
@@ -1179,22 +1179,22 @@ t3.pr-create.create	open	Open a pull request from a thread	Commits if needed, pu
 t3.pr-create.draft-private	open	Draft or private pull request	Agents can open it as draft, and as private where the host has that (TanStack Source); labels can be given at once.
 t3.pr-create.fork-head	open	Pull requests from forks	Head repository of a fork is recognized; checking one out makes a local branch with the right upstream.
 t3.pr-detail.artifacts	open	Artifacts tab	GitHub artifacts of the head commit that hold Markdown or HTML are listed and shown rendered or as source.
-t3.pr-detail.ask-agent	open	Ask an agent about it	Asks a question in a thread; 'Fix findings' puts failed checks, open comments and conflicts into the message of this or a new thread; single comments go with 'Add to chat'. Nothing is sent until you send.
+t3.pr-detail.ask-agent	proven	Ask an agent about it	Asks a question in a thread; 'Fix findings' puts failed checks, open comments and conflicts into the message of this or a new thread; single comments go with 'Add to chat'. Nothing is sent until you send.
 t3.pr-detail.breakdown	open	Lines by kind of file	Splits the lines into code, tests, mocks, generated and docs.
-t3.pr-detail.checkout	open	Check a pull request out	In a separate worktree with its own thread (runs the setup action), or in the repository itself; says when local work kept it from the newest commit. Copy the checkout command.
+t3.pr-detail.checkout	proven	Check a pull request out	In a separate worktree with its own thread (runs the setup action), or in the repository itself; says when local work kept it from the newest commit. Copy the checkout command.
 t3.pr-detail.comment	open	Write and edit comments	Comment with Markdown up to 65,536 characters, edit own ones, 'Close with comment'.
 t3.pr-detail.completions	open	Complete people and numbers	@ searches users of the host, # and ! search issues and pull requests while writing.
 t3.pr-detail.copy	open	Copy link, number and branch	mod+shift+c copies the address, mod+shift+k the number; branch name and commit ids are copied with a click.
 t3.pr-detail.edit	open	Change title and description	Title and text can be edited where allowed, with Write and Preview.
 t3.pr-detail.labels	open	Change labels	Searchable list of labels; up to 25 at once; needs triage access.
-t3.pr-detail.media	open	Images and videos of private repositories	Files uploaded to a private pull request are fetched with the server's sign-in and shown.
-t3.pr-detail.new-commits	open	Notice of new commits	When the branch moved while you read, 'Load new commits' must be pressed before a review or merge.
-t3.pr-detail.open	open	Read a pull request	Beside the thread or on its page: title, state, private mark, author, branches, dates, description, reviewers, labels, lines. Tabs Summary, Timeline, Code, Artifacts and Guide.
-t3.pr-detail.open-links-inside	open	Open pull request links inside	Links to pull requests open in the app; a setting turns this off, and mod+click goes to the browser. Hovering shows a small preview.
+t3.pr-detail.media	proven	Images and videos of private repositories	Files uploaded to a private pull request are fetched with the server's sign-in and shown.
+t3.pr-detail.new-commits	proven	Notice of new commits	When the branch moved while you read, 'Load new commits' must be pressed before a review or merge.
+t3.pr-detail.open	proven	Read a pull request	Beside the thread or on its page: title, state, private mark, author, branches, dates, description, reviewers, labels, lines. Tabs Summary, Timeline, Code, Artifacts and Guide.
+t3.pr-detail.open-links-inside	proven	Open pull request links inside	Links to pull requests open in the app; a setting turns this off, and mod+click goes to the browser. Hovering shows a small preview.
 t3.pr-detail.reactions	open	Reactions	Eight reactions on the text and on comments, with names of people.
 t3.pr-detail.reviewers	open	Request reviewers	People and teams from a searchable list; take a request back. Azure DevOps and TanStack Source take a typed name.
 t3.pr-detail.routing	open	Read through another machine	A machine without sign-in can read or act through another one of the same account when both allow 'Read PRs' or 'Read and act'. Off by default; the sign-in never leaves its machine.
-t3.pr-detail.terms	open	Words of each host	GitLab shows merge request and MR, others pull request and PR.
+t3.pr-detail.terms	proven	Words of each host	GitLab shows merge request and MR, others pull request and PR.
 t3.pr-detail.timeline	open	Timeline of everything	Commits with lines, comments, reviews, resolved threads and state changes in order; bot comments, resolved and outdated ones can be hidden; sort both ways.
 t3.pr-guides.comment	open	Comment and ask in a guide	Lines of a stop take review comments, and a stop can be sent to an agent as a question.
 t3.pr-guides.read	open	Read the guide	Stops with summary, code excerpts, notes, questions and what to look at closely (tradeoff, contract, product, risk, accessibility); read stops are marked, the last one leads to the review.
@@ -1210,13 +1210,13 @@ t3.pr-links.manual	open	Link and unlink by hand	By address or number from Linked
 t3.pr-links.panel	open	Tab with linked items	Lists linked pull requests and issues with state, how they were linked, stack order and sort.
 t3.pr-links.settle	open	Settle when merged or closed	A thread settles when its pull request is merged or closed; a setting keeps threads with one from settling for inactivity.
 t3.pr-links.tools	open	Agents link pull requests	link_pull_request(s), unlink_pull_request(s) by state, list_thread_pull_requests.
-t3.pr-list.errors	open	Hosts that cannot be read	Each host or project that fails is named with its reason, and what to install or where to sign in; the rest is still shown.
-t3.pr-list.filters	open	More filters	Drafts only or hidden; review approved, changes requested, required, none; checks passing or failing; labels (groups, also excluded); author ('me' works); project; host; provider; machine.
+t3.pr-list.errors	proven	Hosts that cannot be read	Each host or project that fails is named with its reason, and what to install or where to sign in; the rest is still shown.
+t3.pr-list.filters	proven	More filters	Drafts only or hidden; review approved, changes requested, required, none; checks passing or failing; labels (groups, also excluded); author ('me' works); project; host; provider; machine.
 t3.pr-list.groups	proven	Groups on the page	Sections: Review requested, Authored, Others; or merge readiness.
 t3.pr-list.live	open	List follows changes	Turns, pushes and own actions refresh what they touch; a button refreshes all.
 t3.pr-list.offline	open	Read pull requests offline	The phone app keeps lists, details, guides and diffs for reading without a connection.
 t3.pr-list.page	open	Page with all pull requests	Pull requests of all projects, machines and hosts on one page with state, title, number, author, branches, labels, lines, checks, review and conflicts; loads 100 projects at most and more on request.
-t3.pr-list.row-actions	open	Merge or close from the list	Holding Shift shows merge, close, ready and reopen on each GitHub row; they run at once. Dragging over rows closes several, Esc cancels.
+t3.pr-list.row-actions	proven	Merge or close from the list	Holding Shift shows merge, close, ready and reopen on each GitHub row; they run at once. Dragging over rows closes several, Esc cancels.
 t3.pr-list.saved-views	open	Save a set of filters	Save, update and delete named views; 'PRs Requesting My Review' comes ready. Kept on the device.
 t3.pr-list.search	open	Search pull requests	Free text of up to 200 characters, number, author or branch, and words such as label:bug; hosts with a search are asked, the others are searched in what is loaded.
 t3.pr-list.sort	open	Sort the list	Merge readiness, blocked on me, recently updated, newest, oldest, largest, smallest.
@@ -1233,7 +1233,7 @@ t3.pr-merge.revert	open	Open a revert	Makes a pull request that undoes a merged 
 t3.pr-merge.state-actions	open	Ready, draft, close, reopen	Changes the state; Bitbucket cannot reopen a declined one.
 t3.pr-merge.update-branch	open	Update the branch with its base	Shows how many commits it is behind and updates by merge or rebase.
 t3.pr-review.code-tab	open	Read the changes	Diff of all commits or one, stacked or split, with file tree, folding, wrap, whitespace, test files and search; more pages load while scrolling (GitHub gives 300 files at most); files that were too large load singly.
-t3.pr-review.inline-comments	open	Comment on lines	Comments on a line or range are drafts on your side until the review is sent; they can be edited and dropped and survive a reload.
+t3.pr-review.inline-comments	proven	Comment on lines	Comments on a line or range are drafts on your side until the review is sent; they can be edited and dropped and survive a reload.
 t3.pr-review.submit	open	Send a review	Comment, approve or request changes, with a summary and all drafts; refused when the head moved. A note says when an approval does not count.
 t3.pr-review.threads	open	Reply to and resolve conversations	Threads show in the code and the timeline with outdated and resolved marks; reply, resolve, open again, load more replies.
 t3.pr-review.viewed	open	Mark files as viewed	Ticks fold a file and are counted; after a push a changed file opens again as 'Changed'. On GitHub the ticks are those of GitHub, elsewhere the server keeps them. Up to 500 at once.

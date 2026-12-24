@@ -146,7 +146,7 @@ priv fn pull_review_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
 
     b.step("Send a review with its comments, and ask for changes")?
     b.click_for("pull.review", .Text("2 comments on lines go along."))?
-    b.click("pull-review.approve")?
+    if b.read("String(document.querySelector('[data-c=\"pull-review.approve\"]').checked)")? != "true" { b.click("pull-review.approve")? }
     b.fill("pull-review.text", "Nice, with two questions.")?
     b.click_for("pull-review.save", .Text("Approved."))?
     fj.wait_for("bob", reviews, "Nice, with two questions.")?

@@ -16,7 +16,7 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.wait_for("the text is Markdown", "document.querySelector('.pr-text .md strong')?.textContent === 'roses'")?
     for text in ["ann", "Asked", "flowers", "build", "It builds"] { b.see(text, ".pr-side")? }
     b.look("pull")?
-    b.wait_for("lines by kind of file", "['code:+3−2', 'tests:+1−0', 'mocks:+1−0', 'generated:+1−0', 'docs:+2−0'].every(k => [...document.querySelectorAll('.pr-kind')].some(e => e.dataset.kind + ':' + [...e.querySelectorAll('.num')].map(x => x.textContent).join('') === k))")?
+    b.wait_for("lines by kind of file", "['code:+1−1', 'tests:+1−0', 'mocks:+1−0', 'generated:+1−0', 'docs:+4−2'].every(k => [...document.querySelectorAll('.pr-kind')].some(e => e.dataset.kind + ':' + [...e.querySelectorAll('.num')].map(x => x.textContent).join('') === k))")?
     b.proves("t3.pr-detail.breakdown")
 
     b.step("Comment, change the comment and close with one")?

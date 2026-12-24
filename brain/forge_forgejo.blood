@@ -23,9 +23,23 @@ pub fn forgejo_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList,
     let author = if ask.who == "mine" { p.viewer.clone() } else { ask.author.clone() }
     let out = PullList {}
     if !ask.text.is_empty() {
+        let n = std.num.parse_u64(ask.text) ?? 0
+        if n > 0 {
+            if forge_get(p, "${fj_repo(repo)}/pulls/$n") is .Ok(v) { out.pulls.push(pull_of_rest(p, repo, v)) }
+            return .Ok(out)
+        }
         let found = forge_get(p, "${fj_repo(repo)}/issues?type=pulls&state=$state&limit=20&page=$page&q=${url_part(ask.text)}${if author.is_empty() { "" } else { "&created_by=${url_part(author)}" }}")?
-        for n in jeach(found, { i => jnumber(i, "number") }) {
-            out.pulls.push(pull_of_rest(p, repo, forge_get(p, "${fj_repo(repo)}/pulls/$n")?))
+        for number in jeach(found, { i => jnumber(i, "number") }) {
+            out.pulls.push(pull_of_rest(p, repo, forge_get(p, "${fj_repo(repo)}/pulls/$number")?))
+        }
+        // The issues search does not index the head branch or author.
+        if page == 1 {
+            let rows = forge_get(p, "${fj_repo(repo)}/pulls?state=$state&sort=recentupdate&limit=$FJ_PAGE")?
+            let term = std.text.lower(ask.text)
+            for x in jeach(rows, { i => pull_of_rest(p, repo, i) }) {
+                if !std.text.lower(x.head).contains(term) && !std.text.lower(x.author.login).contains(term) { continue }
+                if !out.pulls.any({ r => r.number == x.number }) { out.pulls.push(x.clone()) }
+            }
         }
         if found.len() == 20 { out.more = "${page + 1}" }
         return .Ok(out)
