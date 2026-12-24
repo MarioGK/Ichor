@@ -1,17 +1,24 @@
 'use strict'
 // The board beside the chat with a god. On a wide screen it is there until somebody closes it, and this browser remembers
-// that. On a small one it lies over the chat, and Escape or a click beside it closes it again.
+// that. Where the panel at the side leaves no room for it, it takes the place of the panel until it is closed. On a small
+// one it lies over the chat, and Escape or a click beside it closes it again.
 {
-  const root = document.documentElement, wide = matchMedia('(min-width: 1180px)')
+  const root = document.documentElement, wide = matchMedia('(min-width: 1180px)'), roomy = matchMedia('(min-width: 1800px)')
   const beside = () => document.getElementById('guild-beside')
   const button = () => document.querySelector('[data-c="board.open"]')
   let back = null
 
-  const isOpen = () => wide.matches ? root.dataset.board !== 'closed' : root.dataset.board === 'over'
-  const tell = () => button()?.setAttribute('aria-expanded', String(!!beside() && isOpen()))
+  // What counts is what somebody sees.
+  const isOpen = () => !!beside()?.getClientRects().length
+  const crowded = () => wide.matches && !roomy.matches && !!document.querySelector('.app.wide')
+  const tell = () => button()?.setAttribute('aria-expanded', String(isOpen()))
 
   function board(open = !isOpen()) {
-    if (wide.matches) {
+    // Who closes it with its own button keeps a place in the page.
+    const inside = !open && beside()?.contains(document.activeElement)
+    if (root.dataset.board === 'instead' && !open) rest()
+    else if (crowded()) root.dataset.board = 'instead'
+    else if (wide.matches) {
       if (open) delete root.dataset.board; else root.dataset.board = 'closed'
       localStorage.setItem('ichor-board', open ? 'open' : 'closed')
     } else if (open) {
@@ -23,16 +30,17 @@
       back?.isConnected && back.focus()
       back = null
     }
+    if (inside) button()?.focus()
     tell()
   }
   ichor.board = board
 
-  const rest = () => {
+  function rest() {
     if (wide.matches && localStorage.getItem('ichor-board') === 'closed') root.dataset.board = 'closed'; else delete root.dataset.board
     tell()
   }
   rest()
-  wide.addEventListener('change', rest)
+  for (const width of [wide, roomy]) width.addEventListener('change', rest)
   addEventListener('ichor-page', rest)
   addEventListener('keydown', e => { if (e.key === 'Escape' && !wide.matches && root.dataset.board === 'over') { e.preventDefault(); board(false) } })
   addEventListener('click', e => {

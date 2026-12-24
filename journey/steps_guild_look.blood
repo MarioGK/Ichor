@@ -90,6 +90,24 @@ priv fn look_board(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.see("Delivered", "#guild-board")?
     b.look("guild-board")?
     b.click_for("board.chat", .Page("/t/"))?
+    b.step("Beside an open panel a click shows the board in its place, and closing it brings the panel back")?
+    let board = "document.querySelector('#guild-beside')?.checkVisibility()"
+    let side = "document.querySelector('#panel')?.checkVisibility()"
+    b.open("$chat?panel=changes")?
+    b.wait_for("the panel, and no room for the board", "$side && !$board")?
+    b.click_for("board.open", .Text("Quest board"))?
+    b.wait_for("the board stands where the panel was", "$board && !$side && document.querySelector('[data-c=\"board.open\"]').ariaExpanded === 'true'")?
+    b.look("guild-board-instead")?
+    b.click_for("board.close", .Gone("Quest board"))?
+    b.wait_for("the panel is back", "$side && !$board")?
+    b.click_for("board.open", .Text("Quest board"))?
+    b.click_for("panel.toggle", .Gone("Quest board"))?
+    b.wait_for("its own button brings the panel back too", "$side && !$board")?
+    b.size(1900, 900)?
+    b.wait_for("both on a very wide screen", "$side && $board")?
+    b.size(1280, 800)?
+    b.click_for("panel.toggle", .Any)?
+    b.wait_for("without the panel the board is there as before", "$board && !$side")?
     b.step("On a phone the board lies over the chat")?
     b.size(390, 800)?
     b.open(chat)?

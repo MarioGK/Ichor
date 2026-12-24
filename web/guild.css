@@ -231,6 +231,13 @@ html[data-motion="less"] .g-god::after { animation: none !important; }
   html:not([data-board="closed"]) .app.wide main.main:has(> .g-beside) { padding-right: 372px; }
   html:not([data-board="closed"]) .app.wide .g-beside { display: block; position: absolute; inset: 0 0 0 auto; width: 372px; border-left: 1px solid var(--line); }
 }
+/* With less room it takes the place of the panel, which comes back when the board is closed. */
+@media (min-width: 1180px) and (max-width: 1799px) {
+  html[data-board="instead"] .app.wide { grid-template-columns: var(--side) minmax(0, 1fr); }
+  html[data-board="instead"] .app.wide > .panel { display: none; }
+  html[data-board="instead"] .app.wide main.main:has(> .g-beside) { padding-right: 372px; }
+  html[data-board="instead"] .app.wide .g-beside { display: block; position: absolute; inset: 0 0 0 auto; width: 372px; border-left: 1px solid var(--line); }
+}
 @media (max-width: 1179px) {
   html[data-board="over"] .g-beside { display: block; position: fixed; inset: 0 0 0 auto; z-index: 26; width: min(420px, calc(100vw / var(--zoom))); border-left: 1px solid var(--line); box-shadow: 0 0 0 100vmax var(--shade-soft); animation: g-in .18s ease-out; }
 }

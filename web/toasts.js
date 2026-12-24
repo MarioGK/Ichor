@@ -35,13 +35,13 @@
     if (notes.placed === `${Math.round(width)} ${Math.round(height)} ${innerWidth} ${innerHeight}` && !covers(now.left, now.top)) return
     notes.placed = `${Math.round(width)} ${Math.round(height)} ${innerWidth} ${innerHeight}`
     const right = innerWidth - GAP - width, low = innerHeight - GAP - height
-    const main = document.getElementById('main')?.getBoundingClientRect(), middle = main && Math.min(right, Math.max(GAP, main.left + (main.width - width) / 2))
+    const main = document.getElementById('main')?.getBoundingClientRect(), across = main ? [main.left + (main.width - width) / 2, main.left + GAP].map(x => Math.min(right, Math.max(GAP, x))) : []
     const foot = [...document.querySelectorAll('.thread-foot, .g-foot-write, .g-write')].filter(seen).map(e => e.getBoundingClientRect()).filter(r => r.right > right && r.left < innerWidth && r.bottom > low)
     const spots = [[right, low]]
     if (foot.length) spots.push([right, Math.min(...foot.map(r => r.top)) - height - 8])
     const head = document.querySelector('#head, #main .bar')?.getBoundingClientRect()
     spots.push([right, (head?.bottom ?? 0) + 8])
-    for (let top = low; top >= 8; top -= 12) { spots.push([right, top]); if (middle !== undefined) spots.push([middle, top]) }
+    for (let top = low; top >= 8; top -= 12) for (const x of [right, ...across]) spots.push([x, top])
     let best = spots[0], least = Infinity
     for (const at of spots) {
       if (at[1] < 8) continue
