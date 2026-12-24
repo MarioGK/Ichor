@@ -16,11 +16,14 @@
 #room-bots select { flex: 1; width: auto; min-width: 120px; }
 .room-here, .shared-head, .room-person, .shared-compose, .room-photo { display: flex; align-items: center; min-width: 0; }
 .room-here { flex: none; gap: 16px; padding: 9px 18px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.room-here:has(.room-god) ~ .thread-foot .room-seat { display: none; }
+.room-here:has(.room-god) ~ .thread-foot .room-bar:not(:has(button)) { display: none; }
 .room-person { position: relative; flex: none; gap: 6px; font-size: 13px; white-space: nowrap; }
 .room-person:not(.room-god) .dot { position: absolute; left: 16px; bottom: 0; box-shadow: 0 0 0 2px var(--card); }
 .room-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .room-writing { color: var(--muted); font-style: italic; }
-.room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--ink); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--text); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.mine.room-incoming { justify-self: start; border-radius: 14px 14px 14px 4px; border-color: var(--line); background: var(--card); color: var(--text); }
 img.room-face { border: 1px solid var(--line); }
 .room-face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: #f8efff; background: #613c77; font-size: 12px; font-weight: 600; border-radius: 50%; object-fit: cover; }
 .room-photo { font-size: 13px; gap: 12px; padding-block: 10px; }

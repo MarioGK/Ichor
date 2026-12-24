@@ -11,7 +11,7 @@ pub fn World.post_room_wish(mut w: World, by: Caller, i: Item, a: StartMission) 
     let key = "${i.id}-$bot"
     let fresh = !w.board.has(key)
     if fresh { w.keep_board(BoardEntry { id: key.clone(), thread: room, bot, from: i.from.clone(), words: i.text.clone(), created: i.at }) }
-    let answer = w.post_quest(by, PostQuest { ids: [key.clone()], goal: a.goal.clone(), done_when: a.done_when.clone(), large: a.large, project: a.project.clone() })
+    let answer = w.post_quest(by, PostQuest { ids: [key.clone()], goal: a.goal.clone(), done_when: a.done_when.clone(), large: a.large, project: a.project.clone(), split: !fresh })
     if fresh && answer.is_err() { w.board.drop(key); return answer }
     if w.board.find(key) is .Some(note) && !note.missions.is_empty() {
         if w.quest_state(note.missions[note.missions.len() - 1]) is .Some(state) && state.needs_go { return .Ok("The plan is waiting for the workspace owner.") }
@@ -128,7 +128,8 @@ pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -
             draft.push("?subject=Join%20my%20Noe%20room&body=")
             std.url.encode_component(mut draft, "Sign in to Noe with $email to join ${w.name_from(room)}: $link")
             kit.say(mut h, "muted small", "Only $email can join. Send the invitation from your email app.")
-            kit.elem(mut h, "a", [("class", "link"), ("data-c", "room.mail"), ("href", draft)], "Open email draft")
+            kit.elem(mut h, "a", [("class", "link"), ("data-c", "room.mail"), ("href", draft), ("data-on:click", "el.nextElementSibling.hidden = false")], "Open email draft")
+            kit.elem(mut h, "p", [("class", "muted small"), ("hidden", "")], "If no draft opened, copy the link above into an email.")
         }
     }
     for p in w.open_pairings("room", "") {

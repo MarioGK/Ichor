@@ -437,6 +437,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
     }
     let long = i.author == .Person && i.kind == .Text && is_long(i.text)
     let class = match i.author { .Person => if i.aside { "mine aside" } else if long { "mine long" } else { "mine" }, .Bot => "mine bot", .Noe => "note", .Model => "it" }
+    if i.author == .Person && w.rooms.find(i.thread) is .Some(room) && room.group && !w.may_enter(i.from, room.workspace) { class.push(" room-incoming") }
     kit.open(mut h, "article", [("class", if !is_step(i) { class } else if i.done && !i.failed { "it step-row fine" } else { "it step-row" }), ("id", dom_id(i.id)), ("data-menu", "/menu/msg/${i.thread}/${i.id}"), ("data-preserve-attr", "data-whole")])
     if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) {
         kit.close(mut h, "article")

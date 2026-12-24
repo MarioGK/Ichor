@@ -439,6 +439,7 @@ pub fn World.touch(mut w: World, part: str) {
     if part.starts_with("head:") {
         let _ = w.agents_moved.insert(part[5..part.len()].clone())
         if w.threads.find(part[5..part.len()].clone()) is .Some(t) {
+            if !t.room.is_empty() && w.is_room(t.room) { let _ = w.dirty.insert("here:${t.room}") }
             if !t.bot.is_empty() {
                 let _ = w.dirty.insert("bot:${t.bot}")
                 let _ = w.dirty.insert("bot-agents:${t.bot}")

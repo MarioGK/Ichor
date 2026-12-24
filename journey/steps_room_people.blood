@@ -49,7 +49,7 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     for topic in ["thread:$room", "gather:$private_room", "here:$private_room"] { room_denied(mut guest, "/live?on=$topic", false, 403)? }
     b.proves("noe.room.access")
     b.step("Mira updates her own picture. Both browsers see typing and the submitted message")?
-    let picture = guest.shot("profile-source")?
+    let picture = "web/app-192.png"
     guest.click_for("room.profile", .Text("Your picture"))?
     guest.attach("room.picture", [std.sys.Fs.resolve(picture) catch { _ => fail Fault.Wrong("Missing profile picture") }])?
     guest.click_for("room-profile.close", .Gone("Your picture"))?
@@ -112,6 +112,7 @@ pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup }
     b.fill("room.email", "invitee@example.org")?
     b.click_for("room.invite", .Text("Only invitee@example.org can join"))?
     b.wait_for("the draft has the right recipient and room address", "decodeURIComponent(document.querySelector('[data-c=\"room.mail\"]').href).startsWith('mailto:invitee@example.org?') && document.querySelector('#room-link').textContent.endsWith('/t/$room')")?
+    b.click_for("room.mail", .Text("If no draft opened"))?
     if w.direct(by_cookie(word), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An invitation to someone else admitted Dara") }
     b.click_for("room.cancel", .Gone("Only invitee@example.org can join"))?
     b.fill("room.email", "Dara@example.org")?
@@ -126,6 +127,19 @@ pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup }
     b.see("Dara", "#turns .from")?
     room_denied(mut guest, "/settings/accounts")?
     b.proves("noe.room.email")
+    b.step("A mention in another invited room opens it and the profile lists both rooms")?
+    let second = room_create(mut b, w, "Morning crew")?
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.fill("room.email", "dara@example.org")?
+    b.click_for("room.invite", .Text("Only dara@example.org can join"))?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+    b.fill("composer.text", "@Dara Can you cover the morning shift?")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.click_for("room.notice", .Page("/t/$second"))?
+    guest.see("Can you cover", "#shared-messages")?
+    guest.click_for("room.profile", .Text("Evening crew"))?
+    guest.click_for("room.switch", .Page("/t/$room"))?
+    guest.see("Evening shift confirmed.", "#shared-messages")?
     guest.allow_status(401)
     guest.click_for("room.profile", .Text("Sign out"))?
     guest.click_for("room.logout", .Text("Sign in with TerraScale"))?
@@ -169,7 +183,7 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     b.click_for("room.open", .Text("People and Gods"))?
     b.choose("room.other", "Mariner · Shipyard")?
     b.click_for("room.bring", .Sends("/add"))?
-    b.see("Mariner", "#room")?
+    b.see("Mariner", "#room-here")?
     b.click_for("room-set.close", .Gone("Invite someone"))?
     let guest = Browser.start("${w.folder}/room-quest", "${b.shots}/room-quest")?
     defer Browser.stop(move guest)

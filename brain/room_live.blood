@@ -78,7 +78,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
         if typing { kit.elem(mut h, "span", [("class", "room-writing")], "is typing…") }
         kit.close(mut h, "span")
     }
-    if w.rooms.find(id) is .Some(r) {
+    if w.rooms.find(id) is .Some(r) && r.shared {
         for s in r.seats {
             if s.gone { continue }
             let state = match w.threads.find(s.thread) { .Some(t) => t.state, .None => ThreadState.Idle }
@@ -87,6 +87,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
             kit.open(mut h, "span", [("class", "room-person room-god"), ("data-call", name.clone())])
             kit.dot(mut h, tone, word)
             kit.elem(mut h, "span", [("class", "room-name")], name)
+            if r.host == s.bot { kit.elem(mut h, "span", [("class", "small")], "Host") }
             kit.elem(mut h, "span", [("class", "muted")], word)
             kit.close(mut h, "span")
         }
@@ -99,7 +100,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
 /// private turn containing tool output. Only its public answer belongs in this feed.
 pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "shared-messages"), ("role", "log"), ("aria-label", "Conversation")])
+    kit.open(mut h, "div", [("id", "shared-messages"), ("class", "turns"), ("role", "log"), ("aria-label", "Conversation")])
     let ids = w.by_thread.get_cloned(room) ?? []
     for key in ids {
         let .Some(i) = w.items.find(key) else { continue }
