@@ -1923,7 +1923,7 @@ t3.tools.send-to-user	proven	Tool: show a message at once	send_to_user shows Mar
 t3.tools.structured-output	proven	Tool: answer as data	A message can carry a JSON Schema; the agent answers with t3_submit_output, wrong data is refused with the reason, and the caller reads it as output.
 t3.tools.task-cancel	proven	Tool: cancel a delegated task	task_cancel stops the child, its waiting turns, its own children and watches; a finished one keeps its result.
 t3.tools.task-status	proven	Tool: state of a delegated task	task_status gives state, open question or approval, last result and whether children still work.
-t3.tools.theme	open	Tool: restyle the app	t3_theme_read and t3_theme_set publish a theme with colors, CSS and background, choose light or dark and arrange the thread rows, only when asked.
+t3.tools.theme	open	Tool: restyle the app	read_look and set_look publish a theme with colors and CSS and choose light, dark or the system, only when asked, and only for the person who asked.
 t3.tools.thread-configure	open	Tool: change the model of a thread	t3_thread_configure reads or sets account, model and options of this or another thread.
 t3.tools.thread-group	dropped	Tool: group threads	t3_thread_group puts a thread into a group with name, icon and color, or takes it out.
 t3.tools.thread-handoff	open	Tool: move this thread to another machine	The tool ask_to_move lets a model ask for a move, with a server or without one and with a prompt for the time after it. It moves nothing by itself: a person chooses on a card, or says not now. After yes the conversation, branch, unfinished work and prompt go to that server and the thread goes on there. The same for a linked Ichor is t3.links.handoff-agent.

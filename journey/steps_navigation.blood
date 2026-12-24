@@ -82,7 +82,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 
 fn navigation_questions(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
-    b.fill("palette.search", ">Questions")?
+    b.fill("palette.search", "Questions")?
     b.pick("palette.command", "Questions", .Page("/asks"))?
 }
 

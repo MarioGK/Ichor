@@ -88,13 +88,13 @@ priv fn tool_report_steps(mut b: Browser, w: World, model: str) needs { Drive } 
 }
 
 priv fn tool_appearance_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("A requested theme changes page colors, CSS and the thread rows of the person")?
+    b.step("A requested theme changes the page colors and the CSS of the person")?
     b.open("${w.origin}/settings")?
     if !b.controls()?.contains("settings.appearance") { fail Fault.Missing("The Appearance package is unavailable on this server.") }
     let file = "{\"name\":\"Harbor47\",\"dark\":{\"page\":\"#122536\",\"accent\":\"#81e0cf\"},\"css\":\"body { --orchard: pear; background-image: linear-gradient(#122536, #102030); }\"}"
-    let _ = queue_start(mut b, w, model, "Change my Ichor theme. Call read_look, then set_look with mode dark, rows projectName,time|title|agents and file equal to this JSON string: $file. Call read_look again. Reply only STYLED47.")?
+    let _ = queue_start(mut b, w, model, "Change my Ichor theme. Call read_look, then set_look with mode dark and file equal to this JSON string: $file. Call read_look again. Reply only STYLED47.")?
     queue_says(mut b, "STYLED47")?
-    tool_heard(mut b, "Rows: projectName,time|title|agents")?
+    tool_heard(mut b, "Harbor47")?
     b.open("${w.origin}/settings/look")?
     b.see("Harbor47", ".theme-card.on")?
     b.wait_for("theme CSS, background and page color after navigation", "(()=>{const s=getComputedStyle(document.body),p=document.createElement('i');document.body.append(p);p.style.color='var(--bg)';const c=getComputedStyle(p).color;p.remove();return c==='rgb(18, 37, 54)' && s.getPropertyValue('--orchard').trim()==='pear' && s.backgroundImage.includes('rgb(16, 32, 48)')})()")?
@@ -214,7 +214,7 @@ priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.step("Two independent threads share their caller's checkout and a retry returns the same threads")?
     let id = b.start_thread(w, "-", "Make a local file fruit.txt with one word MANDARIN. Then call Ichor launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.", model)?
     tool_response(mut b, "PICKED")?
-    b.wait_for("one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
+    tool_wait(mut b, "one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details.step')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
     for title in ["First picker", "Second picker"] {
         tools_follow(mut b, title)?
         b.see("MANDARIN", "#turns .it .md")?
@@ -248,9 +248,9 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     tool_response(mut b, "FOUND47")?
     tool_heard(mut b, "thread $id")?
     tool_heard(mut b, "the title fits")?
-    b.wait_for("both searches lead to the other conversation", "($OPEN_STEPS, [...document.querySelectorAll('#turns details')].filter(e=>e.querySelector('summary .what')?.textContent==='Search threads' && e.querySelector('pre:last-child')?.textContent.includes('$id')).length>=2)")?
+    tool_wait(mut b, "both searches lead to the other conversation", "[...document.querySelectorAll('#turns details.step')].filter(e=>e.querySelector('summary .what')?.textContent.startsWith('Searched threads for') && e.querySelector('pre:last-child')?.textContent.includes('$id')).length>=2")?
     b.proves("t3.tools.thread-search")
-    b.wait_for("latest answer before the tool, then a separate full entry", "(()=>{const values=[...document.querySelectorAll('#turns details pre:last-child')].map(e=>e.textContent);return values.some(t=>/LARCH72[\\s\\S]*send_to_user[\\s\\S]*Shown in this conversation/.test(t))&&values.some(t=>/Input:[\\s\\S]*PIPPIN37[\\s\\S]*Output:[\\s\\S]*Shown in this conversation/.test(t))})()")?
+    tool_wait(mut b, "latest answer before the tool, then a separate full entry", "(()=>{const values=[...document.querySelectorAll('#turns details pre:last-child')].map(e=>e.textContent);return values.some(t=>/LARCH72[\\s\\S]*send_to_user[\\s\\S]*Shown in this conversation/.test(t))&&values.some(t=>/Input:[\\s\\S]*PIPPIN37[\\s\\S]*Output:[\\s\\S]*Shown in this conversation/.test(t))})()")?
     b.proves("t3.tools.thread-read")
     b.open(target)?
     b.see("Copper orchard", "#head")?
@@ -283,7 +283,7 @@ priv fn tool_background_steps(mut b: Browser, w: World, model: str) needs { Driv
     b.step("A worker command keeps the thread working and returns its exit status")?
     let release = "${w.folder}/finish-command"
     let _ = queue_start(mut b, w, model, "Use only Ichor MCP tools. Call run_command with command 'echo PUMPKIN47; until test -f $release; do sleep 1; done; exit 17' and wait_seconds 0. Then call wait_for_background with tasks containing the returned pty id. The test creates the file. When the call returns reply only EXIT= and its numeric exit code.")?
-    b.see("Waits for: Worker command", "#turns .working")?
+    b.see("Waits for: Work server command", "#turns .working")?
     b.see("Working", "#head")?
     b.see("1 command runs in the background", "#queue")?
     b.click_for("team.show", .Page("panel=subagents"))?
@@ -401,7 +401,7 @@ priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     let inventory = b.start_thread(w, "-", "Call list_models once with no arguments. Reply only SHORT47.", model)?
     queue_says(mut b, "SHORT47")?
     tool_heard(mut b, "$model")?
-    b.wait_for("the short list leaves out disabled models and the new account", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e => e.textContent.includes('$model') && !e.textContent.includes('claude/sonnet') && !e.textContent.includes('@Pears/'))")?
+    tool_wait(mut b, "the short list leaves out disabled models and the new account", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e => e.textContent.includes('$model') && !e.textContent.includes('claude/sonnet') && !e.textContent.includes('@Pears/'))")?
     b.open("${w.origin}/settings/accounts")?
     b.click_for("profile.add", .Text("Choose a program"))?
     b.pick("profile.driver", driver, .Text("Add $driver"))?
@@ -414,7 +414,7 @@ priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     queue_send(mut b, "Use Ichor list_models with refresh true and search $chosen. Then use list_models to search for Pear harvest and again for sonnet. Answer only READY47.")?
     tool_response(mut b, "READY47")?
     for word in ["@Pears/$chosen (Pear harvest)", "account)", "Refresh requested.", "claude/sonnet (off in Settings, Models)"] { tool_heard(mut b, word)? }
-    b.wait_for("refresh lists the default, favorite, browser and levels of the worker", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e=>e.textContent.includes('Refresh requested.') && e.textContent.split('\\n').some(l=>l.startsWith('$driver on Work server (') && l.includes(', browser')) && e.textContent.split('\\n').some(l=>l.split(/[ ,]/)[1]==='$model' && l.includes('(favorite) (default)') && ('$driver' !== 'Claude' || l.includes('effort: low, medium, high'))))")?
+    tool_wait(mut b, "refresh lists the default, favorite, browser and levels of the worker", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e=>e.textContent.includes('Refresh requested.') && e.textContent.split('\\n').some(l=>l.startsWith('$driver on Work server (') && l.includes(', browser')) && e.textContent.split('\\n').some(l=>l.split(/[ ,]/)[1]==='$model' && l.includes('(favorite) (default)') && ('$driver' !== 'Claude' || l.includes('effort: low, medium, high'))))")?
     b.proves("t3.tools.capabilities")
     b.step("Read worker load and change just the worker's restart preference")?
     let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
@@ -578,7 +578,16 @@ pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault
 }
 
 priv fn tool_heard(mut b: Browser, text: str) needs { Drive } fails { Fault } {
-    b.wait_for("the tool answered $text", "($OPEN_STEPS, [...document.querySelectorAll('#turns details .step-body pre:last-child')].some(e => e.textContent.includes(${std.json.encode(text)})))")?
+    tool_wait(mut b, "the tool answered $text", "[...document.querySelectorAll('#turns details .step-body pre:last-child')].some(e => e.textContent.includes(${std.json.encode(text)}))")?
+}
+
+/// Waits for something in the finished work of the thread, and says what the tools really answered when it does not come.
+priv fn tool_wait(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    let done = try b.wait_for(what, "($OPEN_STEPS, $condition)")
+    if done is .Err(f) {
+        let said = b.read("[...document.querySelectorAll('#turns details.step')].slice(-8).map(e => e.querySelector('summary').textContent.slice(0, 80) + ' => ' + (e.querySelector('.step-body pre:last-child')?.textContent ?? 'no answer is drawn').slice(0, 500)).join('\\n')")?
+        fail Fault.Wrong("${f.text()}\nThe tools answered:\n$said")
+    }
 }
 
 /// The peers part has a real repository and a thread on its side branch.
