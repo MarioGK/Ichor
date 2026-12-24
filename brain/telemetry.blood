@@ -3,6 +3,7 @@
 namespace brain
 
 pub struct LocalUsage {
+    pub tools: Map<str, u64> = Map.new(),
     pub id: str = "", pub lock: wire.UsageLock = wire.UsageLock {},
     pub machines: Map<str, wire.UsageLock> = Map.new(),
     pub events: Vec<UsageEvent> = [], pub errors: Vec<UsageError> = [],
@@ -74,7 +75,7 @@ pub fn World.usage_action(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "error" { return w.usage_error(q) }
     if !q.can(EVERYTHING) { return .Missing }
     let level = q.at(2)
-    if level == "clear" { w.local_usage.events.clear(); w.local_usage.errors.clear(); return .Go("/settings/telemetry") }
+    if level == "clear" { w.local_usage.events.clear(); w.local_usage.errors.clear(); w.local_usage.tools = Map.new(); return .Go("/settings/telemetry") }
     if !w.usage_limit("").source.is_empty() || (level != "off" && level != "minimal" && level != "full") { return .Missing }
     let hosts = w.hosts.rows.keys()
     let raise = usage_rank(level) > usage_rank(w.usage_level(q.session))

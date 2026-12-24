@@ -327,7 +327,7 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             let n = match old { .Some(o) => o.n, .None => w.next_n(thread) }
             let at = match old { .Some(o) => o.at, .None => now() }
             let counted = match old { .Some(previous) => previous.done, .None => false }
-            if item.done && !counted { w.count_tool(thread, t.tool_session, item) }
+            if item.done && !counted { w.count_tool(thread, t.tool_session, host, item) }
             w.add_item(Item {
                 id: key, thread, turn, n, author: .Model, kind: item.kind, text: item.text.clone(),
                 tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed, at,
