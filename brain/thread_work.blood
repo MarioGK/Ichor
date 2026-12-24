@@ -317,6 +317,8 @@ pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, wh
     let later = if !here && i.done && i.input.len() + i.output.len() + i.text.len() > STEP_INLINE { "/t/${i.thread}/step/${i.id}" } else { "" }
     let s = Shelf { kind: "t", id: i.thread.clone() }
     let links = s.links()
+    // Where the thread works on its server. Paths in it are shown from there.
+    let root = w.pref(.Thread(i.thread.clone()), "folder")
     match i.kind {
         .Thinking => kit.thought(mut h, "item", i.text, true, later)
         .Command => kit.command(mut h, "item", kit.CommandRow {
@@ -324,7 +326,7 @@ pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, wh
             done: i.done, failed: i.failed, exit: i.exit, took: i.took, log: i.log.clone(), whole, all: "/t/${i.thread}/step/${i.id}?all=1", links, later,
         })
         .Edit if i.output.starts_with("diff ") || i.output.starts_with("--- ") || i.output.starts_with("@@") => {
-            kit.patch(mut h, "item.patch", i.output)
+            kit.patch(mut h, "item.patch", if root.is_empty() { i.output.clone() } else { i.output.replace("a$root/", "a/").replace("b$root/", "b/") })
             let kept = match w.threads.find(i.thread) { .Some(t) => !t.project.is_empty() || !t.bot.is_empty(), .None => false }
             if kept {
                 kit.div(mut h, "step-foot")
@@ -335,7 +337,7 @@ pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, wh
         _ => {
             let (sentence, page) = w.tool_sentence(i)
             let (target, label) = w.tool_destination(i)
-            kit.tool(mut h, "item", kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed, links, sentence, page, logo: w.mcp_tool_logo(i), later, target, label })
+            kit.tool(mut h, "item", kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed, links, sentence, page, logo: w.mcp_tool_logo(i), later, target, label, root })
         }
     }
 }

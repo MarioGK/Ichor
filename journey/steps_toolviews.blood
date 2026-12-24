@@ -76,7 +76,7 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     close_panel(mut b)?
     b.proves("t3.tool.search-results")
     open_work(mut b)?
-    b.wait_for("the edit has the name of its file and its counts", "[...document.querySelectorAll('.patch .file > summary')].some(e => e.innerText.includes('tea/kettle.ts') && /\\+1/.test(e.innerText) && /[-−]1/.test(e.innerText))")?
+    b.wait_for("the edit has the name of its file and its counts", "[...document.querySelectorAll('.patch .file > summary')].some(e => e.innerText.includes('tea/kettle.ts') && !e.innerText.includes('/trees/') && /\\+1/.test(e.innerText) && /[-−]1/.test(e.innerText))")?
     b.see("const mug = 2", ".patch .hunks")?
     b.look("edit-patch")?
     b.click_for("item.diff", .Page("panel=changes"))?
