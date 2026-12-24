@@ -192,6 +192,7 @@ function noeComposer(composer) {
       held = false
       for (const chip of chips.children) chip.stop?.abort()
       noe.unnote('held')
+      if (matchMedia('(pointer: fine)').matches) area.focus({ preventScroll: true })
     }
     const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); back() } }
     addEventListener('keydown', key, true)

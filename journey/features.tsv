@@ -121,7 +121,7 @@ old.composer.queue	proven	Queue for the next message	Drafts wait above the compo
 old.composer.quickbar	proven	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
 old.composer.refresh-models	open	Refresh the list of models	Button that asks Codex or OpenCode for their models again.
 old.composer.secret-guard	proven	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
-old.composer.skill-chip	open	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
+old.composer.skill-chip	proven	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
 old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
@@ -606,7 +606,7 @@ t3.cli.workflow	proven	t3 workflow commands	start (--input JSON, --key), list (-
 t3.command.clear	open	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
 t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads the session to OpenAI and shows its id with Copy ID.
 t3.command.fork	proven	/fork	Opens a new thread with the conversation up to the last completed reply.
-t3.command.goal	open	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
+t3.command.goal	proven	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	proven	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
 t3.command.model	proven	/model	Opens the model picker from any line.
 t3.command.restart-session	open	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
@@ -670,7 +670,7 @@ t3.context.idle-compact-before	proven	Compact just before the cache expires	Sett
 t3.context.idle-compact-return	proven	Offer to compact after a pause	For an idle Claude thread over 200,000 tokens whose prompt cache has expired (about 1 hour with a subscription, 5 minutes with an API key) a chip Compact stands beside Send. A click changes it to Keep.
 t3.context.provider-switch-context	proven	Carry the conversation to another provider	Changing the provider in a thread gives the new one the conversation as text, within a token budget that fits its context.
 t3.context.review-comment	proven	Comments on lines as chips	A comment on lines of a diff or file goes into the draft as a chip with the excerpt, up to 16,000 characters of text and 32,000 of diff, and is sent with the message.
-t3.context.sent-view	open	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
+t3.context.sent-view	proven	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
 t3.context.terminal	proven	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
 t3.context.unknown	open	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.
 t3.desktop.app	proven	Desktop app	Installable app for macOS, Windows and Linux with its own window, icon and dock entry; remembers size and position.
@@ -1009,11 +1009,11 @@ t3.media.zoom	open	Zoom and move a picture	Click, plus and minus, 0, pinch and C
 t3.mention.drag-files	open	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
 t3.mention.drag-threads	open	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	proven	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
-t3.mention.machines	open	Mention a machine	@ offers your machines, so that the agent links or uses one.
+t3.mention.machines	proven	Mention a machine	@ offers your machines, so that the agent links or uses one.
 t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
-t3.mention.models	open	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
+t3.mention.models	proven	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
 t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
-t3.mention.projects	open	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
+t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
 t3.mention.pull-requests	open	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
 t3.mention.threads	open	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
 t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
@@ -1495,7 +1495,7 @@ t3.settings.settings-file	proven	Settings in one JSON file	Server settings are a
 t3.settings.usage-direction	proven	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
 t3.settings.working-section	proven	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
 t3.skill.expand	open	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
-t3.skill.invoke	open	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
+t3.skill.invoke	proven	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
 t3.skill.slash	open	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).
 t3.skills.disable	proven	Hide a skill from agents	disabledSkills hides a skill by name for the machine or a project, also one that comes with the CLI (Claude, Codex, OpenCode).
 t3.skills.discover	proven	Skills from the machine and project	Skills in the folders of each provider, in the project (.claude/skills, .agents/skills, .gemini/skills) and in Claude plugins are found and listed per provider with description and scope.

@@ -119,7 +119,7 @@ pub fn World.ask_next(mut w: World, q: Req) -> Reply needs { Change } {
         if i.author == .Person { lines.push("Person: ${short(chips_as_words(i.text), 1500)}") } else if i.author == .Model { lines.push("Model: ${short(i.text, 3000)}") }
     }
     if lines.len() > 8 { lines = lines.slice(lines.len() - 8, lines.len()) }
-    let prompt = "Below is the end of a conversation between a person and a model that works for them. Predict the one message that the person most likely writes next. Write it as the person would: their language, their tone, one line, at most 15 words, a request and no thanks. When the model asked something, write the most likely answer to it. Only when the conversation is clearly over, answer with the single word NONE. Answer with the message alone.\n\n<conversation>\n${std.text.join(lines, "\n\n")}\n</conversation>"
+    let prompt = "Below is the end of a conversation between a person and a model that works for them. Predict the one message that the person most likely writes next. Write it as the person would: their language, their tone, one line, at most 15 words, a request and no thanks. When the model asked something, write the most likely answer to it. There is nearly always something: a question about the answer, the next step of the work, or a change. Only when the person said goodbye, answer with the single word NONE. Answer with the message alone.\n\n<conversation>\n${std.text.join(lines, "\n\n")}\n</conversation>"
     let _ = w.write_text(TextJob { kind: .Small, workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part })
     .Done
 }

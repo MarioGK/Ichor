@@ -94,7 +94,7 @@ noe-editor .lang:hover { background: var(--active); color: var(--text); }
 .cite-note:popover-open { display: grid; }
 .cite-text { max-height: 4.6em; overflow: auto; border-inline-start: 3px solid var(--line-strong); padding-inline-start: 10px; white-space: pre-wrap; }
 .cite-note textarea { max-height: 30dvh; }
-.chp-edit { display: grid; place-items: center; width: 24px; height: 24px; margin: 0 -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.chp-edit { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: 0 -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .chp-edit:hover { color: var(--text); background: var(--active); }
 ::highlight(cited) { background: color-mix(in srgb, var(--ask) 45%, transparent); }
 .it[data-cited] { box-shadow: -14px 0 0 -11px var(--ask); }

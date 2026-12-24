@@ -200,6 +200,8 @@ priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     composer_clear(mut b)?
     b.click_for("home.project", .Text("Start without a project"))?
     b.look("context-project")?
+    b.fill("home.search", "nowhere")?
+    b.wait_for("no project fits", "![...document.querySelectorAll('[data-c=\"home.pick\"]')].some(e => e.checkVisibility())")?
     b.fill("home.search", "harb")?
     b.pick("home.pick", "Harbour", .Text("What should happen in Harbour?"))?
     b.wait_for("the menu below has it too", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Harbour'")?
@@ -478,8 +480,8 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'README.md')")?
     b.wait_for("a chip of the file", "document.querySelector('noe-editor .chp[data-kind=file]')?.dataset.value === 'README.md'")?
     composer_clear(mut b)?
-    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'docs')")?
-    b.wait_for("a chip of the folder", "document.querySelector('noe-editor .chp[data-kind=folder]')?.dataset.value === 'docs'")?
+    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'docs/deep')")?
+    b.wait_for("a chip of the folder", "document.querySelector('noe-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
     b.proves("t3.mention.drag-files")
     close_panel(mut b)?
 
@@ -672,11 +674,13 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
           const c = Object.assign(document.createElement('canvas'), { width: 240, height: 240 }), x = c.getContext('2d')
           x.fillStyle = '#e00000'
           x.fillRect(0, 0, 240, 240)
-          c.toBlob(blob => { document.querySelector('#composer').attachFiles([new File([blob], 'sail.png', { type: 'image/png' }), new File([blob], 'spare.png', { type: 'image/png' })]); ok(true) })
+          c.toBlob(blob => { document.querySelector('#composer').attachFiles([new File([blob], 'spare.png', { type: 'image/png' }), new File([blob], 'sail.png', { type: 'image/png' })]); ok(true) })
         })
         """)?
     b.wait_for("two previews", "[...document.querySelectorAll('#images .chip')].length === 2 && [...document.querySelectorAll('#images img')].every(i => i.naturalWidth)")?
-    b.pick("composer.remove", "spare.png", .Gone("spare.png"))?
+    b.click("composer.remove")?
+    b.gone("spare.png", "#images")?
+    b.see("sail.png", "#images")?
     b.fill("composer.text", "Use no tools. Which color fills the picture? Answer with one word.")?
     let color = context_ask(mut b)?
     context_has(color, ["red"])?

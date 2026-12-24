@@ -151,7 +151,7 @@
       missing(area)
       for (const f of what.files ?? []) {
         const answer = await fetch(`/raw/f/${f.id}?path=`).catch(() => null)
-        if (!answer?.ok) { say(`${f.name} could not be fetched again. ${answer?.status === 404 ? 'It is no longer there.' : 'Its server does not answer.'}`, true); continue }
+        if (!answer?.ok) { await answer?.text().catch(() => ''); say(`${f.name} could not be fetched again. ${answer?.status === 404 ? 'It is no longer there.' : 'Its server does not answer.'}`, true); continue }
         const bytes = await answer.blob()
         area.form.attachFiles([new File([bytes], f.name, { type: bytes.type })])
       }
