@@ -106,7 +106,7 @@
     }
     box.addEventListener('scroll', look, { passive: true })
     // The line gets the focus before its click. Opening right then would take it away from under the finger.
-    form.addEventListener('focusin', e => { if (e.target !== line) wake() })
+    form.addEventListener('focusin', e => { if (e.target !== line && !e.target.closest('.god-controls')) wake() })
     small.addEventListener('change', wake)
     later.push(() => small.removeEventListener('change', wake))
   }

@@ -558,20 +558,12 @@
         if (el.localName === 'select' && [...el.options].some(o => o.value === value)) el.value = value
         else if (el.type === 'checkbox') el.checked = value === 'on'
         else if (el.localName === 'input' && el.type === 'text') el.value = value
-        // The picker of models has hidden fields and hears of a change. Without a draft the usual model counts, and one that
-        // is gone stays out.
-        else if (el.type === 'hidden' && drafted && PICKED.includes(key) && el.value !== value && (key !== 'model' || [...form.querySelectorAll('[data-c="picker.row"]')].some(r => r.value === value))) {
-          el.value = value
-          el.dispatchEvent(new Event('change', { bubbles: true }))
-        }
       }
     }
-    const drafted = !!text || !!more.files?.length, PICKED = ['model', 'effort'], picker = form.querySelector('#picker')
-    if (picker && drafted && more.options) picker.dataset.options = JSON.stringify(more.options)
     applyFields(more.fields)
     const menu = new Menu(form)
     let typing = false
-    const FIELD_KEYS = ['bot', 'project', 'model', 'effort']
+    const FIELD_KEYS = ['bot', 'project']
     const save = () => {
       if (area.value) localStorage.setItem(name, area.value)
       else localStorage.removeItem(name)
@@ -579,13 +571,12 @@
       for (const key of FIELD_KEYS) {
         const el = form.elements[key]
         if (!el) continue
-        if (el.localName === 'select' || (el.localName === 'input' && el.type === 'text') || (el.type === 'hidden' && PICKED.includes(key))) fields[key] = el.value
+        if (el.localName === 'select' || (el.localName === 'input' && el.type === 'text')) fields[key] = el.value
         else if (el.type === 'checkbox') fields[key] = el.checked ? 'on' : 'off'
       }
-      const options = [...form.querySelectorAll('.picker-fields input')].map(i => ({ name: i.name.replace('option.', ''), value: i.value }))
       const chips = recordsOf(area.value)
       const before = kept(name + ':more', {}), files = [...form.querySelectorAll('#images .fchip, #images .chip')].map(c => c.file?.name).filter(Boolean)
-      keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, options, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
+      keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
       dispatchEvent(new CustomEvent('noe-draft', { detail: { form, name, text: area.value, chips } }))
     }
     const onStorage = e => {
