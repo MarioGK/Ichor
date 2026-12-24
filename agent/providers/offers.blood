@@ -114,13 +114,15 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                         // A server that has just started needs some seconds for its models: it is slow then, or names none.
                         let last = outputs[8].status
                         for _ in 0..FIRST_ASKS {
-                            if !offer.details.is_empty() || !(last is .Code { code: 0 } || was_late(last)) { break }
+                            // Its list comes first, and what it knows about each model a moment later.
+                            if offer.details.any({ m => m.name != "" }) || !(last is .Code { code: 0 } || was_late(last)) { break }
                             std.sys.Clock.sleep(ms(FIRST_MS))
                             let limit = std.num.max(limits[3], FIRST_LIMIT)
                             let more = std.sys.run_batch([open_probe(paths[3], ["models"], limit, env, place), open_probe(paths[3], ["api", "GET", "/api/model"], limit, env, place)], 2) ?? []
                             if more.len() != 2 { break }
                             last = more[0].status
-                            offer.details = open_models(more[0].stdout, more[1].stdout)
+                            let found = open_models(more[0].stdout, more[1].stdout)
+                            if !found.is_empty() { offer.details = found }
                         }
                         offer.signed_in = !offer.details.is_empty()
                         if !offer.signed_in {

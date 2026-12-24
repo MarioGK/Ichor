@@ -135,7 +135,7 @@ priv fn endpoint_server_steps(mut b: Browser, w: World, port: u64, password: str
     // A server names a hundred models and more, and only some of them are on at first.
     b.open("${w.origin}/settings/models")?
     b.fill("models.find", "house/$ENDPOINT_MODEL")?
-    let line = "[...document.querySelectorAll('#models-opencode .model')].find(e => e.innerText.includes('House Haiku'))"
+    let line = "[...document.querySelectorAll('#models-opencode .model')].find(e => e.innerText.includes('House Haiku') && e.innerText.includes('house/$ENDPOINT_MODEL'))"
     provider_wait(mut b, "the model of the server", "!!$line", 30)?
     if b.read("$line.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked')")? != "true" { b.pick("models.switch", "House Haiku", .Sends("/settings/models/switch"))? }
     b.wait_for("it is on", "$line.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked') === 'true'")?
