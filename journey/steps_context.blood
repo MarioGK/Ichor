@@ -49,7 +49,7 @@ priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(thread)?
     context_goal_says(mut b, "/goal Reach the far pier")?
     b.wait_for("the goal is at the end of the thread", "(c => c && c.getBoundingClientRect().top >= [...document.querySelectorAll('#turns .turn')].at(-1).getBoundingClientRect().bottom - 2 && c.innerText.includes('Reach the far pier'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
-    context_goal_says(mut b, "/goal")?
+    context_goal_says(mut b, "/goal ")?
     b.see("Current goal (active): Reach the far pier", "#turns")?
     context_goal_says(mut b, "/goal pause")?
     b.see("Resume", "goal.resume")?
@@ -69,8 +69,6 @@ priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn context_goal_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     b.fill("composer.text", text)?
-    // The list of commands closes first, so that Enter sends.
-    b.press("Escape")?
     b.press("Enter")?
     composer_is(mut b, "")?
 }
