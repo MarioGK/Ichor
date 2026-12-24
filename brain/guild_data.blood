@@ -226,7 +226,10 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
     q.leader = .Some(move lead)
     if parts == 0 { return q }
 
-    q.models = party_models(q.party)
+    let everybody = q.party.clone()
+    if q.partner is .Some(l) { everybody.push(l.clone()) }
+    if q.leader is .Some(l) { everybody.push(l.clone()) }
+    q.models = party_models(everybody)
     if w.tasks.find(m.whole) is .Some(whole) { for e in whole.evidence { if guild_proof(e) is .Some(p) { q.proof.push(p) } } }
     if look == .Delivered && q.proof.is_empty() { for t in tasks { for e in t.evidence { if guild_proof(e) is .Some(p) { q.proof.push(p) } } } }
     if !m.delivered.is_empty() { q.proof.push(kit.GuildProof { kind: "commit", text: "Live on the main branch as ${short_commit(m.delivered)}" }) }
@@ -256,17 +259,20 @@ priv fn plain(text: str) -> str { one_line(text.replace("**", "").replace("`", "
 
 priv fn step_state(t: Task) -> str { match t.state { .Done => "done", .Running => "now", .Checking => "trial", .NeedsYou => "stuck", _ => "open" } }
 
-/// "Party: claude/haiku, codex/gpt-6-luna. Judge: claude/haiku."
-priv fn party_models(party: Vec<kit.GuildMember>) -> str {
+/// "Leader: claude/opus, for orchestration. Party: codex/gpt-6-luna. Judge: claude/haiku."
+priv fn party_models(all: Vec<kit.GuildMember>) -> str {
+    let lead: Vec<str> = []
     let work: Vec<str> = []
-    let judge = ""
-    for m in party {
+    let judge: Vec<str> = []
+    for m in all {
         if m.model.is_empty() { continue }
-        if m.role == "Judge" { judge = m.model.clone() } else if !work.contains(m.model) { work.push(m.model.clone()) }
+        let line = if m.why.is_empty() { m.model.clone() } else { "${m.model} (${m.why})" }
+        if m.leader { if !lead.contains(line) { lead.push(line) } }
+        else if m.role == "Judge" { if !judge.contains(line) { judge.push(line) } }
+        else if !work.contains(line) { work.push(line) }
     }
     let out: Vec<str> = []
-    if !work.is_empty() { out.push("Party: ${std.text.join(work, ", ")}") }
-    if !judge.is_empty() { out.push("Judge: $judge") }
+    for x in [("Leader", lead), ("Party", work), ("Judge", judge)] { if !x.1.is_empty() { out.push("${x.0}: ${std.text.join(x.1, ", ")}") } }
     std.text.join(out, ". ")
 }
 
