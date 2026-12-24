@@ -39,6 +39,8 @@ pub struct Browser {
     priv chooser: u64 = 0,
     /// A status of 400 or above that the current step wants to see.
     priv allowed: u64 = 0,
+    /// The current step stopped Noe on purpose, so requests that fail are no mistake.
+    priv offline: bool = false,
     /// Keys that are held down, as the protocol counts them.
     priv held: u64 = 0,
 
@@ -297,7 +299,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = b.open_requests.remove(p.str_or("requestId", "")?) ?? "a request"
             let why = p.str_or("errorText", "")?
             // The browser itself ends requests when it leaves a page.
-            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" {
+            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline {
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
@@ -515,6 +517,9 @@ pub fn Browser.click_and_answer(mut b: Browser, control: str, yes: bool, effect:
 /// The current step wants an answer with this status, for example 422 for a wrong form. The next `step` ends that.
 pub fn Browser.allow_status(mut b: Browser, status: u64) { b.allowed = status }
 
+/// Between stopping and starting Noe with a page open, requests fail and that is no mistake.
+pub fn Browser.expect_offline(mut b: Browser, on: bool) { b.offline = on }
+
 priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
     let spot = b.reach(control, text)?
     b.begin(control, text)?
@@ -599,6 +604,13 @@ pub fn Browser.fill(mut b: Browser, control: str, text: str) needs { Drive } fai
     let now = b.field(control)?
     if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
     b.typed_into(control, now.sent)?
+    b.settle()?
+    b.check()?
+}
+
+/// Writes text where the caret is, after what stands there already.
+pub fn Browser.type_text(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    let _ = b.call("Input.insertText", "{\"text\":${quoted(text)}}")?
     b.settle()?
     b.check()?
 }

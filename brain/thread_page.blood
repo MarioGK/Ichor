@@ -374,7 +374,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             return .Say(if problem.is_empty() { "A model looks for a new title." } else { problem })
         }
         "settle" => {
-            let _ = w.take_step(id, if t.settled { .Reopen } else { .Settle })
+            return w.threads_act(Req { path: ["threads", if t.settled { "open" } else { "settle" }], sent: [("thread", id.clone())], ..q.clone() })
         }
         "fresh" => {
             w.fresh_memory(id)

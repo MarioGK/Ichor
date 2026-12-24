@@ -6,7 +6,7 @@ namespace journey
 pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
         "move", "refusals", "moving", "lost", "handover",
-        "undo", "undocut", "undodiff", "undolook",
+        "undo", "undocut", "undodiff", "undolook", "undothreads", "undonotes", "undofork", "undorepos",
         "sidebar",
         "views",
         "composer",
@@ -167,6 +167,26 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "undodiff" => {
             b.feature("Two states side by side")
             let done = try undo_diff_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undothreads" => {
+            b.feature("Undo for threads")
+            let done = try undo_threads_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undonotes" => {
+            b.feature("Comments on lines")
+            let done = try undo_note_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undofork" => {
+            b.feature("Forks and their source")
+            let done = try undo_fork_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undorepos" => {
+            b.feature("Several repositories in one folder")
+            let done = try undo_repo_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "undolook" => {

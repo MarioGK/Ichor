@@ -49,6 +49,22 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("Put away", "#turns .away")?
     undo_said(mut b, "birch")?
 
+    b.step("A folder that could not be prepared is tried again without writing the message once more")?
+    let thread = b.where()?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Late garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("The folder could not be prepared.", "#turns")?
+    undo_ground(w)?
+    b.click_for("turn.retry", .Gone("The folder could not be prepared."))?
+    undo_said(mut b, "maple")?
+    b.proves("t3.threads.rewind.retry")
+    b.open(thread)?
+
     b.step("A turn goes on by itself after its server restarted")?
     b.fill("composer.text", "Run the shell command sleep 12 now. When it is done, reply with the word aspen in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -112,6 +128,22 @@ priv fn undo_ground(w: World) needs { Drive } fails { Fault } {
     let _ = undo_shell(w, repo, "printf 'beans\\npeas\\n' > plan.md; seq 1 60 > beds/rows.txt; echo old > old.txt; printf 'P\\0NG12345' > photo.png")?
     let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Plant the garden"]]
     for args in commands { let _ = undo_git(w, repo, args)? }
+}
+
+/// A project and a thread that has its folder already, without a model: the server makes the folder when it is asked for.
+priv fn undo_seed(mut b: Browser, mut w: World, id: str, title: str) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?.split("/p/")[1].split("?")[0].clone()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: id.clone(), title: title.clone(), named: true, project, host: "ho_workers", branch: "noe/$id", provider: .Claude, model: "haiku", created: brain.now(), updated: brain.now() }])?
+    w.start_brain()?
+    undo_ready(mut b, w)?
+    let _ = undo_view(mut b, w, id, "working")?
+    undo_tree(w, id)?
 }
 
 /// The worktree of a thread on the worker.
@@ -201,9 +233,56 @@ priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails {
     undo_same("the file that came later", undo_text(tree, "herbs.txt"), "")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 
+    b.step("Nobody goes back while the model works, and turns that were put away have no diff any more")?
+    b.fill("composer.text", "Run the shell command sleep 7 now. When it is done, reply with the word rowan in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 7", "item.command")?
+    b.pick("message.edit", "word aspen", .Text("Files stay as they are now."))?
+    b.click_for("message.save", .Text("The model works right now. Stop it first, then go back."))?
+    b.click_for("message.cancel", .Gone("Files stay as they are now."))?
+    undo_said(mut b, "rowan")?
+    let menu = b.words_of("(async () => { const p = new DOMParser().parseFromString(await (await fetch('/t/$thread?panel=changes')).text(), 'text/html'); return [...p.querySelectorAll('[data-c=\"changes.view\"] option')].map(e => e.textContent).join('|') })()")?
+    undo_has("the turns to compare", menu, ["2. Run the shell command sleep 7", "1. Reply with the word aspen"], ["echo mint", "echo sage"])?
+    b.proves("t3.threads.rewind.edit-from-here")
+    b.proves("t3.threads.rewind.files")
+    b.proves("t3.checkpoints.revert-files")
+
+    b.step("A snapshot that takes too long does not hold up the turn, and one that fails says why")?
+    // A filter of Git makes the reading of these files slow, or impossible.
+    let common = undo_git(w, tree, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    let _ = undo_git(w, tree, ["config", "filter.slow.clean", "sleep 8; cat"])?
+    make_folder("$common/info")?
+    std.sys.write_text("$common/info/attributes", "*.slow filter=slow\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    std.sys.write_text("$tree/moss.slow", "moss\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    let before = brain.now()
+    undo_do(mut b, "echo fast", "hazel")?
+    if brain.now() - before > 60_000 { fail Fault.Wrong("The turn waited for the snapshot") }
+    b.open("${w.origin}/t/$thread?panel=changes&view=latest")?
+    b.see("that took too long. It took longer than 5 seconds.", "#diff")?
+    b.look("undo-missing")?
+    let _ = undo_git(w, tree, ["config", "filter.slow.clean", "false"])?
+    let _ = undo_git(w, tree, ["config", "filter.slow.required", "true"])?
+    std.sys.write_text("$tree/moss.slow", "more moss\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    b.open("${w.origin}/t/$thread")?
+    undo_do(mut b, "echo again", "alder")?
+    b.open("${w.origin}/t/$thread?panel=changes&view=latest")?
+    b.see("The files could not be kept for this turn.", "#diff")?
+    std.sys.Fs.remove("$tree/moss.slow") catch { e => fail Fault.Wrong("cannot remove: $e") }
+    std.sys.Fs.remove("$common/info/attributes") catch { e => fail Fault.Wrong("cannot remove: $e") }
+    b.open("${w.origin}/t/$thread")?
+    b.proves("t3.threads.rewind.checkpoints")
+    b.proves("t3.checkpoints.capture")
+
     b.step("Files stay when another thread works in the same folder")?
     b.click_for("thread.menu", .Text("Fork in the same folder"))?
     b.click_for("thread.fork-same", .Text("(fork)"))?
+    // The fork is in the same worktree and on the same branch.
+    b.see("ASPEN", "#turns")?
+    std.sys.write_text("$tree/shared.txt", "one folder\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    open_panel(mut b, "changes")?
+    b.see("shared.txt", "#diff")?
+    b.see("noe/$thread", "#diff .diff-title")?
+    b.proves("t3.threads.fork.files")
     b.open("${w.origin}/t/$thread")?
     b.pick("message.edit", "word aspen", .Text("Put files back too"))?
     b.click_for("message.files", .Text("Files can only go back in a folder that belongs to this thread alone"))?
@@ -337,25 +416,14 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 }
 
 /// What is not committed: many files, large ones, finding, folding and every choice. The files are written by the step, so
-/// this needs a model only to give the thread its folder.
+/// this needs no model.
 pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
-    let model = "claude/${w.model(.Claude)?}"
-    let usual = b.patience_ms
-    b.patience_ms = 90_000
-    defer undo_patience(mut b, usual)
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Garden")?
-    b.fill("project.url", "${w.folder}/garden")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
-    undo_do(mut b, "true", "maple")?
-    b.patience_ms = usual
-    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
-    let tree = undo_tree(w, thread)?
+    let thread = "th_garden_look"
+    let tree = undo_seed(mut b, mut w, thread, "Look at the garden")?
     let _ = undo_shell(w, tree, "mkdir -p many src tests && for i in $$(seq 10 59); do echo clay $$i > many/pot-$$i.txt; done; sed -i '30s/.*/clay row/' beds/rows.txt; seq 1 3000 > big.txt; printf 'const soil = \"clay\"\nfunction dig(deep) { return deep + 1 }\n' > src/soil.js; echo check > tests/soil.test.js; printf 'beans\n  peas\n' > plan.md")?
 
     b.step("What is not committed: known files first, then new ones, and more while scrolling")?
@@ -509,4 +577,438 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("code.copy", .Text("Copied"))?
     b.wait_for("the whole patch was copied", "window.copied.startsWith('diff --git a/beds/rows.txt') && window.copied.includes('+clay row')")?
     b.proves("old.diff.patch")
+}
+
+// --- Threads ---
+
+/// Undo for settling, snoozing, unpinning, archiving and discarding, and both of the first without a connection. No model.
+pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Six threads")?
+    let at = brain.now()
+    w.stop_brain()?
+    let list: Vec<brain.Thread> = []
+    for name in ["Oak", "Elm", "Ash", "Fir", "Yew", "Box"] {
+        let old = at - (list.len() + 1) * 3_600_000
+        list.push(brain.Thread { id: "th_tree_${std.text.lower(name)}", title: "$name tree", named: true, created: old, updated: old })
+    }
+    w.write_threads(list)?
+    w.start_brain()?
+    b.enter(w)?
+    b.see("Box tree", "side.thread")?
+
+    b.step("Settle, and undo it with the button for five seconds")?
+    b.pick("side.thread", "Oak tree", .Page("/t/th_tree_oak"))?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Settled."))?
+    b.look("undo-toast")?
+    undo_same("how long Undo stays", b.read("getComputedStyle(document.querySelector('.toast.offer')).animationDelay")?, "5s")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    undo_place(mut b, "Oak", "active")?
+
+    b.step("Pins come back to their places, and a snoozed thread to its time")?
+    for name in ["Oak", "Elm", "Ash"] { undo_menu(mut b, name, "thread.pin", "Pinned.")? }
+    let order = b.read(UNDO_PINNED)?
+    undo_same("the pinned threads", order, "Ash tree|Elm tree|Oak tree")?
+    undo_menu(mut b, "Elm", "thread.unpin", "Unpinned.")?
+    b.see("2", "#side")?
+    undo_same("the pinned threads without one", b.read(UNDO_PINNED)?, "Ash tree|Oak tree")?
+    // The key does the same as the button.
+    b.wait_for("nothing has the focus", "(document.activeElement.blur(), true)")?
+    b.press("Control+z")?
+    b.wait_for("the pin is back between the others", "$UNDO_PINNED === 'Ash tree|Elm tree|Oak tree'")?
+    b.right_click("side.thread", "Fir tree")?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.pick("snooze.at", "In 1 hour", .Text("Snoozed until"))?
+    b.gone("Fir tree", "side.thread")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.see("Fir tree", "side.thread")?
+    // Snoozed for three hours, then settled: undo brings the three hours back.
+    b.right_click("side.thread", "Fir tree")?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
+    let until = undo_stand(w, "fir", "until")?
+    b.open("${w.origin}/t/th_tree_fir")?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Settled."))?
+    b.click_for("toast.undo", .Text("Undone."))?
+    let end = ticks() + b.patience_ms
+    while undo_stand(w, "fir", "until")? != until { if ticks() > end { fail Fault.Wrong("the time to wake is not $until again") }; nap(200) }
+
+    b.step("Archive several at once, discard a draft, and undo both")?
+    b.open("${w.origin}/t/th_tree_oak")?
+    b.read("(document.querySelectorAll('#side-list .side-line[data-part=active] a.row').forEach(a => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))), '')")?
+    b.right_click("side.thread", "Yew tree")?
+    b.click_for("threads.archive", .Text("Archived: "))?
+    b.gone("Yew tree", "side.thread")?
+    b.gone("Box tree", "side.thread")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.see("Yew tree", "side.thread")?
+    b.see("Box tree", "side.thread")?
+    b.open(w.origin)?
+    b.fill("composer.text", "A plan for the hedge")?
+    b.open("${w.origin}/t/th_tree_yew")?
+    b.see("A plan for the hedge", "side.draft")?
+    b.click_for("side.drop-draft", .Text("Draft discarded."))?
+    b.click_for("toast.undo", .Gone("Draft discarded."))?
+    b.see("A plan for the hedge", "side.draft")?
+    b.proves("t3.threads.undo.toast")
+
+    b.step("Without a connection both wait in the browser, and Noe gets them when it is back")?
+    b.open("${w.origin}/t/th_tree_yew")?
+    b.right_click("side.thread", "Box tree")?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.expect_offline(true)
+    w.stop_brain()?
+    b.pick("snooze.at", "In 1 hour", .Text("Snoozed. Waiting to sync with Noe."))?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Settled. Waiting to sync with Noe."))?
+    b.see("Settled, and waiting to sync with Noe.", "#composer-notes")?
+    b.wait_for("both rows say so", "[...document.querySelectorAll('#side-list [data-pending]')].map(e => e.id).sort().join() === 'side-th_tree_box,side-th_tree_yew'")?
+    b.look("undo-offline")?
+    b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('noe-outbox')).length === 2")?
+    w.start_brain()?
+    b.wait_for("nothing waits any more", "!document.querySelector('#side-list [data-pending]') && !localStorage.getItem('noe-outbox')")?
+    b.expect_offline(false)
+    undo_place(mut b, "Yew", "settled")?
+    if undo_stand(w, "box", "asleep")? == "0" { fail Fault.Wrong("The snoozed thread is not asleep") }
+
+    b.step("What changed meanwhile wins over what waited")?
+    b.open("${w.origin}/t/th_tree_ash")?
+    b.expect_offline(true)
+    w.stop_brain()?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Text("Waiting to sync with Noe."))?
+    w.write_threads([brain.Thread { id: "th_tree_ash", title: "Ash tree", named: true, created: at, updated: brain.now(), stand: brain.Stand { pinned: at } }])?
+    w.start_brain()?
+    b.see("\"Ash tree\" changed meanwhile, so it stays as it is now.")?
+    b.expect_offline(false)
+    undo_place(mut b, "Ash", "pinned")?
+    b.proves("t3.threads.undo.offline")
+}
+
+priv const UNDO_PINNED: str = "[...document.querySelectorAll('#side [data-part=pinned] .side-line[data-thread]')].map(e => e.querySelector('.name').textContent).join('|')"
+
+priv fn undo_place(mut b: Browser, name: str, part: str) needs { Drive } fails { Fault } {
+    b.wait_for("$name is $part", "document.querySelector('#side-th_tree_${std.text.lower(name)}')?.dataset.part === '$part'")?
+}
+
+priv fn undo_menu(mut b: Browser, name: str, control: str, text: str) needs { Drive } fails { Fault } {
+    b.right_click("side.thread", "$name tree")?
+    b.click_for(control, .Text(text.clone()))?
+}
+
+/// A number of `Thread.stand` as the database has it.
+priv fn undo_stand(w: World, name: str, field: str) -> str needs { Drive } fails { Fault } {
+    for d in w.documents("threads")? {
+        if !d.contains("\"th_tree_$name\"") { continue }
+        let at = d.find("\"$field\":") ?? return "0"
+        let rest = d[at + field.len() + 3..d.len()].clone()
+        let end: u64 = 0
+        while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+        return rest[0..end].clone()
+    }
+    "0"
+}
+
+// --- Comments ---
+
+/// Comments on lines of diffs and files. One model answers at the end, from the line that a comment is about.
+pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    undo_ground(w)?
+    let thread = "th_garden_notes"
+    let tree = undo_seed(mut b, mut w, thread, "Notes on the garden")?
+    let _ = undo_shell(w, tree, "sed -i '30s/.*/clay row/; 31s/.*/sand row/; 32s/.*/peat row/' beds/rows.txt && printf 'beans\\npeas\\nplums\\n' > plan.md")?
+
+    b.step("Comment on one line of a diff")?
+    let _ = undo_view(mut b, w, thread, "working")?
+    b.click_for("changes.unfold", .Text("clay row"))?
+    b.pick("changes.line", "plums", .Text("plan.md, line 3"))?
+    b.look("undo-comment")?
+    b.click_for("changes.comment-cancel", .Gone("plan.md, line 3"))?
+    b.pick("changes.line", "plums", .Text("plan.md, line 3"))?
+    b.fill("changes.comment", "Why plums?")?
+    b.click_for("changes.add", .Gone("plan.md, line 3"))?
+    b.see("plan.md:3 Why plums?", "#composer")?
+
+    b.step("Drag over several lines, and the comment has their code")?
+    b.sweep("changes.line", "clay row", "peat row")?
+    b.see("beds/rows.txt, lines 30 to 32", ".note-box")?
+    b.look("undo-range")?
+    b.fill("changes.comment", "Too heavy")?
+    b.click_for("changes.add", .Gone("lines 30 to 32"))?
+    b.see("rows.txt:30-32 Too heavy", "#composer")?
+
+    b.step("The same with the keyboard")?
+    b.wait_for("the lines have the focus", "(document.querySelector('[data-file=\"plan.md\"] .hunks').focus(), document.activeElement.matches('.hunks'))")?
+    b.press("ArrowDown")?
+    b.press("ArrowDown")?
+    b.press("Shift+ArrowDown")?
+    b.press("Enter")?
+    b.see("plan.md, lines 2 to 3", ".note-box")?
+    b.press("Escape")?
+    b.gone("plan.md, lines 2 to 3")?
+
+    b.step("Comment on lines of a file, and quote them")?
+    b.open("${w.origin}/t/$thread?panel=files&mode=read&path=beds/rows.txt")?
+    b.see("sand row", ".panel .code")?
+    undo_mark(mut b, 31, 31)?
+    b.look("undo-pick")?
+    b.click_for("files.comment", .Text("beds/rows.txt, line 31"))?
+    b.fill("changes.comment", "Water this")?
+    b.click_for("changes.add", .Gone("beds/rows.txt, line 31"))?
+    b.see("rows.txt:31 Water this", "#composer")?
+    undo_mark(mut b, 29, 30)?
+    b.click_for("files.quote", .Text("rows.txt:29-30"))?
+    b.proves("t3.review-comments.on-file")
+
+    b.step("Comments wait in the message, also after a visit elsewhere, and can be changed or removed")?
+    b.open("${w.origin}/t")?
+    b.open("${w.origin}/t/$thread")?
+    b.see("plan.md:3 Why plums?", "#composer")?
+    b.see("rows.txt:30-32 Too heavy", "#composer")?
+    b.pick("composer.chip", "Too heavy", .Text("beds/rows.txt, lines 30 to 32"))?
+    b.look("undo-note-edit")?
+    b.fill("composer.note-text", "Much too heavy")?
+    b.click("note-edit.close")?
+    b.see("rows.txt:30-32 Much too heavy", "#composer")?
+    b.pick("composer.chip", "Water this", .Text("beds/rows.txt, line 31"))?
+    b.fill("composer.note-text", "")?
+    b.wait_for("the comment is gone", "(document.activeElement.blur(), ![...document.querySelectorAll('#composer .chp')].some(e => e.textContent.includes('Water this')))")?
+
+    b.step("All go together with the text, and the model gets the place and the lines")?
+    let _ = w.model(.Claude)?
+    b.patience_ms = 90_000
+    b.wait_for("the caret is at the end", "(e => { e.focus(); e.setSelectionRange(e.value.length, e.value.length); return true })(document.querySelector('#composer [name=text]'))")?
+    b.type_text(" Use no tools. Answer with one line: the file name and the first line number of each of my two comments, then the three words before row in the longer one.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Much too heavy", "#turns .mine")?
+    b.wait_for("the model answered", "document.querySelector('#turns .it > .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    let said = std.text.lower(b.words_of("document.querySelector('#turns .it > .md').innerText")?)
+    undo_has("the answer", said, ["plan.md", "3", "rows.txt", "30", "clay", "sand", "peat"], [])?
+    b.proves("t3.review-comments.collect")
+    b.proves("t3.review-comments.line")
+    b.proves("t3.review-comments.range")
+
+    b.step("Changes open by themselves after a turn, unless a person closed them")?
+    b.open("${w.origin}/settings/diffs")?
+    if b.read("String(document.querySelector('[data-c=\"diffs.open\"]').checked)")? != "false" { fail Fault.Wrong("Changes open by themselves before anybody asked for it") }
+    b.click("diffs.open")?
+    b.open("${w.origin}/t/$thread")?
+    b.wait_for("the panel is closed", "document.querySelector('#panel').hidden || true")?
+    if !b.read("String(document.querySelector('#panel').hidden)")?.contains("true") { close_panel(mut b)? }
+    b.open("${w.origin}/t/$thread")?
+    undo_do(mut b, "touch one.txt two.txt three.txt && echo done", "maple")?
+    b.see("three.txt", "#diff")?
+    b.see("Latest turn", "[data-c=\"changes.view\"]")?
+    if !b.where()?.contains("view=turn:tu_") { fail Fault.Wrong("The panel shows something else than the turn") }
+    // While the next turn runs, the person closes the panel.
+    b.fill("composer.text", "Run exactly this shell command, once, and nothing else: sleep 5; touch four.txt five.txt six.txt\nThen reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 5", "item.command")?
+    close_panel(mut b)?
+    undo_said(mut b, "birch")?
+    b.see("six.txt", ".changed")?
+    nap(1500)
+    b.wait_for("the panel is still closed", "document.querySelector('#panel').hidden")?
+}
+
+/// Marks whole lines of the file in the panel, as with the mouse.
+priv fn undo_mark(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
+    b.wait_for("lines are marked", "(() => { const l = document.querySelectorAll('#panel .code[data-path] .cl'), r = document.createRange(); r.setStart(l[${from - 1}], 0); r.setEnd(l[${to - 1}], l[${to - 1}].childNodes.length); l[${from - 1}].scrollIntoView({ block: 'center' }); getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return true })()")?
+    b.wait_for("the choices are there", "document.querySelector('#pick-bar:popover-open')")?
+}
+
+// --- Forks ---
+
+pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    undo_ground(w)?
+
+    b.step("One message to several models, and the ones that fail stay chosen")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(w.origin)?
+    b.wait_for("without a project there is no such choice", "!document.querySelector('[data-c=\"composer.several\"]').checkVisibility()")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.fill("composer.text", "Plan the hedge")?
+    b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
+    b.look("undo-several")?
+    let names = b.words_of("[...document.querySelectorAll('[data-c=\"composer.several-model\"]')].map(e => e.value).join('|')")?.split("|")
+    let two: Vec<str> = []
+    let unsigned = ""
+    for n in names { if n.ends_with("/") { unsigned = n.clone() } else if two.len() < 2 && n.starts_with("claude/") { two.push(n.clone()) } }
+    if two.len() < 2 || unsigned.is_empty() { fail Fault.Missing("this needs two models of Claude and a provider without a sign-in") }
+    for n in [two[0].clone(), two[1].clone(), unsigned.clone()] { b.wait_for("$n is chosen", "(e => { if (!e.checked) e.click(); return e.checked })(document.querySelector('[data-c=\"composer.several-model\"][value=${std.json.encode(n)}]'))")? }
+    close_menus(mut b)?
+    b.click_for("composer.send", .Text("2 threads started. One model could not start."))?
+    undo_same("the message that came back", b.read("document.querySelector('#composer [name=text]').value")?, "Plan the hedge")?
+    undo_same("what stays chosen", b.read("[...document.querySelectorAll('#several input:checked')].map(e => e.value).join('|')")?, unsigned)?
+    if b.where()? != project { fail Fault.Wrong("The page did not stay") }
+    b.wait_for("two threads", "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].filter(e => e.innerText.includes('Plan the hedge')).length === 2")?
+    let threads = w.documents("threads")?
+    let branches: Set<str> = Set.new()
+    for d in threads { if d.contains("Plan the hedge") { let _ = branches.insert(d.split("\"model\":\"")[1].split("\"")[0].clone()) } }
+    if branches.len() != 2 { fail Fault.Wrong("The two threads have the same model") }
+    b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
+    b.wait_for("nothing is chosen", "(e => { e.click(); return !e.checked })(document.querySelector('#several input:checked'))")?
+    close_menus(mut b)?
+    b.proves("t3.threads.fork.several-models")
+    // These two never run: they have models that no test may use.
+    for _ in 0..2 {
+        b.open("${w.origin}/t")?
+        b.read("(() => { const l = [...document.querySelectorAll('#side a[data-c=\"side.thread\"]')].find(e => e.innerText.includes('Plan the hedge') && e.querySelector('.dot.busy, .dot.wait')); if (l) window.next = l.getAttribute('href'); return window.next ?? '' })()")?
+        b.open("${w.origin}${b.read("window.next ?? [...document.querySelectorAll('#side a[data-c=\"side.thread\"]')].find(e => e.innerText.includes('Plan the hedge')).getAttribute('href')")?}")?
+        b.click_for("thread.stop", .Gone("Waiting for a server"))?
+        b.click_for("thread.menu", .Text("Settle"))?
+        b.click_for("thread.settle", .Text("Settled."))?
+    }
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+
+    b.step("A fork and its source link to each other")?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+    b.open(project)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    undo_said(mut b, "maple")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let source = b.where()?
+    // The fork is made while a later turn runs, and gets only what was finished.
+    b.fill("composer.text", "Run the shell command sleep 12 now. When it is done, reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 12", "item.command")?
+    b.pick("message.fork", "MAPLE", .Sends("/fork/"))?
+    b.see("(fork)", "#head .title")?
+    b.see("Forked from conversation", "#turns")?
+    b.gone("sleep 12", "#turns")?
+    b.look("undo-fork")?
+    b.click_for("fork.source", .Text("Conversation fork"))?
+    if b.where()? != source { fail Fault.Wrong("The fork does not lead to its source") }
+    b.click_for("fork.open", .Text("Forked from conversation"))?
+    let fork = b.where()?
+    b.proves("t3.threads.fork.from-response")
+
+    b.step("The command makes a fork up to the last finished answer")?
+    b.open(source)?
+    b.see("sleep 12", "item.command")?
+    b.fill("composer.text", "/fork")?
+    b.pick("composer.command", "/fork", .Text("(fork)"))?
+    b.see("MAPLE", "#turns")?
+    b.gone("sleep 12", "#turns")?
+    b.proves("t3.threads.fork.slash-command")
+
+    b.step("The fork remembers, and its result goes back into the source")?
+    b.open(fork)?
+    b.fill("composer.text", "The secret animal is an otter. Reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    undo_said(mut b, "cedar")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Merge back to"))?
+    b.look("undo-lineage")?
+    b.pick("lineage.open", "", .Page("/t/th_"))?
+    if b.where()? != source { fail Fault.Wrong("Related threads do not lead to the source") }
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Forks"))?
+    b.proves("t3.threads.fork.links")
+    b.open(fork)?
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Merge back to"))?
+    b.click_for("lineage.merge", .Text("Your next message will include it."))?
+    if b.where()? != source { fail Fault.Wrong("Merging back does not open the source") }
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Which secret color and which secret animal do you know by now? Answer in one short line.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the model knows both", "(t => t.includes('teal') && t.includes('otter'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.proves("t3.threads.fork.merge-back")
+
+    b.step("An agent forks its thread, and nothing starts there")?
+    let before = w.documents("threads")?.len()
+    b.fill("composer.text", "Use the Noe tool thread_transfer with the action fork and the title Agent copy. Then use it with the action status. Answer only with the number of forks that status lists.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Agent copy", "#side")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelectorAll('[data-c=\"item.tool\"]').length > 1")?
+    let end = ticks() + 20_000
+    while w.documents("threads")?.len() != before + 1 { if ticks() > end { fail Fault.Wrong("The agent did not make exactly one thread") }; nap(300) }
+    b.pick("side.thread", "Agent copy", .Text("Forked from conversation"))?
+    b.wait_for("nothing runs there", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.see("otter", "#turns")?
+    undo_same("the model of the copy", b.value("composer.model")?, model)?
+    b.proves("t3.threads.fork.agent-tool")
+}
+
+// --- Several repositories ---
+
+pub fn undo_repo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    undo_ready(mut b, w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer undo_patience(mut b, usual)
+
+    b.step("Without a repository new files are listed, and an edit shows its patch in the conversation")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Use your Write tool to make the file note.txt in the current folder with the two lines first and second. Then use your Edit tool to replace second by third. Then reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    undo_said(mut b, "maple")?
+    b.see("note.txt", ".made")?
+    b.wait_for("the patch of the edit", "[...document.querySelectorAll('#turns .it .patch')].some(p => [...p.querySelectorAll('.dl.del code')].some(e => e.textContent === 'second') && [...p.querySelectorAll('.dl.add code')].some(e => e.textContent === 'third'))")?
+    b.look("undo-edit-patch")?
+    b.proves("t3.diffs.tool-call-diff")
+    b.proves("t3.checkpoints.no-git")
+
+    b.step("Several repositories in one folder each have a diff of their own")?
+    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let folder = "${w.folder}/workers/data/scratch/$thread"
+    undo_do(mut b, "for d in shop bank; do git init -q $$d; echo one > $$d/a.txt; done; rm note.txt; echo plain > loose.txt", "birch")?
+    undo_do(mut b, "echo two >> shop/a.txt; echo two >> bank/a.txt; git init -q late; echo x > late/b.txt; echo more >> loose.txt", "cedar")?
+    b.see("shop/a.txt", ".changed")?
+    b.pick("made.file", "bank/a.txt", .Page("repo=bank"))?
+    b.see("two", "#diff .patch")?
+    b.choose("changes.repo", "shop")?
+    b.see("a.txt", "#diff")?
+    b.look("undo-repos")?
+    close_panel(mut b)?
+
+    b.step("All repositories go back, or none")?
+    let lock = "$folder/bank/.git/index.lock"
+    std.sys.write_text(lock, "") catch { e => fail Fault.Wrong("cannot write: $e") }
+    b.pick("message.edit", "echo two", .Text("Put repositories back too"))?
+    b.look("undo-edit-repos")?
+    b.fill("message.text", "Reply with the word rowan in capital letters only.")?
+    b.click_for("message.files", .Text("bank: Another Git command works in this folder"))?
+    undo_same("the other repository after a refusal", undo_text(folder, "shop/a.txt"), "one\ntwo\n")?
+    std.sys.Fs.remove(lock) catch { e => fail Fault.Wrong("cannot remove the lock: $e") }
+    b.click_for("goback.close", .Gone("Another Git command"))?
+    b.pick("message.edit", "echo two", .Text("Put repositories back too"))?
+    b.fill("message.text", "Reply with the word rowan in capital letters only.")?
+    b.click_for("message.files", .Text("The repositories went back to this point: bank, shop, 2 files changed."))?
+    undo_same("the first repository", undo_text(folder, "shop/a.txt"), "one\n")?
+    undo_same("the second repository", undo_text(folder, "bank/a.txt"), "one\n")?
+    b.proves("t3.threads.rewind.repositories")
+
+    b.step("What did not go back is named")?
+    b.see("There was no snapshot from that time for late, so nothing changed there.", "#turns")?
+    b.see("Files outside of a repository stayed as they are.", "#turns")?
+    b.look("undo-report")?
+    undo_same("the repository without a snapshot", undo_text(folder, "late/b.txt"), "x\n")?
+    undo_same("the file outside", undo_text(folder, "loose.txt"), "plain\nmore\n")?
+    b.proves("t3.checkpoints.revert-report")
+    undo_said(mut b, "rowan")?
 }

@@ -254,8 +254,8 @@ pub fn World.keep_undo(mut w: World, q: Req, ids: Vec<str>) needs { std.sys.Cloc
 pub fn World.threads_act(mut w: World, q: Req) -> Reply needs { Change } {
     let verb = q.at(1)
     if verb == "undo" { return w.undo_threads(q) }
-    let ids = w.chosen_threads(q)
-    if ids.is_empty() { return .Say("Select at least one thread.") }
+    let (ids, changed) = w.still_the_same(q, w.chosen_threads(q))
+    if ids.is_empty() { return .Say(if changed.is_empty() { "Select at least one thread." } else { changed }) }
     let until: u64 = 0
     if verb == "snooze" { match w.snooze_until(q) { .Ok(at) => { until = at }, .Err(why) => return .Say(why.clone()) } }
     let .Some(step) = step_named(verb, until) else { return .Missing }

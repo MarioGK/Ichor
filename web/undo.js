@@ -50,4 +50,80 @@
       noe.visit(at)
     }, 12)
   }
+
+  // --- Settling and snoozing without a connection ---
+
+  // Each entry is one request that Noe did not get: its address, its fields, and the threads with the mark that they had.
+  const KEY = 'noe-outbox'
+  const box = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? [] } catch { return [] } }
+  const put = list => { list.length ? localStorage.setItem(KEY, JSON.stringify(list)) : localStorage.removeItem(KEY); paint() }
+  const rowOf = id => document.getElementById('side-' + id)
+  const markOf = id => rowOf(id)?.dataset.mark ?? ''
+  const WORDS = { settle: 'Settled', snooze: 'Snoozed', open: 'Open again' }
+
+  // Which of these a request is, or nothing. The button of the open thread has an address of its own.
+  function waiting(to, options) {
+    if ((options?.method ?? '').toUpperCase() !== 'POST') return null
+    const url = new URL(to, location.href), fields = new URLSearchParams(options.body?.toString() ?? '')
+    const verb = url.pathname.match(/^\/threads\/(settle|snooze)$/)?.[1], one = url.pathname.match(/^\/t\/([\w-]+)\/settle$/)?.[1]
+    if (one) return rowOf(one)?.dataset.part === 'settled' ? null : { url: '/threads/settle', verb: 'settle', ids: [one], fields: [['thread', one]] }
+    const ids = fields.getAll('thread')
+    if (!verb || !ids.length) return null
+    // "In an hour" was meant from now on, and not from the moment when Noe is back.
+    const minutes = +url.searchParams.get('minutes')
+    if (minutes) { url.searchParams.delete('minutes'); url.searchParams.set('until', Date.now() + minutes * 60000) }
+    return { url: url.pathname + url.search, verb, ids, fields: [...fields].filter(f => f[0] !== 'here' && f[0] !== 'next') }
+  }
+  const ask = window.fetch
+  window.fetch = async (to, options) => {
+    const entry = waiting(to, options)
+    if (!entry) return ask(to, options)
+    let answer = null
+    try { answer = await ask(to, options) } catch (e) { if (!(e instanceof TypeError)) throw e }
+    // The way to Noe can answer for it while it is gone.
+    if (answer && ![502, 503, 504].includes(answer.status)) return answer
+    entry.id = `w${Date.now()}`
+    entry.marks = Object.fromEntries(entry.ids.map(id => [id, markOf(id)]))
+    put([...box().map(x => ({ ...x, ids: x.ids.filter(id => !entry.ids.includes(id)) })).filter(x => x.ids.length), entry])
+    const note = document.createElement('div')
+    note.innerHTML = '<div class="toast offer"><span class="grow"></span><button type="button" class="btn ghost" data-c="toast.undo">Undo</button></div>'
+    note.querySelector('span').textContent = `${WORDS[entry.verb]}. Waiting to sync with Noe.`
+    note.querySelector('button').setAttribute('data-on:click', `noe.outbox.drop('${entry.id}')`)
+    return new Response(note.innerHTML, { headers: { 'content-type': 'text/html', 'datastar-selector': '#toasts', 'datastar-mode': 'append' } })
+  }
+
+  // Shows on the rows and in the open thread what still waits.
+  function paint() {
+    const all = new Map(box().flatMap(x => x.ids.map(id => [id, x.verb])))
+    for (const row of document.querySelectorAll('#side-list .side-line[data-pending]')) if (!all.has(row.dataset.thread)) delete row.dataset.pending
+    for (const [id, verb] of all) { const row = rowOf(id); if (row && row.dataset.pending !== verb) row.dataset.pending = verb }
+    const open = location.pathname.match(/^\/t\/([\w-]+)$/)?.[1], verb = all.get(open)
+    if (verb) noe.note?.({ id: 'outbox', text: `${WORDS[verb]}, and waiting to sync with Noe.`, dismiss: false })
+    else noe.unnote?.('outbox')
+  }
+
+  let sending = false
+  async function flush() {
+    if (sending || !box().length) return
+    sending = true
+    try {
+      for (const entry of box()) {
+        const fields = new URLSearchParams(entry.fields.filter(f => f[0] !== 'thread'))
+        for (const id of entry.ids) { fields.append('thread', id); fields.set('mark:' + id, entry.marks[id]) }
+        fields.set('waited', '1')
+        const answer = await ask(entry.url, { method: 'POST', body: fields })
+        if ([502, 503, 504].includes(answer.status)) break
+        put(box().filter(x => x.id !== entry.id))
+        if (answer.ok) await noe.apply(answer)
+      }
+    } catch { /* It is still away. */ }
+    sending = false
+  }
+  noe.outbox = { drop: id => put(box().filter(x => x.id !== id)) }
+  addEventListener('online', flush)
+  setInterval(flush, 3000)
+  const side = byId('side')
+  if (side) new MutationObserver(() => { if (box().length) paint() }).observe(side, { childList: true, subtree: true })
+  addEventListener('noe-page', paint)
+  if (box().length) setTimeout(paint)
 }

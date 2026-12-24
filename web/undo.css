@@ -5,6 +5,11 @@
 #edit-box .card.line { flex-wrap: nowrap; }
 #edit-box .card .grow { min-width: 0; overflow-wrap: anywhere; }
 .go-on-switch input { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+/* Undo is there for five seconds. */
+.toast.offer { animation-delay: 5s; }
+/* A change that waits for Noe. */
+#side-list [data-pending] { opacity: .65; }
+#side-list [data-pending] .name::after { content: " · Pending"; color: var(--busy); font-size: 12px; }
 .fork-row { padding: 4px 4px 4px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; }
 .fork-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #lineage h3 { margin: 10px 0 4px; }

@@ -449,7 +449,7 @@ pub fn World.side_thread(w: World, mut h: http.HtmlBuf, v: SideView, t: Thread, 
     let s = w.status_of(t)
     let id = t.id.clone()
     kit.open(mut h, "div", [
-        ("class", "side-line${if nested { " nested" } else { "" }}${if in_group == "child" { " child" } else { "" }}"), ("id", "side-$id"), ("data-thread", id.clone()), ("data-part", part.clone()),
+        ("class", "side-line${if nested { " nested" } else { "" }}${if in_group == "child" { " child" } else { "" }}"), ("id", "side-$id"), ("data-thread", id.clone()), ("data-part", part.clone()), ("data-mark", stamp_of(t)),
         ("data-group", if in_group == "child" { "" } else { in_group.clone() }), ("data-project", t.project.clone()), ("data-state", s.tone.word()), ("data-menu", "/menu/t/$id"), ("data-card", "/card/t/$id"),
     ])
     let tall = !v.row.top.is_empty() || !v.row.bottom.is_empty() || (v.tall && v.by_project)
