@@ -532,11 +532,13 @@
     const now = () => { const mid = scroller.scrollTop + scroller.clientHeight / 3; let i = sheets.findIndex(s => s.offsetTop + s.offsetHeight > mid); return i < 0 ? sheets.length - 1 : i }
     const tell = () => { page.textContent = `Page ${now() + 1} of ${doc.numPages}, ${Math.round(scale * 100)}%` }
     const fit = () => Math.max(.1, (scroller.clientWidth - 24) / Math.max(...sizes.slice(0, 50).map(s => s.w)))
+    let laid = false
     function lay() {
-      const i = now(), part = sheets[i].offsetHeight ? (scroller.scrollTop - sheets[i].offsetTop) / sheets[i].offsetHeight : 0
+      const i = laid ? now() : 0, part = sheets[i].offsetHeight ? (scroller.scrollTop - sheets[i].offsetTop) / sheets[i].offsetHeight : 0
       scale = zoom || Math.min(fit(), 3)
       for (const [k, s] of sheets.entries()) { s.style.width = sizes[k].w * scale + 'px'; s.style.height = sizes[k].h * scale + 'px'; s.dataset.drawn = '' }
-      scroller.scrollTop = sheets[i].offsetTop + part * sheets[i].offsetHeight
+      scroller.scrollTop = laid ? sheets[i].offsetTop + part * sheets[i].offsetHeight : 0
+      laid = true
       draw()
     }
     async function drawPage(i) {
@@ -558,7 +560,7 @@
       marks(i, text)
       for (const a of await p.getAnnotations()) {
         if (a.subtype !== 'Link' || !(a.url || a.dest)) continue
-        const [x1, y1, x2, y2] = view.convertToViewportRectangle(a.rect), place = `left: ${Math.min(x1, x2)}px; top: ${Math.min(y1, y2)}px; width: ${Math.abs(x2 - x1)}px; height: ${Math.abs(y2 - y1)}px`
+        const [x1, y1] = view.convertToViewportPoint(a.rect[0], a.rect[1]), [x2, y2] = view.convertToViewportPoint(a.rect[2], a.rect[3]), place = `left: ${Math.min(x1, x2)}px; top: ${Math.min(y1, y2)}px; width: ${Math.abs(x2 - x1)}px; height: ${Math.abs(y2 - y1)}px`
         // Only addresses of the web, in a tab of their own.
         if (a.url && /^https?:\/\//i.test(a.url)) sheet.append(el('a', { c: 'pdf.link', class: 'pdf-link', style: place, href: a.url, target: '_blank', rel: 'noopener noreferrer', title: a.url, 'aria-label': a.url }))
         else if (a.dest) sheet.append(el('button', { c: 'pdf.jump', class: 'pdf-link', style: place, 'aria-label': 'Go to the place in this file', onclick: async () => {
