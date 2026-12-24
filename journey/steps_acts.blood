@@ -106,7 +106,13 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.fill("composer.text", "Count the lamps")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let first = b.words_of("location.pathname.split('/').at(-1)")?
-    b.click_for("thread.stop", .Sends("/stop"))?
+    b.wait_for("it runs", "!!document.querySelector('[data-c=\"thread.stop\"]')")?
+    // Escape belongs first to what is open.
+    b.press("Control+k")?
+    b.press("Escape")?
+    b.wait_for("the palette is closed and the model goes on", "!document.querySelector('#palette').open && !!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.press("Escape")?
+    b.wait_for("Escape stopped it", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.open("${w.origin}/p/$project")?
     for go in [("Control+Shift+m", "composer.model"), ("Control+Shift+e", "composer.effort"), ("Control+Shift+a", "composer.mode"), ("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
         b.press(go.0)?
@@ -169,6 +175,8 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
     b.wait_for("settled", "document.querySelector('#side-th_act_03')?.dataset.part !== 'active'")?
+    // Stopping is in the step with the choices of the composer, and the link in the one before.
+    b.proves("t3.keys.thread-actions")
 
     b.step("Open the folder in the editor")?
     b.open("${w.origin}/t/th_act_shell")?
@@ -263,8 +271,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("this one is first", "$first === '$dock'")?
     take_action(mut b, "Clone a repository as a project")?
     at_page(mut b, "/p")?
-    b.wait_for("the field for its address has the focus", "document.activeElement.dataset.c === 'project.url'")?
-    unfocus(mut b)?
+    b.wait_for("the form for a clone", "location.search === '?add=clone' && !!document.querySelector('#main form [data-c=\"clone.address\"]')")?
     for go in [("Pull requests", "/pulls"), ("Issues", "/issues"), ("Forwarded ports", "/ports"), ("Usage", "/settings/usage"), ("Settings · Workflows", "/settings/flows"), ("Settings", "/settings")] {
         b.press("Control+k")?
         b.fill("palette.search", go.0.clone())?

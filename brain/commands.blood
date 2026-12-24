@@ -77,7 +77,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "project.next", group: "Navigation", name: "Next project", keys: [("alt+arrowdown", "!terminalFocus && !editableFocus")], act: "run:project:1", sign: "folder/teal" },
         Command { id: "project.previous", group: "Navigation", name: "Project before", keys: [("alt+arrowup", "!terminalFocus && !editableFocus")], act: "run:project:-1", sign: "folder/teal" },
         Command { id: "project.new", group: "Navigation", name: "New project", act: "go:/p", words: "add repository", sign: "plus/teal" },
-        Command { id: "project.clone", group: "Navigation", name: "Clone a repository as a project", act: "run:cloneProject", words: "git add new", sign: "fork/teal" },
+        Command { id: "project.clone", group: "Navigation", name: "Clone a repository as a project", act: "go:/p?add=clone", words: "git add new", sign: "fork/teal" },
         Command { id: "project.pin", group: "Navigation", name: "Pin or unpin this project", act: "run:pinProject", words: "top menu", sign: "pin/teal" },
 
         Command { id: "chat.new", group: "Threads", name: "New thread", keys: [("mod+n", FREE), ("mod+shift+o", FREE)], act: "run:new", words: "chat conversation", sign: "chat/blue" },

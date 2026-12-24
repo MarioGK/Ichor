@@ -322,11 +322,6 @@
     const stay = !!document.querySelector('#queue .queued')
     return sent(() => { if (!stay) run.thread(1) })
   }
-  // The address is the only thing that a clone needs, so its field has the focus.
-  run.cloneProject = async () => {
-    await noe.visit('/p')
-    document.querySelector('[data-c="project.url"]')?.focus()
-  }
   const project = () => byId('main')?.dataset.project || ''
   run.pinProject = () => { noe.post(`/side/project/${project()}/pin`) }
   run.pinProject.can = () => !!project()

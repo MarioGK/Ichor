@@ -99,6 +99,15 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.press("Escape")?
     b.wait_for("Escape stops the model", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 
+    b.step("Put a draft aside with a key, and take it back with the same one")?
+    b.fill("composer.text", "A word about cedars, for later")?
+    b.press("Control+s")?
+    b.see("The draft is put aside.", "#toasts")?
+    b.wait_for("the field is empty", "document.querySelector('#composer [name=text]').value === ''")?
+    b.press("Control+s")?
+    b.wait_for("the draft is back", "document.querySelector('#composer [name=text]').value === 'A word about cedars, for later'")?
+    b.fill("composer.text", "")?
+
     b.step("Start threads in the background, and go on to a new or the next one")?
     b.click_for("side.new", .Text("What should happen?"))?
     b.choose("composer.model", "claude/$model")?
@@ -125,4 +134,5 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.wait_for("the next thread", "/^\\/t\\/th_/.test(location.pathname) && location.pathname !== '$one'")?
     b.open("${w.origin}$one")?
     b.see("four", "#turns .it .md")?
+    b.proves("t3.keys.composer-send")
 }
