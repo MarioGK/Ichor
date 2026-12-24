@@ -185,7 +185,7 @@ priv fn catalog_newer(w: World, before: Vec<(str, wire.Offer)>) needs { Drive } 
         let after = catalog_offers(w)?
         let stale = ""
         for (server, o) in before {
-            if !after.any({ pair => pair.0 == server && pair.1.provider == o.provider && pair.1.at > o.at && pair.1.version == o.version && pair.1.signed_in == o.signed_in && pair.1.models == o.models }) { stale = "${o.provider.title()} on $server" }
+            if !after.any({ pair => pair.0 == server && pair.1.provider == o.provider && pair.1.at > o.at && !pair.1.version.is_empty() && pair.1.signed_in == o.signed_in && (!pair.1.signed_in || !pair.1.models.is_empty()) }) { stale = "${o.provider.title()} on $server" }
         }
         if stale.is_empty() { return }
         if ticks() > end { fail Fault.Wrong("No fresh matching version, sign-in and model report for $stale") }

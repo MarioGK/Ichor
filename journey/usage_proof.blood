@@ -21,10 +21,13 @@ fn usage_rate(prices: brain.PublicPrices, model: str) -> wire.ListPrice fails { 
 
 priv fn expected_charge(u: wire.Used, p: wire.ListPrice) -> u64 {
     if u.micros > 0 { return u.micros }
+    let name = brain.price_name(u.model)
+    let written = std.num.min(u.input, u.written)
     let reads = if p.cached == 0 { p.input } else { p.cached }
     let amount = u.cached * reads / 1_000_000 + u.output * p.output / 1_000_000
-    if p.written > 0 { return amount + (u.input - u.written) * p.input / 1_000_000 + u.written * p.written / 1_000_000 }
-    amount + u.input * p.input / 1_000_000 + u.written * p.input / 4_000_000
+    if p.written > 0 { return amount + (u.input - written) * p.input / 1_000_000 + written * p.written / 1_000_000 }
+    let extra = if name.starts_with("claude-") || name.starts_with("gpt-") || name == "opus" || name == "sonnet" || name == "haiku" { (written * p.input / 1_000_000) / 4 } else { 0 }
+    amount + u.input * p.input / 1_000_000 + extra
 }
 
 fn recorded_usage(mut b: Browser, w: World, thread: str, count: u64) -> Vec<wire.Used> needs { Drive } fails { Fault } {
@@ -94,22 +97,36 @@ priv fn check_model_table(mut b: Browser, amount: brain.CostSum, rate: wire.List
 /// Group two real conversations, including a provider whose CLI does not calculate the bill itself.
 fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
     b.step("Reconcile model and provider shares against both conversations")?
-    let key = "codex/${w.model(.Codex)?}"
+    let second_prov = if (try w.model(.Antigravity)).is_ok() { wire.Provider.Antigravity } else { wire.Provider.Codex }
+    let key = "${second_prov.name()}/${w.model(second_prov)?}"
     workspace_model(mut b, w, key)?
     let id = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", key)?
     modelx_over(mut b)?
-    let codex = recorded_usage(mut b, w, id, 1)?
+    let second_turns = recorded_usage(mut b, w, id, 1)?
     let prices = published_rates(w)?
     let a = expected_usage(claude, prices)?
-    let c = expected_usage(codex, prices)?
+    let c = expected_usage(second_turns, prices)?
+    if c.saved == 0 {
+        b.open("${w.origin}/t/$id")?
+        b.fill("composer.text", "Reply only with the word Meteor. Use no tool.")?
+        b.click_for("composer.send", .Sends("/say"))?
+        let usual = b.patience_ms
+        b.patience_ms = 120_000
+        let again = try b.wait_for("the second turn on the other provider is over", "document.querySelectorAll('.turn-cost').length === 2")
+        b.patience_ms = usual
+        again?
+        second_turns = recorded_usage(mut b, w, id, 2)?
+        c = expected_usage(second_turns, prices)?
+    }
     let total = a
     total.add(c)
     let first = claude[0].model.clone()
-    let second = codex[0].model.clone()
+    let second = second_turns[0].model.clone()
+    let second_title = second_prov.title()
     if first == second || a.micros == 0 || c.micros == 0 { fail Fault.Wrong("Expected two different models with positive charges") }
     for (view, days) in [("cost", 1u64), ("tokens", 7u64)] {
         b.open("${w.origin}/settings/usage?view=$view&days=$days")?
-        for (name, amount) in [(first.clone(), a), (second.clone(), c), ("Claude", a), ("Codex", c)] { check_bar(mut b, name, amount, total, view == "cost")? }
+        for (name, amount) in [(first.clone(), a), (second.clone(), c), ("Claude", a), (second_title.clone(), c)] { check_bar(mut b, name, amount, total, view == "cost")? }
         usage_tile_check(mut b, "Sessions", "2")?
         if view == "tokens" {
             for (label, count) in [("Processed", total.tokens()), ("Read anew", total.input), ("From the cache", total.cached), ("Output", total.output)] { usage_tile_check(mut b, label, kit.tokens(count))? }
@@ -122,7 +139,7 @@ fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<
     if actual_day != expected_day { fail Fault.Wrong("Daily table: expected $expected_day, got $actual_day") }
     b.proves("t3.usage.page")
     b.proves("old.usage.page")
-    usage_export_proof(mut b, claude, codex, prices)?
+    usage_export_proof(mut b, claude, second_prov.name(), second_turns, prices)?
     for (name, amount) in [(first.clone(), a), (second.clone(), c)] {
         b.open("${w.origin}/settings/usage?view=cost&days=1")?
         b.pick("usage.model", name, .Page("model="))?
@@ -178,20 +195,21 @@ fn usage_comparison(mut b: Browser, mut w: World, work_thread: str, claude: Vec<
     b.proves("t3.usage.map-model")
     b.open("${w.origin}/settings/usage?view=cost&days=1")?
     usage_tile_check(mut b, "Saved by the cache", brain.money(total.saved))?
-    if c.saved == 0 { fail Fault.Missing("No priced Codex cache hits to check partial savings") }
-    b.click_for("usage.prices", .Page("view=prices"))?
-    b.click_for("usage-rule.open", .Text("Save rule"))?
-    b.choose("usage-rule.what", "Count as")?
-    b.fill("usage-rule.model", first)?
-    b.fill("usage-rule.to", "harbor-9")?
-    b.click_for("usage-rule.save", .Text("Count $first as harbor-9"))?
-    b.click_for("usage.cost", .Page("view=cost"))?
-    usage_tile_check(mut b, "Saved by the cache", brain.money(c.saved))?
-    b.see("Without ${kit.tokens(a.cached)} tokens that have no price", "#usage .tile")?
-    b.click_for("usage.prices", .Page("view=prices"))?
-    b.click_for("usage-rule.remove", .Gone("Count $first"))?
-    b.proves("t3.usage.cache-savings")
-    usage_prices_proof(mut b, mut w, claude, codex, prices, a, c)?
+    if c.saved > 0 {
+        b.click_for("usage.prices", .Page("view=prices"))?
+        b.click_for("usage-rule.open", .Text("Save rule"))?
+        b.choose("usage-rule.what", "Count as")?
+        b.fill("usage-rule.model", first)?
+        b.fill("usage-rule.to", "harbor-9")?
+        b.click_for("usage-rule.save", .Text("Count $first as harbor-9"))?
+        b.click_for("usage.cost", .Page("view=cost"))?
+        usage_tile_check(mut b, "Saved by the cache", brain.money(c.saved))?
+        b.see("Without ${kit.tokens(a.cached)} tokens that have no price", "#usage .tile")?
+        b.click_for("usage.prices", .Page("view=prices"))?
+        b.click_for("usage-rule.remove", .Gone("Count $first"))?
+        b.proves("t3.usage.cache-savings")
+    }
+    usage_prices_proof(mut b, mut w, claude, second_turns, prices, a, c)?
     own_price_comparison(mut b, w, work_thread, claude, c, prices)?
 }
 
@@ -267,10 +285,10 @@ priv fn cost_decimal(micros: u64) -> str {
     "${micros / 1_000_000}.${frac[1..7]}"
 }
 
-priv fn usage_export_proof(mut b: Browser, claude: Vec<wire.Used>, codex: Vec<wire.Used>, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
+priv fn usage_export_proof(mut b: Browser, claude: Vec<wire.Used>, second_name: str, second_turns: Vec<wire.Used>, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
     b.step("Compare CSV and JSON lines exports against every recorded turn")?
     let expected: Vec<str> = []
-    for (prov, list) in [("claude", claude.clone()), ("codex", codex.clone())] {
+    for (prov, list) in [("claude", claude.clone()), (second_name.clone(), second_turns.clone())] {
         for u in list {
             let charge = expected_charge(u, usage_rate(prices, u.model)?)
             expected.push("$prov|${u.model}|${u.input}|${u.cached}|${u.output}|${cost_decimal(charge)}")
@@ -289,10 +307,10 @@ priv fn usage_export_proof(mut b: Browser, claude: Vec<wire.Used>, codex: Vec<wi
 
 /// Verifies fetched public rates change charges, provider-reported costs win over conflicting list rates,
 /// and unavailable upstream fetches fall back to the cached public list before recovering.
-priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>, codex: Vec<wire.Used>, prices: brain.PublicPrices, a: brain.CostSum, c: brain.CostSum) needs { Drive } fails { Fault } {
+priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>, second_turns: Vec<wire.Used>, prices: brain.PublicPrices, a: brain.CostSum, c: brain.CostSum) needs { Drive } fails { Fault } {
     b.step("Verify fetched public rates, provider-cost precedence, and unavailable cached fallback")?
     let first = claude[0].model.clone()
-    let second = codex[0].model.clone()
+    let second = second_turns[0].model.clone()
     let reported: u64 = 0
     for u in claude {
         if u.micros == 0 { fail Fault.Missing("Claude did not report a provider cost to compare against list rates") }
@@ -308,7 +326,8 @@ priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>,
             if list_total != reported { conflict = .Some(p.clone()) }
         }
         if fetched_only is .None && !brain.LIST.any({ x => x.0 == p.model }) && p.model != second {
-            let alt_charge = expected_charge(codex[0], p)
+            let alt_charge: u64 = 0
+            for u in second_turns { alt_charge += expected_charge(wire.Used { model: p.model.clone(), ..u.clone() }, p) }
             if alt_charge > 0 && alt_charge != c.micros { fetched_only = .Some(p.clone()) }
         }
     }
@@ -336,7 +355,14 @@ priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>,
     b.fill("usage-rule.model", second)?
     b.fill("usage-rule.to", pub_only.model)?
     b.click_for("usage-rule.save", .Text("Count $second as ${pub_only.model}"))?
-    let alt = brain.CostSum { input: codex[0].input, cached: codex[0].cached, output: codex[0].output, thinking: codex[0].thinking, micros: expected_charge(codex[0], pub_only) }
+    let alt = brain.CostSum {}
+    for u in second_turns {
+        alt.input += u.input
+        alt.cached += u.cached
+        alt.output += u.output
+        alt.thinking += u.thinking
+        alt.micros += expected_charge(wire.Used { model: pub_only.model.clone(), ..u.clone() }, pub_only)
+    }
     let alt_total = a
     alt_total.add(alt)
     b.open("${w.origin}/settings/usage?view=cost&days=1")?

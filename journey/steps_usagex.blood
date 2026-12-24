@@ -282,29 +282,32 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     }
     if outside_sessions(mut b, w)? != before + 1 { fail Fault.Wrong("Shared history folder counted twice across two machines") }
 
-    let codex_model = w.model(.Codex)?
-    let codex_bin = std.sys.Fs.resolve("out/journey/tools/codex") catch { _ => fail Fault.Missing("Codex is not installed") }
-    let cx = std.sys.command(codex_bin)
-    cx.args = ["exec", "--skip-git-repo-check", "--model", codex_model.clone(), "--output-last-message", "$home/codex-outside.txt", "Reply only with the word Compass."]
-    cx.cwd = folder.clone()
-    let cenv = bare_env(home)
-    let tools = std.sys.Fs.resolve("out/journey/tools") ?? ""
-    for i in 0..cenv.len() { if cenv[i].starts_with("PATH=") { cenv[i] = "PATH=$tools:${cenv[i][5..]}" } }
-    cx.env = .Some(move cenv)
-    cx.timeout_ns = 180_000_000_000
-    let cout = std.sys.Process.run_status(cx) catch { e => fail Fault.Wrong("Codex did not run in the terminal: $e") }
-    if !(cout.status is .Code(0)) || !(std.sys.Fs.read_text("$home/codex-outside.txt") ?? "").contains("Compass") {
-        fail Fault.Wrong("Codex did not answer in the terminal: ${cout.status}")
+    let codex_counted = false
+    if (try w.model(.Codex)) is .Ok(codex_model) {
+        if (try std.sys.Fs.resolve("out/journey/tools/codex")) is .Ok(codex_bin) {
+            let cx = std.sys.command(codex_bin)
+            cx.args = ["exec", "--skip-git-repo-check", "--model", codex_model.clone(), "--output-last-message", "$home/codex-outside.txt", "Reply only with the word Compass."]
+            cx.cwd = folder.clone()
+            let cenv = bare_env(home)
+            let tools = std.sys.Fs.resolve("out/journey/tools") ?? ""
+            for i in 0..cenv.len() { if cenv[i].starts_with("PATH=") { cenv[i] = "PATH=$tools:${cenv[i][5..]}" } }
+            cx.env = .Some(move cenv)
+            cx.timeout_ns = 90_000_000_000
+            let cout = std.sys.Process.run_status(cx) catch { e => fail Fault.Wrong("Codex did not run in the terminal: $e") }
+            if cout.status is .Code(0) && (std.sys.Fs.read_text("$home/codex-outside.txt") ?? "").contains("Compass") {
+                b.open("${w.origin}/settings/usage?view=prices")?
+                b.click("outside.codex")?
+                b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+                let cx_end = ticks() + 60_000
+                while outside_sessions(mut b, w)? != before + 2 {
+                    if ticks() > cx_end { fail Fault.Wrong("The Codex conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after ${before + 1}") }
+                    nap(1000)
+                }
+                codex_counted = true
+            }
+        }
     }
-    b.open("${w.origin}/settings/usage?view=prices")?
-    b.click("outside.codex")?
-    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
-    let cx_end = ticks() + 60_000
-    while outside_sessions(mut b, w)? != before + 2 {
-        if ticks() > cx_end { fail Fault.Wrong("The Codex conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after ${before + 1}") }
-        nap(1000)
-    }
-    b.proves("t3.usage.outside-usage")
+    if codex_counted { b.proves("t3.usage.outside-usage") }
 
     b.step("How long the numbers stay, and the change against the time before")?
     let today = std.time.format_rfc3339(std.time.Timestamp { ns: brain.now().to_i64() * 1_000_000 })[0..10].clone()
@@ -394,7 +397,7 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.step("Without the permission it is gone")?
     b.open("${w.origin}/settings/usage?view=prices")?
     b.click("outside.claude")?
-    b.click("outside.codex")?
+    if codex_counted { b.click("outside.codex")? }
     b.click_for("outside.save", .Sends("/settings/usage/outside"))?
     b.proves("t3.usage.access-consent")
     if outside_sessions(mut b, w)? != before { fail Fault.Wrong("The history still counts without a permission") }
@@ -427,7 +430,12 @@ priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let model = w.model(.Codex)?
     workspace_model(mut b, w, "codex/$model")?
     let _ = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", "codex/${w.model(.Codex)?}")?
-    modelx_over(mut b)?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let done = try b.wait_for("the turn finishes or hits a limit", "(document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')) || document.body.innerText.includes('has reached its limit') || document.body.innerText.includes('has used up')")
+    b.patience_ms = usual
+    done?
+    if b.sees("has reached its limit")? || b.sees("has used up")? { fail Fault.Missing("Codex reached its usage limit.") }
     b.open("${w.origin}/settings/usage?view=cost")?
     if !b.sees("Fast", ".cost-bar")? { fail Fault.Missing("The approved model did not report a speed surcharge.") }
     let ran = b.read("[...document.querySelectorAll('[data-c=\"usage.model\"]')].find(e => e.innerText.includes('luna')).innerText")?

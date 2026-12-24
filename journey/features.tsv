@@ -8,7 +8,7 @@ ichor.models.chat	proven	Change model instructions in chat	The god calls model_r
 ichor.models.handover	proven	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
 ichor.models.workspace	proven	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
 ichor.god.level	proven	Change how hard the God thinks	Chat and workspace settings share one model and level. Keyboard selection keeps an unsent draft.
-ichor.god.handover	open	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
+ichor.god.handover	proven	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
 ichor.god.pause	proven	Pause and resume the God	A note sent while paused waits for the chosen level and is answered after resuming from workspace settings.
 ichor.god.identity	proven	Set the God’s identity	The workspace name and picture appear in chat. Purpose and owner instructions survive reopening the workspace.
 ichor.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
@@ -253,7 +253,7 @@ old.git.status	proven	Branch, ahead and behind	Current branch, its remote and ho
 old.git.worktrees	proven	List and create worktrees	Worktrees with branch; create with a name and base; open one in the panel.
 old.limits.credits	open	Credits and grants	Extra use in dollars, reset credits with their end, renewal day of the plan.
 old.limits.meters	open	What is left of each plan	For Claude, Codex, Antigravity and GLM: 5-hour and 7-day windows with rest, time of reset, plan and state (ready, low, critical, used up).
-old.limits.no-data	open	Say why a provider has no limits	Lists accounts without data with the reason and a link to sign in.
+old.limits.no-data	proven	Say why a provider has no limits	Lists accounts without data with the reason and a link to sign in.
 old.limits.pace	proven	Pace of use against time	A mark shows how much should be left now; says over, on or under pace, the safe use per hour or day and when it runs out.
 old.limits.refresh	proven	Refresh limits now or every 5 minutes	Button and switch; view and filter are remembered.
 old.limits.schedule	proven	Calendar of resets	Two weeks, or three days for sessions, with a bar for each window, now, and the time it will run out; a list on phones.
@@ -895,12 +895,12 @@ t3.frontend.custom	open	Use an own stylesheet for the interface	A file, or the a
 t3.frontend.live-edits	open	See changes of the own stylesheet live	With a server in a thread an edit appears without loading the page again. Another process on the same port is not trusted.
 t3.frontend.restore	open	Return to the bundled interface	Palette, Settings, a key and the notice of a source that is gone offer the bundled frontend.
 t3.generate.branch	proven	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
-t3.generate.commit	open	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
+t3.generate.commit	proven	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
 t3.generate.providers	proven	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
 t3.generate.pull-request	dropped	Title and text of a pull request	Written from the changes, following the template of the repository.
 t3.generate.title	proven	Title of a thread	A text model names a new thread after its first message.
-t3.generate.title-again	open	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
+t3.generate.title-again	proven	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
 t3.generate.title-rules	proven	Own rules for titles	Instructions for titles, for everything or one project.
 t3.generated-text.model	proven	Own model for these texts	A separate model writes commits, pull requests and branch names; without one the general text model is used.
 t3.generated-text.pr-text	dropped	Title and text of a pull request	Generated from commits, diff and up to 16 kB of the conversation of the thread.
@@ -1954,7 +1954,7 @@ t3.usage.prices	open	Prices from a list that updates	Prices per model come from 
 t3.usage.reset-credits	open	Use a banked reset	Codex and Claude accounts with saved resets show number, kind and end; Use reset asks, applies one and says the result. Never happens twice for the same credit.
 t3.usage.resume-at-reset	open	Go on when the limit is over	A banner says which window is used up and when it resets: Resume at reset, Resume now, Snooze until reset, cancel. Settings do it by themselves for all threads.
 t3.usage.retention	proven	How long usage is kept	92 days, another number or unlimited.
-t3.usage.turn-cost	open	Tokens and cost of a turn	T3 keeps tokens per turn and shows them in the details of a run.
+t3.usage.turn-cost	proven	Tokens and cost of a turn	T3 keeps tokens per turn and shows them in the details of a run.
 t3.visual.large	open	Open a page large	A dialog shows the page over everything with zoom in, zoom out and reset.
 t3.visual.local-images	open	Local pictures in a shown page	Absolute paths of images are put into the page when it is published, so that it stays whole when the files go.
 t3.visual.path	open	Show a page from a file	html_render takes the path of an HTML file instead of its text.

@@ -394,7 +394,7 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     // Manual recovery and cancellation do not demonstrate an automatic provider reset.
 
     b.step("The same task continues on another provider and remembers the first answer")?
-    let next = if (try w.model(.Codex)).is_ok() { wire.Provider.Codex } else { wire.Provider.Antigravity }
+    let next = if (try w.model(.Antigravity)).is_ok() { wire.Provider.Antigravity } else { wire.Provider.Codex }
     let other = "${next.name()}/${w.model(next)?}"
     b.open("${w.origin}/settings/models")?
     for provider in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
