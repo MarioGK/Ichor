@@ -34,14 +34,16 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
     if ids.len() > 1 { return .Some(w.many_menu(q, ids, sent)) }
     let list: Vec<kit.Choice> = []
     let away = t.is_archived()
+    // The page only knows by the address of a line whether somebody may use it, and these two have none.
+    let closed = if q.can("threads.write") { "" } else { "You can only read here." }
     if !away {
         list.push(if t.is_pinned() { kit.Choice { control: "thread.unpin", label: "Unpin", sign: "pin", note: w.key_note(q.user, "thread.pin"), act: sure(w.asks_first(q.session, "unpin"), "/threads/unpin", "Unpin this thread?") } } else { kit.Choice { control: "thread.pin", label: "Pin", sign: "pin", note: "Ctrl Shift P", act: .Post("/threads/pin") } })
-        list.push(if t.is_asleep() { kit.Choice { control: "thread.wake", label: "Wake", sign: "moon", note: left_words(t.stand.until, now()), act: .Post("/threads/wake") } } else { kit.Choice { control: "thread.snooze", label: "Snooze", sign: "moon", act: .Menu("$here/snooze"), off: w.no_step(t, .Snooze(0)) } })
+        list.push(if t.is_asleep() { kit.Choice { control: "thread.wake", label: "Wake", sign: "moon", note: left_words(t.stand.until, now()), act: .Post("/threads/wake") } } else { kit.Choice { control: "thread.snooze", label: "Snooze", sign: "moon", act: .Menu("$here/snooze"), off: if closed.is_empty() { w.no_step(t, .Snooze(0)) } else { closed.clone() } } })
         list.push(if t.settled { kit.Choice { control: "thread.reopen", label: "Open again", sign: "undo", note: w.key_note(q.user, "thread.settle"), act: .Post("/threads/open") } } else { kit.Choice { control: "thread.settle", label: "Settle", sign: "check", note: "Ctrl Shift S", act: .Post("/threads/settle") } })
         list.push(if t.unread { kit.Choice { control: "thread.read", label: "Mark as read", sign: "mail", act: .Post("/threads/read") } } else { kit.Choice { control: "thread.unread", label: "Mark as new", sign: "mail", act: .Post("/threads/unread"), off: w.no_step(t, .Unread) } })
         if t.stand.fresh { list.push(kit.Choice { control: "thread.fresh-off", label: "Hide \"Woke from snooze\"", sign: "x", act: .Post("/threads/read") }) }
     }
-    list.push(kit.Choice { control: "thread.rename-here", label: "Rename", sign: "edit", act: .Here("noe.side.rename('$id')"), apart: !away })
+    list.push(kit.Choice { control: "thread.rename-here", label: "Rename", sign: "edit", act: .Here("noe.side.rename('$id')"), off: closed.clone(), apart: !away })
     if !away {
         list.push(kit.Choice { control: "thread.retitle-here", label: if w.seen.contains("retitle:$id") { "Looking for a title…" } else { "Find a new title" }, sign: "spark", act: .Post("/t/$id/retitle"), off: if w.seen.contains("retitle:$id") { "A model is already looking for a title." } else { "" } })
         if w.groups_on(t.workspace) {

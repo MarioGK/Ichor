@@ -241,7 +241,12 @@ pub fn World.todo_of(w: World, thread: str) -> Vec<Todo> {
         let .Some(i) = w.items.find(id) else { continue }
         if i.kind != .Tool || i.input.is_empty() { continue }
         let name = std.text.lower(i.tool)
-        if name == "todowrite" || name == "update_plan" || name == "todo_write" {
+        // How the agents hand it on today, whatever the provider calls it. The others are in older threads.
+        if i.tool == wire.STEPS {
+            let steps = std.json.decode<Vec<wire.Step>>(i.input) catch { _ => continue }
+            out = []
+            for s in steps { out.push(Todo { text: s.text.clone(), state: match s.state { .Done => "completed", .Now => "in_progress", .Later => "pending" } }) }
+        } else if name == "todowrite" || name == "update_plan" || name == "todo_write" {
             let v = std.json.Value.parse(i.input) catch { _ => continue }
             let list = if v.get_view("todos").is_some() { jpart(v, "todos") } else { jpart(v, "plan") }
             out = jeach(list, { x => Todo { text: if jtext(x, "content").is_empty() { jtext(x, "step") } else { jtext(x, "content") }, state: jtext(x, "status") } })

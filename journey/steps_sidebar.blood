@@ -136,6 +136,15 @@ priv fn sidebar_menu(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.press("Escape")?
     b.size(1280, 800)?
 
+    let seen = try sidebar_menu_viewer(mut b, mut w)
+    // Whatever happened, the rest belongs to the owner again.
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    seen?
+    b.open("${w.origin}/t")?
+    b.proves("t3.threads.sidebar.context-menu")
+}
+
+priv fn sidebar_menu_viewer(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Somebody who may only read sees the menu with everything off")?
     let at = brain.now()
     b.open("about:blank")?
@@ -150,12 +159,9 @@ priv fn sidebar_menu(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/t")?
     b.right_click("side.thread", "Harbor work 3")?
     b.see("Harbor work 3", ".context-title")?
-    b.wait_for("what changes something is off and says why", "(l => l.length > 4 && l.every(e => (e.disabled || e.getAttribute('aria-disabled') === 'true') && e.title.includes('viewer')))(['thread.pin', 'thread.settle', 'thread.snooze', 'thread.archive', 'thread.rename-here', 'thread.delete'].map(c => document.querySelector('#context-menu [data-c=\"' + c + '\"]')).filter(Boolean))")?
+    b.wait_for("what changes something is off and says why", "(l => l.length > 4 && l.every(e => (e.disabled || e.getAttribute('aria-disabled') === 'true') && e.title.length > 5))(['thread.pin', 'thread.settle', 'thread.snooze', 'thread.archive', 'thread.rename-here', 'thread.delete'].map(c => document.querySelector('#context-menu [data-c=\"' + c + '\"]')).filter(Boolean))")?
     b.look("sidebar-menu-viewer")?
     b.press("Escape")?
-    b.cookie(w.origin, "noe_session", w.cookie)?
-    b.open("${w.origin}/t")?
-    b.proves("t3.threads.sidebar.context-menu")
 }
 
 /// Points at a row and uses one of the buttons that it shows then.

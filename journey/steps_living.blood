@@ -31,6 +31,7 @@ pub fn living_begin(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if b.read("[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('$name') && e.innerText.includes('Resume')) ? 'yes' : ''")? == "yes" { b.pick("fleet.pause", name, .Any)? }
     }
     b.wait_for("both servers work", "!document.querySelector('#fleet').innerText.includes('Resume')")?
+    render_models(mut b, w)?
 }
 
 pub fn living_titles(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -199,8 +200,11 @@ pub fn living_wake(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     row_word(mut b, "th_card_c", "Idle")?
 
     b.step("A message wakes it, its own answer does not, and a question does")?
-    let birch = live_thread(mut b, w, "Run the shell command: sleep 6. Then reply with only the word birch.")?
+    let birch = live_thread(mut b, w, "Run the shell command: sleep 15. Then reply with only the word birch.")?
     b.see("Working", "#head")?
+    b.patience_ms = 30_000
+    b.wait_for("it has its title", "(n => n && !n.startsWith('Run the shell') && !document.querySelector('#side-$birch .retitling'))(document.querySelector('#side-$birch .name')?.textContent)")?
+    b.patience_ms = 15_000
     let name = b.read("document.querySelector('#side-$birch .name').textContent")?
     from_menu(mut b, name, "thread.snooze", .Text("Until you wake it"))?
     b.click_for("snooze.always", .Text("Snoozed until you wake it"))?

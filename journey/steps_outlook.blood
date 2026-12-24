@@ -12,10 +12,8 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     live_end(mut b)?
     b.wait_for("its own conversation settles at the end of the turn", "document.querySelector('#head').dataset.part === 'settled'")?
     b.wait_for("the other one is pinned", "document.querySelector('#side-th_card_b')?.dataset.part === 'pinned'")?
-    unfold(mut b, "Snoozed", "snoozed")?
-    b.wait_for("the next one sleeps", "document.querySelector('#side-th_harbor_9')?.dataset.part === 'snoozed'")?
-    unfold(mut b, "Settled", "settled")?
-    b.wait_for("one is settled", "document.querySelector('#side-th_harbor_6')?.dataset.part === 'settled'")?
+    settlepull_part(mut b, "harbor_9", "snoozed")?
+    settlepull_part(mut b, "harbor_6", "settled")?
     b.open("${w.origin}/settings/archive")?
     b.see("Orchard work 2", "archive.open")?
     b.open("${w.origin}/t/$own")?
@@ -24,7 +22,8 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("UNDONE", "#turns .it .md")?
     b.patience_ms = 60_000
     b.see("Card of the model", "side.thread")?
-    b.wait_for("all of them are open again", "['th_card_b', 'th_harbor_9', 'th_orchard_2', 'th_harbor_6'].every(id => document.querySelector('#side-' + id)?.dataset.part === 'active')")?
+    // Some of them are behind "Show more" in the list, so their own pages are asked.
+    for id in ["card_b", "harbor_9", "orchard_2", "harbor_6"] { settlepull_part(mut b, id, "active")? }
     b.wait_for("its own title was looked for", "document.querySelector('.title-said')")?
     b.patience_ms = 15_000
     b.proves("t3.threads.settle.agent-tool")
@@ -107,7 +106,7 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/t/th_sail")?
     b.press("Control+Shift+b")?
     b.see("Work server", "#details")?
-    let wanted: [(str, str); 12] = [("sideChats", "Which cloth is best"), ("context", "25% used"), ("machineLoad", "Processors"), ("gitActions", "Commit, push and compare"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "noe/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
+    let wanted: [(str, str); 10] = [("sideChats", "Which cloth is best"), ("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "noe/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
     for (item, words) in wanted { b.see(words, "[data-detail=$item]")? }
     b.gone("Memory of the model", "#details")?
     b.look("sidebar-details")?
@@ -155,6 +154,8 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("25% used", "[data-detail=context]")?
     b.pick("details.item", "Load of the server", .Any)?
     b.see("Processors", "[data-detail=machineLoad]")?
+    b.pick("details.item", "Git", .Any)?
+    b.see("Commit, push and compare", "[data-detail=gitActions]")?
     b.pick("details.item", "Server", .Any)?
     b.wait_for("the server is hidden", "!document.querySelector('[data-detail=environment]')")?
     b.click_for("details.order", .Page("/settings/list"))?
@@ -230,7 +231,7 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("The family of a thread, and the list of what its model wants to do")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
-    let own = live_thread(mut b, w, "First write a to-do list with your own tool for it: three entries, \"Wash the brushes\", \"Mix the green\" and \"Paint the door\". Mark the first one as completed and the second one as in progress. Then call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
+    let own = live_thread(mut b, w, "Call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
     b.patience_ms = 150_000
     b.see("PLANNED", "#turns .it .md")?
     b.open("${w.origin}/t/$own?panel=details")?
@@ -245,7 +246,13 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("thread.fork", .Text("(fork)"))?
     b.see("forked from", "[data-detail=lineage]")?
     b.proves("t3.threads.details.lineage")
-    b.open("${w.origin}/t/$own?panel=details")?
+
+    b.step("What a model wants to do, folded to the one that it does now")?
+    let lists = render_ask(mut b, "opencode/${w.model(.OpenCode)?}", "Write a to-do list with your tool todowrite: three entries, \"Wash the brushes\" with the status completed, \"Mix the green\" with the status in_progress and \"Paint the door\" with the status pending. Do nothing of it. Then reply only with the word PLANNED.")?
+    b.patience_ms = 150_000
+    b.see("PLANNED", "#turns .it .md")?
+    b.patience_ms = 15_000
+    b.open("$lists?panel=details")?
     b.click_for("details.choose", .Text("Details of a thread"))?
     b.pick("details.item", "To-do list", .Any)?
     b.press("Escape")?
@@ -308,7 +315,7 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("Which rope is loose?", "#asks")?
     b.patience_ms = 15_000
     b.fill("asks.text", "The left one. Reply with only the word knot.")?
-    b.click_for("asks.send", .Gone("Which rope is loose?"))?
+    b.click_for("asks.send", .Sends("/answer"))?
     open_missions(mut b)?
     b.fill("missions.goal", "Tidy the rope locker")?
     b.click_for("missions.start", .Page("/m/mi_"))?
@@ -326,7 +333,7 @@ pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
     b.open("${w.origin}/?new=1")?
-    b.choose("composer.model", "claude/$model")?
+    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
     b.choose("composer.host", "Work server")?
     b.fill("composer.text", "Run exactly this shell command once, in the foreground, and wait for it: timeout 100 sh -c 'while :; do :; done'")?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -363,6 +370,7 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Drop a file from the computer on a row")?
     living_begin(mut b, w)?
     b.open("${w.origin}/asks")?
+    b.wait_for("all rows of the threads without a project", "([...document.querySelectorAll('[data-c=\"side.more\"]')].filter(e => e.textContent.includes('Show more')).forEach(e => e.click()), !!document.querySelector('#side-th_ferry'))")?
     let file = "${w.folder}/tide-table.txt"
     std.sys.write_text(file, "High water at six\n") catch { e => fail Fault.Wrong("cannot write: $e") }
     b.drop_files(side_row("Ferry log"), [file])?

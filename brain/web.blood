@@ -484,7 +484,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let page: Option<http.SafeHtml> = .None
         let nowhere = http.HtmlBuf.new().finish()
         world.with_mutex { mut w =>
-            if first == "t" && !early { w.read_by(session, second) }
+            // Another tab of the panel is no new look: what somebody marked as new by hand stays new.
+            if first == "t" && !early && (q.asked("panel").is_empty() || !w.is_held(second)) { w.read_by(session, second) }
             if w.page(q) is .Some(p) { page = .Some(w.shell(p, q)) } else { nowhere = w.shell(nothing_here(q), q) }
         }
         match page {
