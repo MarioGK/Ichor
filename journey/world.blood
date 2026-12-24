@@ -522,7 +522,7 @@ pub fn World.age_mcp(w: World, name: str, minutes: u64) needs { Drive } fails { 
 
 /// The same for what stands in threads: messages, answers, pages and tool calls.
 pub fn World.write_items(w: World, items: Vec<brain.Item>) needs { Drive } fails { Fault } {
-    w.write_rows(items)
+    w.write_rows(items)?
 }
 
 /// The same for documents of any other kind.
