@@ -390,16 +390,8 @@
   }
   run.panelWide = size('panel-wide')
   run.panelFull = size('panel-over')
-  run.searchFiles = async () => {
-    if (!byId('panel-toggle')?.matches('a')) return false
-    if (!seen(document.querySelector('[data-c="files.search"]'))) await noe.visit('?panel=files')
-    document.querySelector('[data-c="files.search"]')?.focus()
-  }
-  run.searchFiles.can = () => !!byId('panel-toggle')?.matches('a')
   run.linkPull = () => noe.palette('', 'link-pull')
   run.linkPull.can = () => location.pathname.startsWith('/t/')
-  run.goToFile = () => noe.palette('', 'files')
-  run.goToFile.can = () => location.pathname.startsWith('/t/')
   run.workspace = async n => {
     const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
     if (!answer.ok) return

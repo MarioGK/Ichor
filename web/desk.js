@@ -492,7 +492,11 @@
   const onThread = () => !!thread() && !!byId('panel-toggle')?.dataset.open
   command('goToFile', onThread, () => openFinder('names'))
   command('searchFiles', onThread, () => openFinder('lines'))
-  command('openInEditor', () => !!desk() && !desk().dataset.path.startsWith('/'), favorite)
+  // Without the files beside the conversation it opens them first, because they know the server and the editors.
+  command('openInEditor', () => (desk() ? !desk().dataset.path.startsWith('/') : onThread()), async () => {
+    if (!desk()) await noe.visit('?panel=files')
+    return favorite()
+  })
   window.noeDesk = { toggle: toggleTree, refresh, ask, fold: async () => {
     if (open.size) open.clear()
     else for (const e of shown.get('') ?? []) if (e.folder && e.mark !== 'ignored') open.add(e.name)

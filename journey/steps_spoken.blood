@@ -4,6 +4,11 @@ namespace journey
 pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let model = w.model(.Claude)?
     b.enter(w)?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers offer Claude", CLAUDE_ON_BOTH)?
+    b.patience_ms = usual
     b.step("The open thread says its status only, until somebody wants more, and the title can begin with the status")?
     open_settings(mut b, "reading", "/settings/reading")?
     b.wait_for("status only, and the usual title", "document.querySelector('[data-c=\"reading.announce\"]').value === '' && !document.querySelector('[data-c=\"reading.title\"]').checked")?
@@ -144,3 +149,6 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.see("four", "#turns .it .md")?
     b.proves("t3.keys.composer-send")
 }
+
+/// On the page with the servers, once both have said what they can do. On a busy machine that takes a while.
+pub const CLAUDE_ON_BOTH: str = "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2"

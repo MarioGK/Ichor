@@ -56,29 +56,10 @@ pub fn World.palette_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Done
     }
     if q.at(1) == "view" { return w.keep_view(q) }
-    let files: Vec<PaletteRow> = []
-    let note = ""
-    if q.field("menu") == "files" { note = w.palette_files(mut files, q) }
-    .Draw(w.palette_matches(q, files, note).into_str())
+    .Draw(w.palette_matches(q).into_str())
 }
 
-/// The files of the open thread whose names fit, the best first.
-priv fn World.palette_files(mut w: World, mut out: Vec<PaletteRow>, q: Req) -> str needs { Change } {
-    let at = q.field("at")
-    let .Some(t) = w.threads.rows.get_cloned(if at.starts_with("/t/") { at[3..at.len()].clone() } else { "" }) else { return "Open a thread first." }
-    if t.workspace != q.workspace { return "Open a thread first." }
-    let (paths, note) = w.paths_near(t)
-    let term = plain_text(q.field("term").trim())
-    let shelf = Shelf { kind: "t", id: t.id.clone() }
-    let score: u64 = 10
-    while score > 0 && out.len() < 60 {
-        for p in paths { if fits_path(p, term) == score && out.len() < 60 { out.push(PaletteRow { control: "palette.file", name: file_name_of(p), sign: kit.file_sign(p), note: std.path.parent(p) ?? "", url: shelf.page("view", p), under: "Files" }) } }
-        score -= 1
-    }
-    note
-}
-
-priv fn World.palette_matches(w: World, q: Req, files: Vec<PaletteRow>, note: str) -> http.SafeHtml needs { std.sys.Clock } {
+priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys.Clock } {
     let typed = q.field("term").trim().clone()
     let scope = ""
     if q.field("menu").is_empty() {
@@ -95,11 +76,9 @@ priv fn World.palette_matches(w: World, q: Req, files: Vec<PaletteRow>, note: st
         if scope.is_empty() || scope == ">" { w.palette_actions(mut found, q.field("at")) }
         if scope == ":" || (scope.is_empty() && term.len() > 2) { w.settings_found(mut found, q) }
     }
-    // Files are in their order already.
-    let kept = if q.field("menu") == "files" || q.field("menu") == "link-pull" { if q.field("menu") == "files" { files.clone() } else { found.clone() } } else { rank_found(move found, term, w.visits.rows.get_cloned(q.user) ?? Visits { id: "" }, now()) }
+    let kept = if q.field("menu") == "link-pull" { found.clone() } else { rank_found(move found, term, w.visits.rows.get_cloned(q.user) ?? Visits { id: "" }, now()) }
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "matches"), ("role", "listbox"), ("aria-label", "Results")])
-    if !note.is_empty() { kit.elem(mut h, "div", [("class", "matches-title"), ("role", "status"), ("data-again", if note == "Loading files…" { "1" } else { "" })], note) }
     if scope == ":" && !term.is_empty() { kit.elem(mut h, "div", [("class", "matches-title"), ("role", "status")], if kept.len() == 1 { "1 match in Settings" } else { "${kept.len()} matches in Settings" }) }
     let under = ""
     let shown: u64 = 0

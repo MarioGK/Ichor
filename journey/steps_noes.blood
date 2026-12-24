@@ -199,13 +199,13 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.proves("t3.links.link-agent-tools")
 
     b.step("A model asks for a link, and a card lets the person decline or choose")?
-    noes_ask(mut b, w, model, "Call the Noe tool ask_for_link with the reason 'I need the machine with the big disk', then end your turn.")?
+    noes_ask(mut b, w, model, "Use the Noe tool ask_for_link (find it with t3_tool_search and run it with tool_call when needed) with the reason 'I need the machine with the big disk', then end your turn.")?
     b.see("Link another Noe?", "#asks")?
     b.see("big disk", "#asks")?
     b.look("noes-card")?
     b.click_for("link-ask.decline", .Gone("Link another Noe?"))?
     b.see("I do not want to link another Noe", "#turns .mine")?
-    noes_ask(mut b, w, model, "Call the Noe tool ask_for_link with the reason 'I need the machine with the big disk', then end your turn. When you hear that it is linked, call list_linked_noes and tell me the access that it has.")?
+    noes_ask(mut b, w, model, "Use the Noe tool ask_for_link (find it with t3_tool_search and run it with tool_call when needed) with the reason 'I need the machine with the big disk', then end your turn. When you hear that it is linked, call list_linked_noes and tell me the access that it has.")?
     b.see("Link another Noe?", "#asks")?
     let asked = b.where()?
     let more = noes_code(mut b, other, "edits")?
@@ -281,6 +281,8 @@ priv fn noes_forge(mut b: Browser, w: World, other: World, s: ForgeServer) needs
     b.press("Enter")?
     b.wait_for("it is linked", "document.querySelector('#thread-state').dataset.pull.startsWith('#1 ')")?
     b.open("${thread}?panel=linked-items")?
+    b.see("#1 bob/cellar", "#panel")?
+    b.open("${thread}?panel=prs")?
     b.see("Store the wine", "#panel")?
     let model = w.model(.Claude)?
     noes_review(mut b, w, model, s, "Corked47")?

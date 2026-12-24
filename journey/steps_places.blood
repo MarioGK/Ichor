@@ -164,7 +164,7 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
     b.press("Escape")?
     // In the order of the menu, where the project with the last work is on top.
-    let second = "document.querySelectorAll('#side a[href^=\"/p/pr_\"]')[1].getAttribute('href')"
+    let second = "[...new Set([...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href')))][1]"
     let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
     b.press("Alt+2")?
     b.wait_for("the second project", "location.pathname === $second")?

@@ -31,8 +31,11 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     ]
     w.write_more(list, said, [pull], [seen], [brain.Turn { id: "tu_act_1", thread: "th_act_03", state: .Finished, host: "ho_workers", queued: at, started: at, ended: at }])?
     w.start_brain()?
-    b.end_feature(.Ok(()))
+    b.patience_ms = 30_000
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers offer Claude again", CLAUDE_ON_BOTH)?
     b.patience_ms = 15_000
+    b.end_feature(.Ok(()))
 
     b.feature("Ranking")
     let ranking = try acts_ranking(mut b, w)
@@ -182,8 +185,15 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open the folder in the editor")?
     b.open("${w.origin}/t/th_act_shell")?
     b.press("Control+o")?
-    b.wait_for("the address for the favorite editor went out", "/^\\w+:\\/\\//.test(window.noePhone.lastExternal ?? '')")?
-    b.proves("t3.keys.editor")
+    // Nobody chose an editor yet, so the key leads to that choice.
+    at_page(mut b, "/settings/files")?
+    b.click("editors.zed")?
+    b.fill("editors.ssh", "me@quay")?
+    b.click_for("editors.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/th_act_shell")?
+    b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#noe-open-in'); if (a) { e.preventDefault(); window.sent = a.href } }), true)")?
+    b.press("Control+o")?
+    b.wait_for("the favorite editor gets the folder of the thread", "window.sent?.startsWith('zed://ssh/me@quay/') && window.sent.includes('th_act_shell')")?
 
     b.step("Undo the last actions on threads, several of a kind too, and only for a moment")?
     b.open("${w.origin}/t/th_act_04")?
@@ -263,7 +273,8 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     take_action(mut b, "Start with a fresh memory")?
     b.see("fresh memory", "#turns")?
     take_action(mut b, "Search in the files")?
-    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'files.search'")?
+    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'finder.text'")?
+    b.press("Escape")?
     let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
     // Neither of them is pinned yet, so the one below moves.
     let below = b.words_of("[...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href')).find(p => p !== $first)")?
@@ -318,7 +329,11 @@ priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the drawer", "!!document.querySelector('#drawer')")?
     b.press("Control+Shift+d")?
     b.wait_for("nothing is split from outside", "document.querySelectorAll('#drawer .console').length <= 1")?
-    if !b.controls()?.contains("terminal.keys") { b.click_for("terminal.open", .Gone("No terminal yet"))? }
+    if !b.controls()?.contains("terminal.keys") {
+        b.click_for("terminal.open", .Sends("/new"))?
+        let made = try b.wait_for("a terminal", "!!document.querySelector('#drawer .console')")
+        if made is .Err(_) { fail Fault.Wrong(b.words_of("JSON.stringify(performance.getEntriesByType('resource').slice(-9).map(e => [e.name.slice(0, 200), e.responseStatus, Math.round(e.startTime), Math.round(e.duration)])) + document.querySelector('#toasts').innerText + (document.querySelector('#live-drawer')?.outerHTML ?? 'no live-drawer') + document.body.dataset.live")?) }
+    }
     shell_ready(mut b)?
     shell_run(mut b, "mkdir -p lights && echo 'the lamp is out' > lights/north-lamp.txt && echo ready")?
     b.see("ready", "#drawer")?
@@ -349,19 +364,17 @@ priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Go to a file by its name, and search what is in the files")?
     b.open("${w.origin}/t/th_act_shell")?
     b.press("Control+p")?
-    b.see("Back", "palette.back")?
-    b.fill("palette.search", "nrth")?
-    b.fill("palette.search", "north")?
-    b.see("north-lamp.txt", "palette.file")?
+    b.fill("finder.text", "nrth")?
+    b.see("north-lamp.txt", "finder.hit")?
     b.look("acts-files")?
     b.press("Enter")?
     b.wait_for("the file is in the panel", "location.search.includes('north-lamp.txt')")?
     b.see("the lamp is out", "#panel")?
     b.press("Control+Shift+f")?
-    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'files.search'")?
-    b.fill("files.search", "lamp is out")?
-    b.press("Enter")?
-    b.see("north-lamp.txt", "files.hit")?
+    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'finder.text'")?
+    b.fill("finder.text", "lamp is out")?
+    b.see("the lamp is out", "finder.hit")?
+    b.press("Escape")?
     b.proves("t3.keys.files-search")
 }
 
