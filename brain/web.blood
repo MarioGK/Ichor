@@ -173,6 +173,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if meta.route_id == POST {
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+            } else if first == "api" && second == "work-items" && q.at(3) == "heartbeat" {
+                let payload = std.json.Value.parse(std.bytes.to_str(req.body_bytes()) ?? "") ?? .Null
+                q.sent = [("statusLine", jtext(payload, "statusLine"))]
             }
             if first == "put" || first == "shelf" {
                 world.with_mutex { mut w => w.audit_after(q, w.audit_before(q), .Done) }

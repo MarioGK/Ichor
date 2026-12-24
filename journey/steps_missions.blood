@@ -71,6 +71,10 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     // Nothing runs in this project, so nobody clones it.
     b.fill("project.url", "${w.folder}/harbor")?
     b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Shipyard")?
+    b.fill("project.url", "${w.folder}/yard")?
+    b.click_for("project.save", .Page("/p/pr_"))?
     b.click_for("side.new", .Text("What should happen?"))?
     b.fill("composer.text", "Count the boats")?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -85,6 +89,20 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("missions.playbooks", .Text("No playbooks yet"))?
     b.look("playbooks-empty")?
     b.click_for("playbooks.back", .Text("No missions yet"))?
+
+    b.step("Take a project to-do from Up next to Working now without a mission")?
+    b.fill("work.title", "Count the lanterns")?
+    b.choose("work.project", "Harbor")?
+    b.click_for("work.add", .Text("Up next"))?
+    b.see("Count the lanterns", "#missions")?
+    b.click_for("work.start", .Text("Working now"))?
+    b.gone("Up next", "#missions")?
+    b.click_for("work.thread", .Page("/t/th_"))?
+    b.see("Count the lanterns", "#turns")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.open("${w.origin}/m")?
+    b.click_for("work.done", .Gone("Working now"))?
+    b.proves("old.mission.loose-items")
 
     b.step("Start a mission in a project")?
     b.fill("missions.goal", "Open the harbor before winter")?
@@ -166,6 +184,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("edittask.save", .Text("The task would wait for itself."))?
     b.fill("edittask.after", "")?
     b.fill("edittask.title", "Sweep the long pier")?
+    b.fill("edittask.repositories", "Harbor, Shipyard")?
     b.fill("edittask.detail", "Start at the lighthouse.")?
     b.fill("edittask.done_when", "No leaf is left")?
     b.choose("edittask.who", "A worker")?
@@ -173,9 +192,16 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Sweep the long pier", "#task-panel h2")?
     b.see("No leaf is left", "#task-panel")?
     b.see("Running", "#task-panel")?
+    b.see("Repositories: Harbor, Shipyard", "#task-panel")?
+    b.wait_for("an external status update", "(fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Polishing the pier'})}),true)")?
+    b.see("Polishing the pier", "#task-panel")?
+    b.proves("old.mission.external-heartbeat")
     b.pick("task.thread", "Work", .Page("/t/th_"))?
     b.see("Done when: No leaf is left", "#turns")?
     b.see("The mission: The harbor is open and clean.", "#turns")?
+    b.see("Repositories: Harbor, Shipyard", "#turns")?
+    b.proves("old.mission.repos")
+    b.proves("old.mission.open-worker")
     b.click_for("thread.mission", .Page("/map/ta_"))?
 
     b.step("Drop a task, bring it back and undo that")?
@@ -196,6 +222,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.pick("mission.bar", "1. Sweep the long pier", .Text("Task 1 ·"))?
     b.click_and_answer("task.again", true, .Sends("/again"))?
     b.wait_for("the task to have a second thread", "document.querySelectorAll('[data-c=\"task.thread\"]').length === 2")?
+    b.proves("old.mission.start-step")
     b.click_for("mission.map", .Page("/map"))?
     b.gone("Hang the lamps", "#mission-map")?
 
@@ -387,6 +414,7 @@ priv fn work_is_checked(mut b: Browser, codex: str) needs { Drive } fails { Faul
     mark_page(mut b)?
     await_text(mut b, "Checking", "#task-panel")?
     b.see("blue large", "#task-panel .evidence")?
+    b.proves("old.mission.approve")
     is_same_page(mut b)?
 
     b.step("Stop the check and start it again")?

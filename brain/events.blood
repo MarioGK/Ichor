@@ -5,8 +5,9 @@
 /// hands it to the rules in `event_rules.blood`. The waits are in `event_waits.blood` and the page in `event_page.blood`.
 namespace brain
 
-/// The largest body. GitHub sends up to 25 MB, but only for pushes and files that nobody here could read.
+/// Plain webhooks stay small. The GitHub ingress accepts the provider's full payload limit.
 priv const HOOK_BYTES: u64 = 1_048_576
+priv const GH_HOOK_BYTES: u64 = 26_214_400
 /// Requests to one address in a minute, good and bad ones together.
 priv const HOOK_RATE: u64 = 300
 /// Deliveries that are kept for each webhook.
@@ -114,7 +115,7 @@ pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u1
     if k.paused { return .Some(w.hook_refused(k, 403, "This webhook is paused.")) }
     let size = (try std.num.parse_u64(req.header("content-length") ?? "")).ok()
     let .Some(bytes) = size else { return .Some(w.hook_refused(k, 411, "The request does not say how long it is.")) }
-    if bytes > HOOK_BYTES { return .Some(w.hook_refused(k, 413, "The request is larger than 1 MB.")) }
+    if bytes > (if k.kind == .GitHub { GH_HOOK_BYTES } else { HOOK_BYTES }) { return .Some(w.hook_refused(k, 413, if k.kind == .GitHub { "The request is larger than 25 MB." } else { "The request is larger than 1 MB." })) }
     let secret = w.values.get_cloned(id) ?? ""
     if secret.is_empty() { return .Some(w.hook_refused(k, 503, "Noe cannot read the secret of this webhook. Make a new one.")) }
     if k.kind == .Token {
@@ -157,7 +158,7 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
     let body = req.body_bytes()
     let refuse = ""
     let status: u16 = 401
-    if body.len() > HOOK_BYTES {
+    if body.len() > (if k.kind == .GitHub { GH_HOOK_BYTES } else { HOOK_BYTES }) {
         status = 413
         refuse = "The request is larger than 1 MB."
     } else if k.kind == .Token {
@@ -184,7 +185,7 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
             for name in ["x-delivery-id", "webhook-id", "idempotency-key"] { if key.is_empty() { key = req.header(name) ?? "" } }
             event = read_plain(k.name, text)
         }
-        event.request = event_request(req, k, text)
+        event.request = event_request(req, k, short(text, HOOK_BYTES))
     }
     let fresh = false
     world.with_mutex { mut w =>
@@ -441,11 +442,20 @@ priv fn read_plain(name: str, text: str) -> HookEvent {
 pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEvent) -> bool needs { Change } {
     let at = now()
     let same = ""
+    let receipt = sha256("${k.id}:$key")
+    if k.kind == .GitHub && !key.is_empty() {
+        if w.event_receipts.find(receipt) is .Some(known) && known.at + 2_592_000_000 > at {
+            let delivery = known.delivery.clone()
+            let _ = w.deliveries.edit(delivery, { mut d => d.times += 1 })
+            w.touch("events-log:${k.workspace}")
+            return false
+        }
+    }
     let old: Vec<(u64, str)> = []
     w.deliveries.rows.for_each({ id, d =>
         if d.hook == k.id {
             old.push((d.at, id.clone()))
-            let again = (!key.is_empty() && d.key == key) || (d.digest == digest && (k.kind == .GitHub || (key.is_empty() && d.at + HOOK_SAME_MS > at)))
+            let again = if k.kind == .GitHub { d.at + 2_592_000_000 > at && ((!key.is_empty() && d.key == key) || d.digest == digest) } else { (!key.is_empty() && d.key == key) || (d.digest == digest && key.is_empty() && d.at + HOOK_SAME_MS > at) }
             if again { same = id.clone() }
         }
     })
@@ -460,14 +470,19 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
         if fresh { x.repos.push(e.repo.clone()) }
     })
     w.touch("events-hooks:${k.workspace}")
+    let delivery = new_id("de")
+    if k.kind == .GitHub && !key.is_empty() {
+        w.event_receipts.put(EventReceipt { id: receipt, workspace: k.workspace.clone(), hook: k.id.clone(), delivery: delivery.clone(), at })
+    }
     w.watches_hear(k, e)
     // The start of a check only matters to those who wait for its end.
     if e.name.ends_with(".started") { return true }
     old.sort_by({ a, b => a.0.cmp(b.0) })
     if old.len() >= HOOK_LOG { for i in 0..old.len() + 1 - HOOK_LOG { w.deliveries.drop(old[i].1) } }
-    let d = Delivery { id: new_id("de"), hook: k.id.clone(), key: key.clone(), digest: digest.clone(), event: e.clone(), at }
+    let d = Delivery { id: delivery, hook: k.id.clone(), key: key.clone(), digest: digest.clone(), event: e.clone(), at }
     w.deliveries.put(d.clone())
     w.apply_rules(k, d)
+    w.flow_event(k, d)
     w.touch("events-log:${k.workspace}")
     true
 }

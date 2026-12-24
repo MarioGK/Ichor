@@ -515,6 +515,10 @@ pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
+    pub workspace: str = "",
+    pub repositories: Vec<str> = [],
+    pub heartbeat: str = "",
+    pub heard: u64 = 0,
     pub mission: str = "",
     /// Its number in the mission. It never changes, so people and models use it as a name.
     pub n: u64 = 0,

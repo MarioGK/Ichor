@@ -1,6 +1,10 @@
 /// Request fields are untrusted. Never keep the signing header, cookies or other credentials.
 namespace brain
 
+@derive(std.Json, store.Doc)
+@store.Doc(name: "event_receipts")
+pub struct EventReceipt { pub id: str, pub workspace: str = "", pub hook: str = "", pub delivery: str = "", pub at: u64 = 0 }
+
 @derive(std.Json, std.Eq)
 pub struct EventRequest { pub headers: Vec<wire.Pair> = [], pub query: Vec<wire.Pair> = [], pub body: str = "" }
 

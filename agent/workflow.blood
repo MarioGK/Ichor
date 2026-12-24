@@ -66,6 +66,7 @@ priv const FLOW_DRIVER: str = """
         const signal=(key,channel,value,run='')=>call('signal',key,{channel,value,run}), signalAll=(key,channel,value)=>call('signalAll',key,{channel,value});
         const invoke=(key,flow,payload)=>call('invoke',key,{flow,payload}), start=(key,flow,payload)=>call('start',key,{flow,payload}), cancel=(key,run,reason)=>call('cancel',key,{run,reason});
         const transaction=(key,fn)=>call('store',key,{},fn);
+        const issue=(key,action,options)=>call('issue',key,{...options,action}), pull=(key,action,options)=>call('pull',key,{...options,action});
         const store={transaction,get:(key,k)=>transaction(key,db=>db[k]),set:(key,k,v)=>transaction(key,db=>db[k]=v),update:(key,k,fn)=>transaction(key,db=>db[k]=fn(db[k]))};
         const stop=reason=>{final.stopped=String(reason);return forever()};
         const progress=(title,tags=[],subject='')=>Object.assign(final,{title,tags,subject});
@@ -76,7 +77,7 @@ priv const FLOW_DRIVER: str = """
           if(definitions.length!==1) throw Error('Define one workflow per file.');
           const {name,options:o,run}=definitions[0];
           if(!name||!Number.isSafeInteger(o.version)||o.version<1||typeof run!=='function') throw Error('Provide name, positive version and body.');
-          Object.assign(final,{name,version:o.version,limit:o.concurrency||0,pool:o.pool||'',places:o.places||0,cleanup:!!o.onEnd,schedule:o.schedule||'',trigger:o.trigger||''});
+          Object.assign(final,{name,version:o.version,limit:o.concurrency||0,pool:o.pool||'',places:o.places||0,cleanup:!!o.onEnd,schedule:o.schedule||'',trigger:o.trigger?json(typeof o.trigger==='string'?{event:o.trigger}:o.trigger):''});
           if(d.check) return;
           if(d.ending) { await o.onEnd({id:d.id,state:d.ending,result:d.result}); final.cleaned=true; return }
           const v=await run(JSON.parse(d.payload),d.id);

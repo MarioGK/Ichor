@@ -92,6 +92,7 @@ pub fn World.ask_secret(mut w: World, by: Caller, a: AskSecret) -> Result<str, s
 
 /// One question as a card. `linked` adds a link to its thread, for the page with all questions.
 priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) needs { std.sys.Clock } {
+    if a.from.starts_with("fr_") { w.flow_question(mut h, a); return }
     kit.open(mut h, "section", [("class", "card ask-card"), ("id", "ask-${a.id}"), ("data-preserve-attr", "class")])
     kit.div(mut h, "line")
     kit.badge(mut h, .Ask, "Needs you")
@@ -178,6 +179,7 @@ pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml needs { std
     let h = http.HtmlBuf.new()
     let asks = w.asks_in(workspace)
     kit.open(mut h, "div", [("id", "asklist"), ("class", "stack")])
+    if asks.any({ a => a.from.starts_with("fr_") }) { flow_inbox(mut h) }
     if asks.is_empty() { kit.empty(mut h, "Nothing needs you", "When a model cannot go on without you, its question is listed here.") }
     for a in asks { w.ask_card(mut h, a, true) }
     kit.end(mut h)
@@ -203,6 +205,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
     if a.answered != 0 { return .Say("This question is already answered.") }
     if w.claim_act(q, a) is .Some(done) { return done }
+    if a.from.starts_with("fr_") { return w.flow_answer_ask(q, a) }
     if !a.fields.is_empty() { return w.secret_request_act(q, a) }
     if a.request.is_some() { return w.request_act(q, a) }
     if w.offer_act(q, a.clone()) is .Some(r) { return r }

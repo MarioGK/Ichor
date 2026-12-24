@@ -2,6 +2,37 @@
 {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const drafts = new Map()
+  let question = 0
+  function updateInbox() {
+    const bar = document.querySelector('.flow-inbox')
+    const filter = document.querySelector('[data-c="flows.filter"]')?.value.toLowerCase() || ''
+    for (const row of document.querySelectorAll('.flow-row')) row.hidden = !row.textContent.toLowerCase().includes(filter)
+    if (!bar) return
+    const value = key => bar.querySelector(`[name=${key}]`).value.toLowerCase()
+    const cards = [...document.querySelectorAll('#asklist .flow-question')]
+      .sort((a,b) => (a.dataset.time-b.dataset.time)*(bar.querySelector('[name=oldest]').checked?1:-1))
+    const visible = cards.filter(e => e.dataset.kind.toLowerCase().includes(value('kind')) && e.dataset.flow.toLowerCase().includes(value('workflow')))
+    question = Math.max(0, Math.min(question,visible.length-1))
+    for (const e of cards) e.hidden = e !== visible[question]
+  }
+  addEventListener('noe-page', () => { question=0; updateInbox() })
+  document.addEventListener('input', e => {
+    if (e.target.closest('.flow-inbox, [data-c="flows.filter"]')) { question=0; updateInbox() }
+  })
+  new MutationObserver(events => {
+    if (events.some(e => [...e.addedNodes].some(n => n.matches?.('#asklist,#flows,.flow-question,.flow-row')))) updateInbox()
+  }).observe(document.documentElement,{childList:true,subtree:true})
+  document.addEventListener('keydown', e => {
+    const card = document.querySelector('#asklist .flow-question:not([hidden])')
+    if (!card || e.target.closest('select,input,textarea,[contenteditable]') || e.ctrlKey || e.altKey || e.metaKey) return
+    const f = card.querySelector('form')
+    if (e.key==='j' || e.key==='k') { question += e.key==='j'?1:-1; updateInbox() }
+    else if (e.key==='l') card.querySelector('.flow-link')?.click()
+    else if (/^[1-9]$/.test(e.key) && Number(e.key)<=f.elements.choice.length) f.elements.choice.selectedIndex=Number(e.key)-1
+    else if (e.key==='Enter') f.requestSubmit()
+    else return
+    e.preventDefault(); e.stopImmediatePropagation()
+  },true)
   noe.eventCSV = () => {
     const rows = [['id', 'type', 'source', 'routing', 'summary', 'time']]
     for (const e of document.querySelectorAll('#eventlog .event')) {

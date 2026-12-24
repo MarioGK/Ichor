@@ -108,6 +108,13 @@ priv fn skill_text(f: wire.SkillFile) -> Option<str> {
 
 priv fn text_file(path: str, text: str, run: bool) -> wire.SkillFile { wire.SkillFile { path: path.clone(), data: std.enc.base64_str(std.bytes.of_str(text), .Standard), run } }
 
+pub fn World.flow_skill(mut w: World, workspace: str) -> Reply needs { Change } {
+    match w.keep_skill(Skill { id: new_id("sk"), workspace: workspace.clone(), created: now() }, [text_file("SKILL.md", FLOW_SKILL, false)]) {
+        .Ok(_) => .Say("Installed noe-workflows.")
+        .Err(why) => .Say(why.clone())
+    }
+}
+
 /// Every provider wants a name and a description at the top. The name has to be the one of the folder.
 priv fn with_head(text: str, name: str, about: str) -> str {
     let clean = text.replace("\r\n", "\n")

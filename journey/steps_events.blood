@@ -140,10 +140,10 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     b.see("Refused 2", "#hooklist")?
     expect_status(github.send("issues", "d-broken", "{\"action\":")?, 400, "a body that is no JSON")?
     let large = "x"
-    while large.len() < 1_100_000 { large.push(large.clone()) }
+    while large.len() <= 26_214_400 { large.push(large.clone()) }
     // Noe answers before it has read the body, so the connection can end first. The page says what happened.
     let _ = try github.send("issues", "d-large", large)
-    b.see("The request is larger than 1 MB.", "#hooklist")?
+    b.see("The request is larger than 25 MB.", "#hooklist")?
     b.see("No events yet")?
 
     b.step("A delivery is taken once and shown")?

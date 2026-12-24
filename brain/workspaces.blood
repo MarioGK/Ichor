@@ -104,6 +104,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
+        "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "menu" | "card" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
@@ -113,7 +114,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
-        "asks" => match w.asks.find(id) { .Some(a) => w.workspace_of_thread(a.thread), .None => .None }
+        "asks" => match w.asks.find(id) { .Some(a) => if a.thread.is_empty() { .Some(a.workspace.clone()) } else { w.workspace_of_thread(a.thread) }, .None => .None }
         "image" => w.workspace_of_file(id)
         "page" => match w.items.find(id) { .Some(i) => w.workspace_of_thread(i.thread), .None => .None }
         "settings" => {
@@ -121,6 +122,8 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
             match "$id/$next" {
                 "events/rule" => match w.rules.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
                 "events/hook" => w.workspace_of_hook(thing)
+                "flows/run" | "flows/resume" | "flows/cancel" => match w.flow_runs.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+                "flows/edit" | "flows/save" | "flows/delete" | "flows/start" => match w.flows.find(thing) { .Some(f) => .Some(f.workspace.clone()), .None => .None }
                 "events/wait" => match w.watches.find(thing) { .Some(x) => .Some(x.workspace.clone()), .None => .None }
                 "events/log" => match w.deliveries.find(thing) { .Some(d) => w.workspace_of_hook(d.hook), .None => .None }
                 _ if id == "tools" => w.workspace_of_connection(next)
@@ -143,6 +146,8 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "sidelist" | "archive" => .Some(workspace_id(id))
         // These name the workspace itself.
         "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "flows" => .Some(id.clone())
+        "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "connection" => w.workspace_of_connection(id)
         "skill" => w.workspace_of_skill(id)
         "activity" => rest.split("/").get_cloned(0)

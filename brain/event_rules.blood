@@ -156,6 +156,11 @@ priv fn World.rule_said(mut w: World, delivery: str, rule: str, text: str, link:
 /// Starts what has waited long enough. Runs every second.
 pub fn World.fire_rules(mut w: World) needs { Change } {
     let at = now()
+    if (at / 1000) % 3600 == 0 {
+        let gone: Vec<str> = []
+        w.event_receipts.rows.for_each({ id, v => if v.at + 2_592_000_000 <= at || !w.hooks.has(v.hook) { gone.push(id.clone()) } })
+        for id in gone { w.event_receipts.drop(id) }
+    }
     let ready: Vec<(str, Bunch)> = []
     w.rules.rows.for_each({ id, r => for b in r.bunches { if b.due <= at { ready.push((id.clone(), b.clone())) } } })
     for x in ready {

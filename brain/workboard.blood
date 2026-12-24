@@ -1,0 +1,104 @@
+/// An unassigned item is an ordinary task without a mission. Starting one opens its own project thread.
+namespace brain
+
+pub fn World.work_projects(w: World, workspace: str, names: str) -> Result<Vec<str>, str> {
+    let out: Vec<str> = []
+    for name in names.split(",") {
+        let word = name.trim()
+        if word.is_empty() { continue }
+        let found = ""
+        w.projects.rows.for_each({ id, p => if p.workspace == workspace && !p.archived && (p.name == word || id == word) { found = id.clone() } })
+        if found.is_empty() { return .Err("No project named $word.") }
+        if !out.contains(found) { out.push(found.clone()) }
+    }
+    .Ok(out)
+}
+
+pub fn World.work_repos(w: World, t: Task) -> str {
+    let out: Vec<str> = []
+    for id in t.repositories { if w.projects.find(id) is .Some(p) { out.push(p.name.clone()) } }
+    std.text.join(out, ", ")
+}
+
+pub fn World.work_heartbeat(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(t) = w.tasks.rows.get_cloned(q.at(2)) else { return .Missing }
+    let workspace = match w.missions.find(t.mission) { .Some(m) => m.workspace.clone(), .None => t.workspace.clone() }
+    if workspace != q.workspace || t.state == .Done || t.state == .Dropped { return .Missing }
+    let line = short(one_line(q.field("statusLine").trim()), 300)
+    if line.is_empty() { return .Say("Write a progress update.") }
+    let _ = w.tasks.edit(t.id, { mut x => x.heartbeat = line.clone(); x.heard = now() })
+    if t.mission.is_empty() { w.touch("missions") } else { w.touch_mission(t.mission) }
+    .Data("{\"ok\":true}")
+}
+
+pub fn World.draw_heartbeat(w: World, mut h: http.HtmlBuf, t: Task) needs { std.sys.Clock } {
+    let at = now()
+    let last = std.num.max(t.heard, t.started)
+    let line = t.heartbeat.clone()
+    let thread = if t.state == .Checking { t.check_thread.clone() } else { t.thread.clone() }
+    if w.threads.find(thread) is .Some(th) {
+        last = std.num.max(last, th.updated)
+        if w.by_thread.get_view(thread) is .Some(items) {
+            if !items.is_empty() { if w.items.find(items[items.len() - 1]) is .Some(i) {
+                if i.at > t.heard && i.author == .Model { line = short(one_line(i.text), 120) }
+                last = std.num.max(last, i.at)
+            } }
+        }
+    }
+    if !line.is_empty() { kit.say(mut h, "small wraps", "$line · ${ago(last, at)}") }
+    if (t.state == .Running || t.state == .Checking) && last > 0 && at > last + 300_000 { kit.badge(mut h, .Wait, "Quiet since ${w.when(w.own_zone(t.workspace), last, at)}") }
+}
+
+pub fn World.workboard(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/m/work/add', {contentType:'form'})")])
+    kit.open(mut h, "input", [("name", "title"), ("class", "grow"), ("data-c", "work.title"), ("placeholder", "New to-do"), ("aria-label", "To-do"), ("required", "")])
+    let places: Vec<(str,str)> = [("", "No project")]
+    w.projects.rows.for_each({ id, p => if p.workspace == workspace && !p.archived { places.push((id.clone(),p.name.clone())) } })
+    select(mut h, "work.project", "project", "Project", places, "")
+    w.model_menu(mut h, ModelMenu { control: "work.model", workspace: workspace.clone() })
+    kit.button(mut h, "work.add", "Add to-do", "plus", .Plain, .Submit)
+    kit.close(mut h, "form")
+    for running in [true,false] {
+        let shown = false
+        for t in w.tasks.rows.values() {
+            if t.workspace != workspace || !t.mission.is_empty() || t.state == .Done || (t.state == .Running) != running { continue }
+            if !shown { kit.elem(mut h, "h3", [], if running { "Working now" } else { "Up next" }); shown = true }
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow wraps")], t.title)
+            kit.say(mut h, "small", w.work_repos(t))
+            w.draw_heartbeat(mut h, t)
+            if running { kit.button(mut h, "work.thread", "Open", "", .Plain, .Go("/t/${t.thread}")) }
+            else { kit.button(mut h, "work.start", "Start", "play", .Plain, .Post("/m/work/start/${t.id}")) }
+            kit.button(mut h, "work.done", "Done", "", .Ghost, .Post("/m/work/done/${t.id}"))
+            kit.end(mut h)
+        }
+    }
+}
+
+pub fn World.work_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "add" {
+        let title = q.field("title").trim()
+        let project = q.field("project")
+        if title.is_empty() || !w.fits(q, "", project) { return .Missing }
+        if w.model_named(q.workspace, q.field("model")) is .Err(e) { return .Say(e.clone()) }
+        w.tasks.put(Task { id: new_id("ta"), workspace: q.workspace.clone(), title: short(title, 240), repositories: if project.is_empty() { [] } else { [project.clone()] }, model: q.field("model") })
+    } else {
+        let .Some(t) = w.tasks.rows.get_cloned(q.at(3)) else { return .Missing }
+        if !t.mission.is_empty() || t.workspace != q.workspace || t.state == .Done { return .Missing }
+        if q.at(2) == "start" && t.state == .Planned {
+            let n = NewThread { title: t.title.clone(), workspace: t.workspace.clone(), project: t.repositories.get_cloned(0) ?? "" }
+            if split_model(t.model) is .Some(m) { n.provider = .Some(m.0.clone()); n.model = m.1.clone() }
+            t.thread = w.create_thread(n)
+            t.state = .Running
+            t.started = now()
+            w.say(t.thread, .Person, q.user, t.title, [])
+        } else if q.at(2) == "done" {
+            if w.is_busy(t.thread) { return .Say("Stop the worker or wait for it to finish first.") }
+            t.state = .Done
+            t.ended = now()
+        } else { return .Missing }
+        w.tasks.put(t.clone())
+    }
+    w.touch("missions")
+    .Done
+}

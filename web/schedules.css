@@ -13,3 +13,8 @@
 #form-routines.schedule-writing label:has([name=instructions]) { flex:1; min-height:0; display:flex; flex-direction:column }
 #form-routines.schedule-writing [name=instructions] { flex:1; max-height:none; font:var(--code-size)/1.6 var(--mono); resize:none }
 #form-hook:not(:has([name=kind] [value=signed]:checked)) .event-signature { display:none }
+.flow-batch { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px }
+.flow-batch > *, .flow-question { min-width:0; overflow-wrap:anywhere }
+.flow-question[hidden], .flow-row[hidden] { display:none }
+[data-c="flows.source"] { min-height:52vh; font:var(--code-size)/1.6 var(--mono) }
+.flow-inbox .field { flex:1 1 120px; min-width:0 }

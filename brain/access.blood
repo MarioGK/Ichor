@@ -394,6 +394,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /keys/*/keep", "secrets.write", "Kept a key in the vault")
         rule("POST /keys/*/drop", "threads.write")
         rule("POST /routines/preview", "threads.read")
+        rule("POST /api/work-items/*/heartbeat", "threads.write", "Updated work progress")
         rule("POST /routines/**", "threads.write", "Changed a routine")
         rule("POST /reviews/**", "threads.write", "Changed a memory review")
         rule("POST /b/*/look/**", "files.read")
@@ -419,6 +420,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/skills/**", "settings.write", "Changed a skill")
         rule("POST /settings/events/**", "settings.write", "Changed events")
         rule("POST /settings/usage/direction/**", OWN)
+        rule("POST /settings/flows/**", "settings.write", "Changed workflows")
         rule("POST /settings/usage/**", "settings.write", "Changed a price")
         rule("POST /settings/texts/save", "settings.write", "Changed who writes titles and small texts")
         rule("POST /settings/texts/**", "accounts.manage", "Changed a service for small texts")
@@ -518,6 +520,7 @@ priv fn topic_right(kind: str) -> str {
     match kind {
         "screen" | "shell" => "terminals.read"
         "backups" => EVERYTHING
+        "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "keys" | "keylist" => OWN
         "sessions" => "access.read"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"

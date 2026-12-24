@@ -385,6 +385,7 @@ pub fn is_at_home(t: Thread) -> bool { !t.bot.is_empty() && t.agent.is_empty() }
 /// The task as its worker reads it: what to do, when it is done, what the mission is for, and what is there already.
 priv fn World.task_text(w: World, t: Task) -> str {
     let s = "**Task ${t.n}: ${t.title}**"
+    if !t.repositories.is_empty() { s.push("\n\n**Repositories:** ${w.work_repos(t)}") }
     if !t.detail.is_empty() { s.push("\n\n${t.detail}") }
     s.push("\n\n**Done when:** ${t.done_when}")
     let .Some(m) = w.missions.find(t.mission) else { return s }

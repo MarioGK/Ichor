@@ -111,6 +111,7 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "missions"), ("class", "stack missions")])
+    w.workboard(mut h, workspace)
     let you: Vec<Mission> = []
     let running: Vec<Mission> = []
     let over: Vec<Mission> = []
@@ -221,6 +222,7 @@ pub struct EditBudget {
 
 @derive(kit.Form)
 pub struct EditTask {
+    @kit.Form(label: "Projects", hint: "Names of repositories, separated by commas.") pub repositories: str = "",
     @kit.Form(required: true) pub title: str = "",
     @kit.Form(kind: "area") pub detail: str = "",
     @kit.Form(label: "Done when", kind: "area", required: true, hint: "Something that somebody else can check.") pub done_when: str = "",
@@ -396,6 +398,7 @@ pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { st
         if t.rounds > 0 { line = "$line · ${t.rounds} failed ${if t.rounds == 1 { "check" } else { "checks" }}" }
         if !t.wait_note.is_empty() { line = "$line · ${short(t.wait_note, 140)}" }
         kit.say(mut h, "muted small", line)
+        w.draw_heartbeat(mut h, t)
         kit.end(mut h)
         kit.elem(mut h, "span", [("class", "muted small num")], time_word(t, now()))
         kit.close(mut h, "a")
@@ -497,6 +500,8 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
     kit.button(mut h, "task.close", "Close", "x", .Icon, .Go("/m/${t.mission}"))
     kit.end(mut h)
     kit.elem(mut h, "h2", [], t.title)
+    w.draw_heartbeat(mut h, t)
+    if !t.repositories.is_empty() { kit.say(mut h, "muted wraps", "Repositories: ${w.work_repos(t)}") }
     let facts: Vec<str> = []
     if t.started > 0 { facts.push(kit.duration(spent_ms(t, now()))) }
     let cost = w.mission_cost(t.mission, t.id)
@@ -627,7 +632,7 @@ priv fn World.task_dialogs(w: World, mut h: http.HtmlBuf, m: Mission, t: Task) {
     let url = "/m/${m.id}/task/${t.id}"
     let who = if t.person { "you" } else if !t.agent.is_empty() { t.agent.clone() } else { t.bot.clone() }
     kit.dialog(mut h, "edit-task", "Edit task ${t.n}")
-    w.task_form(mut h, m, "edittask", "$url/edit", EditTask { title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: after_text(t, w.tasks_of(m.id)) }, who, t.model, "Save")
+    w.task_form(mut h, m, "edittask", "$url/edit", EditTask { repositories: w.work_repos(t), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: after_text(t, w.tasks_of(m.id)) }, who, t.model, "Save")
     kit.end(mut h)
     kit.dialog(mut h, "drop-task", "Drop task ${t.n}")
     kit.form(mut h, "droptask", "$url/drop", Reason {}, "Drop")
@@ -684,6 +689,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Go("/m/$made")
     }
     if id == "playbooks" { return w.playbook_act(q) }
+    if id == "work" { return w.work_act(q) }
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
         "pause" => w.pause_mission(id, q.user)
@@ -745,6 +751,7 @@ priv fn World.save_task(mut w: World, m: Mission, old: Option<Task>, q: Req) -> 
     let form = try { EditTask.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: name, message } }
     let row = if old is .Some(t) { row_of(t) } else { PlanRow { id: "" } }
     row.title = short(form.title, 120)
+    row.repositories = match w.work_projects(m.workspace, form.repositories) { .Ok(ids) => ids.clone(), .Err(e) => return .Wrong { form: name, message: e.clone() } }
     row.detail = form.detail.clone()
     row.done_when = form.done_when.clone()
     row.model = q.field("model")

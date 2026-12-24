@@ -8,6 +8,9 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Schedules")
     let schedules = try schedule_steps(mut b, w)
     b.end_feature(move schedules)
+    b.feature("Scripted work")
+    let flows = try workflow_steps(mut b, mut w)
+    b.end_feature(move flows)
     b.feature("Scheduled messages")
     let messages = try schedule_messages(mut b, w)
     b.end_feature(move messages)
@@ -105,4 +108,90 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("routines.run", .Text("Reply only with blue"))?
     wait_long(mut b, "blue in the same thread", "document.querySelectorAll('#turns .it .md').length >= 2 && document.querySelector('#turns').innerText.includes('blue')")?
     b.proves("t3.schedules.thread-panel")
+}
+
+priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Enable Labs and check a TypeScript file on the worker")?
+    let list = "${w.origin}/settings/flows"
+    b.open(list)?
+    b.see("Enable workflows")?
+    b.click_for("flows.enable", .Text("New file"))?
+    b.click_for("flows.skill", .Text("Installed noe-workflows."))?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "harbor.ts")?
+    let code = """
+        workflow('harbor',{version:1,concurrency:1,pool:'pier',places:1,onEnd:async()=>{await store.update('cleanup','ends',v=>(v||0)+1)}},async (n:number)=>{
+          progress('Harbor patrol',['harbor'],'pier')
+          const a=await Promise.all([step('port',()=>n+1),step('starboard',()=>n+2)])
+          await transaction('count',db=>{db.passes=(db.passes||0)+1;db.total=a[0]+a[1]})
+          const answer=await ask('approve',{title:'Open the pier?',choices:['Hold','Open'],kind:'Safety',reason:true,data:a,timeout:300000})
+          if(answer.choice==='Hold') return stop('Closed')
+          const word=await wait('tide','harbor',180000)
+          return {word,answer,total:a[0]+a[1]}
+        })
+        """
+    b.fill("flows.source", code)?
+    b.look("workflow-file")?
+    b.click_for("flows.save", .Text("Active: harbor v1"))?
+    b.fill("flows.payload", "7")?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    let first = b.where()?
+    wait_long(mut b, "a saved question", "document.querySelector('[data-c=\"flows.answer\"]')")?
+    b.see("[8,9]", "#flow-run")?
+    b.wait_for("parallel steps together", "document.querySelector('.flow-batch').children.length === 2")?
+    b.look("workflow-question")?
+
+    b.step("A broken edit leaves the last good version and its waiting run alive")?
+    b.click_for("flows.back", .Text("passes: 1"))?
+    b.see("total: 17", "#flows")?
+    b.click_for("flows.edit", .Page("/settings/flows/edit/"))?
+    b.fill("flows.source", "workflow('broken', {version: 2}, () => {\n  const x = ;\n})")?
+    b.click_for("flows.save", .Text("Active: harbor v1"))?
+    b.wait_for("a worker syntax diagnostic", "document.querySelector('#flows .wrong')?.textContent.includes('const x')")?
+    b.click_for("flows.edit", .Page("/settings/flows/edit/"))?
+    b.fill("flows.source", code.replace("version:1", "version:2").replace("n+1", "n+10"))?
+    b.click_for("flows.save", .Text("Active: harbor v2"))?
+    b.fill("flows.payload", "3")?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    b.see("Queue position 1", "#flow-run")?
+    let second = b.where()?
+    b.click_for("flows.back", .Text("Active: harbor v2"))?
+    b.click_and_answer("flows.delete", true, .Gone("Active: harbor v2"))?
+    b.proves("t3.workflows.editor")
+
+    b.step("Recover the exact version after a restart and consume an early signal")?
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open(list)?
+    b.see("passes: 1", "#flows")?
+    b.fill("flows.channel", "harbor")?
+    b.fill("flows.run", first.replace("$list/run/", ""))?
+    b.fill("flows.signal", "\"rising\"")?
+    b.click_for("flows.signal", .Text("Signal sent."))?
+    b.open("${w.origin}/asks")?
+    b.see("Open the pier?")?
+    b.fill("flows.kind", "Safety")?
+    b.fill("flows.workflow", "harbor")?
+    b.click("flows.oldest")?
+    b.click_for("flows.question", .Page("/settings/flows/run/fr_"))?
+    b.choose("flows.choice", "1")?
+    b.fill("flows.why", "The water is calm")?
+    b.click_for("flows.answer", .Sends("/flow"))?
+    wait_long(mut b, "a finished release", "document.querySelector('#flow-run h2').innerText.includes('v1 · done')")?
+    b.see("rising", "#flow-run")?
+    b.see("The water is calm", "#flow-run")?
+    b.see("\"total\":17", "#flow-run")?
+    b.open(second)?
+    wait_long(mut b, "the next version", "document.querySelector('#flow-run').innerText.includes('[13,5]')")?
+    b.fill("flows.reason", "Pier closed")?
+    b.click_for("flows.cancel", .Text("Pier closed"))?
+    b.see("v2 · cancelled", "#flow-run")?
+    b.click_for("flows.back", .Text("ends: 2"))?
+    b.see("passes: 2", "#flows")?
+    b.fill("flows.filter", "cancelled")?
+    b.gone("v1 · done", "#flows")?
+    b.fill("flows.key", "total")?
+    b.fill("flows.value", "21")?
+    b.click_for("flows.store", .Text("total: 21"))?
+    b.look("workflow-list")?
 }

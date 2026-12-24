@@ -10,6 +10,7 @@ priv struct PlanCopy { outcome: str = "", tasks: Vec<PlanRow> = [] }
 @derive(std.Json, std.Eq)
 pub struct PlanRow {
     pub id: str,
+    pub repositories: Vec<str> = [],
     pub title: str = "",
     pub detail: str = "",
     pub done_when: str = "",
@@ -24,6 +25,7 @@ pub struct PlanRow {
 
 pub fn row_of(t: Task) -> PlanRow {
     PlanRow {
+        repositories: t.repositories.clone(),
         id: t.id.clone(), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: t.after.clone(),
         agent: t.agent.clone(), bot: t.bot.clone(), person: t.person, model: t.model.clone(), place: t.place, dropped: t.state == .Dropped,
     }
@@ -58,7 +60,9 @@ pub fn World.put_task(mut w: World, mission: str, row: PlanRow) -> str needs { C
         place = std.num.max(place, t.place)
     }
     let id = new_id("ta")
+    let workspace = match w.missions.find(mission) { .Some(m) => m.workspace.clone(), .None => "" }
     w.tasks.put(Task {
+        workspace, repositories: row.repositories.clone(),
         id: id.clone(), mission: mission.clone(), n: n + 1, title: row.title.clone(), detail: row.detail.clone(), done_when: row.done_when.clone(),
         after: row.after.clone(), agent: row.agent.clone(), bot: row.bot.clone(), person: row.person, model: row.model.clone(), place: place + 1,
     })
@@ -83,10 +87,11 @@ pub fn World.is_circle(w: World, mission: str, task: str, after: Vec<str>) -> bo
 pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
     let old = row_of(t)
     let other_worker = old.agent != row.agent || old.bot != row.bot || old.person != row.person || old.model != row.model
-    let other_text = old.title != row.title || old.detail != row.detail || old.done_when != row.done_when
+    let other_text = old.title != row.title || old.detail != row.detail || old.done_when != row.done_when || old.repositories != row.repositories
     let _ = w.tasks.edit(t.id, { mut x =>
         x.title = row.title.clone()
         x.detail = row.detail.clone()
+        x.repositories = row.repositories.clone()
         x.done_when = row.done_when.clone()
         x.after = row.after.clone()
         x.agent = row.agent.clone()
@@ -118,6 +123,8 @@ pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
 pub fn World.start_again(mut w: World, t: Task) needs { Change } {
     w.stop_task(t)
     let _ = w.tasks.edit(t.id, { mut x =>
+        x.heartbeat = ""
+        x.heard = 0
         x.state = .Planned
         x.thread = ""
         x.check_thread = ""

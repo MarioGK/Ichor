@@ -92,6 +92,7 @@ pub struct ForgeJob {
 }
 
 pub enum ForgeWork {
+    Workflow(FlowForge),
     /// `token` is readable, `login` has the sealed one unless `seal` says that it still has to be made.
     SignIn { login: ForgeLogin, token: str, seal: bool },
     /// Who a token of the vault belongs to.
@@ -146,6 +147,7 @@ pub enum PullAct {
 /// The same work is never done twice at the same time.
 priv fn job_key(j: ForgeJob) -> str {
     let what = match j.work {
+        .Workflow(f) => "workflow ${f.run} ${f.step}"
         .SignIn { login, .. } => "sign ${login.host} ${sha256(login.sealed)}"
         .Viewer { host } => "viewer $host"
         .List { host, repo, ask } => "list $host/$repo ${std.json.encode(ask)}"
@@ -364,6 +366,7 @@ priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
 
 priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFault> needs { std.sys.Clock } {
     let (host, repo) = match j.work {
+        .Workflow(f) => (f.host.clone(), f.repo.clone())
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         .Viewer { host } => (host.clone(), "")
         .List { host, repo, .. } | .Open { host, repo, .. } => (host.clone(), repo.clone())
@@ -383,6 +386,7 @@ priv fn seen_pull(p: ForgePlace, at: PullRef, seen: Option<PullSeen>) -> Result<
 
 priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<PullSeen>) -> Result<ForgeNews, ForgeFault> needs { Outside } {
     match j.work {
+        .Workflow(f) => .Ok(.Told(flow_forge_call(p, f)?))
         .SignIn { login, token, seal: raw } => {
             let who = forge_me(p)?
             if who.login.is_empty() { return .Err(.Broken("${p.host} did not say who this token belongs to. Is the address right?")) }
@@ -508,6 +512,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
     w.forge_well(ws, host_of_job(j))
     let time = now()
     match j.work {
+        .Workflow(f) => if got is .Told(text) { w.flow_forge_heard(f, text, "") }
         .SignIn { login, token, .. } => if got is .Signed { who, sealed } {
             let l = login.clone()
             l.sealed = sealed.clone()
@@ -712,6 +717,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         .Watch { link, .. } => w.watch_failed(link, why)
         .Open { thread, .. } => w.pull_not_opened(thread, why)
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
+        .Workflow(x) => w.flow_forge_heard(x, "", why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

@@ -68,6 +68,7 @@ pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.access_page(q) is .Some(p) { return .Some(p) }
     if w.care_page(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_page(q) }
     if w.actions_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
@@ -116,8 +117,10 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "api" && q.at(1) == "work-items" && q.at(3) == "heartbeat" { return w.work_heartbeat(q) }
     if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_act(q) }
     if w.actions_change(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "links" { return w.links_act(q) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
@@ -171,6 +174,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if kind == "keylist" { return .Some(Drawn { topic: part.clone(), html: w.draw_key_list(w.person_by_key(id)) }) }
     if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
+    if kind == "flows" { return .Some(Drawn { topic: part.clone(), html: w.flow_list_html(id) }) }
+    if kind == "flow-run" { return .Some(Drawn { topic: part.clone(), html: w.flow_run_html(w.flow_runs.rows.get_cloned(id)?) }) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.access_draw(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
@@ -210,6 +215,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "backups" { return [topic.clone()] }
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
+    if topic.starts_with("flows:") || topic.starts_with("flow-run:") { return [topic.clone()] }
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
