@@ -319,6 +319,14 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/archive", "threads.read")
         rule("GET /settings/**", "diagnostics.read")
 
+        // Programs of providers. An own command and an installation run on every server.
+        rule("POST /settings/providers/registry", "diagnostics.read")
+        rule("POST /settings/providers/registry/*", "servers.manage", "Added an agent of the ACP Registry")
+        rule("POST /settings/providers/command", "servers.manage", "Added an own agent")
+        rule("POST /settings/providers/*/check", "diagnostics.read")
+        rule("POST /settings/providers/*/*/check", "diagnostics.read")
+        rule("POST /settings/providers/**", "servers.manage", "Changed a program of a provider")
+
         // Threads, bots, missions, rooms and routines.
         rule("POST /files/*", "files.read")
         rule("POST /browser/*/look", "threads.read")
