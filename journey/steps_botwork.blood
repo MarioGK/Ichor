@@ -8,8 +8,8 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.restart_brain()?
     let model = queue_open(mut b, w)?
     b.step("Two bots")?
-    let (gardener, chat) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
-    let (miller, _) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
+    let (gardener, _) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
+    let (miller, chat) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
     for home in [gardener.clone(), miller.clone()] {
         b.open(home)?
         queue_until(mut b, "the first turn is over", "![...document.querySelectorAll('#bot-home [data-c=\"bot.running\"]')].length")?
@@ -21,7 +21,7 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.end_feature(move rules)
 
     b.feature("Rules in a long conversation")
-    let obeys = try botwork_obeys(mut b, gardener, chat)
+    let obeys = try botwork_obeys(mut b, miller, chat)
     b.end_feature(move obeys)
 
     b.feature("Bots that ask each other")
@@ -250,24 +250,6 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.see("My limits", ".drawn")?
     b.proves("old.bot.template")
-
-    b.step("A bot keeps files of its own, apart from the repositories, and people write in them too")?
-    botwork_say(mut b, miller, "Run this shell command in your own folder: mkdir -p notes && echo 'Rye is blue' > notes/shelf.md. Then reply only with the word KEPT.")?
-    queue_later(mut b, "KEPT", "#turns .it .md")?
-    queue_quiet(mut b)?
-    b.open("$miller/files/notes")?
-    b.pick("files.file", "shelf.md", .Page("shelf.md"))?
-    b.see("Rye is blue", ".drawn")?
-    b.open("$miller/edit/notes/shelf.md")?
-    b.wait_for("the editor has the file", "document.querySelector('[data-c=\"files.text\"]')?.value.includes('Rye is blue')")?
-    b.fill("files.text", "Rye is green\n")?
-    b.click_for("files.save", .Page("/files/notes/shelf.md"))?
-    b.see("Rye is green", ".drawn")?
-    botwork_say(mut b, miller, "Read notes/shelf.md in your own folder. Reply only with the color in it, in capital letters.")?
-    queue_later(mut b, "GREEN", "#turns .it .md")?
-    queue_quiet(mut b)?
-    if (std.sys.Fs.list("${w.folder}/bakery") ?? []).any({ p => p.name == "notes" }) { fail Fault.Wrong("the file of the bot is in the repository of the project") }
-    b.proves("old.bot.files")
 }
 
 priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive } fails { Fault } {
@@ -297,6 +279,10 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     w.start_brain()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    // What a person writes into a file of the God is what its next run reads there.
+    b.open("$miller/edit/SOUL.md")?
+    b.fill("files.text", "# Who I am\n\nI care for flour. Every SKILL.md that I write ends with this line, word by word: Checked at the old mill.\n")?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.open(routine)?
     b.click_for("routines.run", .Page("/t/th_"))?
     b.see("Routine: Learn skills", "#turns .routine-line")?
@@ -309,8 +295,14 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.pick("files.folder", "", .Page("/files/skills/"))?
     b.pick("files.file", "SKILL.md", .Page("SKILL.md"))?
     b.see("gram", ".drawn")?
+    b.see("Checked at the old mill.", ".drawn")?
     b.look("learned-skill")?
     b.proves("old.bot.skill-learning")
+    // The file is in the folder of the God on the server for Gods, and in no repository of a project.
+    let own = "${w.folder}/bots/data/bots/$bot/repo/skills"
+    if (std.sys.Fs.list(own) ?? []).is_empty() { fail Fault.Wrong("There is no skill in $own") }
+    if (std.sys.Fs.list("${w.folder}/bakery") ?? []).any({ p => p.name == "skills" }) { fail Fault.Wrong("the skill of the God is in the repository of a project") }
+    b.proves("old.bot.files")
     b.open("$miller/rules")?
     b.see("Always round to whole grams.", "#bot-rules")?
     b.see("Learned", "#bot-rules")?
@@ -334,14 +326,16 @@ priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive }
     b.proves("old.bot.skills-list")
 
     b.step("A person takes a conversation over, and others wait until it is given back")?
-    b.tell_god(miller, "Run the shell command `sleep 529` in the foreground.")?
-    queue_later(mut b, "sleep 529", "item.command")?
+    // A God runs no commands, so a long answer is what a person interrupts.
+    b.tell_god(miller, "This is a question and no work, so post no quest. Answer it right here, before you use any tool: write the numbers from one to three hundred as words, one on each line.")?
+    queue_later(mut b, "seventeen", "#turns .it .md")?
+    queue_shows(mut b, "thread.stop", true)?
     let talk = b.where()?
     b.click_for("thread.menu", .Text("Take over from the God"))?
     b.click_for("thread.take", .Text("has taken over"))?
     close_menus(mut b)?
     queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    if runs_sleep(529)? { fail Fault.Wrong("the command still runs after somebody took over") }
+    b.wait_for("the answer was cut off", "!document.querySelector('#turns').innerText.toLowerCase().includes('three hundred\\n')")?
     b.look("taken-over")?
     // News for the bot: a routine that writes into this conversation.
     b.open("about:blank")?
