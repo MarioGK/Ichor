@@ -12,7 +12,7 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.choose("composer.model", model)?
     b.fill("composer.text", "The secret color is teal. Run exactly this shell command once: printf 'saved\\n' > saved.txt; printf 'four\\n' >> pier.txt; git add pier.txt; git commit -m 'Four'; printf 'five\\n' >> pier.txt\nThen reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("MAPLE", "#turns .it .md")?
+    move_word(mut b, "maple")?
     move_done(mut b)?
     let id = move_id(mut b)?
     let thread = b.where()?
@@ -51,7 +51,7 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 
 /// The dialog tells what a person gets when the server is gone.
 priv fn move_open_lost(mut b: Browser) needs { Drive } fails { Fault } {
-    b.press("Escape")?
+    close_menus(mut b)?
     b.click_for("thread.menu", .Text("Continue on another server"))?
     b.click_for("thread.continue", .Text("There is a safe copy of the files from"))?
     b.look("move-dialog-lost")?

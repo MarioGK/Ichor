@@ -195,3 +195,8 @@ pub fn close_panel(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("panel.toggle", .Page("panel=off"))?
     b.wait_for("the panel is closed", "document.querySelector('#panel').hidden")?
 }
+
+/// Closes menus and dialogs without a key, because Escape stops a running turn when none is open.
+pub fn close_menus(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("menus are closed", "([...document.querySelectorAll('[popover]')].filter(p => p.matches(':popover-open')).forEach(p => p.hidePopover()), true)")?
+}

@@ -38,7 +38,7 @@ priv fn rewind_patience(mut b: Browser, patience: u64) { b.patience_ms = patienc
 
 /// Opens the menu of a waiting message. A menu that is still open from before would close instead.
 priv fn rewind_menu(mut b: Browser, text: str) needs { Drive } fails { Fault } {
-    b.press("Escape")?
+    close_menus(mut b)?
     b.pick("queue.menu", text, .Text("Edit"))?
 }
 
@@ -96,19 +96,19 @@ priv fn rewind_queue(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     rewind_menu(mut b, "gamma note")?
     b.click_for("queue.down", .Sends("/down"))?
     rewind_order(mut b, "alpha note|beta note|gamma note")?
-    b.press("Escape")?
+    close_menus(mut b)?
     b.drag("queue.grip", "alpha note", "gamma note")?
     rewind_order(mut b, "beta note|gamma note|alpha note")?
 
     b.step("Change a waiting message and send all as one")?
     rewind_menu(mut b, "beta note")?
     b.click_for("queue.edit", .Text("It keeps its place"))?
-    b.press("Escape")?
+    close_menus(mut b)?
     b.look("rewind-edit-waiting")?
     b.click_for("waiting.cancel", .Gone("It keeps its place"))?
     rewind_menu(mut b, "beta note")?
     b.click_for("queue.edit", .Text("It keeps its place"))?
-    b.press("Escape")?
+    close_menus(mut b)?
     b.fill("waiting.text", "beta changed")?
     b.click_for("waiting.save", .Gone("It keeps its place"))?
     rewind_order(mut b, "beta changed|gamma note|alpha note")?
@@ -315,7 +315,7 @@ priv fn rewind_move(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.step("A fresh memory still knows how the conversation began")?
     b.click_for("thread.menu", .Text("Start with a fresh memory"))?
     b.click_for("thread.fresh", .Sends("/fresh"))?
-    b.press("Escape")?
+    close_menus(mut b)?
     rewind_say(mut b, REWIND_QUESTION)?
     rewind_last(mut b, ["teal", "otter"], ["heron"])?
 }

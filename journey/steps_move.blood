@@ -98,7 +98,7 @@ pub fn move_done(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("t
 
 /// Opens the dialog from the menu of the thread.
 pub fn move_open(mut b: Browser) needs { Drive } fails { Fault } {
-    b.press("Escape")?
+    close_menus(mut b)?
     b.click_for("thread.menu", .Text("Continue on another server"))?
     b.click_for("thread.continue", .Text("Let the model go on at once"))?
 }
@@ -114,7 +114,7 @@ pub fn move_healthy(mut b: Browser, mut w: World, project: str, model: str) -> M
     b.see("tide.txt", "#images")?
     b.fill("composer.text", "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("MAPLE", "#turns .it .md")?
+    move_word(mut b, "maple")?
     move_done(mut b)?
     let id = move_id(mut b)?
     let way = move_way(w, id)
@@ -199,7 +199,12 @@ pub fn move_quick(mut b: Browser, w: World, project: str, model: str) -> MoveWay
     b.choose("composer.model", model)?
     b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("MAPLE", "#turns .it .md")?
+    move_word(mut b, "maple")?
     move_done(mut b)?
     move_way(w, move_id(mut b)?)
+}
+
+/// Waits until the model wrote this word. The cheap models do not always keep to capital letters.
+pub fn move_word(mut b: Browser, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("the model wrote $word", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.toLowerCase().includes(${std.json.encode(word)}))")?
 }

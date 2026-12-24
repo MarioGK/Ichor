@@ -39,7 +39,7 @@ priv fn move_refusals(mut b: Browser, w: World, project: str, model: str) needs 
     move_other_branch(w, way, id)?
     move_again(mut b, "on the new server has commits that this thread does not have")?
     move_say(mut b, "Do not run anything. Reply with the word cedar in capital letters only.")?
-    b.see("CEDAR", "#turns .it .md")?
+    move_word(mut b, "cedar")?
     b.click_for("move.dismiss", .Gone("Could not move to"))?
     b.proves("t3.threads.move.failure")
 }

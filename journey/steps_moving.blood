@@ -31,9 +31,9 @@ priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs
     move_start(mut b, false)?
     b.see("when this turn ends", "#moving")?
     move_landed(mut b, 1)?
-    b.see("MAPLE", "#turns .it .md")?
+    move_word(mut b, "maple")?
     // The message that waited goes on over there.
-    b.see("CEDAR", "#turns .it .md")?
+    move_word(mut b, "cedar")?
     let way = move_way(w, move_id(mut b)?)
     let _ = way
     b.proves("t3.threads.move.when-turn-ends")
@@ -65,7 +65,7 @@ priv fn moving_scratch(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.choose("composer.model", model)?
     b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("MAPLE", "#turns .it .md")?
+    move_word(mut b, "maple")?
     move_done(mut b)?
     let id = move_id(mut b)?
     let way = move_way(w, id)
@@ -117,7 +117,7 @@ priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs {
     b.see(way.to_name, "#moving .move-server")?
     b.click_for("move.save", .Sends("/move/start"))?
     move_landed(mut b, 1)?
-    b.see("WALNUT", "#turns .it .md")?
+    move_word(mut b, "walnut")?
     move_done(mut b)?
     let _ = move_tree(w, way.to, move_id(mut b)?)?
     for row in ["t3.threads.move.agent-asks", "t3.card.handoff", "t3.tools.thread-handoff"] { b.proves(row) }
