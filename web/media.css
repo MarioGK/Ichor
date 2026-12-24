@@ -33,7 +33,7 @@ body:has(#media-lightbox:popover-open) [data-c="thread.end"] { display: none; }
 .chip .chip-thumb-btn { all: unset; cursor: pointer; display: block; flex: none; width: 64px; height: 40px; padding: 0; border: 0; overflow: hidden; border-radius: 5px; }
 .chip .chip-thumb-btn img { margin: 0; display: block; width: 64px; height: 40px; max-width: 64px; max-height: 40px; object-fit: cover; border-radius: 5px; }
 .chip .chip-thumb-btn:focus-visible { outline: 2px solid var(--accent); border-radius: 5px; }
-.chip-vid { height: 40px; max-width: 72px; margin-left: -6px; object-fit: cover; border-radius: 5px; background: #000; }
+.chip-vid { height: 40px; width: 64px; max-width: 100%; margin-left: 0; object-fit: cover; border-radius: 5px; background: #000; }
 .chip.thumb-hidden { display: none; }
 .thumb-more-btn { min-height: 34px; padding: 0 10px; border: 1px dashed var(--line-strong); border-radius: 9px; font-size: 13px; }
 

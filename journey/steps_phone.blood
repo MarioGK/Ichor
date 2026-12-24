@@ -40,9 +40,9 @@ pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 }
 
 priv fn phone_pick_model(w: World) -> str {
-    if (try w.model(.Antigravity)) is .Ok(m) { return "antigravity/$m" }
-    if (try w.model(.Codex)) is .Ok(m) { return "codex/$m" }
     if (try w.model(.Claude)) is .Ok(m) { return "claude/$m" }
+    if (try w.model(.Codex)) is .Ok(m) { return "codex/$m" }
+    if (try w.model(.Antigravity)) is .Ok(m) { return "antigravity/$m" }
     ""
 }
 
@@ -293,6 +293,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.click_for("thread.menu", .Text("Share"))?
     b.click("thread.share-device")?
     b.wait_for("device share falls back to a copied link", "navigator.clipboard.readText().then(t => t.endsWith(location.pathname))")?
+    let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":false}")?
     b.proves("old.pwa.share-link")
 }
 
@@ -606,6 +607,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.size(1280, 800)?
     workspace_model(mut b, w, phone_pick_model(w))?
     b.size(390, 844)?
+    let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")?
     b.open("${w.origin}$chat")?
     b.wait_for("camera input uses rear capture", "document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' && document.querySelector('#camera-attach')?.getAttribute('accept') === 'image/*'")?
     b.attach("composer.camera", [shot])?
@@ -689,7 +691,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.see("notes.md", "#tree")?
     b.wait_for("file row carries DownloadURL on dragstart", """
         (() => {
-            const row = document.querySelector('[data-download-url]')
+            const row = document.querySelector('[data-download-url][data-download-name="notes.md"]')
             if (!row) return false
             const ev = new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() })
             row.dispatchEvent(ev)
@@ -697,7 +699,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
             return dl.startsWith('application/octet-stream:notes.md:' + location.origin + '/shelf/')
         })()
     """)?
-    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"][data-path=\"notes.md\"]')")?
     b.wait_for("file long-press menu open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     b.click("fmenu.copy")?
     b.wait_for("fmenu.copy placed file URL or content on clipboard", "navigator.clipboard.readText().then(t => t.length > 0)")?
@@ -709,18 +711,19 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
             return 'ok'
         })()
     """)?
-    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"][data-path=\"notes.md\"]')")?
     b.click("fmenu.share")?
     b.wait_for("file share passed notes.md File to navigator.share", "window.__sharedOut.some(d => Array.isArray(d.files) && d.files[0]?.name === 'notes.md')")?
     b.proves("t3.mobile.share-out")
-    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"][data-path=\"notes.md\"]')")?
     b.click("fmenu.editor")?
     b.wait_for("file opens in the local editor with exact path", "window.ichorPhone.lastExternal === 'cursor://file/notes.md'")?
-    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"][data-path=\"notes.md\"]')")?
     b.click("fmenu.download")?
-    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"][data-path=\"notes.md\"]')")?
     b.click("fmenu.open")?
     b.click("files.share")?
+    let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":false}")?
     b.proves("t3.desktop.file-drag")
     b.proves("t3.mobile.long-press")
     b.open("${w.origin}$second_thread")?
@@ -1004,7 +1007,7 @@ priv fn phone_reply_steps(mut b: Browser, mut w: World, chat: str) needs { Drive
     if model.is_empty() { fail Fault.Missing("No approved model for a live question") }
     b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
-    b.fill("composer.text", "Ask me one question using ask_user: Which light is out? End your turn after the question. When answered, describe in twelve short sentences how a lighthouse works.")?
+    b.fill("composer.text", "Mark the note with edit_board and call the Ichor ask_user tool once with the exact question Which light is out? End your turn after the question. When answered, describe in twelve short sentences how a lighthouse works.")?
     b.click_for("composer.send", .Sends("/say"))?
     let path = b.read("location.pathname")?
     b.click_for("side.settings", .Page("/settings"))?

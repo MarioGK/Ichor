@@ -87,7 +87,7 @@ priv fn feed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("activity.settings", .Page("/settings/notifications"))?
 
     b.step("A mission that needs you is in the feed, and leads to its task")?
-    open_missions(mut b)?
+    b.open("${w.origin}/m")?
     b.fill("missions.goal", "Clean the lighthouse")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     add_own_task(mut b, "Polish the lens", "")?
@@ -229,7 +229,7 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Workspace questions have their own notification settings")?
     let keeper = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
-    b.fill("composer.text", "Ask me one question using ask_user: Which beacon? Offer north and south. End your turn after the question.")?
+    b.fill("composer.text", "Mark the note with edit_board and call the Ichor ask_user tool once with the exact question Which beacon? Offer north and south. End your turn after the question.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open("${w.origin}/settings/notifications")?
     b.pick("notify.bot", "Keeper", .Page("for=bo_"))?
