@@ -276,6 +276,15 @@ pub fn World.child_was_read(mut w: World, child: str) needs { Change } {
     w.touch("queue:${c.parent}")
 }
 
+/// A provider may have ended a turn while the child waits for a reply or an event.
+/// Such a child is quiet in the UI, but cancellation still has work to do.
+pub fn World.child_pending(w: World, child: str) -> bool {
+    let .Some(t) = w.threads.find(child) else { return false }
+    if !t.turn.is_empty() || !t.queue.is_empty() || t.state == .Running || t.state == .Asking { return true }
+    if w.links_of(child).any({ l => l.watch.on }) || w.watches.rows.values().any({ x => x.thread == child }) { return true }
+    w.children_of(child).any({ c => w.child_pending(c.id) })
+}
+
 /// Stops a child with everything that it started. Nobody hears of its end.
 pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(child) else { return }
@@ -288,6 +297,14 @@ pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
     let waits: Vec<str> = []
     w.watches.rows.for_each({ id, x => if x.thread == child { waits.push(id.clone()) } })
     for id in waits { w.watches.drop(id) }
+    // The turn engine closes live provider requests. Dismiss questions left between turns
+    // without synthesizing an answer or resuming the cancelled child.
+    for a in w.open_asks(child) {
+        if a.request.is_some() || !a.fields.is_empty() || a.from.starts_with("fr_") { continue }
+        let _ = w.asks.edit(a.id, { mut x => x.answered = now() })
+        w.touch_asks(child)
+    }
+    w.show_asking(child)
     let _ = w.threads.edit(child, { mut x => x.queue = [] })
     w.touch("queue:$child")
     w.touch_family(child)
@@ -300,7 +317,7 @@ pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
 pub fn World.stop_team(mut w: World, thread: str, agents: bool = false) needs { Change } {
     for t in w.team(thread) {
         if !w.children.has(t.id) && !agents { continue }
-        if w.is_at_work(t.id) { w.cancel_child(t.id) }
+        if w.child_pending(t.id) { w.cancel_child(t.id) }
     }
 }
 

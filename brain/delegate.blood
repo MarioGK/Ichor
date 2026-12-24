@@ -246,7 +246,7 @@ priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str
 
 priv fn World.cancel_task(mut w: World, by: Caller, a: CancelTask) -> Result<str, str> needs { Change } {
     let c = w.own_child(by, a.task)?
-    if !w.is_at_work(c.id) { return .Ok("It is over already. task_status gives its result.") }
+    if !w.child_pending(c.id) { return .Ok("It is over already. task_status gives its result.") }
     w.cancel_child(c.id)
     .Ok("It stops now, with everything that it started. No message about it arrives.")
 }
