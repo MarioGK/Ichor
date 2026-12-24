@@ -1503,7 +1503,7 @@ t3.schedules.pause-edit-delete	proven	Pause, edit and delete a task	A switch per
 t3.schedules.run-now	proven	Run a task now	Starts it at once, also when paused; the schedule stays.
 t3.schedules.send-mode	proven	Queue or steer a scheduled message	A run waits for the end of the turn (queue) or goes into it (auto).
 t3.schedules.status	proven	State, next run and errors	Next run as a relative time, last result (queued, running, succeeded, failed with the error), link to the thread, number of runs.
-t3.schedules.thread-modes	open	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
+t3.schedules.thread-modes	proven	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
 t3.schedules.thread-panel	proven	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
 t3.schedules.webhook	proven	Start a task by webhook	Each request to a secret address runs the prompt, up to 60 a minute. The address can be copied and rotated.
 t3.schedules.webhook-age	open	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
@@ -1668,7 +1668,7 @@ t3.threads.delegate.background-work	proven	Thread waits for background work	A th
 t3.threads.delegate.capabilities	proven	Agent asks which models it can use	orchestrator_capabilities lists providers, models, options and modes, short or by search, also for a linked machine
 t3.threads.delegate.launch-thread	proven	Agent starts normal threads	t3_thread_launch (one, with project or scratch, base branch, worktree, title, model, review of a pull request, wake once) and create_threads (several in this checkout). They show in the sidebar; the starting thread has a row "Created thread" with "Open chat"
 t3.threads.delegate.mention-model	open	Name a model for a subagent	"@opus" or "@opus:opencode" in the prompt becomes a chip and tells the agent which model to delegate to, without changing the thread
-t3.threads.delegate.native	open	Subagents of the provider itself	Subagents that Claude, Codex and others start show as read-only threads with their messages and tool calls; approvals name them; writing goes to the parent
+t3.threads.delegate.native	proven	Subagents of the provider itself	Subagents that Claude, Codex and others start show as read-only threads with their messages and tool calls; approvals name them; writing goes to the parent
 t3.threads.delegate.other-machine	open	Subagent on another machine	With target.environmentId the child runs as a normal thread on a linked machine; the parent wakes when it is done and the person can watch it live, read-only
 t3.threads.delegate.panel	open	Panel with all subagents	Tab Subagents in the right panel and rows in the conversation: name, model, state, time; "Show more" in place; open one beside or in the main view; stop one or a whole workflow; "Needs approval" and "Needs input" marks; the parent shows a bar while they run
 t3.threads.delegate.questions	open	Questions of subagents reach the person	Approvals and questions of a child show in the child and in the parent with its name, and can be answered there
@@ -2034,7 +2034,7 @@ t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for ea
 t3.workflows.parallel-limits	proven	Limits for things at the same time	concurrency for a workflow and named pools with a number of places shared by all runs; waiting runs show their place in the line.
 t3.workflows.run-page	proven	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
 t3.workflows.runs-list	proven	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
-t3.workflows.store	open	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
+t3.workflows.store	proven	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
 t3.workflows.subject	dropped	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
 t3.workflows.triggers	proven	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
 t3.workflows.versions	proven	Old runs keep their version	Versions of a workflow stay beside each other until their runs end; a run whose version is gone is marked and waits.
