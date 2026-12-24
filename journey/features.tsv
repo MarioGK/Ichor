@@ -264,9 +264,9 @@ old.policy.freeze	dead	Freeze automatic merges	An owner stops all automatic merg
 old.policy.pow	dead	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
 old.policy.protected	open	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
 old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
-old.prefs.density	open	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
-old.prefs.message-time	open	Time of each message	Messages show when they were written, in the time zone of the browser.
-old.prefs.motion	open	Reduce motion	Follow the device or always reduce.
+old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
+old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
+old.prefs.motion	proven	Reduce motion	Follow the device or always reduce.
 old.prefs.synced	open	Preferences for each person	Archive, pins and names of threads are stored for the person on the server; the look in the browser.
 old.projects.archive	open	Archive a project	Takes it off the lists (CLI).
 old.projects.attach-repo	open	Add and remove a repository later	Settings, Repositories; the server clones it with its own sign-in.
@@ -448,44 +448,44 @@ t3.annotate.pick-element	open	Pick an element of the page	Click an element: sele
 t3.annotate.regions	open	Mark areas and draw on the page	Several elements, rectangles and pen strokes with a comment and a cropped picture; 'Attach' or 'Send'.
 t3.annotate.styles	open	Try style changes on the page	Change CSS values of a picked element in place; old and new values go to the agent.
 t3.annotate.voice	open	Speak the annotation	The comment of an annotation can be dictated.
-t3.appearance.broadcast-mode	open	Hide private data on screen	Broadcast mode masks email addresses, IP addresses, API keys, tokens, passwords and amounts of money on screen for streaming; copied and sent text stays unchanged.
-t3.appearance.chat-width	open	Width of the conversation	Comfortable (default), Wide or Full for messages and composer on large screens.
-t3.appearance.color-mode	open	Light, dark or system mode	System, Light or Dark for the whole app, kept per device; the shortcut mod+alt+shift+a and the palette command Change appearance cycle through them.
+t3.appearance.broadcast-mode	proven	Hide private data on screen	Broadcast mode masks email addresses, IP addresses, API keys, tokens, passwords and amounts of money on screen for streaming; copied and sent text stays unchanged.
+t3.appearance.chat-width	proven	Width of the conversation	Comfortable (default), Wide or Full for messages and composer on large screens.
+t3.appearance.color-mode	proven	Light, dark or system mode	System, Light or Dark for the whole app, kept per device; the shortcut mod+alt+shift+a and the palette command Change appearance cycle through them.
 t3.appearance.composer-context	open	Keep branch controls below the composer	Default off: branch and worktree controls stay visible below the composer after the thread has started; otherwise only before the first message.
-t3.appearance.contrast	open	Contrast of colors and borders	Slider from 50 to 200 percent, default 100, for text, colors and borders of the whole interface. Reset button.
-t3.appearance.density-touch	open	Sizes for touch and small screens	Targets grow on touch screens, text fields use 16 px so a phone does not zoom, sheets replace side panels.
+t3.appearance.contrast	proven	Contrast of colors and borders	Slider from 50 to 200 percent, default 100, for text, colors and borders of the whole interface. Reset button.
+t3.appearance.density-touch	proven	Sizes for touch and small screens	Targets grow on touch screens, text fields use 16 px so a phone does not zoom, sheets replace side panels.
 t3.appearance.effort-display	open	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
 t3.appearance.environment-badge	open	Mark of a test version	Nightly and development builds are told apart in the sidebar head by artwork, a version pill or nothing.
-t3.appearance.font-code	open	Font and size of code	Monospace font and size 10 to 18, default 13, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
-t3.appearance.font-interface	open	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 16, with preview.
-t3.appearance.font-prompt	open	Font and size of the composer	Own font and size 12 to 20, default 14, for the box where prompts are written.
-t3.appearance.font-separate	open	Separate fonts switch	Off: one font for text and one monospace font. On: prompt, code and terminal are set one by one.
-t3.appearance.font-smoothing	open	Thinner text on macOS	Switch for grayscale smoothing, default on, only shown on macOS.
+t3.appearance.font-code	proven	Font and size of code	Monospace font and size 10 to 18, default 13, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
+t3.appearance.font-interface	proven	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 16, with preview.
+t3.appearance.font-prompt	proven	Font and size of the composer	Own font and size 12 to 20, default 14, for the box where prompts are written.
+t3.appearance.font-separate	proven	Separate fonts switch	Off: one font for text and one monospace font. On: prompt, code and terminal are set one by one.
+t3.appearance.font-smoothing	proven	Thinner text on macOS	Switch for grayscale smoothing, default on, only shown on macOS.
 t3.appearance.font-terminal	open	Font and size of the terminal	Own font and size 8 to 20, default 12. The terminal computes its columns again.
-t3.appearance.glass	open	Opacity of menus and dialogs	Slider from 40 to 100, default 80: how solid menus, dialogs and the composer are.
-t3.appearance.html-width	open	Width of HTML previews	Match chat (default), Wide or Full: pages from agents may be wider than the messages, which stay centered.
+t3.appearance.glass	proven	Opacity of menus and dialogs	Slider from 40 to 100, default 80: how solid menus, dialogs and the composer are.
+t3.appearance.html-width	proven	Width of HTML previews	Match chat (default), Wide or Full: pages from agents may be wider than the messages, which stay centered.
 t3.appearance.math-setting	open	Switch for math rendering	Render math per device, default off, for replies and Markdown previews; the composer never typesets.
 t3.appearance.navigation-entries	open	Hide entries of the navigation	Pull requests, Issues, Usage and similar entries can be hidden from the sidebar; they stay in the palette. On phones the first four enabled tabs show and the order can be changed.
-t3.appearance.panel-animations	open	Speed of panel animations	0 to 400 ms, default 0, with a small preview.
-t3.appearance.shared-panel-width	open	One width for the right panel	Off by default: each thread keeps its own panel width. On: one width everywhere. The panel is resized by dragging its edge and can be maximized.
+t3.appearance.panel-animations	proven	Speed of panel animations	0 to 400 ms, default 0, with a small preview.
+t3.appearance.shared-panel-width	proven	One width for the right panel	Off by default: each thread keeps its own panel width. On: one width everywhere. The panel is resized by dragging its edge and can be maximized.
 t3.appearance.sidebar-row-layout	open	Choose what thread rows show	Drag items (project, branch, environment, pull request, issues, terminals, agents, time, spacer) between top line, title line, bottom line and hidden. Mobile has its own layout, icon or icon with name, and equal or fitted height.
-t3.appearance.theme-agent	open	Agent changes the look	Tools t3_theme_read and t3_theme_set let an agent publish a theme, set light, dark or system, a background image and the layout of thread rows, for example 'give T3 Code a solarized theme'. Only with full access.
-t3.appearance.theme-background	open	Background image	A JPEG, PNG or WebP up to 16 MB beside a published theme becomes var(--theme-background-image) for its CSS; deleting the file removes it.
-t3.appearance.theme-css	open	Custom CSS in a theme	A theme can carry up to 100,000 characters of CSS, edited with Tab and Shift+Tab. @import, image-set and url() other than data: and #id are ignored. Recovery by switching the theme with a shortcut or on the server.
-t3.appearance.theme-editor	open	Theme editor	Create, edit or duplicate a theme in a floating panel over the live app: name, light or dark palette, two colors from which the rest is derived, or Advanced with every color (background, surfaces, text, border, accent, messages, code, search, context, sidebar, terminal, status), a filter for colors, minimize, save as active.
+t3.appearance.theme-agent	proven	Agent changes the look	Tools t3_theme_read and t3_theme_set let an agent publish a theme, set light, dark or system, a background image and the layout of thread rows, for example 'give T3 Code a solarized theme'. Only with full access.
+t3.appearance.theme-background	proven	Background image	A JPEG, PNG or WebP up to 16 MB beside a published theme becomes var(--theme-background-image) for its CSS; deleting the file removes it.
+t3.appearance.theme-css	proven	Custom CSS in a theme	A theme can carry up to 100,000 characters of CSS, edited with Tab and Shift+Tab. @import, image-set and url() other than data: and #id are ignored. Recovery by switching the theme with a shortcut or on the server.
+t3.appearance.theme-editor	proven	Theme editor	Create, edit or duplicate a theme in a floating panel over the live app: name, light or dark palette, two colors from which the rest is derived, or Advanced with every color (background, surfaces, text, border, accent, messages, code, search, context, sidebar, terminal, status), a filter for colors, minimize, save as active.
 t3.appearance.theme-environment	open	Themes published by the server	JSON files in the themes folder of the server appear in the picker of web clients and follow changes of the file. Minimal form: name, appearance, canvas, accent and single colors. Duplicate makes an own copy.
-t3.appearance.theme-export	open	Export a theme as JSON	A theme with its CSS is saved as a file that can be imported elsewhere.
-t3.appearance.theme-import	open	Import a theme file	Drop, choose or paste T3 Code or VS Code theme JSON, also several files. Names that exist offer Update existing or Keep both. Errors per file. VS Code syntax colors are used for code.
-t3.appearance.theme-inspect	open	Pick a color from the app	Inspect lets the person point at an element and jumps to the colors that paint it. Escape ends it.
-t3.appearance.theme-pair	open	Different themes for light and dark	Pick the light half of one theme and the dark half of another; both are kept when the mode changes.
+t3.appearance.theme-export	proven	Export a theme as JSON	A theme with its CSS is saved as a file that can be imported elsewhere.
+t3.appearance.theme-import	proven	Import a theme file	Drop, choose or paste T3 Code or VS Code theme JSON, also several files. Names that exist offer Update existing or Keep both. Errors per file. VS Code syntax colors are used for code.
+t3.appearance.theme-inspect	proven	Pick a color from the app	Inspect lets the person point at an element and jumps to the colors that paint it. Escape ends it.
+t3.appearance.theme-pair	proven	Different themes for light and dark	Pick the light half of one theme and the dark half of another; both are kept when the mode changes.
 t3.appearance.theme-picker	open	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
-t3.appearance.theme-remove	open	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
+t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
 t3.appearance.theme-search	open	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
-t3.appearance.theme-server-default	open	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
-t3.appearance.themes	open	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
+t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
+t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
 t3.appearance.time-format	open	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
-t3.appearance.word-wrap	open	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
+t3.appearance.word-wrap	proven	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
 t3.approval.card	proven	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
 t3.approval.feedback	proven	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
 t3.approval.subagent	proven	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
@@ -927,7 +927,7 @@ t3.keys.thread-turns	proven	Jump between prompts by key	thread.previousTurn and 
 t3.keys.thread-undo	proven	Undo the last action on threads	thread.undo mod+z within 5 seconds undoes unpin, settle, snooze, archive and discarded drafts, also several of a kind.
 t3.keys.usage	open	Usage page by key	usage.open mod+u; on the page c, t, l for cost, tokens, limits and mod+shift+1 to 4 for day, week, month, quarter.
 t3.labs.background-compaction	open	Compact context beside the turn	Default off: providers shorten the context while the turn goes on.
-t3.labs.boring-sidebar	open	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
+t3.labs.boring-sidebar	proven	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
 t3.labs.delete-old-tool-calls	open	Delete old tool calls	Default off: above 1 GiB of database, tool calls and reasoning of subagents go after 2 idle days and of other threads after 30, long tool output from before a compaction after 2 days. Messages, answers, plans and failures stay.
 t3.labs.guest-links	open	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
 t3.labs.thread-groups	open	Switch for thread groups	Default off; and tint the background of a group in its color.
