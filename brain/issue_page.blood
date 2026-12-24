@@ -133,11 +133,15 @@ pub fn World.draw_issue(w: World, workspace: str, path: str, person: str, thread
 
 /// The text in it stays while the rest of the page changes.
 priv fn issue_comment_form(mut h: http.HtmlBuf, x: Issue, act: str) {
-    kit.open(mut h, "form", [("class", "form iss-say"), ("id", "form-issue-say"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "@post('$act/say', {contentType: 'form'})")])
-    kit.elem(mut h, "textarea", [("name", "text"), ("rows", "4"), ("maxlength", "$ISSUE_BODY"), ("data-c", "issue.text"), ("aria-label", "Comment"), ("placeholder", "Write a comment, with Markdown")], "")
+    kit.open(mut h, "form", [("class", "form iss-say"), ("id", "form-issue-say"), ("data-on:submit__prevent", "@post('$act/say', {contentType: 'form'})")])
+    kit.elem(mut h, "textarea", [("name", "text"), ("rows", "4"), ("maxlength", "$ISSUE_BODY"), ("data-c", "issue.text"), ("aria-label", "Comment"), ("placeholder", "Write a comment, with Markdown"), ("data-ignore-morph", "")], "")
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("issue-say"))], "")
-    if x.service { select(mut h, "issue.audience", "audience", "Who reads this", [("internal", "Internal note"), ("public", "Reply to customer")], "internal") }
+    if x.service {
+        kit.open(mut h, "span", [("data-ignore-morph", "")])
+        select(mut h, "issue.audience", "audience", "Who reads this", [("internal", "Internal note"), ("public", "Reply to customer")], "internal")
+        kit.close(mut h, "span")
+    }
     kit.button(mut h, "issue.say", "Comment", "send", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -528,6 +532,8 @@ pub fn World.new_issue_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.open(mut h, "div", [("data-init", "@post('/issues/new/$topic')")])
         h.safe(w.draw_issue_starts(q.workspace, chosen))
         kit.end(mut h)
+        // What the chosen template is for.
+        kit.elem(mut h, "p", [("id", "issue-start-about"), ("class", "muted small"), ("role", "status")], "")
         kit.open(mut h, "form", [("class", "form"), ("id", "form-issue-new"), ("data-on:submit__prevent", "@post('/issues/new', {contentType: 'form'})"), ("data-on:made", "@post('/issues/made')")])
         hidden(mut h, "place", chosen)
         kit.input(mut h, "issue-new", kit.Field { name: "title", label: "Title", value: "", required: true })

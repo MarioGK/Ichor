@@ -80,6 +80,7 @@ document.addEventListener('click', e => {
   if (!b) return
   const form = document.getElementById('form-issue-new')
   for (const name of ['title', 'text', 'labels', 'people']) form.elements[name].value = b.getAttribute(`data-fill-${name}`)
+  document.getElementById('issue-start-about').textContent = b.title || b.textContent
   form.elements.title.focus()
 })
 addEventListener('noe-forge-said', e => {

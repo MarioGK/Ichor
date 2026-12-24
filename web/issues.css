@@ -26,6 +26,7 @@
 .iss-filters .form-foot, .iss-hide { grid-column: 1 / -1; }
 .iss-hide { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; border: 0; }
 .iss-hide .label { width: 100%; padding: 0; }
+#issue-start-about:empty { display: none; }
 .iss-hide .line { min-height: 28px; }
 .iss-filters select.quiet, #issue-work select.quiet, #form-issue-new select.quiet { max-width: none; width: 100%; }
 

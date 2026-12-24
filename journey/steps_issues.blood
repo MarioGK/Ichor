@@ -382,9 +382,9 @@ priv fn issue_new_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive
     b.click_for("issues.new", .Page("/issues/new"))?
     b.see("This repository wants an issue to begin with a template")?
     b.look("issue-new")?
-    b.pick("issue-new.template", "Harvest", .Any)?
+    b.pick("issue-new.template", "Harvest", .Text("Ask for a harvest"))?
     b.wait_for("the form became text", "(v => v.startsWith('### Which tree') && v.includes('Required.') && v.includes('- Ladder') && v.includes('- [ ] I looked at the fruit'))(document.querySelector('[data-c=\"issue-new.text\"]').value)")?
-    b.pick("issue-new.template", "Pest", .Any)?
+    b.pick("issue-new.template", "Pest", .Text("Something eats the trees"))?
     b.wait_for("the other one took its place", "document.querySelector('[data-c=\"issue-new.title\"]').value === 'Pest: ' && document.querySelector('[data-c=\"issue-new.labels\"]').value === 'pests' && document.querySelector('[data-c=\"issue-new.text\"]').value.includes('### What eats them')")?
     b.fill("issue-new.title", "Pest: wasps")?
     b.fill("issue-new.text", "### What eats them\n\nWasps")?
@@ -426,7 +426,7 @@ priv fn issue_gitea_day(mut b: Browser, w: World, gt: ForgeServer) needs { Drive
     b.pick("issue.move", "Closed", .Any)?
     gt.wait_for("bob", "/repos/bob/orchard/issues/1", "\"state\":\"closed\"")?
     b.open("${w.origin}/issues/new?place=${brain.url_part("127.0.0.1:${gt.port}/bob/orchard")}")?
-    b.pick("issue-new.template", "Pest", .Any)?
+    b.pick("issue-new.template", "Pest", .Text("Something eats the trees"))?
     b.fill("issue-new.title", "Pest: snails")?
     b.click_for("issue-new.save", .Page("/bob/orchard/6"))?
     b.see("Pest: snails", "#issue")?
