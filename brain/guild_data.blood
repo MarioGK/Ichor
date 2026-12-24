@@ -180,6 +180,11 @@ pub fn World.guild_quest_tasks(w: World, m: Mission, parts: u64, room: bool, mov
             for t in tasks {
                 if !t.integration && !t.planner.is_empty() && check_quest_title(t.title).is_ok() { q.shares.push((w.name_from(t.planner), t.title.clone())) }
             }
+            // Both are named, also the one who has not planned anything yet.
+            let named: Set<str> = Set.new()
+            for x in q.shares { let _ = named.insert(x.0.clone()) }
+            if !named.contains(lead.name) { q.shares.push((lead.name.clone(), "Plans this part")) }
+            if !named.contains(other.name) { q.shares.push((other.name.clone(), "Plans this part")) }
         }
         q.partner = .Some(move other)
     }
