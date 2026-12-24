@@ -1094,7 +1094,7 @@ t3.multi-repo.add-folder	open	Add folders from elsewhere	Up to 128 more folders 
 t3.multi-repo.add-later	open	Add a repository to a running thread	'Other repositories…' adds one to the folder of the thread, or removes it from the thread.
 t3.multi-repo.choose-repos	open	Choose the repositories of a thread	Before sending: search, all, none, and a base branch used where it exists.
 t3.multi-repo.code-workspace	open	Import a VS Code workspace file	Folders of a .code-workspace file are offered when adding.
-t3.multi-repo.discover	open	Find repositories inside a folder	A plain project folder may hold several repositories; they are found one level down and one more inside plain folders, and the list follows the disk. Worktrees of others are left out.
+t3.multi-repo.discover	proven	Find repositories inside a folder	A plain project folder may hold several repositories; they are found one level down and one more inside plain folders, and the list follows the disk. Worktrees of others are left out.
 t3.multi-repo.ignore	open	Leave repositories out	ignoreRepositories in t3.json names paths that do not belong to the project.
 t3.multi-repo.layout-approval	open	Approve layout commands first	The exact text of both commands must be approved by a person for each environment; a change needs a new approval, which can be taken back in Settings. Agents can never approve.
 t3.multi-repo.layout-create	open	Own command that lays out the folder	worktreeLayout.create in t3.json fills the folder instead of T3 Code: 10 minutes, one at a time for each project, with T3_PROJECT_ROOT, T3_WORKTREE_ROOT, T3_WORKTREE_PROJECT_PATH, T3_WORKTREE_BRANCH, T3_WORKTREE_BASE and T3_WORKTREE_REPOSITORIES. A failure is rolled back.
@@ -1273,7 +1273,7 @@ t3.previews.sqlite	open	SQLite databases	Tables with pages of rows, 50 columns, 
 t3.previews.svg	open	SVG as a picture	Shown as an image without running scripts, source on a button.
 t3.previews.table	open	CSV and TSV as table	Fast table with all rows, source on a button.
 t3.project-settings.agent-access	open	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
-t3.project-settings.auto-pull	open	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
+t3.project-settings.auto-pull	proven	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
 t3.project-settings.default-model	open	Default model for each project	New threads of a project start with its own model and effort; a fallback model is used when the provider has no quota left.
 t3.project-settings.default-permissions	open	Default permission mode for each project	New threads start with the permission mode of the project.
 t3.project-settings.default-workspace-mode	open	Default workspace mode	New threads start in the current checkout or in a new worktree; default is the current checkout.
