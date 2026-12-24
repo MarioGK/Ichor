@@ -254,9 +254,14 @@ priv fn fast_connection(mut b: Browser, w: World, mut other: World, delay: u16, 
     let quiet = ticks()
     let original = std.mem.replace(mut other.api, "http://127.0.0.1:$front")
     other.write("no-oauth.json", "{\"client_id\":\"journey\"}")?
+    // The port of this Ichor belongs to another program already. The journey must not take that one for the brain.
+    let foreign = w.origin.clone()
+    other.origin = foreign.clone()
     let started = try other.start_brain()
     other.api = original
     if started is .Err(f) { fail f.clone() }
+    if other.origin == foreign { fail Fault.Wrong("The brain of another world passed for the own one") }
+    b.say("A new Ichor went around the port of another one")
     fast_reject(mut b, other, "HTTP 400 invalid_grant: ")?
     b.step("The words of the server about a refused sign-in are in the log")?
     let begun = other.direct(.Nobody, .Get, "/auth/login")?

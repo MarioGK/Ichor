@@ -68,6 +68,10 @@ pub struct World {
     priv near: Option<Program> = Option.None,
     /// The secret and the port of the accounts, see `World.start_accounts`.
     priv accounts_key: str,
+    /// What only the brain of this world can know, because it stands in its database.
+    priv word: str,
+    /// Agents and pages know the address of the brain, so it cannot change any more.
+    priv settled: bool = false,
     priv accounts_port: u16 = 0,
     /// The programs of the workspaces listen after this port.
     priv pool_base: u64 = 0,
@@ -90,7 +94,7 @@ pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
         folder: folder.clone(), cookie: brain.random_hex(32), guest: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
         key_file: std.sys.Env.var_non_empty("ICHOR_TERRASCALE_KEY_FILE") ?? "$home/.config/ichor/terrascale.header",
         bots_token: brain.random_hex(32), workers_token: brain.random_hex(32),
-        accounts_key: brain.random_hex(32),
+        accounts_key: brain.random_hex(32), word: brain.random_hex(16),
     }
 }
 
@@ -212,6 +216,8 @@ priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio,
             sessions.put(brain.Session { id: brain.sha256(w.cookie), user: PERSON, until: now + 24 * 60 * 60 * 1000 })
             users.put(brain.User { id: "us_guest", email: "guest@example.com", name: "Guest", since: now })
             sessions.put(brain.Session { id: brain.sha256(w.guest), user: "us_guest", until: now + 24 * 60 * 60 * 1000 })
+            let prefs: store.Table<brain.Prefs> = store.Table.new()
+            prefs.put(brain.Prefs { id: brain.Whose.Host("ichor").id(), values: [wire.Pair { name: "ways.word", value: w.word.clone() }] })
             let hosts: store.Table<brain.Host> = store.Table.new()
             hosts.put(brain.Host { id: "ho_bots", name: "Bot server", role: .Bots, token: brain.sha256(w.bots_token) })
             hosts.put(brain.Host { id: "ho_workers", name: "Work server", role: .Workers, token: brain.sha256(w.workers_token) })
@@ -363,7 +369,47 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
         } else { let _ = stage(["restart"])? }
         return
     }
-    // After a restart the brain keeps its port, because the agents and the page come back to it.
+    // After a restart the brain keeps its port, because the agents and the page come back to it. Only before the first one
+    // another port is as good.
+    for _ in 0..5 {
+        if w.launch_brain(release, project)? { w.settled = true; return }
+        w.stop_brain()?
+        if w.settled { w.wait_for_origin()? } else { w.origin = "${w.origin[0..w.origin.len() - w.origin.split(":")[2].len()]}${free_port()?}" }
+    }
+    fail Fault.Wrong("Another program answered at ${w.origin} at every try")
+}
+
+/// Another program took the port while the brain was stopped.
+priv fn World.wait_for_origin(w: World) needs { Drive } fails { Fault } {
+    let port = (std.num.parse_u64(w.origin.split(":")[2]) ?? 0).to_u16()
+    let end = ticks() + READY_MS
+    while !port_is_free(port) {
+        if ticks() > end { fail Fault.Wrong("Another program took port $port while the brain was stopped") }
+        nap(100)
+    }
+}
+
+/// Whether the brain of this world answers at its address, or `false` when somebody else does.
+priv fn World.is_own_brain(mut w: World, mut p: Program) -> bool needs { Drive } fails { Fault } {
+    let port = (std.num.parse_u64(w.origin.split(":")[2]) ?? 0).to_u16()
+    let own = brain.sha256("ichor ${w.origin} ${w.word}")[0..32].clone()
+    let end = ticks() + READY_MS
+    loop {
+        let ended = p.ended()
+        let said = try w.direct(.Nobody, .Get, "/_ichor/who")
+        if said is .Ok(x) { return x.status == 200 && x.text == own }
+        // It answers without speaking HTTP, or it was gone again.
+        if ended is .Some(how) {
+            if !port_is_free(port) { return false }
+            fail Fault.Wrong("${p.name} ended with $how:\n${p.last_words()}")
+        }
+        if ticks() > end { fail Fault.Wrong("${p.name} does not answer after ${READY_MS / 1000} seconds:\n${p.last_words()}") }
+        nap(25)
+        continue
+    }
+}
+
+priv fn World.launch_brain(mut w: World, release: str, project: str) -> bool needs { Drive } fails { Fault } {
     if w.origin.is_empty() { w.origin = "http://127.0.0.1:${free_port()?}" }
     let port = (try std.num.parse_u64(w.origin[17..])).ok() ?? 0
     let env = w.env("brain")?
@@ -400,7 +446,7 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
     }
     if w.accounts_port == 0 {
         w.accounts_port = free_port()?
-        w.pool_base = free_port()?.to_u64()
+        w.pool_base = passing_port()?.to_u64()
     }
     w.write("accounts.key", w.accounts_key)?
     for line in ["ICHOR_ACCOUNTS=127.0.0.1:${w.accounts_port}", "ICHOR_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key", "ICHOR_POOL_BASE=${w.pool_base}"] { env.push(line.clone()) }
@@ -419,9 +465,9 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
         args.push(project.clone())
     }
     let brain = Program.start("The brain", executable, args, move env, w.folder, "${w.folder}/brain.log")?
-    let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
+    let own = try w.is_own_brain(mut brain)
     stop(std.mem.replace(mut w.brain, .Some(move brain)))
-    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+    own?
 }
 
 /// The same installation as start_brain, with its service stopped and the project token supplied by the journey.
