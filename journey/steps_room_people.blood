@@ -282,7 +282,7 @@ priv fn room_check_public(mut guest: Browser, w: World, room: str, running: bool
 priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Two workspaces each lend a God to a room")?
     b.patience_ms = 60_000
-    let model = flow_model(mut b, w, true)?
+    let model = "claude/${w.model(.Claude)?}"
     let homes: Vec<str> = []
     for name in ["Beacon", "Mariner"] {
         let _ = b.call_god(w, name, "Harbor work. Use $model for the entire Party, in scratch folders only.", model)?

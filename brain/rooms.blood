@@ -77,7 +77,7 @@ pub fn World.seat_of(w: World, room: str, bot: str) -> Option<Seat> {
     .None
 }
 
-priv fn World.put_seat(mut w: World, room: str, s: Seat) needs { Change } {
+fn World.put_seat(mut w: World, room: str, s: Seat) needs { Change } {
     let _ = w.rooms.edit(room, { mut r =>
         let list: Vec<Seat> = []
         let known = false

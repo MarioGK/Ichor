@@ -409,7 +409,7 @@ priv fn World.media_save_meta(mut w: World, q: Req) -> Reply needs { Change } {
     if !frames.is_empty() && kind_of_file(f.name) != .Film { return .Missing }
     for key in frames {
         let .Some(pic) = w.files.find(key) else { return .Missing }
-        if pic.id == id || pic.thread != f.thread || pic.workspace != f.workspace || pic.host != f.host || !pic.ready || pic.sent || pic.mime != "image/jpeg" || pic.size > 512_000 || !pic.frames.is_empty() { return .Missing }
+        if pic.id == id || pic.thread != f.thread || pic.workspace != f.workspace || pic.host != f.host || (!f.uploader.is_empty() && pic.uploader != f.uploader) || !pic.ready || pic.sent || pic.mime != "image/jpeg" || pic.size > 512_000 || !pic.frames.is_empty() { return .Missing }
     }
     let _ = w.files.edit(id, { mut x => x.meta = meta.clone(); x.transcript = transcript.clone(); x.frames = frames.clone() })
     .Data("{\"saved\":true}")

@@ -977,6 +977,19 @@ pub fn World.shared_room_request(w: World, s: Session, q: Req, post: bool) -> Op
         }
         return .Some(file.thread.clone())
     }
+    if q.path.len() == 3 && q.at(0) == "media" && ((post && (id == "meta" || id == "drop")) || (!post && id == "meta")) {
+        let file = w.files.find(q.at(2))?
+        if !w.invited_in(s, file.thread) { return .None }
+        if post {
+            if file.sent || file.uploader != q.session { return .None }
+        } else {
+            if !file.sent || !file.ready { return .None }
+            if !w.shown_items(file.thread).any({ key =>
+                w.items.find(key) is .Some(i) && i.thread == file.thread && i.kind == .Text && i.author == .Person && i.files.contains(file.id)
+            }) { return .None }
+        }
+        return .Some(file.thread.clone())
+    }
     if !w.invited_in(s, id) { return .None }
     if q.path.len() == 2 && q.at(0) == (if post { "attach" } else { "t" }) { return .Some(id) }
     if post && q.path.len() == 3 && q.at(0) == "rooms" && among(["pulse", "message", "portrait", "suggest"], q.at(2)) { return .Some(id) }
