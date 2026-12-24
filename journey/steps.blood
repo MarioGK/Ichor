@@ -300,7 +300,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.end_feature(move done)
         }
         "views" => {
-            b.feature("Side chats, guests and links")
+            b.feature("Guests, links, search and welcome")
             let done = try views_steps(mut b, mut w)
             b.end_feature(move done)
         }
