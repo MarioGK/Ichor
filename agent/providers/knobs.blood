@@ -48,7 +48,10 @@ fn speed_knob(move faster: Vec<wire.KnobChoice>) -> wire.Knob {
 
 /// The model as Claude Code wants to have it named, with its larger context.
 fn claude_model(t: wire.Turn) -> str {
-    if wire.option_of(t.options, wire.CONTEXT) == "1m" && !t.model.ends_with("[1m]") { "${t.model}[1m]" } else { t.model.clone() }
+    let model = t.model.clone()
+    // With the short name `haiku` Claude Code plans with Sonnet, which costs more. The full name keeps what a person chose.
+    if t.plan && model == "haiku" { for m in claude_built_in() { if m.id.starts_with("claude-haiku-") { model = m.id.clone() } } }
+    if wire.option_of(t.options, wire.CONTEXT) == "1m" && !model.ends_with("[1m]") { "$model[1m]" } else { model }
 }
 
 /// Settings for this turn alone, or nothing.
