@@ -8,9 +8,11 @@ struct Asked { request: wire.Request, native: std.json.Value }
 /// Reports a request, or answers it at once when a rule of the thread already allows it.
 fn Live.ask(mut l: Live, job: Job, move request: wire.Request, native: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
     let asked = Asked { request, native: native.clone() }
-    // These tools of Noe are questions to the same person.
+    // `tool_call` reaches every tool of Noe. Whoever allows it for good must know which one.
+    if asked.request.rule.ends_with("tool_call") { asked.request.rule = "" }
+    // These tools of Noe are questions to the same person, or only look something up.
     let question = false
-    for name in ["ask_user", "ask_secret", "request_secret", "rename_thread"] { if asked.request.rule == "tool:$name" || asked.request.rule == "tool:mcp__noe__$name" { question = true } }
+    for name in ["ask_user", "ask_secret", "request_secret", "rename_thread", "t3_tool_search"] { if asked.request.rule == "tool:mcp__noe__$name" { question = true } }
     if question {
         l.answer(job, asked, wire.Reply { yes: true })
         return
@@ -116,6 +118,12 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report,
     }
     let tool = word(r, "tool_name")
     let input = field(r, "input")
+    // The person decides about the tool itself, and not about the way to it.
+    if tool == "mcp__noe__tool_call" && word(input, "name") != "" {
+        tool = "mcp__noe__${word(input, "name")}"
+        let inner = field(input, "arguments")
+        input = if inner.is_object() { inner } else { std.json.Value.parse(rendered(inner)) ?? input }
+    }
     if tool == "ExitPlanMode" {
         // The plan is a card in the thread. The person decides about it with the next message.
         let plan = word(input, "plan")
@@ -245,6 +253,9 @@ fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { 
                 return true
             }
             request = form
+            // For the call of a tool, or an app, Codex also names the tool. Then a person can allow it from now on.
+            let tool = word(p, "_meta.tool_name")
+            if tool != "" && request.kind == .App { request.rule = "tool:mcp__${word(p, "serverName")}__$tool" }
         }
         "item/tool/requestUserInput" => {
             request.kind = .Question

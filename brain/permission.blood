@@ -94,6 +94,10 @@ pub fn World.above_policy(w: World, t: Thread) -> bool {
     t.bot.is_empty() && w.mode_of(t).rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank()
 }
 
+/// Sends the choice of an open thread. Not as a form: the message may be empty, and then the browser would go to it and send
+/// nothing.
+priv fn mode_code(thread: str) -> str { "@post('/t/$thread/mode?mode=' + el.form.elements.mode.value + '&plan=' + (el.form.elements.plan.checked ? 'on' : ''))" }
+
 /// The menu in the composer and the switch for plans. The script says what a provider makes of a mode that it lacks.
 pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: str, thread: str) {
     let mode = w.first_mode(workspace, project)
@@ -111,7 +115,7 @@ pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: s
     }
     let attrs: Vec<(str, str)> = [("name", "mode"), ("data-c", "composer.mode"), ("aria-label", "Permission"), ("title", "Permission (Ctrl+Shift+A)"), ("class", "quiet"), ("data-modes", std.text.join(known, " "))]
     // A choice in an open thread holds at once, for the next turn.
-    if !thread.is_empty() { attrs.push(("data-on:change", "@post('/t/$thread/mode', {contentType: 'form'})")) }
+    if !thread.is_empty() { attrs.push(("data-on:change", mode_code(thread))) }
     kit.open(mut h, "span", [("class", "mode-choice")])
     kit.open(mut h, "select", attrs)
     for m in all_modes() {
@@ -124,7 +128,7 @@ pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: s
     kit.open(mut h, "label", [("class", "plan-choice"), ("title", "The model only plans and changes nothing")])
     let box: Vec<(str, str)> = [("type", "checkbox"), ("name", "plan"), ("value", "on"), ("data-c", "composer.plan")]
     if plan { box.push(("checked", "")) }
-    if !thread.is_empty() { box.push(("data-on:change", "@post('/t/$thread/mode', {contentType: 'form'})")) }
+    if !thread.is_empty() { box.push(("data-on:change", mode_code(thread))) }
     kit.open(mut h, "input", box)
     h.text("Plan")
     kit.close(mut h, "label")

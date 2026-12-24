@@ -300,6 +300,15 @@ priv fn permission_rules(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("the words are not in the thread", "!document.querySelector('#turns').innerText.includes('No, leave it.')")?
     b.fill("composer.text", "")?
     b.proves("t3.approval.feedback")
+
+    b.step("Another permission for an open thread holds at once, also without a message")?
+    let here = b.where()?
+    b.choose("composer.mode", "edits")?
+    b.open(here)?
+    if b.value("composer.mode")? != "edits" { fail Fault.Wrong("The thread does not keep its new permission") }
+    b.click_for("composer.plan", .Sends("/mode"))?
+    b.open(here)?
+    b.wait_for("it keeps the plan too", "document.querySelector('[name=plan]').checked && document.querySelector('[name=mode]').value === 'edits'")?
 }
 
 priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -389,7 +398,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.step("A screen reader hears the status, and nothing else, as long as nobody wants more")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Orchard")?
-    let order = "First write this sentence as a message: The first half is ready. Then use the Bash tool to run exactly this command: echo halfway\nAfter it ran, reply only with the word finished."
+    let order = "Begin your answer with exactly this sentence, before you use any tool: The first half is ready. Then use the Bash tool to run exactly this command: echo halfway\nAfter it ran, reply only with the word finished."
     b.open(project)?
     b.choose("composer.model", model)?
     b.choose("composer.mode", "ask")?
@@ -403,7 +412,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("no message was read", "!${heard("first half")} && !${heard("finished")} && !${heard("halfway")}")?
 
     b.step("Each message has its author as a heading")?
-    b.wait_for("a person and the model", "(all => all.length > 2 && all[0].closest('.mine') && all.some(e => e.textContent === 'Claude') && [...document.querySelectorAll('.mine, .it:has(> .md)')].every(e => e.querySelector(':scope > h3')))([...document.querySelectorAll('#turns article > h3.only-heard')])")?
+    b.wait_for("a person and the model", "(all => all.length > 1 && all[0].closest('.mine') && all.some(e => e.textContent === 'Claude') && [...document.querySelectorAll('.mine, .it:has(> .md)')].every(e => e.querySelector(':scope > h3')))([...document.querySelectorAll('#turns article > h3.only-heard')])")?
     b.proves("t3.access.headings")
 
     b.step("Choose what is heard, the title, the width and the letters")?

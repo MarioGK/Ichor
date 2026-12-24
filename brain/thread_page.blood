@@ -671,8 +671,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 if w.above_policy(t) { w.set_mode(id, w.policy.maximum, if w.plans(t) { "on" } else { "" }) }
                 return .Go("/t/$id")
             }
-            if mode_of_key(q.field("mode")) is .Some(m) && m.rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { return .Say("${w.policy.organization} does not allow that mode.") }
-            w.set_mode(id, q.field("mode"), q.field("plan"))
+            if mode_of_key(q.asked("mode")) is .Some(m) && m.rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { return .Say("${w.policy.organization} does not allow that mode.") }
+            if mode_of_key(q.asked("mode")) is .None { return .Missing }
+            w.set_mode(id, q.asked("mode"), q.asked("plan"))
             w.touch("head:$id")
             return .Done
         }

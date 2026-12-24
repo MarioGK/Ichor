@@ -113,6 +113,7 @@ pub fn is_allowed(rules: Vec<str>, rule: str) -> bool { !rule.is_empty() && rule
 pub fn rule_words(rule: str) -> str {
     if rule == "edit" { return "changes of files" }
     if rule.starts_with("command:") { return rule[8..rule.len()].clone() }
+    if rule.starts_with("tool:mcp__noe__") { return rule[15..rule.len()].clone() }
     if rule.starts_with("tool:") { return rule[5..rule.len()].clone() }
     rule.clone()
 }
