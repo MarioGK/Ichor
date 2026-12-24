@@ -163,8 +163,9 @@ priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault }
     from_menu(mut b, w, "th_orchard_1", "thread.settle", .Text("Settled."))?
     b.open("${w.origin}/t?state=settled")?
     b.see("Orchard work 1", "threads.open")?
-    b.open("${w.origin}/t?q=Orchard+work+1")?
-    b.see("Orchard work 1", "threads.open")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Orchard work 1")?
+    b.pick("palette.thread", "Orchard work 1", .Page("/t/th_orchard_1"))?
     from_menu(mut b, w, "th_orchard_1", "thread.reopen", .Text("Open again."))?
     thread_stands(mut b, "th_orchard_1", "active")?
     b.proves("old.threads.settle")

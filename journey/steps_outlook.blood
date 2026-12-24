@@ -33,7 +33,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let gone = live_thread(mut b, w, "$find Call the tool organize_thread of the server ichor two times: action unread with thread $maple; then action archive without a thread. Call update_thread of the server ichor with the title \"Packed away\" and without a thread. Then reply only with the word STOWED.")?
     b.patience_ms = 150_000
     b.see("STOWED", "#turns .it .md")?
-    b.wait_for("it archives itself after the turn", "document.querySelector('#head').dataset.part === 'archived'")?
+    b.wait_for("it archives itself after the turn", "document.querySelector('#stand')?.innerText.includes('It takes no messages.')")?
     b.see("Packed away", "#head .title")?
     thread_word(mut b, maple, "New answer")?
     b.proves("t3.threads.title.agent-tool")
@@ -272,6 +272,8 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("Rules about what happens inside of Ichor")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
+    // A routine works with the model of its workspace.
+    workspace_model(mut b, w, "claude/$model")?
     b.open("about:blank")?
     w.stop_brain()?
     let card = old_thread("card_d", "Card D", "", 60_000)
@@ -281,7 +283,6 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Echo")?
     b.fill("routines.instructions", "Reply with only the word echo.")?
-    b.choose("routines.model", "claude/$model")?
     b.choose("routines.repeat", "never")?
     b.click_for("routines.save", .Page("/routines/ro_"))?
     for (name, only) in [("When the card is done", "Card D"), ("When another one is done", "Card A")] {
@@ -458,6 +459,7 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let said = facts.split("- Agent: version ")
     if said.len() != 2 { fail Fault.Wrong("The facts do not name the version of the agent") }
     let version = said[1].split(",")[0].clone()
+    b.patience_ms = 240_000
     move_say(mut b, "It began a minute ago, on every page, and I have no picture. Go on with steps 3 to 7 of the playbook now. For step 3 run head -c 300 on the journal that the facts name. For step 4 you have my yes, but clone from ${here(".")?} with --depth 1 into the folder source instead of GitHub, and find with grep which file has the words How to look into a problem with Ichor. For step 5 run git log -1 there. Then show the draft of the report with the title, the version, that file and what you saw, and ask me what comes next, as step 6 says.")?
     let commands = "[...document.querySelectorAll('#turns [data-c=\"item.command\"]')].map(e => (e.closest('details') ?? e).textContent).join('\\n')"
     b.wait_for("it read the journal and the source", "($OPEN_STEPS, (t => t.includes('events.jsonl') && /git clone/.test(t) && /git [^\\n]*log/.test(t) && t.includes('agent/triage.blood'))($commands))")?
