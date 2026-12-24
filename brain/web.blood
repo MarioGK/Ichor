@@ -607,7 +607,7 @@ priv fn shield(mut head: http.ResponseHead, https: bool) {
 priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>) needs { http.SseHub, std.sys.Clock } {
     let all: Vec<Live> = lives.with({ mut l => l.values() })
     let gone: Vec<http.ConnId> = []
-    let told: Vec<(http.ConnId, bool)> = []
+    let told: Vec<(http.ConnId, str)> = []
     world.with_mutex { mut w =>
         for x in all {
             let good = if x.host.is_empty() {
@@ -621,7 +621,9 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
                     let (kind, id) = split_part(topic)
                     (kind == "project" || kind == "project-heading-icon" || kind == "clone" || kind == "new-suite") && !w.projects.has(id)
                 })
-                told.push((x.conn, removed))
+                // The page of a workspace that was put away is gone with it.
+                let away = x.topics.any({ topic => match w.workspace_of_topic(topic) { .Some(id) => !w.is_open(id), .None => false } })
+                told.push((x.conn, if removed { "/p" } else if away { "/settings/workspaces" } else { "" }))
             }
         }
         w.reranked = []
@@ -630,12 +632,12 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
         http.SseHub.unsubscribe_all(c)
     }
     // These pages load again and show what this browser may see now.
-    for (c, removed) in told { let _ = http.SseHub.push_to(c, reload_frame(removed)) }
+    for (c, to) in told { let _ = http.SseHub.push_to(c, reload_frame(to)) }
 }
 
-/// Makes a page load again as a whole.
-priv fn reload_frame(removed: bool) -> http.SseFrame {
-    let code = if removed { "location.replace('/p')" } else { "location.reload()" }
+/// Makes a page load again as a whole, or go to another address when there is one.
+priv fn reload_frame(to: str) -> http.SseFrame {
+    let code = if !to.is_empty() { "location.replace('$to')" } else { "location.reload()" }
     http.SseFrame { event: "datastar-patch-elements", data: "selector body\nmode append\nelements <i data-init=\"$code\"></i>" }
 }
 

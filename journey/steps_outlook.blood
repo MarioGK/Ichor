@@ -55,9 +55,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     // The usual name can be a wrapper that needs the real home folder.
     let python = std.sys.Fs.resolve("out/journey/tools/python3") catch { _ => fail Fault.Missing("Python is not on this machine") }
     let actions: Vec<brain.Action> = [
-        brain.Action { id: "ac_dev", workspace: "first", name: "Dev", command: "exec '$python' -m http.server 8734 --bind 127.0.0.1" }
-        brain.Action { id: "ac_clean", workspace: "first", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
-        brain.Action { id: "ac_watch", workspace: "first", name: "Watch", command: "sleep 4321", stop: true }
+        brain.Action { id: "ac_dev", workspace: "", name: "Dev", command: "exec '$python' -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_clean", workspace: "", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
+        brain.Action { id: "ac_watch", workspace: "", name: "Watch", command: "sleep 4321", stop: true }
     ]
     w.write_rows(actions)?
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]

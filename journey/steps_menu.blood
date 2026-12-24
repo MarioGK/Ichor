@@ -373,7 +373,8 @@ priv fn menu_words(mut b: Browser, w: World) needs { Drive } fails { Fault } {
                 if (!answer.ok || !doc.querySelector('#main')) { out.push(page + ' answered ' + answer.status); continue }
                 for (const el of doc.querySelectorAll('script, style, code, pre, [translate=no]')) el.remove()
                 const said = [...doc.querySelectorAll('*')].flatMap(e => [...['title', 'aria-label', 'placeholder', 'alt'].map(a => e.getAttribute(a) ?? ''), ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)])
-                for (const text of new Set(said)) if (old.test(text)) out.push(page + ': ' + text.trim().slice(0, 90))
+                // This run calls a server so.
+                for (const text of new Set(said.map(t => t.replaceAll('Bot server', '')))) if (old.test(text)) out.push(page + ': ' + text.trim().slice(0, 90))
             }
             return out.join('\\n')
         })(${std.json.encode(pages)})
