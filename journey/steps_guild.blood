@@ -40,6 +40,15 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if m.assignment != "assigned" || m.claimed_at < m.created || m.claimed_at - m.created > 2000 || !events.any({ e => e.kind == "assigned" && e.by == m.leader }) { fail Fault.Wrong("The God did not supply a Leader within two seconds") }
     b.see("beacon.txt", ".quest-card")?
     b.proves("noe.quest.open")
+    b.end_feature(.Ok(()))
+    b.feature("Free Leaders and direct assignment")
+    let claimed = try guild_claim(mut b, w, m)
+    b.end_feature(move claimed)
+    b.feature("Two Leaders on one Quest")
+    guild_join(mut b, w)?
+}
+
+priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } fails { Fault } {
     b.step("Assign an independent Quest to a named Leader")?
     queue_quiet(mut b)?
     let direct = "Assign this Quest directly to a new Leader named Maris. Use create_agent if needed and post_quest with leader Maris. In its own scratch worktree create jetty.txt containing SOUTH and verify with cat."
@@ -66,6 +75,29 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !looks.contains(m.leader) || !looks.contains(named.leader) || claims != 1 || taken.assignment != "taken" || taken.leader != m.leader { fail Fault.Wrong("Expected both free Leaders to look and the previous beacon Leader alone to claim the Quest") }
     b.look("guild-taken")?
     b.proves("noe.quest.take")
+}
+
+priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Two Leaders plan independent parts and deliver a single checked result")?
+    queue_quiet(mut b)?
+    let words = "Post exactly ONE shared Quest for two Leaders with partner auto. Set first_part to create east.txt containing EAST and verify with cat. Set second_part to create west.txt containing WEST and verify with cat. Use scratch worktrees. Deliver both together and check both files with cat."
+    b.fill("composer.text",words)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.quest-leader').length===2 && e.innerText.includes('east.txt') && e.innerText.includes('west.txt') && e.querySelector('.quest-proof'))")?
+    let m = guild_post(w,words)?
+    if m.partner.is_empty() || m.partner == m.leader || m.partner_thread.is_empty() || m.partner_thread == m.thread || m.state != .Done || m.reviewed != m.whole || m.whole.is_empty() { fail Fault.Wrong("The two Leaders did not share one reviewed delivery.") }
+    let events = guild_events(w,m.id)?
+    if events.filter({ e => e.kind == "joined" && e.by == m.partner }).len() != 1 || events.filter({ e => e.kind == "review" }).len() != 1 { fail Fault.Wrong("Expected one join and one accepted report.") }
+    let tasks: Vec<brain.Task> = []
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if t.mission == m.id && t.verified { tasks.push(t.clone()) }
+    }
+    for (leader,file) in [(m.leader.clone(),"east.txt"),(m.partner.clone(),"west.txt")] {
+        if !tasks.any({ t => t.planner == leader && t.verdict.contains(file) && tasks.any({ combined => combined.id == m.whole && combined.after.contains(t.id) }) }) { fail Fault.Wrong("Missing checked contribution for $leader: $file") }
+    }
+    b.look("guild-joined")?
+    b.proves("noe.quest.join")
 }
 
 priv fn guild_events(w: World, quest: str) -> Vec<brain.TaskEvent> needs { Drive } fails { Fault } {

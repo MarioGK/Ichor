@@ -598,6 +598,7 @@ pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
+    pub planner: str = "",
     pub role: str = "",
     pub integration: bool = false,
     pub verified: bool = false,

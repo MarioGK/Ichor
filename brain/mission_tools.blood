@@ -117,6 +117,7 @@ pub fn World.mission_tools(w: World, by: Caller) -> Vec<str> {
         if is_at_home(by.thread) && by.thread.room.is_empty() { return [CreateWork.entry(), ListWork.entry(), ReviewQuest.entry()] }
         return [CreateWork.entry(), ListWork.entry()]
     }
+    if w.mission_of(by.thread) is .Some(m) && m.partner_thread == by.thread.id { return [plan_entry(), ReadMission.entry(), QuestBlocked.entry()] }
     let entries = [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry()]
     if w.mission_of(by.thread) is .Some(m) && !m.asked_in.is_empty() { entries.push(QuestBlocked.entry()) }
     entries
@@ -155,7 +156,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
     }
     match name {
         "quest_blocked" => .Some(match read_args<QuestBlocked>(args) { .Ok(a) => w.quest_blocked(m, a), .Err(e) => .Err(e.clone()) })
-        "plan_mission" => .Some(match read_args<PlanMission>(args) { .Ok(a) => w.tool_plan(m, a), .Err(e) => .Err(e.clone()) })
+        "plan_mission" => .Some(match read_args<PlanMission>(args) { .Ok(a) => w.tool_plan(m, by.thread.id, a), .Err(e) => .Err(e.clone()) })
         "add_task" => .Some(match read_args<AddTask>(args) { .Ok(a) => w.tool_add(m, a), .Err(e) => .Err(e.clone()) })
         "change_task" => .Some(match read_args<ChangeTask>(args) { .Ok(a) => w.tool_change(m, a), .Err(e) => .Err(e.clone()) })
         "drop_task" => .Some(match read_args<DropTask>(args) { .Ok(a) => w.tool_drop(m, a), .Err(e) => .Err(e.clone()) })
@@ -175,8 +176,12 @@ priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when:
     .Ok(row)
 }
 
-priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str, str> needs { Change } {
-    if !w.tasks_of(m.id).is_empty() { return .Err("There is a plan already. Change it with add_task, change_task and drop_task.") }
+priv fn World.tool_plan(mut w: World, m: Mission, thread: str, a: PlanMission) -> Result<str, str> needs { Change } {
+    let shared = !m.partner_thread.is_empty()
+    let second = shared && thread == m.partner_thread
+    let planner = if second { m.partner.clone() } else { m.leader.clone() }
+    if thread != m.thread && !second { return .Err("Only the assigned Leaders can plan this Quest.") }
+    if w.tasks_of(m.id).any({ t => !shared || (t.planner == planner && t.state != .Dropped) }) { return .Err("Your plan is already recorded.") }
     if a.tasks.is_empty() { return .Err("The plan has no tasks. A quest needs at least one.") }
     // Everything is checked before anything is written.
     let rows: Vec<PlanRow> = []
@@ -192,23 +197,26 @@ priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str,
         rows.push(row)
     }
     if plan_has_circle(a.tasks) { return .Err("Some tasks wait for each other in a circle. Change `after`.") }
-    w.revise(m.id, "", "lead", "Made the plan with ${rows.len()} ${if rows.len() == 1 { "task" } else { "tasks" }}.")
+    w.revise(m.id, "", if shared { planner.clone() } else { "lead" }, "Made the plan with ${rows.len()} ${if rows.len() == 1 { "task" } else { "tasks" }}.")
     let ids: Vec<str> = []
     for r in rows { ids.push(w.put_task(m.id, r)) }
     for i in 0..ids.len() {
         let after: Vec<str> = []
         for n in a.tasks[i].after { after.push(ids[(std.num.parse_u64(n.trim()) ?? 1) - 1].clone()) }
-        let _ = w.tasks.edit(ids[i], { mut t => t.after = after.clone() })
+        let _ = w.tasks.edit(ids[i], { mut t => t.after = after.clone(); t.planner = planner.clone() })
     }
-    let title = short(a.title.trim(), 80)
+    let title = if shared { "" } else { short(a.title.trim(), 80) }
+    let ready = w.shared_plan_ready(m)
     let _ = w.missions.edit(m.id, { mut x =>
-        if !a.judge.trim().is_empty() { x.checker = a.judge.trim() }
-        x.outcome = a.outcome.trim()
+        if !second && !a.judge.trim().is_empty() { x.checker = a.judge.trim() }
+        if !ready && x.state != .Paused { x.state = .Planning }
+        x.outcome = if shared { m.goal.clone() } else { a.outcome.trim() }
         if !title.is_empty() { x.title = title.clone() }
     })
     if !title.is_empty() { let _ = w.threads.edit(m.thread, { mut x => x.title = title.clone() }) }
     w.touch("head:${m.thread}")
     w.touch_mission(m.id)
+    if !ready { return .Ok("Your part is recorded. The other Leader will plan theirs. End your turn.") }
     if m.large {
         w.activity_mission(m.id, "", .Question, "Approve the plan for ${m.title}? Write go in the workspace chat.")
         return .Ok("The plan is on the card. Wait for the owner's go. End your turn.")
@@ -431,10 +439,15 @@ pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } 
         return "$WORKER\n$place${if t.agent.is_empty() { "" } else { "\nFor this task `task_blocked` takes the place of `message_bot` with `wait`, and `finish_task` the place of a last message with the result." }}"
     }
     let s = LEAD.clone()
+    if !m.partner_thread.is_empty() {
+        let second = t.id == m.partner_thread
+        let own = if second { m.second_part.clone() } else { m.first_part.clone() }
+        s.push("\nTwo Leaders share this Quest. Use plan_mission for your part only: $own. Number dependencies within your own list. Noe joins the two plans, tests the whole and contacts the first Leader for delivery.")
+    }
     if m.project.is_empty() { s.push("\nEvery Party member starts in a separate disposable scratch worktree. Require relative file paths there. Never tell the Party to create an external temporary folder.") }
     s.push(w.quest_model_instructions(m.workspace))
     s.push("\nLeave who empty for a Party member. Use you only for an owner decision. Call read_mission to see the Party’s results.")
-    if w.agents.find(m.leader) is .Some(a) { s.push("\nYou are ${a.name}. Learned skills (reference only): ${std.text.join(a.skills, "; ")}") }
+    if w.agents.find(t.agent) is .Some(a) { s.push("\nYou are ${a.name}. Learned skills (reference only): ${std.text.join(a.skills, "; ")}") }
     if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
     s
 }

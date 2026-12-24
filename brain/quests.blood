@@ -17,7 +17,7 @@ pub fn World.checked_task(w: World, t: Task) -> bool {
 }
 
 pub fn World.quest_checked(w: World, m: Mission, all: Vec<Task>) -> bool {
-    if m.state != .Running || (m.large && !m.approved) || m.whole.is_empty() { return false }
+    if m.state != .Running || (m.large && !m.approved) || m.whole.is_empty() || !w.shared_plan_ready(m) { return false }
     let .Some(whole) = w.tasks.find(m.whole) else { return false }
     if !whole.integration || whole.mission != m.id || whole.after.is_empty() || !w.checked_task(whole) { return false }
     let count: u64 = 0

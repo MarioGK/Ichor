@@ -84,6 +84,11 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     kit.elem(mut h, "strong", [], short(m.goal, 240))
     if !room && w.agents.find(m.leader) is .Some(a) {
         kit.say(mut h, "muted small quest-leader", "Leader · ${a.name} · Level ${1 + a.deliveries + a.skills.len()}")
+        if !m.partner_thread.is_empty() && w.agents.find(m.partner) is .Some(other) {
+            kit.say(mut h, "small", m.first_part)
+            kit.say(mut h, "muted small quest-leader", "Leader · ${other.name} · Level ${1 + other.deliveries + other.skills.len()}")
+            kit.say(mut h, "small", m.second_part)
+        }
     }
     if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
     if c.all > 0 { draw_steps(mut h, tasks) }

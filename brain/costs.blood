@@ -331,9 +331,9 @@ pub fn World.cost_sum(w: World, bot: str, agent: str, project: str) -> CostSum {
 /// The lead, the work and the checks of a mission, or only one of its tasks.
 pub fn World.mission_cost(w: World, mission: str, task: str) -> CostSum {
     let sum = CostSum {}
-    let lead = match w.missions.find(mission) { .Some(m) => m.thread.clone(), .None => "" }
+    let (lead,partner) = match w.missions.find(mission) { .Some(m) => (m.thread.clone(), m.partner_thread.clone()), .None => ("", "") }
     w.threads.rows.for_each({ id, t =>
-        let mine = if !task.is_empty() { t.task == task } else if id == lead { true } else {
+        let mine = if !task.is_empty() { t.task == task } else if id == lead || id == partner { true } else {
             !t.task.is_empty() && (match w.tasks.find(t.task) { .Some(k) => k.mission == mission, .None => false })
         }
         if mine { sum.add(w.thread_cost(id)) }

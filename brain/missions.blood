@@ -75,7 +75,7 @@ pub fn World.tasks_of(w: World, mission: str) -> Vec<Task> {
 pub fn World.mission_of(w: World, t: Thread) -> Option<Mission> {
     if w.tasks.find(t.task) is .Some(k) { return w.missions.rows.get_cloned(k.mission) }
     let found: Option<Mission> = .None
-    w.missions.rows.for_each({ _, m => if m.thread == t.id { found = .Some(m.clone()) } })
+    w.missions.rows.for_each({ _, m => if !t.id.is_empty() && (m.thread == t.id || m.partner_thread == t.id) { found = .Some(m.clone()) } })
     found
 }
 
@@ -360,7 +360,7 @@ priv fn World.dependencies_ready(mut w: World, t: Task) -> bool needs { Change }
 
 /// Starts what can start. A task that goes on is first, because its worker already knows the work.
 priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
-    if m.state != .Running || (m.large && !m.approved) || !m.problem.is_empty() { return }
+    if m.state != .Running || (m.large && !m.approved) || !m.problem.is_empty() || !w.shared_plan_ready(m) { return }
     let all = w.tasks_of(m.id)
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
@@ -567,6 +567,8 @@ pub fn World.task_answered(mut w: World, ask: Ask) -> bool needs { Change } {
 
 /// Looks whether the lead has something to do and does it.
 priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
+    if !w.shared_plan_ready(m) { w.watch_shared_plan(m); return }
+    if w.is_busy(m.partner_thread) { return }
     if w.is_busy(m.thread) {
         if !m.problem.is_empty() && m.push_request.is_empty() && m.alerts == 0 { w.set_problem(m.id, "") }
         return

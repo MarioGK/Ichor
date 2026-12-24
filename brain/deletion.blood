@@ -4,7 +4,7 @@ namespace brain
 
 /// Why this thread cannot be deleted, or empty.
 pub fn World.no_delete(w: World, t: Thread) -> str {
-    if !t.task.is_empty() || w.missions.rows.values().any({ m => m.thread == t.id }) { return "It belongs to a mission." }
+    if !t.task.is_empty() || w.missions.rows.values().any({ m => m.thread == t.id || m.partner_thread == t.id }) { return "It belongs to a Quest." }
     if w.bots.find(t.bot) is .Some(b) { if b.main == t.id { return "It is the main conversation of ${b.name}." } }
     if is_tidy(t) { return "It is a tidy-up." }
     ""

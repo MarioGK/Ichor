@@ -20,6 +20,9 @@ pub struct EditBoard {
 @kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
 pub struct PostQuest {
     @kit.Args(about: "Leave empty to post open for free Leaders. To assign directly give the Leader’s name or ID, or auto for the God’s choice.") pub leader: str = "",
+    @kit.Args(about: "For one Quest needing two Leaders: the other Leader’s name, ID or auto. Give both separate parts.") pub partner: str = "",
+    @kit.Args(about: "First Leader’s part of a shared Quest. This Leader also delivers the whole.") pub first_part: str = "",
+    @kit.Args(about: "Second Leader’s independent part of the same Quest.") pub second_part: str = "",
     @kit.Args(required: true) pub ids: Vec<str> = [],
     @kit.Args(about: "Observable acceptance criteria for the Judge") pub done_when: str = "",
     @kit.Args(about: "True for large, expensive, risky or ambiguous work. Show the plan and wait for the owner's go.") pub large: bool = false,
@@ -158,6 +161,7 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
         }
         id = w.assign_quest(QuestPost {
             bot: bot.clone(), leader: a.leader.trim(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
+            partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),
             requester: w.name_from(notes[0].from), words: words.clone(), result: a.goal.trim(), large: a.large,
             done_when: if a.done_when.trim().is_empty() { a.goal.trim() } else { a.done_when.trim() },
         })?

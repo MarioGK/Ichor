@@ -261,7 +261,7 @@ pub fn World.pause_mission(mut w: World, id: str, by: str) needs { Change } {
 
 /// Goes on after a pause, or after the mission was given up.
 pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
-    let planned = !w.tasks_of(id).is_empty()
+    let planned = !w.tasks_of(id).is_empty() && w.missions.find(id) is .Some(current) && w.shared_plan_ready(current)
     let _ = w.missions.edit(id, { mut m =>
         m.state = if planned { .Running } else { .Planning }
         m.alerts = 0
@@ -284,6 +284,7 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
 /// Gives a mission up and stops everything that runs for it.
 pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change } {
     if w.is_busy(m.thread) { w.stop(m.thread) }
+    if w.is_busy(m.partner_thread) { w.stop(m.partner_thread) }
     for t in w.tasks_of(m.id) {
         if t.state != .Running && t.state != .Checking { continue }
         for id in [t.thread.clone(), t.check_thread.clone()] { if w.is_busy(id) { w.stop(id) } }

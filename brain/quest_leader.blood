@@ -13,19 +13,23 @@ pub fn World.busy_leaders(w: World, bot: str) -> Set<str> {
 
 pub fn World.leader_fit(w: World, a: Agent, goal: str, project: str) -> u64 {
     let words: Set<str> = Set.new()
-    for word in std.text.lower(goal).replace(".", " ").replace(",", " ").replace("\n", " ").split(" ") {
-        if word.len() >= 4 && !among(["that", "with", "this", "from", "when", "file", "work", "task", "check", "verify", "scratch"], word) { let _ = words.insert(word.clone()) }
+    for word in fit_words(goal) {
+        if word.len() >= 4 && !among(["that", "with", "this", "from", "when", "file", "work", "task", "check", "verify", "scratch", "create", "containing", "worktree", "using", "party", "model", "roles"], word) { let _ = words.insert(word.clone()) }
     }
     let score: u64 = 1
     for skill in a.skills {
-        for word in std.text.lower(skill).split(" ") { if words.contains(word) { score += 4 } }
+        for word in fit_words(skill) { if words.contains(word) { score += 4 } }
     }
     for id in a.history {
         let .Some(old) = w.missions.find(id) else { continue }
         if !project.is_empty() && old.project == project { score += 6 }
-        if std.text.lower(old.goal).split(" ").any({ word => words.contains(word) }) { score += 1 }
+        for word in fit_words(old.goal) { if words.contains(word) { score += 1 } }
     }
     score
+}
+
+priv fn fit_words(text: str) -> Vec<str> {
+    std.text.lower(text).replace(".", " ").replace(",", " ").replace("`", " ").replace("\n", " ").split(" ")
 }
 
 pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str needs { Change } {
@@ -52,7 +56,16 @@ pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str
 
 pub fn World.remember_quest(mut w: World, m: Mission) needs { Change } {
     if m.leader.is_empty() { return }
-    let _ = w.agents.edit(m.leader, { mut a =>
+    for id in [m.leader.clone(), m.partner.clone()] {
+        if id.is_empty() { continue }
+        w.record_delivery(id, m)
+    }
+    w.touch("bot-agents:${m.bot}")
+    w.touch_mission(m.id)
+}
+
+priv fn World.record_delivery(mut w: World, leader: str, m: Mission) needs { Change } {
+    let _ = w.agents.edit(leader, { mut a =>
         if !a.history.contains(m.id) {
             a.deliveries += 1
             a.history.push(m.id.clone())
@@ -60,8 +73,6 @@ pub fn World.remember_quest(mut w: World, m: Mission) needs { Change } {
         }
         if !m.lesson.is_empty() && !a.skills.contains(m.lesson) { a.skills.push(m.lesson.clone()) }
     })
-    w.touch("bot-agents:${m.bot}")
-    w.touch_mission(m.id)
 }
 
 @derive(std.Json, kit.Args)

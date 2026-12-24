@@ -11,12 +11,17 @@ priv fn open_to(w: World, bot: str, name: str) -> Result<str, str> {
 
 pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str, str> needs { Change } {
     let wanted = open_to(w, p.bot, p.leader.trim())?
+    let shared = !p.partner.is_empty() || !p.first_part.is_empty() || !p.second_part.is_empty()
+    if shared && (p.first_part.trim().is_empty() || p.second_part.trim().is_empty() || std.text.lower(p.first_part.trim()) == std.text.lower(p.second_part.trim())) { return .Err("Give each Leader a different part in first_part and second_part.") }
+    let partner = open_to(w, p.bot, p.partner.trim())?
+    if !partner.is_empty() && partner == wanted { return .Err("Choose two different Leaders.") }
     let id = new_id("mi")
     let at = now()
     let open = wanted.is_empty() && p.leader.trim() != "auto"
     w.missions.put(Mission {
         id: id.clone(), bot: p.bot.clone(), workspace: home.workspace.clone(), project: p.project.clone(), thread: "", assignment: "open",
         title: short_title(p.result), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
+        partner, first_part: p.first_part.trim(), second_part: p.second_part.trim(),
         notes: p.notes.clone(), asked_in: home.id.clone(), requested_by_turn: p.requested_by_turn.clone(), large: p.large,
         room: p.room.clone(), requester: p.requester.clone(), checker: p.checker.clone(), created: at, progress: at,
     })
@@ -53,11 +58,39 @@ priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -
     let thread = w.create_thread(NewThread { title: m.title.clone(), bot: m.bot.clone(), agent: a.id.clone(), project: m.project.clone(), provider: .Some(home.provider.clone()), model: home.model.clone() })
     let _ = w.missions.edit(id, { mut x => x.leader = a.id.clone(); x.thread = thread.clone(); x.assignment = kind.clone(); x.claimed_at = now() })
     w.note(id, "", kind, a.id, if assigned { "The God assigned this Quest to ${a.name}." } else { "${a.name} took this Quest." })
-    w.say(thread, .Bot, m.bot, "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Noe handles any required approval before tasks start.", [])
+    let request = "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Noe handles any required approval before tasks start."
+    if !m.second_part.is_empty() {
+        let partner = if m.partner.is_empty() { w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.second_part.clone(), project: m.project.clone() }, a.id) } else { m.partner.clone() }
+        let other = w.create_thread(NewThread { title: short_title(m.second_part), bot: m.bot.clone(), agent: partner.clone(), project: m.project.clone(), provider: .Some(home.provider.clone()), model: home.model.clone() })
+        let _ = w.missions.edit(id, { mut x => x.partner = partner.clone(); x.partner_thread = other.clone() })
+        w.note(id, "", "joined", partner, "${w.name_from(partner)} joined ${a.name}. ${a.name}: ${m.first_part}. ${w.name_from(partner)}: ${m.second_part}.")
+        w.say(other, .Bot, m.bot, "$request\nYou share this Quest with ${a.name}. Plan only your part: ${m.second_part}. The other Leader owns ${m.first_part} and the final report.", [])
+        request.push("\nPlan only your part: ${m.first_part}. ${w.name_from(partner)} plans ${m.second_part}. You deliver the combined result.")
+    }
+    w.say(thread, .Bot, m.bot, request, [])
     .Ok(())
 }
 
 priv struct Bid { pub quest: str, pub leader: str, pub score: u64, pub posted: u64 }
+
+pub fn World.shared_plan_ready(w: World, m: Mission) -> bool {
+    if m.second_part.is_empty() { return true }
+    let tasks = w.tasks_of(m.id)
+    !m.partner_thread.is_empty() && tasks.any({ t => t.planner == m.leader && t.state != .Dropped }) && tasks.any({ t => t.planner == m.partner && t.state != .Dropped })
+}
+
+/// Only the missing planner gets a retry. One Leader must never supply the other's plan.
+pub fn World.watch_shared_plan(mut w: World, m: Mission) needs { Change } {
+    if !m.problem.is_empty() { return }
+    let tasks = w.tasks_of(m.id)
+    for (id,thread,part) in [(m.leader.clone(),m.thread.clone(),m.first_part.clone()),(m.partner.clone(),m.partner_thread.clone(),m.second_part.clone())] {
+        if w.is_busy(thread) || tasks.any({ t => t.planner == id && t.state != .Dropped }) { continue }
+        if m.nudges > 0 { w.set_problem(m.id, "${w.name_from(id)} has not planned this part: $part. Resume the Quest to retry."); return }
+        let _ = w.missions.edit(m.id, { mut x => x.nudges += 1 })
+        w.say(thread, .Noe, "", "Use plan_mission for your part only: $part", [])
+        return
+    }
+}
 
 /// Rank the available matches across the entire board. Each Leader gets its best remaining
 /// Quest, with older notices first on equal fit. Only scores and IDs are needed, never a prompt.

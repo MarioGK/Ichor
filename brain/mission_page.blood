@@ -489,7 +489,7 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
     kit.open(mut h, "div", [("id", "mission-threads"), ("class", "mission-body")])
     let tasks = w.tasks_of(m.id)
     let found: Vec<Thread> = []
-    w.threads.rows.for_each({ id, t => if id == m.thread || tasks.any({ k => k.id == t.task }) { found.push(t.clone()) } })
+    w.threads.rows.for_each({ id, t => if id == m.thread || id == m.partner_thread || tasks.any({ k => k.id == t.task }) { found.push(t.clone()) } })
     kit.div(mut h, "list")
     for t in found {
         let active = match w.turns.find(t.turn) { .Some(x) => x.state == .Running && x.started > 0, .None => false }
@@ -499,7 +499,9 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], t.title)
         let server = match w.hosts.find(t.host) { .Some(host) => " · ${host.name}", .None => "" }
-        kit.say(mut h, "muted small", "${if t.id == m.thread { "Leader" } else if t.checks { "Judge" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
+        let leads = t.id == m.thread || t.id == m.partner_thread
+        kit.say(mut h, "muted small", "${if leads { "Leader" } else if t.checks { "Judge" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
+        if leads && !m.partner_thread.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.agent)}: ${if t.id == m.thread { m.first_part } else { m.second_part }}") }
         let reason = w.pref(.Thread(t.id.clone()), "quest.model.reason")
         if !reason.is_empty() { kit.say(mut h, "muted small", reason) }
         if !t.branch.is_empty() && !t.project.is_empty() { kit.elem(mut h, "small", [("class", "path")], t.branch) }
@@ -524,6 +526,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
     kit.button(mut h, "task.close", "Close", "x", .Icon, .Go("/m/${t.mission}"))
     kit.end(mut h)
     kit.elem(mut h, "h2", [("translate", "no")], t.title)
+    if !t.planner.is_empty() && w.missions.find(t.mission) is .Some(m) && !m.partner.is_empty() { kit.say(mut h, "muted small", "Leader · ${w.name_from(t.planner)}") }
     w.draw_heartbeat(mut h, t)
     if !t.repositories.is_empty() { kit.say(mut h, "muted wraps", "Repositories: ${w.work_repos(t)}") }
     let facts: Vec<str> = []
@@ -678,7 +681,7 @@ priv fn World.task_dialogs(w: World, mut h: http.HtmlBuf, m: Mission, t: Task) {
 priv fn World.take_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     kit.dialog(mut h, "take-thread", "Add a thread as a task")
     let leads: Set<str> = Set.new()
-    w.missions.rows.for_each({ _, x => let _ = leads.insert(x.thread.clone()) })
+    w.missions.rows.for_each({ _, x => let _ = leads.insert(x.thread.clone()); let _ = leads.insert(x.partner_thread.clone()) })
     let free: Vec<(str, str)> = []
     w.threads.rows.for_each({ id, t =>
         if t.workspace == m.workspace && t.task.is_empty() && !t.settled && !leads.contains(id) && !is_at_home(t) && (t.project.is_empty() || t.project == m.project) {
