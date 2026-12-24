@@ -6,21 +6,27 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("The fixed instructions fit in 1,200 characters")?
     if brain.BOT_RULES.len() > 1200 || !brain.BOT_RULES.contains("post_quest immediately") || !brain.BOT_RULES.contains("Leader") { fail Fault.Wrong("The God prompt is too long or no longer delegates immediately.") }
     b.proves("noe.board.prompt")
-    let approved = try w.model(.Antigravity)
-    if approved is .Err(why) {
-        b.step("Keep the board available even without a provider sign-in")?
-        w.stop_agents()?
-        w.stop_brain()?
-        let bots: Vec<brain.Bot> = [brain.Bot { id: "bo_orchard", name: "Orchard", main: "th_orchard", provider: .Antigravity, model: "gemini-helium-low" }]
-        w.write_rows(bots)?
-        w.write_threads([brain.Thread { id: "th_orchard", bot: "bo_orchard", provider: .Antigravity, model: "gemini-helium-low", title: "Orchard" }])?
-        w.start_brain()?
-        board_offline(mut b, mut w, "${w.origin}/t/th_orchard", "th_orchard")?
-        b.step("Start the live part")?
-        fail Fault.Missing(why.text())
-    }
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.end_feature(.Ok(()))
+    b.feature("Live intake and Quest posting")
+    let live = try board_live(mut b, mut w)
+    b.end_feature(move live)
+    b.feature("Capture without a server")
+    b.open("about:blank")?
+    w.stop_agents()?
+    w.stop_brain()?
+    let bots: Vec<brain.Bot> = [brain.Bot { id: "bo_orchard", name: "Winter", main: "th_orchard", provider: .Antigravity, model: "gemini-helium-low" }]
+    w.write_rows(bots)?
+    w.write_threads([brain.Thread { id: "th_orchard", bot: "bo_orchard", provider: .Antigravity, model: "gemini-helium-low", title: "Winter" }])?
+    w.start_brain()?
+    board_offline(mut b, mut w, "${w.origin}/t/th_orchard", "th_orchard")?
+}
+
+priv fn board_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 90_000
+    b.step("Both servers offer the approved model")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers offer Antigravity", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length===2")?
     b.step("Create a workspace God with $model")?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Orchard")?
@@ -59,9 +65,6 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     board_tasks(mut b, w, id)?
     board_tidy(mut b, w, home, id)?
     board_reminders(mut b, w, id)?
-    w.stop_agents()?
-    w.restart_brain()?
-    board_offline(mut b, mut w, home, id)?
 }
 
 priv fn board_reminders(mut b: Browser, w: World, id: str) needs { Drive } fails { Fault } {
