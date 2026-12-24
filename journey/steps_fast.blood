@@ -25,6 +25,22 @@ priv fn fast_run(mut b: Browser, mut w: World, mut other: World) needs { Drive, 
         s.missions.push(brain.Mission { id: "mi_fast_$n", title: "Inspect berth $n", bot: "bo_fast", asked_in: "th_fast", state: .Paused, created: at + n })
         for k in 1..=5 { s.tasks.push(brain.Task { id: "ta_fast_${n}_$k", mission: "mi_fast_$n", n: k, title: "Check line $k", state: .Done }) }
     }
+    // Two more workspaces, with a short chat and with a long one.
+    w.write_rows<brain.Workspace>([brain.Workspace { id: "ws_slip", name: "Slip", created: at }, brain.Workspace { id: "ws_quay", name: "Quay", created: at }])?
+    w.write_rows<brain.Bot>([
+        brain.Bot { id: "bo_slip", name: "Slip", workspace: "ws_slip", main: "th_slip", paused: true },
+        brain.Bot { id: "bo_quay", name: "Quay", workspace: "ws_quay", main: "th_quay", paused: true },
+    ])?
+    let chats: Vec<(str, str, u64)> = [("slip", "Slip", 3), ("quay", "Quay", 150)]
+    for x in chats {
+        let (id, title, turns) = x
+        s.threads.push(brain.Thread { id: "th_$id", title: title.clone(), named: true, bot: "bo_$id", workspace: "ws_$id", created: at, updated: at + 500 })
+        for n in 1..=turns {
+            let turn = "tu_${id}_${1000 + n}"
+            s.items.push(brain.Item { id: "it_${id}_${n}_a", thread: "th_$id", turn: turn.clone(), n: n * 2, author: .Person, text: "Is berth $n free? Look at the manifest too.", at: at + n * 2 })
+            s.items.push(brain.Item { id: "it_${id}_${n}_b", thread: "th_$id", turn, n: n * 2 + 1, author: .Model, text: "Berth $n is **free** from 09:40.\n\n1. The *date* on line $n is late.\n2. `cargo.json` has no unit.\n\n```ts\nconst weight = Number(row.weight)\nif (!Number.isFinite(weight)) throw new Error(row.id)\n```\n\n| Line | Before | After |\n|---|---|---|\n| $n | 14 | 14 t |\n\nBoth are corrected.", at: at + n * 2 + 1 })
+        }
+    }
     for n in 1..=19_200 { s.prefs.push(brain.Prefs { id: "thread-th_fast_$n" }) }
     w.seed(s)?
     let port = free_port()?
@@ -71,6 +87,9 @@ priv fn fast_run(mut b: Browser, mut w: World, mut other: World) needs { Drive, 
     b.feature("Page timings")
     let painted = try fast_pages(mut b, w)
     b.end_feature(move painted)
+    b.feature("Going from chat to chat")
+    let switched = try fast_switches(mut b, w)
+    b.end_feature(move switched)
     b.feature("TerraScale connections and sign-in")
     fast_connection(mut b, w, mut other, port, log)?
     b.step("The client retries when the local proxy is gone")?
@@ -174,12 +193,12 @@ priv fn fast_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     for _ in 0..3 {
         b.size(390, 844)?
         b.open("${w.origin}/m/tavern")?
-        fast_click(mut b, .Menu)?
+        fast_click(mut b, w, .Menu)?
         b.size(1280, 800)?
-        fast_click(mut b, .Chat)?
+        fast_click(mut b, w, .Chat)?
         b.see("Log entry 500", "#turns")?
         b.open("${w.origin}/m/tavern")?
-        fast_click(mut b, .Board)?
+        fast_click(mut b, w, .Board)?
         b.wait_for("all 50 Quests", "document.querySelectorAll('#guild-board a[href^=\"/m/mi_fast_\"]').length === 50")?
     }
     b.proves("ichor.fast.chat")
@@ -187,10 +206,111 @@ priv fn fast_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("ichor.fast.board")
 }
 
+/// Milliseconds that the processor has worked for the brain since its start.
+priv fn World.brain_work(w: World) -> u64 needs { Drive } fails { Fault } {
+    let said = move_shell(w, w.folder, """
+        [ -r /proc/self/stat ] || exit 0
+        for p in $$(pgrep -x ichor-brain); do
+            if tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qxF 'ICHOR_DATA=${w.folder}/brain/data'; then
+                sed 's/.*) //' /proc/$$p/stat | awk -v hz=$$(getconf CLK_TCK) '{ print int(($$12 + $$13) * 1000 / hz) }'
+            fi
+        done
+        """)?
+    if said.is_empty() { fail Fault.Missing("The processor time of a program can only be read on Linux") }
+    std.num.parse_u64(said.trim()) ?? fail Fault.Wrong("No processor time of the brain: $said")
+}
+
+/// Milliseconds that the processor has worked for the page.
+priv fn page_work(mut b: Browser) -> f64 needs { Drive } fails { Fault } {
+    let json = b.call("Performance.getMetrics", "{}")?
+    try {
+        let all = std.json.Cursor.new(json).field("metrics")?
+        while all.next_elem()? is .Some(m) { if m.field("name")?.as_str()? == "TaskDuration" { return m.field("value")?.as_f64()? * 1000.0 } }
+    } catch { std.json.Bad { .. } => {} }
+    fail Fault.Wrong("The browser does not say how much it worked")
+}
+
+/// How much this machine needs at the moment for a fixed piece of work in an empty page.
+priv fn probe_work(mut b: Browser) -> f64 needs { Drive } fails { Fault } {
+    b.open("about:blank")?
+    let least = 1_000_000.0
+    for _ in 0..3 {
+        let before = page_work(mut b)?
+        let _ = b.read("(() => { const box = document.createElement('div'); document.body.append(box); let sum = 0; for (let round = 0; round < 20; round++) { box.innerHTML = Array.from({ length: 1000 }, (_, i) => `<p class=\"a$${i % 7}\">Berth <b>$${i + round}</b> is free from nine until noon.</p>`).join(''); sum += box.offsetHeight } box.remove(); return String(sum) })()")?
+        least = std.num.min(least, page_work(mut b)? - before)
+    }
+    least
+}
+
+priv fn fast_switches(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Go from chat to chat, also in other workspaces, at both widths")?
+    let _ = b.call("Performance.enable", "{\"timeDomain\":\"threadTicks\"}")?
+    let probe = probe_work(mut b)?
+    b.say("A fixed piece of work in the browser: ${probe.to_u64()} ms of processor time")
+    for wide in [true, false] {
+        b.size(if wide { 1280 } else { 390 }, if wide { 800 } else { 844 })?
+        // Before, these were 0.4 and 1.6 of the fixed piece of work.
+        let chats: Vec<(str, str, u64, f64)> = [("slip", "Slip", 3, 0.28), ("quay", "Quay", 30, 1.0)]
+        for chat in chats {
+            let (id, name, turns, most) = chat
+            let least = 1_000_000.0
+            let clock: Vec<str> = []
+            for _ in 0..3 {
+                // On a phone the menu is the first screen. On a desk somebody comes from another chat.
+                b.open(if wide { "${w.origin}/t/th_fast" } else { "${w.origin}/" })?
+                let _ = b.read("""
+                    (() => {
+                      window.sameDocument = true
+                      window.firstPicture = ''
+                      window.paintTime = 0
+                      window.measureClick = start => {
+                        delete window.measureClick
+                        requestAnimationFrame(() => { window.firstPicture = document.querySelector('#side a[href="/t/th_$id"]')?.getAttribute('aria-current') || 'no mark' })
+                        function ready() {
+                          const turns = document.querySelector('#turns')
+                          if (location.pathname !== '/t/th_$id' || !turns?.checkVisibility() || document.documentElement.hasAttribute('data-visiting')) return requestAnimationFrame(ready)
+                          setTimeout(() => { window.paintTime = Math.ceil(performance.now() - start) })
+                        }
+                        requestAnimationFrame(ready)
+                      }
+                      return ''
+                    })()
+                    """)?
+                let before = page_work(mut b)?
+                b.pick("side.workspace", name, .Page("/t/th_$id"))?
+                b.wait_for("the painted chat of $name", "window.paintTime > 0")?
+                b.wait_for("all $turns turns in their order, read at the end", """
+                    (() => {
+                      const box = document.querySelector('#scroll'), all = [...document.querySelectorAll('#turns > .turn')]
+                      return all.length === $turns && all.every((t, i) => !i || all[i - 1].id < t.id) && box.scrollHeight - box.scrollTop - box.clientHeight < 2 && document.querySelector('#to-end').hidden
+                    })()
+                    """)?
+                least = std.num.min(least, page_work(mut b)? - before)
+                clock.push(b.read("String(window.paintTime)")?)
+                if b.read("window.firstPicture")? != "page" { fail Fault.Wrong("The menu did not show the click in the next picture") }
+                if b.read("String(window.sameDocument === true && document.body.dataset.workspace === 'ws_$id')")? != "true" { fail Fault.Wrong("The way to $name loaded a new document, or stayed in the old workspace") }
+            }
+            b.say("$name on ${if wide { "a desk" } else { "a phone" }}: painted after ${std.text.join(clock, ", ")} ms, ${least.to_u64()} ms of processor time with all turns")
+            if least > probe * most { fail Fault.Wrong("The browser needs too much for $name: ${least.to_u64()} ms, and ${probe.to_u64()} ms for the fixed piece of work") }
+        }
+    }
+    b.step("What was written stays with its chat, and the turns above are there at once for whoever scrolls up")?
+    b.size(1280, 800)?
+    b.fill("composer.text", "A note for the quay")?
+    b.pick("side.workspace", "Slip", .Page("/t/th_slip"))?
+    if b.value("composer.text")? != "" { fail Fault.Wrong("The draft went along to another chat") }
+    b.pick("side.workspace", "Quay", .Page("/t/th_quay"))?
+    let _ = b.read("(document.querySelector('#scroll').scrollTop = 0, '')")?
+    b.wait_for("older turns above the first ones", "document.querySelectorAll('#scroll .turn').length > 30")?
+    if b.value("composer.text")? != "A note for the quay" { fail Fault.Wrong("The draft is gone") }
+    b.fill("composer.text", "")?
+    b.proves("ichor.fast.switch")
+}
+
 @derive(Copy)
 priv enum TimedPage { Menu, Chat, Board }
 
-priv fn fast_click(mut b: Browser, page: TimedPage) needs { Drive } fails { Fault } {
+priv fn fast_click(mut b: Browser, w: World, page: TimedPage) needs { Drive } fails { Fault } {
     let (name, control, selector, path) = match page {
         .Menu => ("menu", "side.open", "#side", "/")
         .Chat => ("chat", "side.workspace", "#turns", "/t/th_fast")
@@ -215,9 +335,13 @@ priv fn fast_click(mut b: Browser, page: TimedPage) needs { Drive } fails { Faul
     b.click(control)?
     b.wait_for("the painted $name", "window.paintTime > 0")?
     let click = b.read("String(window.paintTime)")?
-    let ms = b.read("fetch('$path', {cache:'no-store'}).then(async r => {await r.text(); return r.ok ? r.headers.get('Server-Timing')?.split('dur=')[1] ?? '' : ''})")?
-    b.say("$name: click to paint $click ms, full page on server $ms ms")
-    if (std.num.parse_f64(ms) ?? 100.0) >= 100.0 { fail Fault.Wrong("No server time below 100 ms for $name") }
+    // The time on the clock says how busy the machine is. The processor time says what Ichor needs.
+    let before = w.brain_work()?
+    let ms = b.read("(async () => { let last = ''; for (let i = 0; i < 20; i++) { const r = await fetch('$path', {cache:'no-store'}); await r.text(); if (!r.ok) return ''; last = r.headers.get('Server-Timing')?.split('dur=')[1] ?? '' } return last })()")?
+    if ms.is_empty() { fail Fault.Wrong("The page says no server time for $name") }
+    let work = (w.brain_work()? - before) / 20
+    b.say("$name: click to paint $click ms, full page on server $work ms of processor time, $ms ms on the clock")
+    if work >= 100 { fail Fault.Wrong("The server needs 100 ms of processor time or more for $name") }
 }
 
 /// The actual Ichor authorization server returns invalid_grant for an expired code. Keep it
