@@ -23,6 +23,8 @@ pub enum HookKind { GitHub, Signed, Token }
 pub struct Hook {
     pub id: str,
     pub address: str = "",
+    pub reconcile: bool = false, pub github_hook: u64 = 0, pub github_repo: str = "",
+    pub last_check: u64 = 0, pub checked: str = "",
     pub workspace: str = "",
     pub name: str = "",
     pub kind: HookKind = HookKind.GitHub,
@@ -41,6 +43,7 @@ pub struct Hook {
 @derive(std.Json, std.Eq)
 pub struct HookEvent {
     pub request: EventRequest = EventRequest {},
+    pub sent: u64 = 0,
     /// One of `EVENT_NAMES`, or another word that no rule takes.
     pub name: str = "",
     pub repo: str = "",
@@ -201,7 +204,13 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, address: str, re
     world.with_mutex { mut w =>
         let current = match w.hooks.find(k.id) { .Some(x) => !x.paused && x.sealed == k.sealed && x.endpoint() == address, .None => false }
         if !current { refuse = "The webhook changed."; status = 403 }
-        if refuse.is_empty() { fresh = w.take_event(k, short(key, 200), digest, event) } else { let _ = w.hook_refused(k, status, refuse) }
+        if refuse.is_empty() {
+            fresh = w.take_event(k, short(key, 200), digest, event)
+            if k.kind == .GitHub && k.github_hook == 0 && is_repo(event.repo) {
+                let number = std.num.parse_u64(req.header("x-github-hook-id") ?? "") ?? 0
+                if number > 0 { let _ = w.hooks.edit(k.id, { mut x => x.github_hook = number; x.github_repo = event.repo.clone() }) }
+            }
+        } else { let _ = w.hook_refused(k, status, refuse) }
     }
     if !refuse.is_empty() { return http.Response.text(status, refuse) }
     if fresh { http.Response.text(202, "Taken.") } else { http.Response.text(200, "This one is known already.") }

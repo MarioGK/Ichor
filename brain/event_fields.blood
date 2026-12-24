@@ -10,7 +10,7 @@ pub struct EventRequest { pub headers: Vec<wire.Pair> = [], pub query: Vec<wire.
 
 pub fn event_too_old(r: Rule, d: Delivery, at: u64) -> bool {
     if r.age == 0 { return false }
-    let sent = d.at
+    let sent = if d.event.sent > 0 { d.event.sent } else { d.at }
     for h in d.event.request.headers { if h.name == "x-noe-sent-at" { sent = std.num.min(sent, std.num.parse_u64(h.value) ?? sent) } }
     at > sent && at - sent > r.age * 60_000
 }

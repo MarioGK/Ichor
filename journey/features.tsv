@@ -1940,21 +1940,21 @@ t3.widgets.home-screen	native	Place the widget on the home screen	Android places
 t3.widgets.interactive	open	Buttons, checklists and counters	Tick off and count on the home screen without opening the app, synced later; buttons open an https page, send a prompt to the thread or run a scheduled task. Taps count only for elements that kept name and place.
 t3.widgets.schedule	open	Widget updated on a schedule	An agent sets up a scheduled task that writes the widget again, for example every morning at 8.
 t3.workflows.agent-step	open	Agent step with a typed result	agent() runs a thread with brief, project, model, workspace, mode, time limit and a schema for its result; wrong data is sent back twice; a dead turn is tried once more; quiet waits for work over several turns.
-t3.workflows.ask-step	open	Ask a person inside a workflow	ask() with title, choices, a reason that can be required, data, links, kind and time limit; the answer keeps who and when.
+t3.workflows.ask-step	proven	Ask a person inside a workflow	ask() with title, choices, a reason that can be required, data, links, kind and time limit; the answer keeps who and when.
 t3.workflows.author-skill	proven	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
-t3.workflows.cleanup	open	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
+t3.workflows.cleanup	proven	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
 t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
 t3.workflows.engine	open	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
 t3.workflows.forge-steps	open	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
-t3.workflows.inbox	open	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
+t3.workflows.inbox	proven	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
 t3.workflows.invoke	proven	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
 t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for each workflow, changeable.
-t3.workflows.parallel-limits	open	Limits for things at the same time	concurrency for a workflow and named pools with a number of places shared by all runs; waiting runs show their place in the line.
-t3.workflows.run-page	open	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
-t3.workflows.runs-list	open	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
+t3.workflows.parallel-limits	proven	Limits for things at the same time	concurrency for a workflow and named pools with a number of places shared by all runs; waiting runs show their place in the line.
+t3.workflows.run-page	proven	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
+t3.workflows.runs-list	proven	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
 t3.workflows.store	proven	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
-t3.workflows.subject	open	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
-t3.workflows.triggers	open	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
+t3.workflows.subject	proven	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
+t3.workflows.triggers	proven	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
 t3.workflows.versions	open	Old runs keep their version	Versions of a workflow stay beside each other until their runs end; a run whose version is gone is marked and waits.
 t3.workflows.wait-signal	proven	Wait for a signal or time	wait() and sleep() for days, woken by a signal to a run or a channel; signals that come early are kept 7 days; signalAll wakes all.
 t3.worktree-cleanup.artifacts-logs	open	Remove old captures and logs	Browser captures and rotated logs have their own number of days.

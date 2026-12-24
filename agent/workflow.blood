@@ -79,8 +79,14 @@ priv const FLOW_DRIVER: str = """
           const {name,options:o,run}=definitions[0];
           if(!name||!Number.isSafeInteger(o.version)||o.version<1||typeof run!=='function') throw Error('Provide name, positive version and body.');
           Object.assign(final,{name,version:o.version,limit:o.concurrency||0,pool:o.pool||'',places:o.places||0,cleanup:!!o.onEnd,schedule:o.schedule||'',trigger:o.trigger?json(typeof o.trigger==='string'?{event:o.trigger}:o.trigger):''});
+          final.zone=o.zone||'';
+          if(o.every!==undefined) final.schedule='every '+o.every;
+          if(o.daily!==undefined) {
+            if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(o.daily))throw Error('Use HH:MM for daily');
+            const [h,m]=o.daily.split(':').map(Number);final.schedule=m+' '+h+' * * *';
+          }
           if(d.check) return;
-          if(d.ending) { await o.onEnd({id:d.id,state:d.ending,result:d.result}); final.cleaned=true; return }
+          if(d.ending) { await o.onEnd({id:d.id,state:d.ending,result:d.result,attempt:d.attempt}); final.cleaned=true; return }
           const v=await run(JSON.parse(d.payload),d.id);
           if(!verify(v,o.returns)) throw Error('Wrong workflow result');
           final.result=json(v);

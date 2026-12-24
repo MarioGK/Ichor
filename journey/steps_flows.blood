@@ -14,9 +14,21 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Workflow coordination")
     let coordination = try workflow_family(mut b, w)
     b.end_feature(move coordination)
+    b.feature("Workflow decisions")
+    let questions = try flow_decisions(mut b, w)
+    b.end_feature(move questions)
+    b.feature("Workflow events")
+    let triggers = try flow_events(mut b, w)
+    b.end_feature(move triggers)
+    b.feature("Agent results")
+    let agents = try flow_agent_steps(mut b, w)
+    b.end_feature(move agents)
     b.feature("One-time schedule")
     let once = try schedule_once(mut b, w)
     b.end_feature(move once)
+    b.feature("Workflow clock")
+    let clock = try flow_clock(mut b,w)
+    b.end_feature(move clock)
     b.feature("Scheduled messages")
     let messages = try schedule_messages(mut b, w)
     b.end_feature(move messages)
@@ -184,7 +196,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "harbor.ts")?
     let code = """
-        workflow('harbor',{version:1,concurrency:1,pool:'pier',places:1,onEnd:async()=>{await store.update('cleanup','ends',v=>(v||0)+1)}},async (n:number)=>{
+        workflow('harbor',{version:1,concurrency:1,onEnd:async()=>{await store.update('cleanup','ends',v=>(v||0)+1)}},async (n:number)=>{
           progress('Harbor patrol',['harbor'],'pier')
           const a=await Promise.all([step('port',()=>n+1),step('starboard',()=>n+2)])
           await transaction('count',db=>{db.passes=(db.passes||0)+1;db.total=a[0]+a[1]})
@@ -350,4 +362,191 @@ priv fn workflow_family(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("flows.open", .Text("Result: \"Welcome\""))?
     b.see("anchor · done", "#flow-run")?
     b.proves("t3.workflows.wait-signal")
+    b.open(list)?
+    b.click_and_answer("flows.delete", true, .Gone("Active: fleet v1"))?
+}
+
+priv fn flow_file(mut b: Browser, w: World, name: str, body: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/flows")?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "$name.ts")?
+    b.fill("flows.source", "workflow('$name',$body)")?
+    b.click_for("flows.save", .Text("Active: $name v1"))?
+}
+
+priv fn flow_decisions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Two workflows share a single place; one waits while the other asks")?
+    let list = "${w.origin}/settings/flows"
+    flow_file(mut b,w,"safety","""
+        {version:1,pool:'quay',places:1,onEnd:async({attempt,state})=>{
+          if(attempt===1) throw Error('Try cleanup again')
+          await store.update('log','stops',v=>(v||0)+1)
+        }},async()=>{
+          progress('Check the lights',['lamp'],'journey/harbor#17')
+          const a=await Promise.all(['Red','Green'].map((color,i)=>ask(color,{title:color+' light?',kind:color,choices:['Off','On'],reason:i===0,data:{lamp:i},links:['/settings/events'],timeout:120000})))
+          return stop(a[0].reason+'; '+a[1].choice)
+        }
+        """)?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    let first = b.where()?
+    b.see("Green light?", "#flow-run")?
+    b.see("Answer by", "#flow-run")?
+    b.see("\"lamp\":0", "#flow-run")?
+    b.wait_for("a reason is required", "document.querySelector('#flow-run [name=why]').validity.valueMissing")?
+    flow_file(mut b,w,"lighting","{version:1,pool:'quay',places:1},async()=>{const answer=await ask('time',{title:'Still there?',choices:['Yes'],timeout:1800});return answer===null?'expired':'answered'}")?
+    b.mouse_at("[...document.querySelectorAll('#flows .card')].find(c=>c.textContent.includes('lighting.ts')).querySelector('[data-c=\"flows.start\"]')")?
+    b.see("Queue position 1", "#flow-run")?
+    let second = b.where()?
+    b.open(list)?
+    b.see("Check the lights v1 · waiting · 0/2 Green lamp journey/harbor#17", "#flows")?
+    b.fill("flows.filter", "lamp")?
+    b.wait_for("one match by tag", "document.querySelectorAll('.flow-row:not([hidden])').length===1")?
+    b.proves("t3.workflows.runs-list")
+
+    b.step("Filter open questions, switch by key, follow a link and answer in order")?
+    let inbox = "${w.origin}/asks"
+    b.open(inbox)?
+    b.see("Red light?", "#asklist")?
+    b.gone("Green light?", "#asklist")?
+    b.press("j")?
+    b.see("Green light?", "#asklist")?
+    b.press("k")?
+    b.see("Red light?", "#asklist")?
+    b.press("l")?
+    b.see("Last events")?
+    b.open(inbox)?
+    b.fill("flows.kind", "Green")?
+    b.see("Green light?", "#asklist")?
+    b.fill("flows.workflow", "lighting")?
+    b.gone("Green light?", "#asklist")?
+    b.fill("flows.workflow", "safety")?
+    b.see("Green light?", "#asklist")?
+    b.fill("flows.kind", "")?
+    b.see("Red light?", "#asklist")?
+    b.click("flows.oldest")?
+    b.see("Green light?", "#asklist")?
+    b.click("flows.oldest")?
+    b.see("Red light?", "#asklist")?
+    b.open(inbox)?
+    b.click_for("flows.link", .Page("/settings/events"))?
+    b.open(inbox)?
+    b.fill("flows.why", "Calm weather")?
+    b.press("Enter")?
+    b.gone("Red light?", "#asklist")?
+    b.see("Green light?", "#asklist")?
+    b.press("2")?
+    has_value(mut b, "flows.choice", "1")?
+    b.press("Enter")?
+    b.gone("Green light?", "#asklist")?
+    b.open(first)?
+    b.see("Try cleanup again", "#flow-run")?
+    b.see("Calm weather; On", "#flow-run")?
+    b.see("Cleanup attempts: 2", "#flow-run")?
+    b.see("v1 · stopped", "#flow-run")?
+    b.proves("t3.workflows.inbox")
+    b.open(second)?
+    b.see("Result: \"expired\"", "#flow-run")?
+    b.proves("t3.workflows.ask-step")
+    b.proves("t3.workflows.parallel-limits")
+    b.open(list)?
+    b.see("stops: 1", "#flows")?
+    b.see("ends: 2", "#flows")?
+    b.proves("t3.workflows.cleanup")
+}
+
+priv fn flow_events(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A signed issue starts one run and links back to all work on the issue")?
+    w.vault()?
+    let events = "${w.origin}/settings/events"
+    b.open(events)?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Quay")?
+    b.fill("hook.value", HOOK_SECRET)?
+    b.click_for("hook.save", .Text("Copy both now"))?
+    let gh = Sender { url: hook_address(mut b,w)?, secret: HOOK_SECRET }
+    b.click_for("add-hook.close", .Gone("Copy both now"))?
+    b.click_for("events.reconcile", .Text("Send a signed repository event"))?
+    flow_file(mut b,w,"lamp","{version:1,trigger:{event:'issues.opened',hook:'Quay',label:'bug',text:'bulb'}},async issue=>issue.title")?
+    expect_status(gh.send("issues", "skip-17", issue_body(17,"No lamp","mara","MEMBER"))?, 202, "unmatched title")?
+    let body = issue_body(17,"New bulb","mara","MEMBER")
+    expect_status(gh.send("issues", "light-17", body)?, 202, "an issue with label and title")?
+    expect_status(gh.send("issues", "light-17", body)?, 200, "the same issue delivery")?
+    b.see("lamp v1 · done", "#flows")?
+    b.wait_for("one run from three requests", "[...document.querySelectorAll('.flow-row')].filter(x=>x.innerText.includes('lamp v1')).length===1")?
+    b.open(events)?
+    b.click_for("events.details", .Text("Workflow runs"))?
+    b.see("New bulb", "#eventlog details")?
+    b.click_for("flows.related", .Text("Result: \"New bulb\""))?
+    b.click_for("flows.subject", .Text("journey/harbor#17"))?
+    b.see("New bulb", "#main")?
+    b.see("lamp v1 · done", ".flow-related")?
+    b.click_for("flows.related", .Page("/settings/flows/run/"))?
+    b.proves("t3.workflows.subject")
+
+    b.step("A pull request needs the requested label and words; webhook retries start only one workflow")?
+    flow_file(mut b,w,"repair","{version:1,trigger:{event:'pullRequests.opened',repo:'journey/harbor',label:'bug',text:'replace'}},async pr=>pr.number")?
+    let pull = issue_body(18,"Replace glass","mara","MEMBER").replace("\"issue\":", "\"pull_request\":")
+    expect_status(gh.send("pull_request", "wrong-label", pull.replace("bug","docs"))?, 202, "the wrong label")?
+    expect_status(gh.send("pull_request", "right-label", pull)?, 202, "the right label")?
+    b.see("repair v1 · done", "#flows")?
+    b.wait_for("only one pull matched", "[...document.querySelectorAll('.flow-row')].filter(x=>x.innerText.includes('repair v1')).length===1")?
+    b.pick("flows.open", "repair v1", .Text("Result: 18"))?
+    b.open(events)?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Tug")?
+    b.choose("hook.kind", "token")?
+    b.fill("hook.value", HOOK_TOKEN)?
+    b.click_for("hook.save", .Text("Copy both now"))?
+    let address = hook_address(mut b,w)?
+    flow_file(mut b,w,"incoming","{version:1,trigger:{event:'webhook',hook:'Tug'}},async event=>event.boats")?
+    let headers: Vec<(str,str)> = [("Authorization", "Bearer $HOOK_TOKEN"),("X-Delivery-Id","boats-1")]
+    let statuses: Vec<u64> = [202,200]
+    for want in statuses { expect_status(deliver(address,"{\"boats\":19}",headers)?,want,"a webhook delivery")? }
+    b.see("incoming v1 · done", "#flows")?
+    b.wait_for("one webhook run", "[...document.querySelectorAll('.flow-row')].filter(x=>x.innerText.includes('incoming v1')).length===1")?
+    b.pick("flows.open", "incoming v1", .Text("Result: 19"))?
+    b.step("Schedule an interval and a daily workflow on the real clock")?
+    flow_file(mut b,w,"eachminute","{version:1,schedule:'every 1'},async()=>await store.update('count','minutes',x=>(x||0)+1)")?
+    let due = b.read("new Date(Date.now()+75000).toISOString().slice(11,16)")?
+    flow_file(mut b,w,"daily","{version:1,daily:'$due',zone:'UTC'},async()=>await store.set('today','daylight',true)")?
+}
+
+priv fn flow_clock(mut b: Browser,w: World) needs { Drive } fails { Fault } {
+    b.step("Both scheduled workflows start without a person")?
+    b.open("${w.origin}/settings/flows")?
+    b.see("Active: daily v1", "#flows")?
+    wait_long(mut b,"real interval and daily runs", "['minutes: ','daylight: true','eachminute v1 · done','daily v1 · done','incoming v1 · done','repair v1 · done','lamp v1 · done'].every(x=>document.querySelector('#flows').innerText.includes(x))")?
+    b.proves("t3.workflows.triggers")
+}
+
+priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A real agent returns data and a thread; a failed code step can resume")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    flow_file(mut b,w,"counting","""
+        {version:1},async()=>{
+          const answer=await agent('count',{model:'$model',brief:'Do not use any tools. Reply with exactly the JSON object {"lamps":7} without Markdown.',returns:{lamps:'number'},timeout:120000,quiet:1500})
+          await step('inspect',()=>{throw Error('Pier closed')})
+          return answer.value.lamps
+        }
+        """)?
+    let button = "[...document.querySelectorAll('#flows .card')].find(c=>c.textContent.includes('counting.ts')).querySelector('[data-c=\"flows.start\"]')"
+    b.wait_for("the counting workflow in view", "($button.scrollIntoView({block:'center'}),true)")?
+    b.mouse_at(button)?
+    b.see("count · waiting", "#flow-run")?
+    let here = b.where()?
+    b.click_for("flows.thread", .Page("/t/th_"))?
+    b.see("matching this schema", "#turns")?
+    b.open(here)?
+    wait_long(mut b,"the typed result and a failed computation", "document.querySelector('#flow-run').innerText.includes('inspect · backoff')")?
+    b.see("\"lamps\":7", "#flow-run")?
+    b.see("Pier closed", "#flow-run")?
+    b.see("Retry in 5 minutes", "#flow-run")?
+    b.click_for("flows.resume", .Text("Retry in 20 minutes"))?
+    b.click_for("flows.resume", .Text("Retry in 80 minutes"))?
+    b.click_for("flows.resume", .Text("inspect · failed"))?
+    b.see("Attempts: 4", "#flow-run")?
+    b.fill("flows.reason", "Finish the inspection later")?
+    b.click_for("flows.cancel", .Text("v1 · cancelled"))?
+    b.see("Finish the inspection later", "#flow-run")?
+    b.proves("t3.workflows.run-page")
 }

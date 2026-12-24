@@ -92,6 +92,7 @@ pub struct ForgeJob {
 }
 
 pub enum ForgeWork {
+    Missed(DeliveryCheck),
     Workflow(FlowForge),
     /// `token` is readable, `login` has the sealed one unless `seal` says that it still has to be made.
     SignIn { login: ForgeLogin, token: str, seal: bool },
@@ -148,6 +149,7 @@ pub enum PullAct {
 priv fn job_key(j: ForgeJob) -> str {
     let what = match j.work {
         .Workflow(f) => "workflow ${f.run} ${f.step}"
+        .Missed(c) => "missed ${c.hook}"
         .SignIn { login, .. } => "sign ${login.host} ${sha256(login.sealed)}"
         .Viewer { host } => "viewer $host"
         .List { host, repo, ask } => "list $host/$repo ${std.json.encode(ask)}"
@@ -314,6 +316,7 @@ pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
 
 /// What a job brought back.
 pub enum ForgeNews {
+    Deliveries(Vec<RecoveredEvent>),
     Signed { who: ForgePerson, sealed: str },
     Person(str),
     Listed(PullList),
@@ -367,6 +370,7 @@ priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
 priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFault> needs { std.sys.Clock } {
     let (host, repo) = match j.work {
         .Workflow(f) => (f.host.clone(), f.repo.clone())
+        .Missed(c) => ("github.com", c.repo.clone())
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         .Viewer { host } => (host.clone(), "")
         .List { host, repo, .. } | .Open { host, repo, .. } => (host.clone(), repo.clone())
@@ -387,6 +391,7 @@ priv fn seen_pull(p: ForgePlace, at: PullRef, seen: Option<PullSeen>) -> Result<
 priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<PullSeen>) -> Result<ForgeNews, ForgeFault> needs { Outside } {
     match j.work {
         .Workflow(f) => .Ok(.Told(flow_forge_call(p, f)?))
+        .Missed(c) => .Ok(.Deliveries(missed_deliveries(p, c)?))
         .SignIn { login, token, seal: raw } => {
             let who = forge_me(p)?
             if who.login.is_empty() { return .Err(.Broken("${p.host} did not say who this token belongs to. Is the address right?")) }
@@ -513,6 +518,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
     let time = now()
     match j.work {
         .Workflow(f) => if got is .Told(text) { w.flow_forge_heard(f, text, "") }
+        .Missed(c) => if got is .Deliveries(list) { w.recovered(c, list, "") }
         .SignIn { login, token, .. } => if got is .Signed { who, sealed } {
             let l = login.clone()
             l.sealed = sealed.clone()
@@ -666,6 +672,7 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
 }
 
 priv fn host_of_job(j: ForgeJob) -> str {
+    if j.work is .Missed(_) { return "github.com" }
     if j.work is .Workflow(f) { return f.host.clone() }
     match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
 }
@@ -719,6 +726,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         .Open { thread, .. } => w.pull_not_opened(thread, why)
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
         .Workflow(x) => w.flow_forge_heard(x, "", why)
+        .Missed(c) => w.recovered(c, [], why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

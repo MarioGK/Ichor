@@ -60,7 +60,7 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 // --- Requests ---
 
 /// An address with its secret.
-priv struct Sender { url: str = "", secret: str = "" }
+pub struct Sender { pub url: str = "", pub secret: str = "" }
 
 /// Sends a request to a webhook and returns the status of the answer.
 priv fn deliver(url: str, body: str, headers: Vec<(str, str)>) -> u64 needs { Drive } fails { Fault } {
@@ -76,7 +76,7 @@ priv fn deliver(url: str, body: str, headers: Vec<(str, str)>) -> u64 needs { Dr
 }
 
 /// Sends an event as GitHub does: with its name, an id and the HMAC of the body.
-priv fn Sender.send(s: Sender, event: str, id: str, body: str) -> u64 needs { Drive } fails { Fault } {
+pub fn Sender.send(s: Sender, event: str, id: str, body: str) -> u64 needs { Drive } fails { Fault } {
     let tag = std.enc.hex_str(std.crypto.hmac_sha256(std.bytes.of_str(s.secret), std.bytes.of_str(body)))
     deliver(s.url, body, [("Content-Type", "application/json"), ("X-GitHub-Event", event.clone()), ("X-GitHub-Delivery", id.clone()), ("X-Hub-Signature-256", "sha256=$tag")])?
 }

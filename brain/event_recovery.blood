@@ -1,0 +1,51 @@
+/// Opt-in recovery uses the repository hook from a signed delivery. The forge queue performs all network I/O.
+namespace brain
+
+pub struct DeliveryCheck { pub hook: str, pub repo: str, pub number: u64, pub since: u64, pub at: u64, pub known: Set<str> = Set.new() }
+pub struct RecoveredEvent { pub key: str, pub event: HookEvent }
+
+pub fn World.check_deliveries(mut w: World, at: u64) needs { std.sys.Clock } {
+    for k in w.hooks.rows.values() {
+        if !k.reconcile || k.paused || k.kind != .GitHub || !w.is_open(k.workspace) || (w.event_checks.get_cloned(k.id) ?? 0) > at { continue }
+        let check = DeliveryCheck { hook: k.id.clone(), repo: k.github_repo.clone(), number: k.github_hook, since: std.num.max(k.created, k.last_check), at }
+        w.event_receipts.rows.for_each({ key, receipt => if receipt.hook == k.id { let _ = check.known.insert(key.clone()) } })
+        if w.forge_want(ForgeJob { workspace: k.workspace.clone(), work: .Missed(check) }) { w.event_checks.insert(k.id.clone(), at + 300_000) }
+    }
+}
+
+pub fn missed_deliveries(p: ForgePlace, c: DeliveryCheck) -> Result<Vec<RecoveredEvent>, ForgeFault> needs { Outside } {
+    if p.kind != .GitHub || p.token.is_empty() || !is_repo(c.repo) || c.number == 0 { return .Err(.Refused("Connect GitHub with permission to read webhooks.")) }
+    let path = "/repos/${url_path(c.repo)}/hooks/${c.number}"
+    let config = jpart(forge_get(p, path)?, "config")
+    if !jtext(config, "url").ends_with("/hook/${c.hook}") { return .Err(.Refused("This GitHub webhook no longer points here.")) }
+    let list = forge_get(p, "$path/deliveries?per_page=100")?
+    let out: Vec<RecoveredEvent> = []
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { continue }
+        let key = jtext(row, "guid")
+        let sent = jtime(row, "delivered_at")
+        if key.is_empty() || sent < c.since || sent >= c.at || c.known.contains(sha256("${c.hook}:$key")) { continue }
+        let detail = forge_get(p, "$path/deliveries/${jnumber(row, "id")}")?
+        if jtext(detail, "guid") != key { return .Err(.Broken("GitHub returned a different delivery.")) }
+        let text = std.json.Value.encode(jdeep(detail, "request.payload"))
+        let .Some(event) = read_github(jtext(row, "event"), text) else { continue }
+        if event.repo != c.repo { continue }
+        event.sent = sent
+        event.request.body = short(text, HOOK_BYTES)
+        out.push(RecoveredEvent { key, event })
+    }
+    out.reverse()
+    .Ok(out)
+}
+
+pub fn World.recovered(mut w: World, c: DeliveryCheck, list: Vec<RecoveredEvent>, error: str) needs { Change } {
+    let .Some(k) = w.hooks.rows.get_cloned(c.hook) else { return }
+    if !k.reconcile || k.paused || k.github_hook != c.number || !w.is_open(k.workspace) { return }
+    let count: u64 = 0
+    for d in list { if w.take_event(k, d.key, sha256(d.event.request.body), d.event) { count += 1 } }
+    let _ = w.hooks.edit(k.id, { mut x =>
+        x.checked = if error.is_empty() { "Recovered $count from the last 100 GitHub deliveries. Checks every five minutes." } else { error.clone() }
+        if error.is_empty() { x.last_check = c.at }
+    })
+    w.touch("events-hooks:${k.workspace}")
+}

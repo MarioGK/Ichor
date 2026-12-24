@@ -1,5 +1,7 @@
 namespace brain
 
+pub fn flow_retry_minutes(tries: u64) -> u64 { match tries { 1 => 5, 2 => 20, _ => 80 } }
+
 @derive(std.Json)
 pub struct FlowOptions {
     pub checkout: str = "", pub effort: str = "",
@@ -43,7 +45,7 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
             if !s.error.is_empty() {
                 if s.tries <= 3 {
                     s.state = "backoff"
-                    s.due = at + match s.tries { 1 => 300_000, 2 => 1_200_000, _ => 4_800_000 }
+                    s.due = at + flow_retry_minutes(s.tries) * 60_000
                 }
             } else if s.kind == "store" {
                 let db = w.flow_store(r.workspace)

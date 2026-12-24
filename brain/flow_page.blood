@@ -37,6 +37,14 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
         if r.workspace != q.workspace { return .None }
         on.push("flow-run:${r.id}")
         h.safe(w.flow_run_html(r))
+    } else if q.at(2) == "subject" {
+        let r = w.flow_runs.rows.get_cloned(q.at(3))?
+        if r.workspace != q.workspace || r.subject.is_empty() { return .None }
+        kit.elem(mut h, "h2", [("class", "wraps")], r.subject)
+        if w.deliveries.find(r.delivery) is .Some(d) {
+            kit.elem(mut h, "pre", [("class", "wraps")], event_text(d.event))
+        }
+        w.flow_subject(mut h, r.workspace, r.subject)
     } else if q.at(2) == "edit" {
         let id = q.at(3)
         let f = if id == "new" { Flow { id: "new", workspace: q.workspace.clone(), file: "release.ts", draft: FLOW_STARTER.clone() } } else { w.flows.rows.get_cloned(id)? }
@@ -108,9 +116,10 @@ pub fn World.flow_list_html(w: World, workspace: str) -> http.SafeHtml {
         kit.end(mut h)
     }
     kit.elem(mut h, "h3", [], "Runs")
-    let ids = w.flow_runs.rows.keys()
-    ids.reverse()
-    for id in ids {
+    let ids: Vec<(u64, str)> = []
+    w.flow_runs.rows.for_each({ id, run => if run.workspace == workspace { ids.push((run.started, id.clone())) } })
+    ids.sort_by({ a,b => if a.0 == b.0 { b.1.cmp(a.1) } else { b.0.cmp(a.0) } })
+    for (_, id) in ids {
         let .Some(r) = w.flow_runs.find(id) else { continue }
         if r.workspace != workspace { continue }
         let done = r.steps.count({ x => x.state == "done" })
@@ -131,8 +140,10 @@ pub fn World.flow_run_html(w: World, r: FlowRun) -> http.SafeHtml needs { std.sy
     kit.open(mut h, "div", [("id", "flow-run"), ("class", "stack")])
     kit.elem(mut h, "h2", [], "${r.title} v${r.version} · ${r.state}")
     kit.say(mut h, "muted small wraps", "${r.id} · ${r.name} · ${r.subject} ${std.text.join(r.tags, ", ")}")
+    if !r.subject.is_empty() { kit.button(mut h, "flows.subject", "Runs about ${r.subject}", "", .Ghost, .Go("/settings/flows/subject/${r.id}")) }
     if r.place > 0 { kit.say(mut h, "muted", "Queue position ${r.place}") }
     if !r.problem.is_empty() { kit.say(mut h, "wrong wraps", r.problem) }
+    if !r.ending.is_empty() && r.cleanup { kit.say(mut h, "muted small", "Cleanup attempts: ${r.attempts + 1}") }
     let batch: u64 = 0
     for s in r.steps {
         if s.batch != batch {
@@ -144,6 +155,7 @@ pub fn World.flow_run_html(w: World, r: FlowRun) -> http.SafeHtml needs { std.sy
         kit.elem(mut h, "strong", [], "${s.name} · ${s.state}")
         kit.say(mut h, "muted small", "${w.stamp(w.own_zone(r.workspace), s.started)} · Attempts: ${s.tries}")
         if !s.error.is_empty() { kit.say(mut h, "wrong wraps", s.error) }
+        if s.state == "backoff" { kit.say(mut h, "muted small", "Retry in ${flow_retry_minutes(s.tries)} minutes · ${w.stamp(w.own_zone(r.workspace), s.due)}") }
         if s.state == "done" { kit.elem(mut h, "pre", [("class", "wraps")], s.value) }
         if !s.thread.is_empty() { kit.button(mut h, "flows.thread", "Watch thread", "", .Ghost, .Go("/t/${s.thread}")) }
         if !s.child.is_empty() { kit.button(mut h, "flows.child", "Child run", "", .Ghost, .Go("/settings/flows/run/${s.child}")) }
@@ -178,12 +190,16 @@ pub fn flow_inbox(mut h: http.HtmlBuf) {
 pub fn World.flow_question(w: World, mut h: http.HtmlBuf, a: Ask) {
     let o = std.json.decode<FlowOptions>(a.why) ?? FlowOptions {}
     let .Some(r) = w.flow_runs.find(a.from) else { return }
-    kit.open(mut h, "section", [("class", "card flow-question"), ("data-kind", o.kind.clone()), ("data-flow", r.name.clone()), ("data-time", "${a.at}")])
+    kit.open(mut h, "section", [("id", "flow-ask-${a.id}"), ("class", "card flow-question"), ("data-kind", o.kind.clone()), ("data-flow", r.name.clone()), ("data-time", "${a.at}")])
     kit.elem(mut h, "a", [("class", "link"), ("data-c", "flows.question"), ("href", "/settings/flows/run/${a.from}")], "${r.title} · ${o.kind}")
     kit.elem(mut h, "strong", [], a.question)
     let data = std.json.Value.parse(a.why) ?? .Null
     if data.get_view("data") is .Some(v) { kit.elem(mut h, "pre", [("class", "wraps")], std.json.Value.encode(v)) }
-    for url in o.links { if url.starts_with("https://") { kit.elem(mut h, "a", [("class", "link wraps flow-link"), ("href", url.clone()), ("data-c", "flows.link"), ("target", "_blank"), ("rel", "noopener noreferrer")], url) } }
+    for url in o.links {
+        if url.starts_with("https://") { kit.elem(mut h, "a", [("class", "link wraps flow-link"), ("href", url.clone()), ("data-c", "flows.link"), ("target", "_blank"), ("rel", "noopener noreferrer")], url) }
+        else if url.starts_with("/settings/") || url.starts_with("/t/") || url.starts_with("/m/") { kit.elem(mut h, "a", [("class", "link wraps flow-link"), ("href", url.clone()), ("data-c", "flows.link")], url) }
+    }
+    if a.until > 0 { kit.say(mut h, "muted small", "Answer by ${w.stamp(w.own_zone(r.workspace), a.until)}") }
     flow_form(mut h, "/asks/${a.id}/flow")
     let choices: Vec<(str, str)> = []
     for i in 0..a.options.len() { choices.push(("$i", "${i + 1}. ${a.options[i]}")) }
@@ -293,4 +309,17 @@ pub fn World.flow_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     w.touch("flows:$ws")
     .Go("/settings/flows")
+}
+
+pub fn World.flow_subject(w: World, mut h: http.HtmlBuf, workspace: str, subject: str) {
+    let ids: Vec<(u64,str)> = []
+    w.flow_runs.rows.for_each({ id,r => if r.workspace == workspace && r.subject == subject { ids.push((r.started,id.clone())) } })
+    if ids.is_empty() { return }
+    ids.sort_by({ a,b => b.0.cmp(a.0) })
+    kit.div(mut h, "stack flow-related")
+    kit.elem(mut h, "h3", [], "Workflow runs")
+    for (_, id) in ids {
+        if w.flow_runs.find(id) is .Some(r) { kit.elem(mut h, "a", [("class", "link wraps"), ("href", "/settings/flows/run/$id"), ("data-c", "flows.related")], "${r.title} v${r.version} · ${r.state}") }
+    }
+    kit.end(mut h)
 }

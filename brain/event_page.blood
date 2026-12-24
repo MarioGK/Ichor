@@ -124,9 +124,13 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
         if !w.values.contains(k.id) { kit.say(mut h, "wrong", "The secret cannot be read with the current key. Make a new one.") }
         kit.div(mut h, "line")
         kit.button(mut h, "events.pause-hook", if k.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/hook/${k.id}/pause"))
+        if k.kind == .GitHub {
+            kit.button(mut h, "events.reconcile", if k.reconcile { "Stop checking for missed events" } else { "Check for missed events" }, "", .Plain, .Post("/settings/events/hook/${k.id}/reconcile"))
+        }
         kit.button(mut h, "events.new-secret", "New secret", "key", .Plain, .Sure { url: "/settings/events/hook/${k.id}/secret", question: "Make a new secret for ${k.name}? The old one stops working at once." })
         kit.button(mut h, "events.delete-hook", "Delete", "trash", .Icon, .Sure { url: "/settings/events/hook/${k.id}/delete", question: "Delete ${k.name}, its address and its log?" })
         kit.end(mut h)
+        if k.reconcile { kit.say(mut h, "small muted wraps", "${k.github_repo} · ${k.checked}") }
         kit.end(mut h)
     }
     if none { kit.empty(mut h, "No webhooks yet", "A webhook is an address in Noe that GitHub or another service writes to.") }
@@ -221,6 +225,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
         kit.button(mut h, "events.copy", "Copy ID", "", .Ghost, .Here("navigator.clipboard.writeText('${d.id}')"))
         kit.button(mut h, "events.try", "Dry run", "", .Ghost, .Post("/settings/events/log/${d.id}/try"))
         kit.elem(mut h, "pre", [("class", "wraps small")], event_text(e))
+        if e.number > 0 && w.flows_enabled(workspace) { if w.hooks.find(d.hook) is .Some(hook) { w.flow_subject(mut h, workspace, event_subject(hook, e)) } }
         for f in e.request.headers { kit.say(mut h, "small wraps", "Header ${f.name}: ${f.value}") }
         for f in e.request.query { kit.say(mut h, "small wraps", "Query ${f.name}: ${f.value}") }
         if !e.request.body.is_empty() { kit.elem(mut h, "pre", [("class", "wraps small")], e.request.body) }
@@ -404,6 +409,16 @@ priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
     if k.workspace != q.workspace { return .Missing }
     w.touch("events-hooks:${k.workspace}")
     match q.at(4) {
+        "reconcile" if k.kind == .GitHub => {
+            if k.github_hook == 0 { return .Say("Send a signed repository event with X-GitHub-Hook-ID first.") }
+            if !k.reconcile {
+                let .Ok(place) = w.forge_place(q.workspace, "github.com", k.github_repo) else { return .Say("Connect GitHub in Settings to read deliveries.") }
+                if place.token.is_empty() { return .Say("Connect GitHub in Settings to read deliveries.") }
+            }
+            let _ = w.hooks.edit(id, { mut x => x.reconcile = !x.reconcile; x.checked = "Checking deliveries…" })
+            let _ = w.event_checks.remove(id)
+            .Done
+        }
         "rotate" if k.kind != .GitHub => {
             let address = "hk_${random_hex(16)}"
             let _ = w.hooks.edit(id, { mut x => x.address = address.clone() })

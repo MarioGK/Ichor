@@ -12,13 +12,18 @@
     }
     if (!bar) return
     const value = key => bar.querySelector(`[name=${key}]`).value.toLowerCase()
-    const cards = [...document.querySelectorAll('#asklist .flow-question')]
-      .sort((a,b) => (a.dataset.time-b.dataset.time)*(bar.querySelector('[name=oldest]').checked?1:-1))
+    const cards = [...document.querySelectorAll('#asklist .flow-question')].sort((a,b) => a.dataset.time-b.dataset.time)
+    if (!bar.querySelector('[name=oldest]').checked) cards.reverse()
     const visible = cards.filter(e => e.dataset.kind.toLowerCase().includes(value('kind')) && e.dataset.flow.toLowerCase().includes(value('workflow')))
     question = Math.max(0, Math.min(question,visible.length-1))
     for (const e of cards) if (e.hidden !== (e !== visible[question])) e.hidden = e !== visible[question]
   }
   addEventListener('noe-page', () => { question=0; updateInbox() })
+  document.addEventListener('submit', e => {
+    if (e.target.closest('#asklist .flow-question')) document.activeElement.blur()
+  },true)
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', updateInbox, {once:true})
+  else updateInbox()
   document.addEventListener('input', e => {
     if (e.target.closest('.flow-inbox, [data-c="flows.filter"]')) { question=0; updateInbox() }
   })

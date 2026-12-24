@@ -177,6 +177,7 @@ pub struct World {
     pub push_problem: str = "",
     /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
     pub hook_loads: Map<str, HookLoad> = Map.new(),
+    pub event_checks: Map<str, u64> = Map.new(),
     pub check_runs: Map<str, Vec<CheckRun>> = Map.new(),
     /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
     pub connected: Vec<str> = [],
