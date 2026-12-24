@@ -10,7 +10,7 @@ body:has(#media-lightbox:popover-open) [data-c="thread.end"] { display: none; }
 #images .upload-ring { top: calc(50% - 8px); left: 5px; width: 16px; height: 16px; }
 #images .chip-failed { flex-wrap: wrap; border-style: dashed; }
 #images .chip-error { width: 100%; padding: 2px 4px 6px; overflow-wrap: anywhere; }
-#images .chip .chip-thumb-btn :is(img, video) { width: 64px; height: 40px; margin: 0; object-fit: cover; }
+#images .chip .chip-thumb-btn :is(img, video) { display: block; width: 64px; height: 40px; margin: 0; object-fit: cover; }
 #images [data-c="composer.remove"] { font-size: 20px; line-height: 1; }
 .composer-foot [data-c="composer.record"][aria-pressed=true] { color: var(--accent); outline: 2px solid currentColor; }
 @media (min-width: 761px) and (pointer:fine) {
@@ -30,7 +30,7 @@ body:has(#media-lightbox:popover-open) [data-c="thread.end"] { display: none; }
 .upload-ring .ring-track { fill: none; stroke: var(--line-strong); stroke-width: 2.2; }
 .upload-ring .ring-fill { fill: none; stroke: var(--good); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dashoffset .12s linear; }
 .chip.chip-failed { border-color: var(--bad-line); color: var(--bad); }
-.chip .chip-name-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; max-width: 190px; }
+.chip .chip-name-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; max-width: 190px; overflow: hidden; }
 .chip .chip-name-btn:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
 .chip .chip-thumb-btn { all: unset; cursor: pointer; display: block; flex: none; width: 64px; height: 40px; padding: 0; border: 0; overflow: hidden; border-radius: 5px; }
 .chip .chip-thumb-btn img { margin: 0; display: block; width: 64px; height: 40px; max-width: 64px; max-height: 40px; object-fit: cover; border-radius: 5px; }

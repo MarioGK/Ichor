@@ -24,7 +24,7 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     b.look("media-phone-pickers")?
     for _ in 0..3 { b.click("composer.remove")? }
     b.step("Paste a video, sound and text together, then play and remove them")?
-    let wav = std.sys.Fs.read("$fix/bell.wav") catch { e => fail Fault.Wrong("read sound: $e") }
+    let wav = std.sys.Fs.read("journey/voice.wav") ?? (std.sys.Fs.read("$fix/bell.wav") catch { e => fail Fault.Wrong("read sound: $e") })
     let clip = std.sys.Fs.read("$fix/clip.webm") catch { e => fail Fault.Wrong("read clip: $e") }
     b.wait_for("paste several clipboard files", """
         (() => {
@@ -39,8 +39,9 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
         })()
         """)?
     b.wait_for("three draft previews", "document.querySelectorAll('#images .chip').length === 3 && document.querySelector('#images audio')?.duration > 0 && document.querySelector('#images video')?.videoWidth > 0")?
+    b.wait_for("three draft uploads settled", "document.querySelectorAll('#images .chip input[name=file]').length === 3")?
     b.look("media-batch")?
-    b.click("composer.play")?
+    b.click_for("composer.play", .Text("❚❚"))?
     b.wait_for("sound played", "document.querySelector('#images audio')?.currentTime > 0")?
     b.click("composer.draft-preview")?
     b.wait_for("video played", "document.querySelector('#media-lightbox video')?.currentTime > 0")?
@@ -90,7 +91,7 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
     b.see("Recording 0:06", "#composer-notes")?
     b.click_for("media.record-stop", .Text("Voice message"))?
     b.wait_for("recorded file is playable", "document.querySelector('#images audio')?.duration >= 5")?
-    b.click("composer.play")?
+    b.click_for("composer.play", .Text("❚❚"))?
     b.wait_for("play the draft", "document.querySelector('#images audio').currentTime > 0")?
     b.size(1280, 800)?
     b.wait_for("recording uploaded and processed", "document.querySelector('#images [name=file]')")?

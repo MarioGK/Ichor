@@ -981,7 +981,7 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
         if b.read("String(Boolean(window.ichor?.voice?.currentPlan?.ready))")? == "true" {
             b.click_for("annotate.voice", .Text("/ 5:00"))?
             voice_speak(mut b, 4)?
-            b.click("voice.stop")?
+            b.click_for("annotate.voice", .Gone("/ 5:00"))?
             b.wait_for("dictated annotation comment arrived", "/apple/i.test(document.querySelector('[data-c=\"annotate.comment\"]')?.value || '')")?
             b.proves("t3.annotate.voice")
         }
@@ -1080,14 +1080,31 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     b.wait_for("markdown video and audio players in answer", "document.querySelector('.it .md .md-video video') && document.querySelector('.it .md .inline-audio canvas.audio-wave')")?
     b.proves("t3.media.video")
 
-    // 3. html_preview ran and returned contentHeight + consoleMessages (`t3.visual.preview`)
+    // 3. html_preview ran and returned height, consoleMessages and missing images (`t3.visual.preview`)
     if b.read("String(Boolean(document.querySelector('[data-c=\"turn.work\"]') && !document.querySelector('[data-c=\"turn.work\"]').parentElement.open))")? == "true" {
         b.click("turn.work")?
     }
-    b.wait_for("html_preview tool succeeded with height and console message", """
+    b.wait_for("turn work steps loaded", "document.querySelector('[data-c=\"turn.group\"]') || document.querySelector('.step')")?
+    if b.read("String(Boolean(document.querySelector('[data-c=\"turn.group\"]') && !document.querySelector('[data-c=\"turn.group\"]').parentElement.open))")? == "true" {
+        b.click("turn.group")?
+    }
+    b.wait_for("html_preview step is visible", "[...document.querySelectorAll('.step summary')].some(s => /html_preview|html preview/i.test(s.textContent))")?
+    b.wait_for("open html_preview step details", """
+        (() => {
+          const sum = [...document.querySelectorAll('.step summary')].find(s => /html_preview|html preview/i.test(s.textContent))
+          if (!sum) return false
+          if (!sum.parentElement.open) sum.click()
+          return true
+        })()
+        """)?
+    b.wait_for("html_preview tool succeeded with height, console and missing images", """
         [...document.querySelectorAll('.step')].some(s => {
           const low = s.textContent.toLowerCase()
-          return (low.includes('html_preview') || low.includes('html preview')) && s.innerHTML.includes('contentHeight') && s.innerHTML.includes('preview-console-ok')
+          const html = s.innerHTML
+          return (low.includes('html_preview') || low.includes('html preview')) &&
+            (html.includes('height') || html.includes('contentHeight')) &&
+            html.includes('preview-console-ok') &&
+            html.includes('missing')
         })
         """)?
     b.proves("t3.visual.preview")
