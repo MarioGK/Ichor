@@ -44,7 +44,7 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
     let git = try forge_git_steps(mut b, w, fj)
     b.end_feature(move git)
 
-    b.feature("A forge that limits requests")
+    b.feature("Sign in to several forges and a forge that limits requests")
     let limits = try forge_limit_steps(mut b, mut w, fj)
     b.end_feature(move limits)
 
@@ -150,6 +150,15 @@ priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: Forge
     b.pick("forges.take", "bob at 127.0.0.1:${fj.port}", .Text("Signed in to 127.0.0.1:${fj.port} as bob."))?
     b.wait_for("all three are in the list of sign-ins", "document.querySelectorAll('#forge-list .forge-login').length === 3")?
 
+    b.step("The first sign-in at Forgejo is the one from fj")?
+    b.open("${w.origin}/pulls/127.0.0.1:${fj.port}/bob/garden/1")?
+    b.wait_for("Forgejo has answered", "document.querySelector('#pull-head .pr-state')")?
+    b.click_for("pull.signs", .Any)?
+    b.pick("pull.react", "👀", .Text("👀 1"))?
+    b.wait_for("Ann, not Bob, reacted", "document.querySelector('.pr-text .pr-sign.mine')?.title === 'ann'")?
+    b.click_for("pull.sign", .Gone("👀 1"))?
+    b.open("${w.origin}/settings/source")?
+
     b.step("No token can be read anywhere")?
     for token in [fj.token("ann")?, gt.token("ann")?, fj.token("bob")?] {
         b.wait_for("the page does not have the token", "!document.documentElement.outerHTML.includes(${std.json.encode(token)})")?
@@ -197,6 +206,12 @@ priv fn ForgeGate.start(w: World, to: ForgeServer) -> ForgeGate needs { Drive } 
                     root $folder
                     try_files shut
                 }
+                @brief file {
+                    root $folder
+                    try_files brief
+                }
+                header @brief Retry-After 4
+                respond @brief "Too many requests" 429
                 header @named Retry-After 12
                 respond @named "Too many requests" 429
                 respond @shut "Too many requests" 429
@@ -229,6 +244,12 @@ priv fn ForgeGate.shut(g: ForgeGate, how: str, on: bool) needs { std.sys.Fs } fa
 
 priv fn ForgeGate.asked(g: ForgeGate) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("${g.folder}/asked.log") ?? "").lines().len() }
 
+priv fn ForgeGate.lists(g: ForgeGate) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for line in (std.sys.Fs.read_text("${g.folder}/asked.log") ?? "").lines() { if line.contains("/bob/garden/pulls?") { n += 1 } }
+    n
+}
+
 priv fn forge_limit_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
     let g = ForgeGate.start(w, fj)?
     let done = try forge_gate_steps(mut b, mut w, fj, g)
@@ -245,6 +266,7 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.open("${w.origin}/settings/source")?
     b.click_for("forges.add", .Text("Sign in to a forge"))?
     b.choose("forge.kind", "forgejo")?
+    b.wait_for("Codeberg is the public server", "document.querySelector('[data-forge=forgejo] a').href === 'https://codeberg.org/user/settings/applications'")?
     b.fill("forge.address", g.web)?
     b.fill("forge.value", fj.token("cid")?)?
     b.click_for("forge.save", .Text("Signed in to $host as cid."))?
@@ -256,6 +278,18 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.click_for("project.save", .Page("/p/pr_"))?
     b.open("${w.origin}/pulls")?
     b.see("Plant roses", "[data-pull^=\"$host/\"]")?
+    b.open("${w.origin}/pulls/$host/bob/garden/1")?
+    b.wait_for("the mounted forge answers with the same pull request", "document.querySelector('#pull-head .pr-state') && document.querySelector('#pull-head').textContent.includes('Plant roses')")?
+    b.open("${w.origin}/settings/source")?
+    b.wait_for("both programs and the sign-in below a path", "document.querySelectorAll('#forge-list .forge-login').length === 4 && document.querySelectorAll('#forge-hosts .forge-account').length >= 3")?
+    b.proves("t3.forge-forgejo.sign-in")
+
+    b.step("Repeated visits share the cached list")?
+    for _ in 0..2 {
+        b.open("${w.origin}/pulls")?
+        b.see("Plant roses", "[data-pull^=\"$host/\"]")?
+    }
+    if g.lists() != 1 { fail Fault.Wrong("The forge saw ${g.lists()} list requests instead of one.") }
 
     b.step("The forge refuses everybody and says for how long, so nobody asks before that")?
     g.shut("named", true)?
@@ -269,16 +303,21 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.open("${w.origin}/settings/source")?
     if g.asked() != before { fail Fault.Wrong("Noe asked ${g.asked() - before} times although the forge wanted no question") }
 
-    b.step("Without a time Noe waits longer each time, and goes on when the forge answers")?
-    g.shut("shut", true)?
+    b.step("Repeated refusals increase the delay up to fifteen minutes")?
+    g.shut("brief", true)?
     g.shut("named", false)?
     b.patience_ms = 30_000
-    b.wait_for("the first wait is over", "($FORGE_RESTS) < 0")?
-    b.open("${w.origin}/pulls")?
-    b.click_for("pulls.refresh", .Any)?
-    b.open("${w.origin}/settings/source")?
-    // The second refusal in a row, so twice the 30 seconds.
-    b.wait_for("about a minute", "($FORGE_RESTS) > 45000 && ($FORGE_RESTS) <= 60000")?
+    // The reverse proxy gives the next four refusals a short explicit delay, then leaves the sixth to Noe.
+    for i in 0..5 {
+        b.wait_for("the wait is over", "($FORGE_RESTS) < 0")?
+        if i == 4 { g.shut("shut", true)?; g.shut("brief", false)? }
+        let count = g.asked()
+        b.open("${w.origin}/pulls")?
+        b.click_for("pulls.refresh", .Any)?
+        b.open("${w.origin}/settings/source")?
+        b.wait_for("the next delay", if i == 4 { "($FORGE_RESTS) > 880000 && ($FORGE_RESTS) <= 900000" } else { "($FORGE_RESTS) > 0 && ($FORGE_RESTS) <= 4000" })?
+        if g.asked() <= count { fail Fault.Wrong("The host was never asked again.") }
+    }
     g.shut("shut", false)?
     b.proves("t3.forges.rate-limit")
 }

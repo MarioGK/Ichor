@@ -249,7 +249,7 @@ priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, h
             kit.elem(mut h, "span", [("class", "grow small")], "${if a.user.is_empty() { "Signed in" } else { a.user }} at ${forge_host(a.web)}${if a.problem.is_empty() { "" } else { ". ${a.problem}" }}")
             if mine { kit.elem(mut h, "span", [("class", "muted small")], "Used by Noe") }
             else if a.problem.is_empty() && p.problem.is_empty() { kit.button(mut h, "forges.take", "Use in Noe", "", .Plain, .Post("/settings/source/take/${host.id}/${p.name}/${topic_word(a.web)}/${topic_word(a.user)}")) }
-            if a.problem.is_empty() && ["gt", "gh", "origin"].contains(p.name) {
+            if a.problem.is_empty() && among(["gt", "gh", "origin"], p.name) {
                 kit.button(mut h, "forges.git", "Use for Git", "", .Plain, .Sure { url: "/settings/source/git/${host.id}/${p.name}/${topic_word(a.web)}/${topic_word(a.user)}", question: "Configure Git on ${host.name} to use ${p.name} for ${forge_host(a.web)}? This changes the credential helper for everyone using Git on this server." })
             }
             kit.end(mut h)

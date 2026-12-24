@@ -1,0 +1,34 @@
+/// The project forms and the forge use the same host, including a path on a private server.
+namespace brain
+
+pub fn World.forge_ssh_first(w: World, workspace: str, host: str) -> bool {
+    let .Some(kind) = w.forge_kind_at(workspace, host) else { return false }
+    forge_traits(kind).ssh
+}
+
+/// A name typed in the clone form, as opposed to an address pasted from Git.
+pub fn World.forge_short_url(w: World, workspace: str, host: str, name: str) -> Option<str> {
+    if !w.forge_places_offered(workspace).any({ x => x.1 == host }) { return .None }
+    let .Ok(place) = w.forge_place(workspace, host, name) else { return .None }
+    if place.kind == .Azure {
+        let repo = name.replace(" ", "%20")
+        if repo.split("/").len() != 3 { return .None }
+        return .Some(azure_web(place.web, repo))
+    }
+    .Some("${place.web}/$name")
+}
+
+/// The clone endpoints for the normalized repository key. Only the web address is stored with the project.
+pub fn forge_clone_urls(kind: Option<ForgeKind>, scheme: str, host: str, repo: str) -> (str, str) {
+    match kind {
+        .Some(.Azure) => (azure_web("https://dev.azure.com", repo), "git@ssh.dev.azure.com:v3/$repo")
+        .Some(.Origin) => ("https://origin.cursor.com/$repo.git", "")
+        .Some(.TanStack) => ("https://source.tanstack.com/@$repo.git", "")
+        .Some(.GitCafe) => ("https://git.cafe/$repo", "ssh@git.cafe:$repo.git")
+        _ => {
+            let bare = host[0..host.find("/") ?? host.len()].clone()
+            let ssh = if bare.contains(":") { "" } else { "git@$bare:$repo.git" }
+            ("$scheme://$host/$repo.git", ssh)
+        }
+    }
+}

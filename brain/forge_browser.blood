@@ -2,7 +2,7 @@
 namespace brain
 
 fn forge_browser_button(mut h: http.HtmlBuf, host: str, program: str) {
-    if !["az", "origin", "cafe", "src", "glab"].contains(program) { return }
+    if !among(["az", "origin", "cafe", "src", "glab"], program) { return }
     kit.button(mut h, "forges.browser", "Sign in with $program", "", .Plain, .Sure { url: "/settings/source/browser/$host/$program", question: "Start a sign-in with $program? It will be available to Git and other programs on this server." })
 }
 
@@ -10,7 +10,7 @@ fn World.forge_browser_login(mut w: World, q: Req) -> Reply needs { Change } {
     let host = q.at(3)
     let program = q.at(4)
     if !q.can(EVERYTHING) || !w.is_owner(q.user) || !w.may_use_servers(q.workspace) { return .Missing }
-    if !["az", "origin", "cafe", "src", "glab"].contains(program) { return .Missing }
+    if !among(["az", "origin", "cafe", "src", "glab"], program) { return .Missing }
     if !w.online(host) { return .Say("This server is disconnected.") }
     let .Some(kind) = kind_of_program(program) else { return .Missing }
     let provider = wire.Provider.Other { id: "forge-$program" }
