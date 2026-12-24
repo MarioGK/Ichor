@@ -136,6 +136,7 @@ pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
 pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeKind> {
     for l in w.forge_logins_in(workspace) { if l.host == host { return .Some(l.kind) } }
     for k in FORGE_KINDS { if forge_traits(k).home == host { return .Some(k) } }
+    for k in [ForgeKind.Forgejo, ForgeKind.Gitea] { if w.vault_forge_web(workspace, k, host).is_some() { return .Some(k) } }
     // An own GitLab is mostly called so. Somebody who signs in says it for sure.
     if std.text.lower(host[0..host.find(":") ?? host.len()]).split(".").contains("gitlab") { return .Some(.GitLab) }
     if host.ends_with(".ghe.com") || host == w.vault_word(workspace, "GH_HOST") { return .Some(.GitHub) }
@@ -162,6 +163,21 @@ priv fn vault_names(kind: ForgeKind) -> (str, str) {
         .TanStack => ("SRC_TOKEN", "SRC_HOST")
         _ => ("", "")
     }
+}
+
+/// A private Forgejo or Gitea can be configured in the workspace vault. Only the address
+/// saved there may select HTTP on loopback, never a URL supplied by a project or tool.
+priv fn World.vault_forge_web(w: World, workspace: str, kind: ForgeKind, host: str) -> Option<str> {
+    if kind != .Forgejo && kind != .Gitea { return .None }
+    let named = w.vault_word(workspace, vault_names(kind).1).trim()
+    if named.is_empty() || named.contains("?") { return .None }
+    let .Ok(web) = forge_address(named) else { return .None }
+    if forge_host(web) != host || std.text.lower(host_of_url(web)) != host { return .None }
+    if web.starts_with("http://") {
+        let local = host.split(":")[0].clone()
+        if local != "localhost" && local != "127.0.0.1" && host != "[::1]" && !host.starts_with("[::1]:") { return .None }
+    }
+    .Some(web)
 }
 
 /// A token of the vault goes only to the host that is named beside it, or else to the public one.
@@ -198,7 +214,7 @@ pub fn World.forge_place(w: World, workspace: str, host: str, repo: str) -> Resu
     }
     for l in all { if w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
     for l in all { if w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
-    let web = forge_web(kind, host)
+    let web = w.vault_forge_web(workspace, kind, host) ?? forge_web(kind, host)
     let p = ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web }
     if kind == .GitHub {
         p.token = if host == "github.com" || host.ends_with(".ghe.com") { w.github_token(workspace, "") } else { w.vault_word(workspace, "GH_ENTERPRISE_TOKEN") }

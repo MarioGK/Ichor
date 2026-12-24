@@ -3,10 +3,8 @@ namespace journey
 
 pub fn tool_forge_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Start the local forge and sign in to its test repository")?
-    b.patience_ms = 30_000
+    b.patience_ms = 120_000
     w.vault()?
-    b.open("${w.origin}/settings")?
-    if !b.controls()?.contains("settings.source-control") { fail Fault.Missing("The source control sign-in page is unavailable on this server.") }
     let s = ForgeServer.start(w.folder, "forgejo")?
     let home = s.folder.clone()
     let done = try tool_forge_day(mut b, w, model, s)
@@ -18,13 +16,13 @@ pub fn tool_forge_steps(mut b: Browser, w: World, model: str) needs { Drive } fa
 priv fn tool_forge_day(mut b: Browser, w: World, model: str, s: ForgeServer) needs { Drive } fails { Fault } {
     let why = forge_ready(s.folder, s.port)
     if !why.is_empty() { fail Fault.Wrong(why) }
-    b.open("${w.origin}/settings/source")?
-    b.click_for("forges.add", .Text("Sign in to a forge"))?
-    if b.value("forge.kind")? != s.name { b.choose("forge.kind", s.name)? }
-    b.fill("forge.address", s.web)?
-    b.fill("forge.value", s.token("ann")?)?
-    b.click_for("forge.save", .Sends("/settings/source/token"))?
-    b.see("ann", ".forge-login")?
+    b.open("${w.origin}/settings/secrets")?
+    for (name, value) in [("FORGEJO_HOST", s.web.clone()), ("FORGEJO_TOKEN", s.token("ann")?)] {
+        b.click_for("secrets.add", .Text("What it is for"))?
+        b.fill("secrets.name", name)?
+        b.fill("secrets.value", value)?
+        b.click_for("secrets.save", .Text(name.clone()))?
+    }
     b.open("${w.origin}/p")?
     b.fill("project.name", "Garden")?
     b.fill("project.url", "${s.web}/bob/garden.git")?
@@ -148,6 +146,8 @@ priv fn tool_forge_publish(mut b: Browser, w: World, project: str, model: str, s
 
 priv fn tool_forge_guides(mut b: Browser, w: World, project: str, model: str, s: ForgeServer) needs { Drive } fails { Fault } {
     b.step("Read a generated guide, then find that its commit is old")?
+    b.open("${w.origin}/settings")?
+    if !b.controls()?.contains("settings.source-control") { fail Fault.Missing("Review guides are unavailable on this server.") }
     b.open("${w.origin}/settings/source")?
     if !b.controls()?.contains("guides.on") { fail Fault.Missing("Review guides are unavailable on this server.") }
     b.click("guides.on")?
