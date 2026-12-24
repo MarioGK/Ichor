@@ -108,7 +108,7 @@ priv fn noes_several(mut b: Browser, w: World, other: World) needs { Drive } fai
     b.click_for("links.add", .Text("Linking"))?
     b.wait_for("one is linked and two are not", "(t => t.filter(x => x === 'Linked').length === 1 && t.filter(x => x === 'Failed').length === 2)([...document.querySelectorAll('#noes > .card:first-child .badge')].map(e => e.innerText))")?
     b.look("noes-several")?
-    b.click_for("links.again", .Text("Linking"))?
+    b.click_for("links.again", .Sends("/settings/links/again"))?
     b.wait_for("only the failed ones were tried again", "(t => t.length === 2 && t.every(x => x === 'Failed'))([...document.querySelectorAll('#noes > .card:first-child .badge')].map(e => e.innerText))")?
     b.see("· Full ·", "#noes")?
     b.proves("t3.links.link-several")

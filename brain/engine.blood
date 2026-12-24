@@ -257,6 +257,7 @@ pub fn World.stop(mut w: World, thread: str) needs { Change } {
         w.end_turn(turn.id, wire.End { result: .Stopped })
         return
     }
+    for x in w.aside_of(t).work { if x.id.starts_with("pty_") { let _ = w.stop_background_command(t, turn, x.id) } }
     let _ = w.order(turn.host, .Stop { turn: turn.id.clone() })
     if turn.stop_asked == 0 { let _ = w.turns.edit(turn.id, { mut x => x.stop_asked = now() }) }
 }

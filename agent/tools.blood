@@ -117,7 +117,7 @@ priv fn finish_call(bridge: Bridge, first: wire.Called, locals: std.sync.Mutex<L
     let pause: i64 = 40
     let silent: u64 = 0
     // A person can take up to an hour. The brain says when that is over.
-    let end = std.sys.Clock.now() + (if first.wait.starts_with("as_") || first.wait.starts_with("ca_") || first.wait.starts_with("workers_") { PERSON_MS } else { CALL_MS }) * 1_000_000
+    let end = std.sys.Clock.now() + (if first.wait.starts_with("as_") || first.wait.starts_with("ca_") || first.wait.starts_with("workers_") || first.wait.starts_with("background_") { PERSON_MS } else { CALL_MS }) * 1_000_000
     while !said.wait.is_empty() {
         if std.sys.Clock.now() > end { return wire.Called { text: "The server did not answer in time.", failed: true } }
         std.sys.Clock.sleep(ms(pause))

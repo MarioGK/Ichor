@@ -28,6 +28,7 @@ pub fn World.stop_aside(mut w: World, thread: str, work: str) -> bool needs { Ch
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
     let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { return false }
     if !w.aside_of(t).work.any({ x => x.id == work }) { return false }
+    if work.starts_with("pty_") { return w.stop_background_command(t, turn, work) }
     let _ = w.order(turn.host, .StopWork { turn: turn.id.clone(), work: work.clone() })
     true
 }

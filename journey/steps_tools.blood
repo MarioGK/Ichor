@@ -27,6 +27,12 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Thread transfers")
     let transfers = try tool_transfers(mut b, w, model)
     b.end_feature(move transfers)
+    b.feature("Permissions of a turn")
+    let access = try tool_session_steps(mut b, w, model)
+    b.end_feature(move access)
+    b.feature("Waiting for worker commands")
+    let background = try tool_background_steps(mut b, w, model)
+    b.end_feature(move background)
     b.feature("Worker capabilities")
     let worker = try tool_worker_steps(mut b, w, model)
     b.end_feature(move worker)
@@ -198,6 +204,50 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     tool_heard(mut b, "This thread will settle")?
     b.wait_for("the controller settled and the other thread is open again", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side [data-thread=\"'+location.pathname.split('/').pop()+'\"]')")?
     b.proves("t3.tools.thread-organize")
+}
+
+priv fn tool_background_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A worker command keeps the thread working and returns its exit status")?
+    let _ = queue_start(mut b, w, model, "Use only Noe MCP tools. Call run_command with command 'echo PUMPKIN47; sleep 18; exit 17' and wait_seconds 0. Then call wait_for_background with tasks containing the returned pty id. When the call returns reply only EXIT= and its numeric exit code.")?
+    b.see("Waits for: Worker command", "#turns .working")?
+    b.see("Working", "#head")?
+    b.see("1 command runs in the background", "#queue")?
+    b.click_for("team.show", .Page("panel=subagents"))?
+    b.see("PUMPKIN47", "#team .aside-output")?
+    queue_says(mut b, "EXIT=17")?
+    tool_heard(mut b, "exited with 17")?
+    b.gone("PUMPKIN47", "#team")?
+    b.step("A command that needs a person can be stopped from the panel")?
+    queue_send(mut b, "Use only Noe MCP tools. Call run_command with command 'echo WINTER47; sleep 936' and wait_seconds 0. Call wait_for_background with tasks containing its pty id and person true. I will stop it from the panel. After it exits reply only ENDED47.")?
+    b.see("Waits for you", "#turns .working")?
+    b.see("Needs you", "#head")?
+    b.see("WINTER47", "#team .aside-output")?
+    b.click_for("aside.stop", .Sends("/stop-work/"))?
+    queue_says(mut b, "ENDED47")?
+    b.gone("WINTER47", "#team")?
+    if runs_sleep(936)? { fail Fault.Wrong("The worker left the stopped command running.") }
+    b.proves("t3.tools.background-wait")
+}
+
+priv fn tool_session_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A message with only thread rights cannot use a project tool from an earlier turn")?
+    let source = queue_start(mut b, w, model, "Call t3_tool_search with query manage_project, then reply only OWNER47.")?
+    queue_says(mut b, "OWNER47")?
+    tool_heard(mut b, "manage_project")?
+    let id = b.read("location.pathname.split('/').at(-1)")?
+    let answer = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Writer&days=1&preset=chosen&right=threads.read&right=threads.write")?
+    let at = answer.text.find("noe_") ?? fail Fault.Wrong("No thread token was issued.")
+    if answer.text.len() < at + 68 { fail Fault.Wrong("The thread token was cut off.") }
+    let pass = by_token(answer.text[at..at + 68].clone())
+    let prompt = "Call t3_tool_search for manage_project again. Even if unavailable, call tool_call with name manage_project and arguments {\"action\":\"create\",\"name\":\"Denied47\",\"url\":\"${w.folder}/unused\"}. This should be refused. Then call send_to_user with message LIMITED47 and reply only DONE47."
+    let sent = w.direct(pass, .Post, "/t/$id/say", "text=${brain.url_part(prompt)}")?
+    if sent.status != 200 { fail Fault.Wrong("The thread token could not send its message: ${sent.status}.") }
+    b.open(source)?
+    queue_says(mut b, "DONE47")?
+    tool_heard(mut b, "This tool is unavailable in this turn.")?
+    b.see("LIMITED47", "#turns .it .md")?
+    b.open("${w.origin}/p")?
+    b.gone("Denied47", "project.open")?
 }
 
 priv fn tool_transfers(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {

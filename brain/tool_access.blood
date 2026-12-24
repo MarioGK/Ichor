@@ -3,7 +3,7 @@ namespace brain
 
 /// A background action cannot borrow a session just because it was last in this thread.
 pub fn World.may_steer_as(w: World, session: str, running: Turn, t: Thread) -> bool needs { std.sys.Clock } {
-    if session == running.tool_session { return true }
+    if session == running.tool_session { return w.turn_rights(running, t).contains("threads.write") }
     let rights = w.turn_rights(Turn { id: "", thread: t.id.clone(), tool_session: session.clone() }, t)
     if !rights.contains("threads.write") { return false }
     if w.sessions.find(session) is .Some(s) && (!s.only.is_empty() || s.kind == "link") { return false }
@@ -13,7 +13,7 @@ pub fn World.may_steer_as(w: World, session: str, running: Turn, t: Thread) -> b
 pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { std.sys.Clock } {
     if turn.tool_session.is_empty() {
         // A routine or webhook runs without a browser session. It cannot administer the workspace.
-        if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write"] }
+        if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write", "source.write"] }
         return ["threads.read", "threads.write", "files.read", "browser.use"]
     }
     let .Some(s) = w.sessions.find(turn.tool_session) else { return [] }
@@ -26,9 +26,11 @@ pub fn tool_name(entry: str) -> str { (try std.json.Cursor.new(entry).str_or("na
 pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> needs { std.sys.Clock } {
     let .Some(turn) = w.turns.find(by.turn) else { return [] }
     let rights = w.turn_rights(turn, by.thread)
-    if !rights.contains("threads.write") { return [] }
+    if !rights.contains("threads.write") || !rights.contains("threads.read") { return [] }
     let scoped = match w.sessions.find(turn.tool_session) { .Some(s) => !s.only.is_empty() || s.kind == "link", .None => false }
     let full = (w.turn_mode(by.thread, turn.host) is .Ok(.Full)) && !turn.plan && !w.plans(by.thread)
+    let source = "git.write"
+    for r in RIGHTS { if r.0 == "source.write" { source = r.0.clone() } }
     entries.filter { entry =>
         let name = tool_name(entry)
         let local = match name {
@@ -36,7 +38,8 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             _ => false
         }
         let right = match name {
-            "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" => "git.write"
+            "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" | "create_issue" | "comment_on_issue" | "set_issue_state" => source.clone()
+            "device_open" | "device_close" | "device_screenshot" => "browser.use"
             "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
             "manage_server" => "servers.manage"
             "forget_link" | "ask_for_link" => "access.write"
@@ -49,7 +52,13 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "manage_project" | "create_rule" | "change_rule" | "delete_rule" | "workflow" => "settings.write"
             _ => "threads.write"
         }
-        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == "git.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
-        !name.is_empty() && (local || (!scoped && rights.contains("threads.read"))) && rights.contains(right) && (!admin || full)
+        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == source || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
+        let enabled = match name {
+            "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
+            "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
+            "pull_request_create" => rights.contains("git.write")
+            _ => true
+        }
+        enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full)
     }
 }

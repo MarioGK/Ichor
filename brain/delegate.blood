@@ -46,7 +46,7 @@ pub struct CancelTask { @kit.Args(about: "Id of the subagent", required: true) p
 pub struct SubmitResult { @kit.Args(about: "The data as JSON", required: true) pub data: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "wait_for_background", about: "Keeps this conversation at work until commands or monitors that you started in the background are done. Call it before you end your turn. Without it nobody waits for them, and they may end with the turn. Never use it for a server that runs on and on.")
+@kit.Args(tool: "wait_for_background", about: "Wait for run_command IDs or native background tasks. The thread stays at work. Never wait on a permanent server.")
 pub struct WaitForBackground {
     @kit.Args(about: "Ids of the background tasks, at most 20. Left out, it means all of them.") pub tasks: Vec<str> = [],
     @kit.Args(about: "True when only the person can end it, for example with a sign-in. Then the conversation shows that it needs them.") pub person: bool = false,
@@ -107,7 +107,7 @@ pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Op
         "cancel_task" | "task_cancel" => match read_args<CancelTask>(args) { .Ok(a) => w.cancel_task(by, a), .Err(e) => .Err(e.clone()) }
         "task_wait" => match read_args<McpWait>(args) { .Ok(a) => w.mcp_wait(by, a), .Err(e) => .Err(e.clone()) }
         "submit_result" => match read_args<SubmitResult>(args) { .Ok(a) => w.submit_result(by, a), .Err(e) => .Err(e.clone()) }
-        "wait_for_background" => match read_args<WaitForBackground>(args) { .Ok(a) => wait_for_background(a), .Err(e) => .Err(e.clone()) }
+        "wait_for_background" => match read_args<WaitForBackground>(args) { .Ok(a) => w.wait_for_background(by, a), .Err(e) => .Err(e.clone()) }
         "launch_threads" => match read_args<LaunchThreads>(args) { .Ok(a) => w.launch_threads(by, a), .Err(e) => .Err(e.clone()) }
         "manage_queue" => match read_args<ManageQueue>(args) { .Ok(a) => w.manage_queue(by, a), .Err(e) => .Err(e.clone()) }
         _ => return w.peer_tool(by, name, args)
@@ -166,6 +166,7 @@ pub fn World.wait_in_call(mut w: World, by: Caller, thread: str, seconds: u64, c
 
 /// `GET /agent/call?id=wait_...`
 pub fn World.wait_result(mut w: World, by: Caller, id: str) -> Option<wire.Called> needs { Change } {
+    if id.starts_with("background_") { return .Some(w.background_result(by, id)) }
     if id.starts_with("workers_") { return .Some(w.mcp_wait_result(by, id)) }
     if !id.starts_with("wait_") { return .None }
     let .Some(x) = w.tool_waits.get_cloned(id) else { return .Some(wire.Called { text: "Noe restarted while this call waited. Ask again.", failed: true }) }
@@ -249,8 +250,9 @@ priv fn World.cancel_task(mut w: World, by: Caller, a: CancelTask) -> Result<str
 }
 
 /// What the model waits for is read by the agent on the way, see `helpers.blood` there.
-priv fn wait_for_background(a: WaitForBackground) -> Result<str, str> {
+priv fn World.wait_for_background(mut w: World, by: Caller, a: WaitForBackground) -> Result<str, str> needs { Change } {
     if a.tasks.len() > 20 { return .Err("At most 20 tasks at a time.") }
+    if a.tasks.any({ id => id.starts_with("pty_") }) || by.thread.provider != .Claude { return w.background_commands(by, a) }
     if !a.waiting { return .Ok("This conversation does not wait for background work any more.") }
     .Ok(if a.person { "The conversation shows that it needs the person. Tell them what to do, and end your turn. You go on when it is done." } else { "The conversation stays at work until this is done. End your turn. You go on when it is done." })
 }
