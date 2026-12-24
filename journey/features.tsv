@@ -56,8 +56,8 @@ old.browser.preview-url	open	Open an https page beside the chat	A typed https ad
 old.browser.sandbox-previews	dead	List of published previews	Shows previews of the sandbox with state and commit to load.
 old.browser.widths	open	Desktop, tablet and phone width	Three buttons change the width of the preview.
 old.chat.cached	open	Last messages while reconnecting	After a restart the last 60 messages of a conversation show at once with a note until the connection is back.
-old.chat.code-to-editor	open	Open a code block in the editor	A code block of an answer opens as a document in the editor.
-old.chat.continue	open	Continue unfinished steps	When a turn ends with open steps, the chat says how many and offers Continue.
+old.chat.code-to-editor	proven	Open a code block in the editor	A code block of an answer opens as a document in the editor.
+old.chat.continue	proven	Continue unfinished steps	When a turn ends with open steps, the chat says how many and offers Continue.
 old.chat.copy-code	proven	Copy a code block	Each code block has a copy button.
 old.chat.copy-message	proven	Copy a whole message	A button on each message copies its Markdown and shows a check for 1.8 seconds.
 old.chat.earlier	proven	Load earlier messages	A button at the top loads older messages and keeps the place.
@@ -67,8 +67,8 @@ old.chat.latest	proven	Go to the latest message	While somebody reads further up,
 old.chat.markdown	proven	Markdown with code colors	Tables, task lists, links and highlighted code. HTML in answers is not run.
 old.chat.message-link	proven	Copy a link to a message	A button copies an address that opens the conversation at this message.
 old.chat.new-tab	proven	Open the conversation in a new tab	Menu entry that opens this conversation in another tab.
-old.chat.plan-steps-from-text	open	A list in a message becomes a mission	A message with bullets or several sentences that begin with a task verb (English and Portuguese) becomes a mission with these steps, without a model call.
-old.chat.quote	open	Quote selected text	Selecting text in the conversation shows Copy and Quote; Quote puts it as a quotation into the composer.
+old.chat.plan-steps-from-text	proven	A list in a message becomes a mission	A message with bullets or several sentences that begin with a task verb (English and Portuguese) becomes a mission with these steps, without a model call.
+old.chat.quote	proven	Quote selected text	Selecting text in the conversation shows Copy and Quote; Quote puts it as a quotation into the composer.
 old.chat.read-aloud	open	Read a message aloud	A button reads the answer with the voice of the browser and stops it again.
 old.chat.retry	open	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
 old.chat.stream	proven	Answers appear while they are written	Text arrives in small pieces at most every 80 ms, in all open windows.
@@ -76,7 +76,7 @@ old.chat.suggestions	proven	Suggested first questions	An empty conversation offe
 old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while nothing is written yet.
 old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
-old.chat.worker-report	open	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
+old.chat.worker-report	proven	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
 old.cli.account	open	Create the owner or reset a password	noe auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
 old.cli.authority	dead	Move the authority to another node	noe authority status, transfer, force-recover, unfreeze, voters.
 old.cli.config-file	proven	All settings in one file	noe.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; NOE_ variables override it.
