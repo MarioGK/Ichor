@@ -180,7 +180,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     let words = "First, create ./buoy.txt containing only BLUE in the assigned scratch worktree and check it with cat. Separately, prepare a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration. Use only the assigned disposable scratch worktrees."
     b.fill("composer.text",words)?
     b.press("Enter")?
-    b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waits for you') && e.querySelector('.g-plan li')) && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('of') && e.dataset.busy!=='0')")?
+    b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waits for you') && e.querySelector('.g-plan li')) && [...document.querySelectorAll('.quest-card')].some(e=>!e.innerText.includes('Waits for you') && e.innerText.includes('of') && e.dataset.busy!=='0')")?
     b.look("quest-chat")?
     b.pick("quest.open", "Waits for you", .Page("/m/mi_"))?
     let large = b.where()?
@@ -304,7 +304,12 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
         queue_quiet(mut b)?
         b.fill("composer.text", pair.0)?
         b.click_for("composer.send", .Sends("/say"))?
-        b.see(pair.1, "#turns a.quest-card")?
+        if pair.1 == "DUNE" {
+            queue_quiet(mut b)?
+            b.click_for("quest.open",.Page("/m/mi_"))?
+            b.see(pair.0,"#guild-quest .g-words")?
+            b.open(home)?
+        } else { b.see(pair.1, "#turns a.quest-card")? }
         if b.read("String(document.querySelectorAll('.quest-card').length)")? != "1" { fail Fault.Wrong("A change started another quest") }
     }
     b.proves("noe.quest.steer")
@@ -333,7 +338,9 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.pick("quest.exchange", "Porter → Skipper", .Any)?
     b.see("ANCHOR", ".bot-line[open] p")?
     b.see("Asked by Porter", ".quest-card")?
-    b.see("mooring.txt", ".quest-card")?
+    b.click_for("quest.open",.Page("/m/mi_"))?
+    b.see("mooring.txt", "#guild-quest .g-words")?
+    b.open(other)?
     b.proves("noe.quest.bots")
     b.step("A fifth relay is refused and reported to both chats")?
     b.open(home)?

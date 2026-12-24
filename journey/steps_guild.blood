@@ -37,7 +37,10 @@ priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let claimed = try guild_claim(mut b, w, m)
     b.end_feature(move claimed)
     b.feature("Two Leaders on one Quest")
-    guild_join(mut b, w)?
+    let joined = try guild_join(mut b, w)
+    b.end_feature(move joined)
+    b.feature("How the guild looks")
+    guild_look(mut b, w)?
 }
 
 /// A task can be visible while still queued. Read the persisted start notifications from both servers.
@@ -72,7 +75,7 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     let direct = "Assign this Quest directly to a new Leader named Maris. Use create_agent if needed and post_quest with leader Maris. In its own scratch worktree create jetty.txt containing SOUTH and verify with cat."
     b.fill("composer.text",direct)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.quest-leader')?.innerText.includes('Maris'))")?
+    b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.g-person.leader')?.getAttribute('aria-label')?.includes('Maris'))")?
     let named = guild_post(w,direct)?
     if named.assignment != "assigned" || named.leader == m.leader || !guild_events(w,named.id)?.any({ e => e.kind == "assigned" && e.by == named.leader && e.text.contains("Maris") }) { fail Fault.Wrong("The named Leader did not get the assignment") }
     b.proves("noe.quest.assign")
@@ -102,7 +105,7 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
 }
 
 priv fn guild_deliveries(mut b: Browser, w: World, count: u64) needs { Drive } fails { Fault } {
-    let done = try b.wait_for("$count independently checked deliveries", "document.querySelectorAll('.quest-card .quest-proof').length===$count")
+    let done = try b.wait_for("$count independently checked deliveries", "document.querySelectorAll('.quest-card:has(.quest-proof)').length===$count")
     if done is .Err(_) {
         for raw in w.documents("missions")? {
             let m = std.json.decode<brain.Mission>(raw) ?? continue
@@ -120,7 +123,7 @@ priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Post exactly ONE shared Quest for two Leaders with partner auto. Set first_part to create east.txt containing EAST and verify with cat. Set second_part to create west.txt containing WEST and verify with cat. Use scratch worktrees. Deliver both together and check both files with cat."
     b.fill("composer.text",words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.quest-leader').length===2 && e.querySelector('.quest-proof'))")?
+    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.g-person.leader').length===2 && e.querySelector('.quest-proof'))")?
     let m = guild_post(w,words,true)?
     if m.partner.is_empty() || m.partner == m.leader || m.partner_thread.is_empty() || m.partner_thread == m.thread || m.state != .Done || m.reviewed != m.whole || m.whole.is_empty() { fail Fault.Wrong("The two Leaders did not share one reviewed delivery.") }
     let events = guild_events(w,m.id)?

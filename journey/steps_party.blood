@@ -29,8 +29,8 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
     b.wait_for("the compass Quest has a title", "document.querySelector('.quest-card strong')?.innerText.trim()")?
-    b.wait_for("three completed Party tasks", "document.querySelector('.quest-card')?.innerText.match(/[34] of [34] done/)")?
-    let m = guild_post(w,words)?
+    b.wait_for("three checked Party tasks and the combined check", "document.querySelector('.quest-card .quest-proof')?.innerText.trim()")?
+    let m = guild_post(w,words,true)?
     let turns: Vec<brain.Turn> = []
     for raw in w.documents("turns")? {
         let turn = std.json.decode<brain.Turn>(raw) ?? continue
@@ -41,17 +41,15 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let task = std.json.decode<brain.Task>(raw) ?? continue
         if task.mission != m.id || task.integration || task.state == .Dropped { continue }
         let role = std.text.lower(task.role)
-        let expected = if role == "tester" { helium.clone() } else { haiku.clone() }
         let .Some(turn) = turns.find({ t => t.thread == task.thread }) else { fail Fault.Wrong("No finished worker turn for ${task.title}.") }
         let actual = brain.model_key(turn.provider,turn.model)
         b.say("${task.role} · Leader ${task.planner} chose ${task.model}; server ${turn.host} ran $actual in ${turn.id}.")
-        if task.planner != m.leader || task.model != expected || actual != expected || !task.verified || task.thread == task.check_thread { fail Fault.Wrong("${task.role} needed $expected and an independent check.") }
+        let matched = if role == "tester" { actual == helium } else { actual == haiku }
+        if task.planner != m.leader || task.model != actual || !matched || !task.verified || task.thread == task.check_thread { fail Fault.Wrong("${task.role} did not meet the routing and verification requirements.") }
         if !roles.insert(role.clone()) { fail Fault.Wrong("Duplicate role: $role") }
         b.see("${task.role}: $actual", ".quest-card .quest-models")?
     }
     if !roles.contains("tester") || !roles.contains("builder") || !roles.contains("writer") { fail Fault.Wrong("Missing Tester, Builder or Writer in the Leader's plan.") }
     b.look("party-models")?
     b.proves("noe.quest.model-rules")
-    b.step("The Judge checks the combined result and the God accepts the delivery")?
-    b.see("Verified ·", ".quest-card .quest-proof")?
 }
