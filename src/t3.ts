@@ -220,10 +220,14 @@ export async function stop(r: Run): Promise<void> {
 /** What looks like a key. A parked commit goes to the repository, where a key must never land. */
 const KEYS = "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|(^|[^A-Za-z0-9_-])sk[-_](ant-|proj-|live_|svcacct-)?[A-Za-z0-9_-]{32}|xox[abpr]-[A-Za-z0-9-]{20}|AIza[0-9A-Za-z_-]{35}|tskey-[a-z]+-[A-Za-z0-9-]{16}|_authToken=[A-Za-z0-9+/=_-]{20}"
 
+const PARKED_PREFIX = "refs/ichor/parked/"
+
 const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
 no() { echo "@no \${w##*/}: $1"; }
 park() {
   cd "$w" 2>/dev/null || return 0
+  b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
+  [ -z "$ONLY" ] || [ "$b" = "$ONLY" ] || return 0
   lost=$(git ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' | while IFS= read -r f; do
     case "$f" in *.example|*.sample|*.template) continue ;; esac
     [ -s "$f" ] && ! cmp -s "$f" "$d/$f" && printf '%s ' "$f"
@@ -249,10 +253,9 @@ park() {
     git cat-file blob "$oid" | grep -aqE -e "$KEYS" && printf '%s ' "$path"
   done)
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
-  b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
-  name=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
-  [ -n "$name" ] || name=$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)
-  out=$(git push -q -f origin "$c:refs/ichor/parked/$name" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
+  ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
+  [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
+  out=$(git push -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
 }
 for d in "$HOME"/ichor/projects/*/; do
   d=\${d%/}
@@ -267,17 +270,98 @@ echo @done`
 
 /** A thread's id as a part of a ref name, where no colon may stand. */
 const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
+/** The Git ref where unfinished work of a run is parked. */
+export const parkedRef = (r: Pick<Run, "thread">) => `${PARKED_PREFIX}${refName(r.thread)}`
 
-/** Saves the uncommitted and unpushed work of every ichor worktree of a server to refs/ichor/parked/<thread>. */
-export async function park(s: Server): Promise<{ ok: boolean; why?: string }> {
-  const runs = [...all("task").map(t => t.run), ...all("quest").flatMap(q => [q.leader, q.judge]), ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]), ...all("routine").map(r => r.run)]
-  const branches = runs.filter((r): r is Run => !!r?.branch && r.server === s.id).sort((a, b) => b.started - a.started)
-    .map(r => `${r.branch} ${refName(r.thread)}`).join("\n")
-  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+/** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
+export async function park(s: Server, only?: Run): Promise<{ ok: boolean; why?: string }> {
+  if (only && !only.branch) return { ok: true }
+  const runs = only
+    ? [only]
+    : [
+        ...all("task").flatMap(t => [t.run, (t as Task & { check?: Run }).check]),
+        ...all("quest").flatMap(q => [q.leader, q.judge]),
+        ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
+        ...all("routine").map(r => r.run),
+      ]
+  const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)
+    .map(r => `${r.branch} ${parkedRef(r)}`).join("\n")
+  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   const refused = r.out.split("\n").filter(l => l.startsWith("@no ")).map(l => l.slice(4))
   if (!/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
   return refused.length ? { ok: false, why: refused.join("; ").slice(0, 600) } : { ok: true }
 }
+
+/**
+ * Runs behind GIT in git() of quests.ts: finds unfinished work of an earlier try (PARKED ref and/or origin/OLD)
+ * and pushes it to refs/heads/NEW. Prints `@from <commit>` or `@none`; on a merge conflict parked wins and OLD is named.
+ */
+export const PICKUP = `: "\${B:?}" "\${NEW:?}"
+has_parked() {
+  [ -n "\${PARKED:-}" ] || return 1
+  printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
+}
+del_parked() {
+  has_parked || return 0
+  if ! git push -q origin --delete "$PARKED" 2>/dev/null; then
+    parked_ls=$(git ls-remote origin -- "$PARKED")
+    if has_parked; then
+      echo "Could not remove $PARKED." >&2
+      exit 1
+    fi
+  fi
+}
+parked_ls=
+if [ -n "\${PARKED:-}" ]; then
+  parked_ls=$(git ls-remote origin -- "$PARKED")
+fi
+old=
+if [ -n "\${OLD:-}" ]; then
+  old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
+fi
+if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
+  del_parked
+  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
+    echo "@conflict $OLD"
+  fi
+  echo "@from $commit"
+  exit 0
+fi
+parked=
+if has_parked; then
+  git fetch -q origin "$PARKED"
+  parked=$(git rev-parse FETCH_HEAD)
+fi
+if [ -n "$parked" ]; then
+  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$parked"; then
+    git checkout -q --detach "$parked"
+    if git merge -q --no-edit -m "Combine parked work with $OLD" "$old" >/dev/null 2>&1; then
+      commit=$(git rev-parse HEAD)
+    else
+      git merge --abort 2>/dev/null || true
+      commit="$parked"
+      echo "@conflict $OLD"
+    fi
+  else
+    commit="$parked"
+  fi
+elif [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "refs/remotes/origin/$B"; then
+  commit="$old"
+else
+  echo "@none"
+  exit 0
+fi
+git push -q origin "$commit:refs/heads/$NEW"
+del_parked
+echo "@from $commit"`
+
+const PARKED_RE = PARKED_PREFIX.replaceAll("/", "\\/")
+/** Script part for the end of a quest: deletes parked refs named in PARKED (whitespace-separated), ignoring missing ones. */
+export const DROP_PARKED = `parked_want=$(printf '%s\\n' "\${PARKED:-}" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^${PARKED_RE}[A-Za-z0-9_-]+$/ && !seen[$i]++) print $i }')
+if [ -n "$parked_want" ]; then
+  parked_have=$(git ls-remote origin -- $parked_want | awk -v want="$parked_want" 'BEGIN { n = split(want, a, /\\n/); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 } ok[$2] && !seen[$2]++ { print $2 }')
+  [ -z "$parked_have" ] || git push -q origin --delete $parked_have
+fi`
 
 /** The JSON that a command printed, also when the login shell said something before it. */
 function read(text: string, open = "{"): any {
