@@ -154,7 +154,7 @@ pub fn World.save_picture(mut w: World, q: Req, workspace: str) -> Reply needs {
         w.set_pref(of, "picture.choice", if choice == "auto" { "" } else { choice })
     }
     w.touch_pictures(workspace)
-    .Go("/settings/workspaces")
+    .Go("/settings/workspaces/${workspace_key(workspace)}")
 }
 
 pub fn uploaded_icon(q: Req) -> Option<wire.ProjectIcon> {

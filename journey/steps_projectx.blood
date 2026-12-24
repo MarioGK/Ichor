@@ -382,23 +382,62 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     for words in ["Row", "Rig", "Moor", "echo rigged > rig.txt", "Before the agent", "Ends when settled"] { b.see(words)? }
     b.proves("t3.t3json.import-scripts")
 
-    b.step("Read the schema of the file")?
+    b.step("Complete and validate t3.json with the JSON language service of VS Code")?
     let schema = w.direct(by_cookie(w.cookie), .Get, "/web/project-file.json")?
     if schema.status != 200 || !schema.text.contains("defaultThreadEnvMode") || !schema.text.contains("worktreeLayout") { fail Fault.Wrong("There is no schema: ${schema.status}") }
     let v = std.json.Value.parse(schema.text) catch { e => fail Fault.Wrong("The schema is no JSON: $e") }
     if v.get_view("properties") is .None { fail Fault.Wrong("The schema has no properties") }
     b.open(boat)?
     if b.words_of("new URL(document.querySelector('[data-c=\"file.schema\"]').href).pathname")? != "/web/project-file.json" { fail Fault.Wrong("The page does not lead to the schema") }
+    w.write("project-schema.json", schema.text)?
+    let _ = px_sh(w, """
+        npm install --ignore-scripts --no-audit --no-fund --fetch-retries=1 --prefix editor vscode-json-languageservice@5.6.4
+        node <<'JS'
+        const {getLanguageService, TextDocument} = require('./editor/node_modules/vscode-json-languageservice');
+        const assert = require('node:assert/strict');
+        const service = getLanguageService({});
+        service.configure({validate:true, schemas:[{uri:'${w.origin}/web/project-file.json', fileMatch:['t3.json'], schema:require('./project-schema.json')}]});
+        const doc = (text, version) => TextDocument.create('file:///boat/t3.json','json',version,text);
+        (async () => {
+          const editing = doc('{"worktreeLayout": { }}', 1);
+          const result = await service.doComplete(editing, editing.positionAt(editing.getText().indexOf('}')), service.parseJSONDocument(editing));
+          for (const key of ['create','remove']) assert(result.items.some(item => item.label === key), key);
+          const errors = async d => service.doValidation(d, service.parseJSONDocument(d));
+          const bad = doc('{"worktreeLayout":{"remove":"clean"},"defaultThreadEnvMode":"boat","scripts":[{"name":"Rig","command":42}]}', 2);
+          const problems = await errors(bad);
+          for (const key of ['create','worktree','string']) assert(problems.some(e=>e.message.includes(key)), JSON.stringify(problems));
+          const fixed = doc('{"worktreeLayout":{"create":"make","remove":"clean"},"defaultThreadEnvMode":"worktree","scripts":[{"name":"Rig","command":"echo sail"}]}', 3);
+          assert.deepEqual(await errors(fixed), []);
+        })().catch(error => {console.error(error); process.exitCode=1});
+        JS
+        """)?
     b.proves("t3.t3json.json-schema")
 }
 
 priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/settings/projects")?
-    let order = b.words_of("[...document.querySelectorAll('.project-line b')].map(e => e.textContent.trim()).join(' ')")?
-    let list = "[...document.querySelectorAll('[data-c=\"project.open\"] b')].map(e => e.textContent.trim()).join(' ')"
+    b.step("List active projects by their saved IDs, names and icons, excluding the archived one")?
+    let expected: Vec<str> = []
+    for (name, icon) in [("Shop", "SH"), ("Boat", "assets/sail.svg")] {
+        px_settings(mut b, w, name)?
+        let path = b.where()?.replace(w.origin, "").replace("/settings", "")
+        expected.push("$path:$name:$icon")
+    }
+    let _ = px_sh(w, "mkdir -p code/retired")?
+    px_browse(mut b, w, "${w.folder}/code/retired")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    let retired = b.where()?.replace(w.origin, "")
+    b.click_for("project.settings", .Page("/settings"))?
+    b.click_and_answer("about.archive", true, .Page("/p"))?
+    let list = "[...document.querySelectorAll('[data-c=\"project.open\"]')]"
+    b.wait_for("the archived id and name disappear", "!$list.some(a=>a.pathname===${quoted(retired)} || a.querySelector('b').textContent==='retired')")?
+    for want in expected {
+        b.wait_for(want, "$list.filter(a=>{const icon=a.querySelector('.picon');return a.pathname+':'+a.querySelector('b').textContent+':'+(icon?.naturalWidth===192 ? icon.dataset.file : icon?.textContent)===${quoted(want)}}).length===1")?
+    }
+    b.pick("project.open", "Boat", .Page(expected[1].split(":")[0].clone()))?
+    b.see("Boat", ".bar")?
+    b.proves("t3.projects.list")
     b.step("Search for a project by name and by path")?
     b.open("${w.origin}/p")?
-    b.wait_for("the list in the same order", "$list === ${quoted(order)} && $list.includes('Boat')")?
     b.look("project-list")?
     b.press("Control+k")?
     b.fill("palette.search", "@")?
@@ -408,7 +447,6 @@ priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("palette.project", "Shop", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
     b.proves("t3.projects.search-palette")
-    b.proves("t3.projects.list")
 
     b.step("Delete a project, and keep its folder")?
     let _ = px_sh(w, "mkdir -p code/gone && echo here > code/gone/file.txt")?
@@ -632,7 +670,7 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.value("setting.project-place")? != "tree" { px_set(mut b, "project.place", "A new worktree", "tree")? }
     let shop = b.where()?.replace("/settings", "")
     let create = "env | grep '^T3_' | sort > layout.env; echo \"$$T3_WORKTREE_REPOSITORIES\" | while read r; do git -C \"$$r\" worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/$${r#$$T3_PROJECT_ROOT/}\"; done; touch \"$$T3_WORKTREE_ROOT/made-by-command\""
-    let remove = "ls \"$$T3_WORKTREE_ROOT\" > removed.txt"
+    let remove = "env | grep '^T3_' | sort > removed.env; ls \"$$T3_WORKTREE_ROOT\" > removed.txt"
     write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\", \"generated\"], \"worktreeLayout\": { \"create\": ${std.json.encode(create)}, \"remove\": ${std.json.encode(remove)} } }")?
     nap(1_600)
     b.open("$shop/settings")?
@@ -654,6 +692,7 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click("delete.tree")?
     b.click_for("delete.save", .Sends("/threads/forget"))?
     px_until(b, w, "The command before the folder goes", "grep -q made-by-command code/shop/removed.txt 2>/dev/null && test ! -e $tree")?
+    let _ = px_sh(w, "diff -u code/shop/layout.env code/shop/removed.env >&2")?
     b.proves("t3.multi-repo.layout-remove")
 
     b.step("Run the changed layout command and roll back what it made on failure")?
@@ -687,11 +726,22 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Looked for new commits", "#project-facts")?
     b.see("Current interval: 30 seconds.", "#project-facts")?
+    let stamp = "stat -c %Y code/tide/.git/FETCH_HEAD"
+    let first = px_sh(w, stamp)?
     let _ = px_sh(w, "cd code/tide-other; echo high > tide.txt; git commit -qam High; git push -q")?
     let usual = b.patience_ms
     b.patience_ms = 75_000
     // Without a choice a server asks by itself after half a minute, and nothing moves.
     px_until(b, w, "Fetching by itself", "test \"$$(git -C code/tide log -1 --format=%s origin/main)\" = High")?
+    let second = px_sh(w, stamp)?
+    let _ = px_sh(w, "test $$(( $second - $first )) -ge 28 && test $$(( $second - $first )) -le 45")?
+    b.step("Measure the next two quiet fetches on disk")?
+    px_until(b, w, "first unchanged fetch", "test $$($stamp) -gt $second")?
+    let quiet = px_sh(w, stamp)?
+    b.see("Current interval: 60 seconds.", "#project-facts")?
+    px_until(b, w, "second unchanged fetch", "test $$($stamp) -gt $quiet")?
+    let slower = px_sh(w, stamp)?
+    let _ = px_sh(w, "test $$(( $quiet - $second )) -ge 28; test $$(( $quiet - $second )) -le 45; test $$(( $slower - $quiet )) -ge 58; test $$(( $slower - $quiet )) -le 75")?
     let _ = px_sh(w, "test \"$$(git -C code/tide log -1 --format=%s)\" = Low")?
     b.patience_ms = usual
     px_set(mut b, "project.pull", "Yes", "on")?
@@ -710,11 +760,16 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Slow down after a quiet fetch and stop when automatic checks are off")?
     px_set(mut b, "project.fetch", "Every minute", "60")?
     b.see("Current interval: 120 seconds.", "#project-facts")?
+    let _ = px_sh(w, "cd code/tide-other; git commit -q --allow-empty -m Reset; git push -q")?
+    px_set(mut b, "project.fetch", "Every 30 seconds", "30")?
+    px_until(b, w, "fetch after changing the interval", "test \"$$(git -C code/tide log -1 --format=%s origin/main)\" = Reset")?
+    b.see("Current interval: 30 seconds.", "#project-facts")?
     px_set(mut b, "project.fetch", "Never", "off")?
     b.see("Automatic checks are off.", "#project-facts")?
+    let stopped = px_sh(w, stamp)?
     let latest = px_sh(w, "cd code/tide-other; git commit -q --allow-empty -m Quiet; git push -q; git rev-parse HEAD")?
-    nap(6_000)
-    let _ = px_sh(w, "test $$(git -C code/tide rev-parse origin/main) != $latest")?
+    nap(35_000)
+    let _ = px_sh(w, "test $$($stamp) = $stopped; test $$(git -C code/tide rev-parse origin/main) != $latest")?
     px_set(mut b, "project.fetch", "Every 30 seconds", "30")?
     px_until(b, w, "fetching again after a settings change", "test $$(git -C code/tide rev-parse origin/main) = $latest")?
     b.see("Current interval: 30 seconds.", "#project-facts")?

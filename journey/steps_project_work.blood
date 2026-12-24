@@ -1,6 +1,28 @@
 /// Only a dedicated test account may create repositories. The journey never uses the owner's Git sign-in.
 namespace journey
 
+/// Read the disposable repository back from GitHub. Keep the token off the command line and disk.
+priv fn px_hosted(w: World, token: str, repo: str, path: str) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("curl")
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-qfsS", "--max-time", "20", "--header", "@-", "https://api.github.com/repos/$repo$path"]
+    let out = try {
+        let child = std.sys.spawn_stdin(c)?
+        let _ = try child.write_all(std.bytes.of_str("Authorization: Bearer $token\n").view_of())
+        child.close()?
+    } catch { _ => fail Fault.Wrong("Cannot read the GitHub test repository.") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("GitHub did not return $repo$path to its test owner.") }
+    out.stdout.clone()
+}
+
+priv fn px_attach_hosted(mut b: Browser, address: str) needs { Drive } fails { Fault } {
+    b.click_for("repository.add", .Text("Git address or folder on this server"))?
+    b.fill("attach.alias", "orchard")?
+    b.fill("attach.address", address)?
+    b.fill("attach.branch", "main")?
+    b.click_for("attach.save", .Sends("/attach"))?
+}
+
 pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Connect a disposable GitHub publishing account")?
     let user = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("Publishing needs a disposable GitHub test account.")
@@ -21,9 +43,32 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Published. The branch main is pushed.", "#project-facts")?
+    let settings = b.where()?
     let orchard = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
     let _ = px_sh(w, "test \"$$(git -C '$orchard' remote get-url origin)\" = 'https://github.com/$user/$name.git'; test \"$$(git -C '$orchard' rev-parse HEAD)\" = \"$$(git -C '$orchard' rev-parse origin/main)\"; curl -qsS -o /dev/null -w '%{http_code}' 'https://api.github.com/repos/$user/$name' | grep -qx 404")?
+    let main = px_sh(w, "git -C '$orchard' rev-parse HEAD")?
+    if json_at(px_hosted(w, token, "$user/$name", "")?, "visibility")? != "private" || json_at(px_hosted(w, token, "$user/$name", "/commits/main")?, "sha")? != main { fail Fault.Wrong("The private repository or its main branch does not match GitHub.") }
     b.proves("t3.projects.new-with-remote")
+    b.step("Attach the private repository using the worker's configured sign-in")?
+    let address = "https://github.com/$user/$name.git"
+    b.open("${w.origin}/p?add=repositories")?
+    b.fill("collection.name", "Field Notes")?
+    b.fill("collection.slug", "field-notes")?
+    b.fill("collection.alias", "notes")?
+    b.fill("collection.address", "${w.folder}/code/boat")?
+    b.fill("collection.branch", "main")?
+    b.click_for("collection.save", .Page("/p/pr_field-notes-"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    let collection = b.where()?
+    b.see("Primary", "#project-facts")?
+    let root = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    px_attach_hosted(mut b, address)?
+    b.see("Repository attached.", "#project-facts")?
+    let verify = "test $$(git -C '$root/orchard' rev-parse HEAD) = $main; test \"$$(git -C '$root/orchard' remote get-url origin)\" = '$address'"
+    let _ = px_sh(w, verify)?
+    b.click_and_answer("repository.detach", true, .Text("Files kept at"))?
+    let _ = px_sh(w, "test ! -e '$root/orchard'; test -d '$root'/.removed-orchard-*/.git")?
+    b.proves("old.projects.attach-repo")
     b.step("Publish an existing repository from the branch the person chose")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "Vineyard")?
@@ -68,6 +113,7 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("forge.save", .Text("Signed in to github.com as $other."))?
     b.choose("forges.choice", user)?
     b.see("Saved.")?
+<<<<<<< HEAD
     b.wait_for("the owner choice has focus", "(e=>(e.focus(),document.activeElement===e))(document.querySelector('select[name=\"use:github.com/$user\"]'))")?
     b.press("ArrowDown")?
     b.wait_for("the first account is selected for the owner as well", "document.querySelector('select[name=\"use:github.com/$user\"]').selectedOptions[0].textContent==='$user'")?
@@ -76,10 +122,18 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/p")?
     b.pick("project.open", "Vineyard", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
+=======
+    let login = b.value("forges.choice")?
+    let chosen = w.direct(by_cookie(w.cookie), .Post, "/settings/source/choose", "use:github.com/$user=$login")?
+    if login.is_empty() || chosen.status != 200 { fail Fault.Wrong("The test owner's default could not be saved.") }
+    b.open(settings)?
+    b.see("Now: $user")?
+>>>>>>> da8eab576 (Check editor completion, Git timing, real checkout grouping, browser access and private repository identity)
     b.choose("project.account", other)?
     b.see("Now: $other")?
     b.open(b.where()?)?
     b.see("Now: $other")?
+<<<<<<< HEAD
     let settings = b.where()?
     let address = "https://github.com/$user/$name-vine.git"
     // The new private repository belongs only to the first account. The other cannot clone it.
@@ -100,6 +154,19 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("clone.save", .Page("/p/pr_"))?
     b.see("Cloned into", ".clone-done")?
     must_be("the private branch cloned with the repository account", px_sh(w, "git -C own-vine rev-parse origin/harvest")?, tip)?
+=======
+    b.open(collection)?
+    px_attach_hosted(mut b, address)?
+    b.wait_for("GitHub refuses the other identity", "[...document.querySelectorAll('#project-facts .wrong')].some(e=>/not found|authentication failed|denied|403|404/i.test(e.textContent))")?
+    let _ = px_sh(w, "test ! -e '$root/orchard'")?
+    b.open(settings)?
+    b.choose("project.account", "Like the rest of github.com")?
+    b.see("Now: $user")?
+    b.open(collection)?
+    px_attach_hosted(mut b, address)?
+    b.see("Repository attached.", "#project-facts")?
+    let _ = px_sh(w, verify)?
+>>>>>>> da8eab576 (Check editor completion, Git timing, real checkout grouping, browser access and private repository identity)
     b.proves("t3.project-settings.source-control-account")
 }
 

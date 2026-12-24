@@ -28,7 +28,8 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let project = b.where()?
     let own = "[...document.querySelectorAll('.repo-row img')].map(e => e.dataset.file)"
     b.wait_for("each checkout has its own icon", "${own}.includes('marine-logo.svg') && ${own}.includes('antenna.svg')")?
-    b.open("${w.origin}/settings/workspaces")?
+    let settings = "${w.origin}/settings/workspaces/first"
+    b.open(settings)?
     picture_picker(mut b)?
     for path in ["marine-logo.svg", "marine-logo-wide.svg", "app-icon.svg", "favicon.svg", "whale.svg", "buoy.svg", "flag.svg", "antenna.svg"] { b.see(path, ".picture-picker")? }
     for path in ["vendor/", "badge", "screenshot", "broken", "icon-delete"] { b.gone(path, ".picture-picker")? }
@@ -42,7 +43,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Choose another candidate, upload an image and return to automatic")?
     b.pick("picture.use", "whale.svg", .Sends("/picture/"))?
     b.wait_for("the manifest image in the menu", "$menu?.src !== ${quoted(auto)} && $menu?.src === $preview?.src")?
-    b.open("${w.origin}/settings/workspaces")?
+    b.open(settings)?
     picture_picker(mut b)?
     b.wait_for("the saved selection", "$active?.textContent.includes('whale.svg')")?
     w.write("own-workspace.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"23\" fill=\"white\"/></svg>")?
@@ -52,7 +53,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/look")?
     b.choose("look.mode", "Light")?
     b.wait_for("light appearance", "getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")?
-    b.open("${w.origin}/settings/workspaces")?
+    b.open(settings)?
     b.wait_for("the same upload against a white page", "$menu?.naturalWidth === 192 && $preview?.src === $menu.src && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")?
     b.look("workspace-picture-light")?
     b.open("${w.origin}/settings/look")?
@@ -60,7 +61,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("black appearance", "getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)'")?
     b.open(project)?
     b.wait_for("the repository pictures stayed independent", "${own}.includes('marine-logo.svg') && ${own}.includes('antenna.svg')")?
-    b.open("${w.origin}/settings/workspaces")?
+    b.open(settings)?
     picture_picker(mut b)?
     b.click_for("picture.auto", .Sends("/picture/auto"))?
     b.wait_for("automatic selection restored", "$preview?.src === ${quoted(auto)} && $menu?.src === $preview.src")?
@@ -74,14 +75,14 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     defer { b.patience_ms = usual }
     let _ = px_sh(w, "rm code/fleet/radio/t3.json")?
     b.wait_for("a new automatic winner", "$menu?.complete && $menu.src !== ${quoted(auto)}")?
-    b.open("${w.origin}/settings/workspaces")?
+    b.open(settings)?
     picture_picker(mut b)?
     b.wait_for("the square named logo beats the wide logo and the favicon", "$active?.textContent.includes('marine-logo.svg') && $menu.src === $preview.src")?
     b.proves("ichor.picture.ranking")
     let before = b.words_of("$menu.src")?
     picture_fixture(w, "marine/marine-logo", "coral")?
     b.wait_for("the changed logo without a page reload", "$menu?.src !== ${quoted(before)} && $menu?.naturalWidth === 192")?
-    b.wait_for("the updated tab and home screen icons", "['icon','apple-touch-icon'].every(rel=>document.querySelector('link[rel='+rel+']')?.href === $menu.src)")?
+    b.wait_for("the updated tab and home screen icons", "['icon','apple-touch-icon'].every(rel=>{const links=[...document.querySelectorAll('link[rel='+rel+']')]; return links.length && links.every(link=>link.href===$menu.src)})")?
     b.proves("ichor.picture.refresh")
 }
 

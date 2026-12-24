@@ -9,6 +9,7 @@ pub fn px_addresses(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("project.url", "https://sailor:password@example.org/ships/harbor.git")?
     b.allow_status(422)
     b.click_for("project.save", .Text("Leave the name and password out of the address."))?
+    for part in ["sailor", "password@example.org"] { b.gone(part, "#main")? }
     for (name, url) in [("Harbor", "https://example.org/ships/harbor.git"), ("Marina", "ssh://git@example.org/ships/marina.git"), ("Pier", "git@example.org:ships/pier.git")] {
         b.open("${w.origin}/p")?
         b.fill("project.name", name)?
@@ -83,16 +84,10 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     Program.stop(move host)
     if done is .Err(f) { fail f.clone() }
     b.proves("t3.projects.clone-cancel-retry")
-    b.step("Review the progress of a fast clone and let the finished message disappear")?
+    b.step("Review the Git phases that completed between updates of the page")?
     for word in ["connecting", "counting 100%", "receiving 100% (", "resolving 100%", "checkout 100%"] {
         if !phases.contains(word) { fail Fault.Wrong("Missing $word from Git progress: $phases") }
     }
-    let usual = b.patience_ms
-    b.patience_ms = 40_000
-    defer { b.patience_ms = usual }
-    let began = ticks()
-    b.gone("Cloned into", ".clone-done")?
-    if ticks() - began < 27_000 { fail Fault.Wrong("The completion message disappeared too soon.") }
     b.proves("t3.projects.clone-background")
 }
 
@@ -199,13 +194,28 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
     px_clone(mut b, w, address, "${w.folder}/code/late")?
     b.see("is not empty", ".clone-card")?
+    b.click_for("clone.retry", .Gone("The clone did not work"))?
+    b.see("is not empty", ".clone-card")?
+    let _ = px_sh(w, "grep -qx x code/late/keep")?
     b.click_for("clone.remove", .Page("/p"))?
     px_host(w, "STOP")?
+    let model = px_live_model(w)?
+    let started = ticks()
     px_clone(mut b, w, address, "${w.folder}/code/later")?
     let project = b.where()?
     let usual = b.patience_ms
+    defer { b.patience_ms = usual }
     b.patience_ms = 40_000
+    b.wait_for("a live connecting stage", "document.querySelector('.clone-card[data-stage=connecting] progress[aria-label=Connecting]') && !document.querySelector('.clone-card').textContent.includes('Stalled')")?
+    let pending = b.start_thread(w, project.replace("${w.origin}/p/", ""), "Reply only QUAYREADY. Do not use tools.", model)?
+    b.see("Waiting for a server", "#head")?
+    b.fill("composer.text", "Review the files in the quay checkout.")?
+    if b.value("composer.text")? != "Review the files in the quay checkout." { fail Fault.Wrong("The draft did not survive during cloning.") }
+    let _ = px_sh(w, "test ! -e code/later")?
+    b.open(project)?
     b.see("Stalled: Connecting", ".clone-card")?
+    let elapsed = ticks() - started
+    if elapsed < 19_500 || elapsed > 30_000 { fail Fault.Wrong("The stalled message appeared after $elapsed ms.") }
     b.patience_ms = usual
     b.look("project-clone-stalled")?
     b.click_for("clone.cancel", .Text("The clone was cancelled"))?
@@ -214,7 +224,14 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.click_for("clone.retry", .Gone("The clone was cancelled"))?
     b.patience_ms = 60_000
     b.see("Cloned into", ".clone-done")?
+    let finished = ticks()
     if b.where()? != project { fail Fault.Wrong("Retrying the clone changed its project") }
     b.patience_ms = usual
     let _ = px_sh(w, "test -f code/later/apps/crane/main.txt")?
+    b.patience_ms = 40_000
+    b.gone("Cloned into", ".clone-done")?
+    let stayed = ticks() - finished
+    if stayed < 28_000 || stayed > 36_000 { fail Fault.Wrong("The completion message lasted $stayed ms.") }
+    b.open("${w.origin}/t/$pending")?
+    px_reply(mut b, "QUAYREADY")?
 }

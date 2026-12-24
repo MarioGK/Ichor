@@ -53,7 +53,6 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("attach.save", .Text("Repository attached."))?
     b.see("web · main · file://$code/boat", "#project-facts")?
     let _ = px_sh(w, "test -f '$root/web/README.md'; test \"$$(git -C '$root/web' remote get-url origin)\" = 'file://$code/boat'")?
-    b.proves("old.projects.attach-repo")
     b.step("Reuse an attached repository when creating a project")?
     b.open("${w.origin}/p?add=repositories")?
     b.fill("collection.name", "Ferry")?
