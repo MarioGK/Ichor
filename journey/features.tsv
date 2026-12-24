@@ -66,7 +66,7 @@ ichor.self.tidy	open	Automatic tidy-up	A real tidy-up changes memory without app
 ichor.self.correction	open	Learn a correction	An owner correction produces an instruction and the owner can undo it in chat.
 ichor.self.repetition	open	Learn a skill	Three similar tasks yield a skill after a real trial on a completed case.
 ichor.self.reject	open	Reject a bad skill	A failed trial on a real past case prevents installation.
-ichor.artifacts.setup	proven	Prepare an Artifacts connection	Source control links to Cloudflare token creation, explains the exact permissions, rejects malformed account IDs and clears the token without saving it.
+ichor.artifacts.setup	open	Prepare an Artifacts connection	Source control links to Cloudflare token creation, explains the exact permissions, rejects malformed account IDs and clears the token without saving it.
 ichor.artifacts.connect	open	Connect Cloudflare Artifacts	Verify access before saving the encrypted token in the workspace vault. Keep it out of the page, agent logs and stored plaintext.
 ichor.artifacts.check	open	Check the connection	Ask Cloudflare for namespaces again using the saved key and show the result.
 ichor.artifacts.namespaces	open	Browse namespaces	List Cloudflare namespaces and open one by name.
