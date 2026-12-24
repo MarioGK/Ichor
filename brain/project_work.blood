@@ -1,5 +1,4 @@
-/// What a project says about the work in it: its model and the one that takes over when a plan is used up, the providers
-/// that may run, and whether agents get the browser and devices.
+/// Provider availability and source control accounts for a project.
 namespace brain
 
 priv const PROJECT_MODEL: str = "project.model"
@@ -51,22 +50,9 @@ pub fn World.project_model(w: World, project: str, workspace: str) -> Option<(wi
     if w.provider_on(project, workspace, s.0) && !w.is_used_up(workspace, s.0, s.1, host) { .Some((s.0.clone(), s.1.clone(), "")) } else { .None }
 }
 
-/// The card with the models and providers of a project.
+/// The account and providers of a project. Model choices belong to the workspace bot.
 pub fn World.project_work_card(w: World, mut h: http.HtmlBuf, p: Project) {
     let own: Whose = .Project(p.id.clone())
-    kit.card(mut h, "Model of new threads", "")
-    kit.form_open(mut h, "pwork", "/p/${p.id}/model")
-    h.raw("<label class=\"field\"><span class=\"label\">Model</span>")
-    let first = w.pref(own, PROJECT_MODEL)
-    w.model_menu(mut h, ModelMenu { control: "pwork.model", label: "Model", workspace: p.workspace.clone(), chosen: first.clone() })
-    h.raw("</label><label class=\"field\"><span class=\"label\">Effort</span>")
-    w.effort_menu(mut h, "pwork.effort", p.workspace, first, w.pref(own, PROJECT_EFFORT), "Effort")
-    h.raw("</label><label class=\"field\"><span class=\"label\">When its plan is used up</span>")
-    w.model_menu(mut h, ModelMenu { control: "pwork.spare", name: "spare", label: "When its plan is used up", workspace: p.workspace.clone(), chosen: w.pref(own, PROJECT_SPARE), none: "Wait until it is back" })
-    h.raw("</label>")
-    kit.form_end(mut h, "pwork", "Save")
-    kit.end(mut h)
-
     w.account_card(mut h, p)
     kit.card(mut h, "Providers", "A provider that is off starts nothing in this project. What runs goes on until it is done.")
     for x in switched_providers() {
@@ -99,7 +85,7 @@ priv fn World.account_card(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.end(mut h)
 }
 
-/// `POST /p/<project>/model`, `/provider` and `/account`
+/// `POST /p/<project>/provider` and `/account`
 pub fn World.project_work_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
     let own: Whose = .Project(p.id.clone())
     if q.at(2) == "account" {
@@ -117,12 +103,7 @@ pub fn World.project_work_act(mut w: World, q: Req, p: Project) -> Reply needs {
         w.touch("side")
         return .Say("${title_of(x)} ${if value.is_empty() { "follows the workspace" } else if value == "on" { "is on" } else { "is off" }} in ${p.name}.")
     }
-    for f in ["model", "spare"] { if !q.field(f).is_empty() && split_model(q.field(f)) is .None { return .Wrong { form: "pwork", message: "Choose a model from the list." } } }
-    let pick = sent_pick(q)
-    if w.project_pick(p.id) is .Some(old) { if pick.key == old.key { pick.options = old.options.clone() } }
-    w.keep_default_pick(own, p.workspace, pick)
-    w.set_pref(own, PROJECT_SPARE, q.field("spare"))
-    .Say("Settings saved.")
+    .Missing
 }
 
 /// Why a turn may not start in its project, or nothing.

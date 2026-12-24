@@ -730,20 +730,10 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Current interval: 30 seconds.", "#project-facts")?
     b.proves("t3.project-settings.fetch-interval")
 
-    b.step("Give a project its own model, and switch a provider off")?
-    let model = px_live_model(w)?
+    b.step("Switch a provider off for one project")?
+    b.open(tide)?
+    let model = px_offered(mut b, w)?
     b.open("$tide/settings")?
-    // Some approved models expose no effort setting. Prefer one that can exercise both defaults.
-    for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
-        let .Ok(id) = try w.model(kind) else { continue }
-        let key = "$name/$id"
-        let levels = b.words_of("[...document.querySelector('[data-c=\"pwork.model\"]').options].find(o=>o.value===${quoted(key)} && !o.disabled)?.dataset.efforts ?? ''")?
-        if !levels.is_empty() { model = key; break }
-    }
-    if b.value("pwork.model")? != model { b.choose("pwork.model", model)? }
-    let effort = b.words_of("[...document.querySelector('[data-c=\"pwork.effort\"]').options].find(o=>o.value && !o.disabled)?.value ?? ''")?
-    if !effort.is_empty() && b.value("pwork.effort")? != effort { b.choose("pwork.effort", effort)? }
-    b.click_for("pwork.save", .Text("Settings saved."))?
     b.look("project-work")?
     let provider = "project.provider-${model.split("/")[0]}"
     b.choose(provider, "Off")?
@@ -758,35 +748,5 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose(provider, "On")?
     b.see("is on in tide")?
     b.open(tide)?
-    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
-    // Nothing is chosen here, so the model comes from the project.
-    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.patience_ms = 90_000
-    b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.patience_ms = usual
-    if b.value("composer.model")? != model { fail Fault.Wrong("The thread did not get the model of its project") }
-    b.step("Keep the project effort and use the spare model when its provider is out of quota")?
-    if effort.is_empty() { fail Fault.Missing("The approved model has no effort choices.") }
-    if b.value("composer.effort")? != effort { fail Fault.Wrong("The thread did not get the effort of its project") }
-    b.open(tide)?
-    let primary = ""
-    let spare = ""
-    for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
-        let .Ok(id) = try w.model(kind) else { continue }
-        let key = "$name/$id"
-        let state = b.words_of("[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(e=>e.value===${quoted(key)})?.textContent ?? ''")?
-        if state.is_empty() || state.contains("Unavailable") { continue }
-        if state.contains("Limit reached") { primary = key } else if spare.is_empty() { spare = key }
-    }
-    if primary.is_empty() || spare.is_empty() { fail Fault.Missing("Quota fallback needs one exhausted and one available signed-in test model.") }
-    b.open("$tide/settings")?
-    if b.value("pwork.model")? != primary { b.choose("pwork.model", primary)? }
-    b.choose("pwork.spare", spare)?
-    b.click_for("pwork.save", .Text("Settings saved."))?
-    b.open(tide)?
-    if b.value("composer.model")? != spare { fail Fault.Wrong("A new thread did not select the spare model") }
-    px_say(mut b, spare, "Reply only SPAREREADY. Do not use tools.", "SPAREREADY")?
-    if b.value("composer.model")? != spare { fail Fault.Wrong("The thread did not use the spare model") }
-    b.proves("t3.project-settings.default-model")
+    px_say(mut b, model, "Reply only TIDEREADY. Do not use tools.", "TIDEREADY")?
 }

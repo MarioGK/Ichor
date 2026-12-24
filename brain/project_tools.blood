@@ -23,7 +23,6 @@ pub struct ProjectCreate {
     @kit.Args(about: "Create the named folder if it does not exist") pub create_folder: bool = false,
     @kit.Args(about: "Additional absolute folder paths on the same worker") pub tracked: Vec<str> = [],
     @kit.Args(about: "Initial actions as a JSON list like scripts in noe.json") pub scripts: str = "",
-    @kit.Args(about: "Default model as provider/model") pub model: str = "",
     @kit.Args(about: "An address that Git can clone") pub address: str = "",
     @kit.Args(about: "The name of the server. Empty is the one of this conversation") pub server: str = "",
 }
@@ -38,7 +37,6 @@ pub struct ProjectUpdate {
     @kit.Args(about: "The icon: lucide:rocket:teal, emoji:🚀, letters:RB:blue, file:assets/logo.svg, or auto") pub icon: str = "",
     @kit.Args(about: "Replace the project's actions with a JSON list like scripts in noe.json. Use [] to clear them") pub scripts: str = "",
     @kit.Args(about: "Replace the additional folders with these absolute paths on the worker. Use [] to clear them") pub tracked: Vec<str> = [],
-    @kit.Args(about: "on or off: first in every list") pub pin: str = "",
     @kit.Args(about: "on or off: out of the lists, with everything kept") pub archive: str = "",
 }
 
@@ -147,7 +145,7 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     let p = w.project_for_model(by, a.project)?
     let f = w.facts_of(p.id)
     let file = w.project_file(p.id)
-    let s = "${p.name} (${p.id})\nPlace: ${w.project_where(p)}\nBase branch: ${if p.base.is_empty() { "none" } else { p.base.clone() }}\nIcon: ${w.icon_words(p)}\nPinned: ${if w.pref(.Project(p.id.clone()), "side.pinned") == "on" { "yes" } else { "no" }}\nArchived: ${if p.archived { "yes" } else { "no" }}"
+    let s = "${p.name} (${p.id})\nPlace: ${w.project_where(p)}\nBase branch: ${if p.base.is_empty() { "none" } else { p.base.clone() }}\nIcon: ${w.icon_words(p)}\nArchived: ${if p.archived { "yes" } else { "no" }}"
     s.push("\n\nRepositories:")
     for path in p.more { s.push("\n- Tracked folder: $path") }
     let named = w.collection_sources(p.id)
@@ -157,10 +155,6 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     s.push("\n\nActions:")
     for x in w.actions_for(p.id) { s.push("\n- ${x.name}: ${x.command}") }
     s.push("\n\nSettings:")
-    for key in ["project.model", "project.effort", "project.spare-model"] {
-        let value = w.pref(.Project(p.id.clone()), key)
-        s.push("\n- $key = ${if value.is_empty() { "inherit" } else { value }}")
-    }
     for l in layered() {
         let v = w.layer_value(p.id, p.host, p.workspace, l.name, l.usual)
         let options: Vec<str> = if l.name == "git.sparse" { ["path in repository"] } else { l.options.map { o => o.0.clone() } }
@@ -175,34 +169,17 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
     // Everything is checked before anything changes.
     if tracking && p.folder.is_empty() { return .Err("Additional folders need a project on a worker.") }
     let more = tracked_folders(if folder.path.is_empty() { p.folder } else { folder.path }, a.tracked)?
-    for x in [a.pin.clone(), a.archive.clone()] { if !x.is_empty() && x != "on" && x != "off" { return .Err("pin and archive are on or off.") } }
+    if !a.archive.is_empty() && a.archive != "on" && a.archive != "off" { return .Err("archive is on or off.") }
     let chosen: Vec<(str, str)> = []
-    let model = w.pref(own, "project.model")
-    let effort = w.pref(own, "project.effort")
-    let changed_model = false
-    let changed_effort = false
     for s in a.settings {
         let cut = s.find("=") catch { _ => return .Err("Write settings as name=value.") }
         let (name, value) = (s[0..cut].trim().clone(), s[cut + 1..s.len()].trim().clone())
-        if name == "project.model" || name == "project.spare-model" {
-            if !value.is_empty() && w.model_named(p.workspace, value, p.id) is .Err(why) { return .Err(why.clone()) }
-            if name == "project.model" { model = value.clone(); changed_model = true; continue }
-            chosen.push((name, value))
-            continue
-        }
-        if name == "project.effort" { effort = value.clone(); changed_effort = true; continue }
         let all = layered().filter { l => l.name == name }
         if all.is_empty() { return .Err("There is no setting $name. project_read names them.") }
         // A model may not give its own kind more than a person did.
         if name.starts_with("permission.") || name.starts_with("access.") { return .Err("Only a person can change $name.") }
         if !all[0].accepts(value) { return .Err("$name cannot be $value.") }
         chosen.push((name, value))
-    }
-    if changed_model || changed_effort {
-        if !effort.is_empty() && (model.is_empty() || !w.efforts_of(p.workspace, model).contains(effort)) {
-            if changed_effort { return .Err("Choose an effort that the project model supports.") }
-            effort = ""
-        }
     }
     let scripts = project_scripts(a.scripts)?
     let icon = a.icon.trim().clone()
@@ -212,13 +189,6 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
         let why = w.move_project_folder(p, folder)
         if !why.is_empty() { return .Err(why) }
         said.push("folder")
-    }
-    if changed_model || changed_effort {
-        let pick = ModelPick { key: model, effort }
-        if w.project_pick(p.id) is .Some(old) && old.key == pick.key { pick.options = old.options.clone() }
-        w.keep_default_pick(own, p.workspace, pick)
-        if changed_model { said.push("project.model") }
-        if changed_effort { said.push("project.effort") }
     }
     if !a.name.trim().is_empty() { let to = short(one_line(a.name.trim()), 200); let _ = w.projects.edit(p.id, { mut x => x.name = to.clone() }); said.push("name") }
     for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
@@ -239,7 +209,6 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
         w.put_scripts(p, scripts)
         said.push("actions")
     }
-    if !a.pin.is_empty() { w.set_pref(own, "side.pinned", if a.pin == "on" { "on" } else { "" }); said.push("pin") }
     if !a.archive.is_empty() { let on = a.archive == "on"; let _ = w.projects.edit(p.id, { mut x => x.archived = on }); said.push("archive") }
     if said.is_empty() { return .Err("Name something to change.") }
     w.touch("side")
@@ -323,7 +292,6 @@ priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wi
     if name.is_empty() { return wire.Called { text: "Write a title.", failed: true } }
     if a.create_folder && a.folder.trim().is_empty() { return wire.Called { text: "Name the folder to create.", failed: true } }
     if a.create_folder && !(w.turns.find(by.turn) is .Some(turn) && w.turn_rights(turn, by.thread).contains("files.write")) { return wire.Called { text: "Creating a folder requires permission to write files.", failed: true } }
-    if !a.model.is_empty() && w.model_named(by.thread.workspace, a.model) is .Err(why) { return wire.Called { text: why.clone(), failed: true } }
     if project_scripts(a.scripts) is .Err(why) { return wire.Called { text: why.clone(), failed: true } }
     if tracked_folders(a.folder, a.tracked) is .Err(why) { return wire.Called { text: why.clone(), failed: true } }
     if !a.folder.is_empty() && !a.address.is_empty() { return wire.Called { text: "Give a folder or an address, not both.", failed: true } }
@@ -352,7 +320,6 @@ priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wi
 priv fn World.initial_project_choices(mut w: World, id: str, a: ProjectCreate) needs { Change } {
     let .Some(p) = w.projects.rows.get_cloned(id) else { return }
     let own = Whose.Project(id.clone())
-    if !a.model.is_empty() { w.keep_default_pick(own, p.workspace, ModelPick { key: a.model.clone() }) }
     if !a.scripts.trim().is_empty() && project_scripts(a.scripts) is .Ok(scripts) {
         w.set_pref(own, "actions.own", "1")
         w.put_scripts(p, scripts)

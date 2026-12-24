@@ -43,8 +43,6 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
         kit.form_end(mut h, "grouping", "Save grouping")
     }
     kit.div(mut h, "line")
-    let pinned = w.pref(.Project(p.id.clone()), "side.pinned") == "on"
-    kit.button(mut h, "about.pin", if pinned { "Unpin" } else { "Pin to the top" }, "pin", .Plain, .Post("$base/pin?from=page"))
     if p.archived { kit.button(mut h, "about.unarchive", "Unarchive", "undo", .Plain, .Post("$base/unarchive")) }
     else { kit.button(mut h, "about.archive", "Archive", "archive", .Plain, .Sure { url: "$base/archive", question: "Archive this project? Its threads stay available." }) }
     let (n, mark) = w.threads_mark(p.id)
@@ -193,18 +191,13 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "attach" | "detach" => w.collection_act(p, q)
         "publish" => w.publish_act(q, p)
         "clone" => w.clone_change(q, p)
-        "model" | "provider" | "account" => w.project_work_act(q, p)
+        "provider" | "account" => w.project_work_act(q, p)
         "about" => {
             let f = try { ProjectAbout.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Some(.Wrong { form: "about", message }) }
             let name = short(one_line(f.name), 200)
             let _ = w.projects.edit(id, { mut x => x.name = name.clone() })
             w.touch("side")
             .Go(to)
-        }
-        "pin" => {
-            w.set_pref(own, "side.pinned", if w.pref(own, "side.pinned") == "on" { "" } else { "on" })
-            w.touch("side")
-            .Go(if q.asked("from").is_empty() { "/settings/projects" } else { to })
         }
         "unarchive" => {
             let _ = w.projects.edit(id, { mut x => x.archived = false })

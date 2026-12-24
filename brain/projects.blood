@@ -88,9 +88,6 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     menu_field(mut h, "Continue interrupted turns after restart")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
     kit.close(mut h, "label")
-    menu_field(mut h, "Default model")
-    w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: (w.project_pick(id) ?? ModelPick {}).key, none: "Last used model", missing: true, project: id.clone() })
-    kit.close(mut h, "label")
     w.ops_project_fields(mut h, p)
     kit.form_end(mut h, "project", "Save")
     if !p.archived && q.can("settings.write") { w.repo_settings(mut h, p) }
@@ -163,9 +160,6 @@ pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply nee
         p.setup = f.setup.clone()
         if !basic && !id.is_empty() {
             w.ops_group_choice(.Project(p.id.clone()), q)
-            if (w.project_pick(id) ?? ModelPick {}).key != q.field("model") {
-                w.keep_default_pick(.Project(id.clone()), p.workspace, ModelPick { key: q.field("model") })
-            }
         }
         if !id.is_empty() && q.sent.any({ field => field.0 == "resume" }) {
             let resume = q.field("resume")

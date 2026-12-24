@@ -196,7 +196,6 @@ pub fn World.projects_settings(w: World, q: Req) -> Option<Page> needs { std.sys
 }
 
 priv fn World.project_line(w: World, mut h: http.HtmlBuf, p: Project) {
-    let pinned = w.pref(.Project(p.id.clone()), "side.pinned") == "on"
     kit.open(mut h, "div", [("class", "line project-line"), ("data-project-line", p.id.clone())])
     w.draw_icon(mut h, p)
     kit.open(mut h, "a", [("class", "grow"), ("href", "/p/${p.id}/settings"), ("data-c", "projects.settings")])
@@ -204,7 +203,6 @@ priv fn World.project_line(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.elem(mut h, "small", [], if p.folder.is_empty() { p.url.clone() } else { "${w.server_name(p.host)}: ${p.folder}" })
     kit.close(mut h, "a")
     if p.archived { kit.button(mut h, "projects.unarchive", "Unarchive", "undo", .Plain, .Post("/p/${p.id}/unarchive")) }
-    else { kit.button(mut h, "projects.pin", if pinned { "Unpin ${p.name}" } else { "Pin ${p.name}" }, if pinned { "pin/amber" } else { "pin" }, .Icon, .Post("/p/${p.id}/pin")) }
     kit.end(mut h)
 }
 
