@@ -13,16 +13,8 @@ RUN set -eu; cd /tmp; \
     rm -f caddy.*
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 
+# It only downloads: GitHub builds the releases, see deploy/builder.sh.
 FROM base AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends clang lld libc6-dev && rm -rf /var/lib/apt/lists/*
-# Blood refuses headers that a link leads out of /usr/include, so these links become files.
-RUN find /usr/include -type l -lname '*/lib/linux/uapi/*' -exec sh -c 'for f; do cp -rL "$f" "$f.real" && rm "$f" && mv "$f.real" "$f"; done' _ {} +
-RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-arm64.tar.gz -o blood.tgz; \
-    echo "248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90  blood.tgz" | sha256sum -c -; \
-    mkdir /opt/blood; tar xzf blood.tgz -C /opt/blood; rm blood.tgz
-ENV PATH=/opt/blood:/usr/local/bin:/usr/bin:/bin HOME=/work
-WORKDIR /work
 COPY builder.sh /app/builder.sh
 CMD ["/app/builder.sh"]
 

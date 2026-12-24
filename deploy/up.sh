@@ -9,7 +9,7 @@ root="$HOME/ichor"
 # ICHOR_ACCOUNTS (address and port of the accounts). Without the last one Ichor has no accounts of its own. ICHOR_PORTS is
 # optional: the host names for the ports of threads, such as https://*.apps.example.com. ICHOR_DATABASE names another database than main.
 # ICHOR_BOTS lists the bot servers that `up.sh` alone starts, such as "bots:acme bots:zoo". ICHOR_BOTS_CPUS and ICHOR_BOTS_MEMORY
-# are the most that each of them gets. ICHOR_CONTAINER is `podman` on Linux.
+# are the most that each of them gets. ICHOR_CONTAINER is `podman` on Linux. ICHOR_REPO and ICHOR_BRANCH name another source of releases.
 . "$root/settings"
 common=(-d -l homelab.autostart=true)
 if [[ ${ICHOR_CONTAINER##*/} == podman ]]; then common+=(--restart always); fi
@@ -30,8 +30,8 @@ for list in "${@:-$all}"; do for name in $list; do
     replace "ichor-$part"
     case $name in
         builder)
-            container run "${common[@]}" --name ichor-builder --cpus 8 --memory 5G \
-                -v ichor-build:/work -v "$root/releases:/releases" ichor-builder ;;
+            container run "${common[@]}" --name ichor-builder --cpus 1 --memory 512M \
+                -v "$root/releases:/releases" -e "ICHOR_REPO=${ICHOR_REPO:-https://github.com/MarioGK/Ichor}" -e "ICHOR_BRANCH=${ICHOR_BRANCH:-main}" ichor-builder ;;
         accounts)
             container run "${common[@]}" --name ichor-accounts --cpus 2 --memory 2G -p "$ICHOR_ACCOUNTS:8080" \
                 -v ichor-accounts:/data -v "$root/secrets/accounts:/secrets:ro" -e "ICHOR_BRAIN=$ICHOR_BRAIN" ichor-accounts ;;
