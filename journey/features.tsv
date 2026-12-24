@@ -263,7 +263,7 @@ old.fleet.spend-api	proven	Send charges from a script	POST /api/fleet/spend with
 old.fleet.spend-log	open	Enter a charge by hand	Program, provider, model, cost and tokens.
 old.fleet.spend-tools	open	Spend of other programs	Spend by program (Agent 37, T3 Code, OpenCode, Claude, Codex and others) for today, 30 days and all time with share, tokens and requests.
 old.fleet.ssh-command	dropped	Copy the SSH command of a server	Each server shows ready commands for SSH, pairing and the worker, with copy.
-old.fleet.tools	open	Servers for bots	Tools fleet.status, fleet.servers, fleet.register, fleet.remove.
+old.fleet.tools	proven	Servers for bots	Tools fleet.status, fleet.servers, fleet.register, fleet.remove.
 old.fleet.totals	open	Totals of all servers	Spend today and in 30 days, running threads, online servers and average processor use.
 old.fleet.trend	open	Spend by day	Chart of the last 30 days and the change against the week before.
 old.fleet.update	open	Workers update by themselves	After a new version the new worker starts beside the old one, which ends its running calls for up to 30 minutes.
@@ -827,8 +827,8 @@ t3.environments.add	proven	Add a machine	Add environment takes an address and a 
 t3.environments.add-command	proven	Command that installs a machine	T3 prints one command (curl | sh, then t3 up or t3 connect --for <email>) that installs, starts the background service and connects.
 t3.environments.add-ssh	dropped	Add a machine over SSH	Remote link or SSH: choose a host from the SSH config or type user@host and port. T3 downloads its runtime to ~/.t3/runtime, starts or reuses a server, forwards the port and reconnects. Linux and Apple Silicon macOS.
 t3.environments.agent-macos	dropped	Machine that runs macOS	Hosts can be Linux, macOS (Apple Silicon, Intel through the desktop app) or Windows.
-t3.environments.agent-read-machine	open	Agent reads machines and load	t3_environment_read returns name, version, system, preferences and load (pressure, CPU, memory, disk) so an agent can pick the least busy machine; t3_environment_links lists machines.
-t3.environments.agent-set-preferences	open	Agent changes machine preferences	t3_environment_preferences_update sets name, thread mode, start from origin, update checks, background profile and writing style; only with full access.
+t3.environments.agent-read-machine	proven	Agent reads machines and load	t3_environment_read returns name, version, system, preferences and load (pressure, CPU, memory, disk) so an agent can pick the least busy machine; t3_environment_links lists machines.
+t3.environments.agent-set-preferences	proven	Agent changes machine preferences	t3_environment_preferences_update sets name, thread mode, start from origin, update checks, background profile and writing style; only with full access.
 t3.environments.agent-windows	dropped	Machine that runs Windows	The server runs on Windows as a hidden scheduled task and starts again by itself.
 t3.environments.choose-machine	dropped	Choose the machine for a thread	A picker in the composer (mod+shift+h) and a cycle command choose the machine before the first message.
 t3.environments.details-page	open	Page for one machine	Connection with routes, permissions, sharing, version with check and update, providers with status and update, linked machines and cache on one page.
@@ -838,7 +838,7 @@ t3.environments.load-balance	proven	Choose the machine by free capacity	New thre
 t3.environments.load-weights	open	Preference for each machine	Prefer, Normal, Less often or Manual only for each machine.
 t3.environments.local-off	open	Desktop app as remote only	Ichor itself runs no work and keeps no folder of a thread; it only drives its servers.
 t3.environments.machine-load	open	Load of the machine beside the thread	Thread details show CPU, memory and disk of the machine of the thread with bars, all disks, and warnings.
-t3.environments.map	open	Map of machines and links	Machines as nodes with lines for links, zoom, fit, find by name, select several, drag from one plus to another to link, a legend, and full use by keyboard. The list is the other view.
+t3.environments.map	proven	Map of machines and links	Machines as nodes with lines for links, zoom, fit, find by name, select several, drag from one plus to another to link, a legend, and full use by keyboard. The list is the other view.
 t3.environments.open-on-device	dropped	Open a local app on the phone	Open on this device shows a localhost page of the machine in a real web view with touch and scrolling, through the tunnel.
 t3.environments.pin	open	Pin machines	Pinned environments come first in lists and pickers, under a heading of their own.
 t3.environments.port-forward	native	Open a remote port on own computer	A port of the machine is forwarded to localhost of the computer in front of the person, from the list of servers or the palette, with address to copy and Stop.
@@ -1485,7 +1485,7 @@ t3.relay.join-request	open	Machine asks to join	t3 connect --for <email> on a ne
 t3.relay.limits	open	Number of machines per account	3 hosts free, 10 or 100 with a linked T3 Chat subscription; usage and upgrade shown.
 t3.relay.new-device-notice	open	Notice about a new sign-in	A toast says 'New device signed in to <machine>' with device and system and a way to review or revoke it.
 t3.relay.relay-status	proven	Service status of remote access	A command and page say how other devices reach the host: tunnel, LAN, Tailscale, service, with the first problem and its fix (t3 status, t3 connect status, --json).
-t3.relay.remote-anywhere	open	Reach the app from anywhere	T3 Connect makes the host reachable from every signed-in device through a managed tunnel without opening ports.
+t3.relay.remote-anywhere	proven	Reach the app from anywhere	T3 Connect makes the host reachable from every signed-in device through a managed tunnel without opening ports.
 t3.relay.turn-on	open	Turn the tunnel on and off	Switch T3 Connect, with sign-in, download of cloudflared shown in steps, link, reachability check and a sentence for each problem.
 t3.review-comments.collect	proven	Collect comments before sending	Comments of many files wait as chips in the message, can be edited or removed, and go together with your text.
 t3.review-comments.dictate	open	Dictate a comment	Comment fields take speech.

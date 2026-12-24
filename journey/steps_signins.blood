@@ -313,7 +313,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.accounts.binary-path")
     b.step("Open the real Codex device link in a private home with shared configuration")?
     b.click_and_answer("profile.shadow-login", true, .Page("/login/pty_"), "Work server")?
-    b.wait_for("device code or a finished login", "!!document.querySelector('.signin pre.token,.signin.over')")?
+    b.wait_for("device code or a finished login", "!!document.querySelector('.signin pre.token,.signin.ended')")?
     if !b.sees("Type this code there.", ".signin")? {
         let file = "${w.folder}/workers/.private-codex/sessions"
         if !(std.sys.Fs.exists(file) ?? false) { fail Fault.Wrong("The agent could not set up Codex's shadow folder") }

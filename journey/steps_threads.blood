@@ -49,6 +49,8 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("login.screen")?
     b.look("sign-in-antigravity")?
     b.click_for("login.back", .Page("/fleet"))?
+    // A sign-in that was there before stays when nobody finishes the new one.
+    let had = b.read("String([...document.querySelectorAll('#fleet .card')].find(e => e.innerText.includes('Bot server')).querySelectorAll('.offer').values().some(e => e.innerText.includes('OpenCode') && !!e.querySelector('.dot.good')))")? == "true"
     login_on(mut b, "OpenCode")?
     // OpenCode asks its own service for this list first.
     b.patience_ms = 60_000
@@ -59,9 +61,10 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the focus is elsewhere", "(document.activeElement.blur(), true)")?
     b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
-    b.see("The program ended before the sign-in was complete.", ".signin")?
+    b.see(if had { "OpenCode is ready on this server." } else { "The program ended before the sign-in was complete." }, ".signin")?
+    b.wait_for("the end fits on the page", "document.querySelector('.signin').getBoundingClientRect().right <= document.querySelector('.login-page').getBoundingClientRect().right")?
     b.proves("t3.accounts.sign-in-terminal")
-    b.click_for("login.again", .Page("/login/pty_"))?
+    if had { b.click_and_answer("login.again", false, .Any)? } else { b.click_for("login.again", .Page("/login/pty_"))? }
     b.click_for("login.back", .Page("/fleet"))?
 
     b.step("Pause the worker and find a project by name")?

@@ -671,6 +671,9 @@ pub fn World.open_near(mut w: World) -> str needs { Drive } fails { Fault } {
 pub fn World.new_brain(mut w: World) -> str needs { Drive } fails { Fault } {
     let before = w.database.clone()
     w.stop_brain()?
+    // What the brain remembers of its database is not there on the first day.
+    w.put_aside("brain/data/db", "brain/db-$before")?
+    let _ = try std.sys.Fs.remove("${w.folder}/seed/bookmark")
     w.database = "test_${brain.random_hex(6)}"
     w.start_brain()?
     before
@@ -680,10 +683,18 @@ pub fn World.old_brain(mut w: World, before: str) needs { Drive } fails { Fault 
     let new = w.database.clone()
     w.database = before.clone()
     w.stop_brain()?
+    w.put_aside("brain/data/db", "brain/db-$new")?
+    w.put_aside("brain/db-$before", "brain/data/db")?
+    let _ = try std.sys.Fs.remove("${w.folder}/seed/bookmark")
     let key = w.key()?
     let left = provide { http.LiteralLookup, std.sys.TlsRoots.Empty } { delete_database(w.api, key, new) }
     w.start_brain()?
     if left is .Some(why) { fail Fault.Wrong(why) }
+}
+
+/// Gives a folder of this run another name.
+priv fn World.put_aside(w: World, from: str, to: str) needs { Drive } fails { Fault } {
+    std.sys.Fs.rename("${w.folder}/$from", "${w.folder}/$to") catch { e => fail Fault.Wrong("$from cannot be put aside: $e") }
 }
 
 /// What `ichor-brain link` prints on the machine of the brain.
