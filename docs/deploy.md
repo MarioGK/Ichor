@@ -1,11 +1,11 @@
 # Deploy Ichor
 
-Beta, a Mac mini, runs Ichor as four Linux containers with Apple's `container`. A push to `main` is live in under a
-minute. Nothing else is needed: no image, no CI and no command.
+Beta, a Mac mini, runs Ichor as four Linux containers with Apple's `container`. A push to `main` is live about
+five minutes later. Nothing else is needed: no image and no command.
 
 | Container | What it does | What it keeps |
 |---|---|---|
-| `ichor-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `ichor-build`: the checkout and the compiler's store |
+| `ichor-builder` | Looks at `main` every 5 seconds and downloads the finished release of a new commit from GitHub | Nothing |
 | `ichor-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale and the push services | Volume `ichor-brain`: the journal of writes that TerraScale does not have yet |
 | `ichor-accounts` | Keeps the accounts of Claude, Codex and Antigravity, with one CLIProxyAPI for each workspace. Everything that a turn asks Claude or Codex goes through it | Volume `ichor-accounts`: the sign-ins |
 | `ichor-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `ichor-bots`: the repositories of the bots, their home folder and the sign-ins |
@@ -15,14 +15,20 @@ secrets of the brain.
 
 ## What happens after a push
 
-1. The builder makes `releases/<commit>` and then writes the commit into `releases/current`. If a program does not
-   compile, it says so in its log and nothing changes.
+1. The job `brain` in `.github/workflows/ci.yml` builds both programs on an arm64 machine of GitHub and publishes them with the
+   web files as the release `brain-<commit>`. The brain needs 7.5 GB of memory to build, which beta does not have. If a program
+   does not compile, there is no release and nothing changes. The builder waits for the release, checks its SHA-256, makes
+   `releases/<commit>` and then writes the commit into `releases/current`.
 2. The brain copies the release, ends the old version and starts the new one. Caddy holds requests during that second.
    If the new version does not answer within 30 seconds, the old one starts again.
 3. The brain asks the bot server to update as soon as nothing runs there, so a deployment never ends a turn.
 
-CI runs beside it. It checks the code, runs the journey and publishes the agents for the other servers, which update
-themselves the same way. Because beta does not wait for CI, run the journey before you push.
+The other jobs of CI run beside it. They check the code and publish the agents for the other servers as the release
+`agent-<commit>`, which update themselves the same way. GitHub has no key for the journey, so it does not run there. Because beta
+waits for none of these jobs, run the journey before you push.
+
+When the job `release` is stuck, publish the agents by hand: download the artifacts `agent-ubuntu-24.04` and
+`agent-ubuntu-24.04-arm` of the run, write `SHA256SUMS` over the files `ichor-*`, and run the `gh release create` of that job.
 
 ## Look at it
 
@@ -67,7 +73,7 @@ Copy `deploy/` to `~/ichor/image`, then:
 ```sh
 cd ~/ichor/image
 for t in builder accounts brain bots; do container build --platform linux/arm64 --target $t -t ichor-$t -f Containerfile .; done
-for v in ichor-build ichor-accounts ichor-brain ichor-bots; do container volume create $v; done
+for v in ichor-accounts ichor-brain ichor-bots; do container volume create $v; done
 ./up.sh
 ```
 
@@ -263,6 +269,10 @@ podman build --target bots -t ichor-bots -f ~/ichor/image/Containerfile ~/ichor/
 ~/ichor/image/up.sh bots:$name
 podman logs --follow ichor-bots-$name
 ```
+
+With the name of a server behind it, a setting is only for that one: `ICHOR_BOTS_MEMORY_acme=8G`, and the same for
+`ICHOR_BOTS_CPUS`, `ICHOR_BOTS_IMAGE` and `ICHOR_BOTS_RUN` (more options for `podman run`). The image `ichor-workshop`
+(`--target workshop`) has Blood and a C compiler too, so a server with it can build and test Ichor itself.
 
 Building the image takes some minutes. The log of the agent itself is on the page of the server in Ichor.
 
