@@ -3,7 +3,31 @@
   const plain = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   const box = () => document.getElementById('picker')
   const part = (css, all) => all ? [...(box()?.querySelectorAll(css) ?? [])] : box()?.querySelector(css)
-  const field = name => part(`input[name="${name}"]`)
+  const field = name => part(`input[name="${name}"], input[name="god-${name}"]`)
+  const label = level => level === 'xhigh' ? 'Extra high' : level ? level[0].toUpperCase() + level.slice(1) : 'Auto'
+  const levels = row => JSON.parse(row?.dataset.efforts || '[]')
+  async function post(control, data) {
+    const { workspace, thread } = control.dataset
+    const res = await fetch('/settings/models/chat', {
+      method: 'POST', body: new URLSearchParams({ workspace, thread, ...data })
+    })
+    if (!res.ok) throw new Error('Could not save the change. Try again.')
+    const result = await res.json()
+    if (result.error) throw new Error(result.error)
+    return result
+  }
+  async function pause(button) {
+    button.disabled = true
+    try {
+      const { paused } = await post(button.closest('.god-controls'), { action: 'pause', paused: button.ariaPressed === 'true' ? '0' : '1' })
+      button.ariaPressed = String(paused)
+      button.ariaLabel = button.title = paused ? 'Resume God' : 'Pause God after the current answer'
+      const state = button.closest('.god-controls').querySelector('.god-state')
+      if (state) state.textContent = paused ? 'Paused' : 'Active'
+      noe.say(paused ? 'Paused. New messages will wait.' : 'Resumed.')
+    } catch (error) { noe.say(error.message) }
+    finally { button.disabled = false }
+  }
   const rows = () => part('[data-c="picker.row"]', true)
   const open = id => document.getElementById(id)?.matches(':popover-open')
   let side = '', active = null
@@ -13,7 +37,24 @@
   function show() {
     const row = chosen(), button = part('.picker-model')
     if (!row) return
+    const effort = field('effort'), choices = part('.picker-choices')
+    const offered = levels(row)
+    if (!offered.includes(effort.value)) effort.value = ''
     button.value = field('model').value
+    button.dataset.effort = effort.value
+    button.querySelector('.picker-level').textContent = label(effort.value)
+    button.title = `${row.dataset.name} · ${label(effort.value)} (Ctrl+Shift+M)`
+    choices.parentElement.hidden = !offered.length
+    choices.replaceChildren(...['', ...offered].map(level => {
+      const choice = document.createElement('button')
+      choice.type = 'button'
+      choice.className = 'picker-choice'
+      choice.dataset.c = 'god.level'
+      choice.value = level
+      choice.textContent = label(level)
+      choice.setAttribute('aria-pressed', String(level === effort.value))
+      return choice
+    }))
     button.querySelector('.picker-name').textContent = row.dataset.name
     button.querySelector('.picker-sign').replaceChildren(row.querySelector('svg').cloneNode(true))
     for (const r of rows()) r.setAttribute('aria-selected', String(r === row))
@@ -61,12 +102,24 @@
     else part('.picker-find').removeAttribute('aria-activedescendant')
     if (open('model-picker')) active?.scrollIntoView({ block: 'nearest' })
   }
-  function take(row) {
+  async function take(row, level = field('effort').value) {
     if (!row) return
     if (row.ariaDisabled === 'true') { noe.say(row.title); return }
+    const parent = box(), control = parent.closest('.god-controls')
+    if (parent.hasAttribute('aria-busy')) return
+    const effort = levels(row).includes(level) ? level : ''
+    if (control) {
+      parent.setAttribute('aria-busy', 'true')
+      try { await post(control, { model: row.value, effort }) }
+      catch (error) { noe.say(error.message); return }
+      finally { parent.removeAttribute('aria-busy') }
+      if (!parent.isConnected) return
+      noe.say('Saved for the next answer.')
+    }
     field('model').value = row.value
+    field('effort').value = effort
     show()
-    document.getElementById('model-picker').hidePopover()
+    if (open('model-picker')) document.getElementById('model-picker').hidePopover()
     part('.picker-model').focus()
   }
   function turn(by) {
@@ -152,6 +205,10 @@
       form.querySelector('.wrong').textContent = ''
     }
     if (e.target.closest?.('[data-c="limit.dismiss"]')) document.getElementById('limit-snapshot')?.remove()
+    const pauseButton = e.target.closest?.('[data-c="god.pause"]')
+    if (pauseButton) return pause(pauseButton)
+    const level = e.target.closest?.('[data-c="god.level"]')
+    if (level) return take(chosen(), level.value)
     const b = e.target.closest?.('button[data-c^="picker."]')
     if (!b || !box()?.contains(b)) return
     switch (b.dataset.c) {
@@ -174,6 +231,7 @@
       stop()
       point(all[(all.indexOf(active) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length])
     }
+    else if (inFind && e.key === 'ArrowRight' && !find.value && !part('.god-levels').hidden) { stop(); part('.picker-choice[aria-pressed=true]')?.focus() }
     else if (inFind && e.key === 'Enter') { stop(); take(active) }
     else if (inFind && !find.value && e.key === 'ArrowLeft') { stop(); part('[data-c="picker.side"][aria-selected="true"]').focus() }
   }, true)

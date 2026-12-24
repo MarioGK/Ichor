@@ -767,7 +767,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/workspaces/add", "people.write", "Made a workspace")
         rule("POST /settings/workspaces/*/rename", "people.write", "Renamed a workspace")
         rule("POST /settings/workspaces/*/picture/*", "people.write", "Changed the workspace picture")
-        rule("POST /settings/models/workspace", "settings.write", "Changed the workspace model or task instructions")
+        rule("POST /settings/models/workspace|chat", "settings.write", "Changed the workspace model or task instructions")
         rule("POST /settings/models/own|disown|up|down", "settings.write", "Changed the models")
         rule("POST /settings/models/every", "servers.manage", "Changed the model refresh interval")
         rule("POST /settings/models/refresh", "settings.write")

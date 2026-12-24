@@ -2,15 +2,29 @@
 namespace brain
 
 pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    if !q.can("settings.write") || w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return }
-    kit.card(mut h, "${w.workspace_name(q.workspace)} · Models", "Leaders choose a model for each task from the models you enable in Settings, Models.")
+    if !w.controls_god(q) { return }
+    kit.card(mut h, "${w.workspace_name(q.workspace)} · God", "Model and level apply to the next answer. You can also change them in chat.")
+    if w.in_all(q.user) { w.workspace_identity(mut h, q.workspace, true) }
+    let own = Whose.Workspace(q.workspace.clone())
+    let purpose = w.pref(own, "god.purpose")
+    for b in w.bots.rows.values() {
+        if b.workspace != q.workspace || !b.fork_of.is_empty() || b.archived { continue }
+        purpose = b.purpose.clone()
+        if !b.main.is_empty() {
+            kit.open(mut h, "div", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", b.main.clone())])
+            god_pause(mut h, b.paused)
+            kit.elem(mut h, "span", [("class", "god-state"), ("role", "status")], if b.paused { "Paused" } else { "Active" })
+            kit.close(mut h, "div")
+        }
+        break
+    }
     kit.form_open(mut h, "workspace-model", "/settings/models/workspace")
     hidden(mut h, "workspace", q.workspace)
-    let first = w.default_model(q.workspace)
-    let chosen = w.account_choice(q.workspace, "default", first.0, first.1)
+    kit.input(mut h, "workspace-model", kit.Field { name: "purpose", label: "Purpose", value: purpose, kind: "area", hint: "What should the God of this workspace take care of?" })
+    kit.input(mut h, "workspace-model", kit.Field { name: "instructions", label: "Own instructions", value: w.pref(own, "god.instructions"), kind: "area", hint: "How to answer you and coordinate the team." })
     kit.div(mut h, "line")
-    kit.elem(mut h, "span", [("class", "label")], "Model of the workspace god")
-    w.draw_picker(mut h, q, q.workspace, ModelPick { key: chosen }, "")
+    kit.elem(mut h, "span", [("class", "label")], "Model and level")
+    w.draw_picker(mut h, q, q.workspace, w.god_pick(q.workspace), "")
     kit.end(mut h)
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Which model for what")
@@ -22,27 +36,22 @@ pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs {
 }
 
 pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change } {
-    if q.field("workspace") != q.workspace || !q.can("settings.write") || w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return .Missing }
-    let key = q.field("model").trim()
+    if q.field("workspace") != q.workspace || !w.controls_god(q) { return .Missing }
     let words = q.field("rules").trim()
-    if words.len() > 8000 { return .Wrong { form: "workspace-model", message: "Shorten the instructions to 8,000 bytes." } }
-    let current = w.default_model(q.workspace)
-    let before = w.account_choice(q.workspace, "default", current.0, current.1)
-    if key != before {
-        let why = w.profile_problem(q.workspace, "", "", key)
-        if !why.is_empty() { return .Wrong { form: "workspace-model", message: why } }
-        let (account, base) = profile_choice(key)
-        if key.is_empty() || (account.is_empty() && !w.menu_models(q.workspace).any({ m => m.key == base })) || w.model_named(q.workspace, key) is .Err(_) { return .Wrong { form: "workspace-model", message: "Choose an enabled model for the workspace god." } }
-        w.set_default_model(q.workspace, key)
-    }
-    w.set_pref(.Workspace(q.workspace.clone()), "models.rules", words)
-    let bots: Vec<str> = []
-    w.bots.rows.for_each({ id, b => if b.workspace == q.workspace && b.fork_of.is_empty() && !b.archived { bots.push(id.clone()) } })
-    let first = w.default_model(q.workspace)
-    for id in bots {
-        let _ = w.bots.edit(id, { mut b => b.provider = first.0.clone(); b.model = first.1.clone(); b.effort = "" })
-        w.set_pref(.Workspace(q.workspace.clone()), "account.for.$id", profile_choice(key).0)
-        w.touch("bot:$id")
+    let purpose = q.field("purpose").trim()
+    let instructions = q.field("instructions").trim()
+    if words.len() > 8000 || instructions.len() > 8000 || purpose.len() > 4000 { return .Wrong { form: "workspace-model", message: "Use up to 4,000 bytes for the purpose and 8,000 for each instruction field." } }
+    let problem = w.set_god_pick(q.workspace, q.field("model").trim(), q.field("effort"))
+    if !problem.is_empty() { return .Wrong { form: "workspace-model", message: problem } }
+    let own = Whose.Workspace(q.workspace.clone())
+    w.set_pref(own, "models.rules", words)
+    w.set_pref(own, "god.purpose", purpose)
+    w.set_pref(own, "god.instructions", instructions)
+    let ids: Vec<str> = []
+    for b in w.bots.rows.values() { if b.workspace == q.workspace && b.fork_of.is_empty() && !b.archived { ids.push(b.id.clone()) } }
+    for id in ids {
+        let _ = w.bots.edit(id, { mut b => b.purpose = purpose.clone() })
+        w.note_bot(id)
     }
     .Say("Workspace model settings saved.")
 }
@@ -50,13 +59,29 @@ pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change 
 /// A change takes effect between turns. Never redirect an in-flight worker or change the model of a past turn.
 pub fn World.apply_bot_model(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if !w.at_board(t) || !t.turn.is_empty() { return }
-    let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
-    let (provider, model) = if b.model.is_empty() { w.default_model(t.workspace) } else { (b.provider.clone(), b.model.clone()) }
-    let account = if b.model.is_empty() { "default" } else { b.id.clone() }
-    let profile = w.pref(.Workspace(t.workspace.clone()), "account.for.$account")
-    if t.provider == provider && t.model == model && w.pref(.Thread(thread.clone()), "account.profile") == profile { return }
-    let problem = w.choose_model(t, model_key(provider, model), "", profile)
+    if !w.at_board(t) || (!t.turn.is_empty() && t.state != .Queued) { return }
+    let (provider, model) = w.default_model(t.workspace)
+    let pick = w.god_pick(t.workspace)
+    let profile = profile_choice(pick.key).0
+    let level = pick.effort.clone()
+    let old_profile = w.pref(.Thread(thread.clone()), "account.profile")
+    if t.provider == provider && t.model == model && old_profile == profile {
+        if t.effort != level { let _ = w.threads.edit(thread, { mut x => x.effort = level.clone() }) }
+        return
+    }
+    let problem = w.choose_model(t, model_key(provider, model), level, profile)
     if !problem.is_empty() { w.tell_thread(thread, "$problem Keeping ${t.provider.title()} for now.") }
-    else { w.keep_options(thread, []) }
+    else {
+        w.keep_options(thread, [])
+        if t.provider == provider && old_profile != profile && !t.session.is_empty() {
+            w.fresh_memory(thread)
+        }
+        if t.state == .Queued && !t.turn.is_empty() {
+            let _ = w.turns.edit(t.turn, { mut x =>
+                x.provider = provider.clone()
+                x.model = model.clone()
+                x.not_before = 0
+            })
+        }
+    }
 }

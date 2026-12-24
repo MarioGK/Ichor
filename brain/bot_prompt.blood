@@ -23,7 +23,9 @@ pub fn World.bot_system(w: World, t: Thread) -> str {
     if w.agents.rows.get_cloned(t.agent) is .Some(a) { return w.agent_system(b, a, t) }
     if !w.at_board(t) && !is_tidy(t) { return w.standing_rules(b.id) }
     let s = if is_tidy(t) { "Tidy the board too. Use read_board and edit_board to combine duplicate tasks and drop obsolete ones with reasons. Leave open notes alone." } else { BOT_RULES.clone() }
-    s.push("\nGod: ${b.name} ${short(one_line(b.purpose), 160)}")
+    s.push("\nGod: ${w.workspace_name(t.workspace)} ${short(b.purpose, 4000)}")
+    let instructions = w.pref(.Workspace(t.workspace.clone()), "god.instructions")
+    if !instructions.is_empty() { s.push("\nOwner instructions:\n$instructions") }
     let rows = w.board_for(b.id)
     for notes in [true, false] {
         s.push(if notes { "\nNotes:" } else { "\nTasks:" })

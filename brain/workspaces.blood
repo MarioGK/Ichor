@@ -350,6 +350,17 @@ priv fn World.workspace_list(w: World, q: Req) -> str {
 @derive(kit.Form)
 pub struct WorkspaceForm { @kit.Form(required: true, hint: "It has its own accounts, projects, bots, threads and secrets.") pub name: str = "" }
 
+pub fn World.workspace_identity(w: World, mut h: http.HtmlBuf, id: str, editable: bool) {
+    post_form(mut h, "/settings/workspaces/${workspace_key(id)}/rename")
+    kit.div(mut h, "line")
+    w.picture(mut h, .Workspace(id.clone()), "large workspace-preview")
+    kit.open(mut h, "input", [("name", "name"), ("required", ""), ("maxlength", "60"), ("data-c", "workspaces.name"), ("aria-label", "Name"), ("value", w.workspace_name(id)), ("class", "grow")])
+    if editable { kit.button(mut h, "workspaces.rename", "Rename", "", .Plain, .Submit) }
+    kit.end(mut h)
+    h.raw("</form>")
+    if editable { w.picture_settings(mut h, id) }
+}
+
 pub fn World.workspaces_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let all = w.in_all(q.user)
@@ -364,20 +375,14 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         if !w.session_enters(q.session, q.user, id) { continue }
         let key = workspace_key(id)
         kit.card(mut h, "", "")
-        post_form(mut h, "/settings/workspaces/$key/rename")
-        kit.div(mut h, "line")
-        w.picture(mut h, .Workspace(id.clone()), "large workspace-preview")
-        kit.open(mut h, "input", [("name", "name"), ("required", ""), ("maxlength", "60"), ("data-c", "workspaces.name"), ("aria-label", "Name"), ("value", w.workspace_name(id)), ("class", "grow")])
-        if all { kit.button(mut h, "workspaces.rename", "Rename", "", .Plain, .Submit) }
-        kit.end(mut h)
-        h.raw("</form>")
-        if all { w.picture_settings(mut h, id) }
+        if id != q.workspace || !all || !w.controls_god(q) { w.workspace_identity(mut h, id, all) }
+        else { kit.elem(mut h, "strong", [], w.workspace_name(id)) }
         kit.div(mut h, "line")
         let (bots, projects): (u64, u64) = (0, 0)
         let people = w.members_of(id)
         w.bots.rows.for_each({ _, b => if b.workspace == id && !b.archived { bots += 1 } })
         w.projects.rows.for_each({ _, p => if p.workspace == id && !p.archived { projects += 1 } })
-        kit.elem(mut h, "span", [("class", "muted small grow")], "$people ${if people == 1 { "person" } else { "people" }}, $bots ${if bots == 1 { "bot" } else { "bots" }}, $projects ${if projects == 1 { "project" } else { "projects" }}")
+        kit.elem(mut h, "span", [("class", "muted small grow")], "$people ${if people == 1 { "person" } else { "people" }}, $bots ${if bots == 1 { "God" } else { "Gods" }}, $projects ${if projects == 1 { "project" } else { "projects" }}")
         if w.rank_in(q.user, id) is .Some(rank) { kit.badge(mut h, .Idle, "You are ${match rank { .Owner => "an owner", .Collaborator => "a collaborator", .Viewer => "a viewer" }}") }
         if id == q.workspace { kit.badge(mut h, .Good, "Open now") } else { kit.button(mut h, "workspaces.open", "Open", "", .Plain, .Post("/settings/workspaces/$key/open")) }
         if all && !id.is_empty() { kit.button(mut h, "workspaces.archive", "Archive", "", .Danger, .Sure { url: "/settings/workspaces/$key/archive", question: "Archive ${w.workspace_name(id)}? Its running work stops and its routines wait. Nothing is deleted." }) }
@@ -449,6 +454,13 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
             let name = short(q.field("name").trim(), 60)
             if name.is_empty() { return .Say("A workspace needs a name.") }
             w.edit_workspace(id, { mut x => x.name = name.clone() })
+            let gods: Vec<str> = []
+            for b in w.bots.rows.values() { if b.workspace == id && !b.archived && b.fork_of.is_empty() { gods.push(b.id.clone()) } }
+            for god in gods {
+                let _ = w.bots.edit(god, { mut x => x.name = name.clone() })
+                w.note_bot(god)
+            }
+            w.touch_pictures(id)
         }
         "archive" | "restore" => {
             // Everything older than workspaces is in the first one, and somebody always needs a place to go.

@@ -104,7 +104,7 @@ pub fn World.picture_settings(w: World, mut h: http.HtmlBuf, workspace: str) {
     let current = w.picture_url(workspace)
     kit.open(mut h, "details", [("class", "picture-picker")])
     kit.open(mut h, "summary", [("data-c", "picture.open")])
-    h.text("Workspace and bot picture")
+    h.text("Workspace and God picture")
     kit.close(mut h, "summary")
     kit.div(mut h, "stack")
     let seen: Set<str> = Set.new()

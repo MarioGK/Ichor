@@ -229,7 +229,7 @@ pub fn World.fit_effort(w: World, workspace: str, key: str, effort: str) -> str 
     }
 }
 
-priv fn effort_word(effort: str) -> str {
+fn effort_word(effort: str) -> str {
     match effort { "minimal" => "Minimal", "none" => "None", "persistent" => "Persistent", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", _ => effort.clone() }
 }
 
@@ -488,6 +488,7 @@ priv fn tokens_word(n: u64) -> str {
 
 /// `/settings/models/<what>?of=<key>`
 pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "chat" { return w.chat_choice(q) }
     if q.at(2) == "workspace" { return w.save_workspace_model(q) }
     let key = q.asked("of")
     if w.model_settings_act(q) is .Some(r) { return r }

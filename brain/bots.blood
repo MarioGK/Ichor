@@ -15,7 +15,7 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
         return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
     }
     let bot = Bot {
-        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0.clone(), model: model.1.clone(),
+        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: w.pref_or(.Workspace(workspace.clone()), "god.purpose", form.purpose), provider: model.0.clone(), model: model.1.clone(),
         host, created: now(),
     }
     w.bots.put(bot.clone())
