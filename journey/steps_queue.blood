@@ -369,6 +369,12 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.fill("composer.text", "Run the shell command `sleep 545` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
     b.press("Enter")?
     queue_later(mut b, "sleep 545", "item.command")?
+    // While the command runs, nobody can read the message.
+    let deadline = ticks() + QUEUE_MS
+    while !runs_sleep(545)? {
+        if ticks() >= deadline { fail Fault.Wrong("the command never started") }
+        nap(100)
+    }
     b.fill("composer.text", "Say please too.")?
     b.see("Send into turn", "composer.send")?
     b.press("Enter")?

@@ -104,3 +104,5 @@
 .sender > summary > a { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; flex: none; }
 /* On a phone the path of a file of a bot has a line of its own, above its buttons. */
 @media (max-width: 640px) { #bot-files .line > .crumbs { flex-basis: 100%; } }
+/* The panel ends where its edge can be dragged, so the lines of a turn do not reach over it there. */
+#panel :is(.turn-work, .turn-group) > summary { margin-inline: 0; }

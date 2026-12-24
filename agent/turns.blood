@@ -145,7 +145,11 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     env = provider_environment(turn, env)
     if turn.provider == .Codex && !turn.launch.shadow.is_empty() { env = codex_shadow(env, "", turn.launch.shadow, true)? }
     if turn.browses { crew.browsers.seat(turn, folder.path) }
-    if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
+    if turn.place is .Bot { .. } {
+        let ruled = told.system.contains("## Standing rules")
+        told.system.push(own_words(folder.path))
+        if ruled { told.system.push("\n\nThe standing rules above count for every single answer, also for a very short one.") }
+    }
     add_files(crew.setup, mut told, mut images)
     told.prompt.push(office_words(crew.setup, turn))
     if !turn.triage.is_empty() { let _ = write_triage(folder.path, crew.setup.data, crew.setup.brain, crew.setup.version, turn.triage)? }

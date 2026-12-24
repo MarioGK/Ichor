@@ -48,10 +48,11 @@ pub fn World.bot_system(w: World, t: Thread) -> str {
     let s = "You are ${b.name}, a bot in Noe. A bot is a colleague that owns work: it plans, delegates, checks and remembers."
     if !b.purpose.is_empty() { s.push("\nYour purpose: ${b.purpose}") }
     s.push("\n\n$BOT_RULES")
-    let rules = w.standing_rules(b.id)
-    if !rules.is_empty() { s.push("\n\n$rules") }
     s.push("\n\n## Your agents\n${w.agents_as_text(b.id, 5)}")
     s.push("\n\n## Projects you may use\n${w.projects_as_text(b)}")
+    // Close to the end, because models forget what stands before long lists. The agent program says once more that they count.
+    let rules = w.standing_rules(b.id)
+    if !rules.is_empty() { s.push("\n\n$rules") }
     s
 }
 

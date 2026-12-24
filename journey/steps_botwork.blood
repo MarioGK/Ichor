@@ -208,7 +208,7 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.fill("files.text", "# Me\n")?
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.open("$miller/edit/SOUL.md")?
-    b.click("files.template")?
+    b.click_for("files.template", .Text("210 of 40,000 characters"))?
     b.wait_for("the template is in the field", "document.querySelector('[data-c=\"files.text\"]').value.includes('## My limits')")?
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.see("My limits", ".drawn")?
