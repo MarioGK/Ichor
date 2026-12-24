@@ -171,12 +171,12 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
         kit.end(mut h)
     }
     h.safe(w.draw_head(t))
+    follow_parts(mut h)
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
     h.safe(w.draw_opening(t))
     h.safe(w.draw_turns(id, if q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT) { std.u64.MAX } else { std.num.parse_u64(q.asked("older")) ?? 0 }))
     w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
-    follow_parts(mut h)
     kit.div(mut h, "thread-foot")
     to_end_button(mut h)
     h.safe(w.draw_room(id))

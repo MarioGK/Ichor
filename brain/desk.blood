@@ -73,7 +73,7 @@ pub fn World.file_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
     let list = mode == "list" && sent.is_empty()
     kit.open(mut h, "div", [
         ("class", if list { "desk only-tree" } else { "desk" }), ("id", "desk"), ("data-desk", "/shelf/t/${t.id}/"), ("data-raw", s.raw("")), ("data-page", s.page("", "")),
-        ("data-mode", if sent.is_empty() { mode.clone() } else { "sent" }), ("data-path", path.clone()), ("data-open-in", w.open_in(t.host, q.user)),
+        ("data-mode", if sent.is_empty() { mode.clone() } else { "sent" }), ("data-path", path.clone()), ("data-open-in", w.open_in(q.user)),
     ])
     kit.div(mut h, "desk-tree")
     h.raw("<form class=\"line desk-search\" method=\"get\">")
@@ -265,16 +265,16 @@ priv const EDITORS: [(str, str, str); 21] = [
 ]
 
 pub fn World.saves_itself(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "files.autosave") != "off" }
-/// What the menu "Open in" needs: how this server is reached, and the editors of the person, the favorite first.
+/// Editors installed on this computer, the favorite first.
 @derive(std.Json)
-priv struct OpenIn { ssh: str = "", editors: Vec<OwnEditor> = [] }
+priv struct OpenIn { editors: Vec<OwnEditor> = [] }
 @derive(std.Json)
 priv struct OwnEditor { id: str, name: str, way: str }
 
-priv fn World.open_in(w: World, host: str, user: str) -> str {
+priv fn World.open_in(w: World, user: str) -> str {
     let mine = w.pref(.Person(user.clone()), "files.editors").split(" ")
     let first = w.pref(.Person(user.clone()), "files.editor")
-    let out = OpenIn { ssh: w.pref(.Host(host.clone()), "files.ssh") }
+    let out = OpenIn {}
     for e in EDITORS { if e.0 == first && mine.contains(e.0) { out.editors.push(OwnEditor { id: e.0.clone(), name: e.1.clone(), way: e.2.clone() }) } }
     for e in EDITORS { if e.0 != first && mine.contains(e.0) { out.editors.push(OwnEditor { id: e.0.clone(), name: e.1.clone(), way: e.2.clone() }) } }
     std.json.encode(out)
@@ -295,7 +295,7 @@ pub fn World.file_settings_page(w: World, q: Req) -> Page {
     kit.card(mut h, "For you", "")
     kit.form_open(mut h, "editors", "/settings/files/mine")
     let mine = w.pref(.Person(q.user.clone()), "files.editors").split(" ")
-    h.raw("<div class=\"field\"><span class=\"label\">Editors on your computer</span><small>Files are on your servers, and an editor opens them over SSH. Tick the ones that you have, because a web page cannot see that.</small>")
+    h.raw("<div class=\"field\"><span class=\"label\">Editors on your computer</span><small>Select the editors you have installed. They can open a file if its path on the work server also exists on this computer.</small>")
     kit.div(mut h, "editor-list")
     for e in EDITORS {
         h.raw("<label class=\"tick\">")
@@ -315,43 +315,16 @@ pub fn World.file_settings_page(w: World, q: Req) -> Page {
         kit.elem(mut h, "option", o, e.1)
     }
     h.raw("</select><small>Ctrl+O or ⌘O opens the file or folder that you see in it.</small></label>")
-    if q.can("servers.manage") {
-        for x in w.hosts.rows.values() {
-            if x.role != .Workers { continue }
-            kit.open(mut h, "label", [("class", "field")])
-            kit.elem(mut h, "span", [("class", "label")], "SSH address of ${x.name}")
-            kit.open(mut h, "input", [("name", "ssh:${x.id}"), ("data-c", "editors.ssh"), ("placeholder", "me@server"), ("autocomplete", "off"), ("spellcheck", "false"), ("value", w.pref(.Host(x.id.clone()), "files.ssh"))])
-            h.raw("<small>Write <code>here</code> when this server is the computer in front of you.</small></label>")
-        }
-    }
     kit.form_end(mut h, "editors", "Save")
     kit.end(mut h)
     h.raw("</div></div>")
     Page { title: "Files", main: h.finish() }
 }
 
-/// An address for SSH gets into links, so it has only letters that belong there.
-priv fn is_ssh(text: str) -> bool {
-    if text.len() > 200 || text.starts_with("-") || text.contains("@-") { return false }
-    for i in 0..text.len() {
-        let b = text.byte(i)
-        let good = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_' || b == '@'
-        if !good { return false }
-    }
-    true
-}
-
 pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "mine" {
         let chosen: Vec<str> = []
         for p in q.sent { if p.0 == "editor" && EDITORS.any({ e => e.0 == p.1 }) { chosen.push(p.1.clone()) } }
-        for p in q.sent {
-            if !p.0.starts_with("ssh:") || !q.can("servers.manage") { continue }
-            let id = p.0[4..p.0.len()].clone()
-            if !w.hosts.has(id) { continue }
-            if !is_ssh(p.1.trim()) { return .Wrong { form: "editors", message: "An SSH address looks like me@server." } }
-            w.set_pref(.Host(id), "files.ssh", p.1.trim())
-        }
         w.set_pref(.Person(q.user.clone()), "files.editors", std.text.join(chosen, " "))
         if EDITORS.any({ e => e.0 == q.field("first") }) { w.set_pref(.Person(q.user.clone()), "files.editor", q.field("first")) }
         return .Say("Settings saved.")

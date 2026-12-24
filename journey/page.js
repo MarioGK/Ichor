@@ -121,7 +121,7 @@
   // Where to click on a control, or why that is not possible yet.
   function aim(c, text) {
     const candidates = all(c)
-    let list = candidates.filter(el => !text || short(el.innerText).includes(text) || el.value === text)
+    let list = candidates.filter(el => !text || short(el.innerText).includes(text) || el.value === text || el.getAttribute('aria-label') === text)
     // An icon button can be identified by its row, for example the server being removed.
     if (!list.length && text) list = candidates.filter(el => (el.closest('.line, .tree-row') ?? el.closest('article'))?.innerText.includes(text))
     const no = why => { last = null; return { ok: false, why } }

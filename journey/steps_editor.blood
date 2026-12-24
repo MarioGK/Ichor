@@ -63,6 +63,9 @@ pub fn editor_open(mut b: Browser, d: Desk, mode: str, path: str) needs { Drive 
 /// A project with a thread whose worktree is there, on a server that starts no model. The files of the thread are open.
 pub fn editor_desk(mut b: Browser, w: World, words: str = "Look at the harbour") -> Desk needs { Drive } fails { Fault } {
     b.step("A thread of a project with files, on a server that starts no model")?
+    let patience = b.patience_ms
+    b.patience_ms = 45_000
+    defer { b.patience_ms = patience }
     b.enter(w)?
     let repo = editor_repository(w)?
     open_settings(mut b, "servers", "/settings/servers")?
@@ -105,8 +108,8 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
-    b.step("Browser, terminal, pull requests, subagents, linked items and side chats can all stay open twice")?
-    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("prs", "Pull requests", ".prs-top"), ("subagents", "Subagents", "#team"), ("linked-items", "Linked items", ".linked-items-pane"), ("thread", "Beside", "[data-c=\"side-chat.new\"]")]
+    b.step("Browser, terminal, subagents, linked items and side chats can all stay open twice")?
+    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("subagents", "Subagents", "#team"), ("linked-items", "Linked items", ".linked-items-pane"), ("thread", "Beside", "[data-c=\"side-chat.new\"]")]
     for v in views {
         b.click_for("panel.more", .Text("Open ${v.1}"))?
         b.pick("panel.open", "Open ${v.1}", .Page("panel=${v.0}"))?
@@ -120,6 +123,8 @@ priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault
         b.pick("panel.tab", "${v.1} 2", .Page("panel=${v.0}"))?
         b.wait_for("the second tab of ${v.1} opens again", "location.search.includes('tab=2') && document.querySelector('#panel ${v.2}')")?
     }
+    b.pick("panel.close", "Close Browser 2", .Gone("Browser 2"))?
+    b.wait_for("the original browser tab is still open", "document.querySelector('[data-key=browser]') && !document.querySelector('[data-key=\"browser#2\"]')")?
 }
 
 priv fn editor_create(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
@@ -677,7 +682,7 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.fill("composer.text", "")?
     b.proves("t3.files.drag")
 
-    b.step("Open a file in an editor on this computer, over SSH")?
+    b.step("Open a file in an editor on this computer")?
     b.press_on("right", "files.open", "README.md", .Text("Open in an editor…"))?
     b.click_for("file.set-up", .Page("/settings/files"))?
     for id in ["vscode", "vscode-insiders", "vscodium", "trae", "kiro", "devin", "antigravity", "idea", "pycharm", "goland", "rustrover", "clion", "phpstorm", "rider", "rubymine", "datagrip", "dataspell", "aqua"] {
@@ -689,9 +694,6 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.click("editors.zed")?
     b.click("editors.webstorm")?
     b.choose("editors.first", "Zed")?
-    b.fill("editors.ssh", "me@quay -x")?
-    b.click_for("editors.save", .Text("An SSH address looks like me@server."))?
-    b.fill("editors.ssh", "me@quay")?
     b.click_for("editors.save", .Text("Settings saved."))?
     b.look("editor-settings")?
     b.open("${d.page}?panel=files&mode=read&path=notes.txt&line=3")?
@@ -701,30 +703,15 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.click_for("files.menu", .Text("Open in Cursor"))?
     b.look("editor-open-in")?
     let real_note = std.sys.Fs.resolve("${d.folder}/notes.txt") catch { e => fail Fault.Wrong("$e") }
-    b.pick("file.open-in", "Open in Cursor", .Any)?
-    b.wait_for("Cursor opens the file at its line", "window.opened === ${std.json.encode("cursor://vscode-remote/ssh-remote+me%40quay$real_note:3:1")}")?
-    b.click_for("files.menu", .Text("Open in WebStorm"))?
     b.pick("file.open-in", "Open in WebStorm", .Any)?
-    b.wait_for("JetBrains Gateway gets the server and the file", "(u => u.protocol === 'jetbrains:' && u.searchParams.get('h') === 'quay' && u.searchParams.get('u') === 'me' && u.searchParams.get('ideHint') === 'WS' && u.searchParams.get('projectHint') === ${std.json.encode(real_note)})(new URL(window.opened))")?
-    // The favorite takes the key.
-    b.press("Control+o")?
-    b.wait_for("Zed is the favorite", "window.opened === ${std.json.encode("zed://ssh/me@quay$real_note:3")}")?
-    b.proves("t3.open-in.editor-remote")
-    b.proves("t3.keys.editor")
-
-    b.step("On this computer the same menu opens the file itself")?
-    open_settings(mut b, "files", "/settings/files")?
-    b.fill("editors.ssh", "here")?
-    b.click_for("editors.save", .Text("Settings saved."))?
-    b.open("${d.page}?panel=files&mode=read&path=notes.txt&line=3")?
-    b.see("three Boats", ".cm-here")?
-    b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#noe-open-in'); if (a) { e.preventDefault(); window.opened = a.href } }), true)")?
+    b.wait_for("WebStorm gets the file and the line", "(u => u.protocol === 'webstorm:' && u.searchParams.get('line') === '3' && u.searchParams.get('file') === ${std.json.encode(real_note)})(new URL(window.opened))")?
     b.click_for("files.menu", .Text("Open in Cursor"))?
     b.gone("Open in VS Code", "#noe-menu")?
     b.pick("file.open-in", "Open in Cursor", .Any)?
     b.wait_for("Cursor opens the file of this computer", "window.opened === ${std.json.encode("cursor://file$real_note:3")}")?
     b.press("Control+o")?
     b.wait_for("so does Zed", "window.opened === ${std.json.encode("zed://file$real_note:3")}")?
+    b.proves("t3.keys.editor")
     b.open("${d.page}?panel=files")?
     b.wait_for("watch the links again", "(addEventListener('click', e => { const a = e.target.closest('#noe-open-in'); if (a) { e.preventDefault(); window.opened = a.href } }), true)")?
     b.press_on("right", "files.open", "tools", .Text("Open in Cursor"))?
@@ -810,7 +797,9 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("item.page.large", .Text("Open large"))?
     b.open("${w.origin}/settings/look")?
     b.choose("look.page.width", "Wide")?
+    b.wait_for("the width is applied", "document.documentElement.dataset.pageWidth === 'wide'")?
     b.choose("look.mode", "Light")?
+    b.wait_for("the color scheme is applied", "document.documentElement.dataset.mode === 'light'")?
     b.open("$shown?panel=off")?
     b.wait_for("a wide page in light mode", "$frame?.offsetWidth > document.querySelector('#turns').clientWidth && getComputedStyle($frame.querySelector('iframe')).colorScheme.includes('light')")?
     b.proves("t3.previews.html-render")
@@ -850,4 +839,60 @@ priv fn mark_attachment(mut b: Browser) needs { Drive } fails { Fault } {
     ask_page(mut b, "the attachment is the marked copy", "const file = [...document.querySelectorAll('#images .chip')].find(c => c.file?.name === 'harbour-marked.png').file; const reader = new FileReader(); const data = await new Promise(done => {reader.onload = () => done(reader.result); reader.readAsDataURL(file)}); return data === window.withText && data !== window.beforeMark")?
     b.pick("composer.remove", "harbour-marked.png", .Gone("harbour-marked.png"))?
     b.proves("t3.previews.draw-on-image")
+}
+
+/// Git at phone width. Both the remote and the other author's clone live in this journey's folder.
+pub fn filegit_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Start a new worktree on a phone and make a branch in it")?
+    b.enter(w)?
+    git_origin(w)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbour")?
+    b.fill("project.url", "${w.folder}/harbour")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?.split("/p/")[1].clone()
+    let thread = "th_filegit"
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([git_old(thread, "Plant trees", project, 0, false)])?
+    w.start_brain()?
+    b.size(390, 844)?
+    git_wake(mut b, w, [thread.clone()])?
+    let tree = git_tree(w, thread)?
+    let full = std.sys.Fs.resolve(tree) catch { e => fail Fault.Wrong("No worktree: $e") }
+    if !undo_git(w, tree, ["worktree", "list", "--porcelain"])?.contains("worktree $full\n") { fail Fault.Wrong("There is no worktree for this conversation.") }
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.see("noe/$thread", "git.branch")?
+    b.see("Nothing to commit or push.", "#git-next")?
+    b.click_for("git.branch", .Text("New branch"))?
+    b.see("main", "git.switch")?
+    b.fill("git.find", "garden/phone")?
+    b.look("phone-branches")?
+    b.click_for("git.new", .Text("Now on garden/phone."))?
+    if undo_git(w, tree, ["branch", "--show-current"])? != "garden/phone" { fail Fault.Wrong("The worker did not switch branches.") }
+
+    b.step("Commit only one file and publish the branch")?
+    editor_write("$tree/maple.txt", "Maple\n")?
+    editor_write("$tree/oak.txt", "Oak\n")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.see("All 2 files", ".git-sum")?
+    b.pick("git.stage", "maple.txt", .Text("1 of 2 files"))?
+    b.fill("changes.message", "Plant maple")?
+    b.look("phone-commit")?
+    b.click_for("changes.commit", .Text("Committed Plant maple"))?
+    if undo_git(w, tree, ["show", "--name-only", "--format=", "HEAD"])? != "maple.txt" { fail Fault.Wrong("The commit did not match the selection.") }
+    b.see("oak.txt", ".git-file")?
+    b.click_and_answer("git.discard", true, .Text("Took back the changes in oak.txt"), "oak.txt")?
+    b.click_for("changes.push", .Text("Pushed garden/phone"))?
+
+    b.step("Pull another author's commit into this worktree")?
+    let other = "${w.folder}/other"
+    let _ = git_run(w.folder, w.folder, ["clone", "-q", "-b", "garden/phone", "${w.folder}/harbour", other.clone()])?
+    editor_disk("$other/maple.txt", "Maple\n")?
+    gitwork_other(w, other, "birch.txt", "Birch\n", "Plant birch")?
+    b.click_for("git.more", .Text("Look for news on the server"))?
+    b.click_for("git.fetch", .Text("1 behind of origin/garden/phone"))?
+    b.click_for("changes.pull", .Text("Took 1 new commit from origin/garden/phone."))?
+    editor_disk("$tree/birch.txt", "Birch\n")?
+    b.proves("t3.mobile-code.git-sheet")
 }

@@ -144,15 +144,15 @@ old.diff.preferences	proven	Choose how diffs look	Automatic, inline or side by s
 old.drive.notes	dead	Private notes for a project	Notes that only the runs of their author get.
 old.drive.pages	dead	Shared pages of a project	A library of pages per project with create, save, pin and share, and shared documents with version check and proposals that an owner accepts.
 old.editor.copy	proven	Copy path or contents	Buttons copy the path of the file and its text.
-old.editor.draft	open	Unsaved text survives a reload	Text is kept in the browser for each file and offered again, also when the file changed since.
+old.editor.draft	proven	Unsaved text survives a reload	Text is kept in the browser for each file and offered again, also when the file changed since.
 old.editor.go-to-file	proven	Go to a file by name	Ctrl+P and part of the name; Enter opens the best match.
 old.editor.monaco	proven	Code editor with highlighting	Monaco with code colors, find, go to line, undo, several cursors and command list (F1). Files up to 2 MB.
 old.editor.new-file	proven	Create a file	Name with folders creates and opens it.
-old.editor.readonly-note	open	Say why a file cannot be edited	The status bar gives the reason.
+old.editor.readonly-note	proven	Say why a file cannot be edited	The status bar gives the reason.
 old.editor.resize	proven	Change the width of the file tree	A handle between tree and editor, also with the arrow keys.
 old.editor.save-conflict	proven	Do not overwrite newer files	When the file changed meanwhile the editor offers Keep mine and Load latest.
 old.editor.search-contents	proven	Search in all files	Ctrl+Shift+F finds text in the project, grouped by file, and opens the line.
-old.editor.tabs	open	Several open files	Tabs with a dot for unsaved text; middle click closes.
+old.editor.tabs	proven	Several open files	Tabs with a dot for unsaved text; middle click closes.
 old.editor.text-size	proven	Text size of the editor	12 to 20 px, kept in the browser.
 old.editor.tree	proven	File tree with folders	Folders open and close, single folders are joined into one row, changed files have a mark.
 old.editor.wrap	proven	Wrap lines and choose the language	Alt+Z wraps, a list changes the code colors, a status bar shows line and column.
@@ -789,15 +789,15 @@ t3.files.breadcrumbs	proven	Path with menus	Each part of the path opens a menu w
 t3.files.browse	proven	Browse the files of a thread	Tree of the folder with icons; folders load when opened, ignored files are dimmed; the open folders are remembered.
 t3.files.conflict	proven	Agent changed the file meanwhile	Both texts are kept and you choose: save yours or load the file.
 t3.files.copy-file	proven	Copy a file to the clipboard	Puts the file itself on the clipboard of the computer (desktop app), or its text.
-t3.files.dialog	open	Look at a file over the chat	A file link in the chat opens a dialog with 'Open in panel'; a setting opens the panel every time.
+t3.files.dialog	proven	Look at a file over the chat	A file link in the chat opens a dialog with 'Open in panel'; a setting opens the panel every time.
 t3.files.download	proven	Save a file	Any file can be saved.
 t3.files.drag	proven	Drag a file into the message	Files and folders of the tree become mentions when dropped on the composer.
 t3.files.edit	proven	Edit a file	Editor with syntax colors in the panel; saves by itself.
 t3.files.find	open	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
-t3.files.line-links	open	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
+t3.files.line-links	proven	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
 t3.files.live	proven	Open file follows the disk	An open file and the tree change when an agent writes.
 t3.files.menu	proven	Menu of a file	Open in new tab, open preview, open with an editor, reveal, save, copy file, copy path or relative path, copy mention, add to chat.
-t3.files.outside	open	Read files outside the folder	Files elsewhere on the host open for reading only.
+t3.files.outside	proven	Read files outside the folder	Files elsewhere on the host open for reading only.
 t3.files.quick-open	proven	Open a file by name	mod+p finds files with loose matching, up to 200 results from an index of 25,000 files.
 t3.files.search-contents	proven	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
 t3.files.tabs	proven	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
@@ -1031,7 +1031,7 @@ t3.message.time	proven	Time of each message	Under each message and answer stands
 t3.message.widget	native	Home screen widget row	A widget that an agent saved shows as a row; only the phone app can place it.
 t3.mobile-code.git-sheet	open	Git by phone	Sheets for status, commit with files, branches, worktrees, pull and pull request.
 t3.mobile-code.native-viewers	open	Files with the viewers of the phone	PDF, share sheet, saving pictures to Photos.
-t3.mobile-code.work-on-pr	proven	Start work on a pull request by phone	'Work on PR' starts a thread in a worktree on its branch; comments and drafts can be made on lines.
+t3.mobile-code.work-on-pr	dropped	Start work on a pull request by phone	'Work on PR' starts a thread in a worktree on its branch; comments and drafts can be made on lines.
 t3.mobile.activity-widget	native	Widget with agent activity	iOS widget, small, medium and lock screen: running and waiting agents, marked out of date after 10 minutes.
 t3.mobile.android-live	native	Ongoing notification on Android	Live Updates on Android 16 or an ongoing notification before: agents, state and progress; can stay without alerts.
 t3.mobile.app	proven	App for iPhone, iPad and Android	Store apps with threads, composer, files, review, terminal, browser, devices, issues, pull requests, workflows and all settings.
@@ -1121,7 +1121,7 @@ t3.onboarding.banner-setup	open	Set up from a thread	When the agent of a thread 
 t3.onboarding.import-projects	open	Import projects and old conversations	Finds folders and sessions of Claude Code, Codex and Pi; Git repositories of the last 30 days with 3 or more conversations are chosen; imports up to 200 messages for each of 100 conversations a pass; can be repeated.
 t3.onboarding.welcome	open	First steps on a new install	Shown once on an empty install, again from About: agents, projects, phone. Start is open once one agent is ready; Start without an agent skips.
 t3.open-in.editor-local	proven	Open in an editor on this computer	Folder or file with line in Cursor, VS Code, Insiders, VSCodium, Zed, Trae, Kiro, Devin, Antigravity or a JetBrains program; only installed ones are listed; mod+o takes the favorite.
-t3.open-in.editor-remote	proven	Open in an editor over SSH	For a remote machine a link such as vscode://vscode-remote/ssh-remote+host/path, Zed and JetBrains Gateway opens your own editor there.
+t3.open-in.editor-remote	dropped	Open in an editor over SSH	For a remote machine a link such as vscode://vscode-remote/ssh-remote+host/path, Zed and JetBrains Gateway opens your own editor there.
 t3.open-in.file-manager	native	Show in the file manager	Reveals a file in Finder, Explorer or Files on the host.
 t3.outside.approve-access	open	Approve an outside app with a level	The first connection opens a page to approve: Read only, Supervised, Auto-accept edits, Auto or Full access. Sign-ins last 30 days. Above the granted level everything is refused.
 t3.outside.cli-mcp-url	open	Print the MCP address	t3 mcp url, --json tells whether it goes through T3 Connect.

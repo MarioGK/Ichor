@@ -220,25 +220,16 @@
   // --- What to do with a file ---
 
   const openIn = () => { try { return JSON.parse(desk()?.dataset.openIn ?? '{}') } catch { return {} } }
-  // The link that opens a path on a server in an editor on this computer.
-  function editorLink(way, id, ssh, full, line, folder) {
+  function editorLink(way, id, full, line) {
     const path = full.split('/').map(encodeURIComponent).join('/')
-    const [user, host] = ssh.includes('@') ? ssh.split('@') : ['', ssh]
-    if (ssh === 'here') {
-      if (way === 'code') return `${id}://file${path}${line ? ':' + line : ''}`
-      if (way === 'zed') return `zed://file${path}${line ? ':' + line : ''}`
-      return `${id}://open?${new URLSearchParams({ file: full, ...(line ? { line } : {}) })}`
-    }
-    if (way === 'code') return `${id}://vscode-remote/ssh-remote+${encodeURIComponent(ssh)}${path}${folder ? '?windowId=_blank' : `:${line || 1}:1`}`
-    if (way === 'zed') return `zed://ssh/${user ? encodeURIComponent(user) + '@' : ''}${encodeURIComponent(host)}${path}${line ? ':' + line : ''}`
-    return `jetbrains://gateway/ssh/environment?${new URLSearchParams({ h: host, ...(user ? { u: user } : {}), launchIde: 'true', ideHint: way, projectHint: full })}`
+    if (way === 'code' || way === 'zed') return `${id}://file${path}${line ? ':' + line : ''}`
+    return `${id}://open?${new URLSearchParams({ file: full, ...(line ? { line } : {}) })}`
   }
   async function openWith(editor, path, folder) {
-    const { ssh } = openIn()
     try {
       const full = await ask('where', [], path)
-      const line = noeEdit.line?.() ?? 0
-      const link = editorLink(editor.way, editor.id, ssh, full, folder ? 0 : line, folder)
+      const line = !folder && path === desk()?.dataset.path ? noeEdit.line?.() ?? 0 : 0
+      const link = editorLink(editor.way, editor.id, full, line)
       // The browser asks which program it should start. The page itself stays.
       const a = el('a', { href: link, id: 'noe-open-in' })
       byId('noe-open-in')?.remove()
@@ -251,8 +242,8 @@
   const setUp = () => noe.visit('/settings/files')
   function favorite() {
     if (!desk()) return false
-    const { ssh, editors } = openIn()
-    if (!ssh || !editors?.length) { say('Choose your editors, and write how this server is reached.'); return setUp() }
+    const { editors } = openIn()
+    if (!editors?.length) { say('Choose the editors installed on your computer.'); return setUp() }
     const d = desk(), folder = d.dataset.mode === 'list'
     openWith(editors[0], d.dataset.path, folder)
   }
@@ -299,14 +290,14 @@
   window.noeFileMenu = (at, path, folder) => {
     const own = path === desk()?.dataset.path && !desk().classList.contains('only-tree')
     const outside = path.startsWith('/')
-    const { ssh, editors } = openIn()
+    const { editors } = openIn()
     const items = []
     if (!folder && !own) {
       items.push(['file.open-tab', 'Open in a new tab', async () => { await go('view', path); noe.tabs.keep('file:' + path) }])
       if (PREVIEWS.test(path)) items.push(['file.code', 'Open the code', () => go('read', path)])
     }
     if (!outside) {
-      if (ssh && editors?.length) for (const e of editors) items.push(['file.open-in', 'Open in ' + e.name, () => openWith(e, path, folder)])
+      if (editors?.length) for (const e of editors) items.push(['file.open-in', 'Open in ' + e.name, () => openWith(e, path, folder)])
       else items.push(['file.set-up', 'Open in an editor…', setUp])
       if (own) items.push(['file.reveal', 'Show in the tree', () => { reveal(path); remember(); go('list', above(path).join('/')) }])
     }

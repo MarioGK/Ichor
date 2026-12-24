@@ -1,5 +1,5 @@
 /* Moving in a thread: the bar to find something, the way to the end, long messages. */
-.find-bar { position: absolute; top: 60px; right: 22px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); box-shadow: 0 8px 28px var(--shade-soft); max-width: calc(100% - 32px); }
+.find-bar { align-self: flex-end; margin: 6px 16px 0; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); max-width: calc(100% - 32px); }
 .find-bar[hidden], .to-end[hidden] { display: none; }
 /* On a phone the bar is as wide as the messages, so they begin below it. */
 @media (max-width: 760px) { #main:has(.find-bar:not([hidden])) #scroll { margin-top: 56px; } }

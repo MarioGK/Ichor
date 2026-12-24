@@ -322,7 +322,6 @@ priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click("pull-review.save")?
     b.see("Is this row for roses?", ".pr-thread")?
     fj.wait_for("bob", "/repos/bob/garden/pulls/1/reviews", "One question from my phone.")?
-    b.proves("t3.mobile-code.work-on-pr")
     b.size(1280, 800)?
 
     b.step("Work that was not committed keeps it from the newest commit, and Noe says so")?

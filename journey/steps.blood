@@ -52,7 +52,7 @@ pub fn all_parts() -> Vec<str> {
         "tools",
         "cli", "apps", "outside",
         "terminal",
-        "editor", "editing", "finding", "filelinks", "previews", "papers",
+        "editor", "editing", "finding", "filelinks", "previews", "papers", "filegit",
         "browserx",
         "git",
         "gitwork",
@@ -493,6 +493,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "previews" => {
             b.feature("Previews")
             let done = try previews_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "filegit" => {
+            b.feature("Git on a phone")
+            let done = try filegit_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "papers" => {
