@@ -5,6 +5,7 @@ namespace journey
 pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    look_ground(mut b, mut w)?
     b.end_feature(.Ok(()))
     b.feature("Mode and contrast")
     let done0 = try look_mode_steps(mut b, w)
@@ -128,7 +129,7 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.set_time("look.glass", "60")?
     b.wait_for("a dialog that is not solid", "(c => /[/,] ?0?\\.6\\)$/.test(c))(getComputedStyle(document.querySelector('.dialog')).backgroundColor)")?
     b.wait_for("from 40 to 100", "document.querySelector('[data-c=\"look.glass\"]').min === '40' && document.querySelector('[data-c=\"look.glass\"]').max === '100'")?
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
     b.wait_for("menus and the composer too", "['.menu', '.composer'].every(n => /[/,] ?0?\\.6\\)$/.test(getComputedStyle(document.querySelector(n)).backgroundColor))")?
     b.open("${w.origin}/settings/look")?
     b.set_time("look.glass", "100")?
@@ -168,7 +169,7 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.set_time("terminal.size", "20")?
     b.wait_for("the terminal no longer follows code", "!document.querySelector('#look-style').textContent.includes('--screen-size')")?
     b.wait_for("the terminal has its own", "fetch('/settings/terminal').then(r => r.text()).then(t => t.includes('Liberation Mono') && t.includes('value=\"20\"'))")?
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
     style_is(mut b, "the composer has its size", "noe-editor", "fontSize", "18px")?
     b.wait_for("and its font", "getComputedStyle(document.querySelector('noe-editor')).fontFamily.startsWith('\"DejaVu Serif\"')")?
     b.open("${w.origin}/settings/look")?
@@ -441,6 +442,9 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.wait_for("no mark at all", "getComputedStyle(document.querySelector('.side-head')).backgroundImage === 'none' && !document.querySelector('.stage-mark').checkVisibility()")?
     b.choose("look.stage", "Colors")?
     b.proves("t3.appearance.environment-badge")
+    w.brain_env = []
+    b.open("about:blank")?
+    w.restart_brain()?
 }
 
 /// Switches the deletion of old tool calls on or off, whatever it was, and waits until Noe keeps it.
@@ -457,15 +461,8 @@ priv const LOOK_LINE: str = "let tides = harbour.read_all_the_tides_of_the_year(
 /// Waits until Noe has every choice of the look. A choice by arrow keys waits a moment for the next key.
 pub fn look_kept(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the choice is kept", "!noe.look.busy()")? }
 
-/// Sets one choice on the page Appearance and goes back to the thread.
-priv fn with_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/settings/look")?
-    if option.is_empty() { b.click(name)? } else { b.choose(name, option)? }
-    look_kept(mut b)?
-    b.open("${w.origin}/t/$LOOK_THREAD")?
-}
-
-priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+/// The thread that most steps look at.
+priv fn look_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A thread with code, a page and an answer")?
     w.brain_env = []
     b.open("about:blank")?
@@ -483,8 +480,19 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     w.start_brain()?
     b.open("${w.origin}/t/$LOOK_THREAD")?
     b.see("The same.", "#turns")?
+}
 
+/// Sets one choice on the page Appearance and goes back to the thread.
+priv fn with_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/look")?
+    if option.is_empty() { b.click(name)? } else { b.choose(name, option)? }
+    look_kept(mut b)?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+}
+
+priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("When each message was written, in the zone of the browser and on the clock of the person")?
+    let at = brain.now() - 3 * 86_400_000
     let clock = "(n => { const t = document.querySelector(n); return new Date(Number(t.dataset.at)) })('#i-it_0190bbbbbbbb0000000005 .said-at')"
     b.wait_for("the hour of now", "document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent === $clock.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })")?
     b.wait_for("a day for older ones", "document.querySelector('#i-it_0190bbbbbbbb0000000002 .said-at').textContent.includes(new Date($at).toLocaleDateString('en', { month: 'short' }))")?
@@ -656,7 +664,7 @@ priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.language.formats")
 }
 
-/// The composer remembers the last model, so it is only chosen when it is another one.
+/// A thread remembers its model, so it is only chosen when it is another one.
 priv fn take_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     if b.value("composer.model")? != model { b.choose("composer.model", model)? }
 }
@@ -664,10 +672,10 @@ priv fn take_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
 priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A model changes the look when a person asks for it")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
     take_model(mut b, model)?
     b.fill("composer.text", "Give Noe itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 180_000
     token_is(mut b, "bg", "#002b36")?
     b.patience_ms = 15_000
@@ -678,13 +686,13 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.proves("t3.appearance.theme-agent")
 
     b.step("The effort of the model as bars")?
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
     take_model(mut b, model)?
     if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
     b.wait_for("a word usually", "document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('High')")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As bars")?
-    b.open("${w.origin}/")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
     take_model(mut b, model)?
     if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
     b.wait_for("as many bars as the effort has steps", "(m => m.querySelectorAll('rect').length === [...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].filter(b=>!['none','ultra','persistent','max'].includes(b.value)).length && m.querySelector('rect[opacity=\"1\"]') && !m.innerText.includes('High'))(document.querySelector('[data-c=\"composer.effort\"]'))")?
