@@ -53,6 +53,11 @@ pub fn World.go_on_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
 
 pub fn World.goes_on(w: World, host: str) -> bool { w.pref_or(.Host(host.clone()), "go-on", "on") == "on" }
 
+pub fn World.restart_default(w: World, workspace: str, host: str) -> bool {
+    let base = w.pref_or(.Workspace(workspace.clone()), "go-on", "on")
+    w.pref_or(.Host(host.clone()), "go-on", base) == "on"
+}
+
 priv fn World.can_continue(w: World, t: Thread, host: str) -> bool {
     if t.is_archived() || t.is_asleep() || t.settled || t.state == .Asking || !t.turn.is_empty() || t.hush == .Stopped || !w.open_asks(t.id).is_empty() { return false }
     if !t.project.is_empty() {
@@ -61,7 +66,7 @@ priv fn World.can_continue(w: World, t: Thread, host: str) -> bool {
         let override = w.pref(.Project(t.project.clone()), "go-on")
         if !override.is_empty() { return override == "on" }
     }
-    w.goes_on(host)
+    w.restart_default(t.workspace, host)
 }
 
 /// After the end of a turn that its server cut off.
@@ -123,5 +128,5 @@ pub fn World.draw_go_on(w: World, mut h: http.HtmlBuf, host: str) {
 
 pub fn World.switch_go_on(mut w: World, host: str) needs { store.Db } {
     let on = w.goes_on(host)
-    w.set_pref(.Host(host.clone()), "go-on", if on { "off" } else { "" })
+    w.set_pref(.Host(host.clone()), "go-on", if on { "off" } else { "on" })
 }

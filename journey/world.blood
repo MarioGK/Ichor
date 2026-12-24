@@ -724,6 +724,7 @@ priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fau
             w.write("$role/.pi/agent/models.json", "{\"providers\":{\"anthropic\":{\"baseUrl\":${std.json.encode(url)},\"apiKey\":\"$$ANTHROPIC_AUTH_TOKEN\"}}}")?
         }
     } }
+    if std.sys.Env.var_non_empty("NOE_JOURNEY_GATEWAY_ONLY").is_some() { return }
     for (provider, name, model, from, to) in known {
         if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }

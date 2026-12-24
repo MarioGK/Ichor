@@ -59,7 +59,7 @@ if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
 fi
 if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
-if [[ -z ${NOE_SKIP_MODELS:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
+if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")
 export NOE_JOURNEY
 exec blood test journey --show-output

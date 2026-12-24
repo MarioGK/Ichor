@@ -84,6 +84,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+    b.end_feature(.Ok(()))
+    b.feature("Interrupted work")
+    ops_live_steps(mut b, mut w)?
 }
 
 priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -133,6 +136,8 @@ priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("settings.preferences", .Page("/settings/preferences"))?
     b.see("Continue after restart: On")?
     b.see("Built-in default: On")?
+    b.click_for("scope.layers", .Gone("Built-in default: On"))?
+    b.click_for("scope.layers", .Text("Workspace settings.json: on"))?
     b.pick("scope.project", "Coast · off", .Page("/p/pr_"))?
     b.click_for("project.edit", .Text("Use the server setting"))?
     if b.value("project.resume")? != "off" { fail Fault.Wrong("Wrong override on project page") }
@@ -166,12 +171,19 @@ priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Inland · off")?
     b.see("Coast · off")?
     b.click_and_answer("scope.all", true, .Text("No project overrides."))?
+    b.fill("preferences.json", "{\"continueAfterRestart\":false}")?
+    b.click_for("preferences.save", .Text("Workspace settings.json: off"))?
+    b.see("Continue after restart: On")?
+    b.click_for("scope.inherit", .Text("Continue after restart: Off"))?
+    b.see("Work server · default (off)")?
+    b.proves("t3.settings.inheritance")
     b.step("Import settings, keep unknown keys, reject broken JSON and download only changes")?
     let file = "${w.folder}/incoming.json"
     std.sys.write_text(file, "{\"timeZone\":\"UTC\",\"tidyHour\":8,\"quietDays\":21,\"future\":{\"show\":true}}") catch { _ => fail Fault.Wrong("Cannot prepare workspace settings") }
     b.attach("preferences.import", [file])?
     b.see("Review the changes")?
     b.click_for("preferences.save", .Text("Applied settings.json"))?
+    b.see("Continue after restart: On")?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? != "8" { fail Fault.Wrong("The imported workspace setting was not applied") }
     b.fill("settings.hour", "9")?
@@ -220,6 +232,7 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.pick("settings.reset", "Font of the composer", .Any)?
     if !b.value("reading.font")?.is_empty() || b.value("reading.width")? != "wide" { fail Fault.Wrong("A single reset changed the wrong field") }
     b.click_and_answer("settings.restore", false, .Any)?
+    if !b.asked.any({ text => text.contains("Restore defaults") && text.contains("Width of the chat") && !text.contains("Font of the composer") }) { fail Fault.Wrong("The reset dialog did not name only changed fields") }
     if b.value("reading.width")? != "wide" { fail Fault.Wrong("Cancelled reset changed the width") }
     b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
     b.open("${w.origin}/settings/reading")?
@@ -231,6 +244,7 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_and_answer("settings.restore", true, .Text("Settings saved."))?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? != "3" { fail Fault.Wrong("General settings did not return to the default hour") }
+    b.proves("t3.settings.reset")
 }
 
 priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -418,6 +432,8 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("/sample", "#ops-logs")?
     b.gone("backup.create", "#ops-logs")?
     b.click_for("logs.all", .Text("backup.create"))?
+    if w.direct(.Nobody, .Get, "/api/diagnostics/logs")?.status != 401 { fail Fault.Wrong("Anonymous access to the operations log") }
+    b.proves("t3.diagnostics.page")
 }
 
 priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -635,7 +651,7 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     defer { let _ = try std.sys.Fs.remove(file) }
     let denied = w.direct(by_token(token), .Get, "/settings/secrets")?
     if denied.status != 403 { fail Fault.Wrong("Maintenance access should not open the vault") }
-    for path in ["/settings/diagnostics", "/api/diagnostics/logs", "/api/diagnostics/files"] {
+    for path in ["/settings/diagnostics", "/settings/diagnostics/ho_workers", "/settings/exports/ho_workers", "/api/diagnostics/logs", "/api/diagnostics/files"] {
         if w.direct(by_token(token), .Get, path)?.status != 403 { fail Fault.Wrong("Maintenance access should not open $path") }
     }
     let created = ops_command(w, ["backup", "create"])?

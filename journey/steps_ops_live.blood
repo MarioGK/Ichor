@@ -1,0 +1,64 @@
+namespace journey
+
+/// Observe the command's actual side effect in the real worker's isolated
+/// scratch directory. The model never receives the test's filesystem path.
+pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Queue a real message while the worker is paused, restart the brain and resume dispatch")?
+    let model = "claude/${w.model(.Claude)?}"
+    let normal = b.patience_ms
+    b.patience_ms = 120_000
+    defer { b.patience_ms = normal }
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    if b.value("composer.model")? != model { fail Fault.Wrong("The selected model does not match the approved one") }
+    b.fill("composer.text", "Reply with only the word lighthouse.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let address = b.where()?
+    b.see("Waiting for a server", "#head")?
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    b.open(address)?
+    b.wait_for("queued message answered after restart", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
+    b.gone("Stop", "#head")?
+    b.proves("old.ops.stuck-work")
+
+    b.step("A running command moves into Working, leaves when disabled and survives a brain restart exactly once")?
+    b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 18. When it finishes, reply only with the word coral.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 18", "item.command")?
+    let id = b.read("location.pathname.split('/')[2]")?
+    let marker = "${w.folder}/workers/data/scratch/$id/marker.txt"
+    let end = ticks() + 12_000
+    while (std.sys.Fs.read_text(marker) ?? "") != "x" { if ticks() > end { fail Fault.Wrong("The worker did not start the command") }; nap(100) }
+    b.open(address)?
+    let selector = "document.querySelector('#side [data-part=working] [data-thread=\"$id\"]')"
+    b.wait_for("working by default", selector)?
+    b.click_for("side.view", .Text("Working in a section of its own"))?
+    b.click_for("side.working", .Sends("/side/set/working/off"))?
+    b.wait_for("the running thread returns to the list", "!$selector && document.querySelector('#side [data-thread=\"$id\"]')")?
+    b.press("Escape")?
+    b.click_for("side.view", .Text("Working in a section of its own"))?
+    b.click_for("side.working", .Sends("/side/set/working/"))?
+    b.wait_for("the same thread is working", selector)?
+    b.proves("t3.settings.working-section")
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open(address)?
+    b.wait_for("answer from the original worker", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='coral')")?
+    b.gone("Stop", "#head")?
+    if (std.sys.Fs.read_text(marker) ?? "") != "x" { fail Fault.Wrong("The command ran twice") }
+
+    b.step("A worker interrupted during a command resumes the same conversation when it returns")?
+    b.fill("composer.text", "Run the command sleep 15. When done, reply with only the word dune. If interrupted before answering, just answer on resumption.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 15", "item.command")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.see("The model goes on where it stopped.", "#turns")?
+    b.wait_for("answer after the worker returned", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='dune')")?
+    b.proves("old.ops.restart-worker")
+}
