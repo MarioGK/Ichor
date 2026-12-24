@@ -95,6 +95,7 @@ fn BrowserState.hold(mut s: BrowserState, thread: str, on: bool) {
     let .Some(i) = s.space_at(thread) else { return }
     if s.spaces[i].held == on { return }
     s.spaces[i].held = on
+    if on { s.discard_recording(thread) }
     s.spaces[i].news.push(if on { "A person took the browser over." } else { "A person used the browser and gave it back. The page can be another one now." })
 }
 

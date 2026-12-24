@@ -92,7 +92,7 @@ pub fn with_browser_tools(bridge: Bridge, tools: str) -> str {
     if bridge.browser.is_empty() || list.len() < 3 || !list.ends_with("]") { return list }
     let own: Vec<str> = [
         BrowserOpen.entry(), BrowserRead.entry(), BrowserAct.entry(), BrowserWait.entry(), BrowserRun.entry(), BrowserLog.entry(),
-        BrowserPicture.entry(), BrowserWindow.entry(), HtmlPreview.entry(),
+        BrowserPicture.entry(), BrowserWindow.entry(), BrowserRecord.entry(), HtmlPreview.entry(),
     ]
     "${list[0..list.len() - 1]},${std.text.join(own, ",")}]"
 }
@@ -228,6 +228,7 @@ fn browser_args<T: std.Json>(args: str) -> T fails { Refused } {
 fn use_browser(crew: Crew, seat: BrowserSeat, name: str, args: str) -> BrowserSaid needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let thread = seat.thread.clone()
     match name {
+        "browser_record" => browser_record(crew, seat, browser_args<BrowserRecord>(args)?)?
         "browser_document" | "html_preview" => html_tool(crew.browsers, seat, name, browser_args<HtmlPreview>(args)?)?
         "browser_open" => {
             let a = browser_args<BrowserOpen>(args)?

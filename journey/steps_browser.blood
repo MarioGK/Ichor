@@ -43,6 +43,7 @@ pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let done = try {
         server.wait_for_port(port, 30_000)?
         model_browses(mut b, model, port)?
+        tool_record_steps(mut b, w)?
         person_browses(mut b, w, port)?
         app_browses(mut b, w, caddy, pages)?
         preview_tool_steps(mut b, w, model, port)?

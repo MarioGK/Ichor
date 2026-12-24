@@ -595,6 +595,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/p")?
     b.fill("project.name", "Grove")?
     b.fill("project.url", repo)?
+    b.fill("project.setup", "echo READY47 > setup-proof")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let starter = queue_start(mut b, w, model, "Call the tool launch_threads once, with wake true and these three threads, all with the model $model. First: title \"Pine thread\", project none, task \"Reply only with the word PINE.\" Second: title \"Side thread\", project Grove, base side, task \"Run the shell command: cat side.txt. Then reply only with what it printed.\" Third: title \"Pull thread\", project Grove, pull_request 7, task \"Fetch it, then run the shell command: git show FETCH_HEAD:pulled.txt. Then reply only with what it printed.\" Then reply only with the word LAUNCHED and end your turn. When you hear that they are done, reply only with the word FINE.")?
     queue_later(mut b, "LAUNCHED", "#turns .it .md")?

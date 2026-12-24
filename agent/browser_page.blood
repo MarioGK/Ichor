@@ -168,6 +168,7 @@ pub fn Browsers.close_space(b: Browsers, setup: Setup, thread: str) needs { std.
 }
 
 fn BrowserState.drop_space(mut s: BrowserState, thread: str) -> str needs { std.sys.Clock } {
+    s.discard_recording(thread)
     let .Some(i) = s.space_at(thread) else { return "" }
     let context = s.spaces[i].context.clone()
     s.spaces.retain({ x => x.thread != thread })
@@ -371,5 +372,10 @@ pub fn Browsers.picture(b: Browsers, session: str, quality: u64, area: str, limi
 }
 
 // These change lists inside the lock. The compiler does not take a callback inside of the callback of a lock.
-pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) { s.seats.retain({ x => x.turn != turn }) }
+pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) {
+    for thread in s.recordings.keys() {
+        if s.recordings.get_view(thread) is .Some(r) && r.turn == turn { s.discard_recording(thread) }
+    }
+    s.seats.retain({ x => x.turn != turn })
+}
 pub fn BrowserState.leave_space(mut s: BrowserState, thread: str) { s.spaces.retain({ x => x.thread != thread }) }

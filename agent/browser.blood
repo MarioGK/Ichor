@@ -48,6 +48,7 @@ pub struct BrowserState {
     pub replies: Vec<str> = [],
     pub spaces: Vec<Space> = [],
     pub seats: Vec<BrowserSeat> = [],
+    pub recordings: Map<str, BrowserRecording> = Map.new(),
     /// Threads that a person looks at.
     pub watches: Map<str, BrowserWatch> = Map.new(),
     /// Names under which Noe itself can be reached.
@@ -305,6 +306,7 @@ fn BrowserState.ended(mut s: BrowserState, why: str) {
     s.waiting = Set.new()
     s.answers = Map.new()
     s.replies = []
+    s.recordings = Map.new()
     s.spaces = []
 }
 
@@ -497,6 +499,7 @@ fn BrowserState.hear(mut s: BrowserState, method: str, session: str, p: std.json
     }
     let .Some((i, k)) = s.session_at(session) else { return }
     match method {
+        "Page.screencastFrame" => s.record_frame(s.spaces[i].thread.clone(), session, p)?
         "Page.frameStartedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = true }
         "Page.frameStoppedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = false }
         "Page.frameNavigated" => {

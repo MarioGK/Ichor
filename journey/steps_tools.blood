@@ -101,9 +101,11 @@ pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault
     b.step("Open Noe and wait for the worker to offer Antigravity")?
     b.enter(w)?
     let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open("${w.origin}/fleet")?
+    queue_until(mut b, "the worker offers Antigravity", "[...document.querySelectorAll('#fleet .card .offer')].some(x => x.innerText.includes('Antigravity') && x.querySelector('.dot.good'))")?
     b.open(w.origin)?
-    queue_until(mut b, "the low-tier model is offered", "document.querySelector('[data-c=\"composer.model\"] option[value=\"$model\"]:enabled') !== null")?
-    model
+    if !b.read("document.querySelector('[data-c=\"composer.model\"] option[value=\"$model\"]')?.value ?? ''")?.is_empty() { return model }
+    fail Fault.Missing("The worker does not offer $model.")
 }
 
 priv fn tool_heard(mut b: Browser, text: str) needs { Drive } fails { Fault } {
@@ -127,6 +129,34 @@ pub fn tool_checkout_steps(mut b: Browser, model: str) needs { Drive } fails { F
         b.open(parent)?
     }
     b.proves("t3.tools.delegate-worktree")
+    b.step("A shared thread switches to a clean branch after its last call and runs project setup again")?
+    b.fill("composer.text", "Use launch_threads to start one new top-level thread titled Orchard branch with model $model and checkout shared. Give it this exact task: Find worktree via t3_tool_search and use tool_call for status, list and then handoff to branch berry-picking from base side with instructions 'Run git branch --show-current, cat side.txt, cat setup-proof and test ! -e ripeness.txt && echo CLEAN. Then call the worktree tool for status and reply only BRANCHED.' End the first turn after handoff. Reply here only LAUNCHEDBRANCH.")?
+    b.press("Enter")?
+    queue_later(mut b, "LAUNCHEDBRANCH", "#turns .it .md")?
+    b.pick("about.open", "Orchard branch", .Page("/t/th_"))?
+    queue_later(mut b, "BRANCHED", "#turns .it .md")?
+    tool_heard(mut b, "Shared with th_")?
+    tool_heard(mut b, "trees/th_")?
+    tool_heard(mut b, "Own worktree:")?
+    b.wait_for("a second turn on the new, prepared checkout", "document.querySelectorAll('#turns .turn').length >= 2 && ['berry-picking','HAZEL','READY47','CLEAN'].every(t=>[...document.querySelectorAll('#turns .turn:last-of-type details')].some(row=>row.textContent.includes(t)))")?
+    b.proves("t3.tools.worktree")
+}
+
+pub fn tool_record_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Record the guest book tab and save a bounded WebM file on the worker")?
+    let id = b.read("location.pathname.split('/').pop()")?
+    b.fill("composer.text", "Use only Noe browser tools. Call browser_record action start. Use browser_run to set document.body.style.backgroundColor='orange'. Call browser_wait seconds 1. Call browser_record action stop. Restore the background color with browser_run. Reply only FILMED.")?
+    b.press("Enter")?
+    queue_later(mut b, "FILMED", "#turns .it .md")?
+    tool_heard(mut b, "Recording this tab.")?
+    let folder = "${w.folder}/workers/data/browser/threads/$id/recordings"
+    let files = std.sys.Fs.list(folder) ?? []
+    if files.len() != 1 || !files[0].name.ends_with(".webm") { fail Fault.Wrong("The worker did not save one WebM file.") }
+    let path = "$folder/${files[0].name}"
+    let bytes = std.sys.Fs.read(path) ?? []
+    if bytes.len() < 256 || bytes.len() > 50 * 1024 * 1024 || std.bytes.find(bytes, 0, bytes.len(), b"webm") > 80 || std.bytes.find(bytes, 0, bytes.len(), b"V_VP8") == bytes.len() { fail Fault.Wrong("The recording has no VP8 video stream or exceeds the size limit.") }
+    tool_heard(mut b, "Saved ${bytes.len()} bytes to $path")?
+    b.proves("t3.tools.preview-recording")
 }
 
 /// Reuse the browser part's real Caddy pages. The marker is calculated by the page, not the model.

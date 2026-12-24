@@ -1,0 +1,118 @@
+/// Chromium encodes the tab on the worker. The recorder lives in its own disposable context so a
+/// navigation cannot end the recording or expose frames to the page. Only the file path goes back.
+namespace agent
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "browser_record", about: "Start recording the front tab. Stop in this turn to save a silent WebM file up to 50 MiB. Taking over discards it.")
+pub struct BrowserRecord { @kit.Args(required: true, choices: "start|stop") pub action: str = "" }
+
+pub struct BrowserRecording { pub turn: str, pub source: str, pub context: str, pub encoder: str, pub next: u64 = 0 }
+
+priv const RECORD_LIMIT: u64 = 50 * 1024 * 1024
+priv const RECORD_INIT: str = r#"(() => {
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    let recorder, pending = Promise.resolve(), bytes = 0, parts = [], file;
+    window.paint = data => pending = pending.then(async () => {
+        if (file || bytes > 52428800) return;
+        const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode();
+        if (!recorder) {
+            canvas.width = image.width; canvas.height = image.height;
+            recorder = new MediaRecorder(canvas.captureStream(12), {mimeType:'video/webm;codecs=vp8', videoBitsPerSecond:1500000});
+            recorder.ondataavailable = e => {
+                bytes += e.data.size;
+                if (bytes <= 52428800) parts.push(e.data);
+                else if (recorder.state === 'recording') recorder.stop();
+            };
+            recorder.start(500);
+        }
+        ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    });
+    window.finish = async () => {
+        await pending;
+        if (!recorder) throw Error('No frames captured.');
+        if (recorder.state === 'recording') await new Promise(resolve => {recorder.onstop=resolve; recorder.stop()});
+        file = new Blob(parts); parts = []; return bytes;
+    };
+    window.chunk = async at => {
+        const data = new Uint8Array(await file.slice(at,at+262144).arrayBuffer());
+        let text=''; for(let i=0; i<data.length; i+=8192) text+=String.fromCharCode(...data.subarray(i,i+8192));
+        return btoa(text);
+    };
+})()"#
+
+priv fn record_params(code: str) -> str { "{\"expression\":${std.json.encode(code)},\"returnByValue\":true,\"awaitPromise\":true}" }
+
+priv fn Browsers.record_eval(b: Browsers, session: str, code: str) -> str needs { std.sys.Clock } fails { Refused } {
+    let (value, why) = browser_value(b.call(session, "Runtime.evaluate", record_params(code))?)
+    if !why.is_empty() { fail Refused { text: why } }
+    value
+}
+
+pub fn BrowserState.record_frame(mut s: BrowserState, thread: str, session: str, p: std.json.Cursor) needs { std.sys.Clock } fails { std.json.Bad } {
+    let number = p.field("sessionId")?.as_u64()?
+    s.replies.push(browser_line(s.new_id(), session, "Page.screencastFrameAck", "{\"sessionId\":$number}"))
+    let .Some(r) = s.recordings.get_cloned(thread) else { return }
+    let at = browser_now()
+    if r.source != session || at < r.next { return }
+    let data = p.field("data")?.as_str()?
+    s.replies.push(browser_line(s.new_id(), r.encoder, "Runtime.evaluate", record_params("paint(${std.json.encode(data)})")))
+    r.next = at + 80
+    s.recordings.insert(thread.clone(), r)
+}
+
+pub fn BrowserState.discard_recording(mut s: BrowserState, thread: str) {
+    let .Some(r) = s.recordings.remove(thread) else { return }
+    s.replies.push(browser_line(s.new_id(), r.source, "Page.stopScreencast", "{}"))
+    s.replies.push(browser_line(s.new_id(), "", "Target.disposeBrowserContext", "{\"browserContextId\":${std.json.encode(r.context)}}"))
+}
+
+pub fn browser_record(crew: Crew, seat: BrowserSeat, a: BrowserRecord) -> BrowserSaid needs { std.sys.Clock, std.sys.Fs } fails { Refused } {
+    let b: view Browsers = crew.browsers
+    if !seat.local_documents { fail Refused { text: "Recording needs full permission and file access." } }
+    if a.action == "stop" { return save_recording(crew, seat)? }
+    if a.action != "start" { fail Refused { text: "Choose start or stop." } }
+    let f = b.front(seat.thread)?
+    let context = browser_word(b.call("", "Target.createBrowserContext", "{}")?, "browserContextId")?
+    errdefer b.cast("", "Target.disposeBrowserContext", "{\"browserContextId\":${std.json.encode(context)}}")
+    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)},\"background\":true}")?, "targetId")?
+    let encoder = browser_word(b.call("", "Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?, "sessionId")?
+    let _ = b.record_eval(encoder, RECORD_INIT)?
+    let first = b.picture(f.session, 75, "", 8_000)?
+    let _ = b.record_eval(encoder, "paint(${std.json.encode(first)})")?
+    let accepted = b.state.with({ mut s =>
+        if s.recordings.contains(seat.thread) || !s.seats.any({ x => x.turn == seat.turn }) || !s.spaces.any({ x => x.thread == seat.thread && !x.held }) { false }
+        else {
+            s.recordings.insert(seat.thread.clone(), BrowserRecording { turn: seat.turn.clone(), context: context.clone(), source: f.session.clone(), encoder: encoder.clone() })
+            true
+        }
+    })
+    if !accepted { fail Refused { text: "A recording is active or this tab is no longer available." } }
+    let _ = b.call(f.session, "Page.startScreencast", r#"{"format":"jpeg","quality":75,"maxWidth":1600,"maxHeight":1200}"#) catch {
+        e => { b.state.with { mut s => s.discard_recording(seat.thread) }; fail e }
+    }
+    BrowserSaid { text: "Recording this tab. Stop before ending the turn." }
+}
+
+priv fn save_recording(crew: Crew, seat: BrowserSeat) -> BrowserSaid needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let b: view Browsers = crew.browsers
+    let .Some(r) = b.state.with({ mut s => s.recordings.remove(seat.thread) }) else { fail Refused { text: "No recording is active." } }
+    defer b.cast("", "Target.disposeBrowserContext", "{\"browserContextId\":${std.json.encode(r.context)}}")
+    b.cast(r.source, "Page.stopScreencast", "{}")
+    let size = std.num.parse_u64(b.record_eval(r.encoder, "finish()")?) ?? 0
+    if size == 0 || size > RECORD_LIMIT { fail Refused { text: "The recording was empty or exceeded 50 MiB." } }
+    let folder = "${browser_folder(crew.setup, seat.thread)}/recordings"
+    make_folder(folder)?
+    let path = "$folder/${seat.turn}-${wall_ms()}.webm"
+    let fd = std.sys.Fs.open(path, .CreateNew) catch { e => fail refused(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { let _ = try std.sys.Fs.remove(path) }
+    let at: u64 = 0
+    while at < size {
+        let data = std.json.decode<str>(b.record_eval(r.encoder, "chunk($at)")?) ?? ""
+        let bytes = std.enc.base64_decode_vec(data, .Standard) ?? []
+        if bytes.is_empty() || bytes.len() > size - at { fail Refused { text: "The recording is incomplete." } }
+        std.sys.Fs.write_all(fd, bytes) catch { e => fail refused(e) }
+        at += bytes.len()
+    }
+    BrowserSaid { text: "Saved $size bytes to $path" }
+}
