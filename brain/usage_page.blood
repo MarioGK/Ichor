@@ -42,6 +42,40 @@ priv struct UsageSums {
     nameless: Map<str, CostSum>,
 }
 
+priv fn empty_usage() -> UsageSums { UsageSums { sum: CostSum {}, before: CostSum {}, bars: Map.new(), models: Map.new(), providers: Map.new(), bots: Map.new(), projects: Map.new(), speeds: Map.new(), slots: [], sessions: Set.new(), nameless: Map.new() } }
+
+/// The fleet table compares Noe with programs whose expenses were reported separately.
+priv fn World.usage_charges(w: World, mut h: http.HtmlBuf, q: Req, all: bool) needs { std.sys.Clock } {
+    let threads = w.usage_threads(q, all)
+    let total = CostSum {}
+    for id in threads.items_view() { total.add(w.thread_cost(id)) }
+    let today = now() / 86_400_000
+    let days: Vec<u64> = []
+    for _ in 0..30 { days.push(0) }
+    w.turns.rows.for_each({ _, t =>
+        let day = t.ended / 86_400_000
+        if threads.contains(t.thread) && day <= today && today - day < 30 { days[29 - (today - day)] += w.tally_turn(t).micros }
+    })
+    w.draw_charges(mut h, q.workspace, days[29], sum_of_days(days, 0, 30), total, all)
+    let others = w.charges_by_day(q.workspace, all)
+    if sum_of_days(others, 0, 30) == 0 { return }
+    let chart = empty_usage()
+    let own: Vec<CostSum> = []
+    let extra: Vec<CostSum> = []
+    for i in 0..30 {
+        own.push(CostSum { micros: days[i] })
+        extra.push(CostSum { micros: others[i] })
+        days[i] += others[i]
+        chart.slots.push(CostSum { micros: days[i] })
+    }
+    chart.bars.insert("Noe", own)
+    chart.bars.insert("Other programs", extra)
+    kit.card(mut h, "All programs", "Noe and the charges above, by day in UTC")
+    kit.say(mut h, "muted small num trend", trend_words(sum_of_days(days, 23, 30), sum_of_days(days, 16, 23)))
+    draw_stack(mut h, "Cost in the last 30 days", chart, true, 30)
+    kit.end(mut h)
+}
+
 /// The first bar begins here, and each one is as long as `slot`. A day begins at midnight in UTC, an hour at its start.
 priv fn slots_of(days: u64, at: u64) -> (u64, u64, u64) {
     if days == 1 { (at / 3_600_000 * 3_600_000 - 23 * 3_600_000, 3_600_000, 24) } else { (at / 86_400_000 * 86_400_000 - (days - 1) * 86_400_000, 86_400_000, days) }
@@ -56,7 +90,7 @@ priv fn World.usage_threads(w: World, q: Req, all: bool) -> Set<str> {
 priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { std.sys.Clock } {
     let threads = w.usage_threads(q, v.all)
     let (from, slot, count) = slots_of(v.days, now())
-    let s = UsageSums { sum: CostSum {}, before: CostSum {}, bars: Map.new(), models: Map.new(), providers: Map.new(), bots: Map.new(), projects: Map.new(), speeds: Map.new(), slots: [], sessions: Set.new(), nameless: Map.new() }
+    let s = empty_usage()
     for _ in 0..count { s.slots.push(CostSum {}) }
     let empty = s.slots.clone()
     let long = slot * count
@@ -167,11 +201,11 @@ priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageVie
     if !v.model.is_empty() { w.draw_one_model(mut h, v, s, period) }
     kit.div(mut h, "tiles")
     if cost {
-        usage_tile(mut h, "Cost", if s.sum.micros > 0 { money(s.sum.micros) } else { "$$0" }, trend_words(s.sum.micros, s.before.micros, v.days))
+        usage_tile(mut h, "Cost", if s.sum.micros > 0 { money(s.sum.micros) } else { "$$0" }, usage_trend(s.sum.micros, s.before.micros, v.days))
         usage_tile(mut h, "Saved by the cache", if s.sum.saved == 0 && s.sum.unsaved > 0 { "Unavailable" } else { money(s.sum.saved) }, if s.sum.unsaved > 0 && s.sum.saved > 0 { "Without ${kit.tokens(s.sum.unsaved)} tokens that have no price" } else { "Against the full price of input" })
         usage_tile(mut h, "Premium", money(s.sum.premium), "Surcharge for Fast and Ultrafast")
     } else {
-        usage_tile(mut h, "Processed", kit.tokens(s.sum.tokens()), trend_words(s.sum.tokens(), s.before.tokens(), v.days))
+        usage_tile(mut h, "Processed", kit.tokens(s.sum.tokens()), usage_trend(s.sum.tokens(), s.before.tokens(), v.days))
         usage_tile(mut h, "From the cache", kit.tokens(s.sum.cached), if s.sum.input + s.sum.cached > 0 { "${s.sum.cached * 100 / (s.sum.input + s.sum.cached)}% of the input" } else { "" })
         usage_tile(mut h, "Read anew", kit.tokens(s.sum.input), "Input without the cache")
         usage_tile(mut h, "Output", kit.tokens(s.sum.output), if s.sum.thinking > 0 { "${kit.tokens(s.sum.thinking)} of it thinking" } else { "" })
@@ -210,6 +244,7 @@ priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageVie
     if s.speeds.len() > 1 || !v.model.is_empty() { share_bars(mut h, "Speeds", s.speeds, cost, s.sum, false) }
     share_bars(mut h, "Bots", s.bots, cost, s.sum, false)
     share_bars(mut h, "Projects", s.projects, cost, s.sum, false)
+    if cost && v.model.is_empty() && (!v.all || w.in_all(q.user)) { w.usage_charges(mut h, q, v.all) }
     if !v.all {
         w.profile_usage(mut h, q.workspace)
         if q.can(EVERYTHING) { w.tool_usage(mut h, q.workspace) }
@@ -240,7 +275,7 @@ priv fn usage_tile(mut h: http.HtmlBuf, name: str, value: str, more: str) {
 }
 
 /// "+12% against the 7 days before"
-priv fn trend_words(now_sum: u64, before: u64, days: u64) -> str {
+priv fn usage_trend(now_sum: u64, before: u64, days: u64) -> str {
     let than = if days == 1 { "the 24 hours before" } else { "the $days days before" }
     if before == 0 { return if now_sum == 0 { "" } else { "Nothing in $than" } }
     if now_sum == before { return "The same as $than" }
@@ -280,7 +315,8 @@ priv fn draw_stack(mut h: http.HtmlBuf, name: str, s: UsageSums, cost: bool, day
             shapes.push("<rect class=\"day ${provider_color(p)}\" x=\"${i * wide + wide / 10}\" y=\"$low\" width=\"${std.num.max(wide - wide / 5, 2)}\" height=\"$high\"/>")
         }
         h.raw("<g><title>")
-        h.text("${slot_word(s.slots.len() - 1 - i, days)}: ${if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }}")
+        let total = if cost && !parts.is_empty() { "${money(s.slots[i].micros)} · " } else { "" }
+        h.text("${slot_word(s.slots.len() - 1 - i, days)}: $total${if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }}")
         h.raw("</title><rect class=\"touch\" x=\"${i * wide}\" width=\"$wide\" height=\"120\"/>$shapes</g>")
     }
     kit.close(mut h, "svg")
