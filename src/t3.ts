@@ -286,10 +286,22 @@ function read(text: string, open = "{"): any {
   try { return from < 0 ? undefined : JSON.parse(text.slice(from + 1)) } catch { return undefined }
 }
 
-/** The last JSON object in an answer. */
+/**
+ * The last JSON object in an answer. Agents also show diffs and output in fences, and their JSON can hold fences in its
+ * texts, so each place where an object can begin is tried from the end, up to each place where it can end.
+ */
 export function answer<T>(text: string): T | undefined {
-  const blocks = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map(m => m[1] ?? "")
-  for (const b of [...blocks.reverse(), text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
-    try { const v = JSON.parse(b); if (v && typeof v === "object") return v as T } catch {}
+  const object = (s: string) => { try { const v = JSON.parse(s); if (v && typeof v === "object" && !Array.isArray(v)) return v as T } catch {} }
+  const whole = object(text.trim())
+  if (whole) return whole
+  // First what stands in a fence for JSON, then any line that begins with a brace.
+  for (const begin of [/^[ \t]*```json[ \t]*\r?\n/gim, /^[ \t]*```[ \t]*\r?\n(?=\s*\{)/gm, /^(?=\{)/gm]) {
+    const starts = [...text.matchAll(begin)].map(m => m.index + m[0].length).slice(-20).reverse()
+    for (const from of starts) {
+      const rest = text.slice(from), ends = [...rest.matchAll(/\}(?=\s*(```|$))/g)].map(m => m.index + 1).slice(0, 50)
+      for (const to of ends) { const v = object(rest.slice(0, to)); if (v) return v }
+    }
   }
+  const from = text.indexOf("{")
+  return from < 0 ? undefined : object(text.slice(from, text.lastIndexOf("}") + 1))
 }
