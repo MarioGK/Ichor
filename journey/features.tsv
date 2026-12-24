@@ -112,27 +112,27 @@ old.browser.preview-url	open	Open an https page beside the chat	A typed https ad
 old.browser.sandbox-previews	dead	List of published previews	Shows previews of the sandbox with state and commit to load.
 old.browser.widths	open	Desktop, tablet and phone width	Three buttons change the width of the preview.
 old.chat.cached	dropped	Last messages while reconnecting	After a restart the last 60 messages of a conversation show at once with a note until the connection is back.
-old.chat.code-to-editor	proven	Open a code block in the editor	A code block of an answer opens as a document in the editor.
-old.chat.continue	proven	Continue unfinished steps	When a turn ends with open steps, the chat says how many and offers Continue.
-old.chat.copy-code	proven	Copy a code block	Each code block has a copy button.
-old.chat.copy-message	proven	Copy a whole message	A button on each message copies its Markdown and shows a check for 1.8 seconds.
+old.chat.code-to-editor	open	Open a code block in the editor	A code block of an answer opens as a document in the editor.
+old.chat.continue	open	Continue unfinished steps	When a turn ends with open steps, the chat says how many and offers Continue.
+old.chat.copy-code	open	Copy a code block	Each code block has a copy button.
+old.chat.copy-message	open	Copy a whole message	A button on each message copies its Markdown and shows a check for 1.8 seconds.
 old.chat.earlier	proven	Load earlier messages	A button at the top loads older messages and keeps the place.
 old.chat.failure-cause	proven	Say why a turn failed	A failed answer names the cause, such as sign-in, quota, a program that is missing or no server, and what to do.
 old.chat.find	proven	Find in the conversation	Ctrl+F opens a bar with the number of matches, next, previous and highlight. Esc closes it.
-old.chat.latest	proven	Go to the latest message	While somebody reads further up, a button counts new messages and jumps to the end.
-old.chat.markdown	proven	Markdown with code colors	Tables, task lists, links and highlighted code. HTML in answers is not run.
-old.chat.message-link	proven	Copy a link to a message	A button copies an address that opens the conversation at this message.
-old.chat.new-tab	proven	Open the conversation in a new tab	Menu entry that opens this conversation in another tab.
-old.chat.plan-steps-from-text	proven	A list in a message becomes a mission	A message with bullets or several sentences that begin with a task verb (English and Portuguese) becomes a mission with these steps, without a model call.
+old.chat.latest	open	Go to the latest message	While somebody reads further up, a button counts new messages and jumps to the end.
+old.chat.markdown	open	Markdown with code colors	Tables, task lists, links and highlighted code. HTML in answers is not run.
+old.chat.message-link	open	Copy a link to a message	A button copies an address that opens the conversation at this message.
+old.chat.new-tab	open	Open the conversation in a new tab	Menu entry that opens this conversation in another tab.
+old.chat.plan-steps-from-text	open	A list in a message becomes a mission	A message with bullets or several sentences that begin with a task verb (English and Portuguese) becomes a mission with these steps, without a model call.
 old.chat.quote	proven	Quote selected text	Selecting text in the conversation shows Copy and Quote; Quote puts it as a quotation into the composer.
 old.chat.read-aloud	open	Read a message aloud	A button reads the answer with the voice of the browser and stops it again.
 old.chat.retry	proven	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
-old.chat.stream	proven	Answers appear while they are written	Text arrives in small pieces at most every 80 ms, in all open windows.
+old.chat.stream	open	Answers appear while they are written	Text arrives in small pieces at most every 80 ms, in all open windows.
 old.chat.suggestions	dropped	Suggested first questions	An empty conversation offers four prompts, for example to summarize the latest changes.
-old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while nothing is written yet.
-old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
+old.chat.thinking	open	Line that says what happens now	"Thinking" shows while nothing is written yet.
+old.chat.tool-groups	open	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
-old.chat.worker-report	proven	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
+old.chat.worker-report	open	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
 old.cli.account	proven	Create the owner or reset a password	ichor auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
 old.cli.authority	dead	Move the authority to another node	ichor authority status, transfer, force-recover, unfreeze, voters.
 old.cli.config-file	proven	All settings in one file	ichor.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; ICHOR_ variables override it.
@@ -279,7 +279,7 @@ old.nav.palette	open	Command palette	Ctrl or Cmd+K finds projects, threads, sett
 old.nav.palette-actions	open	Actions in the palette	Toggle menu or panel, new project, new workspace, switch workspace, back and forward.
 old.nav.palette-fuzzy	open	Forgiving search in the palette	Beginnings of words and letters with gaps also match, best first.
 old.nav.palette-new-tab	open	Open a result in a new tab	Ctrl+Enter opens the result in another tab.
-old.nav.palette-recents	proven	Recent places in the palette	The last 8 places per workspace come first.
+old.nav.palette-recents	open	Recent places in the palette	The last 8 places per workspace come first.
 old.nav.palette-scopes	open	Limit the palette with a sign	> commands, @ projects, # threads, : settings, ? shortcuts.
 old.nav.panel-full	open	Panel wide or over the whole window	Two buttons, and Alt+M.
 old.nav.panel-resize	open	Change the width of the panel	Handle with mouse or arrow keys, 360 to 1600 px, remembered.
@@ -1002,32 +1002,32 @@ t3.links.link-read-thread	open	Read a thread of a linked machine	A delegated thr
 t3.links.link-request	open	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
 t3.links.link-several	open	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
 t3.links.pull-request-routing	dropped	Share pull request access between machines	For each machine: off, Read PRs or Read and act, so a machine without credentials uses those of a trusted one.
-t3.markdown.alerts	proven	Coloured notes in answers	> [!NOTE], TIP, IMPORTANT, WARNING and CAUTION show as boxes with icon and title.
-t3.markdown.artifact-template	proven	Template cards of Codex	An artifact template of Codex shows as a card with name and kind; 'Use template' puts its skill into the composer.
-t3.markdown.code-colors	proven	Code blocks with colors	Syntax colors for the language of the fence; the head shows language or file name with an icon.
-t3.markdown.code-copy	proven	Copy a code block	A button copies the code and says 'Copied'.
-t3.markdown.code-run	proven	Run a shell block in the terminal	A shell code block has 'Run in terminal', which opens the terminal of the thread and runs it there.
-t3.markdown.code-wrap	proven	Wrap long lines of a code block	A button switches wrapping for one block; a setting has the default (on).
-t3.markdown.file-citations	proven	File citations of Codex	Special citation marks of Codex become file links with line ranges instead of raw text.
-t3.markdown.footnotes	proven	Footnotes	[^1] shows a small link that jumps to the note and back within the message.
-t3.markdown.frontmatter	proven	YAML header of a document	A leading '---' block is not mistaken for a rule and heading.
-t3.markdown.github	proven	GitHub Markdown in answers	Headings, lists, tables, task lists, strike, links and code show as on GitHub.
-t3.markdown.headings-links	proven	Links inside a message	#heading links scroll to the heading of the same message.
-t3.markdown.html	proven	Safe HTML in answers	Allowed HTML such as details, summary, br, kbd, sub and sup is drawn; everything else is removed.
-t3.markdown.insight	proven	Insight boxes of Claude	A '★ Insight ───' block shows as a box with its title.
-t3.markdown.line-breaks	proven	Line breaks stay in messages	A single line break of a person or of a question stays a line break.
-t3.markdown.link-external	proven	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
-t3.markdown.link-files	proven	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
-t3.markdown.link-menu	proven	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
+t3.markdown.alerts	open	Coloured notes in answers	> [!NOTE], TIP, IMPORTANT, WARNING and CAUTION show as boxes with icon and title.
+t3.markdown.artifact-template	open	Template cards of Codex	An artifact template of Codex shows as a card with name and kind; 'Use template' puts its skill into the composer.
+t3.markdown.code-colors	open	Code blocks with colors	Syntax colors for the language of the fence; the head shows language or file name with an icon.
+t3.markdown.code-copy	open	Copy a code block	A button copies the code and says 'Copied'.
+t3.markdown.code-run	open	Run a shell block in the terminal	A shell code block has 'Run in terminal', which opens the terminal of the thread and runs it there.
+t3.markdown.code-wrap	open	Wrap long lines of a code block	A button switches wrapping for one block; a setting has the default (on).
+t3.markdown.file-citations	open	File citations of Codex	Special citation marks of Codex become file links with line ranges instead of raw text.
+t3.markdown.footnotes	open	Footnotes	[^1] shows a small link that jumps to the note and back within the message.
+t3.markdown.frontmatter	open	YAML header of a document	A leading '---' block is not mistaken for a rule and heading.
+t3.markdown.github	open	GitHub Markdown in answers	Headings, lists, tables, task lists, strike, links and code show as on GitHub.
+t3.markdown.headings-links	open	Links inside a message	#heading links scroll to the heading of the same message.
+t3.markdown.html	open	Safe HTML in answers	Allowed HTML such as details, summary, br, kbd, sub and sup is drawn; everything else is removed.
+t3.markdown.insight	open	Insight boxes of Claude	A '★ Insight ───' block shows as a box with its title.
+t3.markdown.line-breaks	open	Line breaks stay in messages	A single line break of a person or of a question stays a line break.
+t3.markdown.link-external	open	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
+t3.markdown.link-files	open	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
+t3.markdown.link-menu	open	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
 t3.markdown.link-prs	dropped	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
-t3.markdown.link-threads	proven	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
-t3.markdown.math	proven	Math	$…$, $$…$$, \(…\), \[…\] and math fences are typeset. Setting per device, off by default. Copying gives TeX.
-t3.markdown.mermaid	proven	Mermaid diagrams	A mermaid fence becomes a drawing in the colors of the theme. When it cannot be drawn, the message and source show with Retry.
-t3.markdown.mermaid-large	proven	Open a diagram large	A diagram opens in a dialog with zoom and moving.
-t3.markdown.source-toggle	proven	Markdown and diagrams as source	A fenced Markdown block shows rendered or as source; a diagram switches between drawing and code.
-t3.markdown.table-copy	proven	Copy a table	A menu copies as Markdown, CSV, HTML, for chat apps, or as PNG.
-t3.markdown.tables	proven	Wide tables scroll	A table keeps its columns and scrolls sideways with soft edges.
-t3.markdown.task-toggle	proven	Tick a task in a rendered document	Check boxes of a Markdown file can be ticked; the source changes. In answers they only show.
+t3.markdown.link-threads	open	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
+t3.markdown.math	open	Math	$…$, $$…$$, \(…\), \[…\] and math fences are typeset. Setting per device, off by default. Copying gives TeX.
+t3.markdown.mermaid	open	Mermaid diagrams	A mermaid fence becomes a drawing in the colors of the theme. When it cannot be drawn, the message and source show with Retry.
+t3.markdown.mermaid-large	open	Open a diagram large	A diagram opens in a dialog with zoom and moving.
+t3.markdown.source-toggle	open	Markdown and diagrams as source	A fenced Markdown block shows rendered or as source; a diagram switches between drawing and code.
+t3.markdown.table-copy	open	Copy a table	A menu copies as Markdown, CSV, HTML, for chat apps, or as PNG.
+t3.markdown.tables	open	Wide tables scroll	A table keeps its columns and scrolls sideways with soft edges.
+t3.markdown.task-toggle	open	Tick a task in a rendered document	Check boxes of a Markdown file can be ticked; the source changes. In answers they only show.
 t3.mcp-app.consent	proven	Ask before an app acts	The app asks before a tool that changes something, a message to the thread, a link or a saved file (up to 25 MB). Leaving its page stops it.
 t3.mcp-app.fullscreen	proven	MCP app in full screen	A button or the app opens it large; Escape goes back. A closed app shows 'Show app'.
 t3.mcp-app.show	proven	Interactive apps of MCP servers	A tool of a server with MCP Apps shows its interface below the call, in a sandbox. It can call its own tools, read resources and give context to the model while the session runs.
@@ -1072,18 +1072,18 @@ t3.mention.paste-thread-link	proven	A pasted thread link becomes a chip	A copied
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
 t3.mention.pull-requests	dropped	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
 t3.mention.threads	proven	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
-t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
-t3.message.copy-prompt-link	proven	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
-t3.message.copy-selection	proven	Copied selection keeps its Markdown	Selecting part of an answer and copying gives Markdown as text and HTML for documents, with formulas as TeX.
-t3.message.edit	proven	Edit an earlier message and go on	'Edit from here' rewinds the conversation to before that message and puts text and attachments into the composer.
+t3.message.copy	open	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
+t3.message.copy-prompt-link	open	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
+t3.message.copy-selection	open	Copied selection keeps its Markdown	Selecting part of an answer and copying gives Markdown as text and HTML for documents, with formulas as TeX.
+t3.message.edit	open	Edit an earlier message and go on	'Edit from here' rewinds the conversation to before that message and puts text and attachments into the composer.
 t3.message.fold-long	proven	Long messages fold	A long own message shows its start with a fade and 'Show full message'.
 t3.message.fork	proven	Fork from an answer	A button under an answer opens a new thread with the conversation up to there.
-t3.message.markdown-own	proven	Own messages are drawn as Markdown	Markdown, code and links in a sent message are formatted like in an answer.
+t3.message.markdown-own	open	Own messages are drawn as Markdown	Markdown, code and links in a sent message are formatted like in an answer.
 t3.message.revert-files	proven	Undo the files with a rewind	'Revert files too' restores the workspace to the checkpoint before the message, only in a worktree that no other thread uses.
 t3.message.sender	proven	Messages of agents and automations are marked	A message from another thread, an automation or T3 itself is folded to one line with its sender, which links to the source.
-t3.message.sent-to-user	proven	Text an agent sends during a turn	send_to_user shows a Markdown message of up to 4,000 characters before the turn ends, exactly as written and always visible.
-t3.message.status	proven	Unfinished answers are marked	An answer that was stopped or failed carries a badge with its state.
-t3.message.time	proven	Time of each message	Under each message and answer stands its time, with the day when it is not today. A tooltip shows date and time in full. Setting: system, 12 or 24 hours.
+t3.message.sent-to-user	open	Text an agent sends during a turn	send_to_user shows a Markdown message of up to 4,000 characters before the turn ends, exactly as written and always visible.
+t3.message.status	open	Unfinished answers are marked	An answer that was stopped or failed carries a badge with its state.
+t3.message.time	open	Time of each message	Under each message and answer stands its time, with the day when it is not today. A tooltip shows date and time in full. Setting: system, 12 or 24 hours.
 t3.message.widget	native	Home screen widget row	A widget that an agent saved shows as a row; only the phone app can place it.
 t3.mobile-code.git-sheet	open	Git by phone	Sheets for status, commit with files, branches, worktrees, pull and pull request.
 t3.mobile-code.native-viewers	open	Files with the viewers of the phone	PDF, share sheet, saving pictures to Photos.
@@ -1477,10 +1477,10 @@ t3.schedules.pause-edit-delete	proven	Pause, edit and delete a task	A switch per
 t3.schedules.run-now	proven	Run a task now	Starts it at once, also when paused; the schedule stays.
 t3.schedules.send-mode	proven	Queue or steer a scheduled message	A run waits for the end of the turn (queue) or goes into it (auto).
 t3.schedules.status	proven	State, next run and errors	Next run as a relative time, last result (queued, running, succeeded, failed with the error), link to the thread, number of runs.
-t3.schedules.thread-modes	proven	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
+t3.schedules.thread-modes	open	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
 t3.schedules.thread-panel	proven	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
 t3.schedules.webhook	proven	Start a task by webhook	Each request to a secret address runs the prompt, up to 60 a minute. The address can be copied and rotated.
-t3.schedules.webhook-age	proven	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
+t3.schedules.webhook-age	open	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
 t3.schedules.webhook-dedupe	proven	Run once for repeated requests	A key template finds repeats for 7 days; a coalesce key puts requests within 10 to 3600 seconds (default 120) into one run.
 t3.schedules.webhook-filters	proven	Filters on a webhook	Up to 16 conditions on body, headers or query: equals, not equals, starts with, is one of, exists; [] matches any item of a list.
 t3.schedules.webhook-log	proven	See what a webhook got	Recent requests with time, outcome (run, duplicate, joined, bad signature, paused, too many, too old, filtered, failed), headers, query, body and the prompt that was sent.
@@ -1585,8 +1585,8 @@ t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the se
 t3.terminal.browser-links	proven	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
 t3.terminal.clear	proven	Clear the terminal	Clears screen and history.
 t3.terminal.clipboard	proven	Copy and paste	Select and copy, select all, paste with a guard for bracketed paste, menu with right click.
-t3.terminal.close-confirm	proven	Question before closing	Asks when a program still runs; can be switched off.
-t3.terminal.drawer	proven	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
+t3.terminal.close-confirm	open	Question before closing	Asks when a program still runs; can be switched off.
+t3.terminal.drawer	open	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
 t3.terminal.find	proven	Search in the terminal	Field with count and next match.
 t3.terminal.font	proven	Font and size	Own font and size from 8 to 20 for terminals; follows the theme.
 t3.terminal.keys	proven	All key combinations	Function keys, Alt, Shift and Ctrl with arrows and page keys reach the program.
@@ -1594,13 +1594,13 @@ t3.terminal.links	proven	Links in the output	Addresses open the browser tab or y
 t3.terminal.mouse	proven	Click to move, mouse in programs	A click moves the cursor in the command line; programs such as vim and htop get mouse events.
 t3.terminal.open	proven	Terminal in the thread's folder	A login shell on the machine of the thread, in its folder, with full keyboard and colors.
 t3.terminal.persist	proven	Terminal goes on without the page	Shells keep running when the page closes; reconnecting shows the output again, and history survives a restart of the server.
-t3.terminal.phone-keys	proven	Extra keys on a phone	The phone app has a native terminal with a row of keys, select text and paste.
-t3.terminal.running-mark	proven	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
+t3.terminal.phone-keys	open	Extra keys on a phone	The phone app has a native terminal with a row of keys, select text and paste.
+t3.terminal.running-mark	open	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
 t3.terminal.scrollback	proven	Scroll back	5,000 lines and 8 MB on the server; keys for page up and down, start and latest; 'Jump to latest'.
 t3.terminal.several	proven	Several terminals	New, close, next and previous, each with a name of what runs; up to 4 in one group.
-t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
+t3.terminal.shell	open	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
 t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
-t3.terminal.tool-env	proven	Agent output in the same place	Commands of the agent can be opened with their live output.
+t3.terminal.tool-env	open	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
 t3.textgen.model	proven	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	proven	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.
@@ -1832,11 +1832,11 @@ t3.tokens.compact-idle	proven	Offer to compact an idle thread	For a Claude threa
 t3.tokens.compact-limit	proven	Threshold for automatic compaction	A Claude account can compact from 100,000 to 1,000,000 tokens, and the meter names the number.
 t3.tokens.meter	proven	Context meter	The thread details show used and maximum tokens, percent, input, cache and output, when switched on.
 t3.tool.background	proven	Work that goes on after the turn	Commands and subagents that still run show at the end of the thread with details, output and Stop.
-t3.tool.description	proven	Commands in plain words	The description that the model gives stands before the command, wrappers such as 'bash -lc' are taken off, and shell code has colors.
-t3.tool.exit-code	proven	Exit code and time of a command	The row shows the exit code and how long the command ran.
+t3.tool.description	open	Commands in plain words	The description that the model gives stands before the command, wrappers such as 'bash -lc' are taken off, and shell code has colors.
+t3.tool.exit-code	open	Exit code and time of a command	The row shows the exit code and how long the command ran.
 t3.tool.file-edit	proven	Edits show a diff	A changed file shows its name, added and removed lines and the diff. 'Open diff' goes to the changes panel.
 t3.tool.file-read	proven	Read files show as code	The content of a read file shows with line numbers and colors, and the name opens the file.
-t3.tool.groups	proven	Calls are grouped with a summary	Neighbouring calls form one group with a line such as 'Ran 3 commands, read 2 files' that opens to all of them, at a limited height with its own scrolling.
+t3.tool.groups	open	Calls are grouped with a summary	Neighbouring calls form one group with a line such as 'Ran 3 commands, read 2 files' that opens to all of them, at a limited height with its own scrolling.
 t3.tool.icons	proven	Icons for tools and servers	Each kind of tool has an icon; MCP servers show their own logo.
 t3.tool.live-output	proven	Output of a running command	The output streams into the open row and shows the newest part; earlier output says that it is not shown.
 t3.tool.output-tools	proven	Tools for command output	The output can be made higher, copied and its log path copied. Terminal colors show and long output loads on demand.
@@ -1846,8 +1846,8 @@ t3.tool.search-results	proven	Search results by file	Hits of a search are groupe
 t3.tool.sentences	proven	Tools of T3 read as sentences	Own tools show as sentences with links, such as 'Read thread "Title"' or 'Created thread'.
 t3.tool.subagents	proven	Subagents in the thread	A subagent shows as a row with its state, model and what it does now; a click opens its whole conversation beside the chat, also for subagents inside of a CLI.
 t3.tool.thinking	proven	Thinking of the model	Thoughts show while they are written and fold to 'Thought' afterwards.
-t3.tool.turn-fold	proven	A finished turn folds to its answer	The work of a completed turn folds to 'Worked for 2m 10s' and the last answer stays. A stopped one says 'You stopped after …', and replaced attempts fold too.
-t3.tool.visibility	proven	How much activity to show	Setting per device: Show all (default), Hide successful, Hide all or Zen (only prompt and final answer). Questions, approvals and errors always show.
+t3.tool.turn-fold	open	A finished turn folds to its answer	The work of a completed turn folds to 'Worked for 2m 10s' and the last answer stays. A stopped one says 'You stopped after …', and replaced attempts fold too.
+t3.tool.visibility	open	How much activity to show	Setting per device: Show all (default), Hide successful, Hide all or Zen (only prompt and final answer). Questions, approvals and errors always show.
 t3.tools-settings.mcp-eager	proven	Start a server with every session	A command server starts on first use by default; eager starts it with each session. The notice to sign in can be dismissed for good.
 t3.tools-settings.mcp-found	proven	Servers found in the agents' own files	MCP servers in the configuration of Claude, Codex, Grok, Cursor, Kiro and Antigravity are listed as Found in your agents and can be imported or skipped.
 t3.tools-settings.mcp-servers	proven	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
@@ -1861,7 +1861,7 @@ t3.tools.delegate	proven	Tool: delegate a task to a child	delegate_task with onl
 t3.tools.delegate-remote	proven	Tool: child on another machine	target.environmentId runs the child on a linked machine in the project with the same repository.
 t3.tools.delegate-worktree	proven	Tool: child with its own checkout	isolation worktree gives the child a new prepared checkout from the commit of the parent; shared works in the same folder.
 t3.tools.devices	dropped	Tool: phone simulators	device_list, device_open (boots it and shows it to the person), device_screenshot and device_close for iOS simulators and Android emulators on device hosts; taps go through the agent-device program.
-t3.tools.environment-links	proven	Tool: linked machines	t3_environment_links lists the other machines and whether they answer, t3_environment_link asks the person to link one in a card, t3_environment_unlink forgets one.
+t3.tools.environment-links	open	Tool: linked machines	t3_environment_links lists the other machines and whether they answer, t3_environment_link asks the person to link one in a card, t3_environment_unlink forgets one.
 t3.tools.environment-read	proven	Tool: machine and its load	t3_environment_read gives name, version, system, preferences and pressure of memory, CPU, disk and IO; t3_environment_preferences_update changes some.
 t3.tools.feedback	open	Tool: report a problem of T3	t3_feedback with kind, subject, expected, actual, workaround and the number of turns to offer.
 t3.tools.home-widgets	native	Tool: phone widgets	t3_widget_set, t3_widget_list and t3_widget_delete make widgets for the home screen of a phone with text, gauges, lists, counters and buttons that open a page, write to the thread or run a task.
@@ -1916,10 +1916,10 @@ t3.tools.workflow-tool	proven	Tool: control workflow runs	t3_workflow for outsid
 t3.tools.worktree	proven	Tool: move this thread to a worktree	t3_worktree_handoff makes a branch and worktree from a base, runs the setup and goes on there in the next turn; t3_worktree_status and t3_worktree_list show where threads work.
 t3.turn.dividers	proven	Marks for events in the thread	Fork, new session, context handover, moved thread and created thread show as dividers with links to the other thread.
 t3.turn.files	proven	Files changed in a turn	The files of a turn are listed and open as a diff.
-t3.turn.half-markdown	proven	Unfinished Markdown looks right	While text arrives, open code blocks, links and tables are drawn as what they will be, and a selection is not lost.
-t3.turn.streaming-mode	proven	Choose when text appears	Setting Response streaming: finished paragraphs as they come, or the whole answer at the end of the turn.
+t3.turn.half-markdown	open	Unfinished Markdown looks right	While text arrives, open code blocks, links and tables are drawn as what they will be, and a selection is not lost.
+t3.turn.streaming-mode	open	Choose when text appears	Setting Response streaming: finished paragraphs as they come, or the whole answer at the end of the turn.
 t3.turn.summary	proven	Duration and tokens of a turn	A completed turn shows how long it worked; tokens and cost are in the details.
-t3.turn.working	proven	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
+t3.turn.working	open	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
 t3.update.check	proven	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
 t3.update.continue-threads	proven	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
 t3.update.database-progress	open	Show a long database upgrade	During an upgrade of the database the window shows step n of m; an update that would take too long is refused with the command to run by hand.
@@ -2000,7 +2000,7 @@ t3.workflows.ask-step	proven	Ask a person inside a workflow	ask() with title, ch
 t3.workflows.author-skill	proven	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
 t3.workflows.cleanup	proven	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
 t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
-t3.workflows.engine	proven	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
+t3.workflows.engine	open	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
 t3.workflows.forge-steps	dropped	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
 t3.workflows.inbox	proven	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
 t3.workflows.invoke	proven	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
@@ -2008,7 +2008,7 @@ t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for ea
 t3.workflows.parallel-limits	proven	Limits for things at the same time	concurrency for a workflow and named pools with a number of places shared by all runs; waiting runs show their place in the line.
 t3.workflows.run-page	proven	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
 t3.workflows.runs-list	proven	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
-t3.workflows.store	proven	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
+t3.workflows.store	open	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
 t3.workflows.subject	dropped	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
 t3.workflows.triggers	proven	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
 t3.workflows.versions	proven	Old runs keep their version	Versions of a workflow stay beside each other until their runs end; a run whose version is gone is marked and waits.
