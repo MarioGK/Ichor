@@ -499,14 +499,14 @@ pub struct Credit {
     pub kind: str,
     /// For people, such as "$12.00 of $50.00 used".
     pub text: str = "",
-    /// What `Question.Reset` needs to use one.
+    /// What `ProgramTask.Reset` needs to use one.
     pub id: str = "",
     /// How many of them there are.
     pub count: u64 = 0,
     /// Unix seconds when it ends, or when the plan renews. 0 when nobody says.
     pub until: u64 = 0,
 }
-/// The answer to `Question.Quotas`.
+/// The answer to `ProgramTask.Quotas`.
 @derive(std.Json)
 pub struct Plans { pub quotas: Vec<Quota> = [], pub credits: Vec<Credit> = [] }
 

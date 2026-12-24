@@ -34,6 +34,6 @@ pub struct ListPrice { pub model: str, pub input: u64 = 0, pub cached: u64 = 0, 
 /// What a program used on one day of a conversation outside of Noe.
 @derive(std.Json, std.Eq)
 pub struct Past { pub provider: str, pub host: str = "", pub session: str = "", pub day: u64 = 0, pub speed: str = "", pub last: u64 = 0, pub used: Used = Used {} }
-/// The answer to `Question.History`. `more` says that some files are still to be read, and `unread` that some cannot be.
+/// The answer to `ProgramTask.History`. `more` says that some files are still to be read, and `unread` that some cannot be.
 @derive(std.Json)
 pub struct PastUse { pub rows: Vec<Past> = [], pub files: u64 = 0, pub more: bool = false, pub unread: u64 = 0 }

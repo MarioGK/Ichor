@@ -55,7 +55,7 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
 
     b.step("Both accounts together, what to use next, and where to move work")?
     b.see("All 2 accounts · 7 days", "#limits .pooled")?
-    b.wait_for("a part for each account", "document.querySelector('#limits .pool').querySelectorAll('.pool-part').length === 2")?
+    b.wait_for("a part for each account", "[...document.querySelectorAll('#limits .pool')].some(p => p.querySelectorAll('.pool-part').length === 2 && p.querySelector('[title=\"Home plan: 80% left\"]') && p.querySelector('[title=\"Work plan: 30% left\"]'))")?
     b.see("Refills: ", "#limits .pooled")?
     b.wait_for("both accounts give their share back on the day of refill", "[...document.querySelectorAll('#limits .pooled')].some(e => /Home plan in [^:]+: \\+10%/.test(e.innerText) && /Work plan in [^:]+: \\+35%/.test(e.innerText))")?
     b.see("Use next: Home plan", "#limits")?
@@ -242,8 +242,8 @@ priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let there = try b.wait_for("the plan of Codex", "document.querySelector('#limits [data-provider=codex] .badge.idle')")
     b.patience_ms = usual
     if there.is_err() { fail Fault.Missing("Codex did not report a subscription plan.") }
-    if b.read("String(!!document.querySelector('[data-c=\"limits.reset\"]') && !!document.querySelector('.limit-credit'))")? != "true" { fail Fault.Missing("This account of Codex has no saved reset") }
-    if b.read("String([...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('Plan renewal')) && [...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('extra use')))")? != "true" { fail Fault.Missing("The test plan has no extra usage or renewal date.") }
+    if b.read("String(!!document.querySelector('[data-provider=codex] .limit-credit [data-c=\"limits.reset\"]'))")? != "true" { fail Fault.Missing("This account of Codex has no saved reset") }
+    if b.read("String([...document.querySelectorAll('.limit-credit')].some(e => /[1-9][0-9]* × .+, until .+/.test(e.innerText)) && [...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('Plan renewal, ')) && [...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('extra use') && e.innerText.includes('$$')))")? != "true" { fail Fault.Missing("The test plans have no dated reset, extra usage in dollars or renewal date.") }
     b.proves("old.limits.credits")
     b.step("Confirm a banked reset")?
     b.click_and_answer("limits.reset", false, .Any)?
@@ -365,7 +365,7 @@ priv fn limits_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     }
 }
 
-/// Two accounts of Codex. The windows of five hours are 40 and 60 percent over, and the ones of a week half.
+/// Two accounts of an independent HTTP source. A signed-in provider on the worker must not change their shares.
 priv fn limits_file(folder: str, work: u64, work_week: u64, home: u64, home_week: u64) needs { Drive } fails { Fault } {
     let at = brain.now()
     let text = "{\"version\":1,\"accounts\":[${limits_account("work", "Work plan", work, at + 10_800_000, work_week, at + 302_400_000)},${limits_account("home", "Home plan", home, at + 7_200_000, home_week, at + 259_200_000)}]}"
@@ -375,5 +375,5 @@ priv fn limits_file(folder: str, work: u64, work_week: u64, home: u64, home_week
 priv fn limits_account(id: str, name: str, session: u64, session_end: u64, week: u64, week_end: u64) -> str {
     let a = std.time.format_rfc3339(std.time.Timestamp { ns: session_end.to_i64() * 1_000_000 })
     let b = std.time.format_rfc3339(std.time.Timestamp { ns: week_end.to_i64() * 1_000_000 })
-    "{\"id\":\"$id\",\"label\":\"$name\",\"provider\":\"codex\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":$session,\"resetsAt\":\"$a\"},{\"id\":\"w\",\"kind\":\"weekly\",\"label\":\"7 days\",\"usedPercent\":$week,\"resetsAt\":\"$b\"}]}"
+    "{\"id\":\"$id\",\"label\":\"$name\",\"provider\":\"house\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":$session,\"resetsAt\":\"$a\"},{\"id\":\"w\",\"kind\":\"weekly\",\"label\":\"7 days\",\"usedPercent\":$week,\"resetsAt\":\"$b\"}]}"
 }

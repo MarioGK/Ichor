@@ -95,6 +95,9 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
         if s.1.why.is_empty() { continue }
         kit.open(mut h, "div", [("class", "line notice picker-state"), ("data-side", "${name_of(s.0)}/"), ("hidden", "")])
         kit.elem(mut h, "span", [("class", "grow small")], s.1.why)
+        if s.1.page == "/settings/accounts" && !(s.0 is .Other { .. }) && w.policy.allows(s.0) {
+            kit.button(mut h, "accounts.setup", "Set up", "spark/blue", .Plain, .Go("/welcome?agent=${name_of(s.0)}"))
+        }
         kit.button(mut h, if s.1.page == "/settings/accounts" { "accounts.go" } else { "picker.state" }, s.1.button.clone(), "", .Plain, .Go(s.1.page.clone()))
         kit.end(mut h)
     }
