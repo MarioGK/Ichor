@@ -153,7 +153,7 @@
     el.tabIndex = -1
     noe.announce?.(el.innerText.slice(0, 200))
   }
-  run.turn = by => {
+  run.turn = async by => {
     const list = scroller(), all = prompts()
     if (!list || !all.length) return false
     const top = list.getBoundingClientRect().top + 14
@@ -163,12 +163,14 @@
     let to
     if (arrived >= 0 && (near(all[arrived]) || list.scrollTop + list.clientHeight >= list.scrollHeight - 2)) to = all[arrived + +by]
     else to = +by > 0 ? all.find(el => el.getBoundingClientRect().top > top + 4) : all.findLast(el => el.getBoundingClientRect().top < top - 4)
+    // The one before can be in a turn that is not on the page yet.
+    if (!to && +by < 0 && await noe.thread.older()) to = prompts().findLast(el => el.getBoundingClientRect().top < top - 4)
     if (to) goTo(to)
   }
   run.turn.can = () => prompts().length > 0
   addEventListener('wheel', () => document.querySelector('.arrived')?.classList.remove('arrived'), { passive: true })
 
-  // The rail at the side: a strip for each message of a person.
+  // The rail at the side: a strip for each message of a person, as many as fit around the place where somebody reads.
   noe.onMain((root, later) => {
     const list = root.querySelector('#scroll')
     if (!list) return
@@ -176,9 +178,14 @@
     list.after(rail, card)
     let drawn = ''
     function draw() {
-      const all = prompts(), room = Math.max(1, Math.floor((list.clientHeight - 80) / 24)), some = all.slice(-room)
-      const now = some.map(el => el.id).join()
-      if (now === drawn) return
+      const all = prompts(), room = Math.max(1, Math.floor((list.clientHeight - 80) / 24)), edge = list.getBoundingClientRect().top + 40
+      const end = list.scrollHeight - list.scrollTop - list.clientHeight < 40
+      const here = end ? all.length - 1 : Math.max(0, all.findLastIndex(el => el.getBoundingClientRect().top <= edge))
+      const from = Math.max(0, Math.min(all.length - room, here - Math.floor(room / 2))), some = all.slice(from, from + room)
+      const now = some.map(el => el.id).join(), mark = () => [...rail.children].forEach((b, i) => { if (i === here - from) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current') })
+      // While the keys are in the rail its strips stay, so that they do not lose the focus.
+      if (now === drawn || (rail.contains(document.activeElement) && some.every(el => drawn.includes(el.id)))) return mark()
+      const focused = document.activeElement?.closest?.('#turn-rail button')?.dataset.for
       drawn = now
       rail.hidden = all.length < 2
       rail.replaceChildren(...some.map(el => {
@@ -186,7 +193,23 @@
         b.addEventListener('click', () => { const to = byId(el.id); if (to) goTo(to) })
         return b
       }))
+      mark()
+      if (focused) [...rail.children].find(b => b.dataset.for === focused)?.focus()
     }
+    // The arrows go to the message before and after, and show it.
+    rail.addEventListener('keydown', e => {
+      const by = { ArrowUp: -1, ArrowDown: 1 }[e.key], b = by && e.target.closest('button')
+      if (!b) return
+      e.preventDefault()
+      const all = prompts(), to = all[all.findIndex(el => el.id === b.dataset.for) + by]
+      if (!to) return
+      goTo(to)
+      draw()
+      ;[...rail.children].find(x => x.dataset.for === to.id)?.focus()
+    })
+    let soon = 0
+    const moved = () => { cancelAnimationFrame(soon); soon = requestAnimationFrame(draw) }
+    list.addEventListener('scroll', moved, { passive: true })
     function show(e) {
       const b = e.target.closest?.('#turn-rail button'), mine = b && byId(b.dataset.for)
       if (!mine) return
@@ -204,7 +227,7 @@
     const changes = new MutationObserver(draw), size = new ResizeObserver(() => { drawn = ''; draw() })
     changes.observe(list, { childList: true, subtree: true })
     size.observe(list)
-    later.push(() => { changes.disconnect(); size.disconnect() })
+    later.push(() => { changes.disconnect(); size.disconnect(); cancelAnimationFrame(soon) })
     draw()
   })
 
@@ -317,15 +340,15 @@
 
   // --- Citing ---
 
-  let marked = ''
+  let marked = null
   document.addEventListener('selectionchange', () => {
     const s = getSelection(), inside = s.anchorNode && byId('scroll')?.contains(s.anchorNode)
-    if (inside && !s.isCollapsed) marked = s.toString()
+    if (inside && !s.isCollapsed) marked = s.getRangeAt(0).cloneRange()
     // The palette takes the selection away, and its commands still need it.
-    else if (!byId('palette')?.matches(':popover-open')) marked = ''
+    else if (!byId('palette')?.matches(':popover-open')) marked = null
   })
   run.cite = () => {
-    const area = box(), text = marked.trim()
+    const area = box(), text = marked && (noe.chat.markdown(marked.cloneContents()) || marked.toString()).trim()
     if (!area || !text) return false
     const quote = text.split('\n').map(l => '> ' + l).join('\n') + '\n\n'
     const before = area.value.slice(0, area.selectionStart)
@@ -333,7 +356,7 @@
     area.setRangeText((before && !before.endsWith('\n') ? '\n\n' : '') + quote, area.selectionStart, area.selectionEnd, 'end')
     area.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  run.cite.can = () => !!box() && !!marked.trim()
+  run.cite.can = () => !!box() && !!marked
 
   // --- The panel ---
 
@@ -426,97 +449,6 @@
     const to = page.querySelectorAll('[data-c="workspace.open"]')[n - 1]?.getAttribute('data-on:click')?.match(/@post\("([^"]+)"\)/)?.[1]
     if (to) noe.act('post:' + to)
   }
-
-  // --- Finding in a thread ---
-
-  let finder = null
-  function paint() {
-    CSS.highlights?.delete('found')
-    CSS.highlights?.delete('found-now')
-    const list = scroller(), text = finder?.text.toLowerCase()
-    if (!list || !text) return
-    const all = new Highlight(), now = new Highlight(), walk = document.createTreeWalker(list, NodeFilter.SHOW_TEXT)
-    while (walk.nextNode()) {
-      const node = walk.currentNode, words = node.data.toLowerCase(), here = node.parentElement.closest('article')?.id === 'i-' + finder.ids[finder.at]
-      for (let at = words.indexOf(text); at >= 0; at = words.indexOf(text, at + text.length)) {
-        const range = new Range()
-        range.setStart(node, at)
-        range.setEnd(node, at + text.length)
-        ;(here ? now : all).add(range)
-      }
-    }
-    CSS.highlights?.set('found', all)
-    CSS.highlights?.set('found-now', now)
-  }
-  async function stepTo(at) {
-    if (!finder?.ids.length) return
-    finder.at = (at + finder.ids.length) % finder.ids.length
-    finder.count.textContent = `${finder.at + 1} of ${finder.ids.length}`
-    const id = 'i-' + finder.ids[finder.at]
-    // Older messages are not on the page until somebody wants them.
-    if (!byId(id)) { finder.keep = true; await noe.visit(finder.path + '?all=1'); finder.keep = false; finder.field.focus() }
-    const el = byId(id)
-    if (el) {
-      for (const d of el.querySelectorAll('details')) d.setAttribute('open', '')
-      let cur = el
-      while (cur && cur !== document.body) {
-        if (cur.tagName === 'DETAILS') cur.setAttribute('open', '')
-        cur = cur.parentElement
-      }
-      el.scrollIntoView({ block: 'center' })
-    }
-    paint()
-  }
-  async function look() {
-    const text = finder.field.value
-    finder.text = text
-    if (!text.trim()) { finder.ids = []; finder.count.textContent = ''; return paint() }
-    const mine = finder, answer = await fetch(finder.path + '/find', { method: 'POST', body: new URLSearchParams({ text }) })
-    if (!answer.ok || finder !== mine || finder.text !== text) return
-    finder.ids = await answer.json()
-    if (!finder.ids.length) { finder.count.textContent = 'Nothing found'; return paint() }
-    stepTo(finder.ids.length - 1)
-  }
-  function closeFinder() {
-    byId('main')?.classList.remove('finding')
-    finder?.el.remove()
-    finder = null
-    paint()
-    box()?.focus({ preventScroll: true })
-  }
-  run.find = () => {
-    if (!scroller()) return false
-    if (finder) { finder.field.focus(); finder.field.select(); return }
-    byId('main')?.classList.add('finding')
-    const icon = (name, label, path, click) => {
-      const b = element('button', { type: 'button', class: 'btn ghost icon', 'data-c': name, title: label, 'aria-label': label })
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`
-      b.addEventListener('click', click)
-      return b
-    }
-    const field = element('input', { type: 'search', 'data-c': 'find.text', placeholder: 'Find in this thread', 'aria-label': 'Find in this thread', autocomplete: 'off' })
-    const count = element('span', { class: 'muted small num', role: 'status' })
-    const el = element('div', { id: 'find-bar', role: 'search' }, field, count,
-      icon('find.previous', 'Match before (Shift+Enter)', 'm6 15 6-6 6 6', () => stepTo(finder.at - 1)), icon('find.next', 'Next match (Enter)', 'm6 9 6 6 6-6', () => stepTo(finder.at + 1)), icon('find.close', 'Close (Esc)', 'M18 6 6 18M6 6l12 12', closeFinder))
-    finder = { el, field, count, ids: [], at: 0, text: '', path: location.pathname }
-    let soon
-    field.addEventListener('input', () => { clearTimeout(soon); soon = setTimeout(look, 120) })
-    field.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); stepTo(finder.at + (e.shiftKey ? -1 : 1)) }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFinder() }
-    })
-    document.body.append(el)
-    field.focus()
-  }
-  run.find.can = () => location.pathname.startsWith('/t/') && !!scroller()
-  function openFindFromQuery() {
-    const q = new URLSearchParams(location.search).get('find')
-    if (!q || !run.find.can()) return
-    run.find()
-    if (finder) { finder.field.value = q; look() }
-  }
-  addEventListener('noe-page', () => { if (finder && !finder.keep) closeFinder(); openFindFromQuery() })
-  setTimeout(openFindFromQuery, 0)
 
   // --- Swiping ---
 

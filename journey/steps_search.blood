@@ -208,6 +208,8 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.see("Lantern", "#turns .it .md")?
     b.gone("Working", "#turns")?
     b.see("tokens · $$0.", ".turn-cost")?
+    b.wait_for("how long it worked", "/Worked for [0-9]+ s/.test(document.querySelector('[data-c=\"turn.work\"]').innerText) && / [0-9]+ s$$/.test(document.querySelector('.turn-cost').innerText.trim())")?
+    b.proves("t3.turn.summary")
     open_usage(mut b)?
     b.see("Memory of the model", "#thread-usage")?
     b.see("Input from the cache", "#thread-usage")?
@@ -272,8 +274,15 @@ priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Moored", "#turns .it .md")?
     b.gone("Working", "#turns")?
-    b.pick("item.tool", "Search threads", .Text("Input"))?
+    open_work(mut b)?
+    b.see("Searched threads for “one real task”", "item.tool")?
+    b.pick("item.tool", "Searched threads", .Text("Input"))?
+    b.see("Read thread “", "item.tool")?
     b.pick("item.tool", "Read thread", .Any)?
+    let here = b.where()?
+    b.click_for("item.tool.page", .Page("/t/th_"))?
+    b.proves("t3.tool.sentences")
+    b.open(here)?
 
     b.step("The page of a bot shows what it used, and the search finds only its threads")?
     b.pick("side.bot", "Pilot", .Page("/b/bo_"))?

@@ -17,7 +17,17 @@ struct Live {
     /// When a turn that seems over ends, unless the model goes on with a message that it just got.
     over_at: u64 = 0,
     calls: Map<str, wire.Item> = Map.new(),
+    /// When each call began.
+    began: Map<str, u64> = Map.new(),
     drafts: Map<str, str> = Map.new(),
+    /// Commands whose output can be read while they run, and when somebody looked last. See `output.blood`.
+    watched: Vec<Watched> = [],
+    looked: u64 = 0,
+    logs: str = "",
+    folder: str = "",
+    /// The item about a memory that is being shortened, and the tokens that it had.
+    compact: str = "",
+    compact_from: u64 = 0,
     sequence: u64 = 0,
     active: str = "",
     kind: wire.ItemKind = .Text,
@@ -95,7 +105,7 @@ fn Live.rpc(mut l: Live, id: u64, method: str, params: str) {
 fn Live.started(mut l: Live, id: str) needs { Report } {
     if id == "" || l.end.session == id { return }
     l.end.session = id.clone()
-    Report.say(.Started { turn: l.turn.clone(), session: id.clone() })
+    Report.say(.Started { turn: l.turn.clone(), session: id.clone(), folder: l.folder.clone() })
 }
 fn Live.finish(mut l: Live) {
     l.done = true
@@ -135,19 +145,29 @@ fn Live.text(mut l: Live, id: str, kind: wire.ItemKind, full: str) needs { Repor
     let text = if full == "" { draft } else { full.clone() }
     if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind, text, helper: l.helper.clone() } }) }
 }
-fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: str, edit: bool) needs { Report } {
+fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: str, edit: bool) needs { Report, std.sys.Clock } {
     if id == "" || l.calls.contains(id) { return }
     let kind: wire.ItemKind = if edit { .Edit } else if command != "" { .Command } else { .Tool }
     let title = if command == "" { name.clone() } else { cut(command) }
-    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, helper: l.helper.clone() }
+    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, about: if command == "" { "" } else { cut(word(input, "description")) }, helper: l.helper.clone() }
+    l.began.insert(id.clone(), std.sys.Clock.now())
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
-fn Live.complete(mut l: Live, id: str, output: str, failed: bool) needs { Report } {
+fn Live.complete(mut l: Live, id: str, output: str, failed: bool, exit: Option<i64> = Option.None) needs { Report, std.sys.Clock, std.sys.Fs } {
     let .Some(item) = l.calls.remove(id) else { return }
+    l.watched = l.watched.filter { w => w.id != id }
+    let _ = l.drafts.remove(id)
     item.done = true
-    item.failed = failed
-    item.output = cut(without_pictures(output))
+    item.failed = failed || (exit ?? 0) != 0
+    item.exit = exit
+    if l.began.remove(id) is .Some(at) { item.took = (std.sys.Clock.now() - at) / 1_000_000 }
+    let whole = without_pictures(output)
+    if item.kind == .Command {
+        item.log = l.keep_log(id, whole)
+        // The end of the output of a command says how it went.
+        item.output = newest(whole, 60_000)
+    } else { item.output = cut(whole) }
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 
@@ -214,6 +234,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                 l.steers[i].id = id
             }
         }
+        l.look_at_commands()
         if l.over_at > 0 && std.sys.Clock.now() > l.over_at { l.finish(); break }
         if l.sent < l.outgoing.len() {
             let n = child.write_some(l.outgoing.view_of()[l.sent..l.outgoing.len()]) catch {
@@ -256,7 +277,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .OpenCode => "OpenCode",
         .Other { .. } => p.title()
     }
-    let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    let l = Live { turn: job.turn.id.clone(), logs: job.logs.clone(), folder: job.folder.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
     if job.turn.fork != "" {
         l.source = if p == .Claude { claude_file(job) } else { job.turn.fork.clone() }
         if l.source == "" { l.forgot(); return l.end }

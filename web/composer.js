@@ -431,7 +431,8 @@
     area.setAttribute('aria-expanded', 'false')
     const more = kept(name + ':more', {})
     takeRecords(more.chips)
-    const text = localStorage.getItem(name) || own
+    // A link with a text for a new draft goes before what was written here earlier.
+    const text = ['prompt', 'draft'].some(word => new URLSearchParams(location.search).has(word)) ? own : localStorage.getItem(name) || own
     if (area.remember) area.remember(name, text)
     else area.value = text
     const applyFields = obj => {

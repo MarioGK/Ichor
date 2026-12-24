@@ -250,7 +250,7 @@ fn Live.acp_flush(mut l: Live) needs { Report } {
     l.active = ""
 }
 
-fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report } {
+fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     match word(u, "sessionUpdate") {
         "agent_message_chunk" | "agent_thought_chunk" => {
             let kind: wire.ItemKind = if word(u, "sessionUpdate") == "agent_message_chunk" { .Text } else { .Thinking }
@@ -279,7 +279,7 @@ fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report } {
 }
 
 /// Agents often begin a call with a general title and say later what it does.
-priv fn Live.acp_tool(mut l: Live, u: std.json.Value) needs { Report } {
+priv fn Live.acp_tool(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let id = word(u, "toolCallId")
     if id == "" { return }
     let input = field(u, "rawInput")
@@ -305,10 +305,13 @@ priv fn Live.acp_tool(mut l: Live, u: std.json.Value) needs { Report } {
     let patch = ""
     for i in 0..parts.len() {
         let part = parts.at(i) ?? .Null
-        if word(part, "type") == "diff" { patch.push("${word(part, "path")}\n-${word(part, "oldText").replace("\n", "\n-")}\n+${word(part, "newText").replace("\n", "\n+")}\n") }
+        if word(part, "type") == "diff" { patch.push(edit_patch(word(part, "path"), word(part, "oldText"), word(part, "newText"))) }
         else { said.push(word(part, "content.text")) }
     }
-    l.complete(id, if patch != "" { patch } else if output != "" { output } else { said }, status == "failed")
+    // The protocol has no field for the code of a command. Programs that say it do so in their own output.
+    let exit = field(u, "rawOutput.exit_code").as_i64()
+    for name in ["rawOutput.exitCode", "rawOutput.metadata.exit"] { if exit is .None { exit = field(u, name).as_i64() } }
+    l.complete(id, if patch != "" { patch } else if output != "" { output } else { said }, status == "failed", exit)
 }
 
 /// Sends the next choice that the session still needs, or the message when there is none left. The options are read each

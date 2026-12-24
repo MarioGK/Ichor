@@ -18,14 +18,12 @@
 #turn-rail { position: absolute; right: 6px; top: 50%; translate: 0 -50%; z-index: 5; display: grid; }
 #turn-rail button { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center end; }
 #turn-rail button::before { content: ""; width: 12px; height: 3px; border-radius: 2px; background: var(--line-bright); transition: width .12s; }
+#turn-rail [aria-current]::before { width: 18px; background: var(--muted); }
 #turn-rail button:is(:hover, :focus-visible)::before { width: 22px; background: var(--accent); }
 #turn-card { position: absolute; right: 40px; z-index: 6; width: 320px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); overflow-wrap: anywhere; font-size: 13px; pointer-events: none; }
 #turn-card p { color: var(--muted); margin-top: 6px; }
 @container thread-page (max-width: 920px) { #turn-rail, #turn-card { display: none; } }
 #main:has(> #turn-rail) { container: thread-page / inline-size; }
-#find-bar { position: fixed; right: 20px; top: 62px; z-index: 40; display: flex; align-items: center; gap: 4px; width: min(420px, calc(100vw - 24px)); padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); }
-#find-bar input { flex: 1; min-width: 0; }
-@media (max-width: 860px) { #find-bar { right: 12px; } }
 ::highlight(found) { background-color: color-mix(in srgb, var(--ask) 35%, transparent); }
 ::highlight(found-now) { background-color: var(--ask); color: var(--bg); }
 html { overscroll-behavior-x: none; }

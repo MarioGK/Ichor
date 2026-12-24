@@ -37,6 +37,9 @@ pub fn Shelf.page(s: Shelf, mode: str, path: str) -> str {
     file_url(s.id, match mode { "edit" => "edit", "manage" => "manage", _ => "files" }, path)
 }
 
+/// Links to files in the texts of a thread, with their menu.
+pub fn Shelf.links(s: Shelf, folder: str = "") -> kit.FileLinks { kit.FileLinks { page: s.page("view", ""), raw: s.raw(""), folder: folder.clone(), menu: if s.kind == "t" { "/menu/filelink/${s.id}?path=" } else { "" } } }
+
 priv fn folder_of_path(path: str) -> str { std.path.parent(path) ?? "" }
 priv fn joined(folder: str, name: str) -> str { if folder.is_empty() || name.is_empty() { name.clone() } else { "$folder/$name" } }
 
@@ -335,8 +338,12 @@ priv fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
         return
     }
     if c.mode == "read" || kind.needs_text() {
-        let links = if s.kind == "t" { kit.FileLinks { page: s.page("view", ""), raw: s.raw(""), folder: folder_of_path(c.path) } } else { kit.FileLinks {} }
+        let links = if s.kind == "t" { s.links(folder_of_path(c.path)) } else { kit.FileLinks {} }
+        // `links.js` lets people tick the tasks of a document. It changes the source and saves it like the editor does.
+        let ticks = kind == .Markdown && c.mode != "read" && s.kind != "f"
+        if ticks { kit.open(mut h, "div", [("class", "ticks"), ("data-save", s.act("save", c.path)), ("data-raw", s.raw(c.path)), ("data-was", sha256(a.text))]) }
         draw_text(mut h, c.path, a.text, c.mode == "read", c.line, links)
+        if ticks { kit.end(mut h) }
     } else { draw_viewer(mut h, s.raw(if s.kind == "f" { "" } else { c.path }), c.path, size) }
 }
 
@@ -363,7 +370,10 @@ priv fn draw_edit(mut h: http.HtmlBuf, c: ShelfChange, text: str) {
 pub fn World.draw_answer(w: World, mut h: http.HtmlBuf, i: Item) {
     let s = Shelf { kind: "t", id: i.thread.clone() }
     let here = match w.threads.find(i.thread) { .Some(t) => !t.host.is_empty(), .None => false }
-    kit.markdown_files(mut h, i.text, if here { kit.FileLinks { page: s.page("view", ""), raw: s.raw("") } } else { kit.FileLinks {} })
+    kit.markdown_with(mut h, i.text, kit.Writing {
+        links: if here { s.links() } else { kit.FileLinks {} },
+        repo: w.web_repo(i.thread), key: i.id.clone(), act: if here { "/t/${i.thread}" } else { "" },
+    })
 }
 
 // The settings

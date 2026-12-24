@@ -1,5 +1,5 @@
 'use strict'
-// Copy message Markdown + rich selection, prompt links (/new?prompt=... and /t/<id>?prompt=...),
+// Prompt links (/new?prompt=... and /t/<id>?prompt=...),
 // transcript attachment fallback for unlinked threads, and /side command routing.
 {
   const MAX_PROMPT = 8000
@@ -16,77 +16,6 @@
     noe.slash.side = startSide
     noe.slash.btw = startSide
   }
-
-  // --- Copy message Markdown ---
-
-  noe.copyMessage = async btn => {
-    const tpl = btn?.closest?.('.msg-acts')?.querySelector('template.msg-md')
-    const text = tpl ? (tpl.content ? tpl.content.textContent : tpl.textContent) : ''
-    if (!text) return noe.say?.('Nothing to copy.')
-    await noe.copyText?.(text)
-  }
-
-  // --- Rich text + Markdown copy on selected text inside chat messages ---
-
-  function domToMarkdown(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent || ''
-    if (node.nodeType !== Node.ELEMENT_NODE) return ''
-    const tag = node.tagName.toLowerCase()
-    if (tag === 'template' || node.classList.contains('msg-acts') || node.classList.contains('only-heard') || node.classList.contains('code-head')) return ''
-    const inner = () => [...node.childNodes].map(domToMarkdown).join('')
-    if (tag === 'br') return '\n'
-    if (tag === 'hr') return '\n---\n'
-    if (/^h[1-6]$/.test(tag)) return `${'#'.repeat(Number(tag[1]))} ${inner().trim()}\n\n`
-    if (tag === 'strong' || tag === 'b') return `**${inner()}**`
-    if (tag === 'em' || tag === 'i') return `*${inner()}*`
-    if (tag === 'del' || tag === 's') return `~~${inner()}~~`
-    if (tag === 'code') {
-      if (node.parentElement?.tagName.toLowerCase() === 'pre') return node.textContent || ''
-      return '`' + (node.textContent || '') + '`'
-    }
-    if (tag === 'pre') {
-      const code = node.querySelector('code')
-      const body = (code ? code.textContent : node.textContent) || ''
-      return `\n\`\`\`\n${body.replace(/\n$/, '')}\n\`\`\`\n\n`
-    }
-    if (tag === 'a') {
-      const href = node.getAttribute('href') || ''
-      return href ? `[${inner()}](${href})` : inner()
-    }
-    if (tag === 'blockquote') {
-      return inner().trim().split('\n').map(l => `> ${l}`).join('\n') + '\n\n'
-    }
-    if (tag === 'li') return `- ${inner().trim()}\n`
-    if (tag === 'ul' || tag === 'ol') return `${inner()}\n`
-    if (tag === 'p' || tag === 'div') {
-      const txt = inner().trim()
-      return txt ? `${txt}\n\n` : ''
-    }
-    return inner()
-  }
-
-  document.addEventListener('copy', e => {
-    if (e.defaultPrevented) return
-    const sel = getSelection()
-    if (!sel || !sel.rangeCount || sel.isCollapsed) return
-    const range = sel.getRangeAt(0)
-    const host = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-      ? range.commonAncestorContainer
-      : range.commonAncestorContainer.parentElement
-    if (!host || host.closest('#composer, input, textarea, noe-editor')) return
-    if (!host.closest('#main article.it, #main article.mine')) return
-    const frag = range.cloneContents()
-    // Leave messages with chips/files to composer.js if not handled, or handle cleanly here.
-    const box = document.createElement('div')
-    box.append(frag)
-    for (const junk of box.querySelectorAll('.msg-acts, template.msg-md, .only-heard, .code-head')) junk.remove()
-    const html = box.innerHTML.trim()
-    const md = domToMarkdown(box).replace(/\n{3,}/g, '\n\n').trim()
-    if (!md) return
-    e.preventDefault()
-    e.clipboardData.setData('text/html', html)
-    e.clipboardData.setData('text/plain', md)
-  })
 
   // --- Prompt links ---
 
@@ -144,19 +73,12 @@
     if (url) await noe.copyText?.(url)
   }
 
-  noe.copyPromptLinkFrom = async btn => {
-    const tpl = btn?.closest?.('.msg-acts')?.querySelector('template.msg-md')
-    const text = (tpl ? (tpl.content ? tpl.content.textContent : tpl.textContent) : '').trim()
+  // A link that opens a new draft with the text of a message. `chat.js` copies it.
+  noe.promptLinkOf = text => {
     const form = byId('composer')
     const wrap = form?.querySelector('.prompt-link-wrap')
     const { provider, model } = currentModelParts(form)
-    const url = buildPromptUrl(text, {
-      repo: wrap?.dataset?.repo || '',
-      provider,
-      model,
-      pr: wrap?.dataset?.pr || '',
-    })
-    if (url) await noe.copyText?.(url)
+    return buildPromptUrl(text.trim(), { repo: wrap?.dataset?.repo || '', provider, model, pr: wrap?.dataset?.pr || '' })
   }
 
   // --- Transcript attachment fallback when a thread cannot be read directly ---

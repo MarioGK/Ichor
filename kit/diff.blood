@@ -589,7 +589,7 @@ priv fn range_of(text: str, sign: str) -> Option<(u64, u64)> {
 /// A text with its button to copy it.
 pub fn code_block(mut h: http.HtmlBuf, label: str, text: str) {
     code_open(mut h, label)
-    h.raw("<pre><code>")
+    h.raw("<pre class=\"code-source\"><code>")
     h.text(text)
     h.raw("</code></pre></div>")
 }

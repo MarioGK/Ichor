@@ -27,7 +27,7 @@ fn Live.agy_flush(mut l: Live) needs { Report } {
     }
 }
 
-fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
+fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let ty = word(u, "sessionUpdate")
     if ty == "agent_message_chunk" || ty == "agent_thought_chunk" {
         let kind: wire.ItemKind = if ty == "agent_message_chunk" { .Text } else { .Thinking }
@@ -57,10 +57,10 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
         let id = word(u, "toolCallId")
         let kind = word(u, "kind")
         // ACP also reports an MCP call as execute. Keep its tool identity, input and server badge.
-        let title = word(u, "title")
-        let mcp = title.starts_with("MCP Tool ")
-        let cmd = if kind == "execute" && !mcp { title.clone() } else { "" }
-        let name = if mcp { title[9..].trim() } else { title.clone() }
+        let title = if word(u, "name") == "" { word(u, "title") } else { word(u, "name") }
+        let mcp = word(u, "title").starts_with("MCP Tool ")
+        let cmd = if kind == "execute" && !mcp { word(u, "title") } else { "" }
+        let name = if mcp { word(u, "title")[9..].trim() } else { title.clone() }
         let input = field(u, "rawInput")
         if mcp && !field(input, "Arguments").is_null() { input = field(input, "Arguments") }
         l.begin(id, name, input, cmd, kind == "edit")
@@ -75,10 +75,16 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
             for i in 0..parts.len() {
                 let part = parts.at(i) ?? .Null
                 if word(part, "type") == "diff" {
-                    output = "${word(part, "path")}\n-${word(part, "oldText").replace("\n", "\n-")}\n+${word(part, "newText").replace("\n", "\n+")}"
+                    output = edit_patch(word(part, "path"), word(part, "oldText"), word(part, "newText"))
                 }
             }
-            l.complete(id, output, status == "failed")
+            // A command that failed is "completed" too. Its code is a field, and once more in words above the output.
+            let exit = field(u, "rawOutput.exit_code").as_i64()
+            if exit is .Some(code) {
+                let head = "Command exited with code $code.\n\nCommand output:\n"
+                if output.starts_with(head) { output = output[head.len()..output.len()].clone() }
+            }
+            l.complete(id, output, status == "failed", exit)
         }
     }
 }

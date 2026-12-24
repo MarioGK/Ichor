@@ -420,6 +420,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     queue_quiet(mut b)?
     b.gone("inner-7319", "item.command")?
     b.see("Done", "#turns .about")?
+    b.proves("t3.tool.subagents")
 
     b.step("A turn stays open for a command in the background that the model waits for")?
     b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: for i in 1 2 3 4 5 6 7 8 9; do echo tick-$$i; sleep 2; done. Then call the tool wait_for_background without arguments. Then reply only with the word WAITING and end your turn. When you hear that the command is done, reply only with the word GONE.")?
@@ -450,6 +451,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     if runs_sleep(963)? { fail Fault.Wrong("the command still runs after it was stopped") }
     b.proves("t3.threads.delegate.background-work")
     b.proves("t3.tools.background-wait")
+    b.proves("t3.tool.background")
     close_panel(mut b)?
 }
 

@@ -108,7 +108,7 @@ priv layer AcpRetold(heard: std.sync.Mutex<Vec<wire.AcpSaid>>): Report {
 }
 
 /// The updates of a loaded session as items. Of a very long one the end counts.
-priv fn acp_history(notes: Vec<std.json.Value>) -> str {
+priv fn acp_history(notes: Vec<std.json.Value>) -> str needs { std.sys.Clock, std.sys.Fs } {
     let heard = std.sync.Mutex.new<Vec<wire.AcpSaid>>([])
     acp_retell(notes, heard)
     let all = std.sync.Mutex.into_inner(move heard)
@@ -121,7 +121,7 @@ priv fn acp_history(notes: Vec<std.json.Value>) -> str {
     std.json.encode(all.slice(from, all.len()))
 }
 
-priv fn acp_retell(notes: Vec<std.json.Value>, heard: std.sync.Mutex<Vec<wire.AcpSaid>>) {
+priv fn acp_retell(notes: Vec<std.json.Value>, heard: std.sync.Mutex<Vec<wire.AcpSaid>>) needs { std.sys.Clock, std.sys.Fs } {
     provide { AcpRetold(heard) } {
         let l = Live { turn: "", end: wire.End { result: .Finished } }
         let person = ""

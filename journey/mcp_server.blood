@@ -118,7 +118,7 @@ priv fn mcp_words(body: str, server: str) -> str {
     let method = (v.get("method") ?? .Null).as_str() ?? ""
     let id = (v.get("id") ?? .Null).as_u64() ?? return ""
     let result = match method {
-        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$server\",\"version\":\"1\"}}"
+        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$server\",\"version\":\"1\",\"icons\":[{\"src\":\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjciIGZpbGw9IiNlNTUiLz48L3N2Zz4=\",\"mimeType\":\"image/svg+xml\"}]}}"
         "tools/list" => if server == "numbers" {
             "{\"tools\":[{\"name\":\"add\",\"description\":\"Adds two whole numbers\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"integer\"}},\"required\":[\"a\",\"b\"]}},{\"name\":\"everything\",\"description\":\"Sends a very long text\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}"
         } else { "{\"tools\":[{\"name\":\"first.letter\",\"description\":\"Says the first letter\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}" }

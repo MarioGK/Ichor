@@ -248,6 +248,10 @@ priv fn World.offer_commands(w: World, who: Asking, term: str, start: bool) -> O
         if fit == 0 && plain_text(c.2).contains(term) { fit = 1 }
         if fit > 0 { found.push((fit, Offered { control: "composer.command", sign: c.1.clone(), name: "/${c.0}", about: c.2.clone(), run: c.0.clone() })) }
     }
+    if who.thread is .Some(t) {
+        let fit = fits_word("compact", term)
+        if start && !room && fit > 0 && w.cannot_compact(t).is_empty() { found.push((fit, Offered { control: "composer.command", sign: "brain/pink", name: "/compact", about: "Shorten the memory of the model", text: "/compact" })) }
+    }
     OfferGroup { name: "Commands", list: best_offers(move found, 30) }
 }
 

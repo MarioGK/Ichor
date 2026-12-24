@@ -283,6 +283,7 @@ pub fn icon(mut h: http.HtmlBuf, name: str) {
         "frame" => "M4 3h16v18H4zM9 8h6v8H9z"
         "plus" => "M5 12h14M12 5v14"
         "minus" => "M5 12h14"
+        "lines" => "M3 6h18M3 12h15a3 3 0 1 1 0 6h-4M16 16l-2 2 2 2M3 18h7"
         "x" => "M18 6 6 18M6 6l12 12"
         "send" => "m5 12 7-7 7 7M12 19V5"
         "stop" => "M6 6h12v12H6z"

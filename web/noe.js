@@ -32,7 +32,7 @@ document.addEventListener('toggle', async e => {
 const byId = id => document.getElementById(id)
 const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'view', 'repo', 'base', 'show', 'plain', 'agent', 'other']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
-const features = { main: [follow, terminals, settings], panel: [terminals] }
+const features = { main: [terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
 window.noe = { features, visit: to => { ahead = null; return visit(to) } }
 
@@ -268,27 +268,6 @@ addEventListener('message', (event) => {
 // --- Threads ---
 
 function atEnd(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 80 }
-
-// Keeps the newest line of a thread in view, until the person scrolls up to read.
-function follow(root, later) {
-  const box = root.querySelector('#scroll')
-  if (!box) return
-  // An address can name a message, for example from a search. Then that one comes into view, with its details open.
-  const found = location.hash.startsWith('#i-') && byId(location.hash.slice(1))
-  // Older messages were asked for, so somebody reads up there.
-  let stay = !found && !new URLSearchParams(location.search).has('older')
-  const down = () => { if (stay) box.scrollTop = box.scrollHeight }
-  box.addEventListener('scroll', () => { stay = atEnd(box) }, { passive: true })
-  const changes = new MutationObserver(down), size = new ResizeObserver(down)
-  changes.observe(box, { childList: true, subtree: true, characterData: true })
-  size.observe(box)
-  later.push(() => { changes.disconnect(); size.disconnect() })
-  down()
-  if (found) {
-    found.querySelector('details')?.setAttribute('open', '')
-    found.scrollIntoView({ block: 'center' })
-  }
-}
 
 // The menu of efforts shows only what the chosen model takes.
 addEventListener('change', e => {

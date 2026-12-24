@@ -113,8 +113,6 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
 
     b.step("Run a command in the project terminal")?
     open_panel(mut b, "terminal")?
-    // The command that prepared the folder leaves its terminal behind.
-    if b.controls()?.contains("terminal.close") { b.click_for("terminal.close", .Text("Open terminal"))? }
     b.see("Open terminal", "#panel")?
     b.look("terminal")?
     open_terminal(mut b)?

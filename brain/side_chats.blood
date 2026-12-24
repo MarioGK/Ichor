@@ -180,8 +180,8 @@ priv fn World.draw_side_item(w: World, mut h: http.HtmlBuf, i: Item) {
         .Text | .Plan if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text)
         .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
         .Thinking => kit.thought(mut h, "side-item", i.text, true)
-        .Command => kit.command(mut h, "side-item", if i.input.is_empty() { i.tool } else { i.input }, i.output, if !i.done { .None } else if i.failed { .Some(1) } else { .Some(0) })
-        .Tool | .Edit => kit.tool(mut h, "side-item", i.text, i.tool, i.input, i.output, i.done, i.failed)
+        .Command => kit.command(mut h, "side-item", command_row(i))
+        .Tool | .Edit => kit.tool(mut h, "side-item", tool_row(i))
         .Page => kit.say(mut h, "muted small", i.text)
     }
     kit.close(mut h, "article")

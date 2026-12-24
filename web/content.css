@@ -32,7 +32,7 @@
 .md code { font: var(--code-size)/1.6 var(--mono); background: var(--raised); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .md pre code { background: none; border: 0; padding: 0; }
 .md .dl > code { background: none; border: 0; border-radius: 0; padding: 0 12px 0 20px; }
-.md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.md-table { position: relative; border: 1px solid var(--line); border-radius: var(--radius); }
 .md table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .md th, .md td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: normal; }
 .md th[align="right"], .md td[align="right"] { text-align: right; }

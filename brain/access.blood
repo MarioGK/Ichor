@@ -429,7 +429,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /new/**", "threads.write", "Started a thread from link")
         rule("POST /share-into/**", "threads.write", "Shared into a thread")
         rule("POST /api/threads/**", "threads.write", "Managed thread via API")
-        rule("POST /t/*/find", "threads.read")
         rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
         rule("POST /t/*/app/*/start", "threads.write", "Called an MCP app")
@@ -439,6 +438,14 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/rename", "threads.write", "Renamed a thread")
         rule("POST /t/*/back/*/files", "files.write", "Put the files of a thread back")
         rule("POST /t/*/settle", "threads.write", "Settled or reopened a thread")
+        rule("POST /links", "threads.read")
+        // What only shows more of a conversation.
+        rule("POST /t/*/work/**", "threads.read")
+        rule("POST /t/*/step/*", "threads.read")
+        rule("POST /t/*/source/*", "threads.read")
+        rule("POST /t/*/find", "threads.read")
+        rule("POST /t/*/older", "threads.read")
+        rule("POST /t/*/diagram", "threads.read")
         rule("POST /t/**", "threads.write", "Changed a thread")
         rule("POST /threads/**", "threads.write", "Changed several threads")
         rule("POST /rooms/new", "threads.write", "Made a room")
@@ -605,6 +612,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
         "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
         "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
+        "menu" => if id == "t" || id == "file" || id == "link" { next } else { "" }
         "asks" => match w.asks.find(id) { .Some(a) => a.thread.clone(), .None => "" }
         _ => ""
     }

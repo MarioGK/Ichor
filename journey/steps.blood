@@ -20,6 +20,11 @@ pub fn all_parts() -> Vec<str> {
         "botwork",
         "media",
         "render",
+        "reading",
+        "toolviews",
+        "compact",
+        "links",
+        "answers",
         "voice",
         "permission",
         "mcp",
@@ -293,6 +298,31 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "render" => {
             b.feature("The conversation")
             let done = try render_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "reading" => {
+            b.feature("Moving in a thread")
+            let done = try reading_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "toolviews" => {
+            b.feature("Commands and tools")
+            let done = try toolviews_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "compact" => {
+            b.feature("The memory of a model")
+            let done = try compact_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "links" => {
+            b.feature("Links and documents")
+            let done = try links_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "answers" => {
+            b.feature("How an answer arrives")
+            let done = try answers_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "voice" => {

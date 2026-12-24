@@ -659,7 +659,11 @@ pub fn World.is_older(w: World, thread: str, item: str, recent: u64) -> bool {
 
 /// Marks the message that the address names. The style stays when the live connection draws the message again.
 pub fn World.mark_found(w: World, mut h: http.HtmlBuf, thread: str, item: str) {
-    if w.is_in(thread, item) { h.raw("<style>#${dom_id(item)}{outline:2px solid var(--ask);outline-offset:6px;border-radius:6px}</style>") }
+    if !w.is_in(thread, item) { return }
+    // A step of a turn that is over is not on the page yet. The script opens the fold and goes there.
+    let fold = w.fold_of(thread, item)
+    if !fold.is_empty() { kit.elem(mut h, "i", [("id", "found-in"), ("hidden", ""), ("data-fold", fold), ("data-item", dom_id(item))], "") }
+    h.raw("<style>#${dom_id(item)}{outline:2px solid var(--ask);outline-offset:6px;border-radius:6px}</style>")
 }
 
 // For bots

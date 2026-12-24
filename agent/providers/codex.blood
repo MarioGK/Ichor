@@ -55,11 +55,15 @@ fn Live.codex_steer(mut l: Live, s: str) -> str {
     "${100 + l.requests}"
 }
 
-fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report } {
+fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report, std.sys.Clock, std.sys.Fs } {
     let ty = word(item, "type")
     let id = word(item, "id")
     if ty == "agentMessage" || ty == "plan" {
         if done { l.text(id, if ty == "plan" { .Plan } else { .Text }, word(item, "text")) }
+        return
+    }
+    if ty == "contextCompaction" {
+        if done { l.compacted(0, 0, false) } else { l.compacting() }
         return
     }
     if ty == "reasoning" {
@@ -83,7 +87,8 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
         input = field(item, "changes")
         for i in 0..input.len() {
             let change = input.at(i) ?? .Null
-            output.push("${word(change, "path")}\n${word(change, "diff")}\n")
+            let path = plain_path(word(change, "path"))
+            output.push("--- a/$path\n+++ b/$path\n${word(change, "diff").trim()}\n")
         }
     } else if ty != "mcpToolCall" && ty != "dynamicToolCall" && ty != "webSearch" && ty != "collabAgentToolCall" && ty != "imageView" {
         return
@@ -93,11 +98,11 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
     l.begin(id, title, input, word(item, "command"), ty == "fileChange")
     if done {
         if output == "" { output = rendered(field(item, "error")) }
-        l.complete(id, output, word(item, "status") == "failed" || count(item, "exitCode") > 0)
+        l.complete(id, output, word(item, "status") == "failed", field(item, "exitCode").as_i64())
     }
 }
 
-fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock } {
+fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let method = word(v, "method")
     let p = field(v, "params")
     let t = job.turn
@@ -124,6 +129,10 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             2 => {
                 l.started(word(v, "result.thread.id"))
                 if word(v, "result.model") != "" { l.model = word(v, "result.model") }
+                if t.prompt.trim() == "/compact" || t.prompt.starts_with("/compact ") {
+                    l.rpc(3, "thread/compact/start", "{\"threadId\":${quoted(l.end.session)}}")
+                    return
+                }
                 let input = codex_input(t.prompt)
                 for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
                 let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
@@ -131,7 +140,11 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
                 if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
                 l.rpc(3, "turn/start", "$args${codex_mode(t, l.model)}}")
             }
-            3 => { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone(); l.ready = true }
+            3 => {
+                // Shortening the memory has no answer of its own. Its turn is named by `turn/started`.
+                if word(v, "result.turn.id") != "" { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone() }
+                l.ready = true
+            }
             _ => (),
         }
         return
@@ -139,9 +152,11 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
     if l.codex_helper(method, p) { return }
     let id = word(p, "itemId")
     match method {
+        "turn/started" => if l.turn_id == "" { l.turn_id = word(p, "turn.id"); l.end.mark = l.turn_id.clone() },
         "thread/started" => l.started(word(p, "thread.id")),
         "item/started" | "item/completed" => l.codex_item(field(p, "item"), method == "item/completed"),
         "item/agentMessage/delta" => l.partial(id, .Text, word(p, "delta")),
+        "item/commandExecution/outputDelta" => l.output_piece(id, word(p, "delta")),
         "item/plan/delta" => l.partial(id, .Plan, word(p, "delta")),
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => l.partial(id, .Thinking, word(p, "delta")),
         "turn/plan/updated" => l.steps(field(p, "plan"), "step"),

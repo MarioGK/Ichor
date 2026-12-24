@@ -112,7 +112,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "devices" | "attach" | "rooms" => w.workspace_of_thread(id)
         "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
-        "menu" | "card" => match id { "t" | "msg" | "file" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
+        "menu" | "card" => match id { "t" | "msg" | "file" | "filelink" | "link" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
         "b" => w.workspace_of_bot(id)
         "p" => w.workspace_of_project(id)
         "agents" => if id.is_empty() { .None } else { w.workspace_of_thread(id) }

@@ -12,6 +12,9 @@ linux="$(dirname "$(readlink -f "$glibc/linux/version.h" 2>/dev/null || echo "$g
 ln -sfn "$glibc" "$root/include"
 ln -sfn "$(dirname "$(dirname "$resource")")" "$root/lib/clang"
 ln -sfn "$(dirname "$linux")" "$root/lib64/clang"
-printf '#!%s\nexec %s "$@"\n' "$(command -v bash)" "$clang" > "$root/bin/clang"
-chmod +x "$root/bin/clang"
+# Several runs share this folder, and one of them can start it right now. So the file is changed in one step.
+part="$(mktemp "$root/clang.XXXXXX")"
+printf '#!%s\nexec %s "$@"\n' "$(command -v bash)" "$clang" > "$part"
+chmod 755 "$part"
+mv -f "$part" "$root/bin/clang"
 echo "$root/bin/clang"

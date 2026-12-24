@@ -22,6 +22,8 @@ pub struct Job {
     /// For the programs beside the four built-in ones: the command with its full path, and its arguments.
     pub launch: Vec<str> = [],
     pub services: Vec<wire.Service> = [],
+    /// Where long output of the thread is kept, and where Claude Code writes the output of a command that runs.
+    pub logs: str = "",
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.

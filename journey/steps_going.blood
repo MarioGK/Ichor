@@ -227,7 +227,7 @@ priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("find.text", "no such words")?
     b.see("Nothing found", "#find-bar")?
     b.press("Escape")?
-    b.wait_for("closed, and the message field has the focus", "!document.querySelector('#find-bar') && document.activeElement.dataset.c === 'composer.text' && !CSS.highlights.get('found')")?
+    b.wait_for("closed, and the message field has the focus", "document.querySelector('#find-bar').hidden && document.activeElement.dataset.c === 'composer.text' && !CSS.highlights.get('found')")?
     b.press("Control+f")?
     b.click_for("find.close", .Any)?
     b.proves("t3.keys.find")

@@ -226,23 +226,25 @@ priv fn room_form(mut h: http.HtmlBuf, url: str) {
 // The timeline.
 
 /// The answer of a bot: its turn in the hidden conversation, with its name on top.
-pub fn World.draw_guest(w: World, mut h: http.HtmlBuf, bot: str, turn: str) {
+pub fn World.draw_guest(w: World, mut h: http.HtmlBuf, bot: str, turn: str) needs { std.sys.Clock } {
     kit.open(mut h, "section", [("class", "guest"), ("id", "turn-$turn")])
     w.draw_from(mut h, bot)
     if w.turns.rows.get_cloned(turn) is .Some(x) {
+        let ids: Vec<str> = []
         for id in w.by_thread.get_cloned(x.thread) ?? [] {
             let .Some(seen) = w.items.find(id) else { continue }
             // Its prompt is what others said, and that is above already. News from its agents are not.
             if seen.turn != turn || (id == x.prompt && seen.from.is_empty()) { continue }
-            let i = seen.clone()
-            w.draw_item(mut h, i)
+            ids.push(id.clone())
         }
+        let items = w.items_to_draw(turn, ids)
+        w.draw_items(mut h, turn, items)
         for key in w.partial.keys() {
             let .Some(p) = w.partial.get_view(key) else { continue }
-            if p.turn == turn { draw_partial(mut h, key, p.kind, p.text) }
+            if p.turn == turn && p.kind != .Command { draw_partial(mut h, key, p.kind, p.text) }
         }
         match x.state {
-            .Sent | .Running => h.raw("<div class=\"working\"><span class=\"dot busy\"></span>Working</div>")
+            .Sent | .Running => w.draw_working(mut h, x, items)
             .Queued => h.raw("<div class=\"working\"><span class=\"dot wait\"></span>Waiting for a server</div>")
             .Stopped => kit.say(mut h, "note", "Stopped")
             _ => {}
@@ -287,7 +289,10 @@ pub fn World.draw_aside(w: World, kind: str, id: str) -> Option<Drawn> needs { s
         }
         "item" => {
             if w.partial.get_view(id) is .Some(p) {
-                draw_partial(mut h, id, p.kind, p.text)
+                if p.kind == .Command {
+                    let i = w.with_output(w.items.rows.get_cloned(id)?)
+                    w.draw_item(mut h, i)
+                } else { draw_partial(mut h, id, p.kind, p.text) }
                 return .Some(Drawn { topic: "thread:${w.room_behind(p.thread)}", html: h.finish() })
             }
             let i = w.items.rows.get_cloned(id)?

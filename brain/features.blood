@@ -181,6 +181,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "browser" => w.browser_act(q)
         "menu" => w.menu_act(q)
         "linked" => w.linked_act(q)
+        "links" => w.text_links_act(q)
         "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)

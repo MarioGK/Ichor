@@ -1,0 +1,163 @@
+/// Links in an answer: files, threads, pages of the web and the marks of Codex. And documents that are drawn in the panel.
+namespace journey
+
+priv const LINKS_TEXT: str = """
+Look at `src/kettle.ts:2` and at src/cup.ts first.
+
+Then [the plan](notes.md#L6) and :codex-file-citation{path="src/cup.ts" line_range_start="1"}.
+
+See https://github.com/ and THREAD for more. Node.js and e.g. this are no files.
+
+::artifact-template{skill_name="artifact-template-tea" skill_directory="/skills/tea" display_name="Tea menu" artifact_kind="document"}
+"""
+
+pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    render_models(mut b, w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let other = render_ask(mut b, model, "Reply with only the word Harbour.")?
+    render_wait_end(mut b)?
+
+    b.step("Paths in code, in words and in links open the file at its line")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Tea paths")?
+    b.fill("project.url", render_repo(w, "teahouse")?)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Call the Bash tool once with exactly this command: mkdir -p src && printf 'const a = 1\\nconst kettle = 2\\n' > src/kettle.ts && printf 'const cup = 3\\n' > src/cup.ts && printf -- '---\\ntitle: Plan\\ntags: tea\\n---\\n# Tasks\\n\\n- [ ] boil water\\n- [x] pour it\\n' > notes.md   Then reply with only the word Ready.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    render_wait_end(mut b)?
+    let thread = b.where()?.split("?")[0].clone()
+    let file = "${w.folder}/links.txt"
+    std.sys.write_text(file, LINKS_TEXT.replace("THREAD", other)) catch { _ => fail Fault.Wrong("$file cannot be written") }
+    b.attach("composer.attach", [std.sys.Fs.resolve(file) catch { _ => fail Fault.Wrong("$file is not there") }])?
+    b.fill("composer.text", "Read the attached file. Then your whole answer is its text exactly, character by character: add nothing, leave nothing out, and do not put it into a code block.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
+    b.patience_ms = 90_000
+    b.wait_for("the answer", "$md.innerText.includes('Then the plan')")?
+    b.patience_ms = 15_000
+    render_wait_end(mut b)?
+    let links = "[...$md.querySelectorAll('a.file-link')]"
+    b.wait_for("four links with the icon of the file", "$links.length === 4 && $links.every(a => a.querySelector('svg'))")?
+    b.wait_for("each one leads to its file and line", "$links.map(a => decodeURIComponent(a.getAttribute('href').split('path=')[1])).join(' ') === 'src/kettle.ts&line=2 src/cup.ts notes.md&line=6 src/cup.ts&line=1'")?
+    b.wait_for("the mark of Codex is a link and no raw text", "$links[3].innerText === 'cup.ts:1' && !$md.innerText.includes('codex-file-citation')")?
+    b.proves("t3.markdown.file-citations")
+    b.look("answer-links")?
+    b.wait_for("a click opens the file in the panel", "($links[0].click(), true)")?
+    b.see("const kettle = 2", "#panel")?
+    b.wait_for("at its line", "document.querySelector('#panel .cl.here')?.innerText.includes('kettle')")?
+    close_panel(mut b)?
+    render_choice(mut b, w, "chat.files", "dialog")?
+    b.open(thread)?
+    b.wait_for("the window opens", "($links[0].click(), true)")?
+    b.see("const kettle = 2", "#file-dialog")?
+    b.look("file-dialog")?
+    b.click_for("file-dialog.close", .Any)?
+    b.wait_for("the window is closed", "!document.querySelector('#file-dialog')?.checkVisibility()")?
+    b.wait_for("the window once more", "($links[0].click(), true)")?
+    b.see("const kettle = 2", "#file-dialog")?
+    b.click_for("file-dialog.panel", .Page("path="))?
+    b.see("const kettle = 2", "#panel")?
+    close_panel(mut b)?
+    render_choice(mut b, w, "chat.files", "panel")?
+    b.proves("t3.markdown.link-files")
+
+    b.step("A file link has a menu")?
+    b.open(thread)?
+    let menu = "$links[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 200}))"
+    b.wait_for("the menu", "($menu, true)")?
+    b.see("Copy relative path", "#context-menu")?
+    b.look("file-menu")?
+    b.click_for("file-menu.path", .Text("Path copied"))?
+    b.wait_for("the relative path", "(async () => (await navigator.clipboard.readText()) === 'src/kettle.ts')()")?
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.whole", .Text("Path copied"))?
+    let whole = b.read("navigator.clipboard.readText()")?
+    let there = std.sys.Fs.read_text(whole) catch { _ => fail Fault.Wrong("$whole is not the full path of the file") }
+    if !there.contains("kettle") { fail Fault.Wrong("$whole is another file") }
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.text", .Text("File copied"))?
+    b.wait_for("the text of the file", "(async () => (await navigator.clipboard.readText()).includes('const kettle = 2'))()")?
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.edit", .Page("mode=edit"))?
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.folder", .Page("mode=list"))?
+    b.see("cup.ts", "#panel")?
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.diff", .Page("panel=changes"))?
+    b.wait_for("the menu", "($menu, true)")?
+    b.click_for("file-menu.open", .Page("mode=view"))?
+    b.wait_for("the browser would open the file by itself", "(() => { const was = open; let to = ''; window.open = url => { to = url }; $menu; return new Promise(done => setTimeout(() => { document.querySelector('[data-c=\"file-menu.browser\"]')?.click(); window.open = was; done(to.startsWith('/raw/t/')) }, 700)) })()")?
+    close_panel(mut b)?
+    b.proves("t3.markdown.link-menu")
+
+    b.step("A link to a page of the web has its icon and a menu, and opens where this device wants")?
+    let web = "$md.querySelector('a[href=\"https://github.com/\"]')"
+    b.wait_for("the icon and a new tab", "$web.querySelector('.site-icon, svg') && $web.target === '_blank'")?
+    let more = "$web.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 200}))"
+    b.wait_for("the menu", "($more, true)")?
+    b.see("Open in the browser of the thread", "#context-menu")?
+    b.look("link-menu")?
+    b.click_for("link-menu.copy", .Text("Link copied"))?
+    b.wait_for("the address", "(async () => (await navigator.clipboard.readText()) === 'https://github.com/')()")?
+    b.wait_for("the menu", "($more, true)")?
+    b.click_for("link-menu.browser", .Page("panel=browser"))?
+    b.wait_for("the browser of the thread goes there", "document.querySelector('#panel [data-c=\"browser.url\"]')?.value.includes('github.com')")?
+    close_panel(mut b)?
+
+    b.step("A link to a thread shows its title and state, and opens it here")?
+    let chip = "$md.querySelector('a.about-link')"
+    b.wait_for("the title of the thread", "$chip?.innerText.trim().length > 0 && !$chip.innerText.includes('http')")?
+    b.wait_for("its state and a card with more", "$chip.querySelector('.dot') && /ago|just now/.test($chip.title)")?
+    b.wait_for("a click opens it in this window", "($chip.click(), true)")?
+    b.see("Harbour", "#turns .it .md")?
+    if b.where()? != other { fail Fault.Wrong("the link opened ${b.where()?} and not $other") }
+    b.open(thread)?
+
+    b.proves("t3.markdown.link-threads")
+    b.proves("t3.markdown.link-external")
+
+    b.step("A template of Codex is a card that begins the next message")?
+    b.see("Tea menu", ".template-card")?
+    b.see("Document template", ".template-card")?
+    b.wait_for("its skill is in the composer", "($md.querySelector('[data-c=\"template.use\"]').click(), document.querySelector('#composer [name=text]').value === 'Create a document using this $$artifact-template-tea about…')")?
+    b.fill("composer.text", "")?
+    b.proves("t3.markdown.artifact-template")
+
+    b.step("A document in the panel leaves out its header, and its tasks can be ticked")?
+    b.open("$thread?panel=files&mode=view&path=notes.md")?
+    b.see("Tasks", "#panel .md h1")?
+    b.gone("tags: tea", "#panel .md")?
+    b.wait_for("no rule in the place of the header", "!document.querySelector('#panel .md hr')")?
+    b.proves("t3.markdown.frontmatter")
+    b.look("document-tasks")?
+    b.wait_for("two tasks that can be ticked", "[...document.querySelectorAll('#panel [data-c=\"files.tick\"]')].map(e => e.checked + '' + e.disabled).join() === 'falsefalse,truefalse'")?
+    b.click("files.tick")?
+    b.see("Saved", "#toasts")?
+    b.open("$thread?panel=files&mode=read&path=notes.md")?
+    b.see("- [x] boil water", "#panel")?
+    b.see("- [x] pour it", "#panel")?
+    b.see("tags: tea", "#panel")?
+    b.proves("t3.markdown.task-toggle")
+    links_pulls(mut b, w, model)?
+}
+
+/// A public pull request, which GitHub shows without a sign-in.
+pub fn links_pulls(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Links and numbers of pull requests show title and state")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Hello")?
+    b.fill("project.url", "https://github.com/octocat/Hello-World")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply with exactly this one line and nothing else, without a code block: Look at #1 and https://github.com/octocat/Hello-World/pull/1 now.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    render_wait_end(mut b)?
+    b.wait_for("both say what they lead to", "(l => l.length === 2 && l.every(a => /#1$$/.test(a.innerText.trim()) && a.innerText.trim().length > 4 && a.querySelector('.dot')))([...document.querySelectorAll('#turns .it .md a.about-link')])")?
+    b.patience_ms = usual
+    b.look("pull-links")?
+}

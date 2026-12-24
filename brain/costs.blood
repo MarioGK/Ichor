@@ -328,6 +328,7 @@ pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) {
         let of = if t.context_limit > 0 { "${kit.tokens(t.context)} of ${kit.tokens(t.context_limit)} tokens" } else { "${kit.tokens(t.context)} tokens" }
         cost_row(mut h, "Memory of the model", of)
         if t.context_limit > 0 { meter(mut h, "Memory of the model", t.context * 1000 / t.context_limit, t.context * 5 >= t.context_limit * 4) }
+        if t.provider == .Claude && w.compact_limit(t.workspace) > 0 { kit.say(mut h, "muted small", "Claude shortens its memory by itself at ${kit.tokens(w.compact_limit(t.workspace))} tokens.") }
     }
     cost_table(mut h, sum)
     if sum.tokens() > 0 { kit.say(mut h, "muted small", SUBSCRIPTION) }

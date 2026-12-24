@@ -121,6 +121,9 @@ pub struct Turn {
     pub hidden_skills: Vec<str> = [],
     pub hidden_servers: Vec<str> = [],
     pub own_servers: bool = false,
+    /// For Claude: tokens after which it shortens its memory by itself, and whether it prepares that beside the turn.
+    pub compact_after: u64 = 0,
+    pub compact_ahead: bool = false,
 }
 
 @derive(std.Json, std.Eq)
@@ -289,9 +292,11 @@ pub enum Said {
     Confirmed { order: str },
     /// The answer to `Do.Ask`. `text` is JSON or plain text, `error` says why there is none.
     Answer { order: str, text: str = "", error: str = "" },
-    Started { turn: str, session: str = "" },
+    /// `folder` is where it works on its server.
+    Started { turn: str, session: str = "", folder: str = "" },
     /// The text so far of an item that is being written. Never numbered.
-    Partial { turn: str, item: str, kind: ItemKind, text: str, helper: str = "" },
+    /// For a command it is the newest part of its output, and `cut` says that there was more before.
+    Partial { turn: str, item: str, kind: ItemKind, text: str, cut: bool = false, helper: str = "" },
     /// A finished item, or a new state of a tool call.
     Item { turn: str, item: Item },
     Ended { turn: str, end: End },
@@ -446,6 +451,14 @@ pub struct Item {
     pub failed: bool = false,
     /// The subagent of the provider that this belongs to, as `Subagent.id`. Empty for the turn itself.
     pub helper: str = "",
+    /// What a command returned. Nothing when it runs, was ended, or when an older agent does not say.
+    pub exit: Option<i64> = Option.None,
+    /// How long it ran, in milliseconds.
+    pub took: u64 = 0,
+    /// What the model says that the command does.
+    pub about: str = "",
+    /// Where the server keeps the whole output, when it is longer than what is here.
+    pub log: str = "",
 }
 
 /// A subagent of the provider. `id` is the call of the tool that started it, and `under` the subagent that made that call.

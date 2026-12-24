@@ -154,7 +154,7 @@ fn Live.claude_task(mut l: Live, v: std.json.Value) needs { Report, std.sys.Cloc
 }
 
 /// What a subagent wrote or did.
-fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Report } {
+fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Report, std.sys.Clock, std.sys.Fs } {
     let blocks = field(v, "message.content")
     // Its first message is the task, which the brain has already.
     if !l.beside.helpers.contains(parent) { l.helper_begins(wire.Subagent { id: parent.clone(), title: word(v, "task_description") }) }
@@ -169,7 +169,7 @@ fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Repor
             "tool_use" => l.claude_call(b),
             "tool_result" => {
                 let patch = claude_patch(v)
-                l.complete(word(b, "tool_use_id"), if patch != "" { patch } else { rendered(field(b, "content")) }, field(b, "is_error").as_bool() ?? false)
+                l.claude_result(word(b, "tool_use_id"), b, patch)
             }
             _ => (),
         }
@@ -177,7 +177,7 @@ fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Repor
     l.helper = ""
 }
 
-fn Live.claude_call(mut l: Live, b: std.json.Value) needs { Report } {
+fn Live.claude_call(mut l: Live, b: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let name = word(b, "name")
     // These are cards of their own in the thread.
     if l.helper == "" && name == "TodoWrite" { l.steps(field(b, "input.todos"), "content") }
@@ -229,7 +229,7 @@ fn Live.stop_work(mut l: Live, provider: wire.Provider, work: str) {
 // --- Codex ---
 
 /// Everything about another thread than the one of the turn is about a subagent. True when this took care of it.
-fn Live.codex_helper(mut l: Live, method: str, p: std.json.Value) -> bool needs { Report } {
+fn Live.codex_helper(mut l: Live, method: str, p: std.json.Value) -> bool needs { Report, std.sys.Clock, std.sys.Fs } {
     if method == "thread/started" {
         let t = field(p, "thread")
         let parent = word(t, "parentThreadId")

@@ -220,13 +220,14 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
-        prompt: "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}", system: w.system_for(t),
+        prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
         mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
         local_documents: rights.contains("files.read") && mode == .Full && !w.plans(t),
         hidden_servers: w.mcp_disabled(t, "server", host), hidden_skills: w.mcp_disabled(t, "skill", host),
         own_servers: w.may_use_servers(t.workspace) && !gate && !is_tidy(t),
+        compact_after: w.compact_limit(t.workspace), compact_ahead: w.compact_ahead(t.workspace),
     } })
     let only_plans = w.plans(t)
     let _ = w.turns.edit(turn.id, { mut x =>
@@ -315,16 +316,18 @@ pub fn World.unqueue(mut w: World, thread: str, waiting: str) needs { Change } {
 /// Takes in what a server reports about its turns. Returns false when the event is not about a turn.
 pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool needs { Change } {
     match said {
-        .Started { turn, session } => {
+        .Started { turn, session, folder } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
             let _ = w.turns.edit(turn, { mut x =>
                 x.state = .Running
                 x.started = now()
             })
             w.keep_session(turn, session, "")
+            // For the whole paths of files. A thread that moves to another server gets another one.
+            if folder.starts_with("/") && w.pref(.Thread(t.thread.clone()), "folder") != folder { w.set_pref(.Thread(t.thread.clone()), "folder", folder) }
             w.touch("head:${t.thread}")
         }
-        .Partial { turn, item, kind, text, helper } => {
+        .Partial { turn, item, kind, text, cut, helper } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
             if !helper.is_empty() {
                 let .Some(place) = w.helper_place(t.thread, helper) else { return true }
@@ -336,8 +339,9 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             }
             let key = item_key(turn, item)
             let fresh = !w.partial.contains(key)
-            w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
-            w.touch(if fresh { "turn:$turn" } else { "item:$key" })
+            w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone(), cut })
+            // The output of a command belongs to its row, which is there already.
+            w.touch(if fresh && kind != .Command { "turn:$turn" } else { "item:$key" })
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
@@ -351,7 +355,8 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             if item.done && !counted { w.count_tool(thread, t.tool_session, host, item) }
             w.add_item(Item {
                 id: key, thread, turn, n, author: .Model, kind: item.kind, text: item.text.clone(),
-                tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed, at,
+                tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed,
+                exit: item.exit, took: bounded(item.took), purpose: item.about.clone(), log: item.log.clone(), at,
             })
         }
         .Ended { turn, end } => {
@@ -428,7 +433,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     let open: Vec<(str, Partial)> = []
     for key in w.partial.keys() {
         if !key.starts_with("$id-") { continue }
-        if w.partial.remove(key) is .Some(p) { open.push((key.clone(), move p)) }
+        if w.partial.remove(key) is .Some(p) { if p.kind != .Command { open.push((key.clone(), move p)) } }
     }
     for o in open {
         w.add_item(Item { id: o.0.clone(), thread: turn.thread.clone(), turn: id.clone(), n: w.next_n(turn.thread), kind: o.1.kind, text: o.1.text.clone(), at })

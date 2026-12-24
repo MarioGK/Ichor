@@ -4,10 +4,11 @@ namespace kit
 
 /// Where files open. The encoded path is added to `page` for a link and to `raw` for an image. `folder` is where the text
 /// itself is, for links that start there. An empty `page` leaves all links alone.
-pub struct FileLinks { pub page: str = "", pub raw: str = "", pub folder: str = "" }
+/// `menu` is the address of the menu of a file, to which the path is added.
+pub struct FileLinks { pub page: str = "", pub raw: str = "", pub folder: str = "", pub menu: str = "" }
 
 /// Markdown whose links to files open in Noe.
-pub fn markdown_files(mut h: http.HtmlBuf, text: str, links: FileLinks) { render(mut h, with_dots(text), false, links) }
+pub fn markdown_files(mut h: http.HtmlBuf, text: str, links: FileLinks) { markdown_with(mut h, text, Writing { links: links.clone() }) }
 
 /// `(main.rs:12)` looks like an address with the scheme `main.rs`, which Markdown refuses. `(./main.rs:12)` does not.
 priv fn with_dots(text: str) -> str {
@@ -100,3 +101,77 @@ priv fn file_address(base: str, url: str, folder: str) -> Option<str> {
     if line > 0 { out.push("&line=$line") }
     .Some(out)
 }
+
+/// Opens the link of a file: its icon, its address and its menu. What follows is the label, and `</a>`.
+priv fn open_file_link(mut h: http.HtmlBuf, links: FileLinks, path: str, line: u64, control: str = "") {
+    let url = links.page.clone()
+    std.url.encode_component(mut url, path)
+    if line > 0 { url.push("&line=$line") }
+    let attrs: Vec<(str, str)> = [("class", "file-link"), ("href", url), ("title", if line > 0 { "$path:$line" } else { path.clone() })]
+    if !control.is_empty() { attrs.push(("data-c", control.clone())) }
+    if !links.menu.is_empty() {
+        let menu = links.menu.clone()
+        std.url.encode_component(mut menu, path)
+        if line > 0 { menu.push("&line=$line") }
+        attrs.push(("data-menu", menu))
+    }
+    open(mut h, "a", attrs)
+    icon(mut h, file_sign(path))
+}
+
+/// The file that a word names, when it certainly names one: `src/main.rs`, `/home/me/notes.md:12`, `main.rs:12` or
+/// `main.rs#L4`. A bare name without a line only counts inside of code, because `Node.js` and `e.g.` look the same.
+priv fn file_in_word(word: str, code: bool) -> Option<(str, u64)> {
+    if word.len() < 3 || word.len() > 300 { return .None }
+    for bad in [" ", "\"", "'", "`", "<", ">", "|", "*", "$$", "(", ")", "{", "}", "=", ",", ";", "://", "&", "\\", "%", "!"] { if word.contains(bad) { return .None } }
+    let (path, line) = file_target(word, "")?
+    let name = path[match (try path.rfind("/")).ok() { .Some(at) => at + 1, .None => 0 }..path.len()].clone()
+    if !is_named(name) || name.starts_with(".") && name.len() < 4 { return .None }
+    if word.starts_with("www.") { return .None }
+    let nested = path.contains("/")
+    if nested {
+        // `example.com/a.html` is a page.
+        let first = path.split("/")[0].clone()
+        if !path.starts_with("/") && first.contains(".") && !first.starts_with(".") { return .None }
+        return .Some((path, line))
+    }
+    if line > 0 || (code && is_source_name(name)) { .Some((path, line)) } else { .None }
+}
+
+/// Endings that only files have.
+priv fn is_source_name(name: str) -> bool {
+    let dot = name.rfind(".") catch { NotFound => return false }
+    match std.text.lower(name[dot + 1..name.len()].clone()) {
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "rs" | "go" | "py" | "rb" | "java" | "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "php" | "sh" | "bash" | "fish" | "zsh" | "blood" | "md" | "mdx" | "txt" | "json" | "jsonc" | "toml" | "yaml" | "yml" | "lock" | "html" | "css" | "scss" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "pdf" | "csv" | "tsv" | "sql" | "xml" | "vue" | "svelte" | "nix" | "tf" | "proto" | "log" | "patch" | "diff" | "dart" | "lua" | "zig" | "ex" | "exs" | "ipynb" => true
+        _ => false
+    }
+}
+
+/// Text between tags with its paths as links.
+priv fn text_with_files(mut h: http.HtmlBuf, links: FileLinks, text: str) {
+    if links.page.is_empty() || !text.contains(".") {
+        h.raw(text)
+        return
+    }
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        while at < text.len() && is_gap(text.byte(at)) { at += 1 }
+        let start = at
+        while at < text.len() && !is_gap(text.byte(at)) { at += 1 }
+        let end = at
+        // The end of a sentence does not belong to a path.
+        while end > start && (text.byte(end - 1) == '.' || text.byte(end - 1) == ':' || text.byte(end - 1) == ',' || text.byte(end - 1) == ';' || text.byte(end - 1) == '?' || text.byte(end - 1) == '!') { end -= 1 }
+        if end <= start { continue }
+        let word = text[start..end].clone()
+        if !word.contains(".") { continue }
+        if file_in_word(word, false) is .Some(f) {
+            h.raw(text[from..start].clone())
+            open_file_link(mut h, links, f.0, f.1)
+            h.raw("<span>$word</span></a>")
+            from = end
+        }
+    }
+    h.raw(text[from..text.len()].clone())
+}
+priv fn is_gap(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '(' || c == ')' || c == '[' || c == ']' }

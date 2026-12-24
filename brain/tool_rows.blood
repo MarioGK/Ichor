@@ -1,13 +1,8 @@
 /// A destination is always an internal page. A tool result cannot introduce a URL into the interface.
 namespace brain
 
-pub fn World.draw_agent_tool(w: World, mut h: http.HtmlBuf, i: Item) {
+pub fn World.tool_destination(w: World, i: Item) -> (str, str) {
     let name = i.tool.replace("mcp__noe__", "")
-    let (target, label) = w.tool_destination(i, name)
-    kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed, target, label)
-}
-
-priv fn World.tool_destination(w: World, i: Item, name: str) -> (str, str) {
     if i.failed { return ("", "") }
     if name.starts_with("browser_") { return ("/t/${i.thread}?panel=browser", "Open browser") }
     if name == "ask_secret" || name == "request_secret" || name == "ask_user" { return ("/asks", "Questions") }

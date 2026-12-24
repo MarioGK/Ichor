@@ -6,7 +6,7 @@ body[data-diff~="blue"] { --plus: var(--blue); --minus: var(--orange); }
 .dl.add { background: color-mix(in srgb, var(--plus) 11%, transparent); }
 .dl.del { background: color-mix(in srgb, var(--minus) 11%, transparent); }
 .dl.add mark { background: color-mix(in srgb, var(--plus) 30%, transparent); }
-.dl.del mark { background: color-mix(in srgb, var(--minus) 32%, transparent); }
+.dl.del mark { background: color-mix(in srgb, var(--minus) 24%, transparent); }
 body[data-diff~="tests"] .diffs [data-test] { display: none; }
 body[data-diff~="wrap"] .patch .chg { min-width: 0; }
 body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }

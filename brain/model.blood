@@ -323,6 +323,11 @@ pub struct Item {
     pub failed: bool = false,
     /// Its input and output were deleted because it is old. See `old_calls.blood`.
     pub expired: bool = false,
+    /// See `wire.Item`.
+    pub exit: Option<i64> = Option.None,
+    pub took: u64 = 0,
+    pub purpose: str = "",
+    pub log: str = "",
     pub files: Vec<str> = [],
     /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
     pub shows: str = "",

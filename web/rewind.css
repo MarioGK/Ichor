@@ -1,7 +1,7 @@
 /* Going back in a thread: the buttons of a message, what was put away, the box for editing and the queue. */
 .msg-acts { display: flex; gap: 4px; margin-top: 6px; }
 .mine .msg-acts { justify-content: flex-end; }
-.msg-acts .btn.icon { width: 26px; height: 26px; border-radius: 6px; }
+.msg-acts .btn.icon { flex: none; width: 26px; height: 26px; border-radius: 6px; }
 .msg-acts svg { width: 14px; height: 14px; }
 .away { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 6px 8px 6px 12px; color: var(--muted); font-size: 13px; min-width: 0; }
 .away > .line, .queued.line { flex-wrap: nowrap; }

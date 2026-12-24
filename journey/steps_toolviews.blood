@@ -1,0 +1,87 @@
+/// What commands and tools look like: output while it is written, long output, files, hits and edits.
+namespace journey
+
+pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+    render_models(mut b, w)?
+    let model = "claude/${w.model(.Claude)?}"
+
+    b.step("The output of a command arrives while it runs, and the row shows its newest part")?
+    let _ = render_ask(mut b, model, "Call the Bash tool once, in the foreground, with exactly this command: for i in $$(seq 1 700); do echo \"line $$i of an output that is much longer than a page\"; sleep 0.02; done   Then reply with only the word Done.")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    b.wait_for("the row of the command", "document.querySelector('[data-c=\"item.command\"]')")?
+    b.click("item.command")?
+    b.wait_for("output before the end", "/line [0-9]+ of an output/.test(document.querySelector('.step[open] .live-out .out')?.innerText ?? '') && document.querySelector('.turn.runs .step[open] .dot[title=Running]')")?
+    let last = "Number([...(document.querySelector('.step[open] .live-out .out')?.innerText ?? '').matchAll(/line ([0-9]+) of/g)].at(-1)?.[1] ?? 0)"
+    b.wait_for("more of it comes", "(async () => { const n = $last; for (let i = 0; i < 80 && $last <= n; i++) await new Promise(r => setTimeout(r, 50)); return n > 0 && $last > n })()")?
+    b.wait_for("the newest line is in view", "(e => e && e.scrollHeight > e.clientHeight && e.scrollHeight - e.scrollTop - e.clientHeight < 30)(document.querySelector('.step[open] .live-out .out'))")?
+    b.look("live-output")?
+    b.see("Earlier output is not shown.", ".step[open]")?
+    b.patience_ms = usual
+    b.proves("t3.tool.live-output")
+
+    b.step("Long output shows its end, and all of it when somebody wants it")?
+    render_wait_end(mut b)?
+    open_work(mut b)?
+    b.pick("item.command", "seq 1 700", .Text("Exit code 0"))?
+    b.see("line 700 of", ".step[open] .out")?
+    b.gone("line 1 of", ".step[open] .out")?
+    b.wait_for("the output can be made higher", "(e => { const was = e.offsetHeight; e.style.height = '600px'; return getComputedStyle(e).resize === 'vertical' && e.offsetHeight > was })(document.querySelector('.step[open] .out'))")?
+    b.click_for("item.log", .Text("Copied"))?
+    let log = b.read("navigator.clipboard.readText()")?
+    let kept = std.sys.Fs.read_text(log) catch { _ => fail Fault.Wrong("the log $log cannot be read") }
+    if !kept.contains("line 1 of") || !kept.contains("line 700 of") { fail Fault.Wrong("the log does not have the whole output") }
+    b.click_for("item.earlier", .Text("line 1 of"))?
+    b.click_for("item.copy", .Text("Copied"))?
+    b.wait_for("the output is on the clipboard", "(async () => { const t = await navigator.clipboard.readText(); return t.includes('line 1 of') && t.includes('line 700 of') })()")?
+
+    b.step("The colors of a terminal are in the output")?
+    let _ = render_ask(mut b, model, "Call the Bash tool once with exactly this command: printf '\\033[31mcherry\\033[0m plain\\n'   Then reply with only the word Done.")?
+    render_wait_end(mut b)?
+    open_work(mut b)?
+    b.click("item.command")?
+    b.wait_for("red words and plain ones", "document.querySelector('.step[open] .out .a1')?.innerText === 'cherry' && document.querySelector('.step[open] .out').innerText.includes('plain')")?
+    b.proves("t3.tool.output-tools")
+
+    toolviews_files(mut b, w, model)?
+}
+
+priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Read files, hits and edits look like files, hits and edits")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Tea house")?
+    b.fill("project.url", render_repo(w, "teahouse")?)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Do exactly these steps, one after the other, each with the tool that I name. 1: the Write tool creates the file tea/kettle.ts with exactly three lines: const kettle = 1 / const cup = 2 / const spoon = 3. 2: the Read tool reads that file. 3: the Edit tool replaces cup by mug in it. 4: the Bash tool runs: grep -rn kettle tea   Then reply with only the word Done.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    render_wait_end(mut b)?
+    open_work(mut b)?
+    b.see("changed 1 file", "turn.work")?
+    b.pick("item.tool", "Read", .Text("kettle.ts"))?
+    b.wait_for("code with colors and the numbers of its lines", "(e => e && e.querySelectorAll('.cl').length >= 3 && e.querySelector('.t-kw')?.innerText === 'const' && getComputedStyle(e.querySelector('.cl'), '::before').content.includes('counter'))(document.querySelector('.step[open] .read-code'))")?
+    b.look("read-file")?
+    b.click_for("item.file", .Page("path="))?
+    b.see("const spoon = 3", "#panel")?
+    close_panel(mut b)?
+    b.proves("t3.tool.file-read")
+    open_work(mut b)?
+    b.pick("item.command", "grep -rn kettle", .Text("1 hit in 1 file"))?
+    b.wait_for("the hit stands under its file with its line", "(e => e && e.querySelector('.file-link').innerText.includes('kettle.ts') && e.querySelector('.hit-line .num').innerText === '1' && e.querySelector('.hit-line code').innerText.includes('const kettle'))(document.querySelector('.step[open] .hit-file'))")?
+    b.look("search-hits")?
+    b.click_for("item.hit", .Page("line=1"))?
+    b.see("const kettle = 1", "#panel")?
+    close_panel(mut b)?
+    b.proves("t3.tool.search-results")
+    open_work(mut b)?
+    b.wait_for("the edit has the name of its file and its counts", "[...document.querySelectorAll('.patch .file > summary')].some(e => e.innerText.includes('tea/kettle.ts') && /\\+1/.test(e.innerText) && /[-−]1/.test(e.innerText))")?
+    b.see("const mug = 2", ".patch .hunks")?
+    b.look("edit-patch")?
+    b.click_for("item.diff", .Page("panel=changes"))?
+    b.see("kettle.ts", "#panel")?
+    close_panel(mut b)?
+    b.proves("t3.tool.file-edit")
+    b.proves("t3.tool.rows")
+}

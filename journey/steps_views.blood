@@ -582,6 +582,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.step("Create prompt links from composer and sent message")?
     b.open("${w.origin}/t/$th1")?
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click("message.more")?
     b.click_for("message.prompt-link", .Text("Copied."))?
     let msg_pl = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
     if !msg_pl.contains("/new?") || !msg_pl.contains("prompt=") { fail Fault.Wrong("message.prompt-link gave '$msg_pl'") }
@@ -701,7 +702,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     if in_dom_before { fail Fault.Wrong("turn 1 should not be in initial 30-turn DOM window") }
     // Press Ctrl+F, search for ANCIENT_TURN_ONE_MARKER -> fetches ?all=1 and reveals it!
     b.press("Control+f")?
-    b.wait_for("find bar opened", "!!document.getElementById('find-bar')")?
+    b.wait_for("find bar opened", "document.getElementById('find-bar').checkVisibility()")?
     b.fill("find.text", "ANCIENT_TURN_ONE_MARKER")?
     b.wait_for("loaded older turn via find", "document.getElementById('find-bar').innerText.includes('1 of 1') && document.getElementById('scroll').innerText.includes('ANCIENT_TURN_ONE_MARKER')")?
     // Also test next/previous over multiple matches and close.
@@ -721,7 +722,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.see("Nebula Archive Thread")?
     // Clicking search hit opens thread at that message WITH find bar open!
     b.click_for("search.hit", .Page("/t/$th_long"))?
-    b.wait_for("find bar auto-opened from search hit", "!!document.getElementById('find-bar')")?
+    b.wait_for("find bar auto-opened from search hit", "document.getElementById('find-bar').checkVisibility()")?
     b.click_for("find.close", .Any)?
     b.proves("t3.threads.search.messages")
 

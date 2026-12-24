@@ -143,7 +143,7 @@ fn Live.pi_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.s
             let parts = field(v, "result.content")
             let out = word(v, "result.details.diff")
             if out == "" { for i in 0..parts.len() { out.push(word(parts.at(i) ?? .Null, "text")) } }
-            l.complete(word(v, "toolCallId"), out, field(v, "isError").as_bool() ?? false)
+            l.complete(word(v, "toolCallId"), out, field(v, "isError").as_bool() ?? false, if word(v, "toolName") == "bash" { exit_in_words(out) } else { .None })
         }
         // Retries and messages that wait are over now.
         "agent_settled" => {

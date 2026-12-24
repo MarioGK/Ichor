@@ -245,11 +245,11 @@ priv const CHIP_PLACE: str = "/noe-chip/"
 /// A message of a person, with its chips.
 pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str) {
     if !text.contains("](noe:") {
-        kit.markdown(mut h, text)
+        kit.markdown_with(mut h, text, by_hand())
         return
     }
     let own = http.HtmlBuf.new()
-    kit.markdown(mut own, text.replace("](noe:", "](${CHIP_PLACE}"))
+    kit.markdown_with(mut own, text.replace("](noe:", "](${CHIP_PLACE}"), by_hand())
     let html = own.finish().into_str()
     let start = "<a href=\"${CHIP_PLACE}"
     let at: u64 = 0
@@ -268,6 +268,9 @@ pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str
     }
     h.raw(html[at..html.len()].clone())
 }
+
+/// What people write keeps its line breaks, and a dollar in it is a dollar.
+priv fn by_hand() -> kit.Writing { kit.Writing { breaks: true, math: false } }
 
 /// `label` is HTML already: it comes from the Markdown.
 priv fn World.draw_chip(w: World, mut h: http.HtmlBuf, workspace: str, kind: str, value: str, label: str) {

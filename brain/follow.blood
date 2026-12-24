@@ -1,0 +1,149 @@
+/// Moving in a long thread: finding a word in all of it, older turns that come while somebody
+/// scrolls. The script `follow.js` does the moving, and this knows the whole thread, also what is not on the page.
+namespace brain
+
+priv const FIND_MAX: u64 = 200
+
+/// `/t/<thread>/find` and `older`.
+pub fn World.follow_act(w: World, q: Req, t: Thread) -> Option<Reply> needs { std.sys.Clock } {
+    match q.at(2) {
+        "find" => .Some(w.find_in(t, q.field("text")))
+        "older" => .Some(w.older_turns(t, q.field("before")))
+        _ => .None
+    }
+}
+
+/// One place with the text. `on` says whether its turn is among the newest ones, which every page has.
+@derive(std.Json)
+priv struct FoundPlace { item: str, fold: str = "", count: u64, page: bool = false }
+
+/// All places in the order of the thread. The page counts them and marks the words.
+priv fn World.find_in(w: World, t: Thread, text: str) -> Reply {
+    let want = std.text.lower(text.trim().clone())
+    let out: Vec<FoundPlace> = []
+    if want.is_empty() || want.len() > FIND_MAX * 4 { return .Data("[]") }
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.find(id) else { continue }
+        // The answer of a bot in a room is drawn from its own conversation.
+        if !i.shows.is_empty() {
+            for x in w.by_thread.get_cloned(match w.turns.find(i.shows) { .Some(y) => y.thread.clone(), .None => "" }) ?? [] {
+                let .Some(y) = w.items.find(x) else { continue }
+                if y.turn == i.shows && y.author == .Model { if find_count(y.kind, y.text, y.input, y.output, want) is .Some(n) { out.push(FoundPlace { item: dom_id(x), fold: w.fold_of(y.thread, x), count: n, page: one_place(y.kind) }) } }
+            }
+            continue
+        }
+        if find_count(i.kind, i.text, i.input, i.output, want) is .Some(n) { out.push(FoundPlace { item: dom_id(id), fold: w.fold_of(t.id, id), count: n, page: one_place(i.kind) }) }
+    }
+    .Data(std.json.encode(out))
+}
+
+/// Pages and steps count once: a frame lets nobody mark its words, and the details of a step are folded.
+priv fn one_place(kind: wire.ItemKind) -> bool { match kind { .Page | .Command | .Tool | .Edit => true, _ => false } }
+
+/// How often a text stands in an item.
+priv fn find_count(kind: wire.ItemKind, text: str, input: str, output: str, want: str) -> Option<u64> {
+    let all = match kind {
+        .Text | .Plan | .Notice | .Failure | .Thinking => reading_words(text)
+        .Page => "$text ${page_words(output)}"
+        .Command | .Tool | .Edit => "$text $input $output"
+    }
+    let low = std.text.lower(all)
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = low.find_from(want, at) catch { NotFound => break }
+        at += want.len()
+        n += 1
+    }
+    if n == 0 { .None } else { .Some(if one_place(kind) { 1 } else { n }) }
+}
+
+/// Markdown as people read it, near enough to count words: without its signs, and a link as its label.
+pub fn reading_words(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == '*' || c == '`' || (c == '~' && at + 1 < text.len() && text.byte(at + 1) == '~') || c == '[' {
+            at += 1
+            continue
+        }
+        if c == ']' && at + 1 < text.len() && text.byte(at + 1) == '(' {
+            let end = text.find_from(")", at) ?? text.len() - 1
+            at = end + 1
+            continue
+        }
+        if c != ']' { out.push_byte(c) }
+        at += 1
+    }
+    out.to_str() catch { std.Malformed => text.clone() }
+}
+
+/// The words of an HTML page, without its tags, styles and scripts.
+pub fn page_words(html: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let low = std.text.ascii_lower_str(html)
+    let at: u64 = 0
+    while at < html.len() {
+        let lt = html.find_from("<", at) ?? html.len()
+        out.push_str(html[at..lt].clone())
+        if lt >= html.len() { break }
+        out.push_str(" ")
+        let skip = ""
+        for name in ["script", "style"] { if low[lt..low.len()].starts_with("<$name") { skip = "</$name" } }
+        let from = if skip.is_empty() { lt } else { low.find_from(skip, lt) ?? html.len() }
+        at = (html.find_from(">", from) ?? html.len() - 1) + 1
+    }
+    let text = out.to_str() catch { std.Malformed => "" }
+    text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
+}
+
+/// The turns before the one that the page begins with, and a button for more when there are more.
+priv fn World.older_turns(w: World, t: Thread, before: str) -> Reply needs { std.sys.Clock } {
+    let all = w.turns_of(t.id)
+    let marks = w.marks_of(t.id)
+    let to: u64 = 0
+    for i in 0..all.len() { if "turn-${all[i].turn}" == before { to = i } }
+    if to == 0 { return .Draw("") }
+    let from = if to > RECENT { to - RECENT } else { 0 }
+    let h = http.HtmlBuf.with_capacity(65_536)
+    if from > 0 { older_button(mut h, t.id, from, all.len() - from - std.num.min(all.len() - from, RECENT)) } else { w.draw_first_marks(mut h, t.id, marks) }
+    for i in from..to { w.draw_turn_and_marks(mut h, t.id, all[i], marks) }
+    .Draw(h.finish().into_str())
+}
+
+/// The parts of a thread that only the script uses: the bar to find something, the way back to the end, and what a person
+/// can do with marked words. They are hidden until they are needed.
+pub fn follow_parts(mut h: http.HtmlBuf) {
+    kit.open(mut h, "div", [("id", "find-bar"), ("class", "find-bar"), ("role", "search"), ("hidden", "")])
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "find.text"), ("name", "find"), ("maxlength", "200"), ("placeholder", "Find in this thread"), ("aria-label", "Find in this thread"), ("autocomplete", "off")])
+    kit.elem(mut h, "span", [("class", "num"), ("role", "status")], "")
+    kit.button(mut h, "find.previous", "Place before", "send", .Icon, .Here("noe.thread.step(-1)"))
+    kit.button(mut h, "find.next", "Next place", "down", .Icon, .Here("noe.thread.step(1)"))
+    kit.button(mut h, "find.close", "Close", "x", .Icon, .Here("noe.thread.close()"))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("id", "marked"), ("class", "marked"), ("hidden", "")])
+    kit.button(mut h, "marked.copy", "Copy", "", .Ghost, .Here("noe.thread.copy()"))
+    kit.button(mut h, "marked.quote", "Quote", "", .Ghost, .Here("noe.thread.quote()"))
+    kit.end(mut h)
+}
+
+pub fn to_end_button(mut h: http.HtmlBuf) {
+    kit.open(mut h, "button", [("type", "button"), ("id", "to-end"), ("class", "btn to-end"), ("data-c", "thread.end"), ("hidden", "")])
+    kit.icon(mut h, "down")
+    h.raw("<span>Scroll to end</span></button>")
+}
+
+/// Four ways to begin, for a new thread. They only fill the draft.
+pub fn home_ideas(mut h: http.HtmlBuf) {
+    kit.div(mut h, "home-ideas")
+    for s in [("Summarize what changed lately", "Summarize the latest changes in this project, and what they mean."), ("Explain this project", "Explain how this project is built, and where I should start reading."), ("Find a bug", "Look for a real bug in this project. Show me where it is and how to prove it, before you change anything."), ("Plan a feature", "Help me plan a new feature. Ask me what you need to know first.")] {
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "home.suggest"), ("data-idea", s.1.clone())])
+        h.text(s.0)
+        h.raw("</button>")
+    }
+    kit.end(mut h)
+}
+
+/// A message that is taller than some lines folds, so that the answer to it is near.
+pub fn is_long(text: str) -> bool { text.len() > 1_200 || text.split("\n").len() > 14 }

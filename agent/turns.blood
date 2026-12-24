@@ -95,6 +95,7 @@ priv fn run_turn(crew: Crew, me: u64, turn: wire.Turn)
 priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     needs { http.Client, Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     check_id(turn.id)?
+    check_id(turn.thread)?
     // These become arguments of the provider.
     for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
@@ -143,7 +144,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        skills, turn: told, folder: folder.path.clone(), env, images, google: if view.is_empty() { google.clone() } else { view.clone() }, data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
+        skills, turn: told, folder: folder.path.clone(), env, images, google: if view.is_empty() { google.clone() } else { view.clone() }, data: crew.setup.data.clone(), logs: "${crew.setup.data}/logs/${turn.thread}", models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)

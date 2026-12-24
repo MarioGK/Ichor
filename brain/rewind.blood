@@ -20,7 +20,7 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     }
     if what == "merge-back" { return .Some(w.merge_back_act(t)) }
     if what == "go-on" || what == "retry" { return .Some(w.go_on_act(q, t)) }
-    let known = ["fork", "edit", "again", "rewrite", "back"]
+    let known = ["fork", "edit", "again", "rewrite", "back", "compose", "undraft"]
     if !known.any({ k => k == what }) { return .None }
     if is_tidy(t) { return .Some(.Say("A tidy-up cannot be changed or copied.")) }
     if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.whole_until(t), .None, q.asked("folder") == "same")}")) }
@@ -30,6 +30,12 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
         if q.at(4) == "files" { return .Some(w.back_with_files(t, a, q.user)) }
         w.branch_off(id, a.to, WENT_BACK)
         return .Some(.Done)
+    }
+    if what == "undraft" {
+        let gone = q.at(3)
+        let left = t.draft_files.filter { f => f != gone }
+        let _ = w.threads.edit(id, { mut x => x.draft_files = left.clone() })
+        return .Some(.Go("/t/$id?draft=1"))
     }
     let .Some(i) = w.items.rows.get_cloned(q.at(3)) else { return .Some(.Missing) }
     if i.thread != id { return .Some(.Missing) }
@@ -41,9 +47,18 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     if i.author != .Person || i.kind != .Text { return .Some(.Say("Only messages of people can be changed.")) }
     if what == "edit" {
         let (about, more) = w.files_offer(t, i)
-        return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.${if about.is_empty() { "" } else { " $about" }}", "Send", more).into_str()))
+        return .Some(.Draw(edit_box("message", "/t/$id/rewrite/${i.id}", i.text, "What came after it is put away, and you can go back to it. The model forgets it too. Files stay as they are now.${if about.is_empty() { "" } else { " $about" }}", "Send", more, "/t/$id/compose/${i.id}").into_str()))
     }
     if !t.turn.is_empty() { return .Some(busy()) }
+    if what == "compose" {
+        // The conversation ends before this message, and its words and files wait in the composer.
+        w.branch_off(id, item_before(t, i.n), WENT_BACK)
+        let _ = w.threads.edit(id, { mut x =>
+            x.draft = i.text.clone()
+            x.draft_files = i.files.clone()
+        })
+        return .Some(.Go("/t/$id?draft=1"))
+    }
     let text = if what == "again" { i.text.clone() } else { q.field("text") }
     if text.trim().is_empty() { return .Some(.Say("Write something first.")) }
     if q.field("files") == "back" && !q.can("files.write") { return .Some(.Say("You may not change files here. Go back without them.")) }
@@ -60,7 +75,7 @@ priv fn busy() -> Reply { .Say("The model works right now. Stop it first, then g
 
 /// The one place for editing, above the composer: an earlier message or a waiting one.
 /// `files` is the name of a second button that also puts the files back.
-pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: str = "") -> http.SafeHtml {
+pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: str = "", compose: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "edit-box")])
     kit.open(mut h, "form", [("class", "card edit-box"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
@@ -68,6 +83,7 @@ pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: 
     kit.div(mut h, "line")
     kit.elem(mut h, "span", [("class", "muted small grow")], hint)
     kit.button(mut h, "$control.cancel", "Cancel", "", .Ghost, .Here("document.getElementById('edit-box').replaceChildren()"))
+    if !compose.is_empty() { kit.button(mut h, "$control.compose", "Edit in the composer", "edit", .Ghost, .Post(compose.clone())) }
     if !files.is_empty() {
         kit.open(mut h, "button", [("type", "submit"), ("class", "btn"), ("name", "files"), ("value", "back"), ("data-c", "$control.files")])
         kit.icon(mut h, "undo")
@@ -83,22 +99,16 @@ pub fn edit_box(control: str, url: str, text: str, hint: str, save: str, files: 
 
 pub fn edit_closed() -> str { "<div id=\"edit-box\"></div>" }
 
-/// The small buttons under a message.
+/// What can be done with a message from here on. `message_foot` draws the line around it.
 pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
-    if i.kind != .Text || (i.author != .Person && i.author != .Model) { return }
     let .Some(t) = w.threads.rows.get_cloned(i.thread) else { return }
     // A room runs no model of its own, and its hidden conversations are shown inside of it.
     if is_tidy(t) || !t.room.is_empty() || w.is_room(t.id) { return }
-    kit.div(mut h, "msg-acts")
-    kit.elem(mut h, "template", [("class", "msg-md")], i.text)
-    kit.button(mut h, "message.copy", "Copy message", "files", .Icon, .Here("noe.copyMessage?.(el)"))
     if i.author == .Person {
-        kit.button(mut h, "message.prompt-link", "Copy prompt link", "out", .Icon, .Here("noe.copyPromptLinkFrom?.(el)"))
         kit.button(mut h, "message.again", "Send again", "undo", .Icon, .Post("/t/${t.id}/again/${i.id}"))
         kit.button(mut h, "message.edit", "Edit and go on from here", "edit", .Icon, .Post("/t/${t.id}/edit/${i.id}"))
         kit.button(mut h, "message.fork", "Fork before this message", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
-    } else { kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}")) }
-    kit.end(mut h)
+    } else if i.author == .Model { kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}")) }
 }
 
 // --- What was put away ---
@@ -152,19 +162,17 @@ pub fn World.draw_first_marks(w: World, mut h: http.HtmlBuf, thread: str, marks:
     if w.threads.rows.get_cloned(thread) is .Some(t) { w.draw_marks(mut h, t, marks, 0, 0) }
 }
 
-pub fn World.draw_turn_and_marks(w: World, mut h: http.HtmlBuf, thread: str, turn: str, marks: Vec<Away>) needs { std.sys.Clock } {
-    w.draw_turn(mut h, thread, turn)
-    w.draw_fork_rows(mut h, thread, turn)
+pub fn World.draw_turn_and_marks(w: World, mut h: http.HtmlBuf, thread: str, of: TurnIds, marks: Vec<Away>) needs { std.sys.Clock } {
+    w.draw_turn_with(mut h, of.turn, w.items_to_draw(of.turn, of.items))
+    w.draw_fork_rows(mut h, thread, of.turn)
     if marks.is_empty() { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let from: u64 = 0
     let to: u64 = 0
-    for id in w.shown_items(thread) {
+    for id in of.items {
         if w.items.find(id) is .Some(i) {
-            if i.turn == turn {
-                if from == 0 { from = i.n }
-                to = i.n
-            }
+            if from == 0 { from = i.n }
+            to = i.n
         }
     }
     if from > 0 { w.draw_marks(mut h, t, marks, from, to) }
@@ -176,10 +184,19 @@ pub fn World.draft_of(w: World, thread: str) -> str { match w.threads.find(threa
 pub fn World.draw_draft_files(w: World, mut h: http.HtmlBuf, thread: str) {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.draft_files.is_empty() { return }
-    kit.say(mut h, "muted small draft-files", "${t.draft_files.len()} attached files of the old message go along")
+    kit.div(mut h, "line draft-files")
+    for id in t.draft_files {
+        let .Some(f) = w.files.find(id) else { continue }
+        kit.open(mut h, "span", [("class", "badge")])
+        kit.icon(mut h, kit.file_sign(f.name))
+        h.text(f.name)
+        kit.button(mut h, "composer.drop-file", "Leave ${f.name} out", "x", .Icon, .Post("/t/$thread/undraft/$id"))
+        kit.close(mut h, "span")
+    }
+    kit.end(mut h)
 }
 
-priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml {
+priv fn World.draw_away_items(w: World, t: Thread, a: Away) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "read-${a.id}"), ("class", "away-items")])
     for i in w.away_items(t, a) { w.draw_item(mut h, i) }

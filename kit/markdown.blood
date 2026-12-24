@@ -1,81 +1,316 @@
-/// GitHub Markdown as HTML for replies, files and comments. Raw HTML in the text stays text: the `md` package escapes
-/// it, so every `<` in its output is a tag it wrote itself. That is what makes the second pass here safe: it only has
-/// to find those tags, to color code, draw diagrams and open links that leave Noe in a new tab.
+/// GitHub Markdown as HTML for replies, files and comments. The `md` package escapes raw HTML, so every `<` in its output is
+/// a tag it wrote itself. That is what makes the second pass here safe: it only has to find those tags, to color code, draw
+/// diagrams and open links that leave Noe in a new tab. What `md` does not know is taken out before, see `markdown_lift.blood`.
 namespace kit
 
-/// Draws finished text. There are no footnotes, because `md` has none.
-pub fn markdown(mut h: http.HtmlBuf, text: str) { render(mut h, text, false, FileLinks {}) }
+/// Draws finished text.
+pub fn markdown(mut h: http.HtmlBuf, text: str) { markdown_with(mut h, text, Writing {}) }
 
 /// Draws text that is still being written: a half link or a table without its second line reads like what it will be.
-pub fn markdown_live(mut h: http.HtmlBuf, text: str) {
-    let (shown, open_fence) = settle(text)
-    render(mut h, shown, open_fence, FileLinks {})
-}
+pub fn markdown_live(mut h: http.HtmlBuf, text: str) { markdown_with(mut h, text, Writing { live: true }) }
 
-priv fn render(mut h: http.HtmlBuf, text: str, open_fence: bool, links: FileLinks) {
-    let out = md.to_html_with(text, md.Options.gfm())
+pub fn markdown_with(mut h: http.HtmlBuf, text: str, ways: Writing) {
     h.raw("<div class=\"md\">")
-    let at: u64 = 0
-    while at < out.len() {
-        let lt = find(out, "<", at)
-        if lt > at { h.raw(out[at..lt].clone()) }
-        if lt >= out.len() { break }
-        at = tag(mut h, out, lt, open_fence, links)
-    }
+    render(mut h, text, ways)
     h.raw("</div>")
 }
 
-/// Writes the tag that starts at `at` and returns where to go on.
-priv fn tag(mut h: http.HtmlBuf, out: str, at: u64, open_fence: bool, links: FileLinks) -> u64 {
-    if starts(out, at, "<a href=\"") {
-        let from = at + 9
-        let to = find(out, "\"", from)
-        if file_address(links.page, unescape(out[from..to]), links.folder) is .Some(url) {
-            open_link(mut h, url)
-            return lower_of(to + 1, out.len())
-        }
-        h.raw("<a href=\"${out[from..to]}\"")
-        if leaves(out[from..to]) { h.raw(" target=\"_blank\" rel=\"noopener noreferrer\"") }
-        return lower_of(to + 1, out.len())
+/// What the second pass knows while it goes through the tags.
+priv struct Drawing {
+    out: str,
+    links: FileLinks,
+    pieces: Vec<Piece>,
+    key: str,
+    /// Where the page of the text takes what its blocks ask for, such as `/t/<thread>`.
+    act: str = "",
+    repo: str = "",
+    depth: u64 = 0,
+    /// The block of code at the end is still being written.
+    open_fence: bool = false,
+    /// The names of all headings, and how many of them are drawn.
+    heads: Vec<str> = [],
+    head: u64 = 0,
+    /// For each open quote whether it is a note with a title.
+    quotes: Vec<bool> = [],
+    /// The paragraph began with a block, so it is none.
+    no_p: bool = false,
+    in_link: bool = false,
+    file_link: bool = false,
+}
+
+priv fn render(mut h: http.HtmlBuf, text: str, ways: Writing) {
+    let (shown, open_fence) = if ways.live { settle(text) } else { (text.clone(), false) }
+    let l = lift(if ways.links.page.is_empty() { shown } else { with_dots(shown) }, ways)
+    let out = md.to_html_with(l.text, md.Options.gfm())
+    let d = Drawing { links: ways.links.clone(), pieces: l.pieces.clone(), key: l.key.clone(), act: ways.act.clone(), repo: ways.repo.clone(), depth: ways.depth, open_fence, heads: heading_names(out), out: move out }
+    let at: u64 = 0
+    while at < d.out.len() {
+        let lt = find(d.out, "<", at)
+        if lt > at { put_text(mut h, d, d.out[at..lt].clone()) }
+        if lt >= d.out.len() { break }
+        at = tag(mut h, mut d, lt)
     }
-    if starts(out, at, "<img ") {
+    draw_notes(mut h, l, ways)
+}
+
+/// Text between tags, which `md` has escaped, with the finished pieces in the places of their marks.
+priv fn put_text(mut h: http.HtmlBuf, d: Drawing, text: str) {
+    if !text.contains(MARK_FROM) {
+        if d.in_link { h.raw(text) } else { text_with_links(mut h, d, text) }
+        return
+    }
+    let parts = text.split(MARK_FROM)
+    if d.in_link { h.raw(parts[0]) } else { text_with_links(mut h, d, parts[0]) }
+    for i in 1..parts.len() {
+        let end = find(parts[i], MARK_TO, 0)
+        if piece_of(d, parts[i]) is .Some(p) { h.raw(p.html) }
+        if end + MARK_TO.len() < parts[i].len() { h.raw(parts[i][end + MARK_TO.len()..parts[i].len()].clone()) }
+    }
+}
+
+/// Words with paths and with numbers of pull requests and issues, such as `#12`.
+priv fn text_with_links(mut h: http.HtmlBuf, d: Drawing, text: str) {
+    if d.repo.is_empty() || !text.contains("#") {
+        text_with_files(mut h, d.links, text)
+        return
+    }
+    let from: u64 = 0
+    let at = find(text, "#", 0)
+    while at < text.len() {
+        let end = at + 1
+        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+        // `&#39;` is an escape, and `a#1` a place in a file.
+        let free = at == 0 || is_gap(text.byte(at - 1))
+        let over = end == text.len() || !(is_tex_letter(text.byte(end)) || text.byte(end) == '-' || text.byte(end) == '_')
+        if free && over && end > at + 1 && end - at < 9 {
+            text_with_files(mut h, d.links, text[from..at].clone())
+            open(mut h, "a", [("href", "${d.repo}/issues/${text[at + 1..end]}"), ("target", "_blank"), ("rel", "noopener noreferrer")])
+            h.raw("${text[at..end]}</a>")
+            from = end
+        }
+        at = find(text, "#", end)
+    }
+    text_with_files(mut h, d.links, text[from..text.len()].clone())
+}
+
+/// The piece whose number `text` begins with.
+priv fn piece_of(d: Drawing, text: str) -> Option<Piece> {
+    let end = find(text, MARK_TO, 0)
+    if end >= text.len() { return .None }
+    d.pieces.get_cloned((try std.num.parse_u64(text[0..end].clone())).ok()?)
+}
+
+/// Takes the marks back, for code and for the inside of a tag. There only what the person wrote has a place.
+priv fn without_marks(d: Drawing, text: str, escaped: bool) -> str {
+    if !text.contains(MARK_FROM) { return text.clone() }
+    let parts = text.split(MARK_FROM)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let end = find(parts[i], MARK_TO, 0)
+        if piece_of(d, parts[i]) is .Some(p) {
+            if escaped {
+                let safe = http.HtmlBuf.new()
+                safe.text(p.raw)
+                out.push(safe.finish().into_str())
+            } else { out.push(p.raw) }
+        }
+        if end + MARK_TO.len() < parts[i].len() { out.push(parts[i][end + MARK_TO.len()..parts[i].len()].clone()) }
+    }
+    out
+}
+
+/// Where the tag at `at` ends. A value in quotes can hold any sign.
+priv fn tag_end(out: str, at: u64) -> u64 {
+    let i = at + 1
+    let quoted = false
+    while i < out.len() {
+        let c = out.byte(i)
+        if c == '"' { quoted = !quoted } else if c == '>' && !quoted { return i + 1 }
+        i += 1
+    }
+    out.len()
+}
+
+/// The words of a heading as GitHub names them in links. The same words again get a number.
+priv fn heading_names(out: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let at = find(out, "<h", 0)
+    while at < out.len() {
+        let from = at + 4
+        if from <= out.len() && out.byte(at + 2) >= '1' && out.byte(at + 2) <= '6' && out.byte(at + 3) == '>' {
+            let end = find(out, "</h", from)
+            let name = slug(plain_words(out[from..end].clone()))
+            let same = names.count { n => n == name || n.starts_with("$name-") }
+            names.push(if same > 0 && names.contains(name) { "$name-$same" } else { name })
+        }
+        at = find(out, "<h", at + 2)
+    }
+    names
+}
+
+priv fn plain_words(html: str) -> str {
+    let text = ""
+    let at: u64 = 0
+    while at < html.len() {
+        let lt = find(html, "<", at)
+        text.push(html[at..lt].clone())
+        if lt >= html.len() { break }
+        at = tag_end(html, lt)
+    }
+    unescape(text)
+}
+
+priv fn slug(words: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let low = std.text.lower(words.trim().clone())
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128 { out.push_byte(c) } else if c == ' ' { out.push_byte('-') }
+    }
+    out.to_str() catch { std.Malformed => "" }
+}
+
+/// Writes the tag that starts at `at` and returns where to go on.
+priv fn tag(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
+    let end = tag_end(d.out, at)
+    let whole = d.out[at..end].clone()
+    if whole.starts_with("<a href=\"") {
+        let to = find(whole, "\"", 9)
+        let url = unescape(without_marks(d, whole[9..to].clone(), false))
+        d.in_link = true
+        if !d.links.page.is_empty() {
+            if file_target(url, d.links.folder) is .Some(f) {
+                open_file_link(mut h, d.links, f.0, f.1)
+                h.raw("<span>")
+                d.file_link = true
+                return end
+            }
+        }
+        if url.starts_with("#") && d.heads.contains(url[1..url.len()].clone()) {
+            // The names are only known in this text, and another one on the page can have the same.
+            open_link(mut h, "#h-${d.key}-${url[1..url.len()]}")
+        } else {
+            open_link(mut h, url)
+            if leaves(url) { h.raw(" target=\"_blank\" rel=\"noopener noreferrer\"") }
+        }
+        h.raw(without_marks(d, whole[lower_of(to + 1, whole.len())..whole.len()].clone(), true))
+        return end
+    }
+    if whole == "</a>" {
+        d.in_link = false
+        if d.file_link { h.raw("</span>") }
+        d.file_link = false
+        h.raw(whole)
+        return end
+    }
+    if whole.starts_with("<img ") {
         h.raw("<img loading=\"lazy\" referrerpolicy=\"no-referrer\" ")
-        if starts(out, at, "<img src=\"") {
-            let to = find(out, "\"", at + 10)
-            if file_address(links.raw, unescape(out[at + 10..to]), links.folder) is .Some(url) {
+        let from: u64 = 5
+        if whole.starts_with("<img src=\"") {
+            let to = find(whole, "\"", 10)
+            if file_address(d.links.raw, unescape(whole[10..to].clone()), d.links.folder) is .Some(url) {
                 h.raw("src=\"")
                 h.text(url)
                 h.raw("\"")
-                return lower_of(to + 1, out.len())
+                from = lower_of(to + 1, whole.len())
             }
         }
-        return at + 5
+        h.raw(without_marks(d, whole[from..whole.len()].clone(), true))
+        return end
     }
-    if starts(out, at, "<table>") {
-        h.raw("<div class=\"md-table\"><table>")
-        return at + 7
+    if whole == "<table>" {
+        h.raw("<div class=\"md-table\">")
+        button(mut h, "table.copy", "Copy this table", "files", .Icon, .Show("table-menu"))
+        h.raw("<div class=\"md-scroll\" tabindex=\"0\"><table>")
+        return end
     }
-    if starts(out, at, "</table>") {
-        h.raw("</table></div>")
-        return at + 8
+    if whole == "</table>" {
+        h.raw("</table></div></div>")
+        return end
     }
-    if starts(out, at, "<pre><code") {
-        let gt = find(out, ">", at + 10)
-        let end = find(out, "</code></pre>", gt)
-        if end >= out.len() {
-            h.raw("<pre><code")
-            return at + 10
+    if whole.starts_with("<h") && whole.len() == 4 && whole != "<hr>" && d.head < d.heads.len() {
+        open(mut h, whole[1..3].clone(), [("id", "h-${d.key}-${d.heads[d.head]}")])
+        d.head += 1
+        return end
+    }
+    if whole == "<blockquote>" { return quote(mut h, mut d, end) }
+    if whole == "</blockquote>" {
+        let note = d.quotes.pop() catch { NotFound => false }
+        h.raw(if note { "</div>" } else { "</blockquote>" })
+        return end
+    }
+    if whole == "<p>" && starts(d.out, end, MARK_FROM) {
+        if piece_of(d, d.out[end + MARK_FROM.len()..find(d.out, "<", end)].clone()) is .Some(p) {
+            if p.block {
+                d.no_p = true
+                return end
+            }
         }
-        let head = out[at + 10..gt].clone()
-        let language = if head.starts_with(" class=\"language-") && head.len() > 17 { unescape(head[17..head.len() - 1]) } else { "" }
-        // The last code block is the one still being written.
-        let writing = open_fence && find(out, "<pre><code", end) >= out.len()
-        fenced(mut h, language, unescape(out[gt + 1..end]), writing)
-        return end + 13
     }
-    h.raw("<")
-    at + 1
+    if whole == "</p>" && d.no_p {
+        d.no_p = false
+        return end
+    }
+    if whole == "<code>" {
+        // Code inside of a line. Nothing in it is a tag.
+        let close = find(d.out, "</code>", end)
+        if !d.in_link && !d.links.page.is_empty() {
+            if file_in_word(unescape(without_marks(d, d.out[end..close].clone(), false)), true) is .Some(f) {
+                open_file_link(mut h, d.links, f.0, f.1)
+                h.raw("<code>${without_marks(d, d.out[end..close].clone(), true)}</code></a>")
+                return lower_of(close + 7, d.out.len())
+            }
+        }
+        h.raw("<code>")
+        h.raw(without_marks(d, d.out[end..close].clone(), true))
+        return close
+    }
+    if whole == "<pre>" && starts(d.out, end, "<code") {
+        let gt = tag_end(d.out, end)
+        let close = find(d.out, "</code></pre>", gt)
+        if close < d.out.len() {
+            let head = without_marks(d, d.out[end..gt].clone(), true)
+            let language = if head.starts_with("<code class=\"language-") { unescape(head[22..head.len() - 2].clone()) } else { "" }
+            // The last code block is the one still being written.
+            let writing = d.open_fence && find(d.out, "<pre><code", close) >= d.out.len()
+            fenced(mut h, d, language, without_marks(d, unescape(d.out[gt..close].clone()), false), writing)
+            return close + 13
+        }
+    }
+    h.raw(without_marks(d, whole, true))
+    end
 }
+
+/// A quote, or a note with a title when it begins with `[!NOTE]` and its relatives.
+priv fn quote(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
+    let start = at
+    while start < d.out.len() && (d.out.byte(start) == '\n' || d.out.byte(start) == ' ') { start += 1 }
+    if starts(d.out, start, "<p>[!") {
+        let end = find(d.out, "]", start)
+        let kind = std.text.lower(d.out[start + 5..end].clone())
+        let sign = match kind { "note" => ("Note", "chat/blue"), "tip" => ("Tip", "star/green"), "important" => ("Important", "bell/violet"), "warning" => ("Warning", "flag/orange"), "caution" => ("Caution", "stop/clay"), "insight" => ("Insight", "spark/violet"), _ => ("", "") }
+        // The marker has its line for itself.
+        let next = end + 1
+        while next < d.out.len() && d.out.byte(next) == ' ' { next += 1 }
+        if starts(d.out, next, "<br />") { next += 6 }
+        let alone = next < d.out.len() && (d.out.byte(next) == '\n' || starts(d.out, next, "</p>"))
+        if !sign.0.is_empty() && alone {
+            d.quotes.push(true)
+            open(mut h, "div", [("class", "alert $kind"), ("role", "note")])
+            div(mut h, "alert-title")
+            icon(mut h, sign.1)
+            elem(mut h, "span", [], sign.0)
+            end_div(mut h)
+            if starts(d.out, next, "</p>") { return next + 4 }
+            h.raw("<p>")
+            return next + 1
+        }
+    }
+    d.quotes.push(false)
+    h.raw("<blockquote>")
+    at
+}
+priv fn end_div(mut h: http.HtmlBuf) { h.raw("</div>") }
 
 /// A link that stays in Noe. The tag is closed by what follows.
 priv fn open_link(mut h: http.HtmlBuf, url: str) {
@@ -87,75 +322,6 @@ priv fn open_link(mut h: http.HtmlBuf, url: str) {
 /// Whether following the link leaves Noe.
 priv fn leaves(url: str) -> bool {
     !(url.starts_with("#") || (url.starts_with("/") && !url.starts_with("//") && !url.starts_with("/\\")))
-}
-
-priv fn fenced(mut h: http.HtmlBuf, language: str, source: str, writing: bool) {
-    let code = if source.ends_with("\n") { source[0..source.len() - 1].clone() } else { source.clone() }
-    let name = std.text.lower(language)
-    if name == "mermaid" && !writing && code.len() <= 20000 && diagram(mut h, code) { return }
-    code_open(mut h, language)
-    if name == "diff" || name == "patch" {
-        diff_block(mut h, code)
-        raw_source(mut h, code)
-    } else {
-        h.raw("<pre><code>")
-        highlight(mut h, name, code)
-        h.raw("</code></pre>")
-    }
-    h.raw("</div>")
-}
-
-/// The frame of a code block: its language and the button that copies it.
-priv fn code_open(mut h: http.HtmlBuf, label: str) {
-    div(mut h, "code")
-    div(mut h, "code-head")
-    elem(mut h, "span", [], if label.is_empty() { "text" } else { label })
-    let shell = match std.text.lower(label) { "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "shellsession" | "terminal" => true, _ => false }
-    // Only the page of a thread shows it, see `terminal.css`.
-    if shell { open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "code.run")]); h.raw("<span>Run in terminal</span></button>") }
-    button(mut h, "code.wrap", "Wrap", "", .Ghost, .Here("const box = el.closest('.code'); const on = getComputedStyle(box.querySelector('pre:not([hidden])')).whiteSpace.includes('wrap'); box.dataset.lines = on ? 'long' : 'wrap'; el.setAttribute('aria-pressed', !on)"))
-    button(mut h, "code.copy", "Copy", "", .Ghost, .Here("navigator.clipboard.writeText(el.closest('.code').querySelector('code').textContent); el.firstElementChild.textContent='Copied'; setTimeout(() => el.firstElementChild.textContent='Copy', 1500)"))
-    end(mut h)
-}
-
-/// What the copy button takes when the block shows something else than its source.
-priv fn raw_source(mut h: http.HtmlBuf, code: str) {
-    h.raw("<pre hidden><code>")
-    h.text(code)
-    h.raw("</code></pre>")
-}
-
-/// Draws a diagram, or nothing when `mermaid` cannot.
-priv fn diagram(mut h: http.HtmlBuf, source: str) -> bool {
-    let style = diagram_style()
-    let svg = try {
-        mermaid.render_svg_bare(source, style)?
-    } catch {
-        _ => return false
-    }
-    code_open(mut h, "diagram")
-    raw_source(mut h, source)
-    div(mut h, "diagram")
-    h.raw(svg)
-    end(mut h)
-    h.raw("</div>")
-    true
-}
-
-priv fn diagram_style() -> mermaid.Style {
-    mermaid.Style {
-        text: color.from_rgba_u32(0xfafafaff),
-        muted: color.from_rgba_u32(0xa1a1a1ff),
-        surface: color.from_rgba_u32(0x000000ff),
-        surface_border: color.from_rgba_u32(0x1f1f1fff),
-        node_fill: color.from_rgba_u32(0x111111ff),
-        node_border: color.from_rgba_u32(0x3f3f3fff),
-        line: color.from_rgba_u32(0x737373ff),
-        cluster_fill: color.from_rgba_u32(0x0a0a0aff),
-        cluster_border: color.from_rgba_u32(0x262626ff),
-        label_bg: color.from_rgba_u32(0x000000e6),
-        max_width: 640.0,
-    }
 }
 
 /// Code with colors, one `<span>` per run of the same kind.

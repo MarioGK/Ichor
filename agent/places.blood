@@ -6,6 +6,7 @@
 ///     bots/<bot>/forks/<branch>    a fork of it
 ///     scratch/<thread>
 ///     attachments/<thread>         what people sent, one folder for each file
+///     logs/<thread>                long output of commands, and the temporary files of Claude Code
 ///     packs                        archives for downloads
 ///
 /// Everything in a place comes over the wire, so each part is checked before it becomes a path or an argument.
@@ -184,6 +185,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
         .Scratch { thread } => {
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
+            let _ = try std.sys.Fs.remove_tree("${setup.data}/logs/$thread")
             if !has(path) { return }
             // `remove` only takes an empty folder.
             std.sys.Fs.remove(path) catch { _ => fail Refused { text: "The folder still has files in it." } }
@@ -202,6 +204,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
             let key = url_key(url)
             let home = "${setup.data}/${clone_home(setup, url)?}"
             remove_tree(setup, key, "$home/repo.git", "$home/trees/$thread", branch, "--remotes=origin")?
+            let _ = try std.sys.Fs.remove_tree("${setup.data}/logs/$thread")
         }
     }
 }

@@ -1,0 +1,170 @@
+/// What tools gave back, in the form that people read it in: a file as code with its line numbers, and hits of a search under
+/// the names of their files. Both open the file in Noe.
+namespace kit
+
+priv const HITS_MOST: u64 = 300
+
+pub struct FoundLine { pub path: str, pub line: u64, pub text: str }
+
+/// The address of a file of the thread at a line.
+priv fn file_page(links: FileLinks, path: str, line: u64) -> str {
+    if links.page.is_empty() { return "" }
+    let out = links.page.clone()
+    std.url.encode_component(mut out, path)
+    if line > 0 { out.push("&line=$line") }
+    out
+}
+
+/// A name of a file as a small link with its icon.
+pub fn file_chip_link(mut h: http.HtmlBuf, control: str, links: FileLinks, path: str, line: u64) {
+    let url = file_page(links, path, line)
+    let slash = (try path.rfind("/")).ok()
+    let name = match slash { .Some(at) => path[at + 1..path.len()].clone(), .None => path.clone() }
+    let words = if line > 0 { "$name:$line" } else { name }
+    if url.is_empty() {
+        elem(mut h, "span", [("class", "file-link"), ("title", path.clone())], words)
+        return
+    }
+    open_file_link(mut h, links, path, line, control)
+    elem(mut h, "span", [], words)
+    close(mut h, "a")
+}
+
+/// The lines of a file as the tool of a provider numbers them, and the number of the first one. Claude Code writes `12` and a
+/// tab, OpenCode `12: `, and Antigravity says the range above the text.
+priv fn read_file_lines(output: str) -> Option<(u64, str)> {
+    let lines = output.split("\n")
+    if lines.is_empty() { return .None }
+    let start: u64 = 0
+    if lines[0].starts_with("Showing lines ") {
+        let first = lines[0][14..lines[0].len()].clone().split("-")[0].clone()
+        return .Some((std.num.parse_u64(first) ?? 1, std.text.join(lines[1..lines.len()].to_vec(), "\n")))
+    }
+    if lines[0].starts_with("Read file ") { start = 1 }
+    let out: Vec<str> = []
+    let first: u64 = 0
+    let next: u64 = 0
+    for i in start..lines.len() {
+        let line = lines[i].clone()
+        let from: u64 = 0
+        while from < line.len() && line.byte(from) == ' ' { from += 1 }
+        let to = from
+        while to < line.len() && line.byte(to) >= '0' && line.byte(to) <= '9' { to += 1 }
+        let n = std.num.parse_u64(line[from..to].clone()) ?? 0
+        let rest = line[to..line.len()].clone()
+        let text = if rest.starts_with("\t") { rest[1..rest.len()].clone() } else if rest.starts_with("→") { rest["→".len()..rest.len()].clone() } else if rest.starts_with(": ") { rest[2..rest.len()].clone() } else if rest == ":" { "" } else {
+            // What follows the lines is a remark of the tool.
+            if out.is_empty() { return .None }
+            break
+        }
+        if n == 0 || (next > 0 && n != next) { if out.is_empty() { return .None } else { break } }
+        if first == 0 { first = n }
+        next = n + 1
+        out.push(text)
+    }
+    if out.is_empty() { return .None }
+    .Some((first, std.text.join(out, "\n")))
+}
+
+/// Code with the numbers of its lines, beginning at `first`.
+priv fn code_from(mut h: http.HtmlBuf, path: str, first: u64, code: str) {
+    let dot = path.rfind(".") ?? path.len()
+    let source = http.HtmlBuf.with_capacity(code.len() * 2)
+    highlight(mut source, if dot + 1 < path.len() { std.text.lower(path[dot + 1..path.len()].clone()) } else { "" }, code)
+    open(mut h, "div", [("class", "code numbered read-code")])
+    open(mut h, "pre", [("style", "counter-reset: line ${first - 1}")])
+    h.raw("<code>")
+    let n: u64 = 0
+    for l in source.finish().into_str().split("\n") {
+        if n > 0 { h.raw("\n") }
+        n += 1
+        h.raw("<span class=\"cl\">$l</span>")
+    }
+    h.raw("</code></pre></div>")
+}
+
+/// `path:12:text` of grep, and the list of OpenCode with the path above its lines. Nothing when it is something else.
+pub fn found_lines(output: str) -> Vec<FoundLine> {
+    let out: Vec<FoundLine> = []
+    let others: u64 = 0
+    let above = ""
+    for line in output.trim().split("\n") {
+        let bare = line.trim().clone()
+        if bare.is_empty() || bare == "--" || bare.starts_with("Found ") { continue }
+        if bare.starts_with("Line ") && !above.is_empty() {
+            let colon = bare.find(":") ?? 5
+            if (try std.num.parse_u64(bare[5..colon].clone())).ok() is .Some(n) {
+                out.push(FoundLine { path: above.clone(), line: n, text: bare[std.num.min(colon + 1, bare.len())..bare.len()].trim().clone() })
+                continue
+            }
+        }
+        if bare.ends_with(":") && !bare[0..bare.len() - 1].contains(":") && !bare.contains(" ") {
+            above = bare[0..bare.len() - 1].clone()
+            continue
+        }
+        if hit_in(line) is .Some(hit) { out.push(move hit) } else { others += 1 }
+    }
+    if out.is_empty() || others * 5 > out.len() { [] } else { out }
+}
+
+priv fn hit_in(line: str) -> Option<FoundLine> {
+    let a = (try line.find(":")).ok()?
+    let b = (try line.find_from(":", a + 1)).ok()?
+    let n = (try std.num.parse_u64(line[a + 1..b].clone())).ok()?
+    let path = line[0..a].clone()
+    if path.is_empty() || path.contains(" ") || !(path.contains("/") || path.contains(".")) { return .None }
+    .Some(FoundLine { path, line: n, text: line[b + 1..line.len()].trim().clone() })
+}
+
+pub fn draw_found(mut h: http.HtmlBuf, control: str, hits: Vec<FoundLine>, links: FileLinks) {
+    let files: std.OrderedMap<str, Vec<u64>> = std.OrderedMap.new<str, Vec<u64>>()
+    for i in 0..std.num.min(hits.len(), HITS_MOST) {
+        let list = files.get_cloned(hits[i].path) ?? []
+        list.push(i)
+        files.insert(hits[i].path.clone(), move list)
+    }
+    div(mut h, "hit-files")
+    elem(mut h, "div", [("class", "muted small")], "${hits.len()} ${if hits.len() == 1 { "hit" } else { "hits" }} in ${files.len()} ${if files.len() == 1 { "file" } else { "files" }}")
+    files.for_each({ path, list =>
+        div(mut h, "hit-file")
+        div(mut h, "hit-head")
+        file_chip_link(mut h, "$control.file", links, path, 0)
+        elem(mut h, "span", [("class", "muted small num")], "${list.len()}")
+        end(mut h)
+        for i in list {
+            let url = file_page(links, path, hits[i].line)
+            open(mut h, "a", [("class", "hit-line"), ("href", if url.is_empty() { "#" } else { url }), ("data-c", "$control.hit")])
+            elem(mut h, "span", [("class", "num")], "${hits[i].line}")
+            elem(mut h, "code", [], hits[i].text)
+            close(mut h, "a")
+        }
+        end(mut h)
+    })
+    if hits.len() > HITS_MOST { say(mut h, "diff-note", "${hits.len() - HITS_MOST} more hits are not shown.") }
+    end(mut h)
+}
+
+/// The details of a call when they have a form of their own. Returns false for all others.
+priv fn known_details(mut h: http.HtmlBuf, control: str, t: ToolRow) -> bool {
+    if t.failed || t.output.is_empty() { return false }
+    match tool_kind(t.name) {
+        .Read => {
+            let path = path_in(t.input, "")
+            if path.is_empty() { return false }
+            let .Some(found) = read_file_lines(t.output) else { return false }
+            div(mut h, "hit-head")
+            file_chip_link(mut h, "$control.file", t.links, path, if found.0 > 1 { found.0 } else { 0 })
+            end(mut h)
+            code_from(mut h, path, found.0, found.1)
+            true
+        }
+        .Search => {
+            let hits = found_lines(t.output)
+            if hits.is_empty() { return false }
+            if !gist(t.input).is_empty() { elem(mut h, "pre", [("class", "cmdline")], gist(t.input)) }
+            draw_found(mut h, control, hits, t.links)
+            true
+        }
+        _ => false
+    }
+}

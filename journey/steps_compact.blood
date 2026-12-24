@@ -1,0 +1,112 @@
+/// The memory of a model: how full it is, making it shorter, and what happens to long threads that nobody writes in.
+namespace journey
+
+priv const COMPACT_LINE: str = "[...document.querySelectorAll('#turns .thread-mark')].filter(e => /^Memory shortened · [0-9.]+k → [0-9.]+k tokens$/.test(e.innerText.trim())).length"
+
+pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    // Nobody waits an hour or pays for 200,000 tokens here.
+    w.brain_env = ["NOE_COMPACT_FROM=12000", "NOE_COMPACT_SECONDS=20"]
+    w.restart_brain()?
+    b.enter(w)?
+    render_models(mut b, w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+
+    b.step("A thread that Claude has forgotten offers to shorten its memory with the next message")?
+    let thread = render_ask(mut b, model, "Remember the word Marzipan. Reply with only the word Noted.")?
+    render_wait_end(mut b)?
+    b.wait_for("nothing is offered while Claude remembers", "!document.querySelector('[data-c=\"composer.compact\"]')")?
+    b.patience_ms = 60_000
+    b.see("Compact first", "composer.compact")?
+    b.patience_ms = usual
+    b.look("compact-first")?
+    b.click_for("composer.compact", .Text("Keep everything"))?
+    b.fill("composer.text", "Reply with only the word Kept.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 60_000
+    b.see("Kept", "#turns .it .md")?
+    b.patience_ms = usual
+    render_wait_end(mut b)?
+    if b.read("String($COMPACT_LINE)")? != "0" { fail Fault.Wrong("the memory was shortened although everything should stay") }
+    b.patience_ms = 60_000
+    b.see("Compact first", "composer.compact")?
+    b.fill("composer.text", "Which word should you remember? Reply with only that word.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the memory is shortened first", "$COMPACT_LINE === 1")?
+    b.wait_for("then the message is answered", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.trim().startsWith('Marzipan'))")?
+    b.patience_ms = usual
+    render_wait_end(mut b)?
+    b.look("compacted")?
+
+    b.step("With another choice it happens before Claude forgets")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("compact.idle", "before")?
+    b.click_for("compact.save", .Text("Settings saved."))?
+    let _ = render_ask(mut b, model, "Remember the word Nougat. Reply with only the word Noted.")?
+    render_wait_end(mut b)?
+    b.patience_ms = 90_000
+    b.wait_for("the memory was shortened by itself", "$COMPACT_LINE === 1")?
+    b.patience_ms = usual
+    b.open("${w.origin}/settings/threads")?
+    b.choose("compact.idle", "never")?
+    b.click_for("compact.save", .Text("Settings saved."))?
+    b.proves("t3.tokens.compact-idle")
+
+    b.step("A person shortens the memory, and the model still knows what matters")?
+    let _ = render_ask(mut b, model, "Remember the word Praline. Reply with only the word Noted.")?
+    render_wait_end(mut b)?
+    b.fill("composer.text", "/compact")?
+    b.see("Shorten the memory of the model", "composer.command")?
+    b.press("Escape")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 60_000
+    b.wait_for("it says that it compacts", "/^Compacting/.test(document.querySelector('.working .clock')?.innerText ?? '') || $COMPACT_LINE === 1")?
+    b.wait_for("a line with the tokens before and after", "$COMPACT_LINE === 1")?
+    b.patience_ms = usual
+    render_compact_end(mut b)?
+    b.fill("composer.text", "Which word should you remember? Reply with only that word.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 60_000
+    b.wait_for("the model knows it", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.trim().startsWith('Praline'))")?
+    b.patience_ms = usual
+    render_wait_end(mut b)?
+    b.click_for("thread.menu", .Text("Shorten the memory"))?
+    b.click_for("thread.compact", .Sends("/compact"))?
+    b.patience_ms = 60_000
+    b.wait_for("a second line", "$COMPACT_LINE === 2")?
+    b.patience_ms = usual
+    render_compact_end(mut b)?
+    b.proves("t3.tokens.compact")
+
+    b.step("Claude shortens its memory by itself after as many tokens as somebody wants")?
+    b.open("${w.origin}/settings/threads")?
+    b.fill("compact.limit", "5")?
+    b.click_for("compact.save", .Text("Enter a number from 100000 to 1000000."))?
+    b.fill("compact.limit", "150000")?
+    b.look("compact-settings")?
+    b.click_for("compact.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings/labs")?
+    lab_is(mut b, "labs.compact", true)?
+    let _ = render_ask(mut b, model, "Call the Bash tool once with exactly this command: tr '\\0' ' ' < /proc/$$PPID/cmdline   Then reply with only the word Done.")?
+    render_wait_end(mut b)?
+    open_work(mut b)?
+    b.click("item.command")?
+    b.see("--autocompact 150000", ".step[open] .out")?
+    b.see("precomputeCompactionEnabled", ".step[open] .out")?
+    b.click_for("thread.menu", .Text("Usage"))?
+    b.click_for("thread.usage", .Text("Claude shortens its memory by itself at 150k tokens."))?
+    b.see("Memory of the model", "#thread-usage")?
+    b.wait_for("used and most tokens", "/[0-9.]+k of [0-9.]+[kM] tokens/.test(document.querySelector('#thread-usage').innerText)")?
+    b.wait_for("percent beside the title", "/[0-9]+%/.test(document.querySelector('#head').innerText)")?
+    for word in ["Input", "cache", "Output"] { b.see(word, "#thread-usage")? }
+    b.look("usage-limit")?
+    b.proves("t3.tokens.compact-limit")
+    b.proves("t3.tokens.meter")
+    b.open(thread)?
+}
+
+/// A turn that only shortens the memory has no answer.
+priv fn render_compact_end(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#turns .working')")?
+}

@@ -168,6 +168,7 @@ priv fn rewind_versions(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.gone("alpha note", "#turns .turn")?
     b.see("delta note", "#turns .turn")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.proves("old.chat.retry")
 
     b.step("Fork before a message and find it in the composer")?
     b.pick("message.fork", "delta note", .Sends("/fork/"))?
@@ -243,6 +244,7 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     b.see("(fork)", "#head .title")?
     b.see("MAPLE", "#turns .it .md")?
     b.gone("BIRCH", "#turns")?
+    b.proves("t3.message.fork")
     open_panel(mut b, "files")?
     b.see("leaf.txt", "files.open")?
     open_panel(mut b, "changes")?

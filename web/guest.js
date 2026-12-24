@@ -37,6 +37,20 @@
     return
   }
 
+  // The newest line stays in view until somebody scrolls up. The page of the owner has more, see `follow.js`.
+  function followEnd(root, later) {
+    const box = root?.querySelector('#scroll')
+    if (!box) return
+    let stay = true
+    const down = () => { if (stay) box.scrollTop = box.scrollHeight }
+    box.addEventListener('scroll', () => { stay = box.scrollHeight - box.scrollTop - box.clientHeight < 80 }, { passive: true })
+    const news = new MutationObserver(down), size = new ResizeObserver(down)
+    news.observe(box, { childList: true, subtree: true, characterData: true })
+    size.observe(box)
+    later.push(() => { news.disconnect(); size.disconnect() })
+    down()
+  }
+
   // --- Periodic 30-second access re-check on guest thread view ---
   function startGuest(root, later) {
     const head = root?.querySelector('#head[data-guest-check]')
@@ -94,6 +108,7 @@
   }
   if (window.noe?.features?.main) {
     startGuest(by('main'), [])
-    noe.features.main.push(startGuest)
+    followEnd(by('main'), [])
+    noe.features.main.push(startGuest, followEnd)
   }
 })()

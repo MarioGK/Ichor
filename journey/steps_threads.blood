@@ -155,7 +155,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     }
     b.see("The model starts with a fresh memory here.", "#turns")?
     b.gone("page one", "#turns")?
-    b.click_for("thread.older", .Page("?older="))?
+    b.click_for("thread.older", .Text("page one"))?
     b.see("page one", "#scroll")?
     b.gone("Show 1 older", "#scroll")?
     b.look("older-messages")?
@@ -325,10 +325,12 @@ priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } f
     b.see("Painted", "#turns .it .md")?
     b.gone("Stop", "#head")?
     b.wait_for("text streamed before the final answer, without a reload", "window.streamedReply")?
+    b.proves("old.chat.cached")
     if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn failed after restart") }
+    open_work(mut b)?
     b.look("thread-items")?
-    b.pick("item.tool", "Read", .Text("Input"))?
-    b.see("tint.txt", ".step[open] .out")?
+    b.pick("item.tool", "Read", .Text("red"))?
+    b.see("tint.txt", ".step[open] .hit-head")?
     b.click("item.patch.file")?
     b.wait_for("patch folded", "!document.querySelector('.patch .file').open")?
     b.click("item.patch.file")?

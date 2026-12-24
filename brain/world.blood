@@ -103,6 +103,10 @@ pub struct World {
     pub by_thread: Map<str, Vec<str>>,
     /// Text that is being written: item id to the text so far. It is only stored when the item is finished.
     pub partial: Map<str, Partial>,
+    /// See `compact.blood`: from how many tokens on, how long Claude keeps them, and when Noe looked last.
+    pub compact_from: u64 = COMPACT_FROM,
+    pub compact_kept: u64 = COMPACT_KEPT,
+    pub compact_at: u64 = 0,
     /// Parts of pages that must be drawn again. See `paint.blood`.
     pub dirty: Set<str>,
     /// Orders that an agent has not confirmed yet, per server.
@@ -235,7 +239,7 @@ pub struct World {
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
 
-pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
+pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str, pub cut: bool = false }
 
 /// A question to the agent of `host`. Its answer is for `part`.
 pub struct Look { pub part: str, pub host: str }
@@ -427,7 +431,8 @@ pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
     let _ = w.agents_moved.insert(item.thread.clone())
     let fresh = !w.items.has(item.id)
     if !fresh {
-        w.touch("item:${item.id}")
+        // A step that ends joins the line of its neighbours, so its whole turn is drawn again.
+        w.touch(if is_step(item) && item.done { "turn:${item.turn}" } else { "item:${item.id}" })
     } else if w.knows_turn(item.thread, item.turn) {
         w.touch("turn:${item.turn}")
     } else {

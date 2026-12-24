@@ -26,12 +26,14 @@ pub fn mcp_badge(mut h: http.HtmlBuf, c: Connection) {
     if c.icon.starts_with("data:image/") { kit.open(mut h, "img", [("class", "mcp-icon"), ("width", "20"), ("height", "20"), ("src", c.icon.clone()), ("alt", "${c.name} icon")]) }
 }
 
-pub fn World.mcp_tool_badge(w: World, mut h: http.HtmlBuf, i: Item) {
-    if !i.tool.contains("__") { return }
-    let .Some(t) = w.threads.find(i.thread) else { return }
+/// The picture of the server that a tool call went to, or empty.
+pub fn World.mcp_tool_logo(w: World, i: Item) -> str {
+    if !i.tool.contains("__") { return "" }
+    let .Some(t) = w.threads.find(i.thread) else { return "" }
     for c in w.connections.rows.values() {
-        if i.tool.replace("mcp__noe__", "").starts_with("${wire.tool_prefix(c.name)}__") && w.mcp_in_scope(t, c) { mcp_badge(mut h, c); return }
+        if i.tool.replace("mcp__noe__", "").starts_with("${wire.tool_prefix(c.name)}__") && w.mcp_in_scope(t, c) { return if c.icon.starts_with("data:image/") { c.icon.clone() } else { "" } }
     }
+    ""
 }
 
 pub fn mcp_name(name: str) -> bool {

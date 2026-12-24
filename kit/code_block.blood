@@ -1,0 +1,174 @@
+/// Blocks of code: their head with the name of the file or the language, and what people do with them. A diagram and a text in
+/// Markdown show drawn or as source.
+namespace kit
+
+priv fn fenced(mut h: http.HtmlBuf, d: Drawing, info: str, source: str, writing: bool) {
+    let code = if source.ends_with("\n") { source[0..source.len() - 1].clone() } else { source.clone() }
+    let (language, file) = fence_words(info)
+    let name = std.text.lower(language)
+    if name == "mermaid" && !writing && code.len() <= 20_000 {
+        diagram(mut h, code, d.act)
+        return
+    }
+    if (name == "markdown" || name == "md") && !writing && file.is_empty() && d.depth < 3 {
+        div(mut h, "code code-two")
+        code_head(mut h, "Markdown", "file/sky", "", d.act, true)
+        div(mut h, "code-drawn md-inside")
+        render(mut h, code, Writing { links: d.links.clone(), key: "${d.key}-${text_key(code)}", act: d.act.clone(), depth: d.depth + 1 })
+        end(mut h)
+        source_of(mut h, "md", code)
+        end(mut h)
+        return
+    }
+    div(mut h, "code")
+    let label = if !file.is_empty() { file } else if language.is_empty() { "text" } else { language }
+    code_head(mut h, label, if file.is_empty() { "" } else { file_sign(file) }, if writing { "" } else { name }, d.act, false)
+    if name == "diff" || name == "patch" {
+        diff_block(mut h, code)
+        raw_source(mut h, code)
+    } else { source_of(mut h, name, code) }
+    end(mut h)
+}
+
+priv fn source_of(mut h: http.HtmlBuf, language: str, code: str) {
+    h.raw("<pre class=\"code-source\"><code>")
+    highlight(mut h, language, code)
+    h.raw("</code></pre>")
+}
+
+/// The language and the name of the file in the words after a fence, which `fence_info` has put into one.
+priv fn fence_words(info: str) -> (str, str) {
+    let cut = info.find("|") catch { NotFound => return (info.clone(), "") }
+    (info[0..cut].clone(), info[cut + 1..info.len()].clone())
+}
+
+/// Makes one word of what stands behind a fence, because `md` only keeps the first: `ts title="src/a.ts"` is `ts|src/a.ts`,
+/// and a name alone gives the language too.
+priv fn fence_info(words: str) -> str {
+    let first = words.split(" ")[0].clone()
+    let file = ""
+    for key in ["title", "filename", "file"] {
+        let found = attr_of(words, key)
+        if found.is_empty() {
+            let at = words.find("$key=") catch { NotFound => continue }
+            found = words[at + key.len() + 1..words.len()].clone().split(" ")[0].replace("\"", "").replace("'", "")
+        }
+        file = found
+        break
+    }
+    if file.is_empty() { for w in words.split(" ") { if is_file_name(w) { file = w.clone(); break } } }
+    if file.is_empty() {
+        // `ts:src/a.ts`
+        let cut = first.find(":") ?? first.len()
+        if cut < first.len() && is_file_name(first[cut + 1..first.len()].clone()) {
+            file = first[cut + 1..first.len()].clone()
+            first = first[0..cut].clone()
+        }
+    }
+    if file.is_empty() { return first }
+    if is_file_name(first) || first.contains("=") {
+        let dot = file.rfind(".") ?? file.len()
+        first = if dot + 1 < file.len() { std.text.lower(file[dot + 1..file.len()].clone()) } else { "text" }
+    }
+    "$first|$file"
+}
+
+/// Whether a word looks like the name of a file: `a.ts`, `src/a.ts`, `.env`. A number such as 1.5 is none.
+priv fn is_file_name(word: str) -> bool {
+    if word.is_empty() || word.contains("=") || word.contains("://") || word.contains("{") { return false }
+    let slash = word.rfind("/") catch { NotFound => return is_named(word) }
+    is_named(word[slash + 1..word.len()].clone())
+}
+priv fn is_named(name: str) -> bool {
+    let dot = name.rfind(".") catch { NotFound => return false }
+    if dot + 1 >= name.len() || name.len() - dot > 12 { return false }
+    let letter = false
+    for i in dot + 1..name.len() {
+        let c = name.byte(i)
+        if !(is_tex_letter(c) || (c >= '0' && c <= '9')) { return false }
+        if is_tex_letter(c) { letter = true }
+    }
+    letter
+}
+
+/// The beginning of a block with its head. Its source follows as `raw_source` or `source_of`, and then `end`.
+priv fn code_open(mut h: http.HtmlBuf, label: str) {
+    div(mut h, "code")
+    code_head(mut h, if label.is_empty() { "text" } else { label }, "", "", "", false)
+}
+
+/// The line above a block. `run` is the language when a shell could run it.
+priv fn code_head(mut h: http.HtmlBuf, label: str, sign: str, run: str, act: str, two: bool) {
+    div(mut h, "code-head")
+    if !sign.is_empty() { icon(mut h, sign) }
+    elem(mut h, "span", [("class", "grow")], label)
+    if two { button(mut h, "code.source", "Source", "", .Ghost, .Here("noe.chat.source(el)")) }
+    if label == "diagram" { button(mut h, "code.large", "Open large", "", .Ghost, .Here("noe.chat.large(el)")) }
+    // `terminal.js` runs it, and `terminal.css` shows the button only on the page of a thread.
+    if match run { "sh" | "bash" | "shell" | "zsh" | "fish" | "console" | "shellscript" | "shellsession" | "terminal" => true, _ => false } {
+        open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "code.run")])
+        h.raw("<span>Run in terminal</span></button>")
+    }
+    // Only on the page of a thread, because the file goes into its folder.
+    if !act.is_empty() && label != "diagram" && !two { button(mut h, "code.open", "Open in the editor", "edit", .Icon, .Here("noe.chat.edit(el)")) }
+    if label != "diagram" { button(mut h, "code.wrap", "Wrap lines", "lines", .Icon, .Here("noe.chat.wrap(el)")) }
+    button(mut h, "code.copy", "Copy", "", .Ghost, .Here("navigator.clipboard.writeText(el.closest('.code').querySelector(':scope > .code-source code').textContent); el.firstElementChild.textContent='Copied'; setTimeout(() => el.firstElementChild.textContent='Copy', 1500)"))
+    end(mut h)
+}
+
+/// What the copy button takes when the block shows something else than its source.
+priv fn raw_source(mut h: http.HtmlBuf, code: str) {
+    h.raw("<pre hidden class=\"code-source\"><code>")
+    h.text(code)
+    h.raw("</code></pre>")
+}
+
+/// A drawing, or its source with the reason why there is none.
+pub fn diagram(mut h: http.HtmlBuf, source: str, act: str) {
+    let why = ""
+    let style = diagram_style()
+    let svg = try { mermaid.render_svg_bare(source, style)? } catch { e => { why = why_not(e); "" } }
+    if svg.is_empty() {
+        div(mut h, "code failed-diagram")
+        code_head(mut h, "mermaid", "", "", act, false)
+        div(mut h, "diagram-note")
+        elem(mut h, "span", [("class", "grow")], "This diagram cannot be drawn: $why")
+        if !act.is_empty() { button(mut h, "code.retry", "Try again", "", .Ghost, .Here("noe.chat.redraw(el, ${js("$act/diagram")})")) }
+        end(mut h)
+        source_of(mut h, "mermaid", source)
+        end(mut h)
+        return
+    }
+    div(mut h, "code code-two")
+    code_head(mut h, "diagram", "", "", act, true)
+    div(mut h, "diagram code-drawn")
+    h.raw(svg)
+    end(mut h)
+    source_of(mut h, "mermaid", source)
+    end(mut h)
+}
+
+priv fn why_not(e: mermaid.Error) -> str {
+    match e {
+        .Empty => "it is empty."
+        .UnsupportedDiagram { header, .. } => "Noe does not know the kind \"$header\"."
+        .Syntax { line, message, .. } => "line $line, $message."
+        .LimitExceeded { line, .. } => "it is too large, from line $line on."
+    }
+}
+
+priv fn diagram_style() -> mermaid.Style {
+    mermaid.Style {
+        text: color.from_rgba_u32(0xfafafaff),
+        muted: color.from_rgba_u32(0xa1a1a1ff),
+        surface: color.from_rgba_u32(0x000000ff),
+        surface_border: color.from_rgba_u32(0x1f1f1fff),
+        node_fill: color.from_rgba_u32(0x111111ff),
+        node_border: color.from_rgba_u32(0x3f3f3fff),
+        line: color.from_rgba_u32(0x737373ff),
+        cluster_fill: color.from_rgba_u32(0x0a0a0aff),
+        cluster_border: color.from_rgba_u32(0x262626ff),
+        label_bg: color.from_rgba_u32(0x000000e6),
+        max_width: 640.0,
+    }
+}

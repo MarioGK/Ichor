@@ -19,6 +19,9 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     // The field for messages is made by these, so they come before the first picture too.
     for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
+    // The choices of this device are set before the first picture too.
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("follow.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("schedules.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("mcp.js", files))], "")
     h.raw(NOTIFY_HEAD)
@@ -32,6 +35,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_legacy.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_frontend.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("diagnostics.js", files))], "")
+    for name in ["blocks.js", "links.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     for name in ["look.js", "look_page.js", "words.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     look_styles(mut h, look)
     h.raw("</head>")
@@ -45,7 +49,8 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
-    for name in ["files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
+    for name in ["blocks.js", "files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 
@@ -129,6 +134,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     h.raw("<div id=\"voice-bar\" class=\"voice-bar\" hidden data-ignore-morph></div>")
     h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")
     h.raw("<div id=\"context-menu\" class=\"menu context\" popover=\"manual\" role=\"menu\" tabindex=\"-1\" data-ignore-morph></div>")
+    table_menu(mut h)
     h.safe(w.look_mark(person_key(q.user)))
     h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
     h.finish()

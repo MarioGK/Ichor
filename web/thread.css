@@ -1,7 +1,7 @@
 /* A thread: turns, the composer, and what waits. */
 .thread { padding: 20px 16px 8px; display: flex; flex-direction: column; overflow-anchor: none; }
-.turns { width: 100%; max-width: var(--turns, 800px); margin: 0 auto; display: grid; gap: 26px; align-content: start; }
-.turn { display: grid; gap: 12px; min-width: 0; }
+.turns { width: 100%; max-width: var(--turns, 800px); margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-content: start; }
+.turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .turn:empty { display: none; }
 .mine { justify-self: end; max-width: min(85%, 620px); background: var(--mine); color: var(--mine-text); border: 1px solid var(--mine-line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; overflow-wrap: anywhere; }
 .it { min-width: 0; overflow-wrap: anywhere; line-height: 1.65; }

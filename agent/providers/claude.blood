@@ -30,11 +30,14 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys
         if t.mark != "" { cmd.args.push("--resume-session-at"); cmd.args.push(t.mark.clone()) }
     }
     if t.effort != "" { cmd.args.push("--effort"); cmd.args.push(t.effort.clone()) }
+    if t.compact_after > 0 { cmd.args.push("--autocompact"); cmd.args.push("${t.compact_after}") }
+    if t.compact_ahead { cmd.args.push("--settings"); cmd.args.push("{\"precomputeCompactionEnabled\":true}") }
     if t.system != "" { cmd.args.push("--append-system-prompt"); cmd.args.push(t.system.clone()) }
     if job.tools.len() > 0 {
         cmd.args.push("--mcp-config")
         cmd.args.push("{\"mcpServers\":{\"noe\":{\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)}}}}")
     }
+    if !job.logs.is_empty() { cmd.env = .Some(with_env(job.env, "CLAUDE_CODE_TMPDIR", Live.claude_folder(job))) }
     // Claude Code reads `.claude/skills` in every folder that it may use.
     if !job.skills.is_empty() { cmd.args.push("--add-dir"); cmd.args.push(job.skills.clone()) }
     // The result of a resumed conversation counts all of it. This tells what it had used before, without a model.
@@ -52,6 +55,44 @@ fn Live.claude_saw(mut l: Live, content: std.json.Value) {
     for i in 0..l.steers.len() { if l.steers[i].way == .Sent && text.contains(l.steers[i].text) { l.steers[i].way = .Seen } }
 }
 
+/// Claude Code writes the code of a failed command into the first line of its output, and none after a success. A command
+/// that was stopped or ran out of time has no code.
+fn claude_exit(output: str, failed: bool) -> (Option<i64>, str) {
+    if !failed { return (.Some(0), output.clone()) }
+    let start = "Exit code "
+    if !output.starts_with(start) { return (.None, output.clone()) }
+    let end = output.find("\n") ?? output.len()
+    let .Some(code) = (try std.num.parse_i64(output[start.len()..end].trim())).ok() else { return (.None, output.clone()) }
+    (.Some(code), if end < output.len() { output[end + 1..output.len()].clone() } else { "" })
+}
+
+/// Claude Code gives the model only the beginning of a long output and keeps the rest in a file, which it names. People want
+/// to see how it ended.
+fn claude_whole(output: str) -> str needs { std.sys.Fs } {
+    if !output.starts_with("<persisted-output>") { return output.clone() }
+    let start = "Full output saved to: "
+    let at = output.find(start) catch { NotFound => return output.clone() }
+    let from = at + start.len()
+    let end = output.find_from("\n", from) ?? output.len()
+    let file = output[from..end].trim().clone()
+    // Only a file that the program itself has made: a command can write these words too.
+    if !file.contains("/tool-results/") || file.contains("..") || !file.starts_with("/") || !file.ends_with(".txt") { return output.clone() }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 20_000_000) catch { std.sys.IoError { .. } => return output.clone() }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// The result of a call, of the model itself or of a helper.
+fn Live.claude_result(mut l: Live, id: str, b: std.json.Value, patch: str) needs { Report, std.sys.Clock, std.sys.Fs } {
+    let failed = field(b, "is_error").as_bool() ?? false
+    let ran = match l.calls.get_view(id) { .Some(c) => c.kind == .Command, .None => false }
+    let (exit, output) = if ran { claude_exit(rendered(field(b, "content")), failed) } else { (Option<i64>.None, rendered(field(b, "content"))) }
+    if ran { output = claude_whole(output) }
+    l.complete(id, if patch != "" { patch } else { output }, failed, exit)
+}
+
+/// A path in the head of a patch begins without a slash.
+fn plain_path(path: str) -> str { if path.starts_with("/") { path[1..path.len()].clone() } else { path.clone() } }
+
 fn claude_patch(v: std.json.Value) -> str {
     let hunks = field(v, "tool_use_result.structuredPatch")
     let patch = ""
@@ -62,7 +103,15 @@ fn claude_patch(v: std.json.Value) -> str {
         for j in 0..lines.len() { patch.push(rendered(lines.at(j) ?? .Null)); patch.push("\n") }
     }
     let content = word(v, "tool_use_result.content")
-    if patch == "" && content != "" { patch = "+${content.replace("\n", "\n+")}" }
+    let path = word(v, "tool_use_result.filePath")
+    if patch == "" && content != "" {
+        // A new file has no lines to compare with.
+        let lines = content.split("\n")
+        if content.ends_with("\n") { let _ = lines.try_pop() }
+        patch = "@@ -0,0 +1,${lines.len()} @@\n+${std.text.join(lines, "\n+")}\n"
+        return if path == "" { patch } else { "--- /dev/null\n+++ b/${plain_path(path)}\n$patch" }
+    }
+    if patch != "" && path != "" { patch = "--- a/${plain_path(path)}\n+++ b/${plain_path(path)}\n$patch" }
     patch
 }
 
@@ -83,7 +132,7 @@ fn claude_file(job: Job) -> str needs { std.sys.Fs } {
     ""
 }
 
-fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock } {
+fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
     let ty = word(v, "type")
     // Without the old conversation it answers with a result that has the id of a session which never was.
     if ty == "result" && word(v, "subtype") != "success" {
@@ -106,6 +155,12 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         l.claude_task(v)
         if word(v, "subtype") == "task_started" { l.helpers.insert(word(v, "task_id"), (word(v, "description"), word(v, "tool_use_id"))) }
     }
+    if ty == "system" && word(v, "subtype") == "task_started" && word(v, "task_type") == "local_bash" { l.watch_command(word(v, "tool_use_id"), word(v, "task_id")) }
+    if ty == "system" && word(v, "subtype") == "status" {
+        if word(v, "status") == "compacting" { l.compacting() }
+        else if word(v, "compact_result") != "" && word(v, "compact_result") != "success" { l.compacted(0, 0, true) }
+    }
+    if ty == "system" && word(v, "subtype") == "compact_boundary" { l.compacted(count(v, "compact_metadata.pre_tokens"), count(v, "compact_metadata.post_tokens"), false) }
     if helper != "" && (ty == "assistant" || ty == "user") {
         l.claude_helper(v, helper)
         return
@@ -149,7 +204,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
                     let id = word(b, "tool_use_id")
                     if word(v, "tool_use_result.backgroundTaskId") != "" { l.beside.files.insert(word(v, "tool_use_result.backgroundTaskId"), word(v, "tool_use_result.backgroundOutputPath")) }
                     let patch = claude_patch(v)
-                    l.complete(id, if patch != "" { patch } else { rendered(field(b, "content")) }, field(b, "is_error").as_bool() ?? false)
+                    l.claude_result(id, b, patch)
                 }
                 _ => (),
             }
@@ -168,6 +223,11 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) {
             l.claude_answered()
         }
-        else { l.problem(v.encode()) }
+        else {
+            l.problem(v.encode())
+            // What the service of the model said is no secret, and it is what people have to know.
+            let said = word(v, "result").trim().clone()
+            if l.end.result == .Failed && said.starts_with("API Error") { l.end.error = "The service of the model refused: ${said[0..said.floor_char_boundary(std.num.min(said.len(), 300))]}" }
+        }
     }
 }

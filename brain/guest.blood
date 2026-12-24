@@ -559,11 +559,11 @@ priv fn World.draw_guest_item(w: World, mut h: http.HtmlBuf, i: Item) {
     match i.kind {
         .Text | .Plan | .Notice | .Failure => kit.markdown(mut h, chips_as_words(i.text))
         .Thinking => kit.thought(mut h, "item", i.text, true)
-        .Command => kit.command(mut h, "item", if i.input.is_empty() { i.tool } else { i.input }, i.output, if !i.done { .None } else if i.failed { .Some(1) } else { .Some(0) })
+        .Command => kit.command(mut h, "item", command_row(i))
         // Guests do not see code diffs; show only a quiet summary for Edit items.
         .Edit => kit.say(mut h, "muted small", "Edited files")
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}")
-        .Tool => kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed)
+        .Tool => kit.tool(mut h, "item", tool_row(i))
     }
     kit.close(mut h, "article")
 }
