@@ -136,7 +136,8 @@ priv fn undo_ground(w: World) needs { Drive } fails { Fault } {
     let repo = "${w.folder}/garden"
     make_folder("$repo/beds")?
     let _ = undo_shell(w, repo, "printf 'beans\\npeas\\n' > plan.md; seq 1 60 > beds/rows.txt; echo old > old.txt; printf 'P\\0NG12345' > photo.png")?
-    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Plant the garden"]]
+    // Many commits make Git repack in the background, and a server that clones at that moment can miss an object.
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["add", "-A"], ["commit", "-q", "-m", "Plant the garden"]]
     for args in commands { let _ = undo_git(w, repo, args)? }
 }
 
