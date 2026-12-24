@@ -87,10 +87,12 @@ priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("diagnostics.checks", .Page("/settings/checks"))?
     b.see("Choose a recognized time zone")?
     b.look("installation-checks")?
-    b.wait_for("strict report includes unavailable optional services and useful remedies", "fetch('/api/doctor?strict=true').then(r=>r.json()).then(r=>r.strict && !r.ok && r.checks.some(c=>c.name==='Settings' && !c.ready) && r.checks.some(c=>c.name==='Agent 37' && !c.ready && c.optional) && r.checks.filter(c=>!c.ready).every(c=>c.hint && c.link))")?
+    let strict = b.read("fetch('/api/doctor?strict=true').then(r=>r.json()).then(r=>String(r.strict && !r.ok && r.checks.some(c=>c.name==='Settings' && !c.ready) && r.checks.some(c=>c.name==='Agent 37' && !c.ready && c.optional) && r.checks.filter(c=>!c.ready).every(c=>c.hint && c.link)))")?
+    if strict != "true" { fail Fault.Wrong("The strict doctor missed invalid settings or an unavailable service, or gave no remedy") }
     b.click_and_answer("checks.repair", true, .Gone("Repair settings"))?
     b.click_for("checks.refresh", .Sends("/settings/checks"))?
-    b.wait_for("storage, vault and both agents ready; no unconfirmed turns", "fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name)))")?
+    let report = b.read("fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name))))")?
+    if report != "true" { fail Fault.Wrong("Recovery checks did not confirm storage, vault, agents and turns after repair") }
     b.pick("checks.open", "Agent 37", .Page("/settings/elastic"))?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? != "11" || b.value("settings.zone")? != "UTC" { fail Fault.Wrong("The repair changed the wrong setting") }
