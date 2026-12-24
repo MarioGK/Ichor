@@ -353,8 +353,8 @@ priv fn draw_diff_files(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared, look:
     kit.counts(mut h, added, removed)
     kit.elem(mut h, "span", [("class", "grow")], "")
     if r.files.len() > 1 {
-        kit.button(mut h, "changes.unfold", "Unfold all", "", .Ghost, .Here("noe.diffs.fold(false)"))
-        kit.button(mut h, "changes.fold", "Fold all", "", .Ghost, .Here("noe.diffs.fold(true)"))
+        kit.button(mut h, "changes.unfold", "Unfold all files", "down", .Icon, .Here("noe.diffs.fold(false)"))
+        kit.button(mut h, "changes.fold", "Fold all files", "up", .Icon, .Here("noe.diffs.fold(true)"))
     }
     kit.split_button(mut h, "changes")
     kit.end(mut h)

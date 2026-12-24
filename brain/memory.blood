@@ -449,6 +449,16 @@ priv fn World.told(w: World, t: Thread, n: u64) -> str {
     "<conversation_so_far>\n$intro\n\n${std.text.join(parts, "\n\n")}\n</conversation_so_far>\n\n"
 }
 
+/// What was said and done after the item `n`, for another conversation.
+pub fn World.told_since(w: World, t: Thread, n: u64, limit: u64) -> str {
+    let all: Vec<Entry> = []
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.n > n { if w.entry_of(t, i) is .Some(e) { all.push(move e) } }
+    }
+    tell_entries(all, limit).replace("</conversation_of_the_fork", "< /conversation_of_the_fork")
+}
+
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "read_conversation", about: "Reads earlier messages of this conversation, also those you do not remember, with the commands and tools that were used and their output. Every message has a number.")
 pub struct ReadConversation {

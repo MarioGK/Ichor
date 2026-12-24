@@ -1,0 +1,259 @@
+/// What belongs to forks besides making them: links between a fork and its source, bringing the work of a fork back into
+/// the conversation it parted from, the same message to several models, and the tool for models. Making a fork is in
+/// `rewind.blood`.
+///
+/// The choices of the fork keep `fork.from`, the thread it came from, and `fork.count`, how many items it began with. The
+/// source keeps `fork.to.<thread>` with the number of its item where they part, and `merged.<thread>` with the time when
+/// that fork was brought back.
+namespace brain
+
+/// Bytes of a fork that go back into its source.
+priv const BRING_BACK: u64 = 100_000
+priv const BRING_BACK_OPENCODE: u64 = 40_000
+priv const MODELS_AT_ONCE: u64 = 12
+
+/// Called once for a new fork: `at` is the item of the source after which they part.
+pub fn World.note_fork(mut w: World, from: str, to: str, at: u64, count: u64) needs { store.Db } {
+    w.set_pref(.Thread(to.clone()), "fork.from", from)
+    w.set_pref(.Thread(to.clone()), "fork.count", "$count")
+    w.set_pref(.Thread(from.clone()), "fork.to.$to", "$at")
+    w.touch("turns:$from")
+}
+
+/// The last item of the newest turn that has ended. A turn that still runs has only half an answer.
+pub fn World.whole_until(w: World, t: Thread) -> u64 {
+    let ids = w.shown_items(t.id)
+    let k = ids.len()
+    while k > 0 {
+        k -= 1
+        let .Some(x) = w.items.find(ids[k]) else { continue }
+        let running = match w.turns.find(x.turn) { .Some(y) => y.ended == 0, .None => false }
+        if !running { return x.n }
+    }
+    0
+}
+
+/// The thread that a fork came from, while it is still there.
+priv fn World.fork_source(w: World, t: Thread) -> Option<Thread> { w.threads.rows.get_cloned(w.pref(.Thread(t.id.clone()), "fork.from")) }
+
+/// The forks of a thread, with the item after which each one parts.
+priv fn World.forks_of(w: World, t: Thread) -> Vec<(Thread, u64)> {
+    let out: Vec<(Thread, u64)> = []
+    for p in w.prefs_from(.Thread(t.id.clone()), "fork.to.") {
+        if w.threads.rows.get_cloned(p.name[8..p.name.len()].clone()) is .Some(x) { out.push((x, std.num.parse_u64(p.value) ?? 0)) }
+    }
+    out
+}
+
+/// The rows between two turns that lead from a fork to its source and back. `turn` is the one above.
+pub fn World.draw_fork_rows(w: World, mut h: http.HtmlBuf, thread: str, turn: str) {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let source = w.fork_source(t)
+    let forks = w.forks_of(t)
+    if source is .None && forks.is_empty() { return }
+    let from: u64 = 0
+    let to: u64 = 0
+    for id in w.shown_items(thread) {
+        if w.items.find(id) is .Some(i) { if i.turn == turn {
+            if from == 0 { from = i.n }
+            to = i.n
+        } }
+    }
+    if from == 0 { return }
+    if source is .Some(s) {
+        let count = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "fork.count")) ?? 0
+        if from <= count && count <= to { fork_row(mut h, "Forked from conversation", s, "Open source conversation", "fork.source") }
+    }
+    for f in forks { if from <= f.1 && f.1 <= to { fork_row(mut h, "Conversation fork", f.0, "Open fork", "fork.open") } }
+}
+
+priv fn fork_row(mut h: http.HtmlBuf, words: str, other: Thread, label: str, control: str) {
+    kit.div(mut h, "line fork-row")
+    kit.icon(mut h, "fork/blue")
+    kit.elem(mut h, "span", [("class", "grow")], "$words: ${other.title}")
+    kit.button(mut h, control, label, "", .Ghost, .Go("/t/${other.id}"))
+    kit.end(mut h)
+}
+
+/// The dialog with everything that a thread is related to.
+pub fn World.lineage(w: World, mut h: http.HtmlBuf, t: Thread) {
+    kit.dialog(mut h, "lineage", "Related threads")
+    let any = false
+    if w.fork_source(t) is .Some(s) {
+        any = true
+        kit.elem(mut h, "h3", [], "Forked from")
+        list_row(mut h, "lineage.open", "/t/${s.id}", tone_of(s), word_of(s), s.title, "")
+        if w.why_not_back(t, s).is_empty() {
+            kit.say(mut h, "muted small", "What was said and done here since then goes to the model there with your next message. Files stay where they are.")
+            kit.button(mut h, "lineage.merge", "Merge back to ${s.title}", "fork", .Plain, .Post("/t/${t.id}/merge-back"))
+        }
+    }
+    if w.threads.rows.get_cloned(t.parent) is .Some(p) {
+        any = true
+        kit.elem(mut h, "h3", [], "Started by")
+        list_row(mut h, "lineage.open", "/t/${p.id}", tone_of(p), word_of(p), p.title, "")
+    }
+    let forks = w.forks_of(t)
+    if !forks.is_empty() {
+        any = true
+        kit.elem(mut h, "h3", [], "Forks")
+        for f in forks { list_row(mut h, "lineage.open", "/t/${f.0.id}", tone_of(f.0), word_of(f.0), f.0.title, if w.pref(.Thread(t.id.clone()), "merged.${f.0.id}").is_empty() { "" } else { "merged back" }) }
+    }
+    if !any { kit.say(mut h, "muted", "This thread has no source and no forks.") }
+    kit.end(mut h)
+}
+
+// --- Bringing a fork back ---
+
+/// Why the conversation of a fork cannot go back into its source. Empty when it can.
+priv fn World.why_not_back(w: World, fork: Thread, into: Thread) -> str {
+    if fork.workspace != into.workspace || fork.project != into.project { return "Both threads must belong to the same project." }
+    if !fork.turn.is_empty() { return "The model still works in this fork. Wait until it is done." }
+    let done = false
+    let count = std.num.parse_u64(w.pref(.Thread(fork.id.clone()), "fork.count")) ?? 0
+    for id in w.shown_items(fork.id) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.n <= count { continue }
+        if w.turns.find(i.turn) is .Some(x) { if x.state == .Finished { done = true } }
+    }
+    if done { "" } else { "Nothing was finished in this fork since it parted." }
+}
+
+/// The source gets what its fork did since they parted. Its model reads it with the next message.
+pub fn World.merge_back(mut w: World, fork: Thread, into: Thread) -> str needs { Change } {
+    let why = w.why_not_back(fork, into)
+    if !why.is_empty() { return why }
+    let count = std.num.parse_u64(w.pref(.Thread(fork.id.clone()), "fork.count")) ?? 0
+    let text = w.told_since(fork, count, if into.provider == .OpenCode { BRING_BACK_OPENCODE } else { BRING_BACK })
+    let files: Vec<str> = []
+    for id in w.shown_items(fork.id) {
+        if w.items.find(id) is .Some(i) { if i.n > count { if w.turns.find(i.turn) is .Some(x) { for f in x.files { if !files.contains(f) && files.len() < 100 { files.push(f.clone()) } } } } }
+    }
+    let about = "A copy of this conversation went another way, under the title \"${fork.title}\", and the person brought its result back. Below is what happened there after the two parted. \"You\" is the model that answered there. It is a record: use what it found and decided, and do not answer it. The files of that copy did not come along${if files.is_empty() { "" } else { ". It changed ${std.text.join(files, ", ")} in its own folder" }}.\n\n<conversation_of_the_fork>\n$text\n</conversation_of_the_fork>"
+    let _ = w.threads.edit(into.id, { mut x => x.aside = if x.aside.is_empty() { about.clone() } else { "${x.aside}\n\n$about" } })
+    w.set_pref(.Thread(into.id.clone()), "merged.${fork.id}", "${now()}")
+    w.tell_thread(into.id, "Context merged back from \"${fork.title}\". Your next message will include it.")
+    w.tell_thread(fork.id, "This conversation was merged back to \"${into.title}\".")
+    ""
+}
+
+/// `/t/<fork>/merge-back`
+pub fn World.merge_back_act(mut w: World, t: Thread) -> Reply needs { Change } {
+    let .Some(s) = w.fork_source(t) else { return .Say("The thread that this one came from is gone.") }
+    let why = w.merge_back(t, s)
+    if why.is_empty() { .Go("/t/${s.id}") } else { .Say(why) }
+}
+
+// --- One message to several models ---
+
+/// The list of models beside the usual one, only for a new thread in a project: each gets a folder of its own there.
+pub fn World.several_menu(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let menu = w.menu_models(workspace)
+    if menu.is_empty() { return }
+    kit.open(mut h, "span", [("class", "several")])
+    kit.button(mut h, "composer.several", "Send to several models", "layers", .Icon, .Show("several"))
+    kit.close(mut h, "span")
+    kit.open(mut h, "div", [("id", "several"), ("popover", "auto"), ("class", "menu several-menu"), ("role", "group"), ("aria-label", "Send to several models")])
+    kit.say(mut h, "muted small", "Each one starts a thread of its own with the same message, in its own folder.")
+    for m in menu { several_option(mut h, m.key, w.model_name(workspace, m.key)) }
+    for x in w.models_to_sign_in(workspace) { several_option(mut h, x.0, x.1) }
+    kit.end(mut h)
+}
+
+priv fn several_option(mut h: http.HtmlBuf, key: str, label: str) {
+    kit.open(mut h, "label", [("class", "diff-choice")])
+    kit.elem(mut h, "span", [("class", "grow")], label)
+    kit.open(mut h, "input", [("type", "checkbox"), ("name", "several"), ("value", key.clone()), ("data-c", "composer.several-model"), ("aria-label", label.clone())])
+    kit.close(mut h, "label")
+}
+
+/// The models that were chosen together. One alone is the usual way.
+pub fn several_of(q: Req) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in q.sent { if p.0 == "several" && !out.contains(p.1) { out.push(p.1.clone()) } }
+    out
+}
+
+/// Starts one thread for each model. Those that cannot start stay chosen, and the message comes back.
+pub fn World.start_several(mut w: World, q: Req, first: NewThread, text: str, files: Vec<File>) -> Reply needs { Change } {
+    let models = several_of(q)
+    if models.len() > MODELS_AT_ONCE { return .Say("Choose up to $MODELS_AT_ONCE models.") }
+    let failed: Vec<str> = []
+    let why = ""
+    let started: u64 = 0
+    let kept: Vec<str> = []
+    for m in models {
+        let problem = unsigned_choice(m)
+        if problem.is_empty() { if w.model_named(q.workspace, m) is .Err(_) { problem = "$m is not offered right now." } }
+        let .Some(model) = split_model(m) else {
+            failed.push(m.clone())
+            why = if problem.is_empty() { "$m is not a model." } else { problem }
+            continue
+        }
+        if !problem.is_empty() {
+            failed.push(m.clone())
+            why = problem
+            continue
+        }
+        // Files are beside the first thread. The others run on the same server and read them there.
+        if kept.is_empty() { kept = w.keep_files(files) }
+        let id = w.create_thread(NewThread {
+            id: if started == 0 { first.id.clone() } else { "" }, host: first.host.clone(), workspace: first.workspace.clone(), project: first.project.clone(), bot: first.bot.clone(), effort: first.effort.clone(),
+            title: short(short_title(chips_as_words(text)), 60), provider: .Some(model.0.clone()), model: model.1.clone(),
+        })
+        // The title comes from the message, so a model may still find a better one.
+        let _ = w.threads.edit(id, { mut x => x.named = false })
+        w.speak(id, q.user, text, kept)
+        started += 1
+    }
+    let h = http.HtmlBuf.new()
+    let news = "{started: $started, failed: ${std.json.encode(failed)}, why: ${std.json.encode(why)}}"
+    kit.elem(mut h, "div", [("id", "sent"), ("data-init", "noe.several($news, el) /* ${random_hex(5)} */")], "")
+    .Draw(h.finish().into_str())
+}
+
+// --- For models ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "thread_transfer", about: "Moves context between threads of the same project. fork: copies a thread with its conversation into a new one with the same setup and starts nothing there. merge_back: gives the thread that a fork came from what the fork did since then; its model reads it with the next message. status: which forks a thread has, and what was brought back.")
+pub struct ThreadTransfer {
+    @kit.Args(about: "What to do", choices: "fork|merge_back|status", required: true) pub action: str = "",
+    @kit.Args(about: "The id of the thread. Without it, this one") pub thread: str = "",
+    @kit.Args(about: "For fork: the number of the last message that goes along. Without it, everything until the last finished turn") pub message: u64 = 0,
+    @kit.Args(about: "For fork: a title for the new thread") pub title: str = "",
+}
+
+pub fn World.thread_transfer(mut w: World, by: Caller, a: ThreadTransfer) -> Result<str, str> needs { Change } {
+    let t = by.thread.clone()
+    if !a.thread.is_empty() {
+        let .Some(other) = w.threads.rows.get_cloned(a.thread) else { return .Err("There is no thread with the id ${a.thread}.") }
+        if other.workspace != t.workspace || other.project != t.project || other.bot != t.bot { return .Err("This thread belongs to another project.") }
+        t = other
+    }
+    match a.action {
+        "fork" => {
+            if is_tidy(t) || w.is_room(t.id) || !t.room.is_empty() { return .Err("This thread cannot be copied.") }
+            let whole = w.whole_until(t)
+            let at = if a.message == 0 { whole } else { std.num.min(a.message, whole) }
+            if at == 0 { return .Err("Nothing in this thread is finished yet, so there is nothing to copy.") }
+            let id = w.fork_at(t, at, .None, false)
+            if !a.title.trim().is_empty() {
+                let _ = w.threads.edit(id, { mut x => x.title = short(a.title.trim(), 80) })
+            }
+            w.touch("side")
+            .Ok("Made the thread $id as a copy up to message $at. Nothing runs there until somebody writes a message. Its address is ${w.origin}/t/$id")
+        }
+        "merge_back" => {
+            let .Some(s) = w.fork_source(t) else { return .Err("This thread is no fork, or the thread that it came from is gone.") }
+            let why = w.merge_back(t, s)
+            if why.is_empty() { .Ok("Done. The model of \"${s.title}\" (${s.id}) reads it with the next message there.") } else { .Err(why) }
+        }
+        "status" => {
+            let lines: Vec<str> = []
+            if w.fork_source(t) is .Some(s) { lines.push("This thread is a fork of ${s.id} \"${s.title}\"${if w.pref(.Thread(s.id.clone()), "merged.${t.id}").is_empty() { ", not merged back" } else { ", merged back" }}.") }
+            for f in w.forks_of(t) { lines.push("Fork ${f.0.id} \"${f.0.title}\" after message ${f.1}${if w.pref(.Thread(t.id.clone()), "merged.${f.0.id}").is_empty() { ", not merged back" } else { ", merged back" }}.") }
+            .Ok(if lines.is_empty() { "No context was moved to or from this thread." } else { std.text.join(lines, "\n") })
+        }
+        _ => .Err("The action must be fork, merge_back or status.")
+    }
+}

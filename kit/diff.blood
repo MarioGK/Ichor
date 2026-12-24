@@ -157,8 +157,8 @@ priv fn diff_block(mut h: http.HtmlBuf, code: str) {
 }
 
 pub fn counts(mut h: http.HtmlBuf, added: u64, removed: u64) {
-    elem(mut h, "span", [("class", "plus")], "+$added")
-    elem(mut h, "span", [("class", "minus")], "−$removed")
+    if added > 0 || removed == 0 { elem(mut h, "span", [("class", "plus")], "+$added") }
+    if removed > 0 { elem(mut h, "span", [("class", "minus")], "−$removed") }
 }
 
 /// The colors of the old and the new text of a file. Each side is read from its start, because a comment or a text can go
@@ -206,7 +206,8 @@ priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str, look: PatchLook) {
             if !hunk.head.is_empty() {
                 let (old_from, new_from) = hunk_start(hunk)
                 if gaps && new_from > new_end + 1 { gap_row(mut h, look, path, new_end + 1, new_from - 1, old_from - (new_from - new_end - 1), hunk_words(hunk.head)) }
-                else if !gaps || k > 0 { say(mut h, "hunk", hunk.head.clone()) }
+                // A new or deleted file is one group from its first line to its last.
+                else if k > 0 || (!gaps && !f.old.is_empty() && !f.new.is_empty()) { say(mut h, "hunk", hunk.head.clone()) }
             }
             let paint = paint_of(path, hunk)
             let at: u64 = 0

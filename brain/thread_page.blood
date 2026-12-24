@@ -73,6 +73,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone(), missing: true })
         w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
     }
+    if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
     kit.button(mut h, "composer.send", "Send", "send", .Main, .Submit)
     kit.end(mut h)
@@ -183,6 +184,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     }
     if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
     kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
+    if !room { kit.button(mut h, "thread.related", "Related threads", "fork", .Item, .Show("lineage")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
@@ -191,6 +193,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.form(mut h, "rename", "/t/${t.id}/rename", Rename { title: t.title.clone() }, "Save")
     kit.end(mut h)
     w.thread_usage(mut h, t)
+    if !room { w.lineage(mut h, t) }
     kit.close(mut h, "header")
     h.finish()
 }
@@ -312,6 +315,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
+        if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
         let id = w.create_thread(n)
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))

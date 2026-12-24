@@ -200,6 +200,9 @@
     document.querySelector('.note-box')?.remove()
     const area = make('textarea', { rows: 3, 'data-c': 'changes.comment', 'aria-label': `Comment on ${n.path}, ${placeOf(n)}`, placeholder: 'What should change here?' })
     const add = make('button', { type: 'submit', class: 'btn main', 'data-c': 'changes.add' }, make('span', { text: 'Add to message' }))
+    // There is nothing to add before somebody has written something.
+    add.disabled = true
+    area.oninput = () => { add.disabled = !area.value.trim() }
     const no = make('button', { type: 'button', class: 'btn ghost', 'data-c': 'changes.comment-cancel' }, make('span', { text: 'Cancel' }))
     const box = make('form', { class: 'note-box' }, make('div', { class: 'muted small note-place', text: `${n.path}, ${placeOf(n)}` }), area, make('div', { class: 'line' }, make('span', { class: 'grow' }), no, add))
     const done = () => {

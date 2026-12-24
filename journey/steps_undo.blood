@@ -318,11 +318,10 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.diffs.commit")
 
     b.step("A link to a commit of the project opens it here, and with Control in the browser")?
-    b.patience_ms = 90_000
+    // The link stands in the message as soon as it is sent. What the model answers does not matter here.
     b.fill("composer.text", "It began with [the first commit](https://forge.example/team/garden/commit/$base). Reply with the word cedar in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
-    undo_said(mut b, "cedar")?
-    b.patience_ms = usual
+    b.see("the first commit", "#turns .mine")?
     b.read("(document.querySelector('#turns .md a[href*=\"/commit/\"]').click(), '')")?
     b.see("Plant the garden", "#diff .diff-commit")?
     let left = b.read("(() => { let gone = 'nothing'; const see = e => { gone = String(e.defaultPrevented); e.preventDefault() }; addEventListener('click', see); document.querySelector('#turns .md a[href*=\"/commit/\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); removeEventListener('click', see); return gone })()")?
@@ -492,7 +491,7 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.read("(navigator.clipboard.writeText = async t => { window.copied = t }, '')")?
     b.click_for("changes.file-menu", .Text("Copy the path"))?
     b.look("undo-file-menu")?
-    b.click("changes.copy-path")?
+    b.click_for("changes.copy-path", .Text("Copied"))?
     undo_same("the copied path", b.read("window.copied")?, "beds/rows.txt")?
     b.click_for("changes.reveal", .Page("mode=list&path=beds"))?
     b.see("rows.txt", "files.open")?

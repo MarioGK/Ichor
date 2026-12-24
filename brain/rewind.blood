@@ -18,11 +18,12 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
         return .Some(.Draw(w.draw_away_items(t, a).into_str()))
     }
+    if what == "merge-back" { return .Some(w.merge_back_act(t)) }
     if what == "go-on" || what == "retry" { return .Some(w.go_on_act(q, t)) }
     let known = ["fork", "edit", "again", "rewrite", "back"]
     if !known.any({ k => k == what }) { return .None }
     if is_tidy(t) { return .Some(.Say("A tidy-up cannot be changed or copied.")) }
-    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.tip(t), .None, q.asked("folder") == "same")}")) }
+    if what == "fork" && q.at(3).is_empty() { return .Some(.Go("/t/${w.fork_at(t, w.whole_until(t), .None, q.asked("folder") == "same")}")) }
     if what == "back" {
         if !t.turn.is_empty() { return .Some(busy()) }
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
@@ -150,6 +151,7 @@ pub fn World.draw_first_marks(w: World, mut h: http.HtmlBuf, thread: str, marks:
 
 pub fn World.draw_turn_and_marks(w: World, mut h: http.HtmlBuf, thread: str, turn: str, marks: Vec<Away>) needs { std.sys.Clock } {
     w.draw_turn(mut h, thread, turn)
+    w.draw_fork_rows(mut h, thread, turn)
     if marks.is_empty() { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let from: u64 = 0
@@ -233,6 +235,7 @@ pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same:
     if files && !reachable { w.tell_thread(id, "The files of the old thread could not be taken along, because its server is not connected. This thread starts with a new folder.") }
     if files && reachable { w.fetch_files(id) }
     w.group_with(t.id, id)
+    w.note_fork(t.id, id, n, count)
     id
 }
 

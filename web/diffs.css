@@ -18,7 +18,8 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 #diff-find input { flex: 1; min-width: 90px; }
 #diff-find { flex-wrap: nowrap; }
 #action:empty, #log:empty { display: none; }
-#diff .dl[id] { cursor: pointer; }
+#diff .dl[id] { cursor: pointer; min-height: 24px; }
+.patch-bar > span { white-space: nowrap; }
 #diff .hunks:focus-visible { outline-offset: -2px; }
 .dl.picked { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .dl.at { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -43,7 +44,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .tree-a { color: var(--plus); }
 .tree-d { color: var(--minus); }
 .diff-both { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.diff-commits { display: grid; max-height: 50dvh; overflow: auto; }
+.diff-commits { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 50dvh; overflow: auto; }
 .diff-commits .item { gap: 10px; }
 .diff-commits .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-commits time { flex: none; font-size: 12px; }
