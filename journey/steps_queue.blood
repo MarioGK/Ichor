@@ -557,8 +557,16 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Needs input", "#team")?
     b.see("a subagent needs you", "#queue")?
     b.look("queue-child-asks")?
+    queue_send(mut b, "Use task_status with the task id of Chooser. Leave its question open for me. Reply only PENDING47. When the child sends the result, reply only NUMBER= and the number.")?
+    queue_later(mut b, "PENDING47", "#turns .it .md")?
+    queue_tool(mut b, "task status", "Which number?")?
     b.pick("asks.option", "7", .Gone("Which number?"))?
     queue_says(mut b, "NUMBER=7")?
+    queue_send(mut b, "Use cancel_task on the finished Chooser, then read its result again with task_status using its id. Reply only RETAINED47.")?
+    queue_says(mut b, "RETAINED47")?
+    queue_tool(mut b, "cancel task", "It is over already.")?
+    queue_tool(mut b, "task status", "The number is 7")?
+    b.proves("t3.tools.task-status")
     b.proves("t3.threads.delegate.questions")
 
     b.step("A subagent works beside its thread in the panel, and says that it needs an approval")?
@@ -630,7 +638,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.threads.delegate.launch-thread")
     b.proves("t3.tools.launch-thread")
 
-    b.step("A model finds a thread, reads it with its tool calls, and changes its effort")?
+    b.step("Open the project thread on the side branch")?
     b.open(starter)?
     b.pick("about.open", "Side thread", .Page("/t/th_"))?
     let side = b.where()?.split("/t/")[1].split("?")[0].clone()
@@ -678,6 +686,25 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("The model starts with a fresh memory here.", "#turns")?
     queue_quiet(mut b)?
     if runs_sleep(939)? { fail Fault.Wrong("the command still runs after stop_thread") }
+    b.step("Stopping all work holds the queue until a person chooses what to do with it")?
+    queue_send(mut b, "Run the shell command sleep 937 in the foreground.")?
+    queue_later(mut b, "sleep 937", "item.command")?
+    queue_wait(mut b, "Held for the person 937")?
+    b.open(reader)?
+    queue_send(mut b, "Use stop_thread on $side with mode all. Then use list_threads with search Side thread and state all. Reply only STOPPED937.")?
+    queue_says(mut b, "STOPPED937")?
+    queue_tool(mut b, "stop thread", "It stops now.")?
+    queue_tool(mut b, "list threads", "1 messages wait")?
+    b.open("${w.origin}/t/$side")?
+    b.gone("Stop", "#head")?
+    b.see("Held for the person 937", "#queue")?
+    if runs_sleep(937)? { fail Fault.Wrong("Stop left the foreground command alive.") }
+    b.open(reader)?
+    queue_send(mut b, "Use manage_queue list for $side and cancel the held message using its id. Reply only CLEARED937.")?
+    queue_says(mut b, "CLEARED937")?
+    b.open("${w.origin}/t/$side")?
+    b.gone("Held for the person 937", "#queue")?
+    b.proves("t3.tools.thread-interrupt")
 
     b.step("A model answers a question of another thread with what the person said")?
     queue_send(mut b, "Call the tool ask_user with the question \"Tea or coffee?\" and the options TEA and COFFEE, then end your turn. When the answer arrives, reply only with DRINK= and the answer, without a space.")?
@@ -719,15 +746,32 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let model = tools_open(mut b, w)?
     b.step("A subagent works on another server, and people see it live")?
-    let thread = queue_start(mut b, w, model, "Reply only with the word NEAR.")?
+    let repo = "${w.folder}/cider"
+    make_folder(repo)?
+    let _ = agent_git(w, repo, ["init", "-q", "-b", "main"])?
+    std.sys.write_text("$repo/variety.txt", "CORTLAND\n") catch { e => fail Fault.Wrong("Cannot write variety: $e") }
+    let _ = agent_git(w, repo, ["add", "variety.txt"])?
+    let _ = agent_git(w, repo, ["commit", "-q", "-m", "Plant"])?
+    let manager = queue_start(mut b, w, model, "Use t3_tool_search and tool_call for manage_project. Clone the local Git repository $repo as Cider with base main. Update the project name to Apples, read it, then list_projects. Reply only PLANTED47.")?
+    queue_says(mut b, "PLANTED47")?
+    queue_tool(mut b, "tool call", "Apples, $repo, base main")?
+    queue_tool(mut b, "list projects", "Apples  (main)")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Apples", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Read variety.txt and reply only with NEAR and the word in the file.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
     queue_says(mut b, "NEAR")?
+    b.see("CORTLAND", "#turns .it .md")?
+    let original = agent_tree(w, thread.split("/t/")[1].split("?")[0])?
     move_second_server(mut b, mut w)?
     b.open("${w.origin}/fleet")?
     let provider = if model.starts_with("antigravity/") { "Antigravity" } else { "Claude" }
     let query = model.split("/")[1].clone()
     queue_until(mut b, "the second server offers $provider", "[...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Spare server') && [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('$provider') && x.querySelector('.dot.good')))")?
     b.open(thread)?
-    queue_send(mut b, "Do exactly this. Call the tool list_models with the search $query and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10. Then reply only with the word FAR.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
+    queue_send(mut b, "Do exactly this. Call the tool list_models with the search $query and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10 && cat variety.txt. Then reply with FAR and the word in the file.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
     queue_later(mut b, "GONE", "#turns .it .md")?
     queue_tool(mut b, "list models", model)?
     if provider == "Claude" { queue_tool(mut b, "list models", "effort: ")? }
@@ -738,11 +782,27 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_later(mut b, "sleep 10", "item.command")?
     let far = b.where()?.split("/t/")[1].clone()
     queue_later(mut b, "FAR", "#turns .it .md")?
-    if !(std.sys.Fs.exists("${w.folder}/spare/data/scratch/$far") ?? false) { fail Fault.Wrong("the subagent did not work on the second server") }
+    b.see("CORTLAND", "#turns .it .md")?
+    let root = "${w.folder}/spare/data/projects"
+    let present = false
+    for p in std.sys.Fs.list(root) ?? [] { if (std.sys.Fs.read_text("$root/${p.name}/trees/$far/variety.txt") ?? "").trim() == "CORTLAND" { present = true } }
+    if !present { fail Fault.Wrong("The worker did not check out the same repository on the second server.") }
     b.open(thread)?
     queue_says(mut b, "BACK")?
     b.proves("t3.threads.delegate.other-machine")
     b.proves("t3.tools.delegate-remote")
+
+    b.step("Removing a project with threads needs confirmation and leaves the files in place")?
+    b.open(manager)?
+    queue_send(mut b, "Using tool_call for manage_project first try to remove Apples without force, then remove it with force true. Use list_projects to check it is gone. Reply only KEPT47.")?
+    queue_says(mut b, "KEPT47")?
+    queue_tool(mut b, "tool call", "Removing it requires force.")?
+    queue_tool(mut b, "list projects", "No active projects match.")?
+    b.open("${w.origin}/p")?
+    b.gone("Apples", "project.open")?
+    if (std.sys.Fs.read_text("$original/variety.txt") ?? "").trim() != "CORTLAND" { fail Fault.Wrong("Archiving removed a checkout.") }
+    b.proves("t3.tools.projects")
+    b.open(thread)?
 
     b.step("A named model goes to the subagent, and the thread keeps its own")?
     if provider != "Claude" { fail Fault.Missing("The cross-provider step needs an available Claude Haiku account as the parent.") }

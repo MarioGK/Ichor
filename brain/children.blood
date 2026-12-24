@@ -189,6 +189,9 @@ pub fn World.touch_family(mut w: World, thread: str) {
     if parent.is_empty() { return }
     w.touch("queue:$parent")
     w.touch("team:$parent")
+    // An idle parent can still be working solely because of a descendant. A quiet cancellation
+    // sends no message, so refresh the ancestors' counts explicitly.
+    if parent != thread && w.children.has(parent) { w.touch_family(parent) }
 }
 
 /// Runs after each turn. A child that is done tells its parent.
@@ -286,6 +289,8 @@ pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
     w.watches.rows.for_each({ id, x => if x.thread == child { waits.push(id.clone()) } })
     for id in waits { w.watches.drop(id) }
     let _ = w.threads.edit(child, { mut x => x.queue = [] })
+    w.touch("queue:$child")
+    w.touch_family(child)
     if t.turn.is_empty() { return }
     if w.children.has(child) { let _ = w.children.edit(child, { mut x => x.quiet = true }) } else { let _ = w.threads.edit(child, { mut x => x.hush = .Stopped }) }
     w.stop(child)
