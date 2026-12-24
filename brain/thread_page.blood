@@ -193,7 +193,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     message_menu(mut h)
     let on: Vec<str> = ["thread:$id"]
     if w.is_room(id) { on.push("here:$id") }
-    if w.at_board(t) { w.board_beside(mut h, t.bot); on.push("board:${t.bot}") }
+    if w.at_board(t) { w.board_beside(mut h, t.bot); on.push("board:${t.bot}"); on.push("tavern:${workspace_key(t.workspace)}") }
     .Some(Page { title: t.title.clone(), on, main: h.finish() })
 }
 

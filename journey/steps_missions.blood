@@ -44,7 +44,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     await_model(mut b, "the bot to read the report", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.look("mission-report")?
     b.open(fruit)?
-    b.see("plum", "#mission-head .report")?
+    b.see("plum", "#guild-quest .g-report")?
     b.click_for("mission.threads", .Page("/threads"))?
     b.see("Judge · codex $codex")?
 
@@ -126,8 +126,8 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.fill("mission.edit.title", "Harbor opening")?
     b.fill("mission.edit.outcome", "The harbor is open and clean.")?
     b.click_for("mission.edit.save", .Gone("Edit quest"))?
-    b.see("Harbor opening", "#mission-head .title")?
-    b.see("The harbor is open and clean.", "#mission-head .outcome")?
+    b.see("Harbor opening", "#guild-quest h1")?
+    b.see("The harbor is open and clean.", "#guild-quest .g-goal")?
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_for("mission.open-budget", .Text(BUDGET.clone()))?
     b.look("mission-budget")?
@@ -153,6 +153,7 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("This is yours to do.", "#task-panel")?
     b.look("mission-task")?
     b.click_for("task.close", .Gone("Task 1 ·"))?
+    b.click_for("mission.map", .Page("/map"))?
     b.look("mission-map")?
 
     b.step("Open tasks from the map, the notices and the list")?
@@ -400,7 +401,7 @@ priv fn person_starts_mission(mut b: Browser, w: World) -> str needs { Drive } f
 /// What a person can do while the lead and the workers are busy. A pause makes sure that no extra worker starts.
 priv fn change_while_it_runs(mut b: Browser, color: str) needs { Drive } fails { Fault } {
     b.step("Wake a task that waits and drop it")?
-    b.open(color)?
+    b.open("$color/map")?
     await_text(mut b, "Waits for a time", "mission.node")?
     b.click_for("mission.pause", .Text("Paused"))?
     b.pick("mission.node", "Waits for a time", .Text("Looks again in"))?

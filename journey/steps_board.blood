@@ -96,7 +96,7 @@ priv fn board_reminders(mut b: Browser, w: World, id: str) needs { Drive } fails
     let key = notes[0].id.clone()
     let sent = w.documents("items")?.filter { raw => raw.contains("Still open:") && raw.contains(key) }
     if notes[0].state != "open" || notes[0].reminders != 2 || sent.len() != 2 { fail Fault.Wrong("Expected two reminders and an open note.") }
-    b.wait_for("the unresolved request stays visible", "document.querySelector('#open-board')?.textContent.includes('amber note')")?
+    b.wait_for("the unresolved request stays visible", "document.querySelector('#guild-board')?.textContent.includes('amber note')")?
     b.proves("noe.board.reminders")
 }
 
@@ -109,7 +109,7 @@ priv fn board_offline(mut b: Browser, mut w: World, home: str, id: str) needs { 
     b.open("about:blank")?
     w.restart_brain()?
     b.open(home)?
-    b.wait_for("the offline note on the board", "document.querySelector('#open-board')?.textContent.includes(${std.json.encode(offline)})")?
+    b.wait_for("the offline note on the board", "document.querySelector('#guild-board')?.textContent.includes(${std.json.encode(offline)})")?
     let saved = board_wait(w, id, [offline.clone()], false)?
     if saved[0].state != "open" { fail Fault.Wrong("An offline message closed without a model") }
     b.proves("noe.board.offline")

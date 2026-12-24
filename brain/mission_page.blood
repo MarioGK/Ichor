@@ -45,8 +45,8 @@ priv fn World.open_ask_of(w: World, m: Mission) -> str {
 pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     match q.at(1) {
         "" => .Some(w.missions_page(q))
-        "tavern" => .Some(w.tavern_page(q))
         "board" => .Some(w.board_page(q))
+        "tavern" => .Some(w.tavern_page(q))
         "playbooks" => if q.at(2).is_empty() { .Some(w.playbooks_page(q)) } else { w.playbook_page(q.at(2)) }
         _ => w.one_mission_page(q)
     }
@@ -340,12 +340,6 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
     if w.quest_waits_for_go(m) { kit.say(mut h, "quest-ask", "Write “go” in the workspace chat to approve the plan.") }
     if !m.outcome.is_empty() || m.goal != m.title { kit.elem(mut h, "p", [("class", "outcome")], if m.outcome.is_empty() { m.goal } else { m.outcome }) }
-    if !m.original.is_empty() && m.original != m.outcome {
-        kit.open(mut h, "details", [("class", "quest-request small")])
-        kit.elem(mut h, "summary", [("data-c", "quest.original")], "Original request")
-        kit.elem(mut h, "p", [], m.original)
-        kit.close(mut h, "details")
-    }
     kit.div(mut h, "line small muted num")
     draw_steps(mut h, tasks)
     if c.all > 0 { kit.elem(mut h, "span", [], "${c.done} of ${c.all} done") }

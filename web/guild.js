@@ -39,4 +39,31 @@
     if (wide.matches || root.dataset.board !== 'over') return
     if (!e.target.closest('#guild-beside, [data-c="board.open"]')) board(false)
   })
+
+  // Quests or the tavern, beside the chat.
+  noe.boardTab = name => {
+    if (name === 'tavern') root.dataset.boardTab = name; else delete root.dataset.boardTab
+    for (const b of document.querySelectorAll('.g-two [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name))
+    if (name === 'tavern') end(true)
+  }
+  addEventListener('noe-page', () => { noe.boardTab('quests'); end(true) })
+
+  // Whom the next message in the tavern answers.
+  noe.tavern = (id = '', name = '') => {
+    const form = document.getElementById('tavern-form')
+    if (!form) return
+    form.reply.value = id
+    const to = form.querySelector('.g-to')
+    to.hidden = !id
+    to.querySelector('span').textContent = name && `Answers ${name}`
+    if (id) form.text.focus()
+  }
+
+  // The newest message is at the end. Who reads further up stays there.
+  const box = () => document.getElementById('tavern-scroll') ?? (root.dataset.boardTab === 'tavern' ? beside() : null)
+  let near = true
+  function end(always) { const b = box(); if (b && document.getElementById('guild-tavern') && (always || near)) b.scrollTop = b.scrollHeight }
+  addEventListener('scroll', e => { if (e.target === box()) near = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 90 }, true)
+  new MutationObserver(all => { if (all.some(m => m.target.closest?.('#guild-tavern'))) end(false) }).observe(document.body, { childList: true, subtree: true })
+  end(true)
 }

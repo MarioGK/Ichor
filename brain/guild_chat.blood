@@ -26,7 +26,7 @@ pub fn World.guild_moved(mut w: World, thread: str) {
     let quest = ""
     if w.threads.find(thread) is .Some(t) {
         if w.tasks.find(t.task) is .Some(k) { quest = k.mission.clone() }
-        else if !t.agent.is_empty() { w.missions.rows.for_each({ id, m => if m.thread == thread { quest = id.clone() } }) }
+        else if !t.agent.is_empty() { w.missions.rows.for_each({ id, m => if m.thread == thread || m.partner_thread == thread { quest = id.clone() } }) }
     }
     if quest.is_empty() { return }
     w.touch("gcard:$quest")
@@ -49,6 +49,7 @@ pub fn World.draw_guild_part(w: World, kind: str, id: str) -> Option<Drawn> need
         w.quest_card(mut h, i)
         return .Some(Drawn { topic: "thread:${m.asked_in}", html: h.finish() })
     }
+    if kind == "tavern" { return .Some(Drawn { topic: "tavern:$id", html: w.draw_tavern(workspace_id(id)) }) }
     if kind == "board" { return .Some(Drawn { topic: "board:$id", html: w.draw_board_of(id) }) }
     .None
 }

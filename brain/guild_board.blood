@@ -56,13 +56,21 @@ pub fn World.draw_board_of(w: World, bot: str) -> http.SafeHtml needs { std.sys.
 pub fn World.board_beside(w: World, mut h: http.HtmlBuf, bot: str) needs { std.sys.Clock } {
     kit.open(mut h, "aside", [("class", "g-beside"), ("id", "guild-beside"), ("aria-label", "Quest board")])
     kit.div(mut h, "line")
-    kit.elem(mut h, "h2", [("class", "grow")], "Quest board")
-    kit.open(mut h, "a", [("class", "btn ghost icon"), ("href", "/m/board"), ("data-c", "board.page"), ("title", "The board on its own page"), ("aria-label", "The board on its own page")])
+    kit.open(mut h, "div", [("class", "g-two grow"), ("role", "tablist"), ("aria-label", "Beside the chat")])
+    for x in [("quests", "Quest board"), ("tavern", "Tavern")] { kit.elem(mut h, "button", [("type", "button"), ("role", "tab"), ("data-c", "board.tab-${x.0}"), ("data-tab", x.0.clone()), ("aria-selected", if x.0 == "quests" { "true" } else { "false" }), ("data-on:click", "noe.boardTab('${x.0}')")], x.1) }
+    kit.end(mut h)
+    kit.open(mut h, "a", [("class", "btn ghost icon"), ("href", "/m/board"), ("data-c", "board.page"), ("title", "On its own page"), ("aria-label", "On its own page")])
     kit.icon(mut h, "out")
     kit.close(mut h, "a")
     kit.button(mut h, "board.close", "Close the board", "x", .Icon, .Here("noe.board(false)"))
     kit.end(mut h)
+    kit.open(mut h, "div", [("class", "g-pane"), ("data-pane", "quests")])
     h.safe(w.draw_board_of(bot))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("class", "g-pane"), ("data-pane", "tavern")])
+    h.safe(w.draw_tavern(w.workspace_of_bot(bot) ?? ""))
+    w.tavern_form(mut h)
+    kit.end(mut h)
     kit.close(mut h, "aside")
 }
 
@@ -79,9 +87,7 @@ pub fn World.board_button(w: World, mut h: http.HtmlBuf, bot: str) {
 pub fn World.board_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     let bot = w.god_of(q.workspace)
-    bar(mut h, "Quest board", "Quests")
-    if w.bots.find(bot) is .Some(b) { if !b.main.is_empty() { kit.button(mut h, "board.chat", "Write to ${b.name}", "chat", .Plain, .Go("/t/${b.main}")) } }
-    kit.end(mut h)
+    w.guild_top(mut h, q, "Quest board")
     h.raw("<div class=\"scroll\"><div class=\"wrap g-wide\">")
     if bot.is_empty() { kit.empty(mut h, "No board yet", "It appears with the god of this workspace.") } else { h.safe(w.draw_board_of(bot)) }
     kit.end(mut h)

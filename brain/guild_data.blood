@@ -121,6 +121,8 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
     let q = kit.GuildQuest { id: m.id.clone(), title: m.title.clone(), look, done: s.done, total: s.total, asker: m.requester.clone() }
     if !room { q.page = "/m/${m.id}" }
     q.age = if m.ended > 0 { kit.ago(m.ended, at) } else { kit.duration(at - std.num.min(at, m.created)) }
+    let goal = if m.outcome.is_empty() { one_line(m.goal).trim().clone() } else { one_line(m.outcome).trim().clone() }
+    if goal != m.title { q.goal = if parts == 2 { goal } else { short(goal, 240) } }
     let names = party_names(m.id, tasks)
     let judge = names.get_cloned("judge") ?? "Judge"
 
@@ -145,8 +147,16 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         return q
     }
 
-    // The leader.
-    let lead = kit.GuildMember { name: if s.leader.name.is_empty() || m.leader.is_empty() { "Leader" } else { s.leader.name.clone() }, role: "Leader", leader: true, picture: w.portrait_url(s.leader.face), level: s.leader.level, model: s.leader.model.clone(), why: s.leader.reason.clone(), page: "/t/${m.thread}" }
+    // An open notice has no leader yet, only those who look at it.
+    if look == .Given && m.thread.is_empty() {
+        for e in w.quest_events(m.id) { if e.kind == "looked_at" { if w.agents.find(e.by) is .Some(a) { if !q.looked.any({ x => x.id == a.id }) { q.looked.push(kit.GuildMember { id: a.id.clone(), name: a.name.clone(), picture: w.portrait_url(a.face) }) } } } }
+        q.news = if q.looked.is_empty() { "Waits for a leader who takes it" } else if q.looked.len() == 1 { "${q.looked[0].name} looks at it" } else { "${q.looked.len()} leaders look at it" }
+        if parts == 2 { w.guild_details(mut q, m, tasks, names) }
+        return q
+    }
+
+    // The leader, or both when two share the quest.
+    let lead = lead_of(w, s.leader)
     lead.line = match look {
         .Forming => "Makes the plan and calls the party", .Given => "Begins soon", .Delivered => "Delivered the quest", .Stuck => "Needs help", .Paused => "Paused", .Stopped => "Stopped"
         .Asks => "Waits for you", .Trial => "Waits for the judge", .Running => if m.offer.is_empty() { "Leads the party" } else { "Waits for the god to look at the delivery" }
@@ -155,6 +165,18 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
     if w.guild_doing(m.thread) is .Some(now_at) {
         lead.doing = now_at.0
         if !now_at.1.is_empty() { lead.line = now_at.1.clone() }
+    }
+
+    if s.partner is .Some(p) {
+        let other = lead_of(w, p)
+        other.doing = lead.doing
+        other.line = if look == .Delivered { "Delivered the quest" } else { short(one_line(m.second_part), 140) }
+        if w.guild_doing(p.thread) is .Some(now_at) {
+            other.doing = now_at.0
+            if !now_at.1.is_empty() { other.line = now_at.1.clone() }
+        }
+        q.shares = [(lead.name.clone(), m.first_part.clone()), (other.name.clone(), m.second_part.clone())]
+        q.partner = .Some(move other)
     }
 
     // The party: one for each task, and one judge for all of them, who built nothing.
@@ -193,6 +215,10 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         q.party.push(judged.clone())
     }
     if judged.doing == .Judges && (look == .Trial || q.news.is_empty()) { q.news = "$judge: ${judged.line}" }
+    if look == .Delivered && parts > 0 {
+        let who = if q.partner is .Some(p) { "${lead.name} and ${p.name}" } else { lead.name.clone() }
+        q.news = if q.party.is_empty() { "$who delivered it" } else { "$who and a party of ${q.party.len()}" }
+    }
     if q.news.is_empty() && look != .Delivered { q.news = if look == .Forming { "The Leader is making the plan" } else { "${lead.name}: ${lead.line}" } }
     if !m.pushed_at.eq(0) && m.delivered.is_empty() && m.state == .Running && m.problem.is_empty() { q.news = "It is on the main branch. Waits until the new version runs" }
     if look == .Stuck { for i in 0..q.steps.len() { if q.steps[i].state == "now" || q.steps[i].state == "open" { q.steps[i].state = "stuck"; break } } }
@@ -205,6 +231,23 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
     if !m.delivered.is_empty() { q.proof.push(kit.GuildProof { kind: "commit", text: "Live on the main branch as ${short_commit(m.delivered)}" }) }
     if parts == 2 { w.guild_details(mut q, m, tasks, names) }
     q
+}
+
+priv fn lead_of(w: World, p: PartyMember) -> kit.GuildMember {
+    kit.GuildMember { id: p.id.clone(), name: if p.name.is_empty() || p.id.is_empty() { "Leader" } else { p.name.clone() }, role: "Leader", leader: true, picture: w.portrait_url(p.face), level: p.level, model: p.model.clone(), why: p.reason.clone(), page: if p.thread.is_empty() { "" } else { "/t/${p.thread}" } }
+}
+
+/// How somebody got the quest: "Thea took it, Marlo looked at it too".
+priv fn World.claim_words(w: World, m: Mission) -> str {
+    let looked: Vec<str> = []
+    for e in w.quest_events(m.id) {
+        if e.kind != "looked_at" || e.by == m.leader { continue }
+        if w.agents.find(e.by) is .Some(a) { if !looked.contains(a.name) { looked.push(a.name.clone()) } }
+    }
+    let .Some(a) = w.agents.find(m.leader) else { return "" }
+    let word = match m.assignment { "taken" => "${a.name} took it from the board", "assigned" => "The god gave it to ${a.name}", _ => return "" }
+    if m.claimed_at > m.created { word.push(" after ${kit.duration(m.claimed_at - m.created)}") }
+    if looked.is_empty() { word } else { "$word. ${std.text.join(looked, " and ")} looked at it too" }
 }
 
 priv fn step_state(t: Task) -> str { match t.state { .Done => "done", .Running => "now", .Checking => "trial", .NeedsYou => "stuck", _ => "open" } }
@@ -232,6 +275,7 @@ priv fn World.guild_details(w: World, mut q: kit.GuildQuest, m: Mission, tasks: 
     if q.words.is_empty() { q.words.push((if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }, kit.ago(m.created, at))) }
     q.done_when = m.done_when.clone()
     q.commit = short_commit(m.delivered)
+    q.claim = w.claim_words(m)
     let waves = waves_of(tasks)
     for i in 0..tasks.len() {
         let t = tasks[i].clone()

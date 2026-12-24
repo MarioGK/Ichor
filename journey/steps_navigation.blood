@@ -117,7 +117,7 @@ priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault 
     b.wait_for("somebody pauses the mission elsewhere", "(fetch('/m/' + new URLSearchParams(location.search).get('mission') + '/pause', { method: 'POST' }), true)")?
     b.see("Paused", "panel-missions.open")?
     b.click_for("panel-missions.full", .Page("/m/mi_"))?
-    b.see("Paint the lighthouse", "#mission-head .title")?
+    b.see("Paint the lighthouse", "#guild-quest h1")?
     b.click_for("mission.lead", .Page("/t/th_"))?
     b.see("Paint the lighthouse", "panel-missions.open")?
     b.click_for("panel-missions.open", .Page("mission=mi_"))?

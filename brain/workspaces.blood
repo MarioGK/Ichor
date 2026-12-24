@@ -155,7 +155,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "linked" => return match w.links.find(split_part(rest).0) { .Some(l) => .Some(l.workspace.clone()), .None => .None }
         "noes" => return .Some(workspace_id(rest))
         "details" => w.workspace_of_thread(id)
-        "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "widgets" => .Some(workspace_id(id))
+        "tavern" | "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "widgets" => .Some(workspace_id(id))
         "widget" => w.widget_workspace(id)
         // These name the workspace itself.
         "endpoints" | "tavern" => .Some(workspace_id(id))

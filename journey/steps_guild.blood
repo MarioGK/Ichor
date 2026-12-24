@@ -18,7 +18,7 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
     b.fill("composer.text", words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("Verified ·", ".quest-card .quest-proof")?
+    b.wait_for("the proof on the delivered card", "document.querySelector('.quest-card .quest-proof')?.innerText.trim()")?
     let m = guild_post(w, words)?
     let workers: Vec<str> = []
     for raw in w.documents("tasks")? {
@@ -46,7 +46,10 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let claimed = try guild_claim(mut b, w, m)
     b.end_feature(move claimed)
     b.feature("Two Leaders on one Quest")
-    guild_join(mut b, w)?
+    let joined = try guild_join(mut b, w)
+    b.end_feature(move joined)
+    b.feature("How the guild looks")
+    guild_look(mut b, w)?
 }
 
 priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } fails { Fault } {
@@ -60,12 +63,12 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     if named.assignment != "assigned" || named.leader == m.leader || !guild_events(w,named.id)?.any({ e => e.kind == "assigned" && e.by == named.leader && e.text.contains("Maris") }) { fail Fault.Wrong("The named Leader did not get the assignment") }
     b.proves("noe.quest.assign")
     b.step("Both free Leaders look at the next notice and only the matching Leader takes it")?
-    b.wait_for("both deliveries", "document.querySelectorAll('.quest-card .quest-proof').length===2")?
+    b.wait_for("both deliveries", "document.querySelectorAll('.quest-card:has(.quest-proof)').length===2")?
     queue_quiet(mut b)?
     let next = "Post this Quest open to all Leaders, with no named assignment: create beacon.txt containing WEST in a new scratch worktree and verify it with cat."
     b.fill("composer.text",next)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("a third Quest has a Leader", "document.querySelectorAll('.quest-card[data-leader]:not([data-leader=\"\"])').length===3 && document.querySelectorAll('.quest-card .quest-proof').length===3")?
+    b.wait_for("a third Quest has a Leader", "document.querySelectorAll('.quest-card[data-leader]:not([data-leader=\"\"])').length===3 && document.querySelectorAll('.quest-card:has(.quest-proof)').length===3")?
     let taken = guild_post(w,next)?
     let looks: Set<str> = Set.new()
     let claims: u64 = 0
@@ -88,7 +91,7 @@ priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Post exactly ONE shared Quest for two Leaders with partner auto. Set first_part to create east.txt containing EAST and verify with cat. Set second_part to create west.txt containing WEST and verify with cat. Use scratch worktrees. Deliver both together and check both files with cat."
     b.fill("composer.text",words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.quest-leader').length===2 && e.innerText.includes('east.txt') && e.innerText.includes('west.txt') && e.querySelector('.quest-proof'))")?
+    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.g-person.leader').length===2 && e.innerText.includes('east.txt') && e.innerText.includes('west.txt') && e.querySelector('.quest-proof'))")?
     let m = guild_post(w,words)?
     if m.partner.is_empty() || m.partner == m.leader || m.partner_thread.is_empty() || m.partner_thread == m.thread || m.state != .Done || m.reviewed != m.whole || m.whole.is_empty() { fail Fault.Wrong("The two Leaders did not share one reviewed delivery.") }
     let events = guild_events(w,m.id)?

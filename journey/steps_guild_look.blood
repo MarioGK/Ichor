@@ -1,0 +1,116 @@
+/// What a person sees of the god, its quests, its team and the tavern, on the data that the steps before have made with real
+/// leaders.
+namespace journey
+
+pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let chat = b.where()?
+    b.step("The card of a quest lives without being drawn anew, and the god shows that it thinks")?
+    queue_quiet(mut b)?
+    b.wait_for("the god listens", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
+    b.fill("composer.text", "Create lantern.txt containing GLOW in a scratch worktree, run sleep 12, then verify it with cat. One small task, start now.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the god thinks", "document.querySelector('#head .g-god')?.dataset.mood === 'thinks'")?
+    // The card keeps a mark that is not in the page, so a new element would show itself.
+    b.wait_for("the new card", "(c => c && (c.kept = true))([...document.querySelectorAll('.quest-card')].find(e => e.innerText.includes('lantern.txt')))")?
+    let card = "[...document.querySelectorAll('.quest-card')].find(e => e.kept)"
+    b.wait_for("the leader and a member at work, with a line of news and the way half full", "(c => c?.dataset.busy !== '0' && c.querySelector('.g-person.leader img')?.naturalWidth > 0 && c.querySelector('.g-news')?.innerText.trim() && +c.querySelector('.g-way').style.getPropertyValue('--fill') > 0 && +c.querySelector('.g-way').style.getPropertyValue('--fill') < 100)($card)")?
+    b.wait_for("a sign of what the member does", "$card.querySelectorAll('.g-person:not(.leader) > i svg').length > 0")?
+    b.look("guild-card-running")?
+    b.wait_for("the delivery on the same card, with its proof", "$card?.dataset.look === 'delivered' && $card.querySelector('.quest-proof')?.innerText.trim() && $card.querySelector('.g-way').style.getPropertyValue('--fill') === '100'")?
+    b.look("guild-card-delivered")?
+    b.proves("noe.look.card")
+    queue_quiet(mut b)?
+    b.wait_for("the god listens again", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
+    b.proves("noe.look.god")
+
+    b.step("The board stands beside the chat, closes and stays closed")?
+    b.see("Delivered", "#guild-beside [data-lane=delivered]")?
+    b.click_for("board.close", .Gone("Quest board"))?
+    b.open(chat)?
+    b.gone("Quest board", "#guild-beside")?
+    b.click_for("board.open", .Text("Quest board"))?
+    b.see("lantern.txt", "#guild-beside")?
+    b.click_for("board.more", .Any)?
+    b.wait_for("the older quests", "document.querySelector('#guild-beside [data-lane=delivered] details').open")?
+    b.click_for("board.quest", .Page("/m/mi_"))?
+    b.open(chat)?
+    b.click_for("board.page", .Page("/m/board"))?
+    b.see("Delivered", "#guild-board")?
+    b.look("guild-board")?
+    b.click_for("board.chat", .Page("/t/"))?
+    b.step("On a phone the board lies over the chat")?
+    b.size(390, 800)?
+    b.open(chat)?
+    b.gone("Quest board", "#guild-beside")?
+    b.click_for("board.open", .Text("Quest board"))?
+    b.wait_for("it covers the window", "(r => r.left <= 1 && r.width >= 388 && r.height >= 780)(document.querySelector('#guild-beside').getBoundingClientRect())")?
+    b.look("guild-board-phone")?
+    b.press("Escape")?
+    b.gone("Quest board", "#guild-beside")?
+    b.size(1280, 800)?
+    b.proves("noe.look.board")
+
+    b.step("The page of a quest: the words, the party, the way of the tasks, the trials and the changes")?
+    b.open(chat)?
+    b.pick("quest.open", "lantern.txt", .Page("/m/mi_"))?
+    let page = b.where()?
+    b.see("Create lantern.txt containing GLOW", "#guild-quest .g-words")?
+    b.see("Judge", "#guild-quest .g-crew")?
+    b.see("Leader", "#guild-quest .g-crew")?
+    b.see("Held", "#guild-quest .g-trials")?
+    b.see("lantern.txt", "#guild-quest .g-change")?
+    b.wait_for("the tasks on the way, the last one after the others", "document.querySelectorAll('#guild-quest .g-map > ol > li').length >= 2")?
+    b.look("guild-quest")?
+    b.click_for("quest.task", .Page("/list/ta_"))?
+    b.open(page)?
+    b.click_for("quest.thread", .Page("/t/th_"))?
+    b.see("Read-only Party thread", "#read-only")?
+    b.size(390, 800)?
+    b.open(page)?
+    b.wait_for("nothing is wider than a phone", "document.documentElement.scrollWidth <= 390")?
+    b.look("guild-quest-phone")?
+    b.size(1280, 800)?
+    b.proves("noe.look.quest")
+
+    b.step("The team with painted portraits, no two the same, and another one by choice")?
+    let bot = b.read("document.querySelector('[data-c=\"side.bot\"]')?.getAttribute('href') || ''")?
+    if bot.is_empty() { fail Fault.Wrong("The god is not in the menu") }
+    b.open("${w.origin}$bot/agents")?
+    b.see("Maris", ".g-team")?
+    b.wait_for("levels, deliveries and portraits that differ", "(l => l.length >= 2 && new Set(l.map(i => i.src)).size === l.length && l.every(i => i.naturalWidth > 0))([...document.querySelectorAll('.g-team .g-portrait img')]) && /Level [2-9]/.test(document.querySelector('.g-team').innerText) && /quests? delivered/.test(document.querySelector('.g-team').innerText)")?
+    b.look("guild-team")?
+    let before = b.read("document.querySelector('.g-team li[data-leader=\"Maris\"] .g-portrait img').src")?
+    b.open("${w.origin}${b.read("document.querySelector('.g-team li[data-leader=\"Maris\"] [data-c=\"portrait.open\"]').getAttribute('href') || ''")?}")?
+    b.wait_for("the portraits of others cannot be taken", "document.querySelectorAll('.g-portraits button:disabled').length >= 1")?
+    b.look("guild-portraits")?
+    b.click_for("portrait.back", .Page("/agents"))?
+    b.open("${w.origin}${b.read("document.querySelector('.g-team li[data-leader=\"Maris\"] [data-c=\"portrait.open\"]').getAttribute('href') || ''")?}")?
+    b.wait_for("a free portrait", "(e => e && (e.dataset.c = 'portrait.choose', e.scrollIntoView({block: 'center'}), true))([...document.querySelectorAll('.g-portraits button:not(:disabled)[aria-pressed=\"false\"]')].at(-1))")?
+    b.click_for("portrait.choose", .Page("/agents"))?
+    b.wait_for("Maris has the other portrait", "document.querySelector('.g-team li[data-leader=\"Maris\"] .g-portrait img').src !== ${std.json.encode(before)}")?
+    b.open(b.where()?)?
+    b.wait_for("it stays after loading again", "document.querySelector('.g-team li[data-leader=\"Maris\"] .g-portrait img').src !== ${std.json.encode(before)}")?
+    b.proves("noe.look.team")
+
+    b.step("The owner writes into the tavern, and nobody starts to work for it")?
+    b.open("${w.origin}/m/tavern")?
+    let turns = w.documents("turns")?.len()
+    b.fill("tavern.text", "The harbor closes at noon tomorrow.")?
+    b.click_for("tavern.send", .Text("The harbor closes at noon tomorrow."))?
+    b.click_for("tavern.answer", .Text("Not an answer"))?
+    b.click_for("tavern.no-answer", .Gone("Not an answer"))?
+    b.open(chat)?
+    b.click_for("board.tab-tavern", .Text("The harbor closes at noon tomorrow."))?
+    b.look("guild-tavern")?
+    b.click_for("board.tab-quests", .Gone("The harbor closes at noon tomorrow."))?
+    if w.documents("turns")?.len() != turns { fail Fault.Wrong("A message in the tavern started a turn") }
+    b.proves("noe.look.tavern")
+
+    b.step("With less motion nothing moves, and the state is there in words")?
+    b.media([("prefers-reduced-motion", "reduce")])?
+    b.open(chat)?
+    b.wait_for("nothing of the guild moves", "document.getAnimations().filter(a => /^g-/.test(a.animationName || '')).length === 0")?
+    b.wait_for("words for the way, the portraits and the god", "[...document.querySelectorAll('.g-way, .g-person, .g-god')].every(e => e.closest('[hidden]') || e.getAttribute('aria-label')?.trim())")?
+    b.media([])?
+    b.proves("noe.look.calm")
+}

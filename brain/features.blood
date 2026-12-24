@@ -353,7 +353,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }
     }
-    if topic.starts_with("board:") { return [topic.clone()] }
+    if topic.starts_with("board:") || topic.starts_with("tavern:") { return [topic.clone()] }
     let parts = w.care_parts(topic)
     parts.append_move(w.mission_parts(topic))
     parts
