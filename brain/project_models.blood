@@ -1,5 +1,5 @@
 /// Models that a project brings itself: OpenCode reads `opencode.json` in its folder. They are asked for when somebody
-/// opens the picker of that project, in the folder of its latest thread.
+/// opens the picker of that project, in its own folder or the latest checkout of a remote project.
 namespace brain
 
 priv const PROJECT_MODELS: str = "models.of-project"
@@ -30,16 +30,22 @@ pub fn World.ask_project_models(mut w: World, q: Req) -> Reply needs { Change } 
     if p.workspace != q.workspace || p.archived { return .Missing }
     if !w.policy.allows(.OpenCode) || w.model_choices_of(p.workspace).providers_off.contains("opencode") { return .Done }
     let part = "project-models:$id"
-    let latest: Option<Thread> = .None
-    w.threads.rows.for_each({ _, t =>
-        if t.project != id || t.host.is_empty() || !w.online(t.host) { return }
-        if latest is .Some(l) { if l.updated >= t.updated { return } }
-        latest = .Some(t.clone())
-    })
     if q.asked("again").is_empty() {
-        if latest is .Some(t) {
+        // A registered project folder is readable even before anyone has started its first thread.
+        if !p.folder.is_empty() && w.online(p.host) && !w.is_cloning(id) {
             w.seen.insert(part.clone(), Answer {})
-            w.look(t.host, w.place_of(t, t.branch), .Models {}, part)
+            w.look(p.host, .Project { project: id.clone(), thread: id.clone(), url: p.url.clone(), base: "", branch: "", suite: wire.Suite { folder: p.folder.clone(), here: true } }, .Models {}, part)
+        } else {
+            let latest: Option<Thread> = .None
+            w.threads.rows.for_each({ _, t =>
+                if t.project != id || t.is_archived() || t.host.is_empty() || !w.online(t.host) || t.branch.is_empty() { return }
+                if latest is .Some(l) { if l.updated >= t.updated { return } }
+                latest = .Some(t.clone())
+            })
+            if latest is .Some(t) {
+                w.seen.insert(part.clone(), Answer {})
+                w.look(t.host, w.place_of(t, t.branch), .Models {}, part)
+            }
         }
     }
     let waits = match w.seen.get_view(part) { .Some(a) => a.at == 0, .None => false }

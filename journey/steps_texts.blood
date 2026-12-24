@@ -136,6 +136,7 @@ priv fn texts_voice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: bool, cleaned: bool) needs { Drive } fails { Fault } {
     b.step("Add a service with a key, read its models and test it")?
+    w.vault()?
     let _ = w.model(.Claude)?
     let base = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") ?? ""
     let key = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN") ?? ""

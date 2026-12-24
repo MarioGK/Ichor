@@ -97,11 +97,14 @@ priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.pick("picker.side", "All models", .Any)?
     b.fill("picker.find", "wick")?
     b.wait_for("the search finds it", "$shown.join() === 'opencode/lantern/wick-1'")?
-    b.press("Escape")?
+    b.wait_for("the project model is selectable", "document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"][aria-disabled=false]')?.checkVisibility()")?
+    b.pick("picker.row", "opencode/lantern/wick-1", .Any)?
+    if b.value("composer.model")? != "opencode/lantern/wick-1" { fail Fault.Wrong("The picker did not select the project model.") }
     // That a bot keeps the model of its settings is seen by the part `bots`.
     b.proves("old.composer.model")
     b.open(w.origin)?
     if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
+    b.click_for("composer.model", .Text("All models"))?
     b.wait_for("no other picker has it", "document.querySelector('#model-picker') && !document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')")?
     b.proves("t3.models.project-models")
 }

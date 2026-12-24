@@ -114,19 +114,21 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
 
     b.step("Switch a whole provider off and on")?
-    let codex = "codex/${w.model(.Codex)?}"
+    let provider = if (try w.model(.Codex)).is_ok() { wire.Provider.Codex } else { wire.Provider.Antigravity }
+    let name = provider.name()
+    let key = "$name/${w.model(provider)?}"
     b.open("${w.origin}/settings/models")?
-    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
-    b.see("off", "#models-codex")?
-    b.wait_for("its models are gone", "!document.querySelector('#models-codex .model')")?
+    b.pick("models.provider", provider.title(), .Sends("/settings/models/provider"))?
+    b.see("off", "#models-$name")?
+    b.wait_for("its models are gone", "!document.querySelector('#models-$name .model')")?
     b.look("models-provider-off")?
     b.open(w.origin)?
-    b.wait_for("no menu shows Codex", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"picker.row\"][value^=\"codex/\"]')")?
+    b.wait_for("the picker omits $name", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"picker.row\"][value^=\"$name/\"]')")?
     b.open("${w.origin}/settings/models")?
-    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
-    b.wait_for("its models are back", "document.querySelector('#models-codex .model')")?
+    b.pick("models.provider", provider.title(), .Sends("/settings/models/provider"))?
+    b.wait_for("its models are back", "document.querySelector('#models-$name .model')")?
     b.open(w.origin)?
-    b.choose("composer.model", codex)?
+    b.choose("composer.model", key)?
 }
 
 /// The line of a model, as JavaScript.
