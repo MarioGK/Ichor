@@ -438,7 +438,7 @@ old.voice.model-audio	open	Send the recording to the model	When the model unders
 old.voice.order	dropped	Choose the way of recognition	Automatic or one of the three, for this browser.
 old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address that speaks like OpenAI, set with ICHOR_STT_PROXY_URL; Settings tests it with the time it took.
 old.workspace.cards	proven	Workspaces with members and projects	Cards with the number of members and projects and your role.
-old.workspace.create	open	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
+old.workspace.create	proven	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
 old.workspace.rename	proven	Rename a workspace	Settings, General (HTTP).
 t3.a11y.announce-background-threads	open	Screen reader hears other threads	When another thread needs an answer, fails or finishes, a live region says '<state>: <title>' without moving the focus.
 t3.a11y.announce-open-thread	open	Screen reader hears the open thread	A polite live region tells the state of the open thread. Setting with three levels, default Status only: Status only says when a turn starts, needs the person and ends; Status and messages adds what the agent writes before its last message; Everything adds each step. Kept per device.
@@ -2060,10 +2060,10 @@ ichor.menu.last-words	open	Last words in the menu	Below the name of a workspace 
 ichor.menu.phone	proven	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
 ichor.workspace.create	proven	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
 ichor.workspace.one-god	proven	One God for each workspace	No page and no address makes a second God or a thread by hand.
-ichor.workspace.settings	open	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
-ichor.workspace.repositories	open	Repositories of a workspace	Add, take out and bring back a repository.
+ichor.workspace.settings	proven	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
+ichor.workspace.repositories	proven	Repositories of a workspace	Add, take out and bring back a repository.
 ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
-ichor.workspace.oldest-god	open	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
+ichor.workspace.oldest-god	proven	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
 ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
 ichor.words.pages	open	The words of the owner	All pages, their labels and hints, and the palette say God, Leader, party and quest, and never bot, mission or adventurer.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.

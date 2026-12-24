@@ -98,7 +98,7 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let start = made.text.find("/t/th_") ?? fail Fault.Wrong("A queued thread was not created for the export")
     let own = w.direct(by_cookie(w.cookie), .Get, "/export/threads")?
     let limited = w.direct(by_token(word), .Get, "/export/threads")?
-    let prefix = made.text[start + 3..start + 14].clone()
+    let prefix = made.text[start + 3..start + 28].clone()
     if own.status != 200 || !own.text.contains(prefix) || limited.status != 200 || limited.text.contains(prefix) { fail Fault.Wrong("The thread export did not follow the token's workspace limit") }
     b.open("${w.origin}/settings/devices")?
     b.click_for("devices.link", .Text("Name of the device"))?

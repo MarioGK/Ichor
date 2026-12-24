@@ -435,7 +435,11 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
                 let running: Vec<str> = []
                 w.threads.rows.for_each({ t, x => if x.workspace == id && !x.turn.is_empty() { running.push(t.clone()) } })
                 for t in running { w.stop(t) }
-            } else { w.dispatch() }
+                w.touch("side")
+                // Its own page is gone with it, so the browser goes away from there as a whole.
+                return .Leave("/settings/workspaces")
+            }
+            w.dispatch()
         }
         _ => return .Missing
     }

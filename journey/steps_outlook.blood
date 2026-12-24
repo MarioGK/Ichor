@@ -33,9 +33,9 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The details of a thread in the right panel")?
     living_begin(mut b, w)?
-    let repo = "${w.folder}/boatyard"
+    let repo = "${w.folder}/boatyard-details"
     keeping_repo(w, repo)?
-    let boat = "pr_boatyard"
+    let boat = "pr_boatyard_details"
     b.open("about:blank")?
     w.stop_brain()?
     let yard: Vec<brain.Project> = [brain.Project { id: boat.clone(), name: "Boatyard", url: repo, base: "", created: brain.now() }]
