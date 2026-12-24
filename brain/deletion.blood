@@ -105,7 +105,7 @@ pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
     let _ = w.browsers.remove(id)
     for part in ["title:$id", "copy:$id", "setup:$id", "diff:$id"] { let _ = w.seen.remove(part) }
     w.drop_prefs(.Thread(id.clone()))
-    for l in w.issues_of(id) { let _ = w.unlink_issue(id, l.at) }
+    w.drop_issue_links(id)
     // What it cost stays in the sums of its bot and project until the next start.
     w.threads.drop(id)
     w.tidy_group(t.stand.group)

@@ -112,6 +112,17 @@ pub fn World.unlink_issue(mut w: World, thread: str, at: IssueRef) -> bool needs
     true
 }
 
+/// The thread is gone, and its links with it, also those that somebody took away.
+pub fn World.drop_issue_links(mut w: World, thread: str) needs { Change } {
+    let gone: Vec<(str, IssueRef)> = []
+    w.issue_links.rows.for_each({ _, l => if l.thread == thread { gone.push((l.id.clone(), l.at.clone())) } })
+    for g in gone {
+        w.issue_links.drop(g.0)
+        let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
+        w.touch_issue(workspace, g.1)
+    }
+}
+
 priv fn World.touch_issue_links(mut w: World, workspace: str, thread: str, at: IssueRef) {
     w.touch("linked-items:$thread")
     w.touch("head:$thread")
