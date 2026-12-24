@@ -13,14 +13,15 @@ pub fn render_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let end = brain.now() + 150_000
     loop {
-        b.open("${w.origin}/")?
-        let missing = ""
-        for (_, model) in w.models {
-            let ends = std.json.encode("/$model")
-            if b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value.endsWith($ends)))")? != "true" { missing = model.clone() }
+        let offered = w.ichor_ends(0, ["models", "--json"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+        let missing: Vec<str> = []
+        for (_, model) in w.models { if !offered.contains("/$model\"") { missing.push(model.clone()) } }
+        if missing.is_empty() {
+            b.open("${w.origin}/")?
+            return
         }
-        if missing.is_empty() { return }
-        if brain.now() > end { fail Fault.Wrong("no server offers $missing after two minutes") }
+        if brain.now() > end { fail Fault.Wrong("no server offers ${std.text.join(missing, " and ")} after two minutes") }
+        nap(1000)
     }
 }
 
