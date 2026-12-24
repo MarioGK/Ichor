@@ -6,7 +6,7 @@ Ichor. The source can then disappear. A skill over 200 files or 2 MB is refused 
 vault; use references in imported configuration. Restoring a server definition does not restore a deleted credential.
 
 **History** lists changes and offers Undo when the entry still has that version. **Settings → Tools** and
-**Settings → Skills** have the detailed workspace controls. The `agent_library` bot tool can read and save Markdown,
+**Settings → Skills** have the detailed workspace controls. The tool `agent_library` of the God can read and save Markdown,
 skills and MCP definitions during an owner's unrestricted turn.
 
 ## Who gets what

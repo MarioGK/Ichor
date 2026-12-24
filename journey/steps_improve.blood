@@ -117,23 +117,13 @@ priv fn improve_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault
 }
 
 priv fn improve_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Give a bot a low-tier model and set its two nightly schedules")?
+    b.step("Give the God a low-tier model and set its two nightly schedules")?
     let model = flow_model(mut b, w, true)?
     quest_model_only(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Orchard keeper")?
-    b.fill("bot-new.purpose", "Keep fruit notes. Follow formatting requests exactly. Use Ichor tools only if asked. When tidying, merge duplicate lines in memory/INDEX.md.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    let chat = b.where()?
+    let chat = b.call_god(w, "Orchard keeper", "Keep fruit notes. Follow formatting requests exactly. Use Ichor tools only if asked. When tidying, merge duplicate lines in memory/INDEX.md.", model)?
     b.patience_ms = 120_000
-    queue_quiet(mut b)?
     b.wait_for("the approved model", "document.querySelector('[data-model=\"$model\"]')")?
-    let bot = ""
-    for raw in w.documents("bots")? {
-        let god = std.json.decode<brain.Bot>(raw) ?? continue
-        if god.name == "Orchard keeper" && god.main == chat.split("/t/")[1].split("?")[0] { bot = "${w.origin}/b/${god.id}" }
-    }
-    if bot.is_empty() { fail Fault.Wrong("The new God has no main chat.") }
+    let bot = w.god_page("Orchard keeper")?
     let routines = "${w.origin}/settings/routines"
     b.open(routines)?
     for (kind, time) in [("tidy", "02:15"), ("improve", "03:35")] {
