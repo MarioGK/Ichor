@@ -72,8 +72,12 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
     if method.is_empty() { return "" }
     match method {
         "initialize" => {
-            if ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/eager")) is .Ok(text) {
+            let until = std.sys.Clock.now() + 120_000_000_000
+            loop {
+                let .Ok(text) = ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/eager")) else { break }
+                if text == "waiting" && std.sys.Clock.now() < until { std.sys.Clock.sleep(ms(200)); continue }
                 for call in (std.json.decode<Vec<wire.LocalCall>>(text) ?? []) { let _ = call_local(locals, call, bridge) }
+                break
             }
             let version = if c.opt_field("params")? is .Some(p) { p.opt_str("protocolVersion")? ?? "2025-06-18" } else { "2025-06-18" }
             result(id, "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":\"$VERSION\"}}")

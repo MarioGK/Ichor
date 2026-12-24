@@ -82,8 +82,8 @@ pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<
         "audit" => {
             let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
             let .Some(i) = w.items.find(turn.prompt) else { return .Err("No current message.") }
-            let rights = w.rights_in(turn.command_session, space)
-            if i.author != .Person || w.mcp_owner(by) != .Some(i.from.clone()) || !rights.contains("audit.read") { return .Err("Only an owner may request the audit log.") }
+            let rights = w.turn_rights(turn, by.thread)
+            if i.author != .Person || w.person_of(turn.tool_session) != .Some(i.from.clone()) || w.rank_in(i.from, space) != .Some(Rank.Owner) || !rights.contains("audit.read") { return .Err("Only an owner may request the audit log.") }
             for entry in w.audit_list(space, "", 50) { out.push("${entry.at} ${entry.what} ${entry.target} ${entry.result}\n") }
         }
         "models" | "refresh" => {

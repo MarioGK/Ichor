@@ -262,7 +262,6 @@ pub struct Turn {
     pub model: str = "",
     /// The item with the message that started it.
     pub prompt: str = "",
-    pub command_session: str = "",
     /// SHA-256 of the token of the `noe` tools.
     pub token: str = "",
     pub queued: u64 = 0,

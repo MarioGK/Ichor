@@ -144,7 +144,7 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
 /// A call to a tool of a server. Nothing waits here: the brain makes the call in the background, or the agent does it.
 pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -> wire.Called needs { Change } {
     for c in w.connections_for(by.thread) {
-        if !label.starts_with("${c.name}__") { continue }
+        if !label.starts_with("${c.name}__") || c.checked == 0 { continue }
         for t in c.tools {
             if t.off || !t.ui.model || wire.tool_label(c.name, t.name) != label { continue }
             if input.len() > 1_000_000 { return wire.Called { text: "The arguments are larger than 1 MB.", failed: true } }
@@ -779,7 +779,9 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "test" => w.test_connection(id)
         "switch" => {
-            let _ = w.connections.edit(id, { mut x => x.off = !x.off })
+            let _ = w.connections.edit(id, { mut x => x.off = !x.off; x.revision = new_id("rev") })
+            let _ = w.connecting.busy.remove(id)
+            let _ = w.connecting.links.remove(id)
             w.end_conversations(id)
             if c.off { w.test_connection(id) }
             w.mcp_notice_changed(c.workspace)

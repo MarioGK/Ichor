@@ -17,6 +17,8 @@ pub enum ShellDo {
     Clear,
     /// Ends the shell and everything that it started.
     Close,
+    /// End the command and keep the final screen for a later status request.
+    Stop,
 }
 
 @derive(std.Json)
@@ -24,6 +26,7 @@ pub struct ShellStart {
     pub thread: str = "",
     /// Runs this and ends. Empty is a shell to type in.
     pub command: str = "",
+    pub report_output: bool = false,
     /// The shell to use. Empty is the one of the server.
     pub program: str = "",
     pub cols: u16 = 80,

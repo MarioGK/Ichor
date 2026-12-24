@@ -1,5 +1,5 @@
 /// Long commands use a worker's terminal process. The session of the person who sent this turn must still have
-/// terminal access at each call. A queued, delegated, resumed or automatic turn does not inherit that session.
+/// terminal access at each call. The prompt must come directly from the owner.
 namespace brain
 
 @derive(std.Json, kit.Args)
@@ -18,20 +18,14 @@ pub struct McpStatus { pub id: str = "", pub wait_seconds: u64 = 0 }
 @kit.Args(tool: "command_stop", about: "Stop one of your running commands in this thread.")
 pub struct McpStop { @kit.Args(required: true) pub id: str = "" }
 
-pub fn World.mcp_authorize(mut w: World, q: Req, thread: str) needs { store.Db } {
-    if !q.can("terminals.use") || w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return }
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if !t.turn.is_empty() { let _ = w.turns.edit(t.turn, { mut x => x.command_session = q.session.clone() }) }
-}
-
 pub fn World.mcp_owner(w: World, by: Caller) -> Option<str> needs { std.sys.Clock } {
     let turn = w.turns.rows.get_cloned(by.turn)?
-    if turn.thread != by.thread.id || turn.command_session.is_empty() || w.mode_of(by.thread) != .Full || w.plans(by.thread) { return .None }
+    if turn.thread != by.thread.id || turn.tool_session.is_empty() || w.plans(by.thread) { return .None }
     let item = w.items.rows.get_cloned(turn.prompt)?
-    if item.author != .Person || w.person_of(turn.command_session) != .Some(item.from.clone()) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
+    if item.author != .Person || w.person_of(turn.tool_session) != .Some(item.from.clone()) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
     let .Ok(mode) = w.turn_mode(by.thread, turn.host) else { return .None }
     if mode != .Full || turn.plan { return .None }
-    let rights = w.rights_in(turn.command_session, by.thread.workspace)
+    let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("terminals.use") { return .None }
     .Some(item.from.clone())
 }
@@ -67,7 +61,10 @@ pub fn World.mcp_command(mut w: World, by: Caller, name: str, args: str) -> Resu
         if s.why != "model" || s.user != owner { continue }
         if a.id.is_empty() && name == "command_status" { list.push("${mcp_status_line(s)}\n"); continue }
         if s.id != a.id { continue }
-        if name == "command_stop" && !s.ended { w.close_shell(s); return .Ok("Sent stop for ${s.id}.") }
+        if name == "command_stop" && !s.ended {
+            let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(by.thread), what: .Stop })
+            return .Ok("Sent stop for ${s.id}.")
+        }
         return w.mcp_follow(by, s, a.wait_seconds)
     }
     if a.id.is_empty() && name == "command_status" { return .Ok(if list.is_empty() { "No commands." } else { list }) }

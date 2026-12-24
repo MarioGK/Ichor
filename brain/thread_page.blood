@@ -375,7 +375,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let id = w.create_thread(n)
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
-        w.mcp_authorize(q, id)
         if q.field("way") == "background" { return w.started_behind(id) }
         return accepted("/t/$id")
     }
@@ -420,7 +419,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             })
             w.keep_here(id)
             w.speak(id, q.user, text, all)
-            if t.turn.is_empty() { w.mcp_authorize(q, id) }
             if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
         }

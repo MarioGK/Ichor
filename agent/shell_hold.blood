@@ -50,6 +50,7 @@ priv struct Holder {
     told: wire.ShellState = wire.ShellState {},
     size: Option<(u16, u16)> = Option.None,
     close: bool = false,
+    stop: bool = false,
     clear: bool = false,
 }
 
@@ -104,7 +105,11 @@ pub fn hold_shell(folder: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, 
                 end_marked(folder)
                 let _ = p.kill_and_close()
             } else {
-                h.state.code = match p.close() { s => (s.code() ?? 255).to_i64() }
+                if h.stop {
+                    end_marked(folder)
+                    let _ = p.kill_and_close()
+                    h.state.code = 137
+                } else { h.state.code = match p.close() { s => (s.code() ?? 255).to_i64() } }
                 h.state.ended = true
                 h.state.busy = false
                 h.rest(mut screen)
@@ -133,6 +138,7 @@ priv fn Holder.drive(mut h: Holder, mut p: pty.Pty, mut screen: vt.Terminal) nee
     loop {
         if h.serve(mut screen) { active = hold_ms() }
         if h.close || h.is_forgotten() { h.close = true; return }
+        if h.stop { return }
         if std.mem.replace(mut h.size, .None) is .Some((width, height)) {
             let _ = try p.resize(pty.WinSize.new(height, width))
             screen.resize(height.to_u64(), width.to_u64())
@@ -199,6 +205,7 @@ priv fn Holder.is_forgotten(mut h: Holder) -> bool needs { std.sys.Fs, std.sys.C
     if now < h.checked + 1_000 { return false }
     h.checked = now
     if !has("${h.folder}/start.json") { return true }
+    if h.start.report_output && !h.state.ended { return false }
     let seen = std.num.parse_u64((std.sys.Fs.read_text("${h.folder}/seen") ?? "").trim()) ?? 0
     seen > 0 && wall_ms() / 1000 > seen + SHELL_QUIET_S
 }
@@ -282,6 +289,7 @@ priv fn Holder.obey(mut h: Holder, what: wire.ShellDo, mut screen: vt.Terminal) 
             h.fresh = true
         }
         .Close => { h.close = true }
+        .Stop => { h.stop = true }
     }
 }
 
@@ -381,15 +389,19 @@ priv fn Holder.show(mut h: Holder, screen: vt.Terminal) needs { std.sys.Clock } 
     if h.client.is_none() || h.out.len() > SHELL_QUEUE { return }
     let now = hold_ms()
     let watched = now < h.looked + SHELL_LOOK_MS
+    let report = h.start.report_output && (h.state.ended || now >= h.drawn + 1000)
     let changed = h.state != h.told
-    if !changed && (!h.fresh || !watched || now < h.drawn + SHELL_FRAME_MS) { return }
+    if !changed && (!h.fresh || (!watched && !report) || now < h.drawn + SHELL_FRAME_MS) { return }
     let view = if watched && now >= h.drawn + SHELL_FRAME_MS {
         h.drawn = now
         h.fresh = false
         h.picture(screen)
     } else { wire.ShellView { quiet: true } }
     view.state = h.state.clone()
-    if h.state.ended { view.tail = last_part(screen.format_plain(60).trim(), 2000) }
+    if h.start.report_output {
+        if !watched { h.drawn = now; h.fresh = false }
+        view.tail = last_part(screen.format_plain(400).trim(), 32_000)
+    } else if h.state.ended { view.tail = last_part(screen.format_plain(60).trim(), 2000) }
     h.told = h.state.clone()
     h.out.push_str(std.json.encode(view))
     h.out.push_byte('\n')

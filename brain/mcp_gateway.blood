@@ -71,11 +71,18 @@ pub fn World.mcp_catalog(mut w: World, by: Caller, args: str) -> wire.Called nee
 
 pub fn World.mcp_startup(mut w: World, by: Caller) -> http.Response needs { Change } {
     let calls: Vec<wire.LocalCall> = []
+    let .Some(turn) = w.turns.find(by.turn) else { return http.Response.status(403) }
+    if w.sessions.find(turn.tool_session) is .Some(session) && (!session.only.is_empty() || session.kind == "link") { return http.Response.json(200, calls) }
+    let at = now()
+    let wait = false
     for c in w.connections_for(by.thread) {
         if c.kind != .Command { continue }
-        if c.tools.is_empty() || c.checked + 900_000 < now() { w.test_connection(c.id) }
+        // A warm list is usable while a worker refreshes it. A changed or cold list has to come first.
+        if c.checked == 0 || c.checked + 900_000 <= at { w.test_connection(c.id) }
+        if (c.checked == 0 || c.checked + 14_400_000 <= at) && w.connecting.busy.contains(c.id) { wait = true }
         if w.pref(.Workspace(c.workspace.clone()), "mcp.eager.${c.id}") != "on" { continue }
         if w.local_call(c, by.thread, "", "{}") is .Ok(call) { calls.push(call.clone()) }
     }
+    if wait { return http.Response.text(202, "waiting") }
     http.Response.json(200, calls)
 }
