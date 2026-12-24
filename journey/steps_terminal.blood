@@ -30,7 +30,7 @@ priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } f
     if part != "actions" { fresh_terminal(mut b, w)? }
     match part {
         "shell" => {
-            type_and_read(mut b)?
+            type_and_read(mut b, w)?
             keys_and_mouse(mut b)?
         }
         "copy" => copy_and_find(mut b)?
@@ -54,7 +54,8 @@ priv fn begin_terminals(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.step("Write the thread and start again")?
     w.stop_brain()?
     let now = brain.now()
-    w.write_threads([brain.Thread { id: SHELL_THREAD, title: "Harbour shell", named: true, host: "ho_workers", created: now, updated: now }])?
+    w.shell_id = brain.new_id("th")
+    w.write_threads([brain.Thread { id: w.shell_id.clone(), title: "Harbour shell", named: true, host: "ho_workers", created: now, updated: now }])?
     w.start_brain()?
     b.enter(w)?
     open_settings(mut b, "servers", "/settings/servers")?
@@ -69,14 +70,14 @@ priv fn begin_terminals(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 priv fn fresh_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open a terminal")?
     b.open(thread_address(w, "terminal"))?
-    b.read("Promise.all([...document.querySelectorAll('.terms .console')].map(c => fetch('/terminal/$SHELL_THREAD/' + c.dataset.shell + '/close', { method: 'POST' }))).then(() => '')")?
+    b.read("Promise.all([...document.querySelectorAll('.terms .console')].map(c => fetch('/terminal/${w.shell_id}/' + c.dataset.shell + '/close', { method: 'POST' }))).then(() => '')")?
     b.see("No terminal yet", "#panel")?
     open_terminal(mut b)?
 }
 
 // --- For all three files ---
 
-pub fn thread_address(w: World, panel: str) -> str { "${w.origin}/t/$SHELL_THREAD?panel=$panel" }
+pub fn thread_address(w: World, panel: str) -> str { "${w.origin}/t/${w.shell_id}?panel=$panel" }
 
 /// Opens a terminal in the panel or the drawer and waits for its shell.
 pub fn open_terminal(mut b: Browser) needs { Drive } fails { Fault } {
@@ -120,10 +121,10 @@ priv fn shell_menu_do(mut b: Browser, what: str, effect: Effect) needs { Drive }
 
 // --- The shell ---
 
-priv fn type_and_read(mut b: Browser) needs { Drive } fails { Fault } {
+priv fn type_and_read(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A login shell in the folder of the thread")?
     shell_run(mut b, "basename \"$$PWD\"")?
-    shell_says(mut b, SHELL_THREAD)?
+    shell_says(mut b, w.shell_id)?
     shell_run(mut b, "shopt -q login_shell && echo login-yes")?
     shell_says(mut b, "login-yes")?
     shell_run(mut b, "printf '\\033[31mred\\033[0m \\033[1;38;2;10;200;90mexact\\033[0m\\n'")?
@@ -331,7 +332,7 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(thread_address(w, "browser"))?
     b.click_for("browser.setup", .Text("The browser is ready."))?
     let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Terminal browser", "usual")?}\n")?
-    let ready = w.noe_ends(0, ["browser", "setup", "--thread", SHELL_THREAD, "--json"])?
+    let ready = w.noe_ends(0, ["browser", "setup", "--thread", w.shell_id.clone(), "--json"])?
     must_be("The worker browser", json_at(ready, "ready")?, "true")?
 
     b.step("An address opens in the browser of the thread, or in a new tab")?
@@ -366,7 +367,7 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_panel(mut b, "browser")?
     b.wait_for("the page of the command", "document.querySelector('[data-c=\"browser.url\"]').value === '$page'")?
     let direct = "http://localhost:$port/tides.txt?from=cli"
-    let _ = w.noe_ends(0, ["browser", "open", direct.clone()], "", "", ["NOE_THREAD=$SHELL_THREAD"])?
+    let _ = w.noe_ends(0, ["browser", "open", direct.clone()], "", "", ["NOE_THREAD=${w.shell_id}"])?
     b.wait_for("the CLI page in the same browser", "document.querySelector('[data-c=\"browser.url\"]').value === '$direct' && document.querySelector('#browser-image')?.naturalWidth > 0")?
     b.proves("t3.cli.browser")
     // Whoever chose a browser keeps it.
@@ -481,10 +482,13 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A shell goes on without a page, the brain and the agent")?
     b.mouse_at("$FRONT_PAGE.querySelector('.screen')", "click")?
-    shell_run(mut b, "clear; anchor=dropped; (sleep 6; printf '\\nwhile-away\\n') &")?
+    let release = "${w.folder}/while-away"
+    shell_run(mut b, "clear; anchor=dropped; (until test -f $release; do sleep .1; done; printf '\\nwhile-away\\n'; touch $release.done) & echo anchored")?
+    shell_says(mut b, "anchored")?
     b.open("about:blank")?
     w.stop_brain()?
     w.stop_workers()?
+    let _ = run_here("touch $release && timeout 15 sh -c 'until test -f $release.done; do sleep .1; done'")?
     w.start_brain()?
     w.start_workers()?
     b.open("${w.origin}/fleet")?
@@ -562,7 +566,7 @@ pub fn run_here(line: str) -> str needs { Drive } fails { Fault } {
 priv fn drawer_below(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Terminals below the chat")?
     b.click_for("terminal.close-tab", .Sends("/close"))?
-    b.open("${w.origin}/t/$SHELL_THREAD?panel=off")?
+    b.open(thread_address(w, "off"))?
     b.press("Control+j")?
     b.see("No terminal yet", "#drawer")?
     b.look("terminal-drawer-empty")?

@@ -13,6 +13,8 @@ pub struct World {
     /// The value of the cookie `noe_session` for the person who is signed in.
     pub cookie: str,
     pub database: str,
+    /// Runs that start listeners need distinct threads when journeys share a machine.
+    pub shell_id: str = SHELL_THREAD,
     /// Providers that can be used, with the exact model to use.
     pub models: Vec<(wire.Provider, str)> = [],
     pub saw_turn_lock: bool = false,

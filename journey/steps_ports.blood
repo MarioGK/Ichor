@@ -84,7 +84,7 @@ pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("its address", "document.querySelector('[data-c=\"browser.url\"]').value === 'http://localhost:$port/'")?
     b.proves("t3.ports.open")
 
-    let name = "$port-${SHELL_THREAD.replace("th_", "")}"
+    let name = "$port-${w.shell_id.replace("th_", "")}"
     let own = w.ports.replace("*", name)
     b.end_feature(.Ok(()))
     b.feature("Access to the worker through Caddy")
@@ -184,10 +184,10 @@ priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) 
     let socket = "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='"
     answer_is("A WebSocket of another page", curl_port(w, own, "$cookie $socket -H 'Origin: ${w.origin}' '$own/tide'")?, "403")?
     // The cookie of one port opens no other one.
-    let other = w.ports.replace("*", "${port + 1}-${SHELL_THREAD.replace("th_", "")}")
+    let other = w.ports.replace("*", "${port + 1}-${w.shell_id.replace("th_", "")}")
     answer_is("The cookie at another port", curl_port(w, other, "$cookie '$other/'")?, "401")?
     // A link from somewhere else cannot give a port an address.
-    let link = run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${port + 1}-${SHELL_THREAD.replace("th_", "")}'")?
+    let link = run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${port + 1}-${w.shell_id.replace("th_", "")}'")?
     answer_is("A link from outside", link, "404")?
 
     b.step("A program cannot reach beyond its address")?
@@ -213,7 +213,7 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     b.look("ports-page")?
     b.click_for("port.copy", .Text("Copied the address."))?
     b.fill("ports.port", "9")?
-    b.click_for("ports.add", .Text("9-${SHELL_THREAD.replace("th_", "")}."))?
+    b.click_for("ports.add", .Text("9-${w.shell_id.replace("th_", "")}."))?
     // Nothing listens there, and the page says so.
     b.allow_status(502)
     let link = b.read("document.querySelector('.port-row [data-c=\"port.address\"][href^=\"/port/9-\"]').href")?
@@ -226,7 +226,7 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     // An open page notices within seconds that its port is closed.
     b.open("$own/")?
     b.see("echo hello from the page", "#out")?
-    let _ = run_here("curl -s -f -m 10 -X POST -H 'Origin: ${w.origin}' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/ports/$SHELL_THREAD/close/${own.split("://")[1].split("-")[0]}'")?
+    let _ = run_here("curl -s -f -m 10 -X POST -H 'Origin: ${w.origin}' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/ports/${w.shell_id}/close/${own.split("://")[1].split("-")[0]}'")?
     b.wait_for("the WebSocket ended", "document.title === 'Closed'")?
     b.open("${w.origin}/ports")?
     b.see("No ports yet")?
