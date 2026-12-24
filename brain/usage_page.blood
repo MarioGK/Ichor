@@ -421,7 +421,7 @@ priv fn World.draw_limits_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
 priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
     let own = w.setting().prices
     let list = w.public_prices()
-    kit.card(mut h, "Prices", "US dollars for a million tokens: input, input from the cache and output. What a program counts itself goes first, then your own prices, then the public list, then the one that came with Noe on $PRICES_READ.")
+    kit.card(mut h, "Prices", "US dollars per million tokens: input, cache reads, output and optional cache writes. Server prices take priority over prices for all servers. Without your own price, Noe uses the reported cost or the public list, then the list from $PRICES_READ.")
     kit.div(mut h, "line")
     let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Noe uses the one of ${ago(list.at, now())}." } else { "" }}" }
         else if list.at == 0 { "The public list was not read yet." } else { "${list.list.len()} prices of the public list, ${if now() - std.num.min(list.at, now()) < 172_800_000 { "fresh" } else { "from the cache" }}, read ${ago(list.at, now())}." }
@@ -435,7 +435,7 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
         kit.div(mut h, "line")
         let who = if p.host.is_empty() { "" } else { match w.hosts.find(p.host) { .Some(x) => " · ${x.name}", .None => " · removed server" } }
         kit.elem(mut h, "span", [("class", "grow")], "${p.model}$who")
-        kit.elem(mut h, "span", [("class", "num")], "${price_words(Rate { input: p.input, cached: p.cached, output: p.output })}${if p.written > 0 { " · ${money(p.written)} kept" } else { "" }}")
+        kit.elem(mut h, "span", [("class", "num")], "${price_words(Rate { input: p.input, cached: p.cached, output: p.output })}${if p.written > 0 || p.free_write { " · ${money(p.written)} kept" } else { "" }}")
         kit.button(mut h, "price.remove", if LIST.any({ x => x.0 == p.model }) || list.list.any({ x => x.model == p.model }) { "Use the list price" } else { "Remove" }, "", .Ghost, .Post(away))
         kit.end(mut h)
     }

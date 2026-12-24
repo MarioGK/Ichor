@@ -442,15 +442,15 @@ priv fn World.api_usage(w: World, q: Req, since: str, until: str, cost: bool) ->
         if turn.ended == 0 || day < first || day > last { return }
         let here = match w.threads.find(turn.thread) { .Some(t) => t.workspace == q.workspace, .None => false }
         if !here { return }
-        for u in used_in(turn) {
+        for u in w.counted_in(turn) {
             let name = if u.model.is_empty() { "${name_of(turn.provider)} default" } else { u.model.clone() }
             let key = "${usage_day_text(day)} $name"
             let have = sums.get_cloned(key) ?? (CostSum {}, 0)
-            let t = w.tally_used(u)
+            let t = w.tally_used(u, turn.speed, turn.host)
             if t.unpriced > 0 { unpriced += 1 }
             let sum = have.0
             sum.add(t)
-            sums.insert(key, (sum, have.1 + w.cache_saving(u)))
+            sums.insert(key, (sum, have.1 + t.saved))
         }
     })
     let keys = sums.keys()

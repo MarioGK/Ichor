@@ -2,8 +2,52 @@
 namespace journey
 
 pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("One turn to count")?
+    b.step("Open Noe")?
     b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Prices for a single server")
+    b.end_feature(try price_steps(mut b, w))
+    b.feature("Counting turns")
+    b.end_feature(try usage_turn_steps(mut b, w))
+    b.feature("Speed premium")
+    b.end_feature(try premium_steps(mut b, w))
+    b.feature("Work outside Noe")
+    outside_steps(mut b, mut w)?
+}
+
+priv fn price_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Discard a change and retry four rates on just one server")?
+    let page = "${w.origin}/settings/usage?view=prices"
+    b.open(page)?
+    b.click_for("price.open", .Text("Save price"))?
+    b.choose("price.host", "Work server")?
+    b.fill("price.input", "99")?
+    b.click_for("price-form.close", .Gone("Save price"))?
+    b.click_for("price.open", .Text("Save price"))?
+    if !b.value("price.input")?.is_empty() || !b.value("price.host")?.is_empty() { fail Fault.Wrong("Closing kept the unsaved rates") }
+    b.choose("price.host", "Work server")?
+    b.fill("price.model", "claude-opus-5-6")?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "bad")?
+    b.click_for("price.save", .Text("Write the output as a number"))?
+    if b.value("price.written")? != "12" { fail Fault.Wrong("A failed save lost the rates") }
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("claude-opus-5-6 · Work server"))?
+    b.open(page)?
+    b.see("$$10.00 · $$1.00 · $$50.00 · $$12.00 kept", "#usage")?
+    b.pick("price.remove", "Use the list price", .Gone("claude-opus-5-6 · Work server"))?
+    b.open(page)?
+    b.gone("$$12.00 kept", "#usage")?
+    b.click("price.list")?
+    b.see("claude-opus-5-6", ".day-table")?
+    b.proves("t3.usage.own-prices")
+}
+
+priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("One turn to count")?
+    b.open(w.origin)?
     let model = w.model(.Claude)?
     modelx_ready(mut b, "claude/$model")?
     b.choose("composer.model", "claude/$model")?
@@ -137,18 +181,10 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("usage.set-price", .Page("view=prices"))?
     b.click_for("price.open", .Text("Save price"))?
     b.choose("price.host", "Work server")?
-    b.fill("price.input", "99")?
-    b.click_for("price-form.close", .Gone("Save price"))?
-    b.click_for("price.open", .Text("Save price"))?
-    if !b.value("price.input")?.is_empty() || !b.value("price.host")?.is_empty() { fail Fault.Wrong("Closing kept the unsaved rates") }
-    b.choose("price.host", "Work server")?
     b.fill("price.model", "harbor-9")?
     b.fill("price.input", "10")?
     b.fill("price.cached", "1")?
     b.fill("price.written", "12")?
-    b.fill("price.output", "bad")?
-    b.click_for("price.save", .Text("Write the output as a number"))?
-    if b.value("price.written")? != "12" { fail Fault.Wrong("A failed save lost the rates") }
     b.fill("price.output", "50")?
     b.click_for("price.save", .Text("harbor-9 · Work server"))?
     b.click_for("usage.cost", .Page("view=cost"))?
@@ -159,7 +195,6 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("price.remove", .Gone("$$12.00 kept"))?
     b.click_for("usage.cost", .Page("view=cost"))?
     b.see("2 turns have tokens without a price: harbor-9")?
-    b.proves("t3.usage.own-prices")
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("Count $ran"))?
 
@@ -173,12 +208,6 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     }
     b.look("usage-prices")?
     b.proves("t3.usage.prices")
-    b.end_feature(.Ok(()))
-    b.feature("Speed premium")
-    let premium = try premium_steps(mut b, w)
-    b.end_feature(move premium)
-    b.feature("Work outside Noe")
-    outside_steps(mut b, mut w)?
 }
 
 /// Work outside of Noe: Claude Code runs on the server like in a terminal, and Noe counts it after a person allowed that.
