@@ -49,6 +49,7 @@
     for (const id of Object.keys(options)) if (!known.some(k => k.id === id)) delete options[id]
     if (field('effort').value && !list.includes(field('effort').value)) field('effort').value = ''
     model.value = field('model').value
+    model.style.borderInlineStart = row.dataset.accent ? `4px solid var(--${row.dataset.accent})` : ''
     model.querySelector('.picker-name').textContent = row.dataset.name
     model.querySelector('.picker-sign').replaceChildren(row.querySelector('svg').cloneNode(true))
     const level = field('effort').value, usual = level || row.dataset.usual
@@ -155,7 +156,7 @@
       row.dataset.at ??= i
       const here = !side || (side === 'favorites' ? row.dataset.star : row.dataset.side === side && row.value)
       // A search goes through all providers, but the favorites stay among themselves.
-      const good = terms.length ? (side === 'favorites' ? here : true) && row.value && fit(row, terms) : here
+      const good = !row.disabled && (terms.length ? (side === 'favorites' ? here : true) && row.value && fit(row, terms) : here)
       row.parentElement.hidden = !good
       if (good) found.push([row, terms.length ? Number(good) : 0])
     })
@@ -180,13 +181,14 @@
   }
   function take(row) {
     if (!row) return
+    if (row.ariaDisabled === 'true') { noe.say(row.title); return }
     field('model').value = row.value
     show()
     document.getElementById('model-picker').hidePopover()
     box().closest('form').elements.text?.focus()
   }
   function turn(by) {
-    const all = part('[data-c="picker.side"]', true), at = all.findIndex(s => s.value === side)
+    const all = part('[data-c="picker.side"]', true).filter(s => !s.hidden), at = all.findIndex(s => s.value === side)
     side = all[(at + by + all.length) % all.length].value
     filter()
   }
@@ -201,24 +203,56 @@
 
   // Models that only this project has. The server looks into its folder, which takes a moment.
   async function ofProject(again = 0) {
-    const project = box()?.dataset.project
+    const picker = box(), project = picker?.dataset.project
     if (!project || again > 70) return
     const answer = await fetch(`/p/${project}/models${again ? '?again=1' : ''}`, { method: 'POST' })
     if (!answer.ok) return
     const got = document.createElement('div')
     got.innerHTML = await answer.text()
-    for (const row of got.querySelectorAll('.picker-row')) if (!rowOf(row.querySelector('[data-c="picker.row"]').value)) part('.picker-list').append(row)
+    if (box() !== picker || picker.dataset.project !== project) return
+    for (const row of got.querySelectorAll('.picker-row')) if (!rowOf(row.querySelector('[data-c="picker.row"]').value)) {
+      row.dataset.project = project
+      part('.picker-list').append(row)
+    }
     if (open('model-picker')) filter()
-    if (got.firstElementChild?.dataset.waits) setTimeout(() => ofProject(again + 1), 1000)
+    if (got.firstElementChild?.dataset.waits) setTimeout(() => { if (box() === picker && picker.dataset.project === project) ofProject(again + 1) }, 1000)
   }
 
   // --- Events ---
 
+  function accounts() {
+    const project = box().closest('form').elements.project?.value ?? box().dataset.project
+    if (box().dataset.project !== project) {
+      part('.picker-row[data-project]', true).forEach(r => r.remove())
+      box().dataset.project = project
+    }
+    const sides = new Map()
+    for (const row of rows()) {
+      const d = row.dataset
+      if (!d.account) continue
+      if (!sides.has(d.side)) {
+        const tab = part('[data-c="picker.side"]', true).find(s => s.value === d.side) ?? part('.picker-side').cloneNode(true)
+        tab.value = d.side
+        tab.replaceChildren(row.querySelector('svg').cloneNode(true), Object.assign(document.createElement('span'), {textContent: d.account}))
+        tab.title = tab.ariaLabel = d.account
+        tab.hidden = !!d.exceptions && (d.enabled === '1') === d.exceptions.split(' ').includes(project)
+        part('.picker-sides').append(tab)
+        sides.set(d.side, tab)
+      }
+      row.disabled = sides.get(d.side).hidden
+      row.parentElement.hidden = row.disabled
+    }
+    if (!rowOf(field('model').value) || chosen().disabled) field('model').value = ''
+  }
+  document.addEventListener('change', e => {
+    if (box() && e.target.name === 'project' && e.target.form === box().closest('form')) { accounts(); show() }
+  })
   // A new page brings a new picker.
   function begin() {
     if (!box()) return
     options = Object.fromEntries(JSON.parse(box().dataset.options || '[]').map(p => [p.name, p.value]))
     side = ''; active = null; closed = []; told = null
+    accounts()
     Object.defineProperty(field('model'), 'options', { configurable: true, get: () => rows() })
     Object.defineProperty(field('effort'), 'options', { configurable: true, get: () => ['', ...efforts()].map(value => ({ value })) })
     show()

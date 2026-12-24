@@ -21,6 +21,7 @@
 .picker-side svg { width: 16px; height: 16px; flex: none; }
 .picker-side:hover, .picker-side[aria-selected="true"] { background: var(--active); color: var(--text); }
 .picker-side.resting svg { opacity: .45; }
+.picker-row [aria-disabled=true] { opacity: .6; cursor: not-allowed; }
 .picker-middle { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .picker-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
 .picker-row { display: flex; align-items: center; border-radius: 6px; }

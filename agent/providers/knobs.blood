@@ -112,7 +112,8 @@ fn codex_options(t: wire.Turn) -> str {
 priv fn acp_own(option: std.json.Value) -> bool {
     for name in ["model", "thought_level"] { if word(option, "category") == name || word(option, "id") == name { return true } }
     if word(option, "category") != "mode" && word(option, "id") != "mode" { return false }
-    acp_values(option).any({ v => ACP_FREE.contains(v.0) })
+    for v in acp_values(option) { for free in ACP_FREE { if v.0 == free { return true } } }
+    false
 }
 
 /// The other options of an agent, as it says them: a switch, or a list to choose from.

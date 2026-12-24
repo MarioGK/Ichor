@@ -87,29 +87,12 @@ priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.models.persistent")
 }
 
-/// The command lines of all programs that run now and have this text, as the system shows them.
-priv fn running_with(text: str) -> Vec<str> needs { Drive } {
-    let out: Vec<str> = []
-    for e in std.sys.Fs.list("/proc") ?? [] {
-        if e.name.is_empty() || e.name.byte(0) < '0' || e.name.byte(0) > '9' { continue }
-        // These files say that they are empty, so they are read to the end.
-        let all = std.bytes.Bytes.new()
-        let _ = try {
-            let fd = std.sys.Fs.open("/proc/${e.name}/cmdline", .Read)?
-            defer std.sys.Fs.close_quiet(move fd)
-            while std.sys.Fs.read_some(fd, mut all)? > 0 {}
-        }
-        let line = std.text.from_utf8_lossy(all)
-        if line.contains(text) { out.push(line.replace("\0", " ")) }
-    }
-    out
-}
-
-/// Every kind of option, with a name of the cheap Claude model that Noe does not know. Claude Code takes the name in any
-/// case, so the program really runs with these options.
+/// Queue the custom model on a paused server. Only an approved model may actually start.
 priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Add a model by its id with its own options")?
     let origin = w.origin.clone()
+    b.open("$origin/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.open("$origin/settings/models")?
     b.click_for("models.add", .Text("Levels of effort"))?
     b.look("own-model")?
@@ -153,17 +136,11 @@ priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the button says what is chosen", "(t => t.includes('1m') || t.includes('1M'))(document.querySelector('[data-c=\"composer.effort\"]').innerText) && document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('Ultracode')")?
 
     b.step("The options travel with the turn and stay with the thread")?
-    b.fill("composer.text", "Run exactly this shell command once, in the foreground, and then reply with the word done: sleep 25")?
+    b.fill("composer.text", "Save this selection.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
-    let end = ticks() + 60_000
-    let line = ""
-    while line.is_empty() {
-        for l in running_with("\"fastMode\":true") { if l.contains("Haiku[1m]") && l.contains("\"ultracode\":true") && l.contains("\"alwaysThinkingEnabled\":false") && l.contains("--effort low") { line = l.clone() } }
-        if ticks() > end { fail Fault.Wrong("Claude Code never ran with the chosen options") }
-        nap(300)
-    }
-    modelx_over(mut b)?
+    b.see("Waiting for a server", "#head")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.open(thread)?
     b.wait_for("the thread kept them", "((f, o) => o('speed') === 'fast' && o('context') === '1m' && o('ultracode') === 'on' && f.effort.value === 'low' && f.model.value === 'claude/Haiku')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
     b.proves("t3.model.options")
@@ -176,6 +153,8 @@ priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the last choice", "((f, o) => f.model.value === 'claude/Haiku' && f.effort.value === 'low' && o('speed') === 'fast')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
     b.proves("t3.model.remembered")
     b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.open("$origin/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
 
     b.step("Change the model of a thread for its next turn")?
     b.open(thread)?
@@ -199,7 +178,7 @@ priv fn switch_provider(mut b: Browser, w: World, thread: str) needs { Drive } f
     b.see("From here on antigravity answers.", "#turns")?
     let usual = b.patience_ms
     b.patience_ms = 120_000
-    let said = try b.wait_for("the other provider knows the word", "document.querySelectorAll('.turn-cost').length >= 3 && !document.querySelector('[data-c=\"thread.stop\"]') && /beacon/i.test([...document.querySelectorAll('#turns .it .md')].pop().innerText)")
+    let said = try b.wait_for("the other provider knows the word", "document.querySelectorAll('.turn-cost').length >= 2 && !document.querySelector('[data-c=\"thread.stop\"]') && /beacon/i.test([...document.querySelectorAll('#turns .it .md')].pop().innerText)")
     b.patience_ms = usual
     said?
     b.proves("t3.model.switch-in-thread")

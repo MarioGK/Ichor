@@ -66,8 +66,8 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     let other = Browser.start("${w.folder}/models-device", "${b.shots}/models-device")?
     defer Browser.stop(move other)
     other.enter(w)?
-    let favorites = "[...document.querySelectorAll('[data-c=\"composer.model\"] optgroup[label=Favorites] option')].map(e=>e.value).join()"
-    other.wait_for("favorites in selection order and hidden Sonnet", "$favorites === 'claude/opus,claude/haiku' && !document.querySelector('[data-c=\"composer.model\"] option[value=\"claude/sonnet\"]')")?
+    let favorites = "[...document.querySelectorAll('[data-c=\"picker.row\"][data-star=\"1\"]')].map(e=>e.value).join()"
+    other.wait_for("favorites in selection order and hidden Sonnet", "$favorites === 'claude/opus,claude/haiku' && !document.querySelector('[data-c=\"picker.row\"][value=\"claude/sonnet\"]')")?
     b.pick("models.star", "Latest Haiku", .Sends("/settings/models/star"))?
     model_shows(mut b, "Latest Haiku", "models.star", "aria-pressed", "false")?
     other.open(w.origin)?

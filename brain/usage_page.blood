@@ -210,6 +210,10 @@ priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageVie
     if s.speeds.len() > 1 || !v.model.is_empty() { share_bars(mut h, "Speeds", s.speeds, cost, s.sum, false) }
     share_bars(mut h, "Bots", s.bots, cost, s.sum, false)
     share_bars(mut h, "Projects", s.projects, cost, s.sum, false)
+    if !v.all {
+        w.profile_usage(mut h, q.workspace)
+        if q.can(EVERYTHING) { w.tool_usage(mut h, q.workspace) }
+    }
 
     // Said with numbers, so that nobody takes a sum for complete that is not.
     if s.nameless.len() > 0 || !w.usage_rules.is_empty() {

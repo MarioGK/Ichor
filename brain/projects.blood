@@ -109,7 +109,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     select(mut h, "project.workspace-mode", "workspace_mode", "Default workspace", [("", "As in Settings, Threads"), ("worktree", "New worktree"), ("local", "Local checkout")], w.pref(.Project(id.clone()), "project.workspace-mode"))
     kit.close(mut h, "label")
     menu_field(mut h, "Default model")
-    w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: w.pref(.Project(id.clone()), "project.model"), none: "Last used model", missing: true, project: id.clone() })
+    w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: (w.project_pick(id) ?? ModelPick {}).key, none: "Last used model", missing: true, project: id.clone() })
     kit.close(mut h, "label")
     kit.input(mut h, "project", kit.Field { name: "protected", label: "Protected paths", value: std.text.join(w.protected_paths(id), "\n"), kind: "area", hint: "One in each line, such as .github/workflows/**. Models may not change them, and a branch that does is not published." })
     w.ops_project_fields(mut h, p)
@@ -180,7 +180,9 @@ pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply nee
             w.keep_mode_field(.Project(p.id.clone()), q.field("mode"))
             w.ops_group_choice(.Project(p.id.clone()), q)
             w.set_pref(.Project(p.id.clone()), "project.workspace-mode", match q.field("workspace_mode") { "worktree" | "local" => q.field("workspace_mode"), _ => "" })
-            w.set_pref(.Project(p.id.clone()), "project.model", q.field("model"))
+            if (w.project_pick(id) ?? ModelPick {}).key != q.field("model") {
+                w.keep_default_pick(.Project(id.clone()), p.workspace, ModelPick { key: q.field("model") })
+            }
         }
         if !id.is_empty() && q.sent.any({ field => field.0 == "resume" }) {
             let resume = q.field("resume")

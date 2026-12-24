@@ -93,6 +93,10 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
         let models = w.profile_models(a, rows)
         if models.is_empty() { continue }
         let reason = w.profile_lock(m.thread, a.id, a.home, a.provider)
+        if m.control == "composer.model" {
+            picker_profile(mut h, m, a, models, rows, reason, exceptions)
+            continue
+        }
         let attrs: Vec<(str, str)> = [("label", "${a.label()} · ${a.provider.title()}")]
         if !exceptions.is_empty() {
             attrs.push(("data-exceptions", std.text.join(exceptions, " ")))
