@@ -101,7 +101,7 @@ priv fn undo_commit(mut b: Browser, home: str) needs { Drive } fails { Fault } {
     b.see("I count what people give me.", ".patch")?
     b.look("bots-commit")?
     b.click("history.patch.split")?
-    b.wait_for("the patch is side by side", "document.querySelector('.patch.split')")?
+    b.wait_for("the patch is side by side", "document.body.dataset.diff.split(' ').includes('split')")?
     b.click("history.patch.file")?
     b.wait_for("the file in the patch is closed", "!document.querySelector('.patch .file').open")?
     go(mut b, "history.back")?
@@ -268,8 +268,9 @@ priv fn fork_bot(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("What Copy changed since it was forked from $BOT.")?
     b.see("I am a copy.", ".patch")?
     b.look("bots-compare")?
+    b.wait_for("it is side by side like the last one", "document.body.dataset.diff.split(' ').includes('split')")?
     b.click("compare.patch.split")?
-    b.wait_for("the patch is side by side", "document.querySelector('.patch.split')")?
+    b.wait_for("the lines are below each other again", "!document.body.dataset.diff.split(' ').includes('split')")?
     b.click("compare.patch.file")?
     b.wait_for("the file in the patch is closed", "!document.querySelector('.patch .file').open")?
 

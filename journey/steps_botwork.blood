@@ -212,6 +212,24 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     b.see("My limits", ".drawn")?
     b.proves("old.bot.template")
+
+    b.step("A bot keeps files of its own, apart from the repositories, and people write in them too")?
+    botwork_say(mut b, miller, "Run this shell command in your own folder: mkdir -p notes && echo 'Rye is blue' > notes/shelf.md. Then reply only with the word KEPT.")?
+    queue_later(mut b, "KEPT", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.open("$miller/files/notes")?
+    b.pick("files.file", "shelf.md", .Page("shelf.md"))?
+    b.see("Rye is blue", ".drawn")?
+    b.open("$miller/edit/notes/shelf.md")?
+    b.wait_for("the editor has the file", "document.querySelector('[data-c=\"files.text\"]')?.value.includes('Rye is blue')")?
+    b.fill("files.text", "Rye is green\n")?
+    b.click_for("files.save", .Page("/files/notes/shelf.md"))?
+    b.see("Rye is green", ".drawn")?
+    botwork_say(mut b, miller, "Read notes/shelf.md in your own folder. Reply only with the color in it, in capital letters.")?
+    queue_later(mut b, "GREEN", "#turns .it .md")?
+    queue_quiet(mut b)?
+    if (std.sys.Fs.list("${w.folder}/bakery") ?? []).any({ p => p.name == "notes" }) { fail Fault.Wrong("the file of the bot is in the repository of the project") }
+    b.proves("old.bot.files")
 }
 
 priv fn botwork_learn(mut b: Browser, mut w: World, miller: str) needs { Drive } fails { Fault } {
