@@ -8,7 +8,9 @@ import { order, useLive, type State } from "./live.ts"
 import { Rail } from "./rail.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
+import { Share } from "./share.tsx"
 import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
+import "./worker.ts"
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -65,6 +67,7 @@ function App() {
       <button aria-current={view === "board" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />
+    <Share live={live} />
     <Feast />
   </div>
 }
