@@ -230,7 +230,7 @@ old.editor.draft	proven	Unsaved text survives a reload	Text is kept in the brows
 old.editor.go-to-file	proven	Go to a file by name	Ctrl+P and part of the name; Enter opens the best match.
 old.editor.monaco	open	Code editor with highlighting	CodeMirror with code colors, find, go to line, undo, several cursors and command list (F1). Files up to 2 MB.
 old.editor.new-file	open	Create a file	Name with folders creates and opens it.
-old.editor.readonly-note	open	Say why a file cannot be edited	The status bar gives the reason.
+old.editor.readonly-note	proven	Say why a file cannot be edited	The status bar gives the reason.
 old.editor.resize	open	Change the width of the file tree	A handle between tree and editor, also with the arrow keys.
 old.editor.save-conflict	open	Do not overwrite newer files	When the file changed meanwhile the editor offers Keep mine and Load latest.
 old.editor.search-contents	proven	Search in all files	Ctrl+Shift+F finds text in the project, grouped by file, and opens the line.
@@ -871,15 +871,15 @@ t3.files.breadcrumbs	open	Path with menus	Each part of the path opens a menu wit
 t3.files.browse	proven	Browse the files of a thread	Tree of the folder with icons; folders load when opened, ignored files are dimmed; the open folders are remembered.
 t3.files.conflict	open	Agent changed the file meanwhile	Both texts are kept and you choose: save yours or load the file.
 t3.files.copy-file	proven	Copy a file to the clipboard	Puts the file itself on the clipboard of the computer (desktop app), or its text.
-t3.files.dialog	open	Look at a file over the chat	A file link in the chat opens a dialog with 'Open in panel'; a setting opens the panel every time.
-t3.files.download	open	Save a file	Any file can be saved.
+t3.files.dialog	proven	Look at a file over the chat	A file link in the chat opens a dialog with 'Open in panel'; a setting opens the panel every time.
+t3.files.download	proven	Save a file	Any file can be saved.
 t3.files.drag	open	Drag a file into the message	Files and folders of the tree become mentions when dropped on the composer.
 t3.files.edit	proven	Edit a file	Editor with syntax colors in the panel; saves by itself.
-t3.files.find	open	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
-t3.files.line-links	open	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
-t3.files.live	open	Open file follows the disk	An open file and the tree change when an agent writes.
+t3.files.find	proven	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
+t3.files.line-links	proven	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
+t3.files.live	proven	Open file follows the disk	An open file and the tree change when an agent writes.
 t3.files.menu	proven	Menu of a file	Open in new tab, open preview, open with an editor, reveal, save, copy file, copy path or relative path, copy mention, add to chat.
-t3.files.outside	open	Read files outside the folder	Files elsewhere on the host open for reading only.
+t3.files.outside	proven	Read files outside the folder	Files elsewhere on the host open for reading only.
 t3.files.quick-open	open	Open a file by name	mod+p finds files with loose matching, up to 200 results from an index of 25,000 files.
 t3.files.search-contents	proven	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
 t3.files.tabs	proven	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
@@ -1337,23 +1337,23 @@ t3.pr-watch.working	dropped	Watched threads count as working	The thread stays in
 t3.previews.archive	proven	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
 t3.previews.audio-video	proven	Sound and video	Players with position; formats of the browser.
 t3.previews.code	proven	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
-t3.previews.draw-on-image	open	Draw on an image	Pen, arrow, text, eraser, colors and undo on an attached picture; the drawn copy is attached.
+t3.previews.draw-on-image	proven	Draw on an image	Pen, arrow, text, eraser, colors and undo on an attached picture; the drawn copy is attached.
 t3.previews.epub	proven	Books	EPUB with chapters, text size, sound and video; no books with copy protection.
-t3.previews.font	open	Fonts	Sample text in the font, up to 10 MB.
+t3.previews.font	proven	Fonts	Sample text in the font, up to 10 MB.
 t3.previews.html	proven	Rendered HTML	In a locked frame without access to the app, source view on a button; can open as a browser tab.
 t3.previews.html-render	proven	Agent shows a page in the thread	html_render puts a self-made page into the thread, html_preview lets the agent see it before as a picture; inline or wide, full screen, follows the theme.
 t3.previews.image	proven	Images with zoom	Fit, real size, zoom with buttons, wheel and pinch; up to 32 megapixels; HEIF and TIFF are decoded.
 t3.previews.json	proven	JSON made readable	Shown with indentation and colors, source on a button.
-t3.previews.large-remote	open	Load large files on request	Beyond the limit for remote machines 'Load anyway' asks first.
-t3.previews.markdown	open	Rendered Markdown	Rendered with images, links, tables, diagrams; source view on a button.
-t3.previews.mermaid	open	Diagram files	.mmd files as diagrams, source on a button; risky ones stay source.
+t3.previews.large-remote	proven	Load large files on request	Beyond the limit for remote machines 'Load anyway' asks first.
+t3.previews.markdown	proven	Rendered Markdown	Rendered with images, links, tables, diagrams; source view on a button.
+t3.previews.mermaid	proven	Diagram files	.mmd files as diagrams, source on a button; risky ones stay source.
 t3.previews.notebook	proven	Jupyter notebooks	Cells with saved outputs, version 4, up to 500 cells; never runs code.
 t3.previews.office	open	Word, Excel and PowerPoint	docx, xlsx, pptx and OpenDocument as pages, sheets and slides, up to 50 MB; 250,000 rows; password asked when locked.
 t3.previews.pdf	proven	PDF viewer	Own viewer with pages, zoom up to 3, fit width, search, links; 2,000 pages at most.
 t3.previews.rtf	proven	Rich text documents	RTF as text, up to 500 pages.
-t3.previews.sqlite	open	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
-t3.previews.svg	open	SVG as a picture	Shown as an image without running scripts, source on a button.
-t3.previews.table	open	CSV and TSV as table	Fast table with all rows, source on a button.
+t3.previews.sqlite	proven	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
+t3.previews.svg	proven	SVG as a picture	Shown as an image without running scripts, source on a button.
+t3.previews.table	proven	CSV and TSV as table	Fast table with all rows, source on a button.
 t3.project-settings.agent-access	proven	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
 t3.project-settings.auto-pull	proven	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
 t3.project-settings.default-model	open	Default model for each project	New threads of a project start with its own model and effort; a fallback model is used when the provider has no quota left.

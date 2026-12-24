@@ -137,7 +137,15 @@
       const save = el('a', { c: 'archive.download', class: 'btn', href: `${src}&inside=${encodeURIComponent(r.full)}&download=1` }, 'Download this file')
       try {
         if (r.size > 10 * 1024 * 1024) throw Error('Files in an archive open up to 10 MB. Download the archive.')
-        const bytes = await bytesOf(one, src, { inside: r.full, most: 11 * MB }), type = typeOf(r.name)
+        let bytes
+        try { bytes = await bytesOf(one, src, { inside: r.full, most: 11 * MB }) } catch (e) {
+          // A file with a password is unlocked in the browser. Every other problem is said here.
+          if (!name.toLowerCase().endsWith('.zip') || !window.ichorRichPreview?.open) throw e
+          box.dataset.kind = 'zip'
+          delete box.dataset.ready
+          return window.ichorRichPreview.open(box)
+        }
+        const type = typeOf(r.name)
         if (type) {
           const img = el('img', { src: await pictureFrom(bytes, type), alt: r.name })
           one.replaceChildren(el('div', { class: 'picture-box' }, img), save)
@@ -149,11 +157,6 @@
           await ichorEdit.show(part, text, r.name)
         }
       } catch (e) {
-        if (name.toLowerCase().endsWith('.zip') && window.ichorRichPreview?.open) {
-          box.dataset.kind = 'zip'
-          delete box.dataset.ready
-          return window.ichorRichPreview.open(box)
-        }
         one.replaceChildren(quiet(e.message, true), ...(r.size > 10 * 1024 * 1024 ? [] : [save]))
       }
     }
