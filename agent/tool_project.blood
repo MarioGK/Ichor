@@ -1,0 +1,23 @@
+/// A new project has a local origin on the worker. Its title is content, never a path.
+namespace agent
+
+pub fn tool_project(setup: Setup, id: str, title: str, base: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_id(id)?
+    check_branch(base)?
+    let home = "${setup.data}/origins"
+    let repo = "$home/$id.git"
+    let part = "$home/$id.part"
+    check_url(repo)?
+    make_folder(home)?
+    if has(repo) || has(part) { fail Refused { text: "The project folder is already in use." } }
+    make_folder(part)?
+    defer std.sys.Fs.remove_tree(part) catch { _ => () }
+    let _ = git(setup, part, ["init", "--quiet", "--initial-branch=$base"])?
+    name_author(setup, part)?
+    write_file("$part/README.md", "# $title\n")?
+    let _ = git(setup, part, ["add", "README.md"])?
+    let _ = git(setup, part, ["commit", "--quiet", "--no-gpg-sign", "-m", "Create project"])?
+    let _ = git(setup, home, ["clone", "--bare", "--quiet", "--", part.clone(), repo.clone()])?
+    let _ = git(setup, repo, ["config", "--remove-section", "remote.origin"])?
+    repo
+}

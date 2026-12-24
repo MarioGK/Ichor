@@ -403,7 +403,8 @@ pub fn runs_sleep(seconds: u64) -> bool needs { Drive } fails { Fault } {
 priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A subagent that Claude starts by itself is a thread that people can read")?
     let thread = queue_start(mut b, w, model, "Use the tool Agent once, in the foreground (run_in_background false), with subagent_type general-purpose, the description \"Say three words\" and this prompt: \"Run the shell command: echo inner-7319 && sleep 8. Then reply with exactly: one two three\". When it is done, reply only with the word HARVEST.")?
-    queue_later(mut b, "Subagent of Claude", "#turns .about")?
+    queue_until(mut b, "Claude starts a helper or reports its quota", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Claude')) || document.body.innerText.includes('Claude has reached its limit')")?
+    if b.sees("Claude has reached its limit")? { fail Fault.Missing("Claude Haiku has reached its quota. Native background commands need this provider.") }
     b.see("Say three words", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.click_for("about.open", .Page("/t/th_he"))?
@@ -560,7 +561,8 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Use task_status with the task id of Chooser. Leave its question open for me. Reply only PENDING47. When the child sends the result, reply only NUMBER= and the number.")?
     queue_later(mut b, "PENDING47", "#turns .it .md")?
     queue_tool(mut b, "task status", "Which number?")?
-    b.pick("asks.option", "7", .Gone("Which number?"))?
+    b.pick("asks.option", "7", .Sends("/pick/"))?
+    b.gone("Which number?", "#asks")?
     queue_says(mut b, "NUMBER=7")?
     queue_send(mut b, "Use cancel_task on the finished Chooser, then read its result again with task_status using its id. Reply only RETAINED47.")?
     queue_says(mut b, "RETAINED47")?
@@ -801,6 +803,19 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/p")?
     b.gone("Apples", "project.open")?
     if (std.sys.Fs.read_text("$original/variety.txt") ?? "").trim() != "CORTLAND" { fail Fault.Wrong("Archiving removed a checkout.") }
+    b.step("A title alone creates a repository with a first commit on the worker")?
+    b.open(manager)?
+    queue_send(mut b, "Use tool_call for manage_project, action create with name New orchard and no other fields. Then list_projects. Reply only ROOTED47.")?
+    queue_says(mut b, "ROOTED47")?
+    queue_tool(mut b, "list projects", "New orchard  (main)")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "New orchard", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Read README.md and reply only with its heading.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    queue_says(mut b, "New orchard")?
+    let tree = agent_tree(w, b.read("location.pathname.split('/').at(-1)")?)?
+    if agent_git(w, tree, ["show", "origin/main:README.md"])?.trim() != "# New orchard" { fail Fault.Wrong("Missing initial commit on main.") }
     b.proves("t3.tools.projects")
     b.open(thread)?
 

@@ -204,6 +204,7 @@ pub struct World {
     pub agents_moved: Set<str> = Set.new(),
     /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.
     pub tool_waits: Map<str, ToolWait> = Map.new(),
+    pub new_projects: Map<str, ManageProject> = Map.new(),
     pub tool_wait: str = "",
     /// Inherited by work started during this request, under the world lock.
     pub tool_session: str = "",

@@ -24,6 +24,9 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Thread management")
     let manage = try tool_conversations(mut b, w, model)
     b.end_feature(move manage)
+    b.feature("Thread transfers")
+    let transfers = try tool_transfers(mut b, w, model)
+    b.end_feature(move transfers)
     b.feature("Worker capabilities")
     let worker = try tool_worker_steps(mut b, w, model)
     b.end_feature(move worker)
@@ -195,6 +198,29 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     tool_heard(mut b, "This thread will settle")?
     b.wait_for("the controller settled and the other thread is open again", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side [data-thread=\"'+location.pathname.split('/').pop()+'\"]')")?
     b.proves("t3.tools.thread-organize")
+}
+
+priv fn tool_transfers(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A fork starts idle at the chosen message and returns its findings to the source")?
+    let source = queue_start(mut b, w, model, "The fruit is LYCHEE47. Reply only SEED47.")?
+    queue_says(mut b, "SEED47")?
+    queue_send(mut b, "Call thread_transfer action fork with message 1 and title Fruit copy. Call thread_transfer action status. Reply only COPIED47.")?
+    queue_says(mut b, "COPIED47")?
+    tool_heard(mut b, "Fruit copy\" after message 1, not merged back")?
+    b.pick("side.thread", "Fruit copy", .Text("Forked from conversation"))?
+    let copy = b.read("location.pathname.split('/').at(-1)")?
+    b.see("LYCHEE47", "#turns .mine")?
+    b.gone("SEED47", "#turns .it .md")?
+    b.wait_for("the copy is idle", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    queue_send(mut b, "The variety code is MARIGOLD93. Reply only OBSERVED47.")?
+    queue_says(mut b, "OBSERVED47")?
+    b.open(source)?
+    queue_send(mut b, "Call thread_transfer with action merge_back and thread $copy. Check with thread_transfer action status. Reply only MERGED47.")?
+    queue_says(mut b, "MERGED47")?
+    tool_heard(mut b, "Fruit copy\" after message 1, merged back")?
+    queue_send(mut b, "Without tools, reply with just the variety code the fork was given.")?
+    queue_says(mut b, "MARIGOLD93")?
+    b.proves("t3.tools.thread-transfer")
 }
 
 priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {

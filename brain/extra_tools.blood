@@ -6,7 +6,9 @@ namespace brain
 pub struct ManageProject {
     @kit.Args(required: true, choices: "read|create|clone|update|remove") pub action: str = "",
     @kit.Args(about: "Id or name; defaults to this project") pub project: str = "",
-    pub name: str = "", pub url: str = "", pub base: str = "", pub setup: str = "",
+    pub name: str = "",
+    @kit.Args(about: "Git address or repository folder. Omit on create to start a repository on this worker.") pub url: str = "",
+    pub base: str = "", pub setup: str = "",
     @kit.Args(about: "Required to remove a nonempty project") pub force: bool = false,
 }
 
@@ -108,6 +110,19 @@ priv fn World.tool_forget_link(mut w: World, by: Caller, a: ForgetLink) -> Resul
 
 priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Result<str, str> needs { Change } {
     let create = a.action == "create" || a.action == "clone"
+    if a.action == "create" && a.url.trim().is_empty() {
+        if a.name.trim().is_empty() || a.name.len() > 200 { return .Err("Give a project title of up to 200 bytes.") }
+        let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
+        if !w.turn_rights(turn, by.thread).contains("git.write") { return .Err("Creating a repository needs Git access.") }
+        if !w.reachable(by.thread.host) { return .Err("The worker is offline.") }
+        let id = new_id("repo")
+        let base = if a.base.is_empty() { "main" } else { a.base.clone() }
+        w.new_projects.insert(id.clone(), a.clone())
+        w.connecting.open.insert(id.clone(), by.turn.clone())
+        w.look(by.thread.host, .Packs, .Agent(.NewProject { id: id.clone(), title: a.name.trim(), base }), "project-tool:$id")
+        w.tool_wait = id
+        return .Ok("")
+    }
     let id = if create { "" } else { w.project_named(by.thread, if a.project.is_empty() { by.thread.project } else { a.project })? }
     let p = w.projects.rows.get_cloned(id) ?? Project { id: "" }
     if a.action == "read" { return .Ok(w.mask("${p.id}: ${p.name}, ${p.url}, base ${p.base}\nSetup: ${p.setup}")) }
@@ -118,8 +133,28 @@ priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Resu
     let fields: Vec<(str, str)> = [("name", if a.name.is_empty() { p.name.clone() } else { a.name.clone() }), ("url", if a.url.is_empty() { p.url.clone() } else { a.url.clone() }), ("base", if a.base.is_empty() { p.base.clone() } else { a.base.clone() }), ("setup", if a.setup.is_empty() { p.setup.clone() } else { a.setup.clone() }), ("mode", w.pref(.Project(id.clone()), "permission.mode"))]
     fields.push(("protected", w.pref(.Project(id.clone()), PROTECTED_PREF)))
     let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
-    let q = Req { user, session: w.tool_session.clone(), workspace: by.thread.workspace.clone(), path: if create { ["p"] } else if a.action == "remove" { ["p", id, "archive"] } else { ["p", id, "save"] }, sent: fields, query: [] }
+    let q = Req { user, session: w.tool_session.clone(), workspace: by.thread.workspace.clone(), path: if create { ["p"] } else if a.action == "remove" { ["p", id, "archive"] } else { ["p", id] }, sent: fields, query: [] }
     match w.act(q) { .Go(url) => .Ok("Saved: $url"), .Wrong { message, .. } | .Refused(message) | .Say(message) => .Err(message.clone()), _ => .Err("No project changed.") }
+}
+
+pub fn World.project_initialized(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = split_part(part).1
+    let .Some(a) = w.new_projects.remove(id) else { return }
+    let .Some(turn) = w.connecting.open.remove(id) else { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
+    if t.turn != turn { return }
+    if !answer.error.is_empty() { w.finish_pull_call(id, turn, false, answer.error); return }
+    let by = Caller { thread: t, turn: turn.clone() }
+    if !answer.text.starts_with("/") || !answer.text.ends_with("/origins/$id.git") || w.allowed_tools(by, [ManageProject.entry()]).is_empty() {
+        w.finish_pull_call(id, turn, false, "Could not register this repository.")
+        return
+    }
+    let previous = std.mem.replace(mut w.tool_session, x.tool_session.clone())
+    let result = w.manage_project(by, ManageProject { url: answer.text.clone(), ..a })
+    w.tool_session = previous
+    match result { .Ok(text) => w.finish_pull_call(id, turn, true, text), .Err(why) => w.finish_pull_call(id, turn, false, why) }
 }
 
 priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) -> Result<str, str> needs { Change } {

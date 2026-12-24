@@ -135,6 +135,7 @@ pub enum AgentTask {
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
     /// Prepare a local file for a message without sending its bytes through the brain.
     StageAttachment { thread: str, file: str, name: str, path: str },
+    NewProject { id: str, title: str, base: str },
     Worktree { thread: str, branch: str = "", base: str = "" },
     Otlp { signal: str, endpoint: str, probe: bool = false },
     CleanStorage { captures: u64, logs: u64, manual: bool },

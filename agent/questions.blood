@@ -13,6 +13,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.ArchiveFiles { id, recipient }) { return archive_files(setup, id, recipient)? }
     if what is .Park { return park(setup, place)? }
     if what is .Agent(.Workflow { token, data }) { return workflow_call(token, data)? }
+    if what is .Agent(.NewProject { id, title, base }) { return tool_project(setup, id, title, base)? }
     if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }
     if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }
     if what is .Left { luggage } { return std.json.encode(left_behind(setup, place, luggage)?) }

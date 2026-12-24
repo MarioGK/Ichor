@@ -243,7 +243,13 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
     b.fill("links.list", again)?
     b.click_for("links.add", .Text("· Read only ·"))?
     b.open("${other.origin}/settings/links")?
-    b.wait_for("every session of a link ends", "(async () => { for (const e of [...document.querySelectorAll('[data-c=\"links.end\"]')]) { const to = e.getAttribute('data-on:click').match(/@post\\(\"([^\"]+)/)[1]; await (await fetch(to, { method: 'POST', body: new URLSearchParams() })).text() } return true })()")?
+    let count = "document.querySelectorAll('[data-c=\"links.end\"]').length"
+    b.wait_for("a session is listed", "$count > 0")?
+    let sessions = std.num.parse_u64(b.read("String($count)")?) ?? 0
+    for i in 0..sessions {
+        b.click_and_answer("links.end", true, .Sends("/settings/links/end/"))?
+        b.wait_for("the revoked session disappears", "$count === ${sessions - i - 1}")?
+    }
     b.wait_for("nobody is let in", "!document.querySelector('[data-c=\"links.end\"]')")?
     b.open("${w.origin}/settings/links")?
     b.click_for("links.renew", .Text("Expired"))?
