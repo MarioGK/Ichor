@@ -155,15 +155,15 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.see("Paint the lighthouse", "#turns .mine")?
     b.gone("A new beginning", "#turns .mine")?
 
-    b.step("Commands of the old Noe: a mission with this text, and the servers")?
+    b.step("Commands of the old Noe: a quest with this text, and the servers")?
     b.fill("composer.text", "Repair the pier /")?
     composer_clear(mut b)?
     b.fill("composer.text", "/fleet")?
     b.pick("composer.command", "/fleet", .Page("/settings/servers"))?
     b.open(thread)?
-    b.fill("composer.text", "/miss")?
-    b.pick("composer.command", "/mission", .Page("panel=missions"))?
-    b.wait_for("the mission can be written", "document.querySelector('#panel [data-c=\"panel-missions.goal\"]')")?
+    b.fill("composer.text", "/que")?
+    b.pick("composer.command", "/quest", .Page("panel=missions"))?
+    b.wait_for("the quest can be written", "document.querySelector('#panel [data-c=\"panel-missions.goal\"]')")?
     close_panel(mut b)?
     b.proves("old.composer.slash")
 

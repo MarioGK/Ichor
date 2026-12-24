@@ -23,7 +23,7 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
     w.forget_abandoned()
     let thread = q.at(1)
     let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), workspace: q.workspace.clone(), provider: w.default_model(q.workspace).0 }
-    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a bot and a project of this workspace.") }
+    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a god and a repository of this workspace.") }
     if thread == "new" {
         thread = q.field("thread")
         // The rest of files whose sending was interrupted go to the same place.
@@ -121,7 +121,7 @@ pub fn World.thread_for_files(w: World, mut n: NewThread, files: Vec<File>) -> O
         .Some(b) => b.host == host
         .None => match w.hosts.find(host) { .Some(h) => h.role == .Workers, .None => false }
     }
-    if !fits { return .Some("The bot or server changed. Attach the files again.") }
+    if !fits { return .Some("The god or server changed. Attach the files again.") }
     n.id = files[0].thread.clone()
     n.host = files[0].host.clone()
     .None

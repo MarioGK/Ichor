@@ -56,7 +56,7 @@
   }
   noe.slash.stash = () => noe.stash()
   // The rest of the text is what the mission is about.
-  noe.slash.mission = async form => {
+  noe.slash.quest = async form => {
     const text = noe.composer.plain(field(form).value).trim()
     await noe.visit('?panel=missions')
     const goal = document.querySelector('#panel [data-c="panel-missions.goal"]')
