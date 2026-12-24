@@ -149,11 +149,11 @@ priv fn reading_find(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.wait_for("the bar has the keys", "document.activeElement?.dataset.c === 'find.text'")?
     b.fill("find.text", "NEEDLE")?
     b.see("2 of 2", "#find-bar")?
-    b.wait_for("the folded message opened and the word is marked in view", "(() => { const r = [...CSS.highlights.get('found-now')][0]?.getBoundingClientRect(), v = $READING_BOX.getBoundingClientRect(); return document.querySelector('#i-it_reading_40').hasAttribute('data-whole') && r && r.top > v.top && r.bottom < v.bottom })()")?
+    b.wait_for("the folded message opened and the word is marked in view", "(() => { const r = [...(CSS.highlights.get('found-now') ?? [])][0]?.getBoundingClientRect(), v = $READING_BOX.getBoundingClientRect(); return document.querySelector('#i-it_reading_40').hasAttribute('data-whole') && r && r.top > v.top && r.bottom < v.bottom })()")?
     b.look("find")?
     b.press("Enter")?
     b.see("1 of 2", "#find-bar")?
-    b.wait_for("an old turn came, with the word that is partly bold", "(() => { const r = [...CSS.highlights.get('found-now')][0]; return r?.toString() === 'needle' && document.querySelector('#i-it_reading_3').contains(r.startContainer) })()")?
+    b.wait_for("an old turn came, with the word that is partly bold", "(() => { const r = [...(CSS.highlights.get('found-now') ?? [])][0]; return r?.toString() === 'needle' && document.querySelector('#i-it_reading_3').contains(r.startContainer) })()")?
     b.press("Shift+Enter")?
     b.see("2 of 2", "#find-bar")?
     b.click_for("find.next", .Text("1 of 2"))?
@@ -280,12 +280,12 @@ priv fn reading_follow(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.step("At its end the thread follows the text, and lets go when somebody scrolls up")?
     b.open(thread)?
     let usual = b.patience_ms
-    b.click("thread.end")?
+    b.wait_for("somebody goes to the end", "($READING_BOX.scrollTop = 1e9, new Promise(r => setTimeout(() => r(true), 100)))")?
     b.fill("composer.text", "Count from 1 to 150 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 60_000
     b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 400")?
-    b.click("thread.end")?
+    b.wait_for("somebody goes to the end", "($READING_BOX.scrollTop = 1e9, new Promise(r => setTimeout(() => r(true), 100)))")?
     b.wait_for("the end moves on and stays in view", "(async () => { const b = $READING_BOX, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 100; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollHeight >= h + 100 && $READING_END })()")?
     b.wait_for("after scrolling up the place stays", "(async () => { const b = $READING_BOX; b.scrollTop -= 600; await new Promise(r => setTimeout(r, 100)); const at = b.scrollTop, h = b.scrollHeight; for (let i = 0; i < 100 && b.scrollHeight < h + 60; i++) await new Promise(r => setTimeout(r, 50)); return b.scrollTop === at })()")?
     b.patience_ms = usual
@@ -340,15 +340,16 @@ priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault 
 priv fn reading_marked(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Marked words are copied or quoted")?
     b.open(thread)?
-    let mark = "(() => { const e = [...document.querySelectorAll('#turns .it .md p')].find(p => p.innerText === 'Finale'); e.scrollIntoView({block: 'center'}); return new Promise(done => setTimeout(() => { getSelection().selectAllChildren(e); document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); setTimeout(() => done(document.querySelector('#marked').checkVisibility()), 50) }, 200)) })()"
+    let mark = "(() => { const e = [...document.querySelectorAll('#turns .it .md p')].find(p => p.innerText === 'Finale'); e.scrollIntoView({block: 'center'}); return new Promise(done => setTimeout(() => { getSelection().selectAllChildren(e); document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); setTimeout(() => done(!!document.querySelector('#sel-toolbar')?.checkVisibility()), 50) }, 200)) })()"
     b.wait_for("a small bar at the words", mark)?
     b.look("marked-words")?
     b.wait_for("the bar once more", mark)?
-    b.click_for("marked.copy", .Text("Copied"))?
+    b.click_for("selection.copy", .Text("Copied."))?
     b.wait_for("on the clipboard", "(async () => (await navigator.clipboard.readText()) === 'Finale')()")?
     b.wait_for("the bar once more", mark)?
-    b.click("marked.quote")?
-    if !b.value("composer.text")?.starts_with("> Finale\n\n") { fail Fault.Wrong("the quote is not in the draft: ${b.value("composer.text")?}") }
+    b.click_for("selection.cite", .Text("Enter saves"))?
+    b.click("quote.cancel")?
+    b.wait_for("the quotation is in the draft", "document.querySelector('#composer .chp[data-kind=cite]')?.innerText.includes('Finale')")?
     b.fill("composer.text", "")?
     b.proves("old.chat.quote")
 }

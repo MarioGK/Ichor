@@ -14,7 +14,7 @@ pub fn agents_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     w.seed(agent_seeds(model))?
     w.start_brain()?
     b.open("${w.origin}/fleet")?
-    b.wait_for("both servers are connected again", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("both servers are connected again", "document.querySelector('#fleet')?.innerText.includes('2 of 2')")?
     b.end_feature(.Ok(()))
 
     b.feature("The page with every agent")

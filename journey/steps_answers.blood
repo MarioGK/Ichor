@@ -100,7 +100,7 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
 priv fn answers_stopped(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("An answer that was stopped says so, and new messages are counted for whoever reads further up")?
     let usual = b.patience_ms
-    let _ = render_ask(mut b, model, "Count from 1 to 400 in words, each on a line of its own. Begin at once and use no tool.")?
+    let _ = render_ask(mut b, model, "Count from 1 to 400 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.patience_ms = 60_000
     b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 500")?
     b.patience_ms = usual
@@ -149,7 +149,7 @@ priv fn answers_edit(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("message.edit", .Text("Edit in the composer"))?
     b.look("message-edit")?
     b.click_for("message.compose", .Page("draft=1"))?
-    b.gone("Starter", "#turns")?
+    b.gone("Starter", "#turns .turn")?
     if b.value("composer.text")?.trim() != "Reply with only the word Starter." { fail Fault.Wrong("the composer has ${b.value("composer.text")?}") }
     b.see("menu.txt", ".draft-files")?
     b.click_for("composer.drop-file", .Gone("menu.txt"))?
@@ -165,6 +165,8 @@ priv fn answers_edit(mut b: Browser, w: World, model: str) needs { Drive } fails
 
 priv fn answers_aloud(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("The browser reads an answer aloud and stops again")?
+    b.wait_for("the voices of the browser are known", "new Promise(r => setTimeout(() => r(true), 1500))")?
+    if b.read("String(speechSynthesis.getVoices().length)")? == "0" { fail Fault.Missing("The browser of this machine has no voice, so nothing can be read aloud here.") }
     let _ = render_ask(mut b, model, "Reply with one sentence of about twenty words on a kettle. Use no tool.")?
     render_wait_end(mut b)?
     b.wait_for("the menu of the first answer", "(document.querySelector('#turns .it [data-c=\"message.more\"]').click(), true)")?

@@ -112,8 +112,7 @@ priv fn World.older_turns(w: World, t: Thread, before: str) -> Reply needs { std
     .Draw(h.finish().into_str())
 }
 
-/// The parts of a thread that only the script uses: the bar to find something, the way back to the end, and what a person
-/// can do with marked words. They are hidden until they are needed.
+/// The parts of a thread that only the script uses: the bar to find something and the way back to the end. They are hidden until they are needed.
 pub fn follow_parts(mut h: http.HtmlBuf) {
     kit.open(mut h, "div", [("id", "find-bar"), ("class", "find-bar"), ("role", "search"), ("hidden", "")])
     kit.open(mut h, "input", [("type", "search"), ("data-c", "find.text"), ("name", "find"), ("maxlength", "200"), ("placeholder", "Find in this thread"), ("aria-label", "Find in this thread"), ("autocomplete", "off")])
@@ -121,10 +120,6 @@ pub fn follow_parts(mut h: http.HtmlBuf) {
     kit.button(mut h, "find.previous", "Place before", "send", .Icon, .Here("noe.thread.step(-1)"))
     kit.button(mut h, "find.next", "Next place", "down", .Icon, .Here("noe.thread.step(1)"))
     kit.button(mut h, "find.close", "Close", "x", .Icon, .Here("noe.thread.close()"))
-    kit.end(mut h)
-    kit.open(mut h, "div", [("id", "marked"), ("class", "marked"), ("hidden", "")])
-    kit.button(mut h, "marked.copy", "Copy", "", .Ghost, .Here("noe.thread.copy()"))
-    kit.button(mut h, "marked.quote", "Quote", "", .Ghost, .Here("noe.thread.quote()"))
     kit.end(mut h)
 }
 

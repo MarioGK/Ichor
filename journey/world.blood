@@ -324,6 +324,14 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
     if w.origin.is_empty() { w.origin = "http://127.0.0.1:${free_port()?}" }
     let port = (try std.num.parse_u64(w.origin[17..])).ok() ?? 0
     let env = w.env("brain")?
+    // What the journey wrote itself has a bookmark. With it the brain does not read from a copy that is behind.
+    let bookmark = "${w.folder}/seed/bookmark"
+    let mark = std.sys.Fs.read_text(bookmark) ?? ""
+    if !mark.is_empty() {
+        make_folder("${w.folder}/brain/data/db")?
+        std.sys.write_text("${w.folder}/brain/data/db/bookmark", mark) catch { _ => fail Fault.Wrong("the bookmark of the database cannot be written") }
+        std.sys.Fs.remove(bookmark) catch { _ => fail Fault.Wrong("$bookmark cannot be removed") }
+    }
     for line in [
         "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
         "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",

@@ -307,7 +307,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = b.open_requests.remove(p.str_or("requestId", "")?) ?? "a request"
             let why = p.str_or("errorText", "")?
             // The browser itself ends requests when it leaves a page.
-            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline && !b.away {
+            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline && !b.away && !foreign_icon(line) {
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
@@ -1138,3 +1138,6 @@ pub fn Browser.pinch(mut b: Browser, css: str, from: f64, to: f64) needs { Drive
     b.settle()?
     b.check()?
 }
+
+/// The icon of another site beside a link. A site without one gets a globe, so a failure is nothing wrong.
+priv fn foreign_icon(line: str) -> bool { line.ends_with("/favicon.ico") && line.contains("https://") }

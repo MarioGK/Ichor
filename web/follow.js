@@ -1,6 +1,6 @@
 'use strict'
 // Moving in a thread: staying at its end while text arrives, coming back to where somebody was, older turns while they scroll
-// up, finding words, and what to do with marked words. Going from message to message is in `moving.js`. `noe.js` starts this before the first picture.
+// up, and finding words. What to do with marked words is in `views.js` and `quotes.js`. Going from message to message is in `moving.js`. `noe.js` starts this before the first picture.
 {
   const byId = id => document.getElementById(id)
   const root = document.documentElement
@@ -296,35 +296,6 @@
     e.preventDefault()
   })
 
-  // --- Marked words ---
-
-  let marked = ''
-  function look() {
-    const box = byId('marked'), chosen = getSelection()
-    if (!box) return
-    const range = chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null
-    const near = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement)
-    if (!near?.closest('#scroll') || near.closest('.msg-acts, button')) { box.hidden = true; return }
-    marked = noe.chat.markdown(range.cloneContents()) || chosen.toString()
-    const r = range.getBoundingClientRect(), view = byId('scroll').getBoundingClientRect()
-    if (!marked.trim() || r.bottom < view.top || r.top > view.bottom) { box.hidden = true; return }
-    box.hidden = false
-    box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, r.left + r.width / 2 - box.offsetWidth / 2))}px`
-    box.style.top = `${r.top - 44 > view.top ? r.top - 44 : Math.min(view.bottom - 44, r.bottom + 8)}px`
-  }
-  document.addEventListener('pointerup', () => setTimeout(look))
-  document.addEventListener('keyup', e => { if (e.shiftKey || e.key === 'Shift') look() })
-  document.addEventListener('selectionchange', () => { if (getSelection().isCollapsed && byId('marked')) byId('marked').hidden = true })
-  document.addEventListener('scroll', () => { if (byId('marked')) byId('marked').hidden = true }, true)
-  // A click on the bar must not take the marks away.
-  document.addEventListener('pointerdown', e => { if (e.target.closest?.('#marked')) e.preventDefault() }, true)
-  async function quote() {
-    await noe.commands.cite()
-    byId('marked').hidden = true
-    getSelection().removeAllRanges()
-    document.querySelector('#composer [name=text]')?.focus({ preventScroll: true })
-  }
-
   // --- A new thread ---
 
   document.addEventListener('click', e => {
@@ -337,8 +308,7 @@
   })
 
   noe.thread = {
-    older, step, close: closeFind, quote,
-    copy: async () => { await navigator.clipboard.writeText(marked); byId('marked').hidden = true; noe.chat.toast('Copied') },
+    older, step, close: closeFind,
     full: button => {
       const el = button.closest('article'), whole = el.toggleAttribute('data-whole')
       button.firstElementChild.textContent = whole ? 'Show less' : 'Show full message'

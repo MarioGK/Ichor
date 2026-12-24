@@ -35,7 +35,7 @@
     if (!thread) return
     const named = /\.[A-Za-z0-9]{1,8}$/.test(label) && !/^\/|\.\./.test(label), name = named ? label : `snippet.${ENDING[label.toLowerCase()] ?? (/^[a-z0-9]{1,8}$/i.test(label) ? label.toLowerCase() : 'txt')}`
     // When it is there already, this says so and changes nothing.
-    await send(`/shelf/t/${thread}/file?path=`, { name }).catch(() => null)
+    await send(`/shelf/t/${thread}/file?path=`, { name }).then(answer => answer.text()).catch(() => null)
     await noe.visit(`/t/${thread}?panel=files&mode=edit&path=${encodeURIComponent(name)}`)
     for (let i = 0; i < 100; i++) {
       const area = document.querySelector('#panel .cm-content[data-c="files.text"]')

@@ -641,6 +641,12 @@
       box.want = r.tab
       box.wantId = r.id
       sync(box)
+      // The live connection of a drawer that has just opened can begin after the new terminal was drawn. Then it is asked for again.
+      setTimeout(async () => {
+        if (box.want !== r.tab || !box.isConnected || !box.closest('#drawer')) return
+        document.getElementById('drawer').remove()
+        await drawer(true)
+      }, 1500)
     } catch (e) { toast(e.message) }
   }
   function mayClose(list) {

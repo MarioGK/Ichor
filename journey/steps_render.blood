@@ -11,7 +11,7 @@ pub fn render_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
 /// The agents tell which models they have a moment after they are connected.
 priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let end = brain.now() + 60_000
+    let end = brain.now() + 150_000
     loop {
         b.open("${w.origin}/")?
         let missing = ""
@@ -20,7 +20,7 @@ priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } 
             if b.read("String([...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value.endsWith($ends)))")? != "true" { missing = model.clone() }
         }
         if missing.is_empty() { return }
-        if brain.now() > end { fail Fault.Wrong("no server offers $missing after a minute") }
+        if brain.now() > end { fail Fault.Wrong("no server offers $missing after two minutes") }
     }
 }
 

@@ -60,7 +60,7 @@ pub fn search_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 /// Stops or starts new turns on the server for work, and waits until its button says `then`.
 priv fn pause_worker(mut b: Browser, w: World, then: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/fleet")?
-    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("both agents connected", "document.querySelector('#fleet')?.innerText.includes('2 of 2')")?
     b.pick("fleet.pause", "Work server", .Sends("/pause"))?
     b.wait_for("the button of the server to say $then", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Work server') && e.innerText.includes('$then'))")?
 }

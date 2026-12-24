@@ -119,6 +119,12 @@
     place.append(box)
   }
 
+  // What a thread does from its menu shows in the thread, so the menu makes room.
+  document.addEventListener('click', e => {
+    const item = e.target.closest?.('#thread-menu .item')
+    if (item?.getAttribute('data-on:click')?.includes('@post')) setTimeout(() => document.getElementById('thread-menu')?.hidePopover())
+  })
+
   // --- Messages ---
 
   let picked = null

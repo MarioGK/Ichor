@@ -1,6 +1,6 @@
-/* Moving in a thread: the bar to find something, the way to the end, marked words, long messages. */
+/* Moving in a thread: the bar to find something, the way to the end, long messages. */
 .find-bar { position: absolute; top: 60px; right: 22px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); box-shadow: 0 8px 28px var(--shade-soft); max-width: calc(100% - 32px); }
-.find-bar[hidden], .marked[hidden], .to-end[hidden] { display: none; }
+.find-bar[hidden], .to-end[hidden] { display: none; }
 .find-bar input { width: 220px; min-width: 0; border: 0; background: none; padding: 4px 0; }
 .find-bar .num { min-width: 44px; text-align: right; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .find-page { outline: 2px solid var(--ask); outline-offset: 4px; border-radius: 6px; }
@@ -9,8 +9,6 @@
 .to-end.needs { color: var(--ask); border-color: color-mix(in srgb, var(--ask) 40%, var(--bg)); }
 .thread-foot { position: relative; }
 .scroll.anchored > .turns:last-of-type > .turn:last-child { min-height: var(--view); align-content: start; }
-.marked { position: fixed; z-index: 20; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--card); box-shadow: 0 8px 28px var(--shade-soft); }
-.marked .btn { height: 28px; padding: 0 10px; font-size: 13px; }
 /* Whole lines, with a sign that there is more. */
 .mine.long:not([data-whole]) > .md { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; max-height: 176px; overflow: hidden; mask-image: linear-gradient(to top, #0004, #000 60px); }
 /* On a phone the way to the end has a row of its own, so that it never lies on the buttons of a message. */

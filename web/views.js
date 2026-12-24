@@ -126,7 +126,21 @@
       toolbar.hidden = true
       if (text) noe.cite()
     }
-    toolbar.append(ask, cite)
+    const copy = document.createElement('button')
+    copy.type = 'button'
+    copy.className = 'btn ghost'
+    copy.dataset.c = 'selection.copy'
+    copy.textContent = 'Copy'
+    copy.onmousedown = e => e.preventDefault()
+    // As Markdown, like Ctrl+C in a message.
+    copy.onclick = async () => {
+      const range = getSelection()?.rangeCount ? getSelection().getRangeAt(0) : null
+      toolbar.hidden = true
+      if (!range) return
+      await navigator.clipboard.writeText(noe.chat.markdown(range.cloneContents()).trim() || range.toString())
+      noe.chat.toast('Copied.')
+    }
+    toolbar.append(copy, ask, cite)
     document.body.append(toolbar)
     return toolbar
   }
@@ -144,15 +158,17 @@
     }
     const range = sel.getRangeAt(0)
     const node = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement
-    const answer = node?.closest?.('#main article.it')
+    const said = node?.closest?.('#main article.it, #main article.mine'), answer = said?.matches('.it')
     const text = sel.toString().trim()
-    if (!answer || !text) {
+    if (!said || !text) {
       if (toolbar) toolbar.hidden = true
       return
     }
     const bar = ensureToolbar()
     const rect = range.getBoundingClientRect()
     bar.hidden = false
+    // Only an answer is cited or asked about.
+    for (const name of ['side-chat', 'cite']) bar.querySelector(`[data-c="selection.${name}"]`).hidden = !answer
     bar.style.left = Math.max(8, Math.min(rect.left, innerWidth - bar.offsetWidth - 8)) + 'px'
     bar.style.top = Math.max(8, rect.top - bar.offsetHeight - 8) + 'px'
   }

@@ -152,7 +152,7 @@ priv fn links_threads(mut b: Browser, thread: str, other: str) needs { Drive } f
     b.wait_for("its state and a card with more", "$chip.querySelector('.dot') && /ago|just now/.test($chip.title)")?
     b.wait_for("a click opens it in this window", "($chip.click(), true)")?
     b.see("Harbour", "#turns .it .md")?
-    if b.where()?.split("?")[0] != other { fail Fault.Wrong("the link opened ${b.where()?} and not $other") }
+    b.wait_for("it is that thread", "location.origin + location.pathname === ${std.json.encode(other.split("?")[0])}")?
     b.proves("t3.markdown.link-threads")
     b.proves("t3.markdown.link-external")
 }
@@ -192,6 +192,7 @@ pub fn links_pulls(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.open("${w.origin}/p")?
     b.fill("project.name", "Hello")?
     b.fill("project.url", "https://github.com/octocat/Hello-World")?
+    b.fill("project.base", "master")?
     b.click_for("project.save", .Page("/p/pr_"))?
     tools_model(mut b, model)?
     b.fill("composer.text", "Reply with exactly this one line and nothing else, without a code block: Look at #1, https://github.com/octocat/Hello-World/pull/1 and https://github.com/cli/cli/issues/212 now.")?
