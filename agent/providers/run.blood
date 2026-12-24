@@ -84,6 +84,22 @@ fn field(v: std.json.Value, path: str) -> std.json.Value {
 }
 fn word(v: std.json.Value, path: str) -> str { field(v, path).as_str() ?? "" }
 fn count(v: std.json.Value, path: str) -> u64 { field(v, path).as_u64() ?? 0 }
+/// The answer of a tool for people. Programs give it as a text or as a list of parts. Pictures are kept beside it, see
+/// `media_viewed_from_content`, and a part that nobody knows stays as it is.
+fn answer_text(v: std.json.Value) -> str {
+    if !v.is_array() { return rendered(v) }
+    let parts: Vec<str> = []
+    for i in 0..v.len() {
+        let p = v.at(i) ?? .Null
+        match word(p, "type") {
+            "text" => parts.push(word(p, "text"))
+            "image" => {}
+            "tool_reference" => parts.push(word(p, "tool_name"))
+            _ => parts.push(rendered(p))
+        }
+    }
+    std.text.join(parts, "\n")
+}
 fn rendered(v: std.json.Value) -> str {
     if v.is_null() { return "" }
     v.as_str() ?? v.encode()

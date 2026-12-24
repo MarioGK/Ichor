@@ -92,7 +92,7 @@ fn claude_whole(output: str) -> str needs { std.sys.Fs } {
 fn Live.claude_result(mut l: Live, id: str, b: std.json.Value, patch: str) needs { Report, std.sys.Clock, std.sys.Fs } {
     let failed = field(b, "is_error").as_bool() ?? false
     let ran = match l.calls.get_view(id) { .Some(c) => c.kind == .Command, .None => false }
-    let (exit, output) = if ran { claude_exit(rendered(field(b, "content")), failed) } else { (Option<i64>.None, rendered(field(b, "content"))) }
+    let (exit, output) = if ran { claude_exit(answer_text(field(b, "content")), failed) } else { (Option<i64>.None, answer_text(field(b, "content"))) }
     if ran { output = claude_whole(output) }
     let imgs = media_viewed_from_content(field(b, "content"))
     l.complete_with(id, if patch != "" { patch } else { output }, failed, exit, imgs)

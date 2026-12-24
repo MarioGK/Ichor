@@ -114,7 +114,7 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
     let title = word(item, "tool")
     if title == "" { title = ty.clone() }
     let input = field(item, "arguments")
-    let output = rendered(field(item, "result"))
+    let output = if field(item, "result.content").is_array() { answer_text(field(item, "result.content")) } else { rendered(field(item, "result")) }
     if ty == "commandExecution" {
         input = field(item, "command")
         output = word(item, "aggregatedOutput")
