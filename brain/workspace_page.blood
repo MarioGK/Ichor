@@ -279,11 +279,12 @@ priv fn and_list(names: Vec<str>) -> str {
     out
 }
 
-/// The one choice in the form for a new workspace, only for the owner: whether it may work with those sign-ins.
+/// The one choice in the form for a new workspace, only for the owner: whether it may work with those sign-ins. It is off,
+/// because every workspace is closed and has subscriptions of its own.
 pub fn World.signins_choice(w: World, mut h: http.HtmlBuf, control: str, user: str) {
     let list = w.server_signins()
     if list.is_empty() || !w.is_owner(user) { return }
-    kit.input(mut h, control, kit.field(true, "own", "Use the sign-ins of these servers", "${and_list(list)} ${if list.len() == 1 { "is" } else { "are" }} signed in here. You can change it later in its accounts.", "", "", false))
+    kit.input(mut h, control, kit.field(false, "own", "Use the sign-ins of these servers", "${and_list(list)} ${if list.len() == 1 { "is" } else { "are" }} signed in here. Without this the workspace has only accounts of its own. You can change it later in its accounts.", "", "", false))
 }
 
 /// The form for a new workspace. `Reply.Leave` opens its chat, with the menu of the new place.

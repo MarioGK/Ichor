@@ -7,8 +7,8 @@ pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "
     b.open("${w.origin}/settings/workspaces?new=1")?
     b.fill("workspace-new.name", name)?
     if !repos.is_empty() { b.fill("workspace-new.repos", repos)? }
-    // The switch is on for the owner, once a server is signed in to something.
-    if !own { b.click("workspace-new.own")? }
+    // The switch is there for the owner, once a server is signed in to something, and it is off.
+    if own && b.controls()?.contains("workspace-new.own") { b.click("workspace-new.own")? }
     b.click_for("workspace-new.save", .Page("/t/th_"))?
     b.see(name, "side.workspace")?
     b.read("location.pathname.split('/').pop()")?
@@ -447,7 +447,7 @@ priv fn menu_signins(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("The owner decides in the form whether a workspace uses the sign-ins of the servers")?
     b.open("${w.origin}/settings/workspaces?new=1")?
     b.see("Use the sign-ins of these servers", "#new-workspace")?
-    b.wait_for("it names the providers, and is on", "/(Claude|Codex|Antigravity|OpenCode) (is|are) signed in here\\./.test(document.querySelector('#new-workspace').innerText) && document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
+    b.wait_for("it names the providers, and is off", "/(Claude|Codex|Antigravity|OpenCode) (is|are) signed in here\\./.test(document.querySelector('#new-workspace').innerText) && !document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
     b.look("workspace-signins")?
     let _ = b.new_workspace(w, "Open bay")?
     if !uses_servers(w, "Open bay")? { fail Fault.Wrong("The choice of the owner was lost") }
