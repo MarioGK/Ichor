@@ -83,7 +83,7 @@ priv fn World.many_menu(w: World, q: Req, ids: Vec<str>, sent: Vec<(str, str)>) 
     }
     let list: Vec<kit.Choice> = []
     list.push(if pinned { kit.Choice { control: "threads.unpin", label: "Unpin $n", sign: "pin", act: .Post("/threads/unpin") } } else { kit.Choice { control: "threads.pin", label: "Pin $n", sign: "pin", act: .Post("/threads/pin") } })
-    list.push(if asleep { kit.Choice { control: "threads.wake", label: "Wake $n", sign: "moon", act: .Post("/threads/wake") } } else { kit.Choice { control: "threads.snooze", label: "Snooze $n", sign: "moon", note: if wait { "Not those that wait for you" } else { "" }, act: .Menu("$here/snooze") } })
+    list.push(if asleep { kit.Choice { control: "threads.wake", label: "Wake $n", sign: "moon", act: .Post("/threads/wake") } } else { kit.Choice { control: "threads.snooze", label: "Snooze $n", sign: "moon", note: if wait { "Not those that wait for you" } else { "" }, act: .Menu("$here/snooze"), off: if q.can("threads.write") { "" } else { "You can only read here." } } })
     list.push(if settled { kit.Choice { control: "threads.reopen", label: "Open again $n", sign: "undo", act: .Post("/threads/open") } } else { kit.Choice { control: "threads.settle", label: "Settle $n", sign: "check", act: .Post("/threads/settle") } })
     list.push(kit.Choice { control: "threads.unread", label: "Mark as new $n", sign: "mail", act: .Post("/threads/unread") })
     if w.groups_on(q.workspace) {
