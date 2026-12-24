@@ -835,7 +835,7 @@ priv fn schedule_delivery(mut b: Browser,w: World) needs { Drive } fails { Fault
 priv fn flow_validation(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Retry a failed worker turn once, then ask for help")?
     let model = flow_model(mut b,w)?
-    flow_file(mut b,w,"grounded","{version:1},async()=>agent('lost',{project:'Moorings',checkout:'new',base:'missing-pier-branch',model:'$model',mode:'ask',brief:'Reply only LOST.',timeout:60000})")?
+    flow_file(mut b,w,"grounded","{version:1},async()=>agent('lost',{project:'Moorings',checkout:'new',base:'missing-pier-branch',model:'$model',brief:'Reply only LOST.',timeout:60000})")?
     start_named_flow(mut b,"grounded")?
     wait_long(mut b,"a failed checkout is retried once", "document.querySelector('#flow-run').innerText.includes('Agent stopped')")?
     b.see("Attempts: 2", "#flow-run")?
@@ -844,7 +844,7 @@ priv fn flow_validation(mut b: Browser,w: World) needs { Drive } fails { Fault }
     b.see("The previous turn failed. Try again.", "#turns")?
     b.step("Validate a typed project result twice across a quiet period")?
     flow_file(mut b,w,"schema","""
-        {version:1},async()=>agent('typed',{project:'Moorings',checkout:'project',mode:'ask',model:'$model',brief:'Use no tools. This is a schema rejection test. On every turn including correction requests, return only the literal JSON null. Never include an object.',returns:{rising:'boolean'},timeout:120000,quiet:2000})
+        {version:1},async()=>agent('typed',{project:'Moorings',checkout:'project',model:'$model',brief:'Use no tools. This is a schema rejection test. On every turn including correction requests, return only the literal JSON null. Never include an object.',returns:{rising:'boolean'},timeout:120000,quiet:2000})
         """)?
     start_named_flow(mut b,"schema")?
     wait_long(mut b,"correction budget exhausted", "document.querySelector('#flow-run').innerText.includes('typed · failed')")?
