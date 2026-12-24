@@ -200,7 +200,7 @@ priv fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Clo
             else if groups && w.thread_groups.has(t.stand.group) { l.active.push((id.clone(), place)) }
             // Bots and rooms have places of their own.
             else if t.bot.is_empty() && t.agent.is_empty() && !w.is_room(id) {
-                let busy = !v.by_project && v.working && t.state != .Asking && (match w.turns.find(t.turn) { .Some(x) => x.queued + SIDE_GRACE_MS <= at, .None => w.waits_for_event(id) })
+                let busy = v.working && t.state != .Asking && (match w.turns.find(t.turn) { .Some(x) => x.queued + SIDE_GRACE_MS <= at, .None => w.waits_for_event(id) })
                 if busy { l.working.push((id.clone(), place)) } else { l.active.push((id.clone(), place)) }
             }
         }
@@ -248,6 +248,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     w.side_part(mut h, v, "pinned", "Pinned", "pin/blue", l.pinned, 0)
     w.side_bots(mut h, workspace, v)
     w.side_rooms(mut h, workspace, v)
+    w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
     if v.by_project {
         let grouped = l.active.filter { x => match w.threads.find(x.0) { .Some(t) => !t.stand.group.is_empty(), .None => false } }
         w.side_groups(mut h, v, "active", grouped)
@@ -255,7 +256,6 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     } else {
         side_title(mut h, "project.list", "/p", "Projects")
         w.side_part(mut h, v, "active", "Active", "chat/blue", l.active, 0)
-        w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
     }
     w.side_part(mut h, v, "snoozed", "Snoozed", "moon/violet", l.snoozed, 0)
     w.side_part(mut h, v, "settled", "Settled", "check/green", l.settled, SIDE_SETTLED)

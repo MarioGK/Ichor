@@ -706,16 +706,16 @@ t3.devices.ssh-host	open	Devices of another machine by SSH	Name, user@host, key 
 t3.devices.tools-drawer	open	Tools for the device	Open address or app, end or restart it, light and dark, text size, contrast, less motion, color filter, borders, VoiceOver, place, permissions, network, push message (iOS), element frames, event log.
 t3.devices.versions	open	Versions of the helpers	Shows running, required and installed versions of hub and agent-device; the server updates them.
 t3.diagnostics.app-io	proven	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
-t3.diagnostics.host-state	open	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
+t3.diagnostics.host-state	proven	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
 t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
 t3.diagnostics.otlp	open	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.
 t3.diagnostics.page	open	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
 t3.diagnostics.process-signal	proven	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
 t3.diagnostics.processes	proven	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
 t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
-t3.diagnostics.resource-monitor	open	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
+t3.diagnostics.resource-monitor	proven	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
 t3.diagnostics.trace-command	proven	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
-t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
+t3.diagnostics.trace-failures	proven	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
 t3.diagnostics.trace-logs	proven	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
 t3.diagnostics.trace-slow	proven	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
 t3.diffs.binary	proven	Diff for binary files	Files such as images say what changed instead of an empty patch.
@@ -1523,7 +1523,7 @@ t3.telemetry.client-errors	proven	Automatic error reports	At Full only: class of
 t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
 t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
 t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
-t3.telemetry.otlp	open	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
+t3.telemetry.otlp	proven	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
 t3.telemetry.own-id	proven	Data about an install on request	Random install id in a file; copy or deletion of data by email.
 t3.terminal.add-to-chat	open	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
 t3.terminal.browser-links	open	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
@@ -1864,11 +1864,11 @@ t3.turn.half-markdown	open	Unfinished Markdown looks right	While text arrives, o
 t3.turn.streaming-mode	open	Choose when text appears	Setting Response streaming: finished paragraphs as they come, or the whole answer at the end of the turn.
 t3.turn.summary	open	Duration and tokens of a turn	A completed turn shows how long it worked; tokens and cost are in the details.
 t3.turn.working	open	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
-t3.update.check	open	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
+t3.update.check	proven	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
 t3.update.continue-threads	open	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
 t3.update.database-progress	open	Show a long database upgrade	During an upgrade of the database the window shows step n of m; an update that would take too long is refused with the command to run by hand.
 t3.update.everything	open	Update everything with one button	A button in the sidebar updates outdated providers, machines and the app in one step. Hover previews, a dialog lists what is updated and skipped with the reason and how many threads pause, progress per machine, retry of failed ones, the own app restarts last after a countdown with Later.
-t3.update.notes	open	Release notes of an update	What's changed for the waiting version with its age and a link to the release.
+t3.update.notes	proven	Release notes of an update	What's changed for the waiting version with its age and a link to the release.
 t3.update.prepare	open	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
 t3.update.provider-auto	open	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
 t3.update.provider-checks	open	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.

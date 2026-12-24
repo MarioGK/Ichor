@@ -27,6 +27,9 @@ fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str
     if !look {
         w.note = why.clone()
         w.moved = browser_now()
+        // A link in a terminal can arrive before the panel's first Look.
+        // Keep its result until the panel subscribes.
+        if w.until < w.moved { w.until = w.moved + LOOK_MS }
         w.next = 0
     }
     s.watches.insert(thread.clone(), move w)
@@ -78,8 +81,8 @@ fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, st
 /// Renews a look. Returns whether it is a new one.
 fn BrowserState.look(mut s: BrowserState, thread: str, all: bool) -> bool needs { std.sys.Clock } {
     let now = browser_now()
-    let fresh = !s.watches.contains(thread)
     let w = s.watches.remove(thread) ?? BrowserWatch {}
+    let fresh = w.folder.is_empty()
     if fresh || all || w.until < now {
         w.picture = ""
         w.said = ""

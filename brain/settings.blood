@@ -9,7 +9,7 @@ pub fn settings_pages() -> Vec<(str, str)> {
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("Workflows", "/settings/flows"),
         ("How work runs", ""), ("Threads", "/settings/threads"), ("Side list", "/settings/list"), ("Archive", "/settings/archive"), ("Texts", "/settings/texts"), ("Terminal", "/settings/terminal"), ("Actions", "/settings/actions"), ("Files", "/settings/files"), ("Diffs", "/settings/diffs"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
-        ("Maintenance", ""), ("Diagnostics", "/settings/diagnostics"), ("Backups", "/settings/backups"), ("Updates", "/settings/updates"), ("About", "/settings/about"),
+        ("Maintenance", ""), ("Diagnostics", "/settings/diagnostics"), ("Storage", "/settings/storage"), ("Backups", "/settings/backups"), ("Updates", "/settings/updates"), ("About", "/settings/about"),
     ]
 }
 
@@ -36,6 +36,8 @@ pub fn in_settings(q: Req) -> bool {
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(1) == "preferences" { return .Some(w.ops_preferences(q)) }
+    if q.at(1) == "storage" { return .Some(w.storage_page(q)) }
     if q.at(1) == "backups" { return .Some(w.backup_page()) }
     if q.at(1) == "about" { return .Some(w.about_settings(q)) }
     if q.at(1) == "diagnostics" { return .Some(w.diagnostics_page(q)) }
@@ -58,6 +60,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     if tab == "General" {
         w.policy_notice(mut h)
         if q.can(EVERYTHING) { kit.button(mut h, "settings.local-usage", "Privacy and local usage", "", .Plain, .Go("/settings/telemetry")) }
+        if q.can(EVERYTHING) { kit.button(mut h, "settings.preferences", "Server and workspace defaults", "", .Plain, .Go("/settings/preferences")) }
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")
         h.raw("<label>Default model ")
@@ -88,6 +91,8 @@ pub fn World.owner_email(w: World, email: str) -> bool {
 }
 
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "preferences" { return w.ops_preferences_act(q) }
+    if q.at(1) == "storage" { return w.storage_act(q) }
     if q.at(1) == "backups" { return w.backup_act(q) }
     if q.at(1) == "diagnostics" { return w.diagnostics_act(q) }
     if q.at(1) == "updates" { return w.ops_update_request(q.at(2)) }

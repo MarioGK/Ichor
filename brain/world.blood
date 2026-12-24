@@ -119,6 +119,7 @@ pub struct World {
     pub notices: str = "",
     pub vault_ready: bool = false,
     pub next_otlp: u64 = 0,
+    pub cleanup: StorageCleanup = StorageCleanup {},
     pub local_usage: LocalUsage = LocalUsage {},
     pub local_scripts: Vec<str> = [],
     pub traces: OpsTraces = OpsTraces {},

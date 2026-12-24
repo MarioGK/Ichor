@@ -44,7 +44,7 @@ pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs 
 priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let files: Vec<str> = []
     for e in std.sys.Fs.list(dir) ?? [] {
-        if e.name.ends_with(".jsonl") && (std.num.parse_u64(e.name[0..e.name.len() - 6]) ?? 0) > 0 { files.push(e.name.clone()) }
+        if e.kind == .File && e.name.ends_with(".jsonl") && (std.num.parse_u64(e.name[0..e.name.len() - 6]) ?? 0) > 0 { files.push(e.name.clone()) }
     }
     files.sort()
     files
@@ -97,6 +97,26 @@ priv fn ops_rotate(dir: str, at: u64) needs { std.sys.Fs } {
     }
 }
 
+priv fn ops_expire_logs(dir: str, active: u64, days: u64, manual: bool) -> wire.StorageReport needs { std.sys.Fs, std.sys.Clock } {
+    let r = wire.StorageReport { at: now(), manual }
+    for file in ops_segments(dir) {
+        let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
+        let row = wire.StorageEntry { path: "logs/$file", outcome: "Kept", reason: "Retention off" }
+        let st = std.sys.Fs.lstat("$dir/$file") catch { _ => { row.outcome = "Failed"; row.reason = "Cannot inspect log"; r.record(move row); continue } }
+        let modified = (std.num.max(0, st.modified.ns) / 1_000_000).to_u64()
+        row.bytes = st.len
+        if stamp == active { row.reason = "Current log" }
+        else if days > 0 && days <= 3650 {
+            let age = if days == 1 { "1 day" } else { "$days days" }
+            if modified >= r.at || r.at - modified < days * 86_400_000 { row.reason = "Younger than $age" }
+            else if st.kind == .File && (try std.sys.Fs.remove("$dir/$file")).is_ok() { row.outcome = "Removed"; row.reason = "Expired after $age" }
+            else { row.outcome = "Failed"; row.reason = "Cannot remove log" }
+        }
+        r.record(move row)
+    }
+    r
+}
+
 pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let dir = "$folder/logs"
     let began: u64 = 0
@@ -105,7 +125,22 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
     loop {
         let ending = stop.load(.Relaxed)
         let pending: Vec<OpsSpan> = []
-        world.with_mutex { mut w => pending = std.mem.replace(mut w.traces.pending, []) }
+        let clean: Option<(u64, bool)> = .None
+        world.with_mutex { mut w =>
+            pending = std.mem.replace(mut w.traces.pending, [])
+            if w.cleanup.pending {
+                clean = .Some((w.cleanup.days, w.cleanup.manual))
+                w.cleanup.pending = false
+                w.cleanup.running = true
+            }
+        }
+        if clean is .Some((days, manual)) {
+            let report = ops_expire_logs(dir, began, days, manual)
+            world.with_mutex { mut w =>
+                w.cleanup.last = .Some(report.clone())
+                w.cleanup.running = false
+            }
+        }
         for span in pending {
             let line = "${std.json.encode(span)}\n"
             if size + line.len() > OPS_BLOCK || span.at >= began + 86_400_000 {

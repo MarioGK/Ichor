@@ -11,6 +11,8 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
     }
     for item in [
         ("General", "Default model", "", "settings.model", "provider modelo padrão"),
+        ("General", "Workspace settings.json", "/preferences", "preferences.json", "export import defaults configurações arquivo"),
+        ("General", "Continue interrupted turns", "/preferences", "scope.machine", "restart server override reiniciar servidor"),
         ("General", "Time zone", "", "settings.zone", "timezone clock local fuso horário"),
         ("General", "Tidy hour", "", "settings.hour", "memory schedule hora limpeza memória"),
         ("Reading", "Width of the chat", "/reading", "reading.width", "appearance layout largura conversa"),

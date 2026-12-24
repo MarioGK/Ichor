@@ -40,6 +40,39 @@ noe.importBackup = () => {
   input.click()
 }
 
+noe.settingsFile = open => {
+  const area = document.querySelector('#form-preferences textarea')
+  if (!area) return
+  if (open) {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.json'
+    input.onchange = async () => {
+      const file = input.files[0]
+      if (!file) return
+      try {
+        if (file.size > 65536) throw Error()
+        const text = await file.text()
+        const parsed = JSON.parse(text)
+        if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw Error()
+        if (!area.isConnected) return
+        area.value = text
+        area.dispatchEvent(new Event('input', {bubbles: true}))
+        area.focus()
+        noe.say('Review the changes before applying settings.')
+      } catch { noe.say(`Cannot read ${file.name}. Choose a JSON object up to 64 KiB.`) }
+    }
+    input.click()
+    return
+  }
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([area.defaultValue, '\n'], {type: 'application/json'}))
+  link.download = 'settings.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  noe.say('Downloaded saved settings.json.')
+}
+
 noe.backup = async (id, pages) => {
   const parts = []
   try {
@@ -111,6 +144,10 @@ if (document.body.dataset.noeVersion) {
 
 noe.onMain((root, ending) => {
   if (!root.querySelector('.settings-nav')) return
+  if (root.querySelector('[data-storage-busy]')) {
+    const timer = setTimeout(() => noe.visit(location.pathname + location.search), 900)
+    ending.push(() => clearTimeout(timer))
+  }
   const target = new URLSearchParams(location.search).get('setting')
   if (target) requestAnimationFrame(() => {
     const field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
@@ -127,6 +164,9 @@ noe.onMain((root, ending) => {
     ['reading.broadcast', false], ['reading.title', false],
     ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
     ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
+    ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],
+    ['thread-settings.gate', ''], ['thread-settings.side-target', 'panel'], ['thread-settings.proactive', 'off'],
+    ['file-settings.autosave', false],
     ['terminal-look.size', '13'], ['terminal-look.font', ''], ['terminal-look.confirm', true], ['terminal-shell.name', '']
   ])
   const button = (name, label) => {

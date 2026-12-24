@@ -189,7 +189,7 @@ pub fn World.side_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
         side_tick("side.by-state", "In sections by state", "/side/set/mode/states", !v.by_project)
     ]
     if v.by_project { list.push(side_tick("side.two-lines", "Two lines for each thread", if v.tall { "/side/set/lines/" } else { "/side/set/lines/2" }, v.tall)) }
-    else { list.push(side_tick("side.working", "Working in a section of its own", if v.working { "/side/set/working/off" } else { "/side/set/working/" }, v.working)) }
+    list.push(side_tick("side.working", "Working in a section of its own", if v.working { "/side/set/working/off" } else { "/side/set/working/" }, v.working))
     list.push(kit.Choice { control: "side.order", label: "Order", sign: "sliders", act: .Menu("/menu/side/order"), apart: true })
     list.push(kit.Choice { control: "side.projects", label: "Projects", sign: kit.sign_of("Projects"), note: if q.field("projects").is_empty() { "All" } else { "${q.field("projects").split(",").len()}" }, act: .Menu("/menu/side/projects") })
     list.push(kit.Choice { control: "side.servers", label: "Servers", sign: kit.sign_of("Servers"), note: if v.hosts.is_empty() { "All" } else { "${v.hosts.len()} hidden" }, act: .Menu("/menu/side/servers") })

@@ -1,0 +1,59 @@
+namespace journey
+
+pub fn ops_storage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Age a real browser capture and a copy of a rotated log in the temporary world")?
+    b.open("${w.origin}/settings/diagnostics")?
+    let encoded = b.call("Page.captureScreenshot", "{\"format\":\"jpeg\"}")?
+    let shot = brain.jtext(std.json.Value.parse(encoded) ?? .Null, "data")
+    let data = std.enc.base64_decode_vec(shot, .Standard) ?? []
+    if data.len() < 100 { fail Fault.Wrong("No screenshot available") }
+    let dir = "${w.folder}/workers/data/browser/threads/$SHELL_THREAD/pictures"
+    make_folder(dir)?
+    let at = brain.now()
+    let old = "$dir/${at - 172_800_000}.jpg"
+    let recent = "$dir/$at.jpg"
+    let logs = "${w.folder}/brain/data/logs"
+    let source = b.read("fetch('/api/diagnostics/files').then(r=>r.json()).then(rows=>rows.at(-1).name)")?
+    let rotated = "$logs/${at - 172_800_000}.jsonl"
+    let wrote = try {
+        std.sys.Fs.write(old, data)?
+        std.sys.Fs.write(recent, data)?
+        std.sys.Fs.write(rotated, std.sys.Fs.read("$logs/$source")?)?
+    }
+    if wrote.is_err() { fail Fault.Wrong("Cannot prepare dated files") }
+    let age = std.sys.command("touch")
+    age.args = ["-d", "2 days ago", old.clone(), rotated.clone()]
+    let touched = std.sys.Process.run_status(age) catch { _ => fail Fault.Wrong("Cannot change capture time") }
+    if !(touched.status is .Code(0)) { fail Fault.Wrong("Cannot change log time") }
+    b.click_for("settings.storage", .Page("/settings/storage"))?
+    if !b.value("storage.logs")?.is_empty() { fail Fault.Wrong("Log cleanup was already on") }
+    b.click_and_answer("storage.now", true, .Text("Manual cleanup"))?
+    b.see("0 removed")?
+    b.see("Current log")?
+    b.see("Retention off")?
+    b.step("Delete only rotated logs older than the configured age and preserve the open log")?
+    for value in ["0", "3651"] {
+        b.fill("storage.logs", value)?
+        b.click_for("storage.save", .Text("Choose 1 to 3650 days"))?
+    }
+    b.fill("storage.logs", "1")?
+    b.click_for("storage.save", .Text("Cleanup rules saved."))?
+    b.click_and_answer("storage.now", true, .Text("1 removed"))?
+    if (std.sys.Fs.exists(rotated) ?? true) || !(std.sys.Fs.exists("$logs/$source") ?? false) || !(std.sys.Fs.exists(old) ?? false) { fail Fault.Wrong("The wrong files expired") }
+    b.step("Keep recent pictures, cancel a manual deletion, and check exact recovered bytes")?
+    b.pick("storage.host", "Work server", .Page("?host=ho_workers"))?
+    if !b.value("storage.logs")?.is_empty() || !b.value("storage.captures")?.is_empty() { fail Fault.Wrong("The worker inherited another machine's rules") }
+    b.fill("storage.captures", "3650")?
+    b.click_for("storage.save", .Text("Cleanup rules saved."))?
+    b.click_and_answer("storage.now", true, .Text("2 kept"))?
+    b.fill("storage.captures", "1")?
+    b.click_for("storage.save", .Text("Cleanup rules saved."))?
+    b.click_and_answer("storage.now", false, .Any)?
+    if !(std.sys.Fs.exists(old) ?? false) { fail Fault.Wrong("Cancel removed a capture") }
+    b.click_and_answer("storage.now", true, .Text("1 removed · 1 kept · 0 failed · ${data.len()} bytes recovered"))?
+    b.see("Monitor shell")?
+    b.see("Expired after 1 day")?
+    b.look("storage-result")?
+    if (std.sys.Fs.exists(old) ?? true) || !(std.sys.Fs.exists(recent) ?? false) { fail Fault.Wrong("The wrong picture expired") }
+    b.proves("t3.storage.cleanup-logs")
+}

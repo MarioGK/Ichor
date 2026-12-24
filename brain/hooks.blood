@@ -50,6 +50,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.update_fleet()
     w.tick_updates()
     w.tick_otlp()
+    w.storage_tick()
     w.keep_bots()
     w.tick_accounts()
     w.watch_threads()

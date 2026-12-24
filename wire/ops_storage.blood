@@ -1,0 +1,22 @@
+namespace wire
+
+@derive(std.Json)
+pub struct StorageEntry {
+    pub path: str, pub thread: str = "", pub bytes: u64 = 0,
+    pub outcome: str, pub reason: str,
+}
+
+@derive(std.Json)
+pub struct StorageReport {
+    pub at: u64, pub manual: bool, pub freed: u64 = 0, pub removed: u64 = 0,
+    pub kept: u64 = 0, pub failed: u64 = 0, pub entries: Vec<StorageEntry> = [],
+}
+
+pub fn StorageReport.record(mut r: StorageReport, move entry: StorageEntry) {
+    match entry.outcome {
+        "Removed" => { r.removed += 1; r.freed += entry.bytes }
+        "Kept" => r.kept += 1
+        _ => r.failed += 1
+    }
+    if r.entries.len() < 200 { r.entries.push(move entry) }
+}

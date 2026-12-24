@@ -38,6 +38,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Operations log")
     let logs = try ops_log_steps(mut b, w)
     b.end_feature(move logs)
+    b.feature("Storage cleanup")
+    let cleanup = try ops_storage_steps(mut b, w)
+    b.end_feature(move cleanup)
     b.feature("Installation checks")
     let checks = try ops_doctor_steps(mut b, w)
     b.end_feature(move checks)
@@ -59,6 +62,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Project preferences")
     let projects = try ops_projects(mut b, w)
     b.end_feature(move projects)
+    b.feature("Workspace defaults")
+    let defaults = try ops_defaults(mut b, w)
+    b.end_feature(move defaults)
     b.feature("Device settings and updates")
     b.open(w.origin)?
     b.step("Change the plan display on this browser and restore its default")?
@@ -105,6 +111,80 @@ priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("side.projects-activity", .Sends("/side/set/projects/activity"))?
     b.press("Escape")?
     b.proves("t3.settings.project-order")
+}
+
+priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose one server or all, see mixed values and inspect project exceptions")?
+    b.open("${w.origin}/settings/servers")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "Offline spare")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    b.click_for("add-host.close", .Gone("Create token"))?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.preferences", .Page("/settings/preferences"))?
+    b.see("Continue after restart: On")?
+    b.see("Built-in default: On")?
+    b.pick("scope.project", "Coast · off", .Page("/p/pr_"))?
+    b.click_for("project.edit", .Text("Use the server setting"))?
+    if b.value("project.resume")? != "off" { fail Fault.Wrong("Wrong override on project page") }
+    b.open("${w.origin}/settings/preferences")?
+    b.choose("scope.machine", "ho_workers")?
+    b.click_for("scope.save", .Page("?host=ho_workers"))?
+    b.click_for("scope.off", .Text("Continue after restart: Off"))?
+    b.choose("scope.machine", "All connected servers")?
+    b.click_for("scope.save", .Text("Continue after restart: Mixed"))?
+    b.see("Work server · off")?
+    b.see("Bot server · default (on)")?
+    b.look("server-defaults")?
+    b.click_for("scope.on", .Text("Continue after restart: On"))?
+    b.click_for("scope.off", .Text("Continue after restart: Off"))?
+    b.see("Bot server · off")?
+    b.see("Work server · off")?
+    b.see("Offline spare · offline, unchanged")?
+    b.see("Offline spare · default (on)")?
+    b.click_for("scope.on", .Text("Continue after restart: On"))?
+    b.proves("t3.settings.scope-environment")
+    b.click_and_answer("scope.all", false, .Any)?
+    b.click_for("scope.reset", .Text("No project overrides."))?
+    for name in ["Coast", "Inland"] {
+        b.pick("side.project", name, .Page("/p/pr_"))?
+        b.click_for("project.edit", .Text("Use the server setting"))?
+        if !b.value("project.resume")?.is_empty() { fail Fault.Wrong("Project override survived reset") }
+        b.choose("project.resume", "off")?
+        b.click_for("project.save", .Gone("Edit project"))?
+    }
+    b.open("${w.origin}/settings/preferences")?
+    b.see("Inland · off")?
+    b.see("Coast · off")?
+    b.click_and_answer("scope.all", true, .Text("No project overrides."))?
+    b.step("Import settings, keep unknown keys, reject broken JSON and download only changes")?
+    let file = "${w.folder}/incoming.json"
+    std.sys.write_text(file, "{\"timeZone\":\"UTC\",\"tidyHour\":8,\"quietDays\":21,\"future\":{\"show\":true}}") catch { _ => fail Fault.Wrong("Cannot prepare workspace settings") }
+    b.attach("preferences.import", [file])?
+    b.see("Review the changes")?
+    b.click_for("preferences.save", .Text("Applied settings.json"))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? != "8" { fail Fault.Wrong("The imported workspace setting was not applied") }
+    b.fill("settings.hour", "9")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings/threads")?
+    if b.value("thread-settings.days")? != "21" { fail Fault.Wrong("Thread settings did not apply") }
+    b.open("${w.origin}/settings/preferences")?
+    b.fill("preferences.json", "{")?
+    b.click_for("preferences.save", .Text("Cannot read settings.json"))?
+    b.open("${w.origin}/settings/preferences")?
+    let _ = b.call("Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(w.folder)}}")?
+    b.click_for("preferences.export", .Text("Downloaded saved settings.json."))?
+    let end = ticks() + 10_000
+    let path = "${w.folder}/settings.json"
+    while !(std.sys.Fs.exists(path) ?? false) { if ticks() > end { fail Fault.Wrong("No settings file downloaded") }; nap(50) }
+    let saved = std.json.Value.parse(std.sys.Fs.read_text(path) ?? "") ?? .Null
+    if brain.jnumber(saved, "tidyHour") != 9 || brain.jnumber(saved, "quietDays") != 21 || !brain.jflag(brain.jpart(saved, "future"), "show") || saved.len() != 3 { fail Fault.Wrong("The settings file lost unknown keys or wrote defaults") }
+    b.fill("preferences.json", "{}")?
+    b.click_for("preferences.save", .Sends("/settings/preferences/json"))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? != "3" { fail Fault.Wrong("Removing a setting did not restore its default") }
+    b.proves("t3.settings.settings-file")
 }
 
 priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {

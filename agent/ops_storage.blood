@@ -1,0 +1,54 @@
+/// Limit retention to the files the browser and service discovery create.
+/// Neither arbitrary paths nor a cutoff timestamp are accepted from the web.
+namespace agent
+
+priv fn storage_directory(base: str, relative: str) -> bool needs { std.sys.Fs } {
+    let dir = "$base/$relative"
+    (std.sys.Fs.resolve(dir) ?? "") == dir && (try std.sys.Fs.lstat(dir)).ok() is .Some(stat) && stat.kind == .Dir
+}
+
+priv fn storage_files(mut report: wire.StorageReport, base: str, relative: str, thread: str, days: u64, prefix: str, suffix: str) needs { std.sys.Fs } {
+    let dir = "$base/$relative"
+    if !(std.sys.Fs.exists(dir) ?? false) { return }
+    if !storage_directory(base, relative) { report.record(wire.StorageEntry { path: relative.clone(), thread: thread.clone(), outcome: "Kept", reason: "Not a local directory" }); return }
+    let files = std.sys.Fs.list(dir) catch { _ => { report.record(wire.StorageEntry { path: relative.clone(), thread: thread.clone(), outcome: "Failed", reason: "Cannot list directory" }); return } }
+    for f in files {
+        if f.kind != .File || !f.name.starts_with(prefix) || !f.name.ends_with(suffix) || f.name.len() <= prefix.len() + suffix.len() { continue }
+        let stem = f.name[prefix.len()..f.name.len() - suffix.len()].clone()
+        let number = if suffix == ".webm" { let parts = stem.split("-"); parts.pop() ?? "" } else { stem.clone() }
+        if (std.num.parse_u64(number) ?? 0) == 0 { continue }
+        let path = "$dir/${f.name}"
+        let entry = wire.StorageEntry { thread: thread.clone(), path: "$relative/${f.name}", outcome: "Kept", reason: "Retention off" }
+        let st = std.sys.Fs.lstat(path) catch { _ => { entry.outcome = "Failed"; entry.reason = "Cannot inspect file"; report.record(move entry); continue } }
+        if st.kind != .File { continue }
+        entry.bytes = st.len
+        if days > 0 && days <= 3650 {
+            let age = if days == 1 { "1 day" } else { "$days days" }
+            entry.reason = "Younger than $age"
+            let at = (std.num.max(st.modified.ns, 0) / 1_000_000).to_u64()
+            if at < report.at && report.at - at >= days * 86_400_000 {
+                if storage_directory(base, relative) && (try std.sys.Fs.remove(path)).is_ok() {
+                    entry.outcome = "Removed"
+                    entry.reason = "Expired after $age"
+                } else { entry.outcome = "Failed"; entry.reason = "Cannot remove file" }
+            }
+        }
+        report.record(move entry)
+    }
+}
+
+pub fn clean_storage(setup: Setup, captures: u64, logs: u64, manual: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if captures > 3650 || logs > 3650 { fail Refused { text: "Retention must be between 1 and 3650 days, or off." } }
+    let report = wire.StorageReport { at: wall_ms(), manual }
+    let base = std.sys.Fs.resolve(setup.data) catch { e => fail refused(e) }
+    let threads = "browser/threads"
+    if storage_directory(base, threads) {
+        for t in std.sys.Fs.list("$base/$threads") ?? [] {
+            if t.kind != .Dir || !t.name.starts_with("th_") { continue }
+            storage_files(mut report, base, "$threads/${t.name}/pictures", t.name, captures, "", ".jpg")
+            storage_files(mut report, base, "$threads/${t.name}/recordings", t.name, captures, "", ".webm")
+        }
+    }
+    storage_files(mut report, base, "tmp", "", logs, "server-", ".log")
+    std.json.encode(report)
+}
