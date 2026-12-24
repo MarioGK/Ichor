@@ -217,6 +217,7 @@ priv fn merge_check_steps(mut b: Browser, w: World, fj: ForgeServer, g: MergeGro
     merge_menu(mut b, "#$n")?
     b.click_for("prs.fix-new", .Page("/t/th_"))?
     b.wait_for("another thread with the failed check", "!location.pathname.includes('${g.thread}') && document.querySelector('#turns .mine')?.innerText.includes('lint: Two lines are too long')")?
+    b.see("Fix the checks of bob/garden#$n", "#head")?
     b.wait_for("the number is beside it", "document.querySelector('#head .pull-mark')?.textContent.includes('#$n')")?
     b.click_for("thread.stop", .Any)?
     b.proves("t3.ci.fix")

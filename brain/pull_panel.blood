@@ -116,7 +116,7 @@ pub fn World.draw_prs(w: World, thread: str) -> http.SafeHtml needs { std.sys.Cl
     h.finish()
 }
 
-priv fn World.link_row(w: World, mut h: http.HtmlBuf, thread: str, l: PullLink, layer: u64) needs { std.sys.Clock } {
+priv fn World.link_row(w: World, mut h: http.HtmlBuf, thread: str, l: PullLink, layer: u64) {
     let word = topic_word(l.at.path())
     let sign = link_sign(l)
     let seen = w.pull_seen(l.workspace, l.at)
@@ -335,7 +335,7 @@ pub fn World.prs_act(mut w: World, q: Req) -> Reply needs { Change } {
         "fix" | "fix-new" => {
             let text = match w.fix_words(l) { .Ok(x) => x.clone(), .Err(why) => return .Say(why) }
             if q.at(2) == "fix" { w.speak(id, q.user, text, []) } else {
-                let fresh = w.create_thread(NewThread { workspace: t.workspace.clone(), project: t.project.clone(), bot: t.bot.clone(), effort: t.effort.clone(), provider: .Some(t.provider.clone()), model: t.model.clone() })
+                let fresh = w.create_thread(NewThread { title: "Fix the checks of ${at.repo}#${at.number}", workspace: t.workspace.clone(), project: t.project.clone(), bot: t.bot.clone(), effort: t.effort.clone(), provider: .Some(t.provider.clone()), model: t.model.clone() })
                 let _ = w.link_pull(fresh, at, "person", l.url)
                 w.speak(fresh, q.user, text, [])
                 return .Go("/t/$fresh")

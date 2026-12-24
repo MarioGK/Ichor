@@ -172,6 +172,7 @@ pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { C
     }
 }
 
+@derive(Copy)
 priv enum MadeText { Commit, Pull }
 
 priv fn World.ask_pull_text(mut w: World, t: Thread, what: MadeText, prompt: str) needs { Change } {
