@@ -9,10 +9,10 @@ pub const FIRST: str = "first"
 
 /// Lists that every workspace has for itself. Their topics and parts end with `@` and the workspace: `side@` is the menu of
 /// the first one. `World.touch("side")` draws the menus of all workspaces.
-priv const SHARED: [(str, str); 8] = [
+priv const SHARED: [(str, str); 9] = [
     ("overview", "overview"),
     ("asks", "asklist"), ("secrets", "secretlist"), ("routines", "routinelist"), ("reviews", "reviewlist"),
-    ("missions", "missions"), ("bots", "bots"), ("accounts", "accounts"),
+    ("missions", "missions"), ("agents", "agentlist"), ("bots", "bots"), ("accounts", "accounts"),
 ]
 
 pub fn workspace_key(workspace: str) -> str { if workspace.is_empty() { FIRST.clone() } else { workspace.clone() } }
@@ -109,6 +109,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "menu" | "card" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
         "b" => w.workspace_of_bot(id)
         "p" => w.workspace_of_project(id)
+        "agents" => if id.is_empty() { .None } else { w.workspace_of_thread(id) }
         "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
@@ -150,6 +151,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
             "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
         }
         "thread" | "browser" | "shell" | "room" | "roomset" | "team" => w.workspace_of_thread(id)
+        "strip" => w.workspace_of_project(id)
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
@@ -235,7 +237,7 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
     for s in SHARED { if s.1 == kind { topic = "${s.0}@$at" } }
     let html = match kind {
         "asklist" => w.draw_asklist(at), "secretlist" => w.draw_secrets(at), "routinelist" => w.draw_routinelist(at)
-        "reviewlist" => w.draw_reviewlist(at), "missions" => w.draw_missions(at), "overview" => w.draw_overview(at), "bots" => w.draw_bots(at), "accounts" => w.draw_accounts(at)
+        "reviewlist" => w.draw_reviewlist(at), "missions" => w.draw_missions(at), "agentlist" => w.draw_agent_list(at, "", "", false), "overview" => w.draw_overview(at), "bots" => w.draw_bots(at), "accounts" => w.draw_accounts(at)
         _ => return .None
     }
     .Some(Drawn { topic, html })

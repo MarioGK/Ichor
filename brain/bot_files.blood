@@ -263,6 +263,22 @@ priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
     kit.close(mut h, "section")
 }
 
+/// Characters of SOUL.md that reach a turn.
+priv const SOUL_MOST: u64 = 40_000
+priv const SOUL_TEMPLATE: str = """
+    # Who I am
+
+    ## My role
+    I take care of ...
+
+    ## How I work
+    - I ask when something important is unclear, and decide small things myself.
+    - I say what I checked and what I did not check.
+
+    ## My limits
+    - I never ...
+    """
+
 priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>) {
     if start(mut h, seen) is .Some(text) {
         // Somebody may be typing, so a second drawing leaves this alone.
@@ -274,7 +290,13 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         kit.button(mut h, "files.cancel", "Cancel", "", .Ghost, .Go(file_url(b.id, "files", path)))
         kit.button(mut h, "files.save", "Save", "", .Main, .Submit)
         kit.end(mut h)
-        kit.open(mut h, "textarea", [("name", "text"), ("class", "code editor"), ("data-c", "files.text"), ("aria-label", path.clone()), ("spellcheck", "false")])
+        let attrs: Vec<(str, str)> = [("name", "text"), ("class", "code editor"), ("data-c", "files.text"), ("aria-label", path.clone()), ("spellcheck", "false")]
+        // What the agent puts into every turn, see `own_words` there.
+        if path == "SOUL.md" { attrs.push(("data-most", "$SOUL_MOST")) }
+        if path == "memory/INDEX.md" { attrs.push(("data-most-lines", "200")) }
+        if path == "SOUL.md" && text.trim().len() < 20 { kit.button(mut h, "files.template", "Fill in a template", "", .Ghost, .Here("noe.fillText('files.text', ${std.json.encode(SOUL_TEMPLATE)})")) }
+        kit.elem(mut h, "small", [("class", "length-line")], "")
+        kit.open(mut h, "textarea", attrs)
         // HTML drops the first line break of a text area.
         h.raw("\n")
         h.text(text)

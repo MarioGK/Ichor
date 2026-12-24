@@ -24,7 +24,7 @@ pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 }
 
 /// The other groups are parts of their own, so that they run at the same time.
-priv fn queue_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+pub fn queue_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     b.step("Open Noe with a worker that works")?
     b.enter(w)?
     let model = "claude/${w.model(.Claude)?}"
@@ -51,7 +51,7 @@ pub fn delegate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 
 // --- Helpers ---
 
-priv fn queue_later(mut b: Browser, text: str, within: str) needs { Drive } fails { Fault } {
+pub fn queue_later(mut b: Browser, text: str, within: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = QUEUE_MS
     let done = try b.see(text, within)
@@ -59,7 +59,7 @@ priv fn queue_later(mut b: Browser, text: str, within: str) needs { Drive } fail
     done?
 }
 
-priv fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+pub fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = QUEUE_MS
     let done = try b.wait_for(what, condition)
@@ -68,7 +68,7 @@ priv fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } f
 }
 
 /// Starts a thread and stays in it.
-priv fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
+pub fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
     b.open(w.origin)?
     if !model.is_empty() { b.choose("composer.model", model)? }
     b.fill("composer.text", text)?
@@ -76,13 +76,13 @@ priv fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str need
     b.where()?
 }
 
-priv fn queue_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+pub fn queue_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Sends("/say"))?
     b.see(text, "#queue")?
 }
 
-priv fn queue_is(mut b: Browser, names: str) needs { Drive } fails { Fault } {
+pub fn queue_is(mut b: Browser, names: str) needs { Drive } fails { Fault } {
     b.wait_for("the queue is $names", "[...document.querySelectorAll('#queue .queued > .grow')].map(e => e.textContent.trim()).join('|') === ${std.json.encode(names)}")?
 }
 
@@ -91,13 +91,13 @@ priv fn queue_composer(mut b: Browser, text: str) needs { Drive } fails { Fault 
 }
 
 /// Opens the menu of a waiting message. One that is still open from before would close instead.
-priv fn queue_menu(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+pub fn queue_menu(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     close_menus(mut b)?
     b.pick("queue.menu", text, .Text("Edit"))?
 }
 
 /// Starts a subagent by hand, and ends in its thread.
-priv fn queue_child(mut b: Browser, task: str, own: bool) needs { Drive } fails { Fault } {
+pub fn queue_child(mut b: Browser, task: str, own: bool) needs { Drive } fails { Fault } {
     queue_child_form(mut b)?
     b.fill("child.text", task)?
     if own { b.choose("child.folder", "own")? }
@@ -112,12 +112,12 @@ priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 /// Whether a control can be seen.
-priv fn queue_shows(mut b: Browser, control: str, yes: bool) needs { Drive } fails { Fault } {
+pub fn queue_shows(mut b: Browser, control: str, yes: bool) needs { Drive } fails { Fault } {
     b.wait_for("$control is ${if yes { "there" } else { "not there" }}", "!!document.querySelector('[data-c=\"$control\"]')?.getClientRects().length === $yes")?
 }
 
 /// The turn is over, and nothing works for the thread.
-priv fn queue_quiet(mut b: Browser) needs { Drive } fails { Fault } { queue_until(mut b, "the thread is quiet", "!document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#queue[data-running]')")? }
+pub fn queue_quiet(mut b: Browser) needs { Drive } fails { Fault } { queue_until(mut b, "the thread is quiet", "!document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#queue[data-running]')")? }
 
 // --- Without a model ---
 
@@ -234,7 +234,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
         queue_child(mut b, name, false)?
         b.click_for("thread.parent", .Page(parent.replace(w.origin, "")))?
     }
-    b.click_for("team.show", .Page("panel=agents"))?
+    b.click_for("team.show", .Page("panel=subagents"))?
     b.see("7 of 7 at work", "#team")?
     b.gone("Count the apple trees", "#team .team-row:not(details *)")?
     b.click_for("team.more", .Text("Count the apple trees"))?
@@ -381,7 +381,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
 }
 
 /// Whether the command `sleep <seconds>` of a step still runs. The number is one that nothing else uses.
-priv fn runs_sleep(seconds: u64) -> bool needs { Drive } fails { Fault } {
+pub fn runs_sleep(seconds: u64) -> bool needs { Drive } fails { Fault } {
     let c = std.sys.command("pgrep")
     c.args = ["-x", "-f", "sleep $seconds"]
     let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("pgrep cannot be started: $e") }
@@ -415,7 +415,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     queue_later(mut b, "Waits for", "#turns .working")?
     b.see("Working", "#head")?
     b.see("1 command runs in the background", "#queue")?
-    b.click_for("team.show", .Page("panel=agents"))?
+    b.click_for("team.show", .Page("panel=subagents"))?
     queue_later(mut b, "tick-3", "#team .aside-output")?
     b.see("The model goes on when this is done.", "#team")?
     b.look("queue-background")?
@@ -439,27 +439,248 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     close_panel(mut b)?
 }
 
+/// Waits until a text is there and nothing works any more.
+priv fn queue_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    queue_later(mut b, text, "#turns .it .md")?
+    queue_quiet(mut b)?
+}
+
+/// What a tool answered in the open thread, in the last call of it.
+priv fn queue_tool(mut b: Browser, title: str, text: str) needs { Drive } fails { Fault } {
+    queue_until(mut b, "the tool \"$title\" says \"$text\"", "[...document.querySelectorAll('#turns details')].some(e => e.querySelector('summary').textContent.toLowerCase().includes(${std.json.encode(title)}) && e.textContent.includes(${std.json.encode(text)}))")?
+}
+
+priv fn queue_send(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+}
+
 priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A model gives a part of its work to a subagent, and hears the result")?
-    let _ = queue_start(mut b, w, model, "Do exactly this. Call the tool list_models with the search haiku. Then call the tool delegate_task once, with the title \"Find a color\", the model $model and this task: \"Run the shell command: sleep 12. Then reply with exactly this sentence: The color is teal.\" Then reply only with the word STARTED and end your turn. When the result arrives, reply only with the color in capital letters.")?
+    let parent = queue_start(mut b, w, model, "Do exactly this. Call the tool list_models with the search haiku. Then call the tool delegate_task once, with the title \"Find a color\", the model $model and this task: \"Run the shell command: sleep 12. Then reply with exactly this sentence: The color is teal.\" Then reply only with the word STARTED and end your turn. When the result arrives, reply only with the color in capital letters.")?
     queue_later(mut b, "STARTED", "#turns .it .md")?
+    queue_tool(mut b, "list models", model)?
     b.see("Find a color", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.gone("Find a color", "#side")?
     b.click_for("about.open", .Page("/t/th_"))?
     queue_later(mut b, "sleep 12", "item.command")?
     queue_shows(mut b, "composer.text", true)?
+    // It got the task and nothing of the conversation, and says whose work it is.
+    b.wait_for("the task names the thread that gave it", "document.querySelector('#turns .mine [data-c=\"item.from\"]')?.getAttribute('href') === ${std.json.encode(parent.replace(w.origin, ""))}")?
+    b.gone("list_models", "#turns")?
     queue_later(mut b, "The color is teal.", "#turns .it .md")?
-    b.click_for("thread.parent", .Page("/t/th_"))?
+    b.click_for("item.from", .Page("/t/th_"))?
     queue_later(mut b, "is done: Find a color", "#turns .note")?
-    queue_later(mut b, "TEAL", "#turns .it .md")?
-    queue_quiet(mut b)?
+    queue_says(mut b, "TEAL")?
+    b.proves("t3.threads.delegate.sender")
+
+    b.step("Results that belong together arrive as one message, and one that was read is not sent again")?
+    queue_send(mut b, "Do exactly this. Call the tool delegate_task twice, both times with together true and the model $model. First with the title \"Left hand\" and the task \"Reply only with the word LEFT.\" Then with the title \"Right hand\" and the task \"Run the shell command: sleep 10. Then reply only with the word RIGHT.\" Then reply only with the word BOTH and end your turn. When the results arrive, reply only with the word TOGETHER.")?
+    queue_later(mut b, "BOTH", "#turns .it .md")?
+    queue_says(mut b, "TOGETHER")?
+    b.wait_for("one message has both", "[...document.querySelectorAll('#turns .note')].filter(e => e.textContent.includes('is done: Left hand')).length === 1 && [...document.querySelectorAll('#turns .note')].some(e => e.textContent.includes('is done: Left hand') && e.textContent.includes('is done: Right hand') && e.textContent.includes('RIGHT'))")?
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Quick one\", the model $model, wait 45 and the task \"Reply only with the word WREN.\" Its answer comes with the call. Then reply only with the word HEARD.")?
+    queue_says(mut b, "HEARD")?
+    queue_tool(mut b, "delegate task", "The result is available.")?
+    b.gone("is done: Quick one", "#turns .note")?
+    b.proves("t3.threads.delegate.result")
+
+    b.step("A subagent can have a copy of the folder and an effort of its own")?
+    queue_send(mut b, "Do exactly this. Run the shell command: echo KIWI > fruit.txt. Then call the tool delegate_task once, with the title \"Change the fruit\", folder own, the model $model, the effort low, wait 45 and the task \"Run the shell command: cat fruit.txt && echo MELON > fruit.txt. Then reply only with what cat printed.\" Then run the shell command: cat fruit.txt. Then reply only with FRUIT= and what cat printed, without a space.")?
+    queue_says(mut b, "FRUIT=KIWI")?
+    b.pick("about.open", "Change the fruit", .Page("/t/th_"))?
+    b.see("KIWI", "#turns .it .md")?
+    b.wait_for("it has the effort", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")?
+    b.click_for("thread.parent", .Page("/t/th_"))?
+    queue_send(mut b, "Do exactly this. Call the tool delegate_task once, with the title \"Eat the fruit\", folder shared, the model $model, wait 45 and the task \"Run the shell command: echo PEEL > fruit.txt. Then reply only with the word EATEN.\" Then run the shell command: cat fruit.txt. Then reply only with REST= and what cat printed, without a space.")?
+    queue_says(mut b, "REST=PEEL")?
+    b.proves("t3.threads.delegate.start")
 
     b.step("A result as data fits its schema, and wrong data is refused with the reason")?
-    b.fill("composer.text", "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word started and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
-    b.press("Enter")?
-    queue_later(mut b, "COUNT=3", "#turns .it .md")?
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word GIVEN and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
+    queue_says(mut b, "COUNT=3")?
     b.see("\"count\":3", "#turns .note")?
     b.pick("about.open", "Count to three", .Page("/t/th_"))?
-    b.wait_for("the reason is in the answer of the tool", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('count must be integer, and it is string'))")?
+    queue_tool(mut b, "submit result", "count must be integer, and it is string")?
+
+    b.step("A model reads how its subagent is doing, and cancels it with everything below it")?
+    let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 953 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
+    queue_later(mut b, "HIRED", "#turns .it .md")?
+    open_panel(mut b, "subagents")?
+    queue_later(mut b, "Waits for subagents", "#team")?
+    b.see("1 of 1 at work", "#team")?
+    queue_until(mut b, "the command of the digger runs", "true")?
+    queue_send(mut b, "Call the tool task_status for your subagent. Then call the tool cancel_task for it. Then reply only with the word FIRED.")?
+    queue_later(mut b, "FIRED", "#turns .it .md")?
+    queue_tool(mut b, "task status", "waits for 1 subagents of its own")?
+    b.see("None works right now", "#team")?
+    queue_quiet(mut b)?
+    if runs_sleep(953)? { fail Fault.Wrong("the command of the grandchild still runs") }
+    b.gone("is done: Foreman", "#turns .note")?
+    b.proves("t3.threads.delegate.status-cancel")
+    close_panel(mut b)?
+
+    b.step("A question of a subagent can be answered where it was started")?
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Chooser\", the model $model and this task: \"Call the tool ask_user with the question Which number? and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then reply only with the word ASKING and end your turn. When the result arrives, reply only with NUMBER= and the number, without a space.")?
+    queue_later(mut b, "Which number?", "#asks")?
+    b.see("Chooser", "#asks")?
+    b.see("a subagent needs you", "#queue")?
+    b.look("queue-child-asks")?
+    b.pick("asks.option", "7", .Gone("Which number?"))?
+    queue_says(mut b, "NUMBER=7")?
+    b.proves("t3.threads.delegate.questions")
+}
+
+// --- Threads that reach each other ---
+
+pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
+    b.step("A model starts threads of their own, also on a branch and for a pull request")?
+    let repo = "${w.folder}/grove"
+    make_folder(repo)?
+    std.sys.write_text("$repo/main.txt", "OAK\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    agent_git(w, repo, ["init", "-q", "-b", "main"])?
+    agent_git(w, repo, ["add", "."])?
+    agent_git(w, repo, ["commit", "-q", "-m", "Main"])?
+    agent_git(w, repo, ["switch", "-q", "-c", "side"])?
+    std.sys.write_text("$repo/side.txt", "HAZEL\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    agent_git(w, repo, ["add", "."])?
+    agent_git(w, repo, ["commit", "-q", "-m", "Side"])?
+    agent_git(w, repo, ["switch", "-q", "-c", "pulled", "main"])?
+    std.sys.write_text("$repo/pulled.txt", "ROWAN\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    agent_git(w, repo, ["add", "."])?
+    agent_git(w, repo, ["commit", "-q", "-m", "Pulled"])?
+    // As a forge keeps the head of a pull request.
+    agent_git(w, repo, ["update-ref", "refs/pull/7/head", "pulled"])?
+    agent_git(w, repo, ["switch", "-q", "main"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Grove")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let starter = queue_start(mut b, w, model, "Call the tool launch_threads once, with wake true and these three threads, all with the model $model. First: title \"Pine thread\", project none, task \"Reply only with the word PINE.\" Second: title \"Side thread\", project Grove, base side, task \"Run the shell command: cat side.txt. Then reply only with what it printed.\" Third: title \"Pull thread\", project Grove, pull_request 7, task \"Fetch it, then run the shell command: git show FETCH_HEAD:pulled.txt. Then reply only with what it printed.\" Then reply only with the word LAUNCHED and end your turn. When you hear that they are done, reply only with the word FINE.")?
+    queue_later(mut b, "LAUNCHED", "#turns .it .md")?
+    for name in ["Pine thread", "Side thread", "Pull thread"] {
+        b.see(name, "#turns .about")?
+        b.see(name, "#side")?
+    }
+    b.see("Created thread", "#turns .about")?
+    b.see("Open chat", "about.open")?
+    for x in [("Pine thread", "PINE"), ("Side thread", "HAZEL"), ("Pull thread", "ROWAN")] {
+        b.open(starter)?
+        b.pick("about.open", x.0, .Page("/t/th_"))?
+        b.gone("Subagent of", "#head")?
+        queue_later(mut b, x.1, "#turns .it .md")?
+    }
+    b.open(starter)?
+    for name in ["Pine thread", "Side thread", "Pull thread"] { queue_later(mut b, "is done: $name", "#turns .note")? }
+    b.look("queue-launched")?
+    queue_quiet(mut b)?
+    b.proves("t3.threads.delegate.launch-thread")
+
+    b.step("A model finds a thread, reads it with its tool calls, and changes its effort")?
+    b.open(starter)?
+    b.pick("about.open", "Side thread", .Page("/t/th_"))?
+    let side = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let _ = queue_start(mut b, w, model, "Do exactly this. Call the tool list_threads with the search \"Side thread\". Call the tool read_thread for the thread $side with activity true. Call the tool configure_thread for it with the effort low. Then call the tool message_thread for it with the text \"Reply only with the word EIGHT.\" and wake true. Then reply only with the word WRITTEN and end your turn. When the answer arrives, reply only with the word NINE.")?
+    let reader = b.where()?
+    queue_says(mut b, "NINE")?
+    queue_tool(mut b, "list threads", "Side thread")?
+    queue_tool(mut b, "read thread", "cat side.txt")?
+    b.see("EIGHT", "#turns .note")?
+    b.open("${w.origin}/t/$side")?
+    b.wait_for("the effort has changed", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")?
+
+    b.step("A message can wait, go into the turn, take its place, or begin afresh, and its answer can be data")?
+    queue_send(mut b, "Run the shell command `sleep 941` in the foreground.")?
+    queue_later(mut b, "sleep 941", "item.command")?
+    b.open(reader)?
+    queue_send(mut b, "Do exactly this. Call the tool message_thread for the thread $side with mode queue and the text \"Reply only with the word LATER.\" Then again with mode steer and the text \"A word for you: SOONER.\" Then again with mode restart, the schema {\"type\":\"object\",\"required\":[\"word\"],\"properties\":{\"word\":{\"type\":\"string\"}}} and the text \"Call the tool submit_result with the data {\\\"word\\\":\\\"PEAR\\\"}. Then reply only with the word SENT.\" Then call the tool wait_for_thread for it with 45 seconds. Then reply only with the word WAITED.")?
+    queue_says(mut b, "WAITED")?
+    queue_tool(mut b, "message thread", "Your message waits for the end of that.")?
+    queue_tool(mut b, "message thread", "reads your message before its next step")?
+    queue_tool(mut b, "message thread", "The running turn stops")?
+    if runs_sleep(941)? { fail Fault.Wrong("the command still runs after a restart of the turn") }
+    b.open("${w.origin}/t/$side")?
+    b.see("A word for you: SOONER.", "#turns .mine")?
+    queue_tool(mut b, "submit result", "The data fits and is kept.")?
+    queue_says(mut b, "LATER")?
+    b.open(reader)?
+    queue_send(mut b, "Do exactly this. Call the tool wait_for_thread for the thread $side with 45 seconds. Then call the tool message_thread for it with mode fresh and the text \"Run the shell command sleep 939 in the foreground.\" Then run the shell command: sleep 8. Then call the tool stop_thread for it. Then reply only with the word HALTED.")?
+    queue_says(mut b, "HALTED")?
+    queue_tool(mut b, "wait for thread", "PEAR")?
+    b.open("${w.origin}/t/$side")?
+    b.see("The model starts with a fresh memory here.", "#turns")?
+    queue_quiet(mut b)?
+    if runs_sleep(939)? { fail Fault.Wrong("the command still runs after stop_thread") }
+
+    b.step("A model answers a question of another thread with what the person said")?
+    queue_send(mut b, "Call the tool ask_user with the question \"Tea or coffee?\" and the options TEA and COFFEE, then end your turn. When the answer arrives, reply only with DRINK= and the answer, without a space.")?
+    queue_later(mut b, "Tea or coffee?", "#asks")?
+    b.open(reader)?
+    queue_send(mut b, "I always want coffee. Call the tool answer_question for the thread $side to see its open question. Then call it again with the id of the question and the answer COFFEE. Then reply only with the word ANSWERED.")?
+    queue_says(mut b, "ANSWERED")?
+    b.open("${w.origin}/t/$side")?
+    queue_says(mut b, "DRINK=COFFEE")?
+    b.proves("t3.threads.delegate.read-send")
+
+    b.step("A model manages the messages that wait")?
+    queue_send(mut b, "Run the shell command `sleep 25` in the foreground. Then reply only with the word SLEPT.")?
+    queue_later(mut b, "sleep 25", "item.command")?
+    for text in ["alpha note", "beta note", "Reply only with the word GAMMA."] { queue_wait(mut b, text)? }
+    b.open(reader)?
+    queue_send(mut b, "The thread $side has three waiting messages. Do exactly this, always with the tool manage_queue and the thread $side. First the action list. Then the action read for the message that says beta note. Then the action edit for the message that says alpha note, with the text \"A word for you: ALPHA.\" Then the action cancel for the message that says beta note. Then the action move for the edited message, without before, so that it goes to the end. Then the action list again. Then the action send_now for the edited message. Then reply only with the word SORTED.")?
+    queue_says(mut b, "SORTED")?
+    b.open("${w.origin}/t/$side")?
+    b.see("A word for you: ALPHA.", "#turns .mine")?
+    b.gone("beta note", "#queue")?
+    queue_says(mut b, "GAMMA")?
+    b.gone("beta note", "#turns")?
+    b.proves("t3.threads.queue.agent-tool")
+}
+
+/// A second server for work, and a subagent of another provider.
+pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
+    b.step("A subagent works on another server, and people see it live")?
+    let thread = queue_start(mut b, w, model, "Reply only with the word NEAR.")?
+    queue_says(mut b, "NEAR")?
+    move_second_server(mut b, mut w)?
+    b.open("${w.origin}/fleet")?
+    queue_until(mut b, "the second server offers Claude", "[...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Spare server') && [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good')))")?
+    b.open(thread)?
+    queue_send(mut b, "Do exactly this. Call the tool list_models with the search haiku and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10. Then reply only with the word FAR.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
+    queue_later(mut b, "GONE", "#turns .it .md")?
+    queue_tool(mut b, "list models", model)?
+    b.pick("about.open", "Far away", .Page("/t/th_"))?
+    queue_later(mut b, "sleep 10", "item.command")?
+    let far = b.where()?.split("/t/")[1].clone()
+    queue_later(mut b, "FAR", "#turns .it .md")?
+    if !(std.sys.Fs.exists("${w.folder}/spare/data/scratch/$far") ?? false) { fail Fault.Wrong("the subagent did not work on the second server") }
+    b.open(thread)?
+    queue_says(mut b, "BACK")?
+    b.proves("t3.threads.delegate.other-machine")
+
+    b.step("A named model goes to the subagent, and the thread keeps its own")?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    let name = w.model(.Antigravity)?
+    b.fill("composer.text", "Ask one subagent on ")?
+    b.wait_for("the caret is at the end", "(e => (e.focus(), e.setSelectionRange(e.value.length, e.value.length), true))(document.querySelector('#composer [name=text]'))")?
+    for letter in ["@", "h", "e", "l", "i", "u", "m"] { b.press(letter)? }
+    queue_until(mut b, "the model is offered", "[...document.querySelectorAll('#suggest [role=option]')].some(o => o.innerText.toLowerCase().includes('helium'))")?
+    b.press("Enter")?
+    b.wait_for("the model is a chip", "document.querySelector('#composer .chp[data-kind=model]')?.dataset.value.includes('helium')")?
+    let chosen = b.read("document.querySelector('#composer .chp[data-kind=model]').dataset.value")?
+    if !chosen.starts_with("antigravity/") { fail Fault.Wrong("the chip names $chosen and not a model of Antigravity") }
+    let _ = b.read("(e => (e.setRangeText(' to reply only with the word ROBIN. End your turn, and when the result arrives reply only with the word TWEET.', e.value.length, e.value.length, 'end'), ''))(document.querySelector('#composer [name=text]'))")?
+    b.look("queue-model-chip")?
+    b.press("Enter")?
+    queue_later(mut b, "Subagent", "#turns .about")?
+    queue_says(mut b, "TWEET")?
+    b.wait_for("the thread kept its model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
+    open_panel(mut b, "subagents")?
+    b.see(chosen.replace("antigravity/", ""), "#team")?
+    b.proves("t3.threads.delegate.mention-model")
+    let _ = other
+    let _ = name
 }

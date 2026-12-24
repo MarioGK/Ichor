@@ -229,6 +229,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
         "picture" => w.picture_act(q, b)
         "trial" => w.trial_act(q, b)
         "agents" => w.agent_act(q, b)
+        "rules" => w.rules_change(q, b)
         "look" => {
             w.bot_look(q, b)
             .Done

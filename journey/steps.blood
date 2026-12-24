@@ -14,6 +14,9 @@ pub fn all_parts() -> Vec<str> {
         "steer",
         "helpers",
         "delegate",
+        "agents",
+        "peers",
+        "far",
         "media",
         "render",
         "voice",
@@ -258,6 +261,21 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "delegate" => {
             b.feature("Models that give work away")
             let done = try delegate_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "agents" => {
+            b.feature("The page of agents, and the cards of a thread")
+            let done = try agents_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "peers" => {
+            b.feature("Threads that reach each other")
+            let done = try peers_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "far" => {
+            b.feature("Subagents on another server and of another provider")
+            let done = try far_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "media" => {

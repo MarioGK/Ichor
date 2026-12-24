@@ -1,0 +1,259 @@
+/// Cards above the composer about the state of a thread: how its folder is being prepared, an error, a used-up limit, and a
+/// folder that is on another branch than before. Each one says what a person can do, and goes away by itself or with Dismiss.
+namespace brain
+
+pub fn World.draw_cards(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "cards"), ("class", "stack thread-cards")])
+    w.taken_card(mut h, t)
+    w.setup_card(mut h, t)
+    w.limit_card(mut h, t)
+    w.error_card(mut h, t)
+    w.branch_card(mut h, t)
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn card_open(mut h: http.HtmlBuf, id: str, class: str, sign: str, title: str) {
+    kit.open(mut h, "section", [("class", "thread-card $class"), ("id", "card-$id"), ("aria-label", title.clone())])
+    kit.div(mut h, "line")
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "b", [("class", "grow")], title)
+}
+
+/// `/t/<thread>/card/<what>`.
+pub fn World.thread_card_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let id = t.id.clone()
+    match q.at(3) {
+        "look" => {
+            w.look_at_branch(t, "now")
+            return .Done
+        }
+        "watch" => {
+            if w.setup_shell(id) is .Some(s) { let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: .Look {} }) }
+            return .Done
+        }
+        "take" => w.take_thread(id, q.user)
+        "give-back" => w.hand_back(id)
+        "error" => if w.newest_turn(id) is .Some(x) { w.set_pref(.Thread(id.clone()), "card.error", x.id) }
+        "branch" => w.set_pref(.Thread(id.clone()), "card.branch", w.branch_now(id))
+        "restore" => {
+            let old = w.pref(.Thread(id.clone()), "branch.last")
+            if old.is_empty() || old.contains("'") || old.starts_with("-") { return .Missing }
+            if !t.turn.is_empty() { return .Say("The model works right now. Stop it first.") }
+            w.look(t.host, w.place_of(t, t.branch), .Run { command: "git switch '$old'", seconds: 60 }, "branch-back:$id")
+        }
+        "without-setup" => {
+            w.end_setup(id)
+            let _ = w.threads.edit(id, { mut x => x.branch = "noe/$id" })
+            if t.turn.is_empty() { if !(w.cut_turn(t) is .None) { return w.go_on_act(Req { path: ["t", id.clone(), "retry"], ..q.clone() }, w.threads.rows.get_cloned(id) ?? t.clone()) } }
+            w.dispatch()
+        }
+        "cancel-setup" => {
+            w.end_setup(id)
+            w.stop(id)
+        }
+        "limit-now" => if w.turns.has(t.turn) && t.state == .Queued {
+            let _ = w.turns.edit(t.turn, { mut x => x.not_before = 0 })
+            w.dispatch()
+        } else {
+            w.set_pref(.Thread(id.clone()), "limit.until", "")
+            let _ = w.resume(id)
+        }
+        "limit-off" => if t.state == .Queued { w.end_turn(t.turn, wire.End { result: .Stopped }) }
+        "limit-on" => {
+            let until = w.limit_until(id)
+            if w.newest_turn(id) is .Some(x) && t.turn.is_empty() && until > now() { w.retry_later(id, x.id, until) }
+        }
+        "limit-snooze" => {
+            let why = w.take_step(id, .Snooze(w.limit_until(id)))
+            if !why.is_empty() { return .Say(why) }
+        }
+        _ => return .Missing
+    }
+    w.touch("cards:$id")
+    w.touch("head:$id")
+    .Done
+}
+
+/// A person has a conversation of a bot for themselves.
+priv fn World.taken_card(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let user = w.taken_by(t.id)
+    if user.is_empty() { return }
+    card_open(mut h, "taken", "", "user/blue", "${w.name_from(user)} has taken over")
+    kit.button(mut h, "taken.back", "Give it back", "undo", .Plain, .Post("/t/${t.id}/card/give-back"))
+    kit.end(mut h)
+    kit.say(mut h, "muted small", "Only what people write starts a turn here. News of agents, routines and other bots wait until it is given back.")
+    kit.close(mut h, "section")
+}
+
+// --- The folder is being prepared ---
+
+/// The terminal with a command that the first turn waits for.
+pub fn World.setup_shell(w: World, thread: str) -> Option<Shell> {
+    for s in w.shells_of(thread) { if s.why == "wait" && !s.ended { return .Some(s.clone()) } }
+    .None
+}
+
+priv fn World.setup_card(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let runs = w.setup_shell(t.id)
+    let failed = w.pref(.Thread(t.id.clone()), "setup.failed")
+    if (runs is .None || t.turn.is_empty()) && failed.is_empty() { return }
+    let .Some(p) = w.projects.find(t.project) else { return }
+    let going = failed.is_empty()
+    card_open(mut h, "setup", if going { "" } else { "bad" }, "folder/teal", if going { "Prepares the folder" } else { "The folder could not be prepared" })
+    if going { kit.dot(mut h, .Busy, "Working") }
+    kit.end(mut h)
+    kit.open(mut h, "dl", [("class", "card-facts")])
+    let host = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "" }
+    let command = match runs { .Some(s) => s.command.clone(), .None => p.setup.clone() }
+    let path = match runs { .Some(s) => match w.shell_states.get_view(s.id) { .Some(x) => x.root.clone(), .None => "" }, .None => w.pref(.Thread(t.id.clone()), "setup.path") }
+    for f in [("Project", p.name.clone()), ("Server", host), ("Branch", "noe/${t.id}"), ("Base", w.pref_or(.Thread(t.id.clone()), "start.base", p.base)), ("Folder", path), ("Command", command)] {
+        if f.1.is_empty() { continue }
+        kit.elem(mut h, "dt", [], f.0)
+        kit.elem(mut h, "dd", [], f.1)
+    }
+    kit.close(mut h, "dl")
+    let output = if going { w.shell_text(runs) } else { failed.clone() }
+    if !output.trim().is_empty() { kit.elem(mut h, "pre", [("class", "aside-output")], output) }
+    // Its server sends the screen only while somebody looks.
+    if going { kit.elem(mut h, "i", [("id", "setup-watch"), ("hidden", ""), ("data-init", "@post('/t/${t.id}/card/watch')"), ("data-on-interval__duration.30s", "@post('/t/${t.id}/card/watch')")], "") }
+    kit.div(mut h, "line")
+    kit.open(mut h, "a", [("class", "btn"), ("href", "?panel=terminal"), ("data-c", "setup.terminal")])
+    h.text("Open terminal")
+    kit.close(mut h, "a")
+    kit.button(mut h, "setup.without", "Start without it", "", .Plain, .Post("/t/${t.id}/card/without-setup"))
+    if going { kit.button(mut h, "setup.cancel", "Cancel", "x", .Ghost, .Post("/t/${t.id}/card/cancel-setup")) }
+    kit.end(mut h)
+    kit.close(mut h, "section")
+}
+
+/// What the terminal of a setup command shows, while somebody looks at its card.
+priv fn World.shell_text(w: World, s: Option<Shell>) -> str {
+    let .Some(x) = s else { return "" }
+    match w.seen.get_view("setup-text:${x.id}") { .Some(a) => a.text.clone(), .None => "" }
+}
+
+/// Keeps the words of a terminal for the card, without the marks of its screen.
+pub fn World.note_shell_text(mut w: World, s: Shell, html: str) needs { std.sys.Clock } {
+    if s.why != "wait" || html.is_empty() { return }
+    let text = std.bytes.Bytes.new()
+    let inside = false
+    for i in 0..html.len() {
+        let b = html.byte(i)
+        if b == '<' {
+            inside = true
+            if html[i..html.len()].starts_with("</div>") { text.push_byte('\n') }
+        } else if b == '>' { inside = false } else if !inside { text.push_byte(b) }
+    }
+    let lines: Vec<str> = []
+    for l in (text.to_str() ?? "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&").lines() { if !l.trim().is_empty() { lines.push(l.clone()) } }
+    let from: u64 = if lines.len() > 12 { lines.len() - 12 } else { 0 }
+    w.seen.insert("setup-text:${s.id}", Answer { text: std.text.join(lines.slice(from, lines.len()), "\n"), at: now() })
+    w.touch("cards:${s.thread}")
+}
+
+/// Ends the commands that the first turn waits for. Nothing waits for them any more.
+priv fn World.end_setup(mut w: World, thread: str) needs { Change } {
+    w.set_pref(.Thread(thread.clone()), "setup.failed", "")
+    for s in w.shells_of(thread) { if s.why == "wait" {
+        let _ = w.seen.remove("setup-text:${s.id}")
+        w.close_shell(s)
+    } }
+}
+
+/// How the setup went, for the card. It stays while something is wrong.
+pub fn World.note_setup(mut w: World, thread: str, error: str) needs { store.Db } {
+    w.set_pref(.Thread(thread.clone()), "setup.failed", short(error, 4000))
+    w.touch("cards:$thread")
+}
+
+// --- A used-up limit ---
+
+/// When the provider of a thread has quota again, in milliseconds. 0 when nothing is known or it is over.
+pub fn World.limit_until(w: World, thread: str) -> u64 { std.num.parse_u64(w.pref(.Thread(thread.clone()), "limit.until")) ?? 0 }
+
+priv fn World.limit_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    let until = w.limit_until(t.id)
+    if until <= now() { return }
+    let waits = t.state == .Queued && (match w.turns.find(t.turn) { .Some(x) => x.not_before > now(), .None => false })
+    if !waits && !t.turn.is_empty() { return }
+    let when = w.when(w.own_zone(t.workspace), until, now()).replace("Today", "today").replace("Tomorrow", "tomorrow")
+    card_open(mut h, "limit", "ask", "clock/amber", "${t.provider.title()} has reached its limit")
+    kit.end(mut h)
+    kit.say(mut h, "muted small", if waits { "This goes on by itself $when." } else { "There is room again $when." })
+    kit.div(mut h, "line")
+    kit.button(mut h, "limit.now", "Go on now", "play", .Plain, .Post("/t/${t.id}/card/limit-now"))
+    if waits { kit.button(mut h, "limit.off", "Do not go on by itself", "", .Ghost, .Post("/t/${t.id}/card/limit-off")) }
+    else { kit.button(mut h, "limit.on", "Go on $when", "clock", .Plain, .Post("/t/${t.id}/card/limit-on")) }
+    kit.button(mut h, "limit.snooze", "Snooze until then", "moon", .Ghost, .Post("/t/${t.id}/card/limit-snooze"))
+    kit.end(mut h)
+    kit.close(mut h, "section")
+}
+
+// --- An error ---
+
+priv const ADMIN_REQUEST: str = "Hello, I use Codex with our ChatGPT workspace, and the workspace has reached its usage limit. Could you raise the limit or add credits, so that I can go on? You find this in the ChatGPT admin settings under Billing and Limits. Thank you!"
+
+priv fn World.error_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    if !t.turn.is_empty() || !w.pref(.Thread(t.id.clone()), "setup.failed").is_empty() { return }
+    let .Some(x) = w.newest_turn(t.id) else { return }
+    if (x.state != .Failed && x.state != .Quota) || x.error.is_empty() || w.pref(.Thread(t.id.clone()), "card.error") == x.id { return }
+    if x.state == .Quota && w.limit_until(t.id) > now() { return }
+    card_open(mut h, "error", "bad", "bell/slate", "The last turn failed")
+    kit.button(mut h, "error.dismiss", "Dismiss", "x", .Icon, .Post("/t/${t.id}/card/error"))
+    kit.end(mut h)
+    kit.say(mut h, "plain card-error", short(x.error, 1200))
+    if x.error.contains(wire.WORKSPACE_LIMIT) {
+        kit.elem(mut h, "span", [("id", "admin-request"), ("hidden", "")], ADMIN_REQUEST)
+        kit.div(mut h, "line")
+        kit.button(mut h, "error.admin", "Copy a message for the admin", "", .Plain, .Here("navigator.clipboard.writeText(document.getElementById('admin-request').textContent).then(() => noe.say('Copied. Send it to the admin of your workspace.'))"))
+        kit.end(mut h)
+    }
+    kit.close(mut h, "section")
+}
+
+// --- Another branch ---
+
+/// Asks the server on which branch the folder is: `now` while somebody looks, and `after` a turn.
+pub fn World.look_at_branch(mut w: World, t: Thread, when: str) needs { Change } {
+    if t.host.is_empty() || t.project.is_empty() || !w.online(t.host) || !(w.place_of(t, t.branch) is .Project { .. }) { return }
+    w.look(t.host, w.place_of(t, t.branch), .Run { command: "git symbolic-ref --short -q HEAD || true", seconds: 20 }, "branch-$when:${t.id}")
+}
+
+priv fn World.branch_now(w: World, thread: str) -> str { match w.seen.get_view("branch-is:$thread") { .Some(a) => a.text.clone(), .None => "" } }
+
+pub fn World.branch_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if !part.starts_with("branch-") { return }
+    let (kind, id) = split_part(part)
+    let ran = std.json.decode<wire.Ran>(answer.text) ?? wire.Ran { exit: 1, output: answer.error.clone() }
+    let _ = w.seen.remove(part)
+    match kind {
+        "branch-after" => if ran.exit == 0 {
+            w.set_pref(.Thread(id.clone()), "branch.last", ran.output.trim())
+            w.seen.insert("branch-is:$id", Answer { text: ran.output.trim() })
+        }
+        "branch-now" => if ran.exit == 0 { w.seen.insert("branch-is:$id", Answer { text: ran.output.trim() }) }
+        "branch-back" => {
+            w.seen.insert("branch-error:$id", Answer { text: if ran.exit == 0 { "" } else { short(ran.output.trim(), 600) } })
+            if w.threads.rows.get_cloned(id) is .Some(t) { w.look_at_branch(t, "now") }
+        }
+        _ => return
+    }
+    w.touch("cards:$id")
+}
+
+priv fn World.branch_card(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let last = w.pref(.Thread(t.id.clone()), "branch.last")
+    let here = w.branch_now(t.id)
+    if last.is_empty() || here.is_empty() || here == last || !t.turn.is_empty() || w.pref(.Thread(t.id.clone()), "card.branch") == here { return }
+    card_open(mut h, "branch", "", "fork/green", "The folder is on another branch")
+    kit.button(mut h, "branch.dismiss", "Dismiss", "x", .Icon, .Post("/t/${t.id}/card/branch"))
+    kit.end(mut h)
+    kit.say(mut h, "muted small", "It is on $here now. At the last turn it was on $last.")
+    if w.seen.get_view("branch-error:${t.id}") is .Some(a) { if !a.text.is_empty() { kit.say(mut h, "wrong", a.text) } }
+    kit.div(mut h, "line")
+    kit.button(mut h, "branch.restore", "Go back to $last", "undo", .Plain, .Post("/t/${t.id}/card/restore"))
+    kit.end(mut h)
+    kit.close(mut h, "section")
+}

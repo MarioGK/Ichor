@@ -29,6 +29,7 @@ pub struct MessagePeer {
     @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
     @kit.Args(required: true) pub text: str = "",
     @kit.Args(about: "What happens when it works right now. auto and steer: the running model reads it before its next step. queue: it waits for the end. restart: the running turn stops and it starts with this. fresh: like queue, and the model forgets the conversation before.", choices: "auto|queue|steer|restart|fresh") pub mode: str = "",
+    @kit.Args(about: "Files to go with it, as whole paths. Only for a thread on the same server.") pub files: Vec<str> = [],
     @kit.Args(about: "A JSON schema. The answer is then data that fits it.") pub schema: str = "",
     @kit.Args(about: "True to get its answer here as a message") pub wake: bool = false,
 }
@@ -181,9 +182,15 @@ priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<s
         if !problem.is_empty() { return .Err(problem) }
         w.ask_for_data(t.id, a.schema.trim())
     }
+    let text = a.text.trim()
+    if !a.files.is_empty() {
+        if t.host != by.thread.host { return .Err("The other thread is on another server, where these files are not. Put what it needs into the text.") }
+        for f in a.files { if !f.starts_with("/") || f.contains("\n") { return .Err("$f is no whole path. A path begins with /.") } }
+        text = "$text\n\nThe sender gives you these files. Read them where they are:\n- ${std.text.join(a.files, "\n- ")}"
+    }
     if a.wake { w.set_pref(.Thread(t.id.clone()), "wake.once", by.thread.id) }
     if a.mode == "fresh" { w.fresh_memory(t.id) }
-    w.say(t.id, .Bot, by.thread.id, a.text.trim(), [])
+    w.say(t.id, .Bot, by.thread.id, text, [])
     let later = if a.wake { " Its answer arrives here as a message." } else { "" }
     if t.turn.is_empty() { return .Ok("The thread continues with your message.$later") }
     let .Some(x) = w.threads.rows.get_cloned(t.id) else { return .Err("The thread is gone.") }

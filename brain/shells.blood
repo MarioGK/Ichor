@@ -224,7 +224,7 @@ pub fn World.start_shell(mut w: World, t: Thread, move s: Shell, cols: u16, rows
     s
 }
 
-priv fn World.shell_place(w: World, t: Thread) -> wire.Place { w.place_of(t, t.branch) }
+pub fn World.shell_place(w: World, t: Thread) -> wire.Place { w.place_of(t, t.branch) }
 
 priv fn World.shell_start(w: World, s: Shell, cols: u16, rows: u16) -> wire.ShellStart {
     wire.ShellStart { thread: s.thread.clone(), command: s.command.clone(), program: w.pref(.Host(s.host.clone()), "terminal.shell"), cols, rows }
@@ -332,6 +332,7 @@ pub fn World.shell_seen(mut w: World, host: str, view: wire.ShellView, mut frame
         program: short(w.mask(view.state.program), 60), busy: view.state.busy && !view.state.ended, folder: w.mask(view.state.folder), root: view.state.root.clone(),
         ended: view.state.ended, code: view.state.code,
     }
+    w.note_shell_text(s, view.html)
     if !view.quiet { frames.push(("shell:${s.thread}", shell_frame(view))) }
     let before = w.shell_states.get_cloned(s.id) ?? wire.ShellState {}
     if x != before {

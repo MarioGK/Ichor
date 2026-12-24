@@ -179,6 +179,7 @@ pub fn World.speak(mut w: World, thread: str, user: str, text: str, files: Vec<s
     }
     if called.is_empty() {
         w.say(thread, .Person, user, text, files)
+        w.catch_rules(thread, text)
         return
     }
     if !w.rooms.has(thread) { w.rooms.put(Room { id: thread.clone(), workspace: t.workspace.clone(), created: now() }) }

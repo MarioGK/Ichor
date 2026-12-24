@@ -1,0 +1,313 @@
+/// The page with every agent, what stands on top of a conversation, and the cards above the composer. The first half needs no
+/// model: the worker is paused, and what takes days or a used-up plan is written into the database of this run.
+namespace journey
+
+pub fn agents_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Noe knows threads from before")?
+    b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    let model = w.model(.Claude)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.seed(agent_seeds(model))?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected again", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.end_feature(.Ok(()))
+
+    b.feature("The page with every agent")
+    let page = try agents_list(mut b, w)
+    b.end_feature(move page)
+
+    b.feature("Cards of a thread")
+    let cards = try agents_cards(mut b, w)
+    b.end_feature(move cards)
+
+    b.feature("Folders of a project")
+    agents_folder(mut b, w, "claude/$model")?
+}
+
+priv fn agent_turn(id: str, thread: str, model: str, state: brain.TurnState, at: u64) -> brain.Turn {
+    brain.Turn { id: id.clone(), thread: thread.clone(), state, provider: .Claude, model: model.clone(), prompt: "it_$id", queued: at, started: at, ended: if state == .Queued { 0 } else { at + 60_000 } }
+}
+priv fn agent_words(id: str, thread: str, n: u64, author: brain.Author, from: str, text: str, at: u64) -> brain.Item {
+    brain.Item { id: "it_$id", thread: thread.clone(), turn: id.clone(), n, author, from: from.clone(), text: text.clone(), at }
+}
+
+priv fn agent_seeds(model: str) -> Seeds needs { std.sys.Clock } {
+    let at = brain.now() - 3_600_000
+    let s = Seeds {}
+    // A turn that waits until the plan has room again.
+    let limited = agent_turn("tu_limit_1", "th_limited", model, .Quota, at)
+    limited.error = "The provider has reached its limit."
+    s.turns.push(move limited)
+    let waits = agent_turn("tu_limit_2", "th_limited", model, .Queued, at)
+    waits.prompt = "it_tu_limit_1"
+    waits.not_before = brain.now() + 3 * 3_600_000
+    s.turns.push(waits.clone())
+    s.items.push(agent_words("tu_limit_1", "th_limited", 1, .Person, PERSON, "Reply only with the word COCOA.", at))
+    s.threads.push(brain.Thread { id: "th_limited", title: "Bake a cake", named: true, provider: .Claude, model: model.clone(), state: .Queued, turn: "tu_limit_2", created: at, updated: at })
+    s.prefs.push(brain.Prefs { id: brain.Whose.Thread("th_limited").id(), values: [wire.Pair { name: "limit.until", value: "${waits.not_before}" }] })
+    // A workspace of ChatGPT without credits. Only its admin can change that.
+    let broke = agent_turn("tu_admin", "th_admin", "gpt-6-luna", .Failed, at)
+    broke.provider = .Codex
+    broke.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."
+    s.turns.push(move broke)
+    s.items.push(agent_words("tu_admin", "th_admin", 1, .Person, PERSON, "Read the contract", at))
+    s.threads.push(brain.Thread { id: "th_admin", title: "Read the contract", named: true, provider: .Codex, model: "gpt-6-luna", state: .Failed, created: at, updated: at })
+    for i in 1..=14 {
+        s.threads.push(brain.Thread { id: "th_done_$i", title: "Finished work $i", named: true, provider: .Claude, model: model.clone(), settled: true, created: at, updated: at - i * 60_000 })
+    }
+    // A mission that waits, with a thread for one of its phases.
+    s.threads.push(brain.Thread { id: "th_lead", title: "Lead the harvest", named: true, provider: .Claude, model: model.clone(), created: at, updated: at })
+    s.threads.push(brain.Thread { id: "th_phase", title: "Pick the apples", named: true, provider: .Claude, model: model.clone(), task: "ta_pick", parent: "th_lead", created: at, updated: at })
+    s.items.push(agent_words("note_lead", "th_lead", 1, .Noe, "", "The plan is ready.", at))
+    s.missions.push(brain.Mission { id: "mi_harvest", title: "Bring in the harvest", goal: "Bring in the harvest.\n\nThe secret line of the goal is about barrels.", outcome: "Every apple is in a barrel.", thread: "th_lead", state: .Paused, created: at })
+    s.tasks.push(brain.Task { id: "ta_pick", mission: "mi_harvest", n: 1, title: "Pick the apples", detail: "All of them, also the small ones.", state: .Done, thread: "th_phase", place: 1 })
+    s.tasks.push(brain.Task { id: "ta_press", mission: "mi_harvest", n: 2, title: "Press the juice", state: .Planned, place: 2 })
+    s.routines.push(brain.Routine { id: "ro_morning", name: "Morning round", instructions: "Walk through the garden.\n\nThen write down what is ripe.", schedule: "0 7 * * *", same_thread: true, model: "claude/$model", created: at, next: brain.now() + 86_400_000 })
+    s
+}
+
+priv fn agents_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Every agent is on one page, in groups, with what it does")?
+    let _ = queue_start(mut b, w, "", "Count the walnuts")?
+    b.see("Waiting for a server", "#head")?
+    queue_child(mut b, "Crack the walnuts", false)?
+    b.click_for("side.agents", .Page("/agents"))?
+    b.look("agents")?
+    b.see("0 work, 3 wait for a server, 1 need you", "#agentlist")?
+    b.wait_for("the groups have their threads", "(g => g('Needs you').includes('Read the contract') && g('Working now').includes('Count the walnuts') && g('Working now').includes('for Count the walnuts') && g('Working now').includes('Waits for a server') && g('Ready').includes('Lead the harvest') && g('Finished').includes('Finished work 1'))(name => document.querySelector(`#agentlist section[aria-label=\"$${name}\"]`)?.innerText ?? '')")?
+    b.see("3", "side.agents")?
+
+    b.step("Finished ones are twelve until somebody asks for all")?
+    b.wait_for("twelve are finished", "document.querySelectorAll('#agentlist section[aria-label=Finished] a.agent-line').length === 12")?
+    b.click_for("agents.all", .Page("all=1"))?
+    b.wait_for("all are there", "document.querySelectorAll('section[aria-label=Finished] a.agent-line').length === 15")?
+    b.proves("old.agents.finished-short")
+
+    b.step("Filter by title and by what an agent does")?
+    b.fill("agents.search", "walnuts")?
+    b.click_for("agents.filter", .Gone("Finished work 3"))?
+    b.wait_for("two are left", "document.querySelectorAll('a.agent-line').length === 2")?
+    b.fill("agents.search", "waits for a server")?
+    b.press("Enter")?
+    b.wait_for("three are left", "document.querySelectorAll('a.agent-line').length === 3")?
+
+    b.step("The conversation opens beside the list, and takes its place in a narrow window")?
+    b.open("${w.origin}/agents")?
+    b.pick("agents.open", "Crack the walnuts", .Page("/agents/th_"))?
+    b.see("Crack the walnuts", ".agents-open #turns .mine")?
+    b.wait_for("both are side by side", "(a => a.length === 2 && a[0].right <= a[1].left + 1 && a[0].width > 200)([...document.querySelectorAll('.agents-side, .agents-open')].map(e => e.getBoundingClientRect()))")?
+    b.look("agents-open")?
+    b.size(390, 844)?
+    b.wait_for("the list made room", "!document.querySelector('.agents-side').getClientRects().length && document.querySelector('.agents-open').getClientRects().length")?
+    b.click_for("agents.back", .Page("/agents"))?
+    b.wait_for("the list is back", "document.querySelector('.agents-side').getClientRects().length")?
+    b.size(1280, 800)?
+    b.proves("old.agents.side-by-side")
+
+    b.step("A thread of an agent keeps its task on top, and shows whom it works for")?
+    b.pick("agents.open", "Crack the walnuts", .Page("/agents/th_"))?
+    b.see("Crack the walnuts", "#opening .task-banner")?
+    b.wait_for("the banner stays in sight", "getComputedStyle(document.querySelector('.task-banner')).position === 'sticky' && !document.querySelector('.task-banner').open")?
+    b.click("opening.task")?
+    b.see("Crack the walnuts", "#opening .opening-text")?
+    b.click("opening.task")?
+    b.wait_for("the task is folded", "!document.querySelector('.task-banner').open")?
+    b.proves("old.agents.task-banner")
+    b.click_for("thread.parent", .Page("/t/th_"))?
+    b.see("Crack the walnuts", "#turns .about")?
+    b.see("Waiting for a server", "#turns .about")?
+    b.click_for("about.open", .Page("/t/th_"))?
+    b.see("Subagent of", "thread.parent")?
+    b.proves("old.agents.children")
+    b.click_for("thread.parent", .Page("/t/th_"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+}
+
+priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A used-up limit says when it goes on, and leaves the choice")?
+    b.open("${w.origin}/t/th_limited")?
+    b.see("Claude has reached its limit", "#cards")?
+    b.see("This goes on by itself", "#cards")?
+    b.look("card-limit")?
+    b.click_for("limit.off", .Text("There is room again"))?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("limit.on", .Text("This goes on by itself"))?
+    b.see("Waiting for a server", "#head")?
+    b.click_for("limit.snooze", .Text("Wake now"))?
+    b.see("Snoozed, ", "#stand")?
+    b.look("stand-snoozed")?
+    b.click_for("stand.wake", .Gone("Wake now"))?
+    b.click_for("limit.now", .Gone("Claude has reached its limit"))?
+
+    b.step("The end of a settled thread says so, and opens it again")?
+    b.open("${w.origin}/t/th_done_2")?
+    b.see("Settled", "#stand")?
+    b.click_for("stand.open", .Gone("Open again"))?
+    b.proves("t3.card.status-line")
+
+    b.step("An error stays until somebody has seen it")?
+    b.open("${w.origin}/t/th_admin")?
+    b.see("Your ChatGPT workspace has reached its limit.", "#cards")?
+    b.look("card-error")?
+    b.click_for("error.admin", .Text("Copied. Send it to the admin"))?
+    b.wait_for("the message asks for a higher limit", "document.getElementById('admin-request').textContent.includes('Could you raise the limit')")?
+    b.click_for("error.dismiss", .Gone("The last turn failed"))?
+    b.open("${w.origin}/t/th_admin")?
+    b.gone("The last turn failed")?
+    b.proves("t3.card.error")
+
+    b.step("The thread that leads a mission shows its phases and their threads")?
+    b.open("${w.origin}/t/th_lead")?
+    b.see("Bring in the harvest", "#opening")?
+    b.see("1 of 2 done", "#opening")?
+    b.see("2. Press the juice", "#opening")?
+    b.gone("The secret line of the goal is about barrels.", "#opening")?
+    b.look("opening-mission")?
+    b.click_for("opening.goal", .Text("The secret line of the goal is about barrels."))?
+    b.click_for("opening.thread", .Page("/t/th_phase"))?
+    b.see("Pick the apples", "#opening .task-banner")?
+    b.open("${w.origin}/t/th_lead")?
+    b.click("opening.mission")?
+    b.gone("2. Press the juice", "#opening")?
+    b.click("opening.mission")?
+    b.click_for("opening.open", .Page("/m/mi_harvest"))?
+    b.proves("t3.card.workflow")
+
+    b.step("The message of a routine names it, folds, and leads to it")?
+    b.open("${w.origin}/routines/ro_morning")?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    b.see("Routine: Morning round", "#turns .routine-line")?
+    b.gone("Then write down what is ripe.", "#turns .md")?
+    b.look("routine-message")?
+    b.click("routine-line.text")?
+    b.see("Then write down what is ripe.", "#turns .md")?
+    b.click_for("routine-line.pause", .Text("Paused"))?
+    b.click_for("routine-line.pause", .Gone("Paused"))?
+    b.click_for("routine-line.run", .Sends("/run"))?
+    b.see("Walk through the garden.", "#queue")?
+    b.click_for("routine-line.edit", .Page("/routines/ro_morning/edit"))?
+    b.press("Alt+ArrowLeft")?
+    b.open("${w.origin}/routines/ro_morning")?
+    b.proves("t3.card.automation-result")
+}
+
+priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("While a folder is prepared, a card shows what happens")?
+    let repo = "${w.folder}/orchard"
+    make_folder(repo)?
+    std.sys.write_text("$repo/trees.md", "# Trees\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    agent_git(w, repo, ["init", "-q", "-b", "main"])?
+    agent_git(w, repo, ["add", "trees.md"])?
+    agent_git(w, repo, ["commit", "-q", "-m", "Trees"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Orchard")?
+    b.fill("project.url", repo)?
+    b.fill("project.setup", "echo watering-the-trees; sleep 947")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    b.open(project)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply only with the word ORCHARD.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?.split("/t/")[1].clone()
+    queue_later(mut b, "Prepares the folder", "#cards")?
+    queue_later(mut b, "watering-the-trees", "#cards .aside-output")?
+    for word in ["Orchard", "Work server", "noe/$thread", "main", "trees/$thread", "sleep 947"] { b.see(word, "#cards .card-facts")? }
+    b.look("card-setup")?
+
+    b.step("The agents of the project stand above its composer")?
+    b.open(project)?
+    b.see("Reply only with the word ORCHARD", "#strip")?
+    b.see("Prepares its folder", "#strip")?
+    b.look("agent-strip")?
+    b.pick("strip.open", "ORCHARD", .Page("/t/$thread"))?
+    b.click_for("setup.terminal", .Page("panel=terminal"))?
+    queue_later(mut b, "watering-the-trees", "#panel")?
+    close_panel(mut b)?
+    b.click_for("setup.cancel", .Gone("Prepares the folder"))?
+    queue_until(mut b, "nothing runs", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if runs_sleep(947)? { fail Fault.Wrong("the setup command still runs after Cancel") }
+
+    b.step("A setup that failed stays in sight, and the work can start without it")?
+    b.open(project)?
+    b.click_for("project.edit", .Text("Setup command"))?
+    b.fill("project.setup", "echo no-water-today; exit 3")?
+    b.click_for("project.save", .Sends("/p/"))?
+    b.open(project)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Run the shell command `sleep 15` in the foreground. Then reply only with the word ORCHARD.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let second = b.where()?
+    let id = second.split("/t/")[1].clone()
+    queue_later(mut b, "The folder could not be prepared", "#cards")?
+    b.see("no-water-today", "#cards .aside-output")?
+    b.click_for("setup.without", .Gone("The folder could not be prepared"))?
+    queue_later(mut b, "sleep 15", "item.command")?
+    b.proves("t3.card.worktree-setup")
+
+    b.step("Everybody sees what the agent does right now")?
+    b.open(project)?
+    queue_later(mut b, "Runs sleep 15", "#strip")?
+    b.proves("old.agents.strip")
+    b.open("${w.origin}/agents")?
+    b.see("Runs sleep 15", "#agentlist")?
+    b.see("Orchard (", "#agentlist")?
+    b.see("1 work", "#agentlist")?
+    b.see("1", "side.agents .badge")?
+    b.proves("old.agents.page")
+    b.proves("old.agents.working-count")
+    b.open(second)?
+    queue_later(mut b, "ORCHARD", "#turns .it .md")?
+    queue_quiet(mut b)?
+
+    b.step("A folder that is on another branch than at the last turn says so")?
+    let folder = agent_tree(w, id)?
+    let own = agent_git(w, folder, ["branch", "--show-current"])?
+    // The answer about the branch after the turn has to be there first.
+    b.wait_for("the server has answered", "new Promise(r => setTimeout(r, 1500, true))")?
+    agent_git(w, folder, ["switch", "-q", "-c", "detour"])?
+    b.open(second)?
+    b.see("It is on detour now. At the last turn it was on $own.", "#cards")?
+    b.look("card-branch")?
+    b.click_for("branch.restore", .Gone("The folder is on another branch"))?
+    if agent_git(w, folder, ["branch", "--show-current"])? != own { fail Fault.Wrong("the folder did not go back to its branch") }
+    agent_git(w, folder, ["switch", "-q", "detour"])?
+    b.open(second)?
+    b.see("It is on detour now.", "#cards")?
+    b.click_for("branch.dismiss", .Gone("The folder is on another branch"))?
+    b.open(second)?
+    b.wait_for("the server has answered", "new Promise(r => setTimeout(r, 1500, true))")?
+    b.gone("The folder is on another branch")?
+    b.proves("t3.card.branch-changed")
+
+    b.step("Go on after the limit right away")?
+    b.open("${w.origin}/t/th_limited")?
+    queue_later(mut b, "COCOA", "#turns .it .md")?
+    b.proves("t3.queue.limit-recovery")
+}
+
+/// Runs Git in a folder of this run and returns what it printed.
+pub fn agent_git(w: World, folder: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.cwd = folder.clone()
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    for a in args { c.args.push(a.clone()) }
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
+    out.stdout.trim()
+}
+
+/// The worktree of a thread on the server for work.
+pub fn agent_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } {
+    let home = "${w.folder}/workers/data/projects"
+    for p in std.sys.Fs.list(home) ?? [] { if std.sys.Fs.exists("$home/${p.name}/trees/$thread") ?? false { return "$home/${p.name}/trees/$thread" } }
+    fail Fault.Wrong("the thread has no worktree")
+}

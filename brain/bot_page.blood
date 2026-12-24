@@ -46,7 +46,7 @@ priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, v
 pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(1).is_empty() { return .Some(w.bots_page(q)) }
     let b = w.bots.rows.get_cloned(q.at(1))?
-    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" | "manage" => "Files", "history" => "History", "settings" => "Settings", "compare" => "Compare", _ => return .None }
+    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" | "manage" => "Files", "history" => "History", "rules" => "Rules", "settings" => "Settings", "compare" => "Compare", _ => return .None }
     if tab == "Compare" && b.fork_of.is_empty() { return .None }
     let h = http.HtmlBuf.with_capacity(32_768)
     w.bot_top(mut h, b, tab)
@@ -66,6 +66,10 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
             } else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
         }
         "Settings" => w.bot_settings(mut h, b)
+        "Rules" => {
+            on.push("bot-rules:${b.id}")
+            w.rules_tab(mut h, b, q.asked("edit"))
+        }
         "Compare" => {
             on.push("bot-trials:${b.id}")
             w.trials_part(mut h, b)
@@ -91,11 +95,12 @@ priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) {
     h.safe(w.draw_face(b))
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
+    if tab == "Rules" { kit.button(mut h, "bot.learn", "Learn from repeated work", "spark", .Plain, .Post("/b/${b.id}/rules/learn")) }
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New agent", "plus", .Plain, .Show("new-agent")) }
     kit.button(mut h, "bot.fork", "Fork", "fork", .Plain, .Show("fork-bot"))
     kit.end(mut h)
     let home = "/b/${b.id}"
-    let tabs: Vec<(str, str)> = [("Home", home.clone()), ("Agents", "$home/agents"), ("Files", "$home/files"), ("History", "$home/history")]
+    let tabs: Vec<(str, str)> = [("Home", home.clone()), ("Agents", "$home/agents"), ("Rules", "$home/rules"), ("Files", "$home/files"), ("History", "$home/history")]
     if !b.fork_of.is_empty() { tabs.push(("Compare", "$home/compare")) }
     tabs.push(("Settings", "$home/settings"))
     kit.div(mut h, "bot-tabs")
@@ -396,6 +401,7 @@ pub fn World.draw_bot_part(w: World, kind: str, rest: str) -> Option<Drawn> need
     let b = w.bots.rows.get_cloned(id)?
     match kind {
         "bot" => .Some(Drawn { topic: "bot:$id", html: w.draw_bot_home(b) })
+        "bot-rules" => .Some(Drawn { topic: "bot-rules:$id", html: w.draw_bot_rules(id) })
         "bot-agents" => .Some(Drawn { topic: "bot-agents:$id", html: w.draw_bot_agents(b) })
         "bot-note" => .Some(Drawn { topic: "bot-note:$id", html: w.draw_bot_note(id) })
         "bot-face" => .Some(Drawn { topic: "bot-face:$id", html: w.draw_face(b) })

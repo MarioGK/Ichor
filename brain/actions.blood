@@ -112,6 +112,8 @@ pub fn World.run_setup(mut w: World, t: Thread, p: Project) -> bool needs { Chan
         if a.wait { waits = true }
         let _ = w.run_action(t, a, user, if a.wait { "wait" } else { "setup" })
     }
+    w.set_pref(.Thread(t.id.clone()), "setup.failed", "")
+    w.touch("cards:${t.id}")
     if !waits { w.setup_over(t.id) }
     waits
 }
@@ -123,6 +125,8 @@ pub fn World.shell_done(mut w: World, s: Shell, tail: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(s.thread) else { return }
     if s.code != 0 {
         w.set_pref(.Thread(t.id.clone()), "move.setup", "")
+        if w.shell_states.get_view(s.id) is .Some(x) { w.set_pref(.Thread(t.id.clone()), "setup.path", x.root) }
+        w.note_setup(t.id, "${s.name} exited with ${s.code}.\n${short(tail, 3000)}")
         if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "${s.name} exited with ${s.code}. ${short(tail, 2000)}" }) }
         return
     }
@@ -135,6 +139,7 @@ pub fn World.shell_done(mut w: World, s: Shell, tail: str) needs { Change } {
 priv fn World.setup_over(mut w: World, thread: str) needs { store.Db } {
     let _ = w.threads.edit(thread, { mut x => if x.branch.is_empty() { x.branch = "noe/$thread" } })
     w.set_pref(.Thread(thread.clone()), "move.setup", "")
+    w.touch("cards:$thread")
 }
 
 /// Somebody closed a terminal. A turn that waits for it would wait forever.

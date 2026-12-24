@@ -113,12 +113,15 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
+    h.safe(w.draw_opening(t))
     h.safe(w.draw_turns(id, if q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT) { std.u64.MAX } else { std.num.parse_u64(q.asked("older")) ?? 0 }))
     w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
     h.safe(w.draw_room(id))
     h.safe(w.draw_asks(id))
+    if !t.project.is_empty() && t.turn.is_empty() { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/t/$id/card/look')")], "") }
+    h.safe(w.draw_cards(t))
     h.raw(edit_closed())
     h.raw("<div id=\"move-box\"></div>")
     h.safe(w.draw_moving(id))
@@ -192,6 +195,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if !(w.place_of(t, t.branch) is .Bot { .. }) && !t.host.is_empty() { kit.button(mut h, "thread.fork-same", "Fork in the same folder", "folder", .Item, .Post("/t/${t.id}/fork?folder=same")) }
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
         kit.button(mut h, "thread.child", "New subagent", "bot", .Item, .Show("new-child"))
+        if t.agent.is_empty() && !t.bot.is_empty() && w.taken_by(t.id).is_empty() { kit.button(mut h, "thread.take", "Take over from the bot", "user", .Item, .Post("/t/${t.id}/card/take")) }
         if t.agent.is_empty() && !t.bot.is_empty() && w.busy_team(t.id) > 0 { kit.button(mut h, "thread.stop-all", "Stop with its agents", "stop", .Item, .Post("/t/${t.id}/stop-with-agents")) }
     }
     if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
@@ -295,6 +299,10 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
     if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { w.draw_from(mut h, i.from) }
+    if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) {
+        kit.close(mut h, "article")
+        return
+    }
     if w.draw_asked(mut h, i) || w.draw_steps(mut h, i) {
         kit.close(mut h, "article")
         return
@@ -328,6 +336,7 @@ pub fn World.name_from(w: World, id: str) -> str {
     if w.bots.find(id) is .Some(b) { return b.name.clone() }
     if w.agents.find(id) is .Some(a) { return a.name.clone() }
     if w.threads.find(id) is .Some(t) { return t.title.clone() }
+    if w.routines.find(id) is .Some(r) { return r.name.clone() }
     if w.users.find(id) is .Some(u) { return if u.name.is_empty() { u.email.clone() } else { u.name.clone() } }
     "Noe"
 }
@@ -363,6 +372,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if q.at(2) == "card" { return w.thread_card_act(q, t) }
     if w.team_act(q, t) is .Some(done) { return done }
     if w.rewind_act(q, t) is .Some(done) {
         w.touch("head:$id")

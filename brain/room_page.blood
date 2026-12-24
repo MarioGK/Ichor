@@ -41,7 +41,11 @@ pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVi
 pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
     kit.div(mut h, "from")
     if w.bots.find(from) is .Some(b) { draw_picture(mut h, b) }
-    kit.elem(mut h, "span", [], w.name_from(from))
+    // A message of another thread says which one, and leads there.
+    if w.threads.has(from) {
+        kit.icon(mut h, "chat/blue")
+        kit.elem(mut h, "a", [("class", "link"), ("href", "/t/$from"), ("data-c", "item.from")], w.name_from(from))
+    } else { kit.elem(mut h, "span", [], w.name_from(from)) }
     kit.end(mut h)
 }
 

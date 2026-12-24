@@ -238,6 +238,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.close(mut h, "a")
     w.activity_mark(mut h, workspace)
     kit.end(mut h)
+    w.side_agents(mut h, workspace)
     kit.end(mut h)
 
     kit.open(mut h, "div", [("class", "side-list"), ("id", "side-list")])

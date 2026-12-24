@@ -449,6 +449,8 @@ pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { 
         x.turn = id.clone()
         x.state = .Queued
     })
+    w.set_pref(.Thread(thread.clone()), "limit.until", "$at")
+    w.touch("cards:$thread")
     if w.threads.rows.get_cloned(thread) is .Some(t) { if !t.room.is_empty() { w.room_entry(t, id) } }
     w.touch("head:$thread")
 }

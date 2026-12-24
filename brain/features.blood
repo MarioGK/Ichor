@@ -95,6 +95,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         "rooms" => .Some(w.rooms_page(q))
+        "agents" => w.agents_page(q)
         "ports" => .Some(w.ports_page(q))
         _ => .None
     }
@@ -190,6 +191,9 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
+        "cards" => .Some(Drawn { topic: "thread:$id", html: w.draw_cards(w.threads.rows.get_cloned(id)?) })
+        "opening" => .Some(Drawn { topic: "thread:$id", html: w.draw_opening(w.threads.rows.get_cloned(id)?) })
+        "strip" => .Some(Drawn { topic: "strip:$id", html: w.draw_strip(id) })
         "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
         "plan-saved" => w.draw_plan_saved(part)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -213,6 +217,8 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         let parts = w.care_parts(topic)
         parts.push("head:$id")
         parts.push("queue:$id")
+        parts.push("cards:$id")
+        parts.push("opening:$id")
         parts.push("moving:$id")
         parts.push("turns:$id")
         if w.rooms.has(id) {
@@ -224,7 +230,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") { return [topic.clone()] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("strip:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

@@ -48,6 +48,8 @@ pub fn World.bot_system(w: World, t: Thread) -> str {
     let s = "You are ${b.name}, a bot in Noe. A bot is a colleague that owns work: it plans, delegates, checks and remembers."
     if !b.purpose.is_empty() { s.push("\nYour purpose: ${b.purpose}") }
     s.push("\n\n$BOT_RULES")
+    let rules = w.standing_rules(b.id)
+    if !rules.is_empty() { s.push("\n\n$rules") }
     s.push("\n\n## Your agents\n${w.agents_as_text(b.id, 5)}")
     s.push("\n\n## Projects you may use\n${w.projects_as_text(b)}")
     s
@@ -58,6 +60,8 @@ priv fn World.agent_system(w: World, b: Bot, a: Agent, t: Thread) -> str {
     if !b.purpose.is_empty() { s.push(" The bot works on this: ${b.purpose}") }
     if !a.instructions.is_empty() { s.push("\n\n## Your role\n${a.instructions}") }
     s.push("\n\n$AGENT_RULES")
+    let rules = w.standing_rules(b.id)
+    if !rules.is_empty() { s.push("\n\n$rules") }
     if w.projects.find(t.project) is .Some(p) {
         s.push("\n- This is a worktree of the project ${p.name}. Its base branch is `${p.base}`. Commit your changes on the branch of this worktree.")
     }

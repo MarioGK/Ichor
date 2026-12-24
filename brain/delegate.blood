@@ -9,7 +9,10 @@ pub const WAIT_LONGEST: u64 = 45
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "list_models", about: "Lists the models that you can give work to, with their levels of effort. Use the names in it for delegate_task.")
-pub struct ListModels { @kit.Args(about: "A part of the name, such as haiku or codex") pub search: str = "" }
+pub struct ListModels {
+    @kit.Args(about: "A part of the name, such as haiku or codex") pub search: str = "",
+    @kit.Args(about: "Id or name of a server, for the models that it can run") pub server: str = "",
+}
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "delegate_task", about: "Gives a part of the work to a subagent, which runs beside you in a thread of its own. It sees only the task. Its result arrives here as a message, so go on with something else or end your turn. For several parts call this several times. If the person named a model for it, use that one.")
@@ -20,6 +23,7 @@ pub struct DelegateTask {
     @kit.Args(about: "A level of effort that the model takes") pub effort: str = "",
     @kit.Args(about: "shared works in your folder and is the default. own gives it a copy of your folder on its own branch, for changes that must not mix with yours.", choices: "shared|own") pub folder: str = "",
     @kit.Args(about: "Id or name of another project to work in") pub project: str = "",
+    @kit.Args(about: "Id or name of the server to work on. Left out, it is yours for the same project, and otherwise the one with the most room.") pub server: str = "",
     @kit.Args(about: "True to hear of it only when all subagents that you started with this are done. One message has all results.") pub together: bool = false,
     @kit.Args(about: "A JSON schema. The result is then data that fits it.") pub schema: str = "",
     @kit.Args(about: "What it may do without asking a person. Left out, the same as you. It can never be more than yours.", choices: "ask|edits|auto|full") pub mode: str = "",
@@ -92,7 +96,7 @@ pub fn World.delegate_tools(w: World, by: Caller) -> Vec<str> {
 
 pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
     let done: Result<str, str> = match name {
-        "list_models" => match read_args<ListModels>(args) { .Ok(a) => .Ok(w.models_as_text(by.thread.workspace, a.search)), .Err(e) => .Err(e.clone()) }
+        "list_models" => match read_args<ListModels>(args) { .Ok(a) => w.list_models(by, a), .Err(e) => .Err(e.clone()) }
         "delegate_task" => match read_args<DelegateTask>(args) { .Ok(a) => w.delegate_task(by, a), .Err(e) => .Err(e.clone()) }
         "task_status" => match read_args<TaskStatus>(args) { .Ok(a) => w.task_status(by, a), .Err(e) => .Err(e.clone()) }
         "cancel_task" => match read_args<CancelTask>(args) { .Ok(a) => w.cancel_task(by, a), .Err(e) => .Err(e.clone()) }
@@ -105,13 +109,32 @@ pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Op
     .Some(done)
 }
 
-/// The models of a workspace, for a model.
-pub fn World.models_as_text(w: World, workspace: str, search: str) -> str {
+/// A server for the work of threads, by its id or name.
+pub fn World.server_named(w: World, t: Thread, name: str) -> Result<str, str> {
+    let want = std.text.lower(name.trim())
+    let names: Vec<str> = []
+    for h in w.hosts.rows.values() {
+        if h.role != .Workers || !h.machine.is_empty() { continue }
+        if h.id == want || std.text.lower(h.name) == want { return .Ok(h.id.clone()) }
+        names.push(h.name.clone())
+    }
+    .Err("There is no server \"$name\" for this. Choose one of: ${std.text.join(names, ", ")}.")
+}
+
+priv fn World.list_models(w: World, by: Caller, a: ListModels) -> Result<str, str> {
+    let server = if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }
+    .Ok(w.models_as_text(by.thread.workspace, a.search, server))
+}
+
+/// The models of a workspace, for a model. With a server only those that it can run.
+pub fn World.models_as_text(w: World, workspace: str, search: str, server: str = "") -> str {
+    let here: Vec<str> = []
+    if w.hosts.rows.get_cloned(server) is .Some(h) { for o in w.offers_on(h, workspace) { if o.signed_in || o.by_key { for m in o.models { here.push("${o.provider.name()}/$m") } } } }
     let want = std.text.lower(search.trim())
     let s = ""
     let usual = w.default_model(workspace)
     for m in w.menu_models(workspace) {
-        if !std.text.lower("${m.key} ${m.name}").contains(want) { continue }
+        if !std.text.lower("${m.key} ${m.name}").contains(want) || (!server.is_empty() && !here.contains(m.key)) { continue }
         s.push("- ${m.key}")
         if m.star { s.push(" (favorite)") }
         if m.key == model_key(usual.0, usual.1) { s.push(" (default)") }
@@ -149,7 +172,7 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
         if !problem.is_empty() { return .Err(problem) }
     }
     let id = w.start_child(by.thread.id, .Bot, by.thread.id, ChildWork {
-        task: a.task.clone(), title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, own_folder: a.folder == "own", together: a.together, shape: a.schema.trim().clone(),
+        task: a.task.clone(), title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }, own_folder: a.folder == "own", together: a.together, shape: a.schema.trim().clone(),
         mode: a.mode.clone(), plan: a.plan,
     })?
     if a.wait > 0 { w.wait_in_call(by, id, std.num.min(a.wait, WAIT_LONGEST), true) }

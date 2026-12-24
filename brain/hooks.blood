@@ -4,7 +4,7 @@ namespace brain
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
 pub fn World.system_for(w: World, t: Thread) -> str {
     let parts: Vec<str> = []
-    for p in [w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    for p in [w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t)] { if !p.is_empty() { parts.push(p.clone()) } }
     std.text.join(parts, "\n\n")
 }
 
@@ -18,6 +18,8 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.trial_after_turn(thread)
     w.files_changed(thread)
     w.child_after_turn(thread, turn)
+    if w.threads.rows.get_cloned(thread) is .Some(t) { w.look_at_branch(t, "after") }
+    w.touch("cards:$thread")
     w.peer_after_turn(thread, turn)
     w.wake_starter(thread, turn)
     w.bot_after_turn(thread, turn)
@@ -51,6 +53,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.watch_threads()
     w.tick_snoozed()
     w.watch_stops()
+    w.tick_agents()
     w.watch_queues()
     w.tick_connections()
     w.end_secret_requests("")
@@ -64,6 +67,7 @@ pub fn World.tick(mut w: World) needs { Change } {
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
 pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    w.branch_answer(part, answer)
     w.reviews_answer(part, answer)
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }

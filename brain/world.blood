@@ -82,6 +82,7 @@ pub struct World {
     pub settle_line: Vec<(str, str)> = [],
     pub children: store.Table<Child>,
     pub programs: store.Table<ProgramDoc>,
+    pub bot_rules: store.Table<BotRule>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -183,6 +184,8 @@ pub struct World {
     pub safe_work: Map<str, SafeWork> = Map.new(),
     pub safe_looked: u64 = 0,
     pub lost_looked: u64 = 0,
+    /// Threads that did something since the lists of agents were drawn last. See `agents_page.blood`.
+    pub agents_moved: Set<str> = Set.new(),
     /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.
     pub tool_waits: Map<str, ToolWait> = Map.new(),
     pub tool_wait: str = "",
@@ -221,6 +224,7 @@ pub fn collections() -> Vec<str> {
         "pairings",
         "children",
         "programs",
+        "bot_rules",
     ]
 }
 
@@ -249,6 +253,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         pairings: store.Table.load()?,
         children: store.Table.load()?,
         programs: store.Table.load()?,
+        bot_rules: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -304,6 +309,7 @@ pub fn World.touch(mut w: World, part: str) {
     let _ = w.dirty.insert(part.clone())
     // The pages of a bot show the states of its threads.
     if part.starts_with("head:") {
+        let _ = w.agents_moved.insert(part[5..part.len()].clone())
         if w.threads.find(part[5..part.len()].clone()) is .Some(t) {
             if !t.bot.is_empty() {
                 let _ = w.dirty.insert("bot:${t.bot}")
@@ -344,6 +350,7 @@ pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
 /// the first item of a turn draws the list of turns.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
+    let _ = w.agents_moved.insert(item.thread.clone())
     let fresh = !w.items.has(item.id)
     if !fresh {
         w.touch("item:${item.id}")

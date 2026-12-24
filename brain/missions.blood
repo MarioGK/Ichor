@@ -84,6 +84,7 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     w.touch("missions")
     w.touch("side")
     w.touch_around(mission)
+    if w.missions.find(mission) is .Some(m) { let lead = m.thread.clone(); w.touch("opening:$lead") }
     if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() {
         let bot = m.bot.clone()
         w.touch("bot:$bot")

@@ -436,6 +436,8 @@ pub struct Routine {
     pub quiet: bool = false,
     /// Its runs only plan. Not for a bot, which has no plans of its own.
     pub plan: bool = false,
+    /// Its message tells the bot what people ask again and again, see `bot_rules.blood`. Without anything new no model starts.
+    pub learns: bool = false,
     /// Where the result goes besides its own conversation: `bot:<id>`, `thread:<id>` or nowhere.
     pub result: str = "",
 }

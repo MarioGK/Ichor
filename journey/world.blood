@@ -518,6 +518,38 @@ pub fn World.direct(w: World, pass: Pass, method: http.Method, path: str, form: 
     }
 }
 
+/// What a step writes into the database before the brain starts, for a state that takes days or a used-up plan to reach.
+pub struct Seeds {
+    pub threads: Vec<brain.Thread> = [], pub turns: Vec<brain.Turn> = [], pub items: Vec<brain.Item> = [], pub prefs: Vec<brain.Prefs> = [],
+    pub missions: Vec<brain.Mission> = [], pub tasks: Vec<brain.Task> = [], pub routines: Vec<brain.Routine> = [],
+}
+pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let threads: store.Table<brain.Thread> = store.Table.new()
+                    for x in s.threads { threads.put(x.clone()) }
+                    let turns: store.Table<brain.Turn> = store.Table.new()
+                    for x in s.turns { turns.put(x.clone()) }
+                    let items: store.Table<brain.Item> = store.Table.new()
+                    for x in s.items { items.put(x.clone()) }
+                    let prefs: store.Table<brain.Prefs> = store.Table.new()
+                    for x in s.prefs { prefs.put(x.clone()) }
+                    let missions: store.Table<brain.Mission> = store.Table.new()
+                    for x in s.missions { missions.put(x.clone()) }
+                    let tasks: store.Table<brain.Task> = store.Table.new()
+                    for x in s.tasks { tasks.put(x.clone()) }
+                    let routines: store.Table<brain.Routine> = store.Table.new()
+                    for x in s.routines { routines.put(x.clone()) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
 /// Ends the server for work, as if its machine was gone. `start_workers` brings it back with its folders.
 pub fn World.stop_workers(mut w: World) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }

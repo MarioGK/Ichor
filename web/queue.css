@@ -38,3 +38,57 @@
 .thread-foot:has(> #queue[data-enter="wait"]) .composer:not(.changing) .send-wait, .thread-foot:has(> #queue[data-enter="steer"]) .composer:not(.changing) .send-steer { display: inline; }
 .thread-foot:has(> #queue[data-enter]) .composer:not(.changing) .send-plain { display: none; }
 .thread-foot, .thread-foot > .queue { grid-template-columns: minmax(0, 1fr); }
+/* The page with every agent: the list, and the chosen conversation beside it. */
+.agents-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.agents-split.has-open { grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); }
+.agents-side, .agents-open { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.has-open > .agents-side { border-right: 1px solid var(--line); }
+.agents-back { display: none; align-items: center; gap: 6px; min-height: 32px; padding: 4px 14px; color: var(--muted); font-size: 13px; }
+.agents-wrap { max-width: 820px; align-content: start; }
+.agents-group { display: grid; gap: 8px; min-width: 0; }
+.agents-group h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
+.agent-words { display: grid; min-width: 0; }
+.agent-line .name, .strip-one .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-line[aria-current="true"] { background: var(--active); }
+@media (max-width: 900px) {
+  .agents-split.has-open { grid-template-columns: minmax(0, 1fr); }
+  .has-open > .agents-side { display: none; }
+  .agents-back { display: flex; }
+}
+.agent-strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.agent-strip:empty { display: none; }
+.strip-one { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; flex: 0 0 200px; min-width: 0; padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; }
+.strip-one .small { grid-column: 2; }
+.strip-one:hover { background: var(--raised); }
+/* On top of a conversation: the task of an agent, or the plan of a mission. */
+#opening:empty, .thread-cards:empty { display: none; }
+.opening { width: 100%; max-width: 800px; margin: 0 auto 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.task-banner { position: sticky; top: -16px; z-index: 5; }
+.opening > summary { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 6px 14px; cursor: pointer; list-style: none; font-size: 13px; }
+.opening > summary::-webkit-details-marker { display: none; }
+.opening > summary .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.opening-text { display: grid; gap: 8px; max-height: 40dvh; overflow: auto; padding: 4px 14px 14px; border-top: 1px solid var(--line); }
+.opening-text > .btn { justify-self: start; }
+.opening-phase { flex-wrap: nowrap; }
+.opening-goal summary, .routine-text summary { cursor: pointer; min-height: 26px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.routine-line { flex-wrap: nowrap; }
+/* Cards above the composer about the state of a thread. */
+.thread-card { display: grid; gap: 8px; min-width: 0; padding: 8px 8px 10px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); font-size: 13px; }
+.thread-card.bad { border-color: var(--bad-line); }
+.thread-card.ask { border-color: color-mix(in srgb, var(--ask) 40%, var(--bg)); }
+.thread-card .aside-output { margin: 0; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 7px; background: var(--code-bg); color: var(--code-out); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; margin: 0; }
+.card-facts dt { color: var(--muted); }
+.card-facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; }
+.card-error { overflow-wrap: anywhere; }
+.started-behind { padding: 2px 10px 6px; font-size: 13px; color: var(--muted); }
+/* Rules of a bot, instructions of a project, and how long a text may be. */
+.bot-rule { flex-wrap: nowrap; }
+.bot-rule .grow { min-width: 0; overflow-wrap: anywhere; }
+.rule-note { flex-wrap: nowrap; }
+.rule-note .grow { min-width: 0; overflow-wrap: anywhere; }
+.length-line { color: var(--muted); font-size: 12px; }
+.length-line.over { color: var(--bad); }
+.project-words > summary { display: flex; align-items: center; gap: 9px; cursor: pointer; list-style: none; min-height: 28px; }
+.project-words > summary::-webkit-details-marker { display: none; }
+.project-words[open] > summary { margin-bottom: 10px; }

@@ -10,7 +10,7 @@ priv const GO_ON_TIMES: u64 = 3
 priv const GO_ON_AFTER: u64 = 3_000
 
 /// The last turn, when it did not reach its end and nothing runs or waits.
-priv fn World.cut_turn(w: World, t: Thread) -> Option<Turn> {
+pub fn World.cut_turn(w: World, t: Thread) -> Option<Turn> {
     if !t.turn.is_empty() || w.is_room(t.id) || !t.room.is_empty() { return .None }
     let ids = w.shown_items(t.id)
     let k = ids.len()

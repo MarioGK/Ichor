@@ -122,3 +122,31 @@
     if (e.detail && (e.ctrlKey || e.metaKey) && e.target.closest?.('[data-c="composer.send"]') && composer()?.elements.way) composer().elements.way.value = 'other'
   }, true)
 }
+
+// How much of a text reaches a model, below fields with a limit.
+{
+  const count = area => {
+    const line = area.parentElement.querySelector('.length-line') ?? area.nextElementSibling
+    if (!line) return
+    const lines = area.dataset.mostLines, most = Number(lines ?? area.dataset.most), have = lines ? area.value.split('\n').length : area.value.length
+    const what = lines ? 'lines' : 'characters', over = have > most
+    line.textContent = over ? `Too long: only the first ${most.toLocaleString('en')} ${what} are read, and this has ${have.toLocaleString('en')}` : `${have.toLocaleString('en')} of ${most.toLocaleString('en')} ${what}`
+    line.classList.toggle('over', over)
+  }
+  const FIELDS = 'textarea[data-most], textarea[data-most-lines]'
+  document.addEventListener('input', e => { if (e.target.matches?.(FIELDS)) count(e.target) })
+  // An editor is drawn when its file has arrived.
+  noe.features.main.push((root, later) => {
+    const all = () => { for (const area of root.querySelectorAll(FIELDS)) if (!area.counted) { area.counted = true; count(area) } }
+    const changes = new MutationObserver(all)
+    changes.observe(root, { childList: true, subtree: true })
+    later.push(() => changes.disconnect())
+    all()
+  })
+  noe.fillText = (control, text) => {
+    const area = document.querySelector(`[data-c="${control}"]`)
+    area.value = text
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+    area.focus()
+  }
+}

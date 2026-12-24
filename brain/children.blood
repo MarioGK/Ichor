@@ -47,6 +47,8 @@ pub struct ChildWork {
     pub model: str = "",
     pub effort: str = "",
     pub project: str = "",
+    /// Another server than the one of the parent. Then it has its own folder, from what was pushed.
+    pub server: str = "",
     /// A copy of the folder for itself. Otherwise it works in the folder of its parent.
     pub own_folder: bool = false,
     pub together: bool = false,
@@ -128,13 +130,13 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     // A bot works in its own repository, on the server for bots. Its children work on the others.
     let at_home = !p.bot.is_empty() && p.agent.is_empty()
     let project = if c.project.is_empty() { p.project.clone() } else { c.project.clone() }
-    let same = !at_home && project == p.project && !p.host.is_empty()
+    let same = !at_home && project == p.project && !p.host.is_empty() && (c.server.is_empty() || c.server == p.host)
     let shares = same && !c.own_folder
     let (mode, plan) = w.child_mode(p, c.mode, c.plan)?
     let title = if c.title.trim().is_empty() { short_title(c.task) } else { short(one_line(c.title.trim()), 80) }
     let id = w.create_thread(NewThread {
         title, workspace: p.workspace.clone(), project, parent: parent.clone(), provider: .Some(provider), model, effort, mode, plan,
-        folder: if !shares { "" } else if p.folder.is_empty() { p.id.clone() } else { p.folder.clone() }, host: if same { p.host.clone() } else { "" },
+        folder: if !shares { "" } else if p.folder.is_empty() { p.id.clone() } else { p.folder.clone() }, host: if same { p.host.clone() } else { c.server.clone() },
     })
     let _ = w.threads.edit(id, { mut x =>
         if shares { x.branch = p.branch.clone() }

@@ -118,6 +118,7 @@ fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
         l.end.result = .Quota
         l.end.error = "The provider has reached its limit."
         if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }
+        if msg.contains("workspace") && msg.contains("limit") { l.end.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."; l.end.retry_at = 0; l.end.result = .Failed }
     } else if msg.contains("auth") || msg.contains("login") || msg.contains("sign in") || msg.contains("logged in") {
         l.end.error = "Sign in to the provider on this server."
     }

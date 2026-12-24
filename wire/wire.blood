@@ -519,3 +519,6 @@ pub struct BrowserTab { pub id: str, pub title: str, pub front: bool = false }
 /// A program that a thread started and that listens on a port.
 @derive(std.Json, std.Eq)
 pub struct BrowserApp { pub port: u64, pub name: str }
+
+/// In the error of a turn whose ChatGPT workspace has no credits left. Only an admin can change that.
+pub const WORKSPACE_LIMIT: str = "Your ChatGPT workspace has reached its limit."

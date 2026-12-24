@@ -247,7 +247,8 @@ priv fn World.keep_run(mut w: World, id: str, run: Run) needs { Change } {
 priv const NO_NEWS: str = "NOTHING NEW"
 
 /// Starts a run and returns its thread. A run by the clock is left out while the last run still works.
-priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str needs { Change } {
+priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str needs { Change } {
+    let more = told.clone()
     let .Some(r) = w.routines.rows.get_cloned(id) else { return "" }
     let at = now()
     if !w.retired(r).is_empty() { return "" }
@@ -255,6 +256,14 @@ priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str nee
         if r.runs.get_cloned(0) is .Some(last) {
             if w.threads.find(last.thread) is .Some(t) { if !t.turn.is_empty() { return "" } }
         }
+    }
+    if r.learns {
+        let notes = w.learning_notes(r.bot)
+        if notes.is_empty() {
+            w.keep_run(id, Run { at, why: why.clone(), note: "Nothing came back three times, so there was nothing to learn." })
+            return ""
+        }
+        more = if more.is_empty() { notes } else { "$notes\n\n$more" }
     }
     let thread = if r.same_thread && w.threads.has(r.thread) { r.thread.clone() } else {
         let n = NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone(), plan: if r.plan { "on" } else { "" } }
@@ -269,7 +278,7 @@ priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str nee
     if !more.is_empty() { text.push("\n\n---\n\n$more") }
     // The last sentence is the one that small models follow best.
     if r.quiet { text.push("${if more.is_empty() { "" } else { "\n\n---" }}\n\nIf nothing has changed and nobody has to know or do anything, answer with exactly these two words and nothing else: $NO_NEWS. Then nobody gets a message.") }
-    w.say(thread, .Noe, "", text, [])
+    w.say(thread, .Noe, id, text, [])
     let turn = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     if r.same_thread { let _ = w.routines.edit(id, { mut x => x.thread = thread.clone() }) }
     w.keep_run(id, Run { at, thread: thread.clone(), turn: if turn == before { "" } else { turn }, why: why.clone() })
@@ -611,6 +620,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
             let why = w.retired(r)
             if !why.is_empty() { return .Say(why) }
             let thread = w.start_routine(first, "hand", "")
+            if thread.is_empty() && r.learns { return .Say("Nothing came back three times yet, so there is nothing to learn.") }
             return .Go("/t/$thread")
         }
         "pause" => {
@@ -619,6 +629,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
             if r.paused { r.checking = 0 }
             if !r.paused { r.next = w.next_run(r.schedule, r.zone, now()) ?? 0 }
             w.routines.put(move r)
+            for id in w.routine_items(first) { w.touch("item:$id") }
         }
         "delete" => {
             w.routines.drop(first)
