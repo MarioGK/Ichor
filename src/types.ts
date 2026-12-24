@@ -70,6 +70,7 @@ export type Message = {
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
+export type Happened = { at: number; what: "posted" | "taken" | "planned" | "go" | "added" | "begun" | "done" | "again" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped"; n?: number; who?: string; server?: string; why?: string }
 export type Quest = {
   id: string
   n: number
@@ -111,6 +112,7 @@ export type Quest = {
   cleaned?: boolean
   at: number
   ended?: number
+  events?: Happened[]
 }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
@@ -140,7 +142,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; picture?: string; role: "owner" | "guest"; at: number; seen?: number }
+export type User = { id: string; name: string; email: string; picture?: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 

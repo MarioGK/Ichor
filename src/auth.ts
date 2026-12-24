@@ -72,7 +72,7 @@ export function logout(r: Request) {
 
 function keep(id: string, x: { name: string; email: string; picture?: string }, owner: boolean) {
   const old = get("user", id)
-  const user: User = { id, name: x.name, email: x.email, picture: x.picture, role: owner ? "owner" : "guest", at: old?.at ?? Date.now(), seen: Date.now() }
+  const user: User = { id, name: x.name, email: x.email, picture: x.picture, role: owner ? "owner" : "guest", at: old?.at ?? Date.now(), seen: Date.now(), ...(old?.feast !== undefined && { feast: old.feast }) }
   save("user", user)
 }
 
