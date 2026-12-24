@@ -923,13 +923,13 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the thread is pinned", "(async () => { await noe.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
     b.wait_for("its row is in the section on top", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'pinned'")?
     // The fork is made while a later turn runs, and gets only what was finished.
-    b.fill("composer.text", "Run the shell command sleep 12 now. When it is done, reply with the word birch in capital letters only.")?
+    b.fill("composer.text", "Run the shell command sleep 90 now. When it is done, reply with the word birch in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("sleep 12", "item.command")?
+    b.see("sleep 90", "item.command")?
     b.pick("message.fork", "MAPLE", .Sends("/fork/"))?
     b.see("(fork)", "#head .title")?
     b.see("Forked from conversation", "#turns")?
-    b.gone("sleep 12", "#turns")?
+    b.gone("sleep 90", "#turns")?
     b.look("undo-fork")?
     b.click_for("fork.source", .Text("Conversation fork"))?
     if b.where()? != source { fail Fault.Wrong("The fork does not lead to its source") }
@@ -941,12 +941,14 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
     b.step("The command makes a fork up to the last finished answer")?
     b.open(source)?
-    b.see("sleep 12", "item.command")?
+    b.see("sleep 90", "item.command")?
     b.fill("composer.text", "/fork")?
     b.pick("composer.command", "/fork", .Text("(fork)"))?
     b.see("MAPLE", "#turns")?
-    b.gone("sleep 12", "#turns")?
+    b.gone("sleep 90", "#turns")?
     b.proves("t3.threads.fork.slash-command")
+    b.open(source)?
+    b.click_for("thread.stop", .Text("This turn was interrupted."))?
 
     b.step("The fork remembers, and its result goes back into the source")?
     b.open(fork)?
