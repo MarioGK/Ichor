@@ -27,7 +27,7 @@ priv fn composer_drafts(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("composer-draft")?
     b.open("${w.origin}/asks")?
     b.see("Look at", "side.draft")?
-    b.click_for("side.draft", .Text("What should happen?"))?
+    b.click_for("side.draft", .Text("What should happen"))?
     composer_is(mut b, text)?
     b.see("list.txt", "#images")?
     b.pick("composer.chip", "Shell 1-3", .Text("second line"))?

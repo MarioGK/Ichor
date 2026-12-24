@@ -73,12 +73,11 @@ priv fn composer_writes(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("composer-rich")?
     b.press("Control+Enter")?
     b.see("Started in background", "#composer")?
-    // The database gets the message a moment later, and it has every sign that was typed.
-    let end = ticks() + b.patience_ms
-    while !w.documents("items")?.any({ d => d.contains(std.json.encode(text)) }) {
-        if ticks() > end { fail Fault.Wrong("The message is not the exact Markdown that was typed") }
-        nap(300)
-    }
+    // The message has every sign that was typed.
+    b.click_for("side.thread", .Page("/t/th_"))?
+    b.click_for("message.copy", .Text("Copied"))?
+    b.wait_for("the message is the exact Markdown that was typed", "navigator.clipboard.readText().then(t => t === ${std.json.encode(text)})")?
+    b.open(w.origin)?
     b.proves("t3.composer.rich-text")
 
     b.step("Wrap the selected text in marks and take them away")?

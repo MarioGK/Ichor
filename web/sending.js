@@ -233,7 +233,8 @@
     }
     search.oninput = () => { for (const r of rows) r.hidden = !r.textContent.toLowerCase().includes(search.value.trim().toLowerCase()) }
     search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); rows.find(r => !r.hidden)?.click() } }
-    box.addEventListener('toggle', e => { if (e.newState === 'open') { search.value = ''; search.oninput(); search.focus() } })
+    box.addEventListener('beforetoggle', e => { if (e.newState === 'open') { search.value = ''; search.oninput() } })
+    box.addEventListener('toggle', e => { if (e.newState === 'open') search.focus() })
     box.addEventListener('click', e => {
       const row = e.target.closest('[data-project]')
       if (!row) return

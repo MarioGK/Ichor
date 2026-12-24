@@ -411,6 +411,7 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_clear(mut b)?
     composer_type(mut b, "@README")?
     b.see("README.md", "composer.file")?
+    b.wait_for("the list is complete", "document.querySelector('#suggest').ariaBusy === 'false'")?
     b.click("composer.contents")?
     b.wait_for("the chip holds the text", "document.querySelector('noe-editor .chp[data-kind=contents]')")?
     b.pick("composer.chip", "README.md", .Text("walnut"))?
@@ -473,7 +474,7 @@ priv fn context_quotes(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.look("context-cite")?
     b.press("Tab")?
     b.wait_for("Tab leads to the button", "document.activeElement?.dataset.c === 'selection.cite'")?
-    b.click_for("selection.cite", .Text("Comment on this quote"))?
+    b.click_for("selection.cite", .Text("Enter saves"))?
     b.look("context-comment")?
     b.fill("quote.comment", "Which one is that?")?
     b.click_and_answer("quote.cancel", false, .Any)?
@@ -557,7 +558,7 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.wait_for("four chips", "[...document.querySelectorAll('noe-editor .chp')].map(c => c.dataset.kind).join(' ') === 'skill project server model'")?
     b.wait_for("a terminal and an element of a page", "noe.chip({ kind: 'terminal', label: 'Shell line 7', value: 'Shell, line 7\\n\\nsaffron-crab' }) && noe.chip({ kind: 'element', label: 'button.buy', value: JSON.stringify({ page: 'http://localhost/shop', tag: 'button', selector: 'main > button.buy', html: '<button class=buy>teal-lantern</button>', styles: 'color: red', component: 'BuyButton', source: 'src/buy.tsx' }) })")?
     let named = b.read("document.querySelector('noe-editor .chp[data-kind=model]').dataset.value")?
-    b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. List in one line each, from what I added: the name of the skill, the path of the repository of the project, the system of the server, the full name of the model, the odd word in the terminal line, the odd word in the HTML of the element.")?
+    b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. List in one line each, from what I added: the name of the skill, the path of the repository of the project, the system of the server, the name of the model exactly as my message writes it, with its slash, the odd word in the terminal line, the odd word in the HTML of the element.")?
     b.look("context-many")?
     let said = context_ask(mut b)?
     context_has(said, ["knots", "/pier", named, "saffron-crab", "teal-lantern"])?
@@ -641,7 +642,7 @@ priv fn context_side(mut b: Browser, w: World, thread: str) needs { Drive } fail
     b.wait_for("it is a chip of the message", "document.querySelector('#main noe-editor .chp[data-kind=thread]')")?
     composer_clear(mut b)?
     b.click_for("side-thread.promote", .Page("/t/th_"))?
-    b.see("otter", "#turns")?
+    b.wait_for("it is a thread of its own", "/otter/i.test(document.querySelector('#turns .it .md')?.innerText ?? '')")?
     b.open(thread)?
 
     b.step("Ask about a passage in a new side chat, and delete it")?

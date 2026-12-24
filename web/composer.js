@@ -228,6 +228,7 @@
       this.shut = null
       if (this.want && JSON.stringify(this.want) === JSON.stringify(want)) return
       this.want = want
+      this.box.ariaBusy = 'true'
       clearTimeout(this.wait)
       this.wait = setTimeout(() => this.ask(), want.sign === '#' && want.word ? 180 : this.open ? 40 : 0)
     }
@@ -244,6 +245,7 @@
       this.box.innerHTML = html
       this.drawn = want
       const again = this.box.querySelector('[data-again]'), options = this.options
+      this.box.ariaBusy = `${!!again}`
       // A word that is no name of anything is just text.
       if (!options.length && !again && (want.sign !== '@' || want.word.length > 20) && !this.box.querySelector('[role=group]')) {
         this.show(false)

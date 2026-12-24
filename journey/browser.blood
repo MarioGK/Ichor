@@ -438,6 +438,9 @@ pub fn Browser.size(mut b: Browser, width: u64, height: u64) needs { Drive } fai
     let _ = b.call("Emulation.setDeviceMetricsOverride", "{\"width\":$width,\"height\":$height,\"deviceScaleFactor\":1,\"mobile\":$phone}")?
     b.width = width
     b.height = height
+    // The page hears of it a moment later. A place that was measured before would be a wrong one.
+    let end = ticks() + b.patience_ms
+    while !decoded<bool>(b.ask("innerWidth === $width || document.documentElement.clientWidth === $width")?)? && ticks() < end { let _ = b.listen(20)? }
 }
 
 /// The mode of the device: `light` or `dark`.

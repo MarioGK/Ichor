@@ -50,7 +50,7 @@ pub fn World.composer_act(mut w: World, q: Req) -> Reply needs { Change } {
 priv fn World.suggestions(mut w: World, who: Asking, sign: str, word: str, start: bool) -> Vec<OfferGroup> needs { Change } {
     let term = plain_text(word)
     match sign {
-        "@" => [w.offer_bots(who, term), w.offer_files(who, term), w.offer_threads(who, term), w.offer_projects(who, term), w.offer_models(who, term), w.offer_servers(term)]
+        "@" => [w.offer_bots(who, term), w.offer_files(who, term), w.offer_threads(who, term), w.offer_repos(who, term), w.offer_projects(who, term), w.offer_models(who, term), w.offer_servers(term)]
         "#" => [w.offer_pulls(who, term)]
         "$" => [w.offer_skills(who, term, "chip")]
         ":" => [w.offer_skills(who, term, "text")]
@@ -187,6 +187,24 @@ priv fn World.offer_projects(w: World, who: Asking, term: str) -> OfferGroup {
         if fit > 0 { found.push((fit, Offered { sign: "folder/teal", name: p.name.clone(), about: p.url.clone(), chip: .Some(("project", p.id.clone())) })) }
     }
     OfferGroup { name: "Projects", list: best_offers(move found, FOUND_EACH) }
+}
+
+/// The repositories of the project, when it has several. A new thread has them too.
+priv fn World.offer_repos(w: World, who: Asking, term: str) -> OfferGroup {
+    let found: Vec<(u64, Offered)> = []
+    let id = match who.thread { .Some(t) => t.project.clone(), .None => who.project.clone() }
+    let out = OfferGroup { name: "Repositories" }
+    let .Some(p) = w.projects.find(id) else { return out }
+    let repos = w.facts_of(id).repos
+    repos.retain({ r => r.state == "git" })
+    if repos.len() < 2 { return out }
+    for r in repos {
+        let name = if r.path.is_empty() { p.name.clone() } else { file_name_of(r.path) }
+        let fit = std.num.max(fits_word(plain_text(name), term), if r.path.is_empty() { 0 } else { fits_path(r.path, term) })
+        if fit > 0 { found.push((fit, Offered { control: "composer.repo", sign: "fork/teal", name, about: if r.path.is_empty() || r.branch.is_empty() { "${r.path}${r.branch}" } else { "${r.path} · ${r.branch}" }, chip: .Some(("repo", "$id/${r.path}")) })) }
+    }
+    out.list = best_offers(move found, FOUND_EACH)
+    out
 }
 
 /// `opus`, `claude` and `opus:opencode` all find a model. Without a word there are too many to list.

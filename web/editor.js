@@ -140,9 +140,11 @@
     #steps = { past: [], future: [] }
     #group = null
     #writing = false
+    #gone = new AbortController()
     #needed = false
 
     connectedCallback() {
+      this.#follow()
       if (this.isContentEditable) return
       this.contentEditable = 'true'
       this.role = 'textbox'
@@ -160,23 +162,35 @@
       })
       this.addEventListener('copy', e => this.#copy(e))
       this.addEventListener('cut', e => { this.#copy(e); this.replace(...this.selection, '', 'delete') })
-      this.addEventListener('focus', () => this.#look())
+      // A browser puts the caret at the start when something else than the mouse brings the focus. It belongs where it was.
+      this.addEventListener('focus', () => { if (!this.pressed) this.#place(); this.#look() })
       this.addEventListener('blur', () => this.#look())
       this.addEventListener('dragstart', e => { this.#copy(e, e.dataTransfer); this.dragged = this.selection })
       this.addEventListener('dragend', () => { this.dragged = null })
       this.addEventListener('mousedown', e => { if (e.target.closest('.tick, .lang')) e.preventDefault() })
       this.addEventListener('click', e => this.#click(e))
-      this.moved = () => {
+    }
+    // What it needs to hear of the page while it is in it.
+    #follow() {
+      this.#gone.abort()
+      this.#gone = new AbortController()
+      const { signal } = this.#gone
+      addEventListener('pointerdown', e => { this.pressed = this.contains(e.target) }, { capture: true, signal })
+      addEventListener('pointerup', () => { this.pressed = false }, { capture: true, signal })
+      document.addEventListener('selectionchange', () => {
         if (this.#writing || document.activeElement !== this) return
         const now = this.#live()
         if (!now) return
         this.#at = now
         this.#look()
         this.dispatchEvent(new Event('caret'))
-      }
-      document.addEventListener('selectionchange', this.moved)
+      }, { signal })
     }
-    disconnectedCallback() { document.removeEventListener('selectionchange', this.moved) }
+    focus(options) {
+      if (document.activeElement !== this) this.#place()
+      super.focus(options)
+    }
+    disconnectedCallback() { this.#gone.abort() }
 
     // --- Like a text area ---
 

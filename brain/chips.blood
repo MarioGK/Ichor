@@ -37,6 +37,7 @@ pub fn chip_kinds() -> Vec<(str, str, str)> {
         ("folder", "folder/teal", "Folder"),
         ("thread", "chat/blue", "Thread"),
         ("project", "folder/teal", "Project"),
+        ("repo", "fork/teal", "Repository"),
         ("model", "spark/violet", "Model"),
         ("server", "server/sky", "Server"),
         ("skill", "book/pink", "Skill"),
@@ -176,6 +177,16 @@ pub fn World.spell(w: World, t: Thread, text: str) -> str {
     out
 }
 
+/// The project and the repository of a chip, whose value is the id of the project, a slash and the path of the repository.
+priv fn World.repo_of_chip(w: World, workspace: str, value: str) -> Option<(Project, wire.ProjectRepo)> {
+    let cut = value.find("/") ?? value.len()
+    let p = w.projects.rows.get_cloned(value[0..cut].clone())?
+    if p.workspace != workspace { return .None }
+    let path = value[std.num.min(cut + 1, value.len())..value.len()].clone()
+    for r in w.facts_of(p.id).repos { if r.path == path { return .Some((p, r.clone())) } }
+    .None
+}
+
 /// What each kind means for a model. None when Noe does not know it, or when what it names is gone.
 priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<ChipSays> {
     match s.kind {
@@ -189,6 +200,15 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             let p = w.projects.rows.get_cloned(value)?
             if p.workspace != t.workspace { return .None }
             .Some(ChipSays { here: "the project \"${p.name}\"", below: "The project \"${p.name}\" has the id ${p.id}. Its repository is ${p.url}, and its main branch is ${p.base}." })
+        }
+        "repo" => {
+            let (p, r) = w.repo_of_chip(t.workspace, value)?
+            let path = r.path.clone()
+            let here = path.clone()
+            let branch = r.branch.clone()
+            for s in w.suite_seen(t.id).repos { if s.path == path { here = s.at.clone(); branch = s.branch.clone() } }
+            let place = if here.is_empty() { "It is the folder of the project itself" } else { "Its folder is `$here`, seen from the folder of the project" }
+            .Some(ChipSays { here: "the repository `${s.label}`", below: "The repository `${s.label}` belongs to the project \"${p.name}\". $place.${if branch.is_empty() { "" } else { " Its branch is $branch." }}${if r.remote.is_empty() { "" } else { " Its remote is ${r.remote}." }}" })
         }
         "model" => {
             let _ = split_model(value)?
@@ -428,6 +448,11 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
         "issue" => {
             kit.say(mut h, "mono", value)
             kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/issues/${url_path(value)}"))
+        }
+        "repo" => {
+            let .Some(x) = w.repo_of_chip(q.workspace, value) else { return false }
+            kit.say(mut h, "", "In the project ${x.0.name}")
+            for line in [x.1.path.clone(), x.1.branch.clone(), x.1.remote.clone()] { if !line.is_empty() { kit.say(mut h, "mono small", line) } }
         }
         "skill" => return w.skill_card(mut h, q.workspace, value)
         "pull" => return w.pull_chip_card(mut h, q.workspace, value)

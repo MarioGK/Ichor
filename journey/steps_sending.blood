@@ -183,6 +183,7 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.proves("old.composer.slash")
 
     b.step("Write to people without the model, and send it to the model later")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
     b.click_for("composer.more", .Text("Write only to people"))?
     b.look("composer-more")?
     b.click_for("composer.aside", .Text("only for people"))?

@@ -117,7 +117,12 @@ function noeComposer(composer) {
     for (const chip of chips.children) forget(chip)
   })
 
-  composer.querySelector('#attach').onchange = e => { attach(e.target.files); e.target.value = '' }
+  composer.querySelector('#attach').onchange = e => {
+    attach(e.target.files)
+    e.target.value = ''
+    // The next words, or Enter, belong to the message and not to the button.
+    if (matchMedia('(pointer: fine)').matches) composer.querySelector('[name=text]').focus({ preventScroll: true })
+  }
   area.addEventListener('paste', e => {
     if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); return }
     const text = e.clipboardData.getData('text')
