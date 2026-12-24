@@ -299,7 +299,7 @@ old.providers.pi	dead	The program Pi	Adapter for Pi.
 old.providers.pool	open	Several accounts of one provider	Accounts of the same provider work as one; a limit or error moves the work to the next.
 old.providers.quota-wait	open	Go on when the quota is back	A turn without quota waits and continues.
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
-old.providers.step-limit	open	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
+old.providers.step-limit	proven	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
 old.providers.switch	proven	Change the provider in a conversation	The conversation goes on with its history after a question.
 old.pwa.install	proven	Install Noe as an app	Card in Settings installs it, with a hint for iPhones.
 old.pwa.offline	proven	Page without a connection	Says so and tries again.
@@ -1325,14 +1325,14 @@ t3.projects.tool-create-update	proven	Agent creates, changes, deletes projects	t
 t3.projects.tool-list-read	proven	Agent lists and reads projects	t3_project_list (pages of up to 100) and t3_project_read give name, folder, scripts and settings.
 t3.projects.unarchive	proven	Bring an archived project back	Unarchive from Settings, Projects; adding the same folder again also unarchives it.
 t3.projects.wsl	native	Open folders inside WSL	On Windows a WSL folder can be added, served by a backend inside the distribution.
-t3.providers.account-check	open	Errors of the provider in plain words	Errors such as SUBSCRIPTION_REQUIRED, a sandbox that cannot start or a forgotten session are explained with a link or a next step.
+t3.providers.account-check	proven	Errors of the provider in plain words	Errors such as SUBSCRIPTION_REQUIRED, a sandbox that cannot start or a forgotten session are explained with a link or a next step.
 t3.providers.acp-local	dropped	Any local ACP command	Executable, arguments one per row and a name add an own ACP agent.
 t3.providers.acp-registry	dropped	Agents from the ACP Registry	Search the official registry (512 agents, query up to 120 characters), see version, license, source and icon, add with one click: download with SHA-256 or through npx or uvx, updates by itself. Any other agent such as GitHub Copilot then works like a provider.
 t3.providers.acp-routing	dropped	Model services inside an ACP agent	List the services an agent can use, set protocol, base URL and write-only headers for one, or disable it.
 t3.providers.acp-sessions	dropped	Sessions of an ACP agent	List, import, resume and delete the agent's own sessions for a project, page by page; an import becomes a thread with its history.
 t3.providers.antigravity	proven	Antigravity	Runs agy as an ACP agent with images, tools, resume, fork and steering.
-t3.providers.attachments	open	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
-t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
+t3.providers.attachments	proven	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
+t3.providers.auto-update	proven	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
 t3.providers.background-work	proven	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
 t3.providers.claude	proven	Claude Code	Runs the installed claude with its login, settings, skills and plugins: text, thinking, tools, edits with patches, images, resume, fork, steer, limits, subagents, workflows.
 t3.providers.claude-chrome	open	Claude in Chrome	When the extension is in a Chromium profile on the machine, Claude sessions start with it and can use the person's own browser; --no-chrome turns it off.
@@ -1344,7 +1344,7 @@ t3.providers.grok-build	dropped	Grok Build (Cursor)	Runs the bundled Cursor SDK 
 t3.providers.health	proven	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.
 t3.providers.image-generation	open	Images made by Codex	Pictures that Codex generates show in the thread.
 t3.providers.install-cli	proven	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
-t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
+t3.providers.keep-awake	proven	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
 t3.providers.kiro	dropped	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
 t3.providers.load-balancing	proven	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	dropped	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
@@ -1353,7 +1353,7 @@ t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine
 t3.providers.opencode-external	open	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
 t3.providers.pi	dropped	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.
-t3.providers.restart-session	open	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
+t3.providers.restart-session	proven	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
 t3.providers.resume-after-restart	proven	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
 t3.providers.steer-background	proven	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
 t3.providers.task-list	proven	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.

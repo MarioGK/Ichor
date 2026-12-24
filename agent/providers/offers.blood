@@ -3,6 +3,8 @@ namespace agent
 
 /// The time of a program for one answer, when nobody gives it more.
 priv const CLI_MS: u64 = 3_800
+/// OpenCode reads the lists of all its services first, which takes longer than anything else here.
+priv const LIST_MS: u64 = 12_000
 
 fn probe_cli(program: str, args: Vec<str>, limit: u64 = CLI_MS) -> std.sys.Command {
     let cmd = std.sys.command("timeout")
@@ -75,8 +77,9 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
     commands.push(probe_cli(paths[1], ["login", "status"], limits[1]))
     commands.push(probe_cli(paths[2], ["models"], limits[2]))
     commands.push(open_probe(paths[3], ["auth", "list"], limits[3], env, place))
-    commands.push(open_probe(paths[3], ["models"], limits[3], env, place))
-    commands.push(open_probe(paths[3], ["api", "GET", "/api/model"], limits[3], env, place))
+    let list_limit = probe_ms(env, .OpenCode, LIST_MS)
+    commands.push(open_probe(paths[3], ["models"], list_limit, env, place))
+    commands.push(open_probe(paths[3], ["api", "GET", "/api/model"], list_limit, env, place))
     commands.push(claude_probe())
     commands.push(command_probe())
     let codex_list = codex_kept()
@@ -104,7 +107,9 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                 }
                 .Antigravity => {
                     offer.details = agy_models(status)
-                    offer.signed_in = !offer.details.is_empty()
+                    // It says so when nobody is signed in. Without its list and without these words only the check failed.
+                    let out = std.text.ascii_lower_str("$status ${outputs[i + 4].stderr}").contains("sign in")
+                    offer.signed_in = !offer.details.is_empty() || (!out && local_login(.Antigravity))
                 }
                 .OpenCode => {
                     offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth") || outputs[8].stdout.contains("-free")

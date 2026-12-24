@@ -208,23 +208,24 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.proves("t3.update.provider-auto")
 }
 
-/// Somebody who only wants to sign in gets the program on the way.
+/// Somebody who only wants to sign in gets the program on the way. Antigravity was removed in a step before.
 priv fn cli_first(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The first sign-in fetches the official program")?
     b.open("about:blank")?
     w.stop_agents()?
-    cli_run("PATH='${w.folder}/plain-bin' HOME='${w.folder}/workers' npm uninstall --silent -g --prefix '${w.folder}/workers/npm' @openai/codex", "the old Codex cannot be removed")?
+    // Nobody is signed in there now.
+    cli_run("cd '${w.folder}/workers/.gemini/antigravity-cli'; if [ -e antigravity-oauth-token ]; then mv antigravity-oauth-token kept-by-the-journey; fi", "the sign-in cannot be put aside")?
     w.start_agents_again()?
     b.open("${w.origin}/welcome")?
-    let row = "document.querySelector('[data-agent=codex]')"
-    provider_wait(mut b, "a server without Codex", "$row?.querySelector('[data-c=\"welcome.setup\"]') && $row.innerText.includes('Not installed')", 60)?
-    b.pick("welcome.setup", "Codex", .Sends("/setup/codex"))?
-    provider_wait(mut b, "Codex is there and wants a sign-in", "$row.innerText.includes('Not signed in') && $row.innerText.includes('Sign in')", 240)?
-    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/codex") ?? ""
-    if !real.starts_with("${w.folder}/workers/data/tools/codex/") { fail Fault.Wrong("The program does not come from the installation of Noe") }
-    b.pick("welcome.setup", "Codex", .Page("/login/pty_"))?
-    // The link and the code are real, and nobody uses them.
-    provider_wait(mut b, "the page of OpenAI and its code", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/') && document.querySelector('.signin pre.token')?.textContent.trim().length > 0", 60)?
+    let row = "document.querySelector('[data-agent=antigravity]')"
+    provider_wait(mut b, "servers without Antigravity", "$row?.querySelector('[data-c=\"welcome.setup\"]') && $row.innerText.includes('Not installed')", 60)?
+    b.pick("welcome.setup", "Antigravity", .Sends("/setup/antigravity"))?
+    provider_wait(mut b, "the program is there and wants a sign-in", "$row.innerText.includes('Not signed in') && $row.innerText.includes('Sign in')", 240)?
+    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/agy") ?? ""
+    if !real.starts_with("${w.folder}/workers/data/tools/antigravity/") { fail Fault.Wrong("The program does not come from the installation of Noe") }
+    b.pick("welcome.setup", "Antigravity", .Page("/login/pty_"))?
+    // The link is real, and nobody uses it.
+    provider_wait(mut b, "the page of Google", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://accounts.google.com/')", 60)?
     b.click_for("login.back", .Page("/fleet"))?
     b.proves("old.providers.install")
 }
