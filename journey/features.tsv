@@ -244,7 +244,7 @@ old.notify.live-title	open	Toasts for results	Short messages for success, warnin
 old.notify.push	dead	Push while Noe is closed	Web Push with VAPID for each device.
 old.notify.tab-alert	open	Notification while a tab is open	A new request shows a system notification from an open tab, after the person allowed it; switch in Settings.
 old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
-old.ops.backup	open	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
+old.ops.backup	proven	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
 old.ops.doctor	open	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	open	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
 old.ops.logs	open	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
@@ -255,7 +255,7 @@ old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the pro
 old.ops.recoverability	proven	Page with recovery checks	Tiles for database, vault, chat provider, mesh, Agent 37, GitHub and uncertain effects.
 old.ops.restart-turns	open	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
 old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
-old.ops.restore	open	Restore and rehearse a restore	noe restore into an empty folder in quarantine; noe drill tries it without effects.
+old.ops.restore	proven	Restore and rehearse a restore	noe restore into an empty folder in quarantine; noe drill tries it without effects.
 old.ops.stuck-work	open	Lost work starts again by itself	At the start and every 30 seconds Noe looks for messages whose turn never started and reports nobody read, and starts them.
 old.ops.two-listeners	open	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	open	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
@@ -705,7 +705,7 @@ t3.devices.simlock	open	Simlock pool of devices	Address and token of a gateway, 
 t3.devices.ssh-host	open	Devices of another machine by SSH	Name, user@host, key and port; 'Test connection' checks Node, npm and SDKs; helpers are installed there.
 t3.devices.tools-drawer	open	Tools for the device	Open address or app, end or restart it, light and dark, text size, contrast, less motion, color filter, borders, VoiceOver, place, permissions, network, push message (iOS), element frames, event log.
 t3.devices.versions	open	Versions of the helpers	Shows running, required and installed versions of hub and agent-device; the server updates them.
-t3.diagnostics.app-io	open	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
+t3.diagnostics.app-io	proven	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
 t3.diagnostics.host-state	open	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
 t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
 t3.diagnostics.otlp	open	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.

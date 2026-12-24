@@ -158,7 +158,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
     shell_run(mut b, "clear; printf 'herring\\nmackerel\\nherring pie\\n'")?
     shell_says(mut b, "herring pie")?
     // A double click selects a word, as on every page.
-    b.mouse_at("[...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'mackerel').firstChild", "double")?
+    b.mouse_at("(() => { const r=document.createRange(); r.selectNodeContents([...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'mackerel')); return r })()", "double")?
     b.wait_for("a selected word", "getSelection().toString().trim() === 'mackerel'")?
     b.press("Control+c")?
     b.see("Copied.", "#toasts")?
@@ -222,7 +222,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
 
     b.step("Put lines of the terminal into a message")?
     b.press("Control+Shift+End")?
-    b.mouse_at("[...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'wave 200').firstChild", "double")?
+    b.mouse_at("(() => { const r=document.createRange(); r.selectNodeContents([...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.trim() === 'wave 200')); return r })()", "double")?
     b.wait_for("a selection", "getSelection().toString().length > 0")?
     b.read("(() => { const l = [...document.querySelectorAll('.terms .vt-line')], a = l.find(x => x.textContent.trim() === 'wave 198'), z = l.find(x => x.textContent.trim() === 'wave 200'); getSelection().setBaseAndExtent(a, 0, z, z.childNodes.length); return '' })()")?
     shell_menu_do(mut b, "chat", .Text(" lines "))?

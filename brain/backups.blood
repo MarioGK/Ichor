@@ -14,6 +14,7 @@ priv struct BackupPart { collection: str, rows: Vec<str> }
 
 pub struct Backups {
     pub request: str = "",
+    pub page: u64 = 0, pub receiving: bool = false, pub session: str = "",
     pub copies: Vec<Backup> = [], pub status: str = "", pub job: str = "", pub id: str = "",
     pub since: u64 = 0, pub ready: bool = false,
 }
@@ -68,6 +69,7 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
     let b = w.backups
     if !b.status.is_empty() { kit.elem(mut h, "p", [("role", "status")], b.status) }
     if b.job.is_empty() { kit.button(mut h, "backup.create", "Create backup", "", .Main, .Post("/settings/backups/create")) }
+    if b.job.is_empty() { kit.button(mut h, "backup.import", "Import encrypted backup", "", .Plain, .Here("noe.importBackup()")) }
     if !b.copies.is_empty() { kit.say(mut h, "hint", "Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.") }
     for c in b.copies {
         kit.open(mut h, "article", [("data-backup", c.id.clone())])
@@ -88,6 +90,13 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
 }
 
 pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "settings" && q.at(2) == "upload" {
+        if w.backups.job != "receive" || w.backups.receiving || w.backups.session != q.session || w.backups.id != q.at(3) { return .Missing }
+        w.backups.job = if q.at(4) == "finish" && w.backups.page > 0 { "import" } else { "cancel" }
+        w.backups.status = "Checking the imported backup…"
+        w.touch("backups")
+        return .Data("true")
+    }
     if q.at(2) == "token" && q.at(0) == "settings" && q.can(EVERYTHING) {
         let word = w.open_session(NewSession { user: q.user.clone(), kind: "maintenance", label: "Maintenance commands", limited: true, rights: ["maintenance"], ends: now() + 3_600_000 })
         let h = http.HtmlBuf.new()
@@ -96,6 +105,17 @@ pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if !w.backups.job.is_empty() { return .Say("A backup operation is already running.") }
     let job = q.at(2)
+    if job == "import" && q.at(0) == "settings" {
+        w.backups.id = random_hex(12)
+        w.backups.request = random_hex(12)
+        w.backups.session = q.session.clone()
+        w.backups.page = 0
+        w.backups.job = "receive"
+        w.backups.status = "Receiving an encrypted backup…"
+        w.backups.since = now()
+        w.touch("backups")
+        return .Data(std.json.encode(w.backups.id))
+    }
     let id = if job == "create" { random_hex(12) } else { q.at(3) }
     if job != "create" && (!w.backups.copies.any({ c => c.id == id }) || (job != "verify" && job != "restore" && job != "drill")) { return .Missing }
     w.backups.id = id
@@ -190,7 +210,7 @@ priv fn backup_create(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
     c
 }
 
-priv struct Recovery { target: str, bookmark: str = "" }
+priv struct Recovery { target: str, bookmark: str = "", source: str = "" }
 
 priv fn Recovery.call(mut r: Recovery, db: store.Config, method: http.Method, path: str, body: str = "") -> str needs { http.Client } fails { BackupFault } {
     let base = "${db.url}/databases"
@@ -240,13 +260,14 @@ priv fn Recovery.put(mut r: Recovery, db: store.Config, part: BackupPart) needs 
 }
 
 priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, c: Backup, stop: std.sync.Atomic<bool>) needs { http.Client, std.sys.Fs, std.sys.Process } fails { BackupFault } {
+    let dir = if r.source.is_empty() { "${config.data}/backups/${c.id}" } else { r.source.clone() }
     let names = collections()
     let count: u64 = 0
     let last = ""
     let cursor = ""
     for i in 0..c.hashes.len() {
         if stop.load(.Relaxed) { fail backup_fault("Restore interrupted.") }
-        let text = backup_read("${config.data}/backups/${c.id}/${i + 1}.age", config.age_key, c.hashes[i])?
+        let text = backup_read("$dir/${i + 1}.age", config.age_key, c.hashes[i])?
         let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("A backup page cannot be read.") }
         let name = part.collection
         if !names.contains(name) { fail backup_fault("This version of Noe cannot restore one of the collections.") }
@@ -266,7 +287,7 @@ priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<Wor
     // including id, order and document contents, before announcing success.
     last = ""
     for i in 0..c.hashes.len() {
-        let text = backup_read("${config.data}/backups/${c.id}/${i + 1}.age", config.age_key, c.hashes[i])?
+        let text = backup_read("$dir/${i + 1}.age", config.age_key, c.hashes[i])?
         let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("Unreadable page.") }
         let name = part.collection
         backup_progress(world, "Checking restored $name…")
@@ -302,12 +323,55 @@ priv fn backup_check(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
     else { "Restored and checked ${c.count} documents in quarantine: ${r.target}" }
 }
 
+/// A client can only append the next numbered armored page to its own upload.
+pub fn backup_receive(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req, text: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let id = q.at(3)
+    let page = std.num.parse_u64(q.at(4)) ?? std.u64.MAX
+    if !backup_id(id) || page > 1_000_000 || !text.starts_with("-----BEGIN AGE ENCRYPTED FILE-----\n") || !text.trim().ends_with("-----END AGE ENCRYPTED FILE-----") { return http.Response.status(400) }
+    let take = false
+    world.with_mutex { mut w =>
+        if w.backups.job == "receive" && w.backups.session == q.session && w.backups.id == id && w.backups.page == page && !w.backups.receiving {
+            take = true
+            w.backups.receiving = true
+        }
+    }
+    if !take { return http.Response.status(409) }
+    let dir = "${config.data}/backups/.import-$id"
+    let sent = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$page.age", text)? }
+    world.with_mutex { mut w =>
+        w.backups.receiving = false
+        w.backups.since = now()
+        if sent.is_ok() { w.backups.page += 1 } else { w.backups.job = "cancel" }
+    }
+    http.Response.status(if sent.is_ok() { 204 } else { 507 })
+}
+
+priv fn backup_import(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, id: str, stop: std.sync.Atomic<bool>) -> Backup needs { http.Client, std.sys.Fs, std.sys.Process } fails { BackupFault } {
+    let dir = "${config.data}/backups/.import-$id"
+    let index = backup_read("$dir/0.age", config.age_key, "")?
+    let bad = backup_fault("Invalid or incomplete backup manifest.")
+    let c = std.json.decode<Backup>(index) catch { _ => fail bad.clone() }
+    if !backup_id(c.id) || std.json.encode(c) != index || c.hashes.len() + 1 != (std.sys.Fs.list(dir) ?? []).len() { fail bad.clone() }
+    for hash in c.hashes { if hash.len() != 64 { fail bad.clone() } }
+    let target = "${config.data}/backups/${c.id}"
+    if std.sys.Fs.exists(target) ?? true { fail backup_fault("This backup is already here. The original was kept.") }
+    let r = Recovery { target: "", source: dir.clone() }
+    r.fill(world, config, db, c, stop)?
+    std.sys.Fs.write_atomic("$dir/index.json", index) catch { _ => fail backup_fault("Cannot save the backup index.") }
+    std.sys.Fs.rename(dir, target) catch { _ => fail backup_fault("Cannot publish the imported backup.") }
+    c
+}
+
 pub fn backup_stream(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Fs, std.sys.Process, http.Client } {
     while !stop.load(.Relaxed) {
         std.sys.Clock.sleep(std.time.millis(150))
         let job = ""
         let id = ""
         world.with_mutex { mut w =>
+            if w.backups.job == "receive" {
+                if w.backups.receiving || now() < w.backups.since + 120_000 { return }
+                w.backups.job = "cancel"
+            }
             if w.backups.job == "create" && !w.backups.ready {
                 if now() > w.backups.since + 60_000 {
                     w.backups.job = ""
@@ -329,6 +393,22 @@ pub fn backup_stream(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
                 }
                 .Err(e) => status = e.why.clone()
             }
+        } else if job == "import" || job == "cancel" {
+            status = "Import cancelled."
+            if job == "import" {
+                match (try backup_import(world, config, db, id, stop)) {
+                    .Ok(c) => {
+                        world.with_mutex { mut w =>
+                            w.backups.copies.retain({ old => old.id != c.id })
+                            w.backups.copies.push(c.clone())
+                            w.backups.copies.sort_by({ a, z => z.at.cmp(a.at) })
+                        }
+                        status = "Verified and imported ${c.count} documents. Restore to open a separate database in quarantine."
+                    }
+                    .Err(e) => status = e.why.clone()
+                }
+            }
+            let _ = try std.sys.Fs.remove_tree("${config.data}/backups/.import-$id")
         } else { status = backup_check(world, config, db, job, id, stop) catch { e => e.why.clone() } }
         world.with_mutex { mut w =>
             w.trace_operation("backup.$job", "", w.backups.since, if status.starts_with("Backup complete") || status.starts_with("Verified ") || status.starts_with("Rehearsal passed") || status.starts_with("Restored and checked") { "" } else { status.clone() })

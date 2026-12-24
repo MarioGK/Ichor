@@ -52,6 +52,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
+    b.feature("Project preferences")
+    let projects = try ops_projects(mut b, w)
+    b.end_feature(move projects)
     b.feature("Device settings and updates")
     b.open(w.origin)?
     b.step("Change the plan display on this browser and restore its default")?
@@ -62,6 +65,42 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+}
+
+priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Keep a restart exception on just one project")?
+    for name in ["Coast", "Inland"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/$name")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        b.click_for("project.edit", .Text("Use the server setting"))?
+        if !b.value("project.resume")?.is_empty() { fail Fault.Wrong("The previous project's override carried over") }
+        if name == "Coast" { b.choose("project.resume", "off")? }
+        b.click_for("project.save", .Gone("Edit project"))?
+    }
+    b.pick("side.project", "Coast", .Page("/p/pr_"))?
+    b.click_for("project.edit", .Text("Use the server setting"))?
+    if b.value("project.resume")? != "off" { fail Fault.Wrong("The project lost its restart choice") }
+    b.press("Escape")?
+    b.step("Order projects by activity by default, then by age, then by dragging")?
+    let order = "[...document.querySelectorAll('#side .side-folder > .side-line .name')].map(e=>e.textContent).join()"
+    b.wait_for("recent project first", "$order === 'Inland,Coast'")?
+    b.click_for("side.view", .Text("In sections by state"))?
+    b.click_for("side.order", .Text("Projects by last activity"))?
+    b.wait_for("activity is the default", "document.querySelector('[data-c=\"side.projects-activity\"]')?.getAttribute('aria-checked')==='true'")?
+    b.click_for("side.projects-created", .Sends("/side/set/projects/created"))?
+    b.wait_for("older project first", "$order === 'Coast,Inland'")?
+    b.press("Escape")?
+    b.sweep("side.project", "Inland", "Coast")?
+    b.wait_for("dragged above Coast", "$order === 'Inland,Coast'")?
+    b.open("${w.origin}/settings")?
+    b.click_for("side.view", .Text("In sections by state"))?
+    b.click_for("side.order", .Text("Projects by hand"))?
+    b.wait_for("saved manual order", "document.querySelector('[data-c=\"side.projects-hand\"]')?.getAttribute('aria-checked')==='true' && $order === 'Inland,Coast'")?
+    b.click_for("side.projects-activity", .Sends("/side/set/projects/activity"))?
+    b.press("Escape")?
+    b.proves("t3.settings.project-order")
 }
 
 priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -275,7 +314,8 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.proves("t3.diagnostics.app-io")
     b.click_for("logs.folder", .Text(".jsonl"))?
     b.click_for("logs.download", .Sends("/api/diagnostics/files/"))?
-    let file = b.read("fetch(document.querySelector('#ops-files a').href).then(r=>r.text()).then(t=>String(t.split('\\n').some(l=>l.includes(${quoted(trace)}) && l.includes('Verification failed.'))))")?
+    b.see("Downloaded ", "#ops-logs")?
+    let file = b.read("fetch('/api/diagnostics/files/'+document.querySelector('#ops-files button').textContent.split(' ')[0]).then(r=>r.text()).then(t=>String(t.split('\\n').some(l=>l.includes(${quoted(trace)}) && l.includes('Verification failed.'))))")?
     if file != "true" { fail Fault.Wrong("The downloaded log did not contain the failed operation and trace") }
     b.proves("t3.diagnostics.trace-logs")
     b.wait_for("the slowest operations sorted by duration and the busiest with their mean and peak", "(() => { const headings=[...document.querySelectorAll('#ops-logs h3')]; const slow=headings.find(h=>h.innerText.startsWith('Slowest operations')); const top=headings.find(h=>h.innerText==='Busiest operations'); const rows=h=>{const result=[]; for(let r=h.nextElementSibling;r?.tagName==='ARTICLE';r=r.nextElementSibling)result.push(r.innerText);return result};const times=rows(slow).map(s=>Number(s.match(/(\\d+) ms/)[1])); return times.length===10 && times[0]>=1000 && times.every((t,i)=>!i||times[i-1]>=t) && rows(top).length===10 && rows(top).every(s=>/×.*Average.*Maximum/s.test(s)) })()")?
@@ -410,7 +450,20 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let text = std.sys.Fs.read_text("$folder/${f.name}") ?? ""
         if text.contains(value) || text.contains(marker) || (f.name != "index.json" && !text.starts_with("-----BEGIN AGE ENCRYPTED FILE-----")) { fail Fault.Wrong("The backup contains unencrypted data") }
     }
+    let _ = b.call("Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(w.folder)}}")?
     b.click_for("backup.download", .Text("Encrypted backup downloaded."))?
+    let archive = "${w.folder}/noe-$id.jsonl"
+    let end = ticks() + 15_000
+    while !(std.sys.Fs.exists(archive) ?? false) {
+        if ticks() > end { fail Fault.Wrong("The encrypted download did not finish") }
+        nap(50)
+    }
+    let exported = std.sys.Fs.read_text(archive) catch { _ => fail Fault.Wrong("Missing downloaded backup") }
+    if exported.contains(value) || exported.contains(marker) || exported.trim().lines().len() + 1 != files.len() { fail Fault.Wrong("The download did not contain the encrypted pages only") }
+    b.step("Recover the downloaded file without the server's original copy")?
+    std.sys.Fs.rename(folder, "${w.folder}/original") catch { _ => fail Fault.Wrong("Could not set the original aside") }
+    b.attach("backup.import", [archive])?
+    b.see("Verified and imported", "#backups")?
     b.step("Detect a changed backup page and verify the intact copy")?
     let file = "$folder/1.age"
     let original = std.sys.Fs.read_text(file) catch { _ => fail Fault.Wrong("Missing page") }

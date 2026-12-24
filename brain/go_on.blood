@@ -53,11 +53,22 @@ pub fn World.go_on_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
 
 pub fn World.goes_on(w: World, host: str) -> bool { w.pref_or(.Host(host.clone()), "go-on", "on") == "on" }
 
+priv fn World.can_continue(w: World, t: Thread, host: str) -> bool {
+    if t.is_archived() || t.is_asleep() || t.settled || t.state == .Asking || !t.turn.is_empty() || t.hush == .Stopped || !w.open_asks(t.id).is_empty() { return false }
+    if !t.project.is_empty() {
+        let .Some(p) = w.projects.find(t.project) else { return false }
+        if p.archived { return false }
+        let override = w.pref(.Project(t.project.clone()), "go-on")
+        if !override.is_empty() { return override == "on" }
+    }
+    w.goes_on(host)
+}
+
 /// After the end of a turn that its server cut off.
 pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
     let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
     let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
-    if !w.goes_on(x.host) || !t.turn.is_empty() || t.hush == .Stopped { return }
+    if !w.can_continue(t, x.host) { return }
     let times = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "go-on.times")) ?? 0
     if times >= GO_ON_TIMES {
         w.tell_thread(t.id, "The server stopped $GO_ON_TIMES times while this ran, so Noe does not go on by itself. Press Go on when it should try once more.")
@@ -65,7 +76,7 @@ pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
         return
     }
     w.set_pref(.Thread(t.id.clone()), "go-on.times", "${times + 1}")
-    w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER} ${t.id}")
+    w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER} ${t.id} $turn")
 }
 
 /// A turn that reached its end begins the count again.
@@ -75,16 +86,16 @@ pub fn World.note_whole(mut w: World, thread: str) needs { store.Db } {
 
 /// Every second: turns that go on by themselves, as soon as their server is back.
 pub fn World.tick_go_on(mut w: World) needs { Change } {
-    let ready: Vec<str> = []
+    let ready: Vec<(str, str)> = []
     let at = now()
     w.prefs.rows.for_each({ _, p =>
         // The value names the thread too, so that nothing here depends on how choices are kept.
         for v in p.values { if v.name == "go-on.at" {
             let two = v.value.split(" ")
-            if two.len() == 2 { if (std.num.parse_u64(two[0]) ?? 0) <= at { ready.push(two[1].clone()) } }
+            if two.len() >= 2 { if (std.num.parse_u64(two[0]) ?? 0) <= at { ready.push((two[1].clone(), two.get_cloned(2) ?? "")) } }
         } }
     })
-    for id in ready {
+    for (id, interrupted) in ready {
         let .Some(t) = w.threads.rows.get_cloned(id) else {
             w.set_pref(.Thread(id.clone()), "go-on.at", "")
             continue
@@ -93,6 +104,7 @@ pub fn World.tick_go_on(mut w: World) needs { Change } {
         w.set_pref(.Thread(id.clone()), "go-on.at", "")
         // A person was faster.
         let .Some(previous) = w.cut_turn(t) else { continue }
+        if (!interrupted.is_empty() && previous.id != interrupted) || !w.can_continue(t, t.host) { continue }
         w.tell_thread(id, "The server restarted while this ran. The model goes on where it stopped.")
         w.start_turn(id, .Noe, "", GO_ON, [], .Some(previous.tool_session.clone()))
     }

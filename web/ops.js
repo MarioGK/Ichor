@@ -1,4 +1,42 @@
 // The first line is the encrypted manifest. Each following line is one encrypted page.
+noe.importBackup = () => {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.jsonl'
+  input.onchange = async () => {
+    const file = input.files[0]
+    if (!file) return
+    let id, index = 0
+    try {
+      const start = await fetch('/settings/backups/import', {method: 'POST'})
+      if (!start.ok) throw Error()
+      id = await start.json()
+      if (!/^[0-9a-f]{24}$/.test(id)) throw Error()
+      const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader()
+      let buffer = ''
+      for (;;) {
+        const {value, done} = await reader.read()
+        buffer += value || ''
+        if (done && buffer) buffer += '\n'
+        for (let end; (end = buffer.indexOf('\n')) !== -1;) {
+          const page = JSON.parse(buffer.slice(0, end))
+          buffer = buffer.slice(end + 1)
+          if (typeof page !== 'string' || !page.startsWith('-----BEGIN AGE ENCRYPTED FILE-----\n') || !page.trimEnd().endsWith('-----END AGE ENCRYPTED FILE-----')) throw Error()
+          const response = await fetch(`/settings/backups/page/${id}/${index++}`, {method: 'POST', body: page})
+          if (!response.ok) throw Error()
+        }
+        if (buffer.length > 80000000) throw Error()
+        if (done) break
+      }
+      if (!index || !(await fetch(`/settings/backups/upload/${id}/finish`, {method: 'POST'})).ok) throw Error()
+    } catch {
+      if (/^[0-9a-f]{24}$/.test(id)) await fetch(`/settings/backups/upload/${id}/cancel`, {method: 'POST'}).catch(() => {})
+      noe.say('Import failed. Choose an encrypted Noe backup and try again.')
+    }
+  }
+  input.click()
+}
+
 noe.backup = async (id, pages) => {
   const parts = []
   try {
@@ -136,7 +174,9 @@ noe.onMain((root, ending) => {
     if (changed.length && confirm(`Restore defaults for these settings?\n${changed.map(item => item.label).join('\n')}`)) restore(changed)
   }
   entries.at(-1).field.form.after(all)
+  // Revealing a reset button on blur would move Save between pointerdown and click.
+  root.addEventListener('input', refresh)
   root.addEventListener('change', refresh)
-  ending.push(() => root.removeEventListener('change', refresh))
+  ending.push(() => { root.removeEventListener('input', refresh); root.removeEventListener('change', refresh) })
   refresh()
 })

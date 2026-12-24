@@ -186,6 +186,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
         if refused is .Some(why) { return .Reply(if meta.route_id == POST { answer(.Refused(why)) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if meta.route_id == POST {
+            if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             } else if first == "api" && second == "work-items" && q.at(3) == "heartbeat" {

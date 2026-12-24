@@ -172,7 +172,7 @@ pub fn World.side_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
         }
         "order" => {
             let list: Vec<kit.Choice> = [
-                side_tick("side.projects-created", "Projects by age", "/side/set/projects/", v.projects == "created")
+                side_tick("side.projects-created", "Projects by age", "/side/set/projects/created", v.projects == "created")
                 side_tick("side.projects-activity", "Projects by last activity", "/side/set/projects/activity", v.projects == "activity")
                 side_tick("side.projects-hand", "Projects by hand", "/side/set/projects/hand", v.projects == "hand")
                 side_tick("side.threads-activity", "Threads by last activity", "/side/set/threads/", !v.by_created)

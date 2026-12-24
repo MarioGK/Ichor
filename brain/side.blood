@@ -55,7 +55,7 @@ pub struct SideView {
     pub tall: bool = false,
     pub by_created: bool = false,
     /// `created`, `activity` or `hand`.
-    pub projects: str = "created",
+    pub projects: str = "activity",
     /// Work in a section of its own.
     pub working: bool = true,
     pub tint: bool = false,
@@ -69,7 +69,7 @@ pub fn World.side_view(w: World, workspace: str, session: str) -> SideView {
     v.by_project = w.pref(.Device(session.clone()), "side.mode") != "states"
     v.tall = w.pref(.Device(session.clone()), "side.lines") == "2"
     v.by_created = w.pref(.Device(session.clone()), "side.threads") == "created"
-    v.projects = w.pref_or(.Device(session.clone()), "side.projects", "created")
+    v.projects = w.pref_or(.Device(session.clone()), "side.projects", "activity")
     v.working = w.pref(.Device(session.clone()), "side.working") != "off"
     v.tint = w.pref(.Person(user.clone()), "side.tint") == "on"
     for h in w.pref(.Device(session.clone()), "side.hosts").split(",") { if !h.is_empty() { v.hosts.push(h.clone()) } }
@@ -97,7 +97,7 @@ pub fn World.side_act(mut w: World, q: Req) -> Reply needs { Change } {
         "less" => w.set_pref(device, "side.more.$key", "")
         "set" => {
             let value = q.at(3)
-            let good = match key { "mode" => value == "states" || value == "", "lines" => value == "2" || value == "", "threads" => value == "created" || value == "", "projects" => value == "activity" || value == "hand" || value == "", "working" => value == "off" || value == "", _ => false }
+            let good = match key { "mode" => value == "states" || value == "", "lines" => value == "2" || value == "", "threads" => value == "created" || value == "", "projects" => value == "activity" || value == "created" || value == "hand" || value == "", "working" => value == "off" || value == "", _ => false }
             if !good { return .Missing }
             w.set_pref(device, "side.$key", value)
         }
@@ -371,17 +371,20 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: 
 /// The projects of the list in the order that this browser wants. Pinned ones come first.
 pub fn World.project_order(w: World, v: SideView, below: Map<str, Vec<Thread>>) -> Vec<str> {
     let list: Vec<(str, u64, u64)> = []
+    let activity: Map<str, u64> = Map.new()
+    if v.projects == "activity" {
+        w.threads.rows.for_each({ _, t =>
+            if !t.project.is_empty() && t.workspace == v.workspace && t.updated > (activity.get_cloned(t.project) ?? 0) { activity.insert(t.project.clone(), t.updated) }
+        })
+    }
     let n: u64 = 0
     for p in w.projects.rows.values() {
         if p.archived || p.workspace != v.workspace { continue }
         n += 1
         let whose: Whose = .Project(p.id.clone())
         let place = match v.projects {
-            "activity" => {
-                let last = p.created
-                w.threads.rows.for_each({ _, t => if t.project == p.id && t.updated > last { last = t.updated } })
-                last
-            }
+            "activity" => activity.get_cloned(p.id) ?? p.created
+            "created" => std.u64.MAX - p.created
             "hand" => std.num.parse_u64(w.pref(whose, "side.place")) ?? (1_000_000 - n)
             _ => 1_000_000 - n
         }

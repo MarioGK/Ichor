@@ -225,10 +225,21 @@ noe.onMain((root, ending) => {
       files.replaceChildren()
       add('h3', `Log files (${entries.length})`, files)
       for (const file of entries.reverse()) {
-        const link = add('a', `${file.name} · ${file.bytes} bytes`, files)
-        link.href = `/api/diagnostics/files/${encodeURIComponent(file.name)}`
-        link.download = file.name
-        link.dataset.c = 'logs.download'
+        const button = add('button', `${file.name} · ${file.bytes} bytes`, files)
+        button.className = 'btn ghost'
+        button.dataset.c = 'logs.download'
+        button.onclick = async () => {
+          try {
+            const reply = await fetch(`/api/diagnostics/files/${encodeURIComponent(file.name)}`, {cache: 'no-store'})
+            if (!reply.ok) throw Error()
+            const link = document.createElement('a')
+            link.href = URL.createObjectURL(await reply.blob())
+            link.download = file.name
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+            status.textContent = `Downloaded ${file.name}`
+          } catch { status.textContent = 'This log is unavailable. Refresh the list.' }
+        }
       }
     } catch { status.textContent = 'Could not open log files.' }
   }
