@@ -481,7 +481,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     queue_send_now(mut b, "/compact")?
     queue_is(mut b, "/compact|Reply only with the word BEECH.")?
     // A short conversation is shortened quickly, so the click follows in the same moment.
-    queue_until(mut b, "the memory is being shortened, and Send now was pressed", "(rows => rows.length === 1 && rows[0].querySelector(':scope > .grow').textContent.trim() === 'Reply only with the word BEECH.' && document.querySelector('.working')?.dataset.word === 'Compacting' && (rows[0].querySelector('[data-c=\"queue.steer\"]').click(), true))([...document.querySelectorAll('#queue .queued')])")?
+    queue_until(mut b, "the memory is being shortened, and Send now was pressed", "(rows => rows.length === 1 && rows[0].querySelector(':scope > .grow').textContent.trim() === 'Reply only with the word BEECH.' && document.querySelector('.working')?.dataset.word === 'Compacting' && (e => e && (e.click(), true))(rows[0].querySelector('[data-c=\"queue.skip-compact\"]')))([...document.querySelectorAll('#queue .queued')])")?
     queue_later(mut b, "BEECH", "#turns .it .md")?
     queue_quiet(mut b)?
     b.proves("t3.threads.queue.send-now")
@@ -715,7 +715,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     }
     queue_send(mut b, "Call the tool task_status for your subagent. Then call the tool cancel_task for it. Then reply only with the word FIRED.")?
     queue_later(mut b, "FIRED", "#turns .it .md")?
-    queue_tool(mut b, "task status", "waits for 1 subagent of its own")?
+    queue_tool(mut b, "task status", "waits for 1 party member of its own")?
     b.see("None works right now", "#team")?
     queue_quiet(mut b)?
     if runs_sleep(553)? { fail Fault.Wrong("the command of the grandchild still runs") }

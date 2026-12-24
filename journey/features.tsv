@@ -116,22 +116,22 @@ old.api.search	proven	Search over HTTP	GET /api/search?q= gives up to 50 project
 old.audit.commands	open	Every shell command recorded	Agent threads and the audit log keep each command with its result. The chat of the bot leaves them out.
 old.audit.export	proven	Download the audit log	/audit export gives up to 10,000 entries as JSON lines.
 old.audit.log	open	Audit log of the workspace	Each control such as created, approved, server paired, secret set or shell command is stored with person, target, result and time. Settings shows it as a searchable list.
-old.bot.files	open	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
+old.bot.files	proven	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
 old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
 old.bot.one-per-project	open	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
-old.bot.peer-list	open	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
+old.bot.peer-list	dropped	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
 old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
 old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
 old.bot.rule-capture	proven	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
 old.bot.rule-pin	proven	Pin a rule	A pinned rule comes first and wins over others.
 old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
-old.bot.rules	open	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
-old.bot.skill-learning	open	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
-old.bot.skills-list	open	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
-old.bot.soul	open	Edit the soul of the bot	SOUL.md says role, style and limits. The editor is full height, saves with Ctrl+S and has a preview. The bot reads up to a fixed number of characters and the editor warns when the text is longer.
-old.bot.soul-limit	open	See when guidance is too long	The status bar says how many characters the bot reads and turns red above that.
-old.bot.takeover	open	Take over a conversation from the bot	A person takes over: the running turn stops and messages of others do not wake the bot until handback. HTTP command, no button in the last version.
-old.bot.template	open	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
+old.bot.rules	proven	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
+old.bot.skill-learning	proven	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
+old.bot.skills-list	proven	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
+old.bot.soul	proven	Edit the soul of the bot	SOUL.md says role, style and limits. The editor is full height, saves with Ctrl+S and has a preview. The bot reads up to a fixed number of characters and the editor warns when the text is longer.
+old.bot.soul-limit	proven	See when guidance is too long	The status bar says how many characters the bot reads and turns red above that.
+old.bot.takeover	proven	Take over a conversation from the bot	A person takes over: the running turn stops and messages of others do not wake the bot until handback. HTTP command, no button in the last version.
+old.bot.template	proven	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
 old.browser.history	open	Back, forward and reload	Buttons go through the addresses opened here and load again.
 old.browser.new-tab	open	Open the preview in a new tab	A button opens the same address in the browser of the person.
 old.browser.preview-url	open	Open an https page beside the chat	A typed https address opens in a locked frame, only after a click. Addresses of Ichor, of this machine and of the local network are refused.

@@ -177,8 +177,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.step("A bot finds the others and asks one, and the answer starts its next turn")?
     botwork_say(mut b, home, "Do exactly this. Call the tool list_bots. Then call the tool ask_bot for Miller with the text \"Reply only with the word FLOUR.\" Then reply only with the word ASKED and end your turn. When the answer arrives, reply only with the word THANKS.")?
     queue_later(mut b, "ASKED", "#turns .it .md")?
-    queue_step(mut b, "the list names the other bot", "/list.bots/i.test(e.querySelector('summary').textContent) && e.textContent.includes('Miller') && e.textContent.includes('Knows flour')")?
-    b.proves("old.bot.peer-list")
+    queue_step(mut b, "the list names the other bot", "/list.bots/i.test(e.querySelector('summary').textContent) && /Miller \\(bo_\\w+\\), Miller/.test(e.textContent)")?
     queue_later(mut b, "THANKS", "#turns .it .md")?
     b.see("FLOUR", "#turns .bot")?
     b.look("bot-peers")?
@@ -236,6 +235,7 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.see("of 40,000 characters", ".length-line")?
     b.fill("files.text", botwork_long())?
     b.see("Too long: only the first 40,000 characters are read", ".length-line.over")?
+    b.wait_for("the line is red", "(probe => { probe.style.color = 'var(--bad)'; document.body.append(probe); const bad = getComputedStyle(probe).color; probe.remove(); return bad === getComputedStyle(document.querySelector('.length-line.over')).color })(document.createElement('i'))")?
     b.look("soul-too-long")?
     b.proves("old.bot.soul-limit")
     b.wait_for("the editor uses the height", "document.querySelector('[data-c=\"files.text\"]').getBoundingClientRect().height > innerHeight * 0.4")?

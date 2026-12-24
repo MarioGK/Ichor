@@ -106,3 +106,5 @@
 @media (max-width: 640px) { #bot-files .line > .crumbs { flex-basis: 100%; } }
 /* The panel ends where its edge can be dragged, so the lines of a turn do not reach over it there. */
 #panel :is(.turn-work, .turn-group) > summary { margin-inline: 0; }
+/* On a phone the head of the pages of a God leaves room for the sign of the panel. */
+@media (max-width: 640px) { :is([data-c="workspace.chat"], [data-c="bot.fork"]) { padding-inline: 8px; } }
