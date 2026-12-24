@@ -62,12 +62,12 @@
     if (!menu) return
     // Bots always have full permission, so there is nothing to choose for them.
     menu.closest('.mode-choice').hidden = !!form.elements.bot?.value
-    const provider = form.elements.model?.value.split('/')[0]
+    const provider = form.elements.model?.value.split('/')[0].split('@')[0]
     const known = menu.dataset.modes.split(' ').find(e => e.startsWith(provider + ':'))?.split(':')[1].split(',')
     for (const option of menu.options) {
       const place = ORDER.indexOf(option.value)
       const real = !known || known.includes(option.value) ? option.value : ORDER.slice(0, place).reverse().find(e => known.includes(e))
-      option.disabled = !real
+      option.disabled = !real || option.hasAttribute('data-limited')
       const name = option.dataset.name
       const other = real && real !== option.value ? [...menu.options].find(e => e.value === real).dataset.name : ''
       option.textContent = !real ? `${name} (not possible here)` : other ? `${name} (here: ${other})` : name

@@ -10,6 +10,12 @@ pub fn World.ops_export_page(w: World, q: Req) -> Option<Page> {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Diagnostics")
+    if w.policy.denies("telemetry") {
+        w.policy_notice(mut h)
+        kit.say(mut h, "notice", "Telemetry export disabled by ${w.policy.organization}.")
+        h.raw("</div></div>")
+        return .Some(Page { title: "OpenTelemetry export", main: h.finish() })
+    }
     kit.card(mut h, "OpenTelemetry · ${server.name}", "Off until you save an address. Once a minute this agent can send memory usage, a trace of the measurement and its log over HTTP JSON. A test sends an empty request. Clear the address and save to stop.")
     kit.say(mut h, "hint", "Use a receiver you control. OTEL environment addresses take precedence and must match your entry. Headers stay on the agent.")
     for signal in OTLP_SIGNALS {
@@ -29,6 +35,7 @@ pub fn World.ops_export_page(w: World, q: Req) -> Option<Page> {
 }
 
 pub fn World.ops_export_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.policy.denies("telemetry") { return .Data(std.json.encode("Telemetry export disabled by ${w.policy.organization}.")) }
     let host = q.at(2)
     let signal = q.field("signal")
     if !w.hosts.has(host) || !OTLP_SIGNALS.any({ s => s == signal }) { return .Missing }
@@ -53,7 +60,7 @@ pub fn World.ops_export_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.tick_otlp(mut w: World) needs { Change } {
-    if now() < w.next_otlp { return }
+    if w.policy.denies("telemetry") || now() < w.next_otlp { return }
     w.next_otlp = now() + 60_000
     for host in w.hosts.rows.keys() {
         if !w.reachable(host) { continue }

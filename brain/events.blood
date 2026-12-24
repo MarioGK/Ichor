@@ -107,6 +107,7 @@ priv fn World.hook_at(w: World, address: str) -> Option<Hook> {
 
 /// Looks at a request before its body is read. Returns the status and the reason to refuse it with.
 pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u16, str)> needs { std.sys.Clock } {
+    if w.policy.denies("webhookTasks") { return .Some((403, "${w.policy.organization} has disabled webhook tasks.")) }
     let .Some(k) = w.hook_at(path[6..path.len()].clone()) else { return .Some((404, "There is no webhook at this address.")) }
     let id = k.id.clone()
     let minute = now() / 60_000

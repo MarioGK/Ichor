@@ -73,7 +73,13 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
             model = model_key(t.provider, t.model)
             effort = t.effort.clone()
         }
-        w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone(), missing: true })
+        let chosen = model.clone()
+        let scope = project.clone()
+        if w.threads.find(thread) is .Some(t) {
+            scope = t.project.clone()
+            if w.selected_profile(t) is .Some(a) { chosen = "${t.provider.name()}@${a.id}/${t.model}" }
+        }
+        w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen, missing: true, thread: thread.clone(), project: scope })
         w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
         w.mode_menu(mut h, workspace, project, thread)
     }
@@ -100,7 +106,8 @@ pub fn name_of(p: wire.Provider) -> str { p.name() }
 pub fn provider_of(name: str) -> Option<wire.Provider> { wire.provider_named(name) }
 
 /// "claude/haiku" as provider and model.
-pub fn split_model(text: str) -> Option<(wire.Provider, str)> {
+pub fn split_model(key: str) -> Option<(wire.Provider, str)> {
+    let text = profile_choice(key).1
     let at = (try text.find("/")).ok()?
     let p = provider_of(text[0..at].clone())?
     let m = text[at + 1..text.len()].clone()
@@ -351,12 +358,22 @@ pub fn World.name_from(w: World, id: str) -> str {
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     let text = q.field("text")
+    if q.at(2) == "say" && text.trim() == "/logout" && w.threads.find(q.at(1)) is .Some(current) && current.provider == .Antigravity {
+        if !q.can("accounts.manage") { return .Say("An account manager can sign out in Settings, Accounts.") }
+        return .Go("/settings/accounts?logout=${current.id}")
+    }
     if q.at(1).is_empty() || q.at(2) == "say" {
         let wrong = w.take_chips(q)
         if !wrong.is_empty() { return .Say(wrong) }
     }
     let unsigned = unsigned_choice(q.field("model"))
     if !unsigned.is_empty() { return .Say(unsigned) }
+    let (profile, base_model) = profile_choice(q.field("model"))
+    if q.at(1).is_empty() || q.at(2) == "say" {
+        let project = match w.threads.find(q.at(1)) { .Some(t) => t.project.clone(), .None => q.field("project") }
+        let problem = w.profile_problem(q.workspace, q.at(1), project, q.field("model"))
+        if !problem.is_empty() { return .Say(problem) }
+    }
     if q.at(1).is_empty() {
         if !w.fits(q, q.field("bot"), q.field("project")) { return .Missing }
         if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
@@ -364,8 +381,8 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
         }
-        let n = NewThread { workspace: q.workspace.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project"), mode: q.field("mode"), plan: q.field("plan") }
-        if split_model(q.field("model")) is .Some(m) {
+        let n = NewThread { workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project"), mode: q.field("mode"), plan: q.field("plan") }
+        if split_model(base_model) is .Some(m) {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
         }
@@ -397,7 +414,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.say_to_request(id, q.user, q.field("request"), text) is .Some(done) { return done }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
             if !q.field("waiting").is_empty() { return w.save_waiting(q, t, w.keep_files(files)) }
-            if split_model(q.field("model")) is .Some(m) {
+            if split_model(base_model) is .Some(m) {
                 if m.0 == t.provider || w.last_n(id) == 0 {
                     let _ = w.threads.edit(id, { mut x =>
                         x.provider = m.0.clone()
@@ -407,6 +424,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                     let problem = w.change_provider(t, m.0, m.1)
                     if !problem.is_empty() { return .Say(problem) }
                 }
+                w.set_pref(.Thread(id.clone()), "account.profile", profile)
             }
             let effort = q.field("effort")
             if w.threads.find(id) is .Some(x) { effort = w.fit_effort(x.workspace, model_key(x.provider, x.model), effort) }

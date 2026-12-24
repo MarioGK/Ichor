@@ -137,7 +137,7 @@ pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     }
     let google = gate_google(setup, turn)?
     defer drop_google(google)
-    let env = gate_env(setup, turn, if gate { with_env(setup.env, "NOE_TOKEN", token) } else { setup.env.clone() })?
+    let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "NOE_TOKEN", token) } else { setup.env.clone() })?)
     let launch: Vec<str> = []
     let services: Vec<wire.Service> = []
     if provider is .Other { .. } {

@@ -116,7 +116,7 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
     }
     // What Noe installed itself comes last, so that the programs of the server go first.
     let path = "${tools_folder(full)}/bin"
-    for e in env { if e.starts_with("PATH=") { path = "${e[5..e.len()]}:$path" } }
+    for e in env { if e.starts_with("PATH=") { path = "$path:${e[5..e.len()]}" } }
     env = with_env(env, "PATH", path)
     let address = if brain.ends_with("/") { clip(brain, brain.len() - 1) } else { brain.clone() }
     Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("NOE_VERSION") ?? VERSION, update_file: std.sys.Env.var("NOE_UPDATE_FILE") ?? "", env }

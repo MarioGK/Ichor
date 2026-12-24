@@ -44,8 +44,9 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
     let env: Vec<str> = []
     for e in job.env { if !e.starts_with("OPENCODE_CONFIG=") && !e.starts_with("OPENCODE_CONFIG_CONTENT=") && !e.starts_with("OPENCODE_PASSWORD=") && !e.starts_with("OPENCODE_SERVER_PASSWORD=") { env.push(e.clone()) } }
     env.push("OPENCODE_CONFIG=$config")
-    let cmd = std.sys.command(cli(job.env, "opencode"))
+    let cmd = provider_command(job, "opencode")
     cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+    cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
     cmd.cwd = job.folder.clone()
     cmd.env = .Some(env.clone())
     let server = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
@@ -116,7 +117,7 @@ fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Proce
 }
 
 fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process, std.sys.Fs } {
-    let cmd = std.sys.command(cli(job.env, "opencode"))
+    let cmd = provider_command(job, "opencode")
     cmd.args = ["--server", l.server.clone(), "api"]
     cmd.args.append_cloned(args)
     cmd.cwd = job.folder.clone()
@@ -151,7 +152,7 @@ fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process, s
 }
 
 fn Live.open_command(l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
-    let cmd = std.sys.command(cli(job.env, "opencode"))
+    let cmd = provider_command(job, "opencode")
     cmd.env = .Some(l.server_env.clone())
     let t = job.turn
     cmd.args = ["run", "--server", l.server.clone(), "--format", "json", "--auto", "--thinking"]

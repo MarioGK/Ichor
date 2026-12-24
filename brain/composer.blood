@@ -37,7 +37,7 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
         wanted = t
     }
-    let .Some(host) = w.host_for_files(wanted, thread) else { return .Err("No server can take files right now. Look at Servers.") }
+    let .Some(host) = w.host_for_files(wanted, thread, if q.at(1) == "new" { profile_choice(q.field("model")).0 } else { "" }) else { return .Err("No server can take files right now. Look at Servers.") }
     if !w.reachable(host) { return .Err(w.why_away(host, "The server of this thread is not connected. Try again when it is back.")) }
     // The folder of the thread will be where its files are.
     if w.threads.has(thread) { let _ = w.threads.edit(thread, { mut t => if t.host.is_empty() { t.host = host.clone() } }) }
@@ -59,12 +59,12 @@ priv fn World.reserved(w: World, thread: str) -> bool {
 }
 
 /// The server for the files of a thread. A server that is paused can still keep files: the message waits there.
-priv fn World.host_for_files(w: World, t: Thread, thread: str) -> Option<str> needs { std.sys.Clock } {
+priv fn World.host_for_files(w: World, t: Thread, thread: str, profile: str) -> Option<str> needs { std.sys.Clock } {
     let same = ""
     w.files.rows.for_each({ _, f => if f.thread == thread && !f.host.is_empty() { same = f.host.clone() } })
     if !same.is_empty() && (t.host.is_empty() || t.host == same) { return .Some(same) }
     if !t.host.is_empty() { return .Some(t.host.clone()) }
-    if w.pick_host(t) is .Some(h) { return .Some(h) }
+    if w.pick_host(t, profile) is .Some(h) { return .Some(h) }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     for h in w.hosts.rows.values() { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
     .None

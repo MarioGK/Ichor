@@ -1,0 +1,281 @@
+/// A named launch configuration belongs to one workspace. Its sensitive values live only in the vault.
+namespace brain
+
+@derive(std.Json)
+pub struct AccountProfile {
+    pub id: str,
+    pub provider: wire.Provider,
+    pub name: str = "",
+    pub color: str = "",
+    pub binary: str = "",
+    pub home: str = "",
+    pub endpoint: str = "",
+    pub args: str = "",
+    pub models: Vec<str> = [],
+    pub vars: Vec<wire.Pair> = [],
+    pub enabled: bool = true,
+    pub method: str = "shared",
+    pub pool_key: str = "",
+    pub number: u64 = 0,
+    pub project: str = "",
+    pub location: str = "",
+}
+
+pub fn AccountProfile.label(a: AccountProfile) -> str { if a.name.is_empty() { a.provider.title() } else { a.name.clone() } }
+
+pub fn World.account_profiles(w: World, workspace: str) -> Vec<AccountProfile> {
+    let out: Vec<AccountProfile> = []
+    for entry in w.prefs_from(.Workspace(workspace.clone()), "account.profile.") {
+        if (try std.json.decode<AccountProfile>(entry.value)) is .Ok(a) { out.push(a.clone()) }
+    }
+    out
+}
+
+pub fn World.account_profile(w: World, workspace: str, id: str) -> Option<AccountProfile> {
+    if id.is_empty() { return .None }
+    (try std.json.decode<AccountProfile>(w.pref(.Workspace(workspace.clone()), "account.profile.$id"))).ok()
+}
+
+pub fn World.profile_enabled(w: World, a: AccountProfile, project: str) -> bool {
+    if !project.is_empty() {
+        let choice = w.pref(.Project(project.clone()), "account.enabled.${a.id}")
+        if !choice.is_empty() { return choice == "on" }
+    }
+    a.enabled
+}
+
+pub fn profile_name_ok(name: str, variable: bool) -> bool {
+    if name.is_empty() || name.len() > (if variable { 128 } else { 64 }) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { continue }
+        if c == '_' && (variable || i > 0) { continue }
+        if i > 0 && ((c >= '0' && c <= '9') || (!variable && c == '-')) { continue }
+        return false
+    }
+    true
+}
+
+pub fn profile_args(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let quote: u8 = 0
+    let word = ""
+    let escape = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !text.is_char_boundary(i) { continue }
+        if !escape {
+            if c == '\\' && quote != 39 { escape = true; continue }
+            if c == quote && quote != 0 { quote = 0; continue }
+            if quote == 0 && (c == 39 || c == '"') { quote = c; continue }
+            if quote == 0 && (c == ' ' || c == '\t' || c == '\n') {
+                if !word.is_empty() { out.push(word.clone()); word = "" }
+                continue
+            }
+        }
+        escape = false
+        let end = i + 1
+        while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+        word.push(text[i..end].clone())
+    }
+    if escape || quote != 0 { return .None }
+    if !word.is_empty() { out.push(word) }
+    .Some(out)
+}
+
+pub fn AccountProfile.key_name(a: AccountProfile) -> str {
+    match a.provider {
+        .Codex => "OPENAI_API_KEY"
+        .Claude => if a.method == "router" { "ANTHROPIC_AUTH_TOKEN" } else { "ANTHROPIC_API_KEY" }
+        .Antigravity => if a.method == "platform-key" { "GOOGLE_API_KEY" } else { "GEMINI_API_KEY" }
+        _ => ""
+    }
+}
+
+pub fn World.profile_ready(w: World, workspace: str, a: AccountProfile) -> bool {
+    if a.method == "own" {
+        let .Some(pool) = w.pools.get_view(a.pool_key) else { return false }
+        return pool.up && pool.accounts.any({ x => x.provider == a.provider && !x.off && x.broken.is_empty() })
+    }
+    if a.method == "shared" { return w.workspace_doc(workspace).offers.any({ o => o.provider == a.provider }) }
+    if a.method == "server" { return w.may_use_servers(workspace) && w.hosts.rows.values().any({ h => h.offers.any({ o => o.provider == a.provider && o.signed_in }) }) }
+    if a.method == "enterprise" || a.method == "platform" { return !a.project.is_empty() && !a.location.is_empty() }
+    let .Some(s) = w.secret_of(a.key_name(), "", workspace, "profile:${a.id}") else { return false }
+    w.values.contains(s.id)
+}
+
+pub fn World.selected_profile(w: World, t: Thread) -> Option<AccountProfile> {
+    let id = w.pref(.Thread(t.id.clone()), "account.profile")
+    if !id.is_empty() { return w.account_profile(t.workspace, id) }
+    .None
+}
+
+pub fn World.profile_launch(w: World, t: Thread) -> wire.ProviderLaunch {
+    let .Some(a) = w.selected_profile(t) else { return wire.ProviderLaunch {} }
+    let vars = a.vars.clone()
+    if !a.home.is_empty() {
+        let name = match a.provider { .Claude => "CLAUDE_CONFIG_DIR", .Codex => "CODEX_HOME", _ => "GEMINI_HOME" }
+        vars.push(wire.Pair { name, value: a.home.clone() })
+    }
+    if a.provider == .Claude && !a.endpoint.is_empty() { vars.push(wire.Pair { name: "ANTHROPIC_BASE_URL", value: a.endpoint.clone() }) }
+    if a.method == "router" { vars.push(wire.Pair { name: "ANTHROPIC_API_KEY", value: "" }) }
+    if a.method == "enterprise" || a.method == "platform" {
+        vars.push(wire.Pair { name: "GOOGLE_CLOUD_PROJECT", value: a.project.clone() })
+        vars.push(wire.Pair { name: "GOOGLE_CLOUD_LOCATION", value: a.location.clone() })
+    }
+    for s in w.secrets.rows.values() {
+        if s.workspace == t.workspace && s.service == "profile:${a.id}" && w.values.get_cloned(s.id) is .Some(value) {
+            vars.push(wire.Pair { name: s.name.clone(), value: value.clone() })
+        }
+    }
+    let endpoint = if a.provider == .Codex && a.method == "key" { if a.endpoint.is_empty() { "https://api.openai.com/v1" } else { a.endpoint.clone() } } else { "" }
+    let google_settings = ""
+    if a.provider == .Antigravity && !among(["shared", "server", "own"], a.method) {
+        let kind = match a.method { "key" => "gemini-api-key", "enterprise" => "oauth-business", _ => "agent-platform" }
+        google_settings = "{\"auth\":{\"type\":\"$kind\"},\"gcp\":{\"project\":${std.json.encode(a.project)},\"location\":${std.json.encode(a.location)}}}"
+    }
+    wire.ProviderLaunch { vars, endpoint, google_settings, binary: a.binary.clone(), args: profile_args(a.args) ?? [] }
+}
+
+pub fn World.stop_profile(mut w: World, workspace: str, id: str, project: str) needs { Change } {
+    let stop: Vec<str> = []
+    w.threads.rows.for_each({ _, t =>
+        if t.workspace == workspace && (project.is_empty() || project == t.project) && !t.turn.is_empty() && w.pref(.Thread(t.id.clone()), "account.profile") == id { stop.push(t.id.clone()) }
+    })
+    for thread in stop { w.stop(thread) }
+}
+
+priv fn World.drop_profile_var(mut w: World, workspace: str, id: str, name: str) needs { Change } {
+    if w.secret_of(name, "", workspace, "profile:$id") is .Some(s) { w.secrets.drop(s.id); let _ = w.values.remove(s.id) }
+}
+
+pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let workspace = q.workspace.clone()
+    let of = Whose.Workspace(workspace.clone())
+    let action = q.at(2)
+    let creating = action == "profile" && q.at(3).is_empty()
+    let id = if creating { q.field("id").trim() } else { q.at(3) }
+    if !profile_name_ok(id, false) { return .Say("Start the ID with a letter. Use up to 64 letters, digits, dashes or underscores.") }
+    let old = w.account_profile(workspace, id)
+    if creating && old.is_some() { return .Say("That account ID is already in use.") }
+    if creating && w.threads.rows.values().any({ t => t.workspace == workspace && w.pref(.Thread(t.id.clone()), "account.profile") == id }) { return .Say("A thread still refers to that account ID. Choose a new ID.") }
+    if !creating && old.is_none() { return .Say("This account was removed.") }
+    let a = old ?? AccountProfile { id: id.clone(), provider: .Codex }
+    let key = "account.profile.$id"
+    let result: Reply = .Done
+    match action {
+        "profile" => {
+            if creating {
+                let .Some(p) = provider_of(q.field("provider")) else { return .Missing }
+                if pool_provider(p).is_empty() { return .Missing }
+                a.provider = p.clone()
+            }
+            if !w.policy.allows(a.provider) { return .Say("${w.policy.organization} has turned off ${a.provider.title()}.") }
+            a.name = q.field("label").trim()
+            if creating && a.name.is_empty() { a.name = "${a.provider.title()} Workspace" }
+            a.color = q.field("color")
+            if !among(["", "blue", "violet", "pink", "teal", "orange", "green", "sky"], a.color) { return .Missing }
+            a.binary = q.field("binary").trim()
+            a.home = q.field("home").trim()
+            a.endpoint = q.field("endpoint").trim()
+            a.args = q.field("args").trim()
+            a.project = q.field("cloud").trim()
+            a.location = q.field("region").trim()
+            let method = q.field("method")
+            if !profile_methods(a.provider).any({ m => m.0 == method }) { return .Say("Choose a sign-in method for this provider.") }
+            if method == "server" && !w.may_use_servers(workspace) { return .Say("This workspace cannot use server sign-ins.") }
+            if among(["shared", "server", "own"], method) { a.endpoint = "" }
+            if w.policy.fixed(a.provider) && !a.endpoint.is_empty() { return .Say("${w.policy.organization} manages provider endpoints.") }
+            if method == "router" && a.endpoint.is_empty() { return .Say("Enter the router’s base URL.") }
+            if (method == "enterprise" || method == "platform") && (a.project.is_empty() || a.location.is_empty()) { return .Say("Enter a Google Cloud project and region.") }
+            if !a.endpoint.is_empty() && ((!a.endpoint.starts_with("https://") && !a.endpoint.starts_with("http://localhost:") && !a.endpoint.starts_with("http://127.0.0.1:")) || a.endpoint.contains("@") || a.endpoint.contains("?") || a.endpoint.contains("#") || a.endpoint.contains(" ")) { return .Say("Use an HTTPS base URL without credentials or a local server address.") }
+            if !a.home.is_empty() && !a.home.starts_with("/") && !a.home.starts_with("~/") { return .Say("Use an absolute config folder or start with ~/.") }
+            if !a.binary.is_empty() && !a.binary.starts_with("/") && !a.binary.starts_with("~/") && !profile_name_ok(a.binary, false) { return .Say("Use an absolute program path or a command name.") }
+            if a.name.len() > 90 || a.args.len() > 4096 || profile_args(a.args).is_none() { return .Say("Check the display name and the quotes in the launch arguments.") }
+            if !a.args.is_empty() || !a.home.is_empty() || !a.binary.is_empty() {
+                if !q.can(EVERYTHING) { return .Say("Only the installation owner can change how a program starts.") }
+                if w.policy.fixed(a.provider) { return .Say("${w.policy.organization} manages how this program starts.") }
+            }
+            if !profile_args_allowed(profile_args(a.args) ?? []) { return .Say("Noe manages authentication, tools and permissions. Remove those launch arguments.") }
+            a.models = []
+            for model in q.field("models").split(",") {
+                let m = model.trim()
+                if m.starts_with("-") || m.contains(" ") || m.len() > 256 { return .Say("Separate model IDs with commas.") }
+                if !m.is_empty() && !a.models.contains(m) { a.models.push(m) }
+            }
+            if method == "own" && a.pool_key.is_empty() {
+                if !w.pools_on { return .Say("Shared sign-in is unavailable.") }
+                a.number = w.next_account_pool()
+                if w.pool_base + a.number > 65535 { return .Say("All account ports are in use.") }
+                a.pool_key = new_id("ap")
+            }
+            if a.method == "own" && method != "own" { return .Say("Remove this dedicated account before changing the sign-in method.") }
+            if a.method != method { w.drop_profile_var(workspace, id, a.key_name()) }
+            a.method = method
+            result = .Go("/settings/accounts?profile=$id")
+        }
+        "profile-switch" => {
+            a.enabled = !a.enabled
+            if !a.enabled { w.stop_profile(workspace, id, "") }
+        }
+        "profile-project" => {
+            let project = q.field("project")
+            let .Some(p) = w.projects.find(project) else { return .Missing }
+            if p.workspace != workspace { return .Missing }
+            let choice = q.field("enabled")
+            if !among(["on", "off", ""], choice) { return .Missing }
+            w.set_pref(.Project(project.clone()), "account.enabled.$id", choice)
+            if !w.profile_enabled(a, project) { w.stop_profile(workspace, id, project) }
+            result = .Go("/settings/accounts?profile=$id")
+        }
+        "profile-var" | "profile-key" | "profile-unset" => {
+            if action == "profile-var" && (!q.can(EVERYTHING) || w.policy.fixed(a.provider)) { return .Say("Launch variables are managed by the installation owner or organization.") }
+            if action == "profile-key" && !among(["key", "router", "platform-key"], a.method) { return .Missing }
+            let name = if action == "profile-key" { a.key_name() } else if action == "profile-unset" { q.at(4) } else { q.field("variable").trim() }
+            if !profile_name_ok(name, true) || name.starts_with("NOE_") || name.starts_with("LD_") || name.starts_with("DYLD_") || among(["HOME", "SHELL", "PATH"], name) { return .Say("Use a variable name of up to 128 letters, digits and underscores. System names are reserved.") }
+            a.vars = a.vars.filter { v => v.name != name }
+            if action == "profile-unset" { w.stop_profile(workspace, id, ""); w.drop_profile_var(workspace, id, name) }
+            else if action == "profile-key" || q.field("sensitive") == "on" {
+                let problem = value_problem(q)
+                if !problem.is_empty() { return .Say(problem) }
+                if q.field("sealed").is_empty() { return .Say("The vault could not encrypt this value.") }
+                w.keep_secret(name, "", "Account $id", q.field("value"), q.field("sealed"), workspace, "profile:$id")
+            } else {
+                let value = q.field("value")
+                if w.secret_of(name, "", workspace, "profile:$id").is_some() { return .Say("Remove the sensitive variable and type its value again to make it plain.") }
+                if !value.is_empty() && (name.ends_with("_KEY") || name.contains("TOKEN") || name.contains("PASSWORD") || w.mask(value) != value) { return .Say("Mark this variable sensitive.") }
+                a.vars.push(wire.Pair { name: name.clone(), value })
+            }
+            result = .Go("/settings/accounts?profile=$id")
+        }
+        "profile-remove" => {
+            if a.method == "own" {
+                let .Some(pool) = w.pools.get_view(a.pool_key) else { return .Say("Wait for this account to connect.") }
+                if !pool.up || !pool.accounts.is_empty() || pool.sign_in.is_some() { return .Say("Sign out and close any pending sign-in before removing this account.") }
+                let _ = w.pools.remove(a.pool_key)
+            }
+            w.stop_profile(workspace, id, "")
+            for entry in w.prefs_from(of, "account.for.") { if entry.value == id { w.set_pref(of, entry.name, "") } }
+            for s in w.secrets.rows.values() { if s.workspace == workspace && s.service == "profile:$id" { w.drop_profile_var(workspace, id, s.name) } }
+            for p in w.projects.rows.values() { if p.workspace == workspace { w.set_pref(.Project(p.id.clone()), "account.enabled.$id", "") } }
+            w.set_pref(of, key, "")
+            w.touch("accounts")
+            w.touch_models()
+            return .Go("/settings/accounts?removed=1")
+        }
+        _ => return .Missing
+    }
+    w.set_pref(of, key, std.json.encode(a))
+    w.touch("accounts")
+    w.touch_models()
+    w.dispatch()
+    result
+}
+
+priv fn profile_args_allowed(args: Vec<str>) -> bool {
+    for arg in args {
+        let flag = std.text.ascii_lower_str(arg.split("=")[0])
+        if among(["--", "-c", "--config", "--profile", "-p", "--sandbox", "-s", "--ask-for-approval", "-a", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--allowedtools", "--allowed-tools", "--disallowedtools", "--disallowed-tools", "--mcp-config", "--gemini-dir", "--login", "--yolo", "--approval-mode", "--full-auto"], flag) { return false }
+    }
+    true
+}

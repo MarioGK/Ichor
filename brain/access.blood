@@ -417,6 +417,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/secrets/*/replace", "secrets.write", "Replaced a secret")
         rule("POST /settings/secrets/*/delete", "secrets.write", "Deleted a secret")
         rule("POST /settings/secrets/**", "secrets.write", "Changed the vault")
+        rule("POST /settings/accounts/policy/**", EVERYTHING, "Changed organization policy")
         rule("POST /settings/accounts/**", "accounts.manage", "Changed an account")
         rule("POST /settings/tools/**", "accounts.manage", "Changed a tool")
         rule("POST /settings/elastic/**", "servers.manage", "Changed the machines at Agent 37")
@@ -505,6 +506,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
+    if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }
     let have = w.rights_in(q.session, q.workspace)
     if rule.right == OWN || have.contains(rule.right) { return .None }
     .Some(w.why_not(q, s, rule.right))
@@ -546,6 +548,11 @@ pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> need
     if s.kind == "link" { return [] }
     let out: Vec<str> = []
     for t in topics {
+        if t.starts_with("mine:") {
+            let (device, workspace) = split_part(split_part(t).1)
+            if device == sha256(session) && s.only.is_empty() && w.rights_in(session, workspace).contains("accounts.manage") { out.push(t.clone()) }
+            continue
+        }
         if !w.may_hear(user, t) { continue }
         if !s.only.is_empty() && t != "thread:${s.only}" { continue }
         let kind = split_part(t).0

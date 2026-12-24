@@ -78,6 +78,7 @@ pub struct Turn {
     /// It uses the accounts that the workspace has in Noe, and not a sign-in of the server. Claude and Codex then send
     /// their requests to `<brain>/model` with the token below.
     pub gate: bool = false,
+    pub launch: ProviderLaunch = ProviderLaunch {},
     /// For Antigravity, which only talks to Google: the account for this turn, as `SignIn` in JSON.
     pub sign_in: str = "",
     pub prompt: str,

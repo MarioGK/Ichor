@@ -10,6 +10,7 @@ pub const RELEASE_REST_MS: u64 = 86_400_000
 pub struct Outdated { pub host: str, pub provider: Option<wire.Provider> = Option.None, pub from: str = "", pub to: str = "", pub can: bool = false, pub busy: str = "", pub failed: str = "" }
 
 pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
+    if !w.policy.updates { return [] }
     let out: Vec<Outdated> = []
     for h in w.hosts.rows.values() {
         if !w.online(h.id) { continue }
@@ -17,6 +18,7 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
             out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy: if w.asked_update.contains(h.id) { "Updates when nothing runs there" } else { "" } })
         }
         for o in h.offers {
+            if !w.policy.allows(o.provider) { continue }
             let failed = match w.seen.get_view(setup_part(h.id, o.provider)) { .Some(a) => a.error.clone(), .None => "" }
             let old = !o.newest.is_empty() && !o.path.is_empty() && is_newer(o.newest, o.version)
             if !old && o.busy.is_empty() { continue }
@@ -140,7 +142,7 @@ priv fn World.update_one(mut w: World, x: Outdated) needs { Change } {
 
 // By itself.
 
-pub fn World.updates_itself(w: World, host: str) -> bool { w.pref(.Host(host.clone()), "providers.auto") == "1" }
+pub fn World.updates_itself(w: World, host: str) -> bool { w.policy.updates && w.pref(.Host(host.clone()), "providers.auto") == "1" }
 
 /// What is known about the newest release of a provider on a server: its version, when it may be installed, and how often
 /// that was tried.
@@ -162,6 +164,7 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
         if !w.updates_itself(h.id) || !w.online(h.id) || h.programs.is_empty() { continue }
         let idle = w.running_on(h.id) == 0
         for o in h.offers {
+            if !w.policy.allows(o.provider) { continue }
             if o.newest.is_empty() || o.path.is_empty() || !o.updates || !o.busy.is_empty() || !is_newer(o.newest, o.version) { continue }
             // A release that Noe does not support is never installed without a person.
             if !works_with(o.provider.name(), o.newest) { continue }

@@ -67,6 +67,7 @@ pub struct LinkGiven { pub token: str = "", pub name: str = "", pub level: str =
 
 /// `POST /link/redeem`, without a session: a code against a token.
 pub fn World.redeem_link(mut w: World, body: str, ip: str) -> LinkGiven needs { Change } {
+    if !w.policy.links_enabled() { return LinkGiven { error: "${w.policy.organization} has disabled links to other Noes." } }
     let at = now()
     if w.linking.tried_at + 60_000 < at {
         w.linking.tried_at = at
@@ -99,6 +100,7 @@ pub fn World.own_link_name(w: World) -> str {
 
 /// `GET /link/enter?code=`: signs a browser in with the rights of a full link, and leads to the thread.
 pub fn World.enter_link(mut w: World, code: str, agent: str, ip: str) -> Option<(str, str)> needs { Change } {
+    if !w.policy.links_enabled() { return .None }
     let e = w.linking.entries.remove(sha256(code))?
     if e.until < now() { return .None }
     let cookie = w.open_session(NewSession { user: e.user.clone(), label: "From a linked Noe", limited: true, rights: e.rights.clone(), within: [workspace_key(e.workspace)], days: LINK_DAYS, agent: agent.clone(), ip: ip.clone() })
@@ -144,6 +146,7 @@ pub struct DoorThread { pub id: str = "", pub title: str = "", pub state: str = 
 
 /// What a link asks with its token: MCP, a way in for a person, or its end.
 pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option<str> needs { Change } {
+    if !w.policy.links_enabled() { return .Some("") }
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("") }
     if s.kind != "link" { return .Some("") }
     // It has one workspace, whatever its person looked at.

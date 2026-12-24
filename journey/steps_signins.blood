@@ -1,7 +1,369 @@
 /// Accounts and programs.
 namespace journey
 
-pub fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Start the empty accounts service for this workspace")?
     b.enter(w)?
+    w.start_accounts()?
+    b.patience_ms = 35_000
+    b.open("${w.origin}/settings/accounts")?
+    b.gone("The accounts do not answer right now.")?
+    b.see("Continue with ChatGPT")?
+    b.pick("signin.setup", "Codex", .Text("Installed · sign in below"))?
+    b.pick("signin.program", "Bot server", .Text("Codex on Bot server"))?
+    b.click_for("provider.accounts", .Page("/settings/accounts"))?
+    b.look("signin-choices")?
+    for (name, host) in [("Codex", "auth.openai.com"), ("Claude", "claude.ai"), ("Antigravity", "accounts.google.com")] {
+        b.step("Open the $name link, reject the wrong callback and cancel")?
+        b.pick("accounts.start", "Sign in to $name", .Text("Waiting for $name"))?
+        b.wait_for("the provider link and state", "(()=>{const u=new URL(document.querySelector('#account-sign-in a').href);return u.origin==='https://$host' && u.searchParams.has('state')})()")?
+        b.look("signin-${std.text.lower(name)}")?
+        b.click("sign-in.open")?
+        b.click_for("sign-in.copy", .Text("Copied."))?
+        b.fill("sign-in.address", "http://localhost:1455/auth/callback?state=another&code=wrong")?
+        b.click_for("sign-in.send", .Text("This is not the address of this sign-in."))?
+        b.click_for("sign-in.cancel", .Gone("Open the sign-in page"))?
+    }
+    signin_profiles(mut b, mut w)?
+    signin_methods(mut b, w)?
+    signin_policy(mut b, w)?
+    b.step("Check the program on a specific server and change its automatic updates")?
+    b.click_for("settings.providers", .Page("/settings/providers"))?
+    b.wait_for("both servers", "document.querySelectorAll('#providers [title=Connected]').length === 2")?
+    b.wait_for("automatic updates available", "document.querySelectorAll('[data-c=\"providers.auto\"]').length===2")?
+    b.click("providers.auto")?
+    b.wait_for("updates enabled", "document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')==='true'")?
+    b.click("providers.auto")?
+    b.wait_for("updates disabled", "document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')==='false'")?
+    provider_open(mut b, w, "Bot server", "Codex")?
+    b.see("Not signed in", "#provider .badge")?
+    b.see("Checked", ".provider-facts")?
+    b.wait_for("the version and path on the bot server", "(()=>{const text=document.querySelector('.provider-facts').innerText;return text.includes('/codex')&&/[0-9]+[.][0-9]+/.test(text)})()")?
+    b.look("signin-programs")?
+    b.click_and_answer("provider.repair", false, .Any)?
+    b.click_for("provider.accounts", .Page("/settings/accounts"))?
+    b.click_for("settings.providers", .Page("/settings/providers"))?
+    w.stop_workers()?
+    b.patience_ms = 70_000
+    b.wait_for("work server offline", "document.querySelectorAll('#providers [title=Connected]').length === 1")?
+    provider_open(mut b, w, "Work server", "Codex")?
+    b.see("Work server is offline. Showing its last check.")?
+    b.proves("t3.accounts.scope-devices")
+    w.start_workers()?
+    signin_remote_policy(mut b, mut w)?
+    b.step("Finish sign-in, renew and rotate a shared subscription")?
+    fail Fault.Missing("The journey stops at the provider link. Approval, renewal and quota rotation require real accounts.")
+}
+
+priv fn signin_methods(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Select subscription, Console, Google Cloud and key methods without sending credentials to a provider")?
+    for (driver, name, key) in [("codex", "Codex", "OPENAI_API_KEY"), ("claude", "Claude", "ANTHROPIC_API_KEY"), ("antigravity", "Antigravity", "GEMINI_API_KEY")] {
+        b.click_for("profile.add", .Text("Choose a program"))?
+        b.pick("profile.driver", name, .Text("Add $name"))?
+        b.fill("profile.id", "Trial_$driver")?
+        if driver == "claude" { b.wait_for("a Claude subscription and Console", "['Claude subscription','Anthropic Console'].every(t=>document.querySelector('[name=method]').textContent.includes(t))")? }
+        if driver == "antigravity" {
+            b.wait_for("all Google sign-in methods", "['Google account','Gemini Enterprise','Gemini · API key','Agent Platform · API key','project and region with ADC'].every(t=>document.querySelector('[name=method]').textContent.includes(t))")?
+            b.choose("profile.method", "enterprise")?
+            b.click_for("profile.save", .Text("Enter a Google Cloud project and region."))?
+            b.fill("profile.cloud", "harbor")?
+            b.fill("profile.region", "us-central1")?
+            b.choose("profile.method", "platform")?
+            b.click_for("profile.save", .Text("Remove account"))?
+            if b.value("profile.cloud")? != "harbor" || b.value("profile.region")? != "us-central1" { fail Fault.Wrong("Google Cloud settings were lost") }
+        }
+        b.choose("profile.method", "key")?
+        b.click_for("profile.save", .Text("Sign in with an API key"))?
+        b.see(key)?
+        let marker = "storage-only-$driver-journey"
+        b.fill("profile-key.value", marker)?
+        b.click_for("profile-key.save", .Text("Key saved"))?
+        b.open("${w.origin}/settings/accounts?profile=Trial_$driver")?
+        b.see("Key saved")?
+        if !w.places_with(marker)?.is_empty() || !b.value("profile-key.value")?.is_empty() { fail Fault.Wrong("An API key was readable after saving") }
+        b.wait_for("no key in page markup", "!document.documentElement.outerHTML.includes('$marker')")?
+        b.click_and_answer("profile.remove", true, .Text("Account removed."))?
+    }
+    b.proves("t3.accounts.sign-in-methods")
+}
+
+/// The browser signs the document. A real Caddy serves it on loopback with a certificate trusted only by this brain.
+priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Sign a policy in the browser and load it over HTTPS on restart")?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is needed to publish the test policy.")
+    let port = free_port()?
+    let url = "https://127.0.0.1:$port/policy.jwt"
+    let folder = "${w.folder}/policy"
+    make_folder("$folder/tmp")?
+    make_folder("$folder/public")?
+    cli_run("""
+        cd '$folder'
+        umask 077
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout server.key -out server.crt
+        openssl genpkey -algorithm ED25519 -out signing.pem
+        """, "Make temporary keys for the policy and HTTPS")?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.fill("policy.document", r#"{"schemaVersion":1,"organization":"Beacon","settings":{"tidyHour":{"value":9,"locked":true}}}"#)?
+    b.click_for("policy.check", .Text("Valid policy for Beacon"))?
+    b.click_for("policy.export", .Text("Policy address"))?
+    b.wait_for("observe files downloaded by the policy editor", "(()=>{const create=URL.createObjectURL;window.exportsSeen=[];URL.createObjectURL=function(blob){blob.text().then(t=>exportsSeen.push(t));return create.call(URL,blob)};return true})()")?
+    b.click("policy.json")?
+    b.wait_for("exported JSON has the locked setting", "exportsSeen.some(s=>s.startsWith('{') && JSON.parse(s).settings.tidyHour.locked)")?
+    b.click("policy.mac")?
+    b.wait_for("macOS profile includes the policy", "exportsSeen.some(s=>s.includes('<key>Policy</key>') && s.includes('Beacon') && s.includes('app.noe'))")?
+    b.click("policy.win")?
+    b.wait_for("Windows policy definition and resources", "exportsSeen.some(s=>s.includes('<policyDefinitions ') && s.includes('Beacon')) && exportsSeen.some(s=>s.includes('<policyDefinitionResources '))")?
+    b.fill("policy.url", url)?
+    b.attach("policy.key", ["$folder/signing.pem"])?
+    b.click_for("policy.sign", .Text("pointer.json"))?
+    let token = b.read("document.querySelector('#policy-result textarea').value")?
+    let pointer = b.read("document.querySelectorAll('#policy-result textarea')[1].value")?
+    if token.split(".").len() != 3 || !pointer.contains(url) { fail Fault.Wrong("No signed document and pointer for this address") }
+    try {
+        std.sys.write_text("$folder/public/policy.jwt", token)?
+        std.sys.write_text("$folder/pointer.json", pointer)?
+        std.sys.write_text("$folder/Caddyfile", """
+            {
+                admin off
+                auto_https off
+                persist_config off
+            }
+            https://127.0.0.1:$port {
+                bind 127.0.0.1
+                tls server.crt server.key
+                root * public
+                file_server
+            }
+            """)?
+    } catch { _ => fail Fault.Wrong("Cannot write the policy in the journey folder") }
+    let site = Program.start("Policy site", caddy, ["run", "--config", "Caddyfile", "--adapter", "caddyfile"], bare_env(folder), folder, "$folder/caddy.log")?
+    let ready = try site.wait_for_port(port, 15_000)
+    let saved = w.brain_env.clone()
+    w.brain_env.push("NOE_POLICY_FILE=$folder/pointer.json")
+    w.brain_env.push("CURL_CA_BUNDLE=$folder/server.crt")
+    let loaded = try {
+        ready?
+        b.open("about:blank")?
+        w.restart_brain()?
+        b.open("${w.origin}/settings")?
+        b.see("Tidy hour: 9 · locked by Beacon")?
+    }
+    Program.stop(move site)
+    loaded?
+    b.step("Use the last verified policy offline, and refuse startup if no copy remains")?
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open("${w.origin}/settings")?
+    b.see("Tidy hour: 9 · locked by Beacon")?
+    b.proves("t3.policy.commands")
+    b.open("about:blank")?
+    w.stop_brain()?
+    std.sys.Fs.remove("${w.folder}/brain/data/policy-${brain.sha256(url)}.jwt") catch { _ => fail Fault.Wrong("Missing verified policy cache") }
+    if (try w.start_brain()).is_ok() { fail Fault.Wrong("The required policy was missing but Noe started") }
+    if !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("No signed policy") { fail Fault.Wrong("The brain stopped for another reason") }
+    w.stop_brain()?
+    std.sys.write_text("$folder/pointer.json", pointer.replace("\"publicKeys\":", "\"required\":false,\"publicKeys\":")) catch { _ => fail Fault.Wrong("Cannot make the remote policy optional") }
+    w.start_brain()?
+    b.open("${w.origin}/settings")?
+    b.see("Tidy hour")?
+    b.gone("locked by Beacon")?
+    b.proves("t3.policy.remote")
+    w.brain_env = saved.clone()
+    b.step("Refuse invalid or conflicting policy sources at startup")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.brain_env.push("NOE_POLICY_FILE=$folder/local.json")
+    std.sys.write_text("$folder/local.json", "{}") catch { _ => fail Fault.Wrong("Cannot write the local policy") }
+    if (try w.start_brain()).is_ok() || !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("Invalid managed policy") { fail Fault.Wrong("Invalid policy did not stop startup") }
+    w.stop_brain()?
+    let file = r#"{"schemaVersion":1,"organization":"Jetty","supportUrl":"https://example.org/help","settings":{"timeZone":{"value":"UTC","locked":true}},"limits":{"telemetry":false}}"#
+    std.sys.write_text("$folder/local.json", file) catch { _ => fail Fault.Wrong("Cannot save a local policy") }
+    w.start_brain()?
+    b.open("${w.origin}/settings")?
+    b.see("Time zone: UTC · locked by Jetty")?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.see("File · SHA-256:")?
+    b.wait_for("file policy is read only and links to support", "!document.querySelector('[data-c=\"policy.save\"]') && document.querySelector('[data-c=\"policy.help\"]').href==='https://example.org/help'")?
+    b.click("policy.help")?
+    b.open("${w.origin}/settings/exports/ho_bots")?
+    b.see("Telemetry export disabled by Jetty")?
+    b.open("about:blank")?
+    let with_file = w.brain_env.clone()
+    w.brain_env = saved.clone()
+    w.restart_brain()?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.fill("policy.document", file)?
+    b.click_for("policy.save", .Text("Managed by Jetty"))?
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.brain_env = with_file
+    if (try w.start_brain()).is_ok() || !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("Two sources of managed policy") { fail Fault.Wrong("Conflicting policies did not stop startup") }
+    w.stop_brain()?
+    w.brain_env = saved
+    w.start_brain()?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.see("Managed by Jetty")?
+    b.click_and_answer("policy.remove", true, .Gone("Managed by Jetty"))?
+    b.proves("t3.policy.file")
+    b.proves("t3.policy.managed")
+}
+
+priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Create a named account with a custom endpoint and check ID validation")?
+    w.vault()?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", "Claude", .Text("Add Claude"))?
+    if b.value("profile.label")? != "Claude Workspace" { fail Fault.Wrong("The default account name did not use the driver") }
+    b.fill("profile.id", "1wrong")?
+    b.click_for("profile.save", .Text("Start the ID with a letter"))?
+    b.fill("profile.id", "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklm")?
+    b.click_for("profile.save", .Text("Start the ID with a letter"))?
+    b.fill("profile.id", "Coast_1-work")?
+    b.fill("profile.label", "North coast")?
+    b.choose("profile.color", "teal")?
+    b.choose("profile.method", "router")?
+    b.fill("profile.endpoint", "https://openrouter.ai/api")?
+    b.fill("profile.models", "haiku")?
+    b.click_for("profile.advanced", .Text("Binary path"))?
+    b.fill("profile.binary", "claude")?
+    b.fill("profile.home", "~/.claude-coast")?
+    b.fill("profile.args", "--settings ~/settings.json")?
+    b.look("signin-profile")?
+    b.click_for("profile.save", .Text("Sign in with an API key"))?
+    b.see("North coast")?
+    b.step("Seal an account key and a sensitive variable, and keep a plain variable editable")?
+    b.fill("profile-key.value", "journey-account-storage-only")?
+    b.click_for("profile-key.save", .Text("Key saved"))?
+    b.fill("profile.variable", "9bad")?
+    b.fill("profile-var.value", "journey-sensitive-value")?
+    b.click_for("profile-var.save", .Text("Use a variable name"))?
+    b.fill("profile.variable", "Coast_Test2")?
+    b.click("profile-var.sensitive")?
+    b.click("profile-var.sensitive")?
+    b.click_for("profile-var.save", .Text("Coast_Test2 · Sensitive"))?
+    b.fill("profile.variable", "COAST_LEVEL")?
+    b.fill("profile-var.value", "verbose")?
+    b.click("profile-var.sensitive")?
+    b.click_for("profile-var.save", .Text("COAST_LEVEL · verbose"))?
+    for text in ["journey-account-storage-only", "journey-sensitive-value"] {
+        if !w.places_with(text)?.is_empty() { fail Fault.Wrong("An account value was stored in plain text") }
+        b.wait_for("no value in the response", "!document.documentElement.outerHTML.includes('$text')")?
+    }
+    b.look("signin-variables")?
+    b.click_and_answer("profile.unset", true, .Gone("COAST_LEVEL"), "COAST_LEVEL")?
+    b.click_for("profile.back", .Text("Switch off"))?
+    b.step("Choose this account in the composer and see its accent in Usage")?
+    b.open("${w.origin}/")?
+    b.choose("composer.model", "claude@Coast_1-work/haiku")?
+    b.wait_for("the selected account and accent", "(()=>{let el=document.querySelector('#composer [name=model]');return el.selectedOptions[0].text.includes('North coast') && el.selectedOptions[0].dataset.accent==='teal' && getComputedStyle(el).borderInlineStartWidth==='4px'})()")?
+    b.look("signin-picker")?
+    b.open("${w.origin}/settings/usage")?
+    b.see("North coast")?
+    b.wait_for("the same accent in Usage", "document.querySelector('.signin-accent')?.style.background.includes('--teal')")?
+    b.proves("t3.accounts.accent-color")
+    b.step("Override this account for one project, then reset to the workspace choice")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Coastal walk")?
+    b.fill("project.url", w.folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Other path")?
+    b.fill("project.url", "${w.folder}/brain")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
+    let coastal = project.split("/p/")[1].clone()
+    if b.value("profile.project")? == coastal { b.choose("profile.project", "Other path · workspace default")? }
+    b.choose("profile.project", coastal)?
+    b.choose("profile.enabled", "off")?
+    b.click_for("profile-project.save", .Text("Coastal walk · off"))?
+    b.open(project)?
+    b.wait_for("project hides its disabled profile", "document.querySelector('#composer [name=model]') && !document.querySelector('#composer option[value*=Coast_1]')")?
+    b.open("${w.origin}/")?
+    b.wait_for("the workspace still offers the profile", "!!document.querySelector('optgroup:not([hidden]) option[value*=Coast_1]')")?
+    b.choose("composer.project", "Coastal walk")?
+    b.wait_for("changing project changes model availability", "!!document.querySelector('optgroup[hidden][disabled] option[value*=Coast_1]')")?
+    b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
+    if b.value("profile.project")? != coastal { b.choose("profile.project", coastal)? }
+    b.click_for("profile-project.save", .Text("Coastal walk · workspace default"))?
+    b.open(project)?
+    b.wait_for("reset restored the project model", "!!document.querySelector('#composer option[value*=Coast_1]')")?
+    b.proves("t3.accounts.project-override")
+    b.step("A paused worker keeps a thread with its chosen account until it is switched off")?
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(project)?
+    b.choose("composer.model", "claude@Coast_1-work/haiku")?
+    b.fill("composer.text", "Walk the harbor path")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Waiting for a server", "#head")?
+    let thread = b.where()?
+    b.open(thread)?
+    if b.value("composer.model")? != "claude@Coast_1-work/haiku" { fail Fault.Wrong("The thread forgot its selected account") }
+    b.open("${w.origin}/settings/accounts")?
+    b.pick("profile.switch", "North coast", .Text("Switch on"))?
+    b.open(thread)?
+    b.gone("Waiting for a server", "#head")?
+    b.see("Walk the harbor path", "#turns")?
+    b.open("${w.origin}/")?
+    b.wait_for("off account absent", "!document.querySelector('option[value*=Coast_1]')")?
+    b.open("${w.origin}/settings/accounts")?
+    b.pick("profile.switch", "North coast", .Text("Switch off"))?
+    b.pick("profile.edit", "North coast", .Text("Key saved"))?
+    b.proves("t3.accounts.enable-instance")
+    b.step("Removing the account keeps its thread history and explains which files remain")?
+    b.click_and_answer("profile.remove", false, .Any)?
+    b.see("North coast")?
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
+    b.see("History and downloaded files remain on the servers.")?
+    b.gone("North coast")?
+    b.open(thread)?
+    b.see("Walk the harbor path", "#turns")?
+    b.proves("t3.accounts.delete-instance")
+    b.open("${w.origin}/settings/servers")?
+    b.pick("fleet.pause", "Work server", .Text("Pause"))?
+    b.open("${w.origin}/settings/accounts")?
+
+    b.step("A separate Codex login opens its own link without using any existing sign-in")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", "Codex", .Text("Add Codex"))?
+    b.fill("profile.id", "Second_codex")?
+    b.choose("profile.method", "own")?
+    b.click_for("profile.save", .Text("Manage the workspace sign-in"))?
+    b.click_for("profile.shared", .Text("Sign in to Codex Workspace"))?
+    b.click_for("profile.signin", .Text("Waiting for Codex"))?
+    b.wait_for("a separate OpenAI link", "document.querySelector('#account-sign-in a')?.href.startsWith('https://auth.openai.com/')")?
+    b.click_for("sign-in.cancel", .Gone("Waiting for Codex"))?
+    b.pick("profile.edit", "Codex Workspace", .Text("Remove account"))?
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
+    b.gone("Codex Workspace")?
+}
+
+priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Check an organization policy and enforce provider and update restrictions")?
+    b.click_for("policy.open", .Text("Policy JSON"))?
+    b.fill("policy.document", "{}")?
+    b.click_for("policy.check", .Text("Use schemaVersion 1"))?
+    let policy = r#"{"schemaVersion":1,"organization":"Harbor","settings":{"tidyHour":{"value":7,"locked":true}},"limits":{"maxRuntimeMode":"ask","providers":{"allowedDrivers":["claude"]},"updates":{"mode":"off"}}}"#
+    b.fill("policy.document", policy)?
+    b.click_for("policy.check", .Text("Valid policy for Harbor"))?
+    b.click_for("policy.save", .Text("Managed by Harbor"))?
+    b.look("signin-policy")?
+    b.click_for("profile.back", .Text("Sign in to Claude"))?
+    b.gone("Sign in to Codex")?
+    b.gone("Sign in to Antigravity")?
+    b.open("${w.origin}/settings")?
+    b.see("Tidy hour: 7 · locked by Harbor")?
+    b.open("${w.origin}/")?
+    b.wait_for("only Ask first is allowed", "[...document.querySelector('[name=mode]').options].filter(x=>!x.disabled).map(x=>x.value).join()==='ask'")?
+    b.open("${w.origin}/settings/providers")?
+    b.see("Updates disabled by Harbor")?
+    b.wait_for("automatic updates are unavailable", "!document.querySelector('[data-c=\"providers.auto\"]')")?
+    provider_open(mut b, w, "Bot server", "Claude")?
+    b.see("Program changes disabled by Harbor")?
+    b.wait_for("manual updates are unavailable", "!document.querySelector('[data-c=\"provider.update\"],[data-c=\"provider.repair\"]')")?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    b.click_and_answer("policy.remove", true, .Gone("Managed by Harbor"))?
+    b.click_for("profile.back", .Text("Sign in to Codex"))?
 }

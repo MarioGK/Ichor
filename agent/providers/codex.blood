@@ -2,7 +2,7 @@
 namespace agent
 
 fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
-    let cmd = std.sys.command(cli(job.env, "codex"))
+    let cmd = provider_command(job, "codex")
     cmd.args = ["app-server"]
     for name in job.turn.hidden_servers { cmd.args.push("-c"); cmd.args.push("mcp_servers.${quoted(name)}.enabled=false") }
     if !job.turn.hidden_skills.is_empty() {
@@ -26,6 +26,7 @@ fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.
         cmd.args.push("mcp_servers.noe.tool_timeout_sec=3700")
     }
     if !job.models.is_empty() { cmd.args.append_move(gate_codex(job.models)) }
+    else if !job.turn.launch.endpoint.is_empty() { cmd.args.append_move(gate_codex(job.turn.launch.endpoint, "OPENAI_API_KEY")) }
     l.rpc(1, "initialize", r#"{"clientInfo":{"name":"noe","title":"Noe","version":"1"},"capabilities":{"experimentalApi":true}} "#)
     cmd
 }
@@ -36,7 +37,7 @@ fn Live.codex_open(mut l: Live, job: Job) {
     let args = "{${codex_sandbox(t)},\"cwd\":${quoted(job.folder)}"
     if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
     if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-    if !job.models.is_empty() { args.push(",\"modelProvider\":\"noe\"") }
+    if !job.models.is_empty() || !t.launch.endpoint.is_empty() { args.push(",\"modelProvider\":\"noe\"") }
     if t.fork != "" {
         args.push(",\"threadId\":${quoted(t.fork)}")
         if t.mark != "" { args.push(",\"lastTurnId\":${quoted(t.mark)}") }

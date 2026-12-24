@@ -119,8 +119,8 @@ fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
         l.end.error = "The provider has reached its limit."
         if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }
         if msg.contains("workspace") && msg.contains("limit") { l.end.error = "${wire.WORKSPACE_LIMIT} Its admin can raise it."; l.end.retry_at = 0; l.end.result = .Failed }
-    } else if msg.contains("auth") || msg.contains("login") || msg.contains("sign in") || msg.contains("logged in") {
-        l.end.error = "Sign in to the provider on this server."
+    } else if msg.contains("auth") || msg.contains("login") || msg.contains("sign in") || msg.contains("logged in") || msg.contains("revoked") || msg.contains("401") || msg.contains("refresh_token") {
+        l.end.error = "Sign in to the provider in Settings, Accounts."
     }
 }
 fn Live.partial(mut l: Live, id: str, kind: wire.ItemKind, delta: str) needs { Report } {
@@ -276,6 +276,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
 /// Runs the program of a provider from its start to its end.
 fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std.sys.Command, name: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     cmd.cwd = job.folder.clone()
+    cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
     if cmd.env.is_none() { cmd.env = .Some(job.env.clone()) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => {
@@ -298,8 +299,6 @@ fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std
             return
         }
         l.problem(words)
-        // The owner of this server can read the reason here.
-        if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }
     }
     if l.end.result == .Finished && job.turn.provider != .OpenCode {
         child.close_stdin()

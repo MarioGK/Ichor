@@ -7,7 +7,7 @@ fn Live.claude_message(mut l: Live, content: str) {
 
 fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
     let t = job.turn
-    let cmd = std.sys.command(cli(job.env, "claude"))
+    let cmd = provider_command(job, "claude")
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose"]
     cmd.args.append_move(claude_mode(t))
     if !t.hidden_skills.is_empty() {

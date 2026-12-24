@@ -127,6 +127,7 @@ priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<s
     if w.agent_named(bot, a.name) is .Some(old) { return .Err("There is already an agent named ${old.name} (${old.id}). Use it, or change it with change_agent.") }
     let model = w.model_named(by.thread.workspace, a.model)?
     let id = new_id("ag")
+    w.set_pref(.Workspace(by.thread.workspace.clone()), "account.for.$id", profile_choice(a.model.trim()).0)
     w.agents.put(Agent {
         id: id.clone(), bot: bot.clone(), name: short(one_line(a.name.trim()), 60), instructions: a.instructions.trim().clone(),
         provider: model.0.clone(), model: model.1.clone(), created: now(),
@@ -143,6 +144,7 @@ priv fn World.change_agent(mut w: World, by: Caller, a: ChangeAgent) -> Result<s
         if w.agent_named(bot, a.name) is .Some(other) { if other.id != old.id { return .Err("Another agent already has the name ${other.name}.") } }
     }
     let model = w.model_or_same(by.thread.workspace, a.model, old.provider, old.model)?
+    if !model.1.is_empty() { w.set_pref(.Workspace(by.thread.workspace.clone()), "account.for.${old.id}", profile_choice(a.model.trim()).0) }
     let _ = w.agents.edit(old.id, { mut x =>
         if !a.name.trim().is_empty() { x.name = short(one_line(a.name.trim()), 60) }
         if !a.instructions.trim().is_empty() { x.instructions = a.instructions.trim().clone() }

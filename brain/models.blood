@@ -62,6 +62,7 @@ pub fn World.default_model(w: World, workspace: str) -> (wire.Provider, str) {
 pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { store.Db } {
     let c = w.model_choices_of(workspace)
     let chosen = split_model(key)
+    w.set_pref(.Workspace(workspace.clone()), "account.for.default", profile_choice(key).0)
     if chosen is .Some(m) {
         c.off = c.off.filter { x => x != key }
         c.providers_off = c.providers_off.filter { x => x != name_of(m.0) }
@@ -74,7 +75,7 @@ pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { s
             s.model = m.1.clone()
         }
         w.settings.put(move s)
-    } else { c.default = key.clone() }
+    } else { c.default = profile_choice(key).1 }
     w.model_choices.put(move c)
     w.touch_models()
 }
@@ -160,6 +161,11 @@ pub fn World.menu_models(w: World, workspace: str) -> Vec<ModelRow> {
 pub fn World.model_named(w: World, workspace: str, name: str) -> Result<(wire.Provider, str), str> {
     let want = name.trim()
     if want.is_empty() { return .Ok((wire.Provider.Claude, "")) }
+    if !profile_choice(want).0.is_empty() {
+        let problem = w.profile_problem(workspace, "", "", want)
+        if !problem.is_empty() { return .Err(problem) }
+        if split_model(want) is .Some(m) { return .Ok(m) }
+    }
     let menu = w.menu_models(workspace)
     let keys: Vec<str> = []
     for m in menu {
@@ -211,6 +217,8 @@ priv fn effort_word(effort: str) -> str {
 
 /// A menu of models. When its form has a menu of efforts, `noe.js` keeps that one in step.
 pub struct ModelMenu {
+    pub thread: str = "",
+    pub project: str = "",
     pub control: str,
     pub name: str = "model",
     pub label: str = "Model",
@@ -231,7 +239,7 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
     let none = m.none.clone()
     if none.is_empty() { none = w.default_words(m.workspace) }
     model_option(mut h, "", none, w.efforts_of(m.workspace, m.none_is), m.chosen)
-    if !m.chosen.is_empty() && !menu.any({ x => x.key == m.chosen }) {
+    if !m.chosen.is_empty() && profile_choice(m.chosen).0.is_empty() && !menu.any({ x => x.key == m.chosen }) {
         model_option(mut h, m.chosen, w.model_name(m.workspace, m.chosen), w.efforts_of(m.workspace, m.chosen), m.chosen)
     }
     let group = ""
@@ -245,6 +253,7 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
         model_option(mut h, x.key, model_label(x), x.efforts, m.chosen)
     }
     if !group.is_empty() { kit.close(mut h, "optgroup") }
+    w.profile_options(mut h, m)
     if m.missing {
         let others = w.models_to_sign_in(m.workspace)
         if !others.is_empty() {
@@ -270,13 +279,14 @@ priv fn model_label(m: ModelRow) -> str {
 
 /// The name of a model for people.
 pub fn World.model_name(w: World, workspace: str, key: str) -> str {
+    if w.account_profile(workspace, profile_choice(key).0) is .Some(a) && split_model(key) is .Some(m) { return "${a.label()} · ${m.1}" }
     for m in w.all_models(workspace) { if m.key == key { return model_label(m) } }
     match split_model(key) { .Some(m) => m.1.clone(), .None => key.clone() }
 }
 
 priv fn World.default_words(w: World, workspace: str) -> str {
     let first = w.default_model(workspace)
-    let key = model_key(first.0, first.1)
+    let key = w.account_choice(workspace, "default", first.0, first.1)
     if key.is_empty() { "Default model" } else { "Default (${w.model_name(workspace, key)})" }
 }
 

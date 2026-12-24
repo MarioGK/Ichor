@@ -23,7 +23,7 @@ pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", 
 /// How to start a program: the command first, then its arguments.
 pub struct Launch { pub words: Vec<str>, pub env: Vec<wire.Pair> = [], pub services: Vec<wire.Service> = [] }
 
-/// The folder with programs that Noe installed itself. It is the last one in `PATH`, so the ones of the server go first.
+/// A managed install takes precedence, so repairing an unusable system install works without replacing it.
 pub fn tools_folder(data: str) -> str { "$data/tools" }
 
 /// The full path of a program as a turn would find it, or nothing.

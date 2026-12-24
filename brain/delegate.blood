@@ -328,7 +328,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
         host = by.host.clone()
     }
     if !o.effort.is_empty() && w.fit_effort(by.workspace, model_key(provider, model), o.effort).is_empty() { return .Err("This model does not take that effort.") }
-    let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), model, effort: o.effort.trim().clone(), mode, plan, folder, host })
+    let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), profile: w.inherit_account(by.id, o.model), model, effort: o.effort.trim().clone(), mode, plan, folder, host })
     if !branch.is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = branch.clone() }) }
     if !o.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", o.base.trim()) }
     let _ = w.tell_about(by.id, id)

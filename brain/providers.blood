@@ -179,7 +179,8 @@ pub fn World.draw_providers(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             for s in missing { w.provider_line(mut h, x, s) }
             kit.close(mut h, "details")
         }
-        if !x.programs.is_empty() {
+        if !w.policy.updates { kit.say(mut h, "muted small", "Updates disabled by ${w.policy.organization}") }
+        else if !x.programs.is_empty() {
             let on = w.updates_itself(x.id)
             kit.div(mut h, "line")
             kit.div(mut h, "grow")
@@ -243,6 +244,7 @@ pub fn World.draw_provider(w: World, host: str, p: wire.Provider) -> http.SafeHt
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "provider"), ("class", "stack")])
     if w.hosts.rows.get_cloned(host) is .Some(x) {
+        if !w.online(host) { kit.say(mut h, "notice", "${x.name} is offline. Showing its last check.") }
         let s = ProviderState { offer: offer_in(x, p), off: w.provider_off(host, p), provider: p.clone() }
         let url = provider_url(host, p)
         let (tone, word) = s.word()
@@ -289,6 +291,7 @@ priv fn provider_facts(mut h: http.HtmlBuf, o: wire.Offer) needs { std.sys.Clock
 /// Installing, updating and removing the program itself.
 priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: ProviderState, url: str) needs { std.sys.Clock } {
     if s.provider.is_acp() || x.programs.is_empty() || !w.online(x.id) { return }
+    if !w.policy.updates || !w.policy.allows(s.provider) { kit.say(mut h, "muted small", "Program changes disabled by ${w.policy.organization}"); return }
     let o = s.offer ?? wire.Offer { provider: s.provider.clone() }
     let failed = match w.seen.get_view(setup_part(x.id, s.provider)) { .Some(a) => a.error.clone(), .None => "" }
     let old = !o.newest.is_empty() && !o.path.is_empty() && is_newer(o.newest, o.version)
@@ -306,13 +309,11 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
             if !need.is_empty() { kit.say(mut h, "muted small", need.trim()) }
         } else if o.newest.is_empty() { kit.say(mut h, "muted small", "The newest version is not known yet.") }
         else { kit.say(mut h, if old { "" } else { "muted small" }, if old { "Version ${plain_version(o.newest)} is out. This server has ${plain_version(o.version)}." } else { "This is the newest version." }) }
-        if old && !o.updates && !o.update.is_empty() {
-            kit.say(mut h, "muted small", "Noe cannot run its updater here. Run this on ${x.name}:")
-            kit.elem(mut h, "pre", [("class", "token")], o.update)
-        }
+        if old && !o.updates { kit.say(mut h, "muted small", "Repair installs the current release for Noe and leaves the system copy in place.") }
         kit.div(mut h, "line")
         if o.path.is_empty() { kit.button(mut h, "provider.install", "Install", "plus", .Main, .Post("$url/install")) }
         else if old && o.updates { kit.button(mut h, "provider.update", "Update now", "reload", .Main, .Post("$url/update")) }
+        if !o.path.is_empty() && !pool_provider(s.provider).is_empty() { kit.button(mut h, "provider.repair", "Repair", "tool", .Plain, .Sure { url: "$url/repair", question: "Install a fresh copy of ${s.provider.title()} for Noe on ${x.name}? Sign-ins and history stay in place." }) }
         if o.managed { kit.button(mut h, "provider.uninstall", "Remove the program", "trash", .Plain, .Sure { url: "$url/uninstall", question: "Remove ${w.provider_title(s.provider)} from ${x.name}? Its sign-in and its conversations stay." }) }
         kit.end(mut h)
         if old && o.updates { kit.say(mut h, "muted small", "Turns that run now keep the version that they have.") }
@@ -333,6 +334,8 @@ priv fn version_number(text: str) -> u64 {
 }
 
 priv fn World.provider_sign_in(w: World, mut h: http.HtmlBuf, x: Host, o: wire.Offer, url: str) needs { std.sys.Clock } {
+    if !w.policy.allows(o.provider) { return }
+    if !pool_provider(o.provider).is_empty() { kit.button(mut h, "provider.accounts", "Sign in for every server", "key", .Plain, .Go("/settings/accounts")) }
     if o.by_key { kit.say(mut h, "muted small", "It uses the key of this server."); return }
     if o.broken || !w.online(x.id) { return }
     kit.card(mut h, "Sign in", if o.signed_in { "Somebody is signed in on this server. A new sign-in takes its place." } else { "" })
@@ -348,7 +351,7 @@ priv fn World.provider_sign_in(w: World, mut h: http.HtmlBuf, x: Host, o: wire.O
         if way.kind != "key" {
             let to = "/fleet/${x.id}/login/${name_of(o.provider)}"
             if !way.id.is_empty() { to.push("?way="); std.url.encode_component(mut to, way.id) }
-            kit.button(mut h, "provider.login", if o.signed_in { "Sign in again" } else { "Sign in" }, "key", .Plain, .Post(to))
+            kit.button(mut h, "provider.login", if o.signed_in { "Sign in again" } else { "Sign in" }, "key", .Plain, if o.signed_in { .Sure { url: to, question: "Change the login on ${x.name}? Turns sharing this login stop. Their history stays." } } else { .Post(to) })
         }
         kit.end(mut h)
     }
@@ -464,6 +467,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(host) = w.hosts.rows.get_cloned(first) else { return .Missing }
     if q.at(3) == "check" { return w.check_providers(host) }
     if q.at(3) == "auto" {
+        if !w.policy.updates { return .Say("Updates disabled by ${w.policy.organization}.") }
         w.set_pref(.Host(host.id.clone()), "providers.auto", if w.updates_itself(host.id) { "" } else { "1" })
         w.touch_providers()
         return .Done
@@ -481,7 +485,14 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Done
         }
         "sessions" | "session" | "services" | "service" | "logout" => w.acp_act(q, host, p)
-        "install" | "update" | "uninstall" | "cancel" => w.set_up_provider(host, p, if q.at(4) == "uninstall" { "remove" } else { q.at(4) })
+        "sign-out" => {
+            if !w.is_owner(q.user) || pool_provider(p).is_empty() { return .Missing }
+            let .Some(o) = offer_in(host, p) else { return .Missing }
+            if !w.online(host.id) || o.by_key || !o.signed_in || !o.busy.is_empty() { return .Say("Check the server’s sign-in and try again.") }
+            w.stop_local(host.id, p)
+            w.set_up_provider(host, p, "sign-out")
+        }
+        "install" | "update" | "uninstall" | "cancel" | "repair" => w.set_up_provider(host, p, if q.at(4) == "uninstall" { "remove" } else { q.at(4) })
         "remove" => {
             if !w.programs.has(p.name()) { return .Missing }
             w.programs.drop(p.name())
@@ -508,6 +519,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// Asks a server to install, update or remove a program. Its answer comes when that is done.
 pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: str) -> Reply needs { Change } {
+    if !among(["cancel", "sign-out", "remove"], what) && (!w.policy.updates || !w.policy.allows(p)) { return .Say("Program changes disabled by ${w.policy.organization}.") }
     if host.programs.is_empty() || !w.online(host.id) { return .Say("${host.name} is not connected, or runs an older version of Noe.") }
     let part = if what == "cancel" { "setup-cancel:${host.id}" } else { setup_part(host.id, p) }
     let _ = w.seen.remove(part)

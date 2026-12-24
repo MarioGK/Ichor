@@ -17,7 +17,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         .Claude => { start.words = ["claude", "auth", "login"] }
         .Codex => { start.words = ["codex", "login", "--device-auth"] }
         .Antigravity => { start.words = ["agy"] }
-        .OpenCode => { start.words = ["opencode", "auth", "login"] }
+        .OpenCode => { start.words = ["opencode", "--standalone", "auth", "login"] }
         .Other { .. } => {
             start = login_launch(crew, provider, way)?
             if start.words.is_empty() {
@@ -107,6 +107,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
     if provider is .Other { .. } { look_at_programs(crew); return }
     // The brain should know the result before it hears that the program ended.
     let found = offers(crew.setup.env)
+    for i in 0..found.len() { add_versions(crew, mut found[i]) }
     crew.offers.with { mut o => o = found.clone() }
     if Outbox.is_open() { Outbox.greet(greeting(crew)) }
 }

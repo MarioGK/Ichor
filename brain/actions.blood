@@ -100,6 +100,7 @@ pub fn World.actions_act(mut w: World, q: Req) -> Reply needs { Change } {
 /// Runs what a new folder needs. True while the first turn has to wait for it. The setup command of a project is an action
 /// that the turn waits for.
 pub fn World.run_setup(mut w: World, t: Thread, p: Project) -> bool needs { Change } {
+    if w.policy.denies("worktreeLayoutCommands") || w.policy.denies("layoutCommands") { return false }
     let list: Vec<Action> = []
     if !p.setup.trim().is_empty() { list.push(Action { id: "setup", name: "Setup", command: p.setup.clone(), wait: true }) }
     for a in w.actions_for(p.id) { if a.create { list.push(a.clone()) } }
@@ -167,6 +168,7 @@ pub fn World.tick_actions(mut w: World) needs { Change } {
     let taken: Set<str> = Set.new()
     w.shells.rows.for_each({ _, s => if s.why == "settle" && !s.ended { let _ = taken.insert(s.host.clone()) } })
     for x in std.mem.replace(mut w.settle_line, []) {
+        if w.policy.denies("worktreeLayoutCommands") || w.policy.denies("layoutCommands") { continue }
         let .Some(t) = w.threads.rows.get_cloned(x.0) else { continue }
         // One after the other on a server.
         if taken.contains(t.host) || !w.reachable(t.host) {

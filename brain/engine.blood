@@ -18,6 +18,7 @@ pub struct NewThread {
     pub folder: str = "",
     pub host: str = "",
     pub provider: Option<wire.Provider> = Option.None,
+    pub profile: str = "",
     pub model: str = "",
     pub effort: str = "",
     /// Only for a thread of a person: its permission, and `on` when it begins with a plan. See `permission.blood`.
@@ -31,12 +32,14 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
     if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
     let (provider, model) = w.default_model(workspace)
+    let profile = w.pref(.Workspace(workspace.clone()), "account.for.default")
     let effort = ""
     let host = ""
     if w.bots.find(n.bot) is .Some(b) {
         if !b.model.is_empty() {
             provider = b.provider.clone()
             model = b.model.clone()
+            profile = w.pref(.Workspace(workspace.clone()), "account.for.${b.id}")
         }
         if !b.effort.is_empty() { effort = b.effort.clone() }
         // The bot itself runs where its repository is. Its agents run on the workers.
@@ -46,11 +49,12 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         if !a.model.is_empty() {
             provider = a.provider.clone()
             model = a.model.clone()
+            profile = w.pref(.Workspace(workspace.clone()), "account.for.${a.id}")
         }
         if !a.effort.is_empty() { effort = a.effort.clone() }
     }
     if !n.host.is_empty() { host = n.host.clone() }
-    if n.provider is .Some(p) { provider = p.clone() }
+    if n.provider is .Some(p) { provider = p.clone(); profile = n.profile.clone() }
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
     effort = w.fit_effort(workspace, model_key(provider, model), effort)
@@ -62,6 +66,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         task: n.task.clone(), checks: n.checks, folder: n.folder.clone(), provider: provider.clone(), model, effort, host, created: at, updated: at,
     })
     w.set_mode(id, n.mode, n.plan)
+    if !profile.is_empty() { w.set_pref(.Thread(id.clone()), "account.profile", profile) }
     w.touch("side")
     id
 }
@@ -144,20 +149,21 @@ pub fn World.dispatch(mut w: World) needs { Change } {
 }
 
 /// The server for a new bot, also one that is not connected right now.
-pub fn World.host_for_bot(w: World, bot: str, workspace: str, provider: wire.Provider) -> Option<str> needs { std.sys.Clock } {
-    if w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: bot.clone(), provider: provider.clone() }) is .Some(h) { return .Some(h) }
+pub fn World.host_for_bot(w: World, bot: str, workspace: str, provider: wire.Provider, profile: str) -> Option<str> needs { std.sys.Clock } {
+    let wanted = Thread { id: "", workspace: workspace.clone(), bot: bot.clone(), provider: provider.clone() }
+    if w.pick_host(wanted, profile) is .Some(h) { return .Some(h) }
     for h in w.hosts.rows.values() {
-        if h.role == .Bots && !h.paused && !w.online(h.id) && w.offers_provider(h, workspace, provider) { return .Some(h.id.clone()) }
+        if h.role == .Bots && !h.paused && !w.online(h.id) && w.profile_available(h, wanted, profile) { return .Some(h.id.clone()) }
     }
     .None
 }
 
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
-pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock } {
+pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
         if !w.online(t.host) || !w.host_ready(t.host) { return .None }
         // The first workspace also asks a server that seems signed out: its program knows better, and says what is wrong.
-        if !t.workspace.is_empty() { if w.hosts.find(t.host) is .Some(h) { if !w.offers_provider(h, t.workspace, t.provider) { return .None } } }
+        if !t.workspace.is_empty() { if w.hosts.find(t.host) is .Some(h) { if !w.profile_available(h, t) { return .None } } }
         return .Some(t.host.clone())
     }
     if w.mission_host(t) is .Some(h) { return if w.online(h) && w.host_ready(h) { .Some(h) } else { .None } }
@@ -166,7 +172,7 @@ pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock
     let best_room: u64 = 0
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !h.machine.is_empty() || !w.online(h.id) || w.is_full(h.id) { continue }
-        if !w.offers_provider(h, t.workspace, t.provider) { continue }
+        if !w.profile_available(h, t, profile) { continue }
         let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
         if h.limit > 0 && load.turns >= h.limit { continue }
         // Free memory in percent, less when the processors are busy or turns run there.
@@ -190,15 +196,16 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let recall = w.recall_for(t, turn, host, message)
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
-    let gate = w.goes_through(host, t.workspace, t.provider)
-    let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
+    let gate = w.profile_gate(t, host)
+    let google = if gate && t.provider == .Antigravity { w.google_for(w.profile_pool(t)) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let mode = match w.turn_mode(t, host) { .Ok(m) => m, .Err(why) => { w.end_turn(turn.id, wire.End { result: .Failed, error: why }); return } }
     let rights = w.turn_rights(turn, t)
     let browser_allowed = !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
-        account: t.workspace.clone(), gate, sign_in, prompt: "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}", system: w.system_for(t),
+        account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
+        prompt: "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}", system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
         mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),

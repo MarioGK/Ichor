@@ -9,7 +9,7 @@ pub fn title_of(p: wire.Provider) -> str { p.title() }
 /// Its sign-in is a menu in the terminal.
 priv fn by_keys(p: wire.Provider) -> bool { p == .OpenCode || p is .Other { .. } }
 
-priv fn World.offer_of(w: World, host: str, provider: wire.Provider) -> Option<wire.Offer> {
+pub fn World.offer_of(w: World, host: str, provider: wire.Provider) -> Option<wire.Offer> {
     let h = w.hosts.rows.get_cloned(host)?
     for o in h.offers { if o.provider == provider { return .Some(o.clone()) } }
     .None
@@ -21,11 +21,18 @@ pub fn draw_offers(mut h: http.HtmlBuf, x: Host, on: bool) {
         kit.div(mut h, "line offer")
         kit.dot(mut h, if o.signed_in { .Good } else { .Idle }, if o.signed_in { "Signed in" } else { "Not signed in" })
         kit.icon(mut h, kit.sign_of(title_of(o.provider)))
-        kit.elem(mut h, "span", [("class", "grow")], title_of(o.provider))
+        kit.div(mut h, "grow signin-version")
+        kit.elem(mut h, "span", [], title_of(o.provider))
+        kit.elem(mut h, "span", [("class", "small muted")], if o.version.is_empty() { "Version check failed" } else { short(one_line(o.version), 64) })
+        kit.end(mut h)
         if o.by_key {
             kit.elem(mut h, "span", [("class", "muted small")], "Uses the key of this server")
         } else if on {
-            kit.button(mut h, "fleet.login", if o.signed_in { "Sign in again" } else { "Sign in" }, "", if o.signed_in { .Ghost } else { .Plain }, .Post("/fleet/${x.id}/login/${name_of(o.provider)}"))
+            let url = "/fleet/${x.id}/login/${name_of(o.provider)}"
+            kit.button(mut h, "fleet.login", if o.signed_in { "Sign in again" } else { "Sign in" }, "", if o.signed_in { .Ghost } else { .Plain }, if o.signed_in { .Sure { url, question: "Change the shared ${title_of(o.provider)} sign-in on ${x.name}? Running turns using this login will stop. Threads keep their history." } } else { .Post(url) })
+            if o.signed_in && !pool_provider(o.provider).is_empty() {
+                kit.button(mut h, "program.logout", "Sign out", "", .Ghost, .Sure { url: "${provider_url(x.id, o.provider)}/sign-out", question: "Sign out of ${o.provider.title()} on ${x.name}? Active turns using this login stop. History and workspace sign-ins stay in place." })
+            }
         }
         kit.end(mut h)
     }
@@ -87,7 +94,9 @@ pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
         kit.div(mut h, "line")
         kit.badge(mut h, if done { .Good } else { .Bad }, if done { "Signed in" } else { "Not signed in" })
         kit.elem(mut h, "span", [("class", "grow")], if done { "$name is ready on this server." } else { "The program ended before the sign-in was complete." })
-        kit.button(mut h, "login.again", if done { "Sign in with another account" } else { "Try again" }, "", .Plain, .Post("/fleet/${term.host}/login/${name_of(l.provider)}"))
+        let url = "/fleet/${term.host}/login/${name_of(l.provider)}"
+        let machine = match w.hosts.find(term.host) { .Some(x) => x.name.clone(), .None => term.host.clone() }
+        kit.button(mut h, "login.again", if done { "Sign in with another account" } else { "Try again" }, "", .Plain, if done { .Sure { url, question: "Change the sign-in on $machine? Threads using it stop and keep their history." } } else { .Post(url) })
         kit.end(mut h)
     } else if l.url.is_empty() {
         kit.say(mut h, "muted", if by_keys(l.provider) { "Choose a service below. When it has a page to sign in, the link appears here." } else { "Starting the sign-in on the server…" })
@@ -119,6 +128,8 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.online(host) { return .Say("The server is not connected.") }
     let id = q.at(3)
     if provider_of(id) is .Some(provider) {
+        if !w.policy.allows(provider) { return .Say("${w.policy.organization} has disabled ${provider.title()}.") }
+        if w.offer_of(host, provider) is .Some(o) && o.signed_in { w.stop_local(host, provider) }
         // One sign-in at a time. The one before is not needed any more.
         let old: Vec<str> = []
         w.terminals.for_each({ key, t => if t.user == q.user && t.login.is_some() { old.push(key.clone()) } })

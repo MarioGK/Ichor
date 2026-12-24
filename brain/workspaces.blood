@@ -52,8 +52,11 @@ pub fn World.is_open(w: World, workspace: str) -> bool {
 /// everywhere and only in `World.setting`.
 pub fn World.setting_in(w: World, workspace: str) -> Settings {
     let first = w.setting()
-    if workspace.is_empty() { return first }
-    w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), allowed: [], limits: [], prices: [], ..first }
+    let s = if workspace.is_empty() { first.clone() } else { w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), allowed: [], limits: [], prices: [], ..first } }
+    let usual = !w.settings.has(s.id)
+    if w.policy.locked("tidyHour") || usual { s.tidy_hour = jpart(jpart(w.policy.settings, "tidyHour"), "value").as_u64() ?? s.tidy_hour }
+    if w.policy.locked("timeZone") || usual { s.zone = jpart(jpart(w.policy.settings, "timeZone"), "value").as_str() ?? s.zone }
+    s
 }
 
 // Who may enter.

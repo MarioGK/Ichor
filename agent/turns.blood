@@ -119,6 +119,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "NOE_THREAD", turn.thread)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
+    env = provider_environment(turn, env)
     let launch: Vec<str> = []
     let services: Vec<wire.Service> = []
     if turn.provider is .Other { .. } {

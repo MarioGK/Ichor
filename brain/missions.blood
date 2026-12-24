@@ -35,6 +35,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     // Without a project the lead and its workers share one folder.
     if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
+        lead.profile = profile_choice(n.model).0
         lead.provider = .Some(m.0.clone())
         lead.model = m.1.clone()
     }
@@ -358,9 +359,11 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
             if w.threads.find(m.thread) is .Some(lead) {
                 n.provider = .Some(lead.provider.clone())
                 n.model = lead.model.clone()
+                n.profile = w.inherit_account(lead.id, "")
             }
         }
         if split_model(t.model) is .Some(x) {
+            n.profile = profile_choice(t.model).0
             n.provider = .Some(x.0.clone())
             n.model = x.1.clone()
         }
@@ -411,6 +414,7 @@ priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (w
     let .Some(host) = w.hosts.find(work.host) else { return same }
     let offers = w.offers_on(host, m.workspace)
     if split_model(m.checker) is .Some(c) {
+        if !profile_choice(m.checker).0.is_empty() { return c }
         for o in offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
     }
     w.other_model(m.workspace, host, work.provider, work.model) ?? same
@@ -426,7 +430,7 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
     let who = w.checker_for(m, work, plain)
     let thread = w.create_thread(NewThread {
         title: "Check ${t.n}. ${t.title}", workspace: m.workspace.clone(), task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
-        host: work.host.clone(), provider: .Some(who.0.clone()), model: who.1.clone(),
+        host: work.host.clone(), provider: .Some(who.0.clone()), model: who.1.clone(), profile: if plain || (m.checker.is_empty() && who.0 == work.provider && who.1 == work.model) { w.inherit_account(work.id, "") } else { profile_choice(m.checker).0 },
     })
     let _ = w.threads.edit(thread, { mut x => x.branch = work.branch.clone() })
     let _ = w.tasks.edit(t.id, { mut x =>

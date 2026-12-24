@@ -506,6 +506,7 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     }
     kit.end(mut h)
     kit.say(mut h, "muted small", SUBSCRIPTION)
+    w.profile_usage(mut h, q.workspace)
 
     let tokens: Vec<(str, u64, str)> = []
     let costs: Vec<(str, u64, str)> = []
@@ -551,7 +552,7 @@ priv fn World.draw_quotas(w: World, mut h: http.HtmlBuf, workspace: str, session
         for a in p.accounts {
             if a.limits.is_empty() { continue }
             some = true
-            kit.elem(mut h, "h4", [], a.email)
+            signin_email(mut h, a.email)
             draw_limits(mut h, a.limits, used)
         }
     }

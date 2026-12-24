@@ -161,6 +161,8 @@ pub fn set_up(crew: Crew, id: str, what: str) -> str needs { Outbox, std.sys.Fs,
     defer crew.note_busy(id, "")
     match what {
         "install" => { crew.note_busy(id, "Installing"); install_release(crew, id)? }
+        "repair" => { crew.note_busy(id, "Repairing"); install_release(crew, id, true)? }
+        "sign-out" => { crew.note_busy(id, "Signing out"); local_sign_out(crew.setup, id)? }
         "update" => update_program(crew, id)?
         "remove" => {
             let home = "${tools_folder(crew.setup.data)}/$id"
@@ -182,12 +184,13 @@ priv fn look_again(crew: Crew, id: str) needs { Outbox, std.sys.Fs, std.sys.Proc
     crew.note_busy(id, "")
 }
 
-priv fn install_release(crew: Crew, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+priv fn install_release(crew: Crew, id: str, repair: bool = false) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
     let setup: view Setup = crew.setup
     let r = newest_release(setup, id)?
     let home = "${tools_folder(setup.data)}/$id"
     make_folder("${tools_folder(setup.data)}/bin")?
-    let place = "$home/${r.version}"
+    let version = if repair { "${r.version}-repair-${wall_ms()}" } else { r.version.clone() }
+    let place = "$home/$version"
     let program = "$place/${r.command}"
     if id == "pi" {
         // Its package needs Node, and npm checks the files that it fetches.
@@ -208,7 +211,7 @@ priv fn install_release(crew: Crew, id: str) needs { std.sys.Fs, std.sys.Process
         fail Refused { text: "Version ${r.version} does not start on this server, so it was not installed." }
     }
     run_tool(setup, ["ln", "-sfn", program, "${tools_folder(setup.data)}/bin/${cli_of(id)}"], "The program cannot be linked.")?
-    drop_old(setup, home, r.version)
+    drop_old(setup, home, version)
 }
 
 /// Keeps the newest two versions, because a turn can still run the one before.

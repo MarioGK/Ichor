@@ -57,6 +57,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
     b.see("The program ended before the sign-in was complete.", ".signin")?
+    b.proves("t3.accounts.sign-in-terminal")
     b.click_for("login.again", .Page("/login/pty_"))?
     b.click_for("login.back", .Page("/fleet"))?
 
@@ -148,7 +149,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     }
     b.see("The model starts with a fresh memory here.", "#turns")?
     b.gone("page one", "#turns")?
-    b.click_for("thread.older", .Page("?all=1"))?
+    b.click_for("thread.older", .Page("?older="))?
     b.see("page one", "#scroll")?
     b.gone("Show 1 older", "#scroll")?
     b.look("older-messages")?
@@ -202,7 +203,7 @@ priv fn restore_patience(mut b: Browser, patience: u64) { b.patience_ms = patien
 priv fn find_result(mut b: Browser, query: str) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", query)?
-    b.gone("New thread", "#matches")?
+    b.wait_for("the search has replaced the default command", "![...document.querySelectorAll('#matches .name')].some(x=>x.textContent.trim()==='New thread')")?
     b.see(query, "#matches")?
 }
 

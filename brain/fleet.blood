@@ -154,6 +154,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
 /// Asks idle servers to install the version of this brain. The program for it can still be building, so it asks again
 /// after ten minutes.
 pub fn World.update_fleet(mut w: World) needs { Change } {
+    if !w.policy.updates { return }
     if w.version.len() != 64 { return }
     let at = now()
     let behind: Vec<str> = []

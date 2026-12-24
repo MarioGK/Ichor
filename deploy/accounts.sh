@@ -58,7 +58,7 @@ while :; do
     fi
     for id in "${!pids[@]}"; do
         kill -0 "${pids[$id]}" 2>/dev/null && continue
-        say "The accounts of $id ended: $(tail -n1 "$run/$id.log")"
+        say "The accounts of $id ended. Restarting."
         end "$id"
     done
     sleep 2

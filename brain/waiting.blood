@@ -31,6 +31,7 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
     if split_model(q.model) is .Some(m) {
         if w.threads.rows.get_cloned(thread) is .Some(t) {
             let problem = w.use_model(t, m.0, m.1)
+            if problem.is_empty() { w.set_pref(.Thread(thread.clone()), "account.profile", profile_choice(q.model).0) }
             if !problem.is_empty() { w.tell_thread(thread, "The model that was chosen for the next message cannot be used. $problem") }
         }
         let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })

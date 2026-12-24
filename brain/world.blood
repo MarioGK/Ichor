@@ -4,6 +4,7 @@
 namespace brain
 
 pub struct World {
+    pub policy: AccountPolicy = AccountPolicy {},
     pub users: store.Table<User>,
     pub sessions: store.Table<Session>,
     pub hosts: store.Table<Host>,

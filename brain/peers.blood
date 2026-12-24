@@ -280,6 +280,8 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
     if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }
     let (provider, model) = (t.provider.clone(), t.model.clone())
     if !a.model.trim().is_empty() {
+        let issue = w.profile_problem(t.workspace, t.id, t.project, a.model.trim())
+        if !issue.is_empty() { return .Err(issue) }
         let m = w.model_named(t.workspace, a.model)?
         provider = m.0.clone()
         model = m.1.clone()
@@ -289,6 +291,7 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
     if !a.effort.trim().is_empty() && fits.is_empty() { return .Err("This model does not take the effort \"$effort\". list_models shows the levels.") }
     let problem = w.use_model(t, provider, model)
     if !problem.is_empty() { return .Err(problem) }
+    if !a.model.trim().is_empty() { w.set_pref(.Thread(t.id.clone()), "account.profile", profile_choice(a.model.trim()).0) }
     let _ = w.threads.edit(t.id, { mut x => x.effort = fits.clone() })
     w.touch("head:${t.id}")
     .Ok("Changed. The next turn uses it.")

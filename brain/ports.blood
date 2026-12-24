@@ -201,6 +201,7 @@ priv fn World.share_port(mut w: World, thread: str, port: u64, user: str) needs 
 
 /// `/ports/<thread>/<what>`, `/ports/add`, `/ports/host/<server>`, and `/ports/<port>/<thread without th_>` to share one.
 pub fn World.ports_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.policy.denies("previewTunnel") { return .Say("${w.policy.organization} has disabled port forwarding.") }
     if q.at(1) == "add" {
         let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
         let port = std.num.parse_u64(q.field("port")) ?? 0
@@ -269,6 +270,7 @@ pub fn port_door(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
 }
 
 priv fn World.port_ticket(mut w: World, q: Req, name: str, to: str, click: bool) -> Result<str, str> needs { Change } {
+    if w.policy.denies("previewTunnel") { return .Err("${w.policy.organization} has disabled port forwarding.") }
     let .Some((port, thread)) = read_port_name(name) else { return .Err("There is nothing at this address.") }
     let at = w.workspace_of_thread(thread)
     if at.is_none() || w.ports_at.is_empty() || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
@@ -299,6 +301,7 @@ pub fn World.port_enter(mut w: World, name: str, word: str) -> Option<(str, str)
 /// The server behind the name of a port, when the browser with this cookie may use it now. A sign-out, a person who left,
 /// and a port that somebody stopped count at once.
 pub fn World.port_host(w: World, name: str, key: str) -> Option<(str, u64)> needs { std.sys.Clock } {
+    if w.policy.denies("previewTunnel") { return .None }
     let k = w.port_keys.get_cloned(sha256(key))?
     if k.name != name || !w.port_shares.has(name) { return .None }
     let user = w.person_of(k.session)?

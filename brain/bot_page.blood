@@ -307,7 +307,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
 priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
     kit.card(mut h, "Agent", "")
     kit.form_open(mut h, "agent-edit", "/b/${b.id}/agents/${a.id}/save")
-    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: model_key(a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the bot", model_key(b.provider, b.model))
+    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: w.account_choice(b.workspace, a.id, a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the bot", model_key(b.provider, b.model))
     kit.form_end(mut h, "agent-edit", "Save")
     kit.end(mut h)
     kit.div(mut h, "line")
@@ -322,7 +322,7 @@ priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
 priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     kit.card(mut h, "", "")
     kit.form_open(mut h, "bot-settings", "/b/${b.id}/settings")
-    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() }, b.workspace, "", "")
+    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: w.account_choice(b.workspace, b.id, b.provider, b.model), effort: b.effort.clone() }, b.workspace, "", "")
     let first = true
     for p in w.projects.rows.values() {
         if p.archived || p.workspace != b.workspace { continue }

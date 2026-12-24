@@ -123,6 +123,7 @@ pub fn reaches(t: Thread, workspace: str, wide: bool, rules: Vec<Reach>) -> bool
 }
 
 pub fn World.connections_for(w: World, t: Thread) -> Vec<Connection> {
+    if w.policy.denies("mcpGateway") { return [] }
     let out: Vec<Connection> = []
     if is_tidy(t) { return out }
     w.connections.rows.for_each({ _, c => if w.mcp_in_scope(t, c) && w.mcp_enabled(t, c.id, !c.off && reaches(t, c.workspace, c.wide, c.rules)) { out.push(c.clone()) } })

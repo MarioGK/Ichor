@@ -28,7 +28,11 @@ pub fn World.plans(w: World, t: Thread) -> bool { (t.bot.is_empty() || !t.agent.
 
 /// The mode for new threads: that of the project, else that of the workspace, else full.
 pub fn World.first_mode(w: World, workspace: str, project: str) -> wire.Mode {
-    mode_of_key(w.pref_first([.Project(project.clone()), .Workspace(workspace.clone())], MODE_PREF, "full")) ?? .Full
+    let configured = policy_mode(jtext(jpart(w.policy.settings, "defaultRuntimeMode"), "value"))
+    let key = if w.policy.locked("defaultRuntimeMode") { configured } else { w.pref_first([.Project(project.clone()), .Workspace(workspace.clone())], MODE_PREF, configured) }
+    let usual = mode_of_key(key) ?? wire.Mode.Full
+    let limit = mode_of_key(w.policy.maximum) ?? wire.Mode.Full
+    if usual.rank() > limit.rank() { limit } else { usual }
 }
 
 /// Gives a thread its mode and whether it plans. An empty mode is the usual one of its place.
@@ -84,6 +88,8 @@ pub fn fit_mode(wanted: wire.Mode, possible: Vec<wire.Mode>) -> Option<wire.Mode
 /// What a turn of this thread gets on a server. An error is for the person.
 pub fn World.turn_mode(w: World, t: Thread, host: str) -> Result<wire.Mode, str> {
     let wanted = w.mode_of(t)
+    let maximum = mode_of_key(w.policy.maximum) ?? wire.Mode.Full
+    if t.bot.is_empty() && wanted.rank() > maximum.rank() { return .Err("${w.policy.organization} limits permission to ${mode_name(maximum)}. Choose a lower mode before continuing.") }
     let possible = w.modes_for(t.workspace, t.provider, host)
     // An agent from before the modes knows only full permission.
     if possible.is_empty() { return if wanted == .Full && !w.plans(t) { .Ok(.Full) } else { .Err("This server cannot ask for permission yet. Update it, or choose full permission.") } }
@@ -112,6 +118,7 @@ pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: s
     kit.open(mut h, "select", attrs)
     for m in all_modes() {
         let a: Vec<(str, str)> = [("value", mode_key(m)), ("data-name", mode_name(m))]
+        if m.rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { a.push(("disabled", "")); a.push(("data-limited", "")); a.push(("title", "Limited by ${w.policy.organization}")) }
         if m == mode { a.push(("selected", "")) }
         kit.elem(mut h, "option", a, mode_name(m))
     }
@@ -128,8 +135,9 @@ pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: s
 
 /// A field with the modes, for Settings and for a project. `none` names the empty choice.
 pub fn World.mode_field(w: World, mut h: http.HtmlBuf, control: str, of: Whose, none: str) {
+    if w.policy.locked("defaultRuntimeMode") { w.policy_notice(mut h); kit.say(mut h, "muted", "Permission of new threads: ${mode_name(w.first_mode("", ""))}"); return }
     let options: Vec<(str, str)> = [("", none.clone())]
-    for m in all_modes() { options.push((mode_key(m), mode_name(m))) }
+    for m in all_modes() { if m.rank() <= (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { options.push((mode_key(m), mode_name(m))) } }
     menu_field(mut h, "Permission of new threads")
     select(mut h, control, "mode", "Permission of new threads", options, w.pref(of, MODE_PREF))
     kit.elem(mut h, "small", [], "For threads of people. Bots always have full permission.")
@@ -137,6 +145,7 @@ pub fn World.mode_field(w: World, mut h: http.HtmlBuf, control: str, of: Whose, 
 }
 
 pub fn World.keep_mode_field(mut w: World, of: Whose, key: str) needs { store.Db } {
+    if w.policy.locked("defaultRuntimeMode") { return }
     w.set_pref(of, MODE_PREF, match mode_of_key(key) { .Some(m) => mode_key(m), .None => "" })
 }
 

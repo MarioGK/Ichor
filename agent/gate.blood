@@ -15,7 +15,7 @@ priv const RIVALS: [str; 6] = ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", 
 /// Where the requests to models go.
 pub fn models_address(setup: Setup) -> str { "${setup.brain}/model" }
 
-priv fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
+pub fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
     let out: Vec<str> = []
     for e in env { if !names.any({ n => e.starts_with("$n=") }) { out.push(e.clone()) } }
     out
@@ -25,6 +25,7 @@ priv fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
 pub fn gate_env(setup: Setup, turn: wire.Turn, env: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     if !turn.gate { return env.clone() }
     match turn.provider {
+        .Codex => without_names(env, ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"])
         .Claude => {
             let out = with_env(with_env(without_names(env, RIVALS), "ANTHROPIC_BASE_URL", models_address(setup)), "ANTHROPIC_AUTH_TOKEN", turn.token)
             // On the machines of HomeLab `claude` is a script that puts in the gateway of the owner. This turns that off.
@@ -57,9 +58,10 @@ priv fn own_data(setup: Setup, workspace: str) -> str needs { std.sys.Process, s
 }
 
 /// The settings of Codex for the accounts of Noe, as arguments. The file with its settings stays as it is.
-pub fn gate_codex(address: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for line in ["name=\"Noe\"", "base_url=${std.json.encode("$address/v1")}", "env_key=\"NOE_TOKEN\"", "wire_api=\"responses\"", "supports_websockets=false"] {
+pub fn gate_codex(address: str, key: str = "NOE_TOKEN") -> Vec<str> {
+    let out: Vec<str> = ["-c", "model_provider=\"noe\""]
+    let base = if address.ends_with("/v1") { address.clone() } else { "$address/v1" }
+    for line in ["name=\"Noe\"", "base_url=${std.json.encode(base)}", "env_key=\"$key\"", "wire_api=\"responses\"", "supports_websockets=false"] {
         out.push("-c")
         out.push("model_providers.noe.$line")
     }
@@ -91,6 +93,13 @@ priv fn write_google(folder: str, text: str) needs { std.sys.Process, std.sys.Fs
 /// sign-in of this server. A conversation that is not in the folder is unknown to `agy`, for example because the account is
 /// new. Then the brain tells it again, as for every provider that forgot one.
 pub fn gate_google(setup: Setup, turn: wire.Turn) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if turn.provider == .Antigravity && !turn.launch.google_settings.is_empty() {
+        check_id(turn.thread)?
+        let folder = "${setup.data}/google-profiles/${turn.thread}"
+        make_folder("$folder/antigravity-acp")?
+        write_file("$folder/antigravity-acp/settings.json", turn.launch.google_settings)?
+        return folder
+    }
     if turn.provider != .Antigravity || !turn.gate { return "" }
     check_id(turn.thread)?
     let folder = google_folder(setup, turn.thread)

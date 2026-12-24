@@ -15,6 +15,7 @@ priv const MODELS_AT_ONCE: u64 = 12
 /// Called once for a new fork: `at` is the item of the source after which they part.
 pub fn World.note_fork(mut w: World, from: str, to: str, at: u64, count: u64) needs { store.Db } {
     w.set_pref(.Thread(to.clone()), "fork.from", from)
+    w.set_pref(.Thread(to.clone()), "account.profile", w.inherit_account(from, ""))
     w.set_pref(.Thread(to.clone()), "fork.count", "$count")
     w.set_pref(.Thread(from.clone()), "fork.to.$to", "$at")
     w.touch("turns:$from")
@@ -199,7 +200,7 @@ pub fn World.start_several(mut w: World, q: Req, first: NewThread, text: str, fi
         if kept.is_empty() { kept = w.keep_files(files) }
         let id = w.create_thread(NewThread {
             id: if started == 0 { first.id.clone() } else { "" }, host: first.host.clone(), workspace: first.workspace.clone(), project: first.project.clone(), bot: first.bot.clone(), effort: first.effort.clone(), mode: first.mode.clone(), plan: first.plan.clone(),
-            title: short(short_title(chips_as_words(text)), 60), provider: .Some(model.0.clone()), model: model.1.clone(),
+            title: short(short_title(chips_as_words(text)), 60), provider: .Some(model.0.clone()), profile: profile_choice(m).0, model: model.1.clone(),
         })
         // The title comes from the message, so a model may still find a better one.
         let _ = w.threads.edit(id, { mut x => x.named = false })

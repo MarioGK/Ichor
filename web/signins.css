@@ -1,0 +1,21 @@
+.signin-email { justify-self: start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.signin-email[aria-pressed="false"] span:last-child, .signin-email[aria-pressed="true"] span:first-child { display: none; }
+#account-sign-in input { min-width: min(100%, 16rem); }
+#account-sign-in:not(:empty) { scroll-margin-block: 12px; }
+.signin-version { display: grid; overflow-wrap: anywhere; min-width: 95px; }
+.signin-programs summary { cursor: pointer; min-height: 32px; line-height: 32px; }
+.signin-programs :is(input, textarea, output) { min-width: 0; max-width: 100%; }
+#policy-result textarea { width: 100%; font: 13px monospace; overflow-wrap: anywhere; }
+.signin-program { border-top: 1px solid var(--line); padding-top: 10px; overflow-wrap: anywhere; }
+.signin-accent { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.signin-var, .account strong { overflow-wrap: anywhere; }
+.composer select:has([data-accent=teal]:checked) { border-inline-start: 4px solid var(--teal); }
+.composer select:has([data-accent=blue]:checked) { border-inline-start: 4px solid var(--blue); }
+.composer select:has([data-accent=violet]:checked) { border-inline-start: 4px solid var(--violet); }
+.composer select:has([data-accent=pink]:checked) { border-inline-start: 4px solid var(--pink); }
+.composer select:has([data-accent=orange]:checked) { border-inline-start: 4px solid var(--orange); }
+.composer select:has([data-accent=green]:checked) { border-inline-start: 4px solid var(--green); }
+.composer select:has([data-accent=sky]:checked) { border-inline-start: 4px solid var(--sky); }
+#form-profile select, #form-profile-project select { width: 100%; }
+#form-profile:not(:has([name=method] :is([value=enterprise],[value=platform]):checked)) label:has(:is([name=cloud],[name=region])) { display: none; }
+#form-profile:has([name=method] :is([value=shared],[value=server],[value=own]):checked) label:has([name=endpoint]) { display: none; }

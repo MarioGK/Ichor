@@ -8,7 +8,7 @@ export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-900000}"
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
 # Some machines reach Claude Code through a gateway with a key of their own.
 keys="$HOME/.config/homelab/agents.env"
-if [[ -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
+if [[ -z ${NOE_SKIP_MODELS:-} && -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
     ANTHROPIC_AUTH_TOKEN=$(sed -En 's/^(export[[:space:]]+)?CLIPROXYAPI_API_KEY=//p' "$keys")
     ANTHROPIC_BASE_URL=${NOE_CLAUDE_GATEWAY:-https://alpha.tail057f.ts.net:8317}
     export ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
@@ -59,7 +59,7 @@ if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
 fi
 if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
-timeout 20 agy models >/dev/null 2>&1 || true
+if [[ -z ${NOE_SKIP_MODELS:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")
 export NOE_JOURNEY
 exec blood test journey --show-output

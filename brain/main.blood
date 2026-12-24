@@ -90,6 +90,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         for c in collections() { names.push(c.clone()) }
         store.Db.open(names)?
         let loaded = World.load()?
+        if !loaded.load_account_policy(config.data) { fail store.DbError { status: 0, message: "Managed policy refused startup." } }
         loaded.version = config.version.clone()
         loaded.peer_chain = (try std.num.parse_u64(setting("NOE_BOT_MESSAGES", ""))).ok() ?? PEER_CHAIN
         loaded.backups = backup_list(config)

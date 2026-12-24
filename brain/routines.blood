@@ -293,6 +293,7 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
     let thread = if r.same_thread && w.threads.has(r.thread) { r.thread.clone() } else {
         let n = NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone(), plan: if r.plan { "on" } else { "" } }
         if split_model(r.model) is .Some(m) {
+            n.profile = profile_choice(r.model).0
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
         }

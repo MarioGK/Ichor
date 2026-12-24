@@ -42,21 +42,22 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     settings_tabs(mut h, "Updates")
     kit.card(mut h, "Brain", "The builder prepares each release. The supervisor switches versions automatically and rolls back if startup fails.")
     kit.say(mut h, "ops-wrap", "Running ${w.version}")
-    kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("noe.checkRelease()"))
+    if w.policy.updates { kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("noe.checkRelease()")) }
+    else { kit.say(mut h, "notice", "Updates disabled by ${w.policy.organization}.") }
     h.raw("<p class=\"ops-wrap\" role=\"status\" id=\"ops-release\"></p>")
     kit.end(mut h)
     kit.card(mut h, "Agents", "Agents follow the running brain when idle. Refresh after an agent reconnects to check its new version.")
     kit.div(mut h, "ops-list")
     kit.div(mut h, "ops-actions")
     kit.button(mut h, "updates.refresh", "Refresh", "", .Plain, .Here("noe.visit('/settings/updates')"))
-    kit.button(mut h, "updates.idle", "Update idle agents", "", .Plain, .Sure { question: "Ask connected idle agents with a different release to update? Local builds stay unchanged.", url: "/settings/updates/all" })
+    if w.policy.updates { kit.button(mut h, "updates.idle", "Update idle agents", "", .Plain, .Sure { question: "Ask connected idle agents with a different release to update? Local builds stay unchanged.", url: "/settings/updates/all" }) }
     kit.end(mut h)
     for server in w.hosts.rows.values() {
         h.raw("<article>")
         kit.elem(mut h, "b", [], server.name)
         kit.say(mut h, "hint", "${server.version} · ${w.ops_version_state(server)}")
         for o in server.offers { kit.say(mut h, "small", "${title_of(o.provider)} ${o.version}") }
-        if w.online(server.id) && ops_commit(w.version) && ops_commit(server.version) && server.version != w.version && !w.runs_on(server.id) {
+        if w.policy.updates && w.online(server.id) && ops_commit(w.version) && ops_commit(server.version) && server.version != w.version && !w.runs_on(server.id) {
             kit.button(mut h, "updates.agent", if w.asked_update.contains(server.id) { "Retry update" } else { "Update now" }, "", .Plain, .Post("/settings/updates/${server.id}"))
         }
         h.raw("</article>")
@@ -74,6 +75,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
 }
 
 pub fn World.ops_update_request(mut w: World, id: str) -> Reply needs { Change } {
+    if !w.policy.updates { return .Say("Updates disabled by ${w.policy.organization}.") }
     let targets: Vec<str> = []
     for server in w.hosts.rows.values() {
         if id != "all" && id != server.id { continue }

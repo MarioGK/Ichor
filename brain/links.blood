@@ -64,7 +64,7 @@ pub enum LinkWork {
     Forge { id: str, place: ForgePlace, ask: ForgeAsk },
 }
 
-pub fn World.link_job(mut w: World, move work: LinkWork) { w.linking.jobs.push(move work) }
+pub fn World.link_job(mut w: World, move work: LinkWork) { if w.policy.links_enabled() { w.linking.jobs.push(move work) } }
 pub fn World.touch_noes(mut w: World, workspace: str) { w.touch("noes:${workspace_key(workspace)}") }
 
 /// Decrypts the tokens. Runs once at the start.
@@ -76,6 +76,7 @@ pub fn World.open_links(mut w: World, key_file: str) needs { std.sys.Process, st
 
 /// Every ten minutes each link is asked whether it still works.
 pub fn World.tick_links(mut w: World) needs { std.sys.Clock } {
+    if !w.policy.links_enabled() { return }
     let at = now()
     let due: Vec<str> = []
     w.links.rows.for_each({ id, l => if !l.over && l.asked + 600_000 < at { due.push(id.clone()) } })
@@ -152,7 +153,7 @@ priv fn redeem_at(config: Config, url: str, ask: LinkRedeem) -> Result<(LinkGive
 /// A request with the token of a link.
 priv fn ask_noe(world: std.sync.Shared<std.sync.Mutex<World>>, link: str, path: str, body: str) -> Result<CurlAnswer, str> needs { Outside } {
     let at: Option<(str, str)> = .None
-    world.with_mutex { mut w => if w.links.find(link) is .Some(l) { if w.linking.words.get_cloned(link) is .Some(word) { at = .Some((l.url.clone(), word)) } } }
+    world.with_mutex { mut w => if w.policy.links_enabled() && w.links.find(link) is .Some(l) { if w.linking.words.get_cloned(link) is .Some(word) { at = .Some((l.url.clone(), word)) } } }
     let .Some(p) = at else { return .Err("This link is gone.") }
     curl(CurlAsk { url: "${p.0}$path", headers: [("Authorization", "Bearer ${p.1}"), ("Content-Type", "application/json")], body: body.clone(), limit_ms: 30_000 })
 }
@@ -249,6 +250,7 @@ priv fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
 
 /// The address and the token of a link, for the connection that it is.
 pub fn World.link_place(w: World, link: str, thread: str, session: str, version: str) -> Result<McpPlace, str> {
+    if !w.policy.links_enabled() { return .Err("${w.policy.organization} has disabled links to other Noes.") }
     let .Some(l) = w.links.find(link) else { return .Err("This link is gone.") }
     let .Some(word) = w.linking.words.get_cloned(link) else { return .Err("The token of this link cannot be read. Link it again.") }
     // A thread cannot do over there what it may not do here.
@@ -272,6 +274,7 @@ priv fn World.link_learned(mut w: World, id: str, text: str) needs { store.Db } 
 
 /// A linked Noe that asks this forge with its own sign-in.
 pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<ForgePlace> {
+    if !w.policy.links_enabled() { return .None }
     for l in w.links.rows.values() {
         if l.workspace != workspace || l.over { continue }
         for f in l.forges {
@@ -519,6 +522,7 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
 }
 
 pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.policy.links_enabled() && !among(["end", "forget"], q.at(2)) { return .Say("${w.policy.organization} has disabled links to other Noes.") }
     let level = if link_levels().any({ l => l.0 == q.field("level") }) { q.field("level") } else { "read" }
     match q.at(2) {
         "code" => {
