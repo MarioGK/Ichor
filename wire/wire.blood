@@ -97,6 +97,7 @@ pub struct Turn {
     pub prompt: str,
     /// Added to the instructions of the provider.
     pub system: str = "",
+    pub board: bool = false,
     /// The conversation of the provider to continue. Empty starts a new one.
     pub session: str = "",
     /// Another conversation of the provider that this one starts as a copy of. `session` is empty then.

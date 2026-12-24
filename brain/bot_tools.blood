@@ -360,7 +360,7 @@ priv fn World.agent_or_error(w: World, bot: str, name: str) -> Result<Agent, str
     }
 }
 
-priv fn World.project_or_error(w: World, bot: str, name: str) -> Result<str, str> {
+pub fn World.project_or_error(w: World, bot: str, name: str) -> Result<str, str> {
     let want = std.text.lower(name.trim())
     if want.is_empty() { return .Ok("") }
     let .Some(b) = w.bots.find(bot) else { return .Err("This bot is gone.") }

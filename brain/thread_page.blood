@@ -642,7 +642,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             // While a turn runs, the choice belongs to this message and not to the turn.
             let choice = if wanted is .Some(m) { model_key(m.0, m.1) } else { model_key(t.provider, t.model) }
             let account = if wanted is .Some(_) { profile.clone() } else { w.pref(.Thread(id.clone()), "account.profile") }
-            let later = !t.turn.is_empty() && !w.is_room(id) && w.other_choice(t, choice, q.field("effort"), account)
+            let later = !t.turn.is_empty() && !w.at_board(t) && !w.is_room(id) && w.other_choice(t, choice, q.field("effort"), account)
             if !later {
                 let problem = w.choose_model(t, choice, q.field("effort"), account)
                 if !problem.is_empty() { return .Say(problem) }

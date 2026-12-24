@@ -28,7 +28,7 @@ pub struct ShowPage {
 
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
-    if is_tidy(by.thread) { return [] }
+    if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
     if is_guide_thread(by.thread) { return [GiveReviewGuide.entry()] }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ShowPage.entry().replace("show_page", "html_render"), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
     list.append_move(w.bot_tools(by))
@@ -59,11 +59,20 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.thread_tool_entries(by))
     list.append_move(look_tools())
     list.append_move(w.widget_tools(by))
+    if w.at_board(by.thread) {
+        list = list.filter { e => !among(["start_thread", "start_mission", "delegate_task", "run_command", "edit_file", "write_file", "delete_file"], tool_name(e)) }
+        list.append_move([ReadBoard.entry(), EditBoard.entry(), PostQuest.entry()])
+    }
     w.allowed_tools(by, list)
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
-    if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
+    if is_tidy(by.thread) || w.at_board(by.thread) {
+        if name == "read_board" { return w.read_board(by.thread.bot, read_args<ReadBoard>(args)?) }
+        if name == "edit_board" { return w.edit_board(by, read_args<EditBoard>(args)?) }
+        if is_tidy(by.thread) { return .Err("Only board maintenance is available.") }
+        if name == "post_quest" { return w.post_quest(by, read_args<PostQuest>(args)?) }
+    }
     if w.guide_tool(by, name, args) is .Some(done) { return done }
     if is_guide_thread(by.thread) { return .Err("Only give_review_guide works here.") }
     if w.extra_tools(by).any({ entry => tool_name(entry) == name }) { return w.extra_tool(by, name, args) }
@@ -177,7 +186,9 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         return http.Response.status(400)
     }
     if what == "tools" {
-        let list = if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
+        let list = if w.at_board(by.thread) || is_tidy(by.thread) {
+            mcp_short_list(w.tools_for(by).filter { e => among(["read_board", "edit_board", "post_quest"], tool_name(e)) })
+        } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
     let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
@@ -187,7 +198,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
-    if w.wants_few(by.thread.workspace) {
+    if w.wants_few(by.thread.workspace) && !w.at_board(by.thread) && !is_tidy(by.thread) {
         match few_call(w.tools_for(by), call.name, call.args) {
             .Say(c) => return http.Response.json(200, c)
             .Run(name, args) => { call.name = name.clone(); call.args = args.clone() }

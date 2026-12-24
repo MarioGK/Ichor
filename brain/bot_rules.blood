@@ -32,7 +32,7 @@ pub fn World.rules_of(w: World, bot: str) -> Vec<BotRule> {
     out
 }
 
-priv fn rule_sentence(r: BotRule) -> str { if r.when.is_empty() { r.text.clone() } else { "${std.text.upper(r.when[0..1])}${r.when[1..r.when.len()]}: ${r.text}" } }
+pub fn rule_sentence(r: BotRule) -> str { if r.when.is_empty() { r.text.clone() } else { "${std.text.upper(r.when[0..1])}${r.when[1..r.when.len()]}: ${r.text}" } }
 
 /// For the instructions of a turn.
 pub fn World.standing_rules(w: World, bot: str) -> str {

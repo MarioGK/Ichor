@@ -228,7 +228,9 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let token = random_hex(24)
     let message = w.items.rows.get_cloned(turn.prompt) ?? Item { id: "" }
     let (images, files) = w.files_for(message.files, host)
-    let system = w.system_for(t)
+    let board = w.at_board(t)
+    let system = if board { w.bot_system(t) } else { w.system_for(t) }
+    let effort = if board { w.fit_effort(t.workspace, model_key(t.provider, t.model), "low") } else { t.effort.clone() }
     let recall = w.recall_for(t, turn, host, message, system.len())
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
@@ -239,20 +241,20 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let options = w.thread_options(t)
     let speed = wire.option_of(options, wire.SPEED)
     let rights = w.turn_rights(turn, t)
-    let browser_allowed = !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
+    let browser_allowed = !board && !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
     let _ = w.order(host, .Turn { turn: wire.Turn {
         publish_to: w.publish_to(t, turn, host),
-        id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(), options: options.clone(),
+        id: turn.id.clone(), thread: t.id.clone(), place, board, provider: t.provider.clone(), model: t.model.clone(), effort, options: options.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
         prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system,
         expects: w.expects_folder(t), history: if is_compact(message.text) { [] } else { recall.history },
         endpoints: w.endpoints_for(t.workspace, t.provider, t.model),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
-        secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t), triage: w.triage_facts(t),
+        secrets: if board { [] } else { w.secrets_for(t) }, images, files, commit, hide, site: w.origin.clone(), skills: if board { [] } else { w.skills_for(t) }, triage: w.triage_facts(t),
         mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
-        local_documents: rights.contains("files.read") && mode == .Full && !w.plans(t),
+        local_documents: !board && rights.contains("files.read") && mode == .Full && !w.plans(t),
         hidden_servers: w.mcp_disabled(t, "server", host), hidden_skills: w.mcp_disabled(t, "skill", host),
-        own_servers: w.may_use_servers(t.workspace) && !gate && !is_tidy(t),
+        own_servers: !board && w.may_use_servers(t.workspace) && !gate && !is_tidy(t),
         compact_after: w.compact_limit(t.workspace), compact_ahead: true,
     } })
     let only_plans = w.plans(t)
@@ -518,6 +520,8 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     if next is .Some(q) {
         w.start_waiting(turn.thread, q)
         if !q.way.is_empty() { w.mark_way(turn.thread, q.way) }
+    } else if state == .Finished && !end.cut_off && !hold && !taken {
+        w.remind_board(turn)
     }
     if end.cut_off && !waiting_for_person { w.note_cut(id) } else if state == .Finished { w.note_whole(turn.thread) }
     w.dispatch()

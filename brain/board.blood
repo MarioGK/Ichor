@@ -51,3 +51,18 @@ pub fn World.capture_note(mut w: World, t: Thread, id: str, from: str, text: str
     if w.board.has(id) { return }
     w.keep_board(BoardEntry { id: id.clone(), bot: t.bot.clone(), thread: t.id.clone(), from: from.clone(), words: text.clone(), files: files.clone(), created: now() })
 }
+
+/// A reminder is a continuation, not a new owner message. Count per note, across restarts.
+pub fn World.remind_board(mut w: World, turn: Turn) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if !w.at_board(t) || !t.turn.is_empty() || !t.queue.is_empty() { return }
+    let ids: Vec<str> = []
+    for e in w.board_for(t.bot) {
+        if e.thread != t.id || e.state != "open" || e.reminders >= 2 { continue }
+        ids.push(e.id.clone())
+        let _ = w.board.edit(e.id, { mut x => x.reminders += 1 })
+    }
+    if !ids.is_empty() {
+        w.start_turn(t.id, .Noe, "", "Still open: ${std.text.join(ids, ", ")}. Use post_quest or edit_board for each now. Record the actual answer for questions.", [], .Some(turn.tool_session.clone()))
+    }
+}

@@ -1,0 +1,153 @@
+/// The browser sends owner messages. Read back the durable notes and the actual Quests the Leaders got.
+namespace journey
+
+pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    b.step("The fixed instructions fit in 1,200 characters")?
+    if brain.BOT_RULES.len() > 1200 || !brain.BOT_RULES.contains("post_quest immediately") || !brain.BOT_RULES.contains("Leader") { fail Fault.Wrong("The God prompt is too long or no longer delegates immediately.") }
+    b.proves("noe.board.prompt")
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.patience_ms = 90_000
+    b.step("Create a workspace God with $model")?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Orchard")?
+    b.fill("bot-new.purpose", "Manage this test workspace. Keep answers short.")?
+    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
+    if b.value("bot-new.model")? != model { fail Fault.Wrong("The approved model was not selected.") }
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let home = b.where()?
+    let id = home.split("/t/")[1].split("?")[0].clone()
+    queue_quiet(mut b)?
+    board_provider(w, id)?
+    b.step("Post a small fix from a warm conversation")?
+    let words = "Hey, fix the typo in pear.txt: it should say pear. Create the file if missing."
+    board_send(mut b, words)?
+    let end = ticks() + 90_000
+    let posted = false
+    while !posted {
+        for raw in w.documents("missions")? {
+            let m = std.json.decode<brain.Mission>(raw) ?? continue
+            if m.asked_in != id { continue }
+            for line in w.documents("board")? {
+                let e = std.json.decode<brain.BoardEntry>(line) ?? continue
+                if e.words != words { continue }
+                if !e.missions.contains(m.id) || e.state != "posted" { continue }
+                if !m.goal.contains(words) || m.created < e.created { fail Fault.Wrong("The Leader did not get the exact request.") }
+                b.say("Quest posted in ${m.created - e.created} ms")
+                if m.created - e.created < 30_000 { b.proves("noe.board.fast") }
+                posted = true
+            }
+        }
+        if ticks() >= end { board_provider(w, id)?; fail Fault.Wrong("No Quest for the requested fix") }
+        nap(400)
+    }
+    board_burst(mut b, mut w, home, id, "Plum", false)?
+    board_burst(mut b, mut w, home, id, "Fig", true)?
+    b.step("With both servers offline, a note is visible before any model runs")?
+    w.stop_agents()?
+    w.restart_brain()?
+    b.open(home)?
+    let offline = "Remember the January harvest while offline."
+    board_send(mut b, offline)?
+    let _ = board_wait(w, id, [offline.clone()], false)?
+    w.restart_brain()?
+    b.open(home)?
+    b.wait_for("the offline note on the board", "document.querySelector('#open-board')?.textContent.includes(${std.json.encode(offline)})")?
+    let saved = board_wait(w, id, [offline.clone()], false)?
+    if saved[0].state != "open" { fail Fault.Wrong("An offline message closed without a model") }
+    b.proves("noe.board.offline")
+}
+
+priv fn board_provider(w: World, id: str) needs { Drive } fails { Fault } {
+    for raw in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(raw) ?? continue
+        if t.thread != id { continue }
+        if t.state == .Quota || t.error.contains("token expired") || t.error.contains("not signed in") { fail Fault.Missing("The approved model ran out of quota or needs a new sign-in.") }
+        if t.state == .Failed { fail Fault.Wrong("The God turn failed: ${t.error}") }
+    }
+}
+
+priv fn board_wait(w: World, thread: str, words: Vec<str>, closed: bool) -> Vec<brain.BoardEntry> needs { Drive } fails { Fault } {
+    let until = ticks() + (if closed { 180_000 } else { 15_000 })
+    loop {
+        let entries: Vec<brain.BoardEntry> = []
+        for raw in w.documents("board")? {
+            let e = std.json.decode<brain.BoardEntry>(raw) ?? continue
+            if e.thread == thread && words.contains(e.words) { entries.push(e.clone()) }
+        }
+        let out: Vec<brain.BoardEntry> = []
+        for word in words {
+            let matches = entries.filter { e => e.words == word }
+            if matches.len() > 1 { fail Fault.Wrong("More than one note for $word") }
+            if matches.len() == 1 && (!closed || matches[0].state != "open") { out.push(matches[0].clone()) }
+        }
+        if out.len() == words.len() { return out }
+        if ticks() >= until {
+            board_provider(w, thread)?
+            fail Fault.Wrong("Only ${out.len()} of ${words.len()} messages reached the expected state: ${std.json.encode(entries)}")
+        }
+        nap(500)
+    }
+}
+
+priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str, restart: bool) needs { Drive } fails { Fault } {
+    b.step("Ten $fruit messages during work, restart: $restart")?
+    let words = [
+        "Make a $fruit inventory file with one line per crate. Use a Quest.",
+        "Also include a weight column in that $fruit inventory. Same Quest.",
+        "Add a waiting board task for $fruit labels. No Quest yet.",
+        "What is 17 plus 6? Answer in digits for $fruit.",
+        "Keep $fruit transport on the board until I give a date.",
+        "Drop the $fruit labels task. I changed my mind. Record this retraction with a reason.",
+        "Defer the $fruit shop sign until I choose a color. Put it on the board.",
+        "Remember to check $fruit packaging later. Board only.",
+        "Keep $fruit pricing as a separate waiting board task.",
+        "Put $fruit delivery instructions on the board for later, too.",
+    ]
+    let began = ticks()
+    for i in 0..words.len() {
+        if restart && i == 5 {
+            let before = board_wait(w, id, words.slice(0, i), false)?
+            w.restart_brain()?
+            b.open(home)?
+            let after = board_wait(w, id, words.slice(0, i), false)?
+            for j in 0..i { if before[j].id != after[j].id { fail Fault.Wrong("Restart lost an earlier note.") } }
+            b.click_for("thread.menu", .Text("Start with a fresh memory"))?
+            b.click_for("thread.fresh", .Sends("/fresh"))?
+            b.see("fresh memory", "#turns")?
+        }
+        board_send(mut b, words[i])?
+    }
+    let elapsed = ticks() - began
+    b.say("Sent all ten in $elapsed ms")
+    if elapsed > 60_000 { fail Fault.Wrong("Burst took longer than one minute.") }
+    let notes = board_wait(w, id, words, true)?
+    let steered = false
+    for raw in w.documents("items")? {
+        let item = std.json.decode<brain.Item>(raw) ?? continue
+        if item.thread == id && item.steer == .Read && notes.any({ e => e.id == item.board_note && e.words == item.text }) { steered = true }
+    }
+    if !steered { fail Fault.Wrong("No new note was read inside a running turn.") }
+    b.proves("noe.board.steer")
+    if notes[0].missions.len() != 1 || notes[0].missions != notes[1].missions { fail Fault.Wrong("The related changes did not reach one Quest.") }
+    let shared = false
+    for raw in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(raw) ?? continue
+        if m.id == notes[0].missions[0] && m.goal.contains(words[0]) && m.goal.contains(words[1]) { shared = true }
+    }
+    if !shared || notes[3].state != "answered" || !notes[3].reason.contains("23") || notes[5].reason.is_empty() { fail Fault.Wrong("Missing Quest words, answer or retraction reason.") }
+    let dropped = notes[2].state == "dropped" && !notes[2].reason.is_empty()
+    for raw in w.documents("board")? {
+        let e = std.json.decode<brain.BoardEntry>(raw) ?? continue
+        if e.id == notes[2].target && e.state == "dropped" && !e.reason.is_empty() { dropped = true }
+    }
+    if !dropped { fail Fault.Wrong("The retracted request is still active.") }
+    for i in [4, 6, 7, 8, 9] { if notes[i].state != "joined" || notes[i].target.is_empty() { fail Fault.Wrong("No board task for ${words[i]}") } }
+    b.proves(if restart { "noe.board.restart" } else { "noe.board.burst" })
+}
+
+priv fn board_send(mut b: Browser, words: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", words)?
+    b.press("Enter")?
+    b.wait_for("the message was sent", "document.querySelector('[data-c=\"composer.text\"]').value === ''")?
+}

@@ -2,7 +2,7 @@
 namespace brain
 
 /// The first message to a new bot. The person should have a result after their first answer.
-priv const FIRST_WORDS: str = "You are new here. This is what happens in your first conversation:\n\n1. Now: write into SOUL.md who you are and how you want to work, and start memory/INDEX.md with what you know so far. Then say in one sentence who you are, and ask for one real task that the person has right now. Suggest two that fit your purpose, so that a short answer is enough. Ask nothing else, and end your turn.\n2. When the task arrives: do a first part of it in that same turn, even if something is still unclear, and show the result. Only then say what comes next and what you still need to know.\n3. Write down what you learned about the person and the task."
+priv const FIRST_WORDS: str = "Briefly welcome the owner and ask what needs doing. Handle any incoming notes immediately."
 
 /// Makes a bot on a bot server and starts its first conversation.
 pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<str, str> needs { Change } {

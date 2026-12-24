@@ -1,0 +1,169 @@
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_board", about: "Read open notes and tasks, or any entries by ID, with exact owner words.")
+pub struct ReadBoard { pub ids: Vec<str> = [] }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "edit_board", about: "Add, change or combine tasks from IDs. Answer notes or drop entries with a reason.")
+pub struct EditBoard {
+    @kit.Args(required: true, about: "add, change, combine, answer or drop") pub action: str = "",
+    @kit.Args(required: true) pub ids: Vec<str> = [],
+    pub title: str = "",
+    @kit.Args(about: "Answer or reason for removal") pub reason: str = "",
+    @kit.Args(about: "ready or waiting") pub state: str = "",
+    pub place: u64 = 0,
+    @kit.Args(about: "Prerequisite task IDs; use ['none'] to clear") pub after: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
+pub struct PostQuest {
+    @kit.Args(required: true) pub ids: Vec<str> = [],
+    @kit.Args(required: true, about: "Short result and how to verify it") pub goal: str = "",
+    @kit.Args(about: "Existing Quest ID for a change") pub quest: str = "",
+    pub project: str = "",
+}
+
+priv fn World.board_entries(w: World, bot: str, ids: Vec<str>) -> Result<Vec<BoardEntry>, str> {
+    if ids.is_empty() { return .Err("Give at least one entry ID.") }
+    let entries: Vec<BoardEntry> = []
+    for id in ids {
+        let .Some(e) = w.board.rows.get_cloned(id) else { return .Err("Unknown entry $id. Use read_board.") }
+        if e.bot != bot { return .Err("Unknown entry $id. Use read_board.") }
+        if !entries.any({ other => other.id == id }) { entries.push(e.clone()) }
+    }
+    .Ok(entries)
+}
+
+priv fn sources_of(entries: Vec<BoardEntry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries {
+        if e.sources.is_empty() && !out.contains(e.id) { out.push(e.id.clone()) }
+        for id in e.sources { if !out.contains(id) { out.push(id.clone()) } }
+    }
+    out
+}
+
+pub fn World.read_board(w: World, bot: str, a: ReadBoard) -> Result<str, str> {
+    let rows = if a.ids.is_empty() { w.board_for(bot) } else { w.board_entries(bot, a.ids)? }
+    let lines: Vec<str> = []
+    for e in rows {
+        lines.push(std.json.encode(e))
+        for id in e.sources {
+            if w.board.find(id) is .Some(note) && note.bot == bot { lines.push("$id: ${note.words}") }
+        }
+    }
+    .Ok(if lines.is_empty() { "Board empty." } else { std.text.join(lines, "\n") })
+}
+
+/// Joined tasks redirect old dependencies to their successor. A posted prerequisite still blocks until delivered.
+priv fn World.board_blocked(w: World, bot: str, ids: Vec<str>, forbidden: Vec<str>) -> Result<bool, str> {
+    let todo = ids.clone()
+    let seen: Set<str> = Set.new()
+    let blocked = false
+    while !todo.is_empty() {
+        let id = todo.pop() ?? break
+        if forbidden.contains(id) { return .Err("A task cannot depend on itself.") }
+        if !seen.insert(id.clone()) { continue }
+        let .Some(e) = w.board.find(id) else { return .Err("Unknown prerequisite $id.") }
+        if e.bot != bot || e.sources.is_empty() { return .Err("Unknown prerequisite $id.") }
+        if e.state == "joined" { todo.push(e.target.clone()); continue }
+        if e.pending() { blocked = true; todo.append_cloned(e.after) }
+        for key in e.missions {
+            let .Some(m) = w.missions.find(key) else { return .Err("Prerequisite Quest unavailable.") }
+            if m.state != .Done { blocked = true }
+        }
+    }
+    .Ok(blocked)
+}
+
+pub fn World.edit_board(mut w: World, by: Caller, a: EditBoard) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    let entries = w.board_entries(bot, a.ids)?
+    if entries.any({ e => !e.pending() }) { return .Err("That entry was already handled. Check read_board.") }
+    if is_tidy(by.thread) && entries.any({ e => e.state == "open" }) { return .Err("Only the conversation handles incoming notes.") }
+    if a.action == "answer" || a.action == "drop" {
+        if a.reason.trim().is_empty() { return .Err("Include the answer or reason.") }
+        if a.action == "answer" && entries.any({ e => e.state != "open" }) { return .Err("Only notes take an answer.") }
+        for old in entries {
+            let e = old.clone()
+            e.state = if a.action == "answer" { "answered" } else { "dropped" }
+            e.reason = a.reason.trim()
+            w.keep_board(move e)
+        }
+        return .Ok("Recorded.")
+    }
+    let change = a.action == "change"
+    if change && (entries.len() != 1 || entries[0].state == "open") { return .Err("Change one board task.") }
+    if a.action == "combine" && entries.len() < 2 { return .Err("Combine at least two entries.") }
+    if !change && a.action != "add" && a.action != "combine" { return .Err("Use add, change, combine, answer or drop.") }
+    let task = if change { entries[0].clone() } else {
+        BoardEntry { id: new_id("bt"), bot: bot.clone(), thread: entries[0].thread.clone(), sources: sources_of(entries), created: now(), state: "ready", place: entries[0].place }
+    }
+    if !a.title.trim().is_empty() { task.title = short(one_line(a.title.trim()), 90) }
+    if task.title.is_empty() { return .Err("Give the task a short title.") }
+    if a.place > 0 { task.place = a.place }
+    if !a.state.is_empty() { task.state = a.state.clone() }
+    if task.state != "ready" && task.state != "waiting" { return .Err("Use ready or waiting.") }
+    if !a.after.is_empty() { task.after = if a.after == ["none"] { [] } else { a.after.clone() } }
+    else if !change {
+        for old in entries {
+            if old.state == "waiting" && a.state.is_empty() { task.state = "waiting" }
+            for id in old.after { if !a.ids.contains(id) && !task.after.contains(id) { task.after.push(id.clone()) } }
+        }
+    }
+    let _ = w.board_blocked(bot, task.after, a.ids)?
+    let key = task.id.clone()
+    w.keep_board(move task)
+    if !change {
+        for old in entries {
+            let e = old.clone()
+            e.state = "joined"
+            e.target = key.clone()
+            e.reason = if a.reason.trim().is_empty() { "Included in $key: ${a.title}" } else { a.reason.trim() }
+            w.keep_board(move e)
+        }
+    }
+    .Ok("Task $key.")
+}
+
+pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    let entries = w.board_entries(bot, a.ids)?
+    if a.goal.trim().is_empty() { return .Err("Give the outcome and check.") }
+    for e in entries {
+        if e.state != "open" && e.state != "ready" && e.state != "posted" { return .Err("${e.id} is ${e.state}. Check read_board.") }
+        if w.board_blocked(bot, e.after, [])? { return .Err("A prerequisite of ${e.id} is unfinished.") }
+    }
+    let notes = w.board_entries(bot, sources_of(entries))?
+    let goal = "${a.goal.trim()}\n\nOwner's exact words:"
+    for note in notes { goal.push("\n[${note.id}] ${note.words}") }
+    let id = a.quest.trim()
+    if id.is_empty() {
+        let project = w.project_or_error(bot, a.project)?
+        for key in entries[0].missions {
+            if w.missions.find(key) is .Some(old) && old.bot == bot && old.goal == goal && old.project == project { return .Ok("Already posted: $key.") }
+        }
+        id = w.start_mission(bot, NewMission { bot: bot.clone(), goal, project, asked_in: by.thread.id.clone() })
+    } else {
+        let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+        if m.bot != bot || m.workspace != by.thread.workspace || m.state == .Done || m.state == .Dropped { return .Err("No such open Quest.") }
+        let .Some(lead) = w.threads.rows.get_cloned(m.thread) else { return .Err("No Leader for this Quest.") }
+        if lead.is_archived() { return .Err("The Leader's conversation is archived.") }
+        if entries.all({ e => e.missions.contains(id) }) { return .Ok("Already linked to $id.") }
+        let _ = w.missions.edit(id, { mut x => x.goal.push("\n\n$goal") })
+        w.note(id, "", "change", bot, goal)
+        w.say(m.thread, .Bot, bot, goal, [])
+        if !lead.turn.is_empty() && w.threads.rows.get_cloned(m.thread) is .Some(t) && t.queue.len() > lead.queue.len() {
+            w.steer(t.id, t.queue[t.queue.len() - 1].id)
+        }
+    }
+    for old in entries {
+        let e = old.clone()
+        if !e.missions.contains(id) { e.missions.push(id.clone()) }
+        e.state = "posted"
+        w.keep_board(move e)
+    }
+    .Ok("Quest $id. The Leader will report back.")
+}
