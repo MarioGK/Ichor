@@ -1,0 +1,10 @@
+# The way to the ports of threads, see `brain/port_gate.blood`. Used by deploy/Caddyfile and by the journey. The gate takes
+# one request for each connection, and a connection must never carry requests of two people.
+(ports) {
+	reverse_proxy 127.0.0.1:{$NOE_PORTS_PORT:8083} {
+		flush_interval -1
+		transport http {
+			keepalive off
+		}
+	}
+}

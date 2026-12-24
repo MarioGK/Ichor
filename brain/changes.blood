@@ -84,8 +84,8 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
                 "changes" => w.changes_panel(mut h, t)
                 "files" => file_panel(mut h, t.id, q)
                 "terminal" => {
-                    on.push("screen:${sha256(q.user)}:${t.id}")
-                    w.terminal_panel(mut h, t, q.user)
+                    on.push("shell:${t.id}")
+                    w.terminal_panel(mut h, t, q)
                 }
                 "browser" => {
                     on.push("browser:${t.id}")

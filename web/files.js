@@ -128,6 +128,13 @@ function noeComposer(composer) {
     add(new File([text], name, {type: 'text/plain'}), text)
   })
   composer.attach = attach
+  // Text from somewhere else on the page, such as a terminal.
+  composer.attachText = (name, text) => {
+    const taken = new Set([...chips.children].map(c => c.file.name))
+    let free = name + '.txt'
+    for (let n = 2; taken.has(free); n++) free = `${name} (${n}).txt`
+    add(new File([text], free, {type: 'text/plain'}), text)
+  }
 
   async function send() {
     const waiting = [...chips.children].filter(c => !c.querySelector('input'))

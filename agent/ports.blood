@@ -9,6 +9,15 @@ priv const OWN_PROGRAMS: [str; 6] = ["claude", "codex", "agy", "opencode", "noe-
 /// or they run in its folder.
 pub fn browser_apps(thread: str, folder: str) -> Vec<wire.BrowserApp> needs { std.sys.Fs } {
     let out: Vec<wire.BrowserApp> = []
+    for x in thread_ports(thread, folder) { out.push(wire.BrowserApp { port: x.app.port, name: x.app.name.clone() }) }
+    out
+}
+
+pub struct ThreadPort { pub app: wire.PortApp, pub pid: u64 }
+
+/// The same with the process, and the terminal that started it.
+pub fn thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs } {
+    let out: Vec<ThreadPort> = []
     let ports: Map<str, u64> = Map.new()
     for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
         for line in read_proc(file).lines() {
@@ -26,17 +35,21 @@ pub fn browser_apps(thread: str, folder: str) -> Vec<wire.BrowserApp> needs { st
         let home = "/proc/${e.name}"
         let cwd = std.sys.Fs.read_link("$home/cwd") catch { _ => continue }
         let ours = !folder.is_empty() && (cwd == folder || cwd.starts_with("$folder/"))
-        if !ours && !"\0${read_proc("$home/environ")}\0".contains(mark) { continue }
+        let around = "\0${read_proc("$home/environ")}\0"
+        if !ours && !around.contains(mark) { continue }
         let name = read_proc("$home/comm").trim()
         if OWN_PROGRAMS.any({ p => p == name }) { continue }
         for f in std.sys.Fs.list("$home/fd") ?? [] {
             let to = std.sys.Fs.read_link("$home/fd/${f.name}") catch { _ => continue }
             let .Some(port) = ports.get_cloned(to) else { continue }
-            if port == 0 || out.any({ a => a.port == port }) { continue }
-            out.push(wire.BrowserApp { port, name: app_name(name, read_proc("$home/cmdline")) })
+            if port == 0 || out.any({ a => a.app.port == port }) { continue }
+            let terminal = ""
+            let from = around.find("\0NOE_TERMINAL=") ?? around.len()
+            if from < around.len() { terminal = around[from + 14..around.find_from("\0", from + 14) ?? around.len()].clone() }
+            out.push(ThreadPort { app: wire.PortApp { port, name: app_name(name, read_proc("$home/cmdline")), terminal }, pid: std.num.parse_u64(e.name) ?? 0 })
         }
     }
-    out.sort_by({ a, b => a.port.cmp(b.port) })
+    out.sort_by({ a, b => a.app.port.cmp(b.app.port) })
     out
 }
 

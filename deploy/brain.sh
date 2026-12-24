@@ -17,6 +17,12 @@ export HOME=/data NOE_DATA=/data NOE_PORT=8081 NOE_TERRASCALE_URL=http://127.0.0
 NOE_DOOR=$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)
 export NOE_DOOR NOE_ACCOUNTS=${NOE_ACCOUNTS:-} NOE_ACCOUNTS_AT=${NOE_ACCOUNTS:-127.0.0.1:9}
 
+# `https://*.apps.example.com` gives every port of a thread a host name. Caddy needs only the name.
+NOE_PORTS=${NOE_PORTS:-}
+NOE_PORTS_HOST=${NOE_PORTS#*://}
+NOE_PORTS_HOST=${NOE_PORTS_HOST%%[:/]*}
+export NOE_PORTS NOE_PORTS_PORT=8083 NOE_PORTS_HOST=${NOE_PORTS_HOST:-ports.invalid}
+
 pid=''
 start() {
     if [ ! -x "$home/$1/noe-brain" ]; then

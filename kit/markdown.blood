@@ -110,6 +110,9 @@ priv fn code_open(mut h: http.HtmlBuf, label: str) {
     div(mut h, "code")
     div(mut h, "code-head")
     elem(mut h, "span", [], if label.is_empty() { "text" } else { label })
+    let shell = match std.text.lower(label) { "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "shellsession" | "terminal" => true, _ => false }
+    // Only the page of a thread shows it, see `terminal.css`.
+    if shell { open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "code.run")]); h.raw("<span>Run in terminal</span></button>") }
     button(mut h, "code.copy", "Copy", "", .Ghost, .Here("navigator.clipboard.writeText(el.closest('.code').querySelector('code').textContent); el.firstElementChild.textContent='Copied'; setTimeout(() => el.firstElementChild.textContent='Copy', 1500)"))
     end(mut h)
 }

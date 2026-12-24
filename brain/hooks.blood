@@ -49,6 +49,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_connections()
     w.tick_go_on()
     w.tick_forges()
+    w.tick_actions()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
@@ -57,12 +58,12 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
     w.routine_checked(part, answer)
-    if part.starts_with("setup:") { w.setup_done(part, answer) }
     if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }
     if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
     if part.starts_with("safe:") { w.safe_answer(part, answer) }
     w.bot_answer(part, answer)
+    if part.starts_with("port-stop:") { w.port_stopped(part, answer) }
     w.accounts_answer(part, answer)
     w.rewind_answer(part, answer)
     if part.starts_with("text-service:") { w.service_answered(part, answer) }

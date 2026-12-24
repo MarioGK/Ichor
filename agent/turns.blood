@@ -14,6 +14,12 @@ pub struct Crew {
     pub turns: Desk<Note>,
     pub browsers: Browsers,
     pub terminals: Desk<wire.Key>,
+    /// The ports of threads, and how many lines the brain wants. See `port_watch.blood` and `port_lines.blood`.
+    pub ports: std.sync.Channel<PortOrder>,
+    pub lines: std.sync.Channel<u64>,
+    /// Terminals of threads: what to do, and the programs that run in them. See `shells.blood`.
+    pub shells: std.sync.Channel<ShellOrder>,
+    pub shells_busy: std.sync.Mutex<Vec<wire.ShellState>>,
     /// Long work: turns and terminals.
     pub work: std.sync.Channel<Work>,
     /// Short work, so that a page does not wait for a turn.
@@ -51,17 +57,14 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Forget { order, place } => {
                 forget_browser(crew, place)
-                let error = try { forget(crew.setup, place)?; "" } catch { Refused { text } => text }
+                let error = try { crew.forget_place(place)?; "" } catch { Refused { text } => text }
                 Report.say(.Answer { order: order.clone(), error })
                 close_question(crew.setup, order)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
-            .Terminal { order, id, place, cols, rows } => {
+            .Terminal { order, id, place, .. } => {
                 let error = try {
-                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else {
-                        wait_for_copy(crew.setup, place)
-                        run_terminal(crew, me, id, place, cols, rows)?
-                    }
+                    if place is .Login { provider } { run_login(crew, me, id, provider)? }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -110,7 +113,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", "${crew.browsers.port}"), "NOE_THREAD", turn.thread)
-    env = gate_env(crew.setup, turn, env)?
+    env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
     crew.browsers.seat(turn, folder.path)
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
@@ -182,12 +185,16 @@ priv fn file_name(name: str) -> str {
 }
 
 pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
-    let Crew { setup: _, turns, browsers, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
+    let Crew { setup: _, turns, browsers, terminals, ports, lines, shells, shells_busy, work, asks, orders, offers, stopping: _, asking: _ } = move c
     turns.close()
     browsers.close()
     terminals.close()
     std.sync.Channel.release(move work)
     std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move shells)
+    std.sync.Channel.release(move ports)
+    std.sync.Channel.release(move lines)
+    let _ = std.sync.Mutex.into_inner(move shells_busy)
     let _ = std.sync.Mutex.into_inner(move orders)
     let _ = std.sync.Mutex.into_inner(move offers)
 }

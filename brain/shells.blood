@@ -1,0 +1,381 @@
+/// The terminals of a thread: tabs, with up to four terminals side by side or below each other. The shells run on the
+/// worker and go on without a page and without the brain, see `agent/shells.blood`. Everybody in the workspace sees them,
+/// and only the person who opened one writes in it. Screens go straight to the pages that look.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "shells")
+pub struct Shell {
+    pub id: str,
+    pub thread: str = "",
+    pub host: str = "",
+    pub user: str = "",
+    /// Terminals with the same tab share it. Those with the same row are side by side.
+    pub tab: str = "",
+    pub row: u64 = 0,
+    /// The command of an action, with its name and id. Empty is a shell to type in.
+    pub command: str = "",
+    pub name: str = "",
+    pub action: str = "",
+    /// What the action is run for: `setup`, `wait` when the first turn waits for it, or `settle`.
+    pub why: str = "",
+    pub at: u64 = 0,
+    pub ended: bool = false,
+    pub code: i64 = 0,
+}
+
+priv const SHELL_TABS: u64 = 8
+priv const SHELL_SPLITS: u64 = 4
+
+/// The terminals of a thread, oldest first.
+pub fn World.shells_of(w: World, thread: str) -> Vec<Shell> {
+    let out: Vec<Shell> = []
+    w.shells.rows.for_each({ _, s => if s.thread == thread { out.push(s.clone()) } })
+    out.sort_by({ a, b => a.id.cmp(b.id) })
+    out
+}
+
+/// What runs in the terminals of a thread, or nothing.
+pub fn World.shell_busy(w: World, thread: str) -> str {
+    let out = ""
+    w.shells.rows.for_each({ id, s =>
+        if s.thread == thread && !s.ended { if w.shell_states.get_view(id) is .Some(x) { if x.busy { out = if s.name.is_empty() { x.program.clone() } else { s.name.clone() } } } }
+    })
+    out
+}
+
+/// The mark in the side list while a program runs in a terminal of a thread.
+pub fn World.shell_mark(w: World, mut h: http.HtmlBuf, thread: str) {
+    let runs = w.shell_busy(thread)
+    if runs.is_empty() { return }
+    kit.open(mut h, "span", [("class", "side-runs"), ("title", "$runs runs in a terminal"), ("role", "img"), ("aria-label", "$runs runs in a terminal")])
+    kit.icon(mut h, "terminal/green")
+    kit.close(mut h, "span")
+}
+
+// The page.
+
+/// The terminals with their live part. `topic` goes to the live connection of what is around it.
+pub fn World.terminal_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
+    let user = q.user.clone()
+    let whose: Whose = .Person(user.clone())
+    let size = w.pref_or(whose, "terminal.size", "13")
+    let font = w.pref(whose, "terminal.font")
+    let style = "--term-size:${size}px"
+    if !font.is_empty() { style.push(";--term-font:'$font'") }
+    let attrs: Vec<(str, str)> = [
+        ("class", "terms-box"), ("data-terms", "/terminal/${t.id}"), ("data-me", sha256(user)), ("style", style),
+        ("data-init", "@post('/ports/${t.id}/look')"), ("data-on-interval__duration.25s", "document.hidden || @post('/ports/${t.id}/look')"),
+        ("data-confirm", if w.pref(whose, "terminal.confirm") == "off" { "off" } else { "on" }),
+    ]
+    // Somebody who may only look.
+    if !q.can("terminals.use") { attrs.push(("data-reads", "")) }
+    kit.open(mut h, "div", attrs)
+    h.safe(w.draw_shells(t.id))
+    h.safe(w.draw_ports(t.id))
+    shell_keys(mut h)
+    shell_menu(mut h)
+    kit.end(mut h)
+}
+
+/// A phone shows its keyboard only for a field, and has no Escape, Tab, Ctrl or arrows.
+priv fn shell_keys(mut h: http.HtmlBuf) {
+    kit.open(mut h, "div", [("class", "terms-keys"), ("role", "toolbar"), ("aria-label", "Keys")])
+    kit.open(mut h, "input", [("data-c", "terminal.text"), ("aria-label", "Type here"), ("placeholder", "Type here"), ("autocomplete", "off"), ("autocapitalize", "off"), ("autocorrect", "off"), ("spellcheck", "false"), ("enterkeyhint", "send")])
+    for k in [("Escape", "Esc"), ("Tab", "Tab"), ("Control", "Ctrl"), ("ArrowLeft", "←"), ("ArrowUp", "↑"), ("ArrowDown", "↓"), ("ArrowRight", "→"), ("/", "/"), ("-", "-"), ("|", "|")] {
+        kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "terminal.key"), ("data-key", k.0.clone()), ("aria-label", k.0.clone())], k.1)
+    }
+    kit.end(mut h)
+}
+
+/// What a right click offers, and the button with the three dots.
+priv fn shell_menu(mut h: http.HtmlBuf) {
+    kit.menu(mut h, "term-menu")
+    for x in [
+        ("copy", "Copy", "copy"), ("paste", "Paste", "paste"), ("all", "Select all", "list"), ("chat", "Add to chat", "chat"), ("find", "Find", "search"),
+        ("right", "Split to the right", "columns"), ("down", "Split below", "rows"), ("clear", "Clear", "brush"),
+    ] {
+        kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "terminal.do-${x.0}"), ("data-do", x.0.clone())])
+        kit.icon(mut h, x.2)
+        kit.elem(mut h, "span", [("class", "grow")], x.1)
+        kit.elem(mut h, "kbd", [], "")
+        kit.close(mut h, "button")
+    }
+    kit.end(mut h)
+}
+
+pub fn World.draw_shells(w: World, thread: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let all = w.shells_of(thread)
+    let tabs: Vec<str> = []
+    for s in all { if !tabs.contains(s.tab) { tabs.push(s.tab.clone()) } }
+    kit.open(mut h, "div", [("id", "terms"), ("class", "terms")])
+    kit.div(mut h, "terms-bar")
+    kit.open(mut h, "div", [("class", "terms-tabs"), ("role", "tablist"), ("aria-label", "Terminals")])
+    for tab in tabs {
+        let label = ""
+        let busy = false
+        let failed = false
+        for s in all {
+            if s.tab != tab { continue }
+            if label.is_empty() { label = w.shell_label(s) }
+            if w.shell_states.get_view(s.id) is .Some(x) { if x.busy && !s.ended { busy = true } }
+            if s.ended && s.code != 0 { failed = true }
+        }
+        kit.open(mut h, "span", [("class", "terms-slot"), ("role", "presentation"), ("id", "slot-$tab")])
+        kit.open(mut h, "button", [("type", "button"), ("role", "tab"), ("id", "tab-$tab"), ("class", "terms-tab"), ("data-c", "terminal.tab"), ("data-tab", tab.clone()), ("title", label.clone())])
+        if busy { kit.dot(mut h, .Busy, "Something runs here") } else if failed { kit.dot(mut h, .Bad, "It failed") } else { kit.icon(mut h, "terminal") }
+        kit.elem(mut h, "span", [], label)
+        kit.close(mut h, "button")
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon terms-close"), ("data-c", "terminal.close-tab"), ("tabindex", "-1"), ("title", "Close $label"), ("aria-label", "Close $label")])
+        kit.icon(mut h, "x")
+        kit.close(mut h, "button")
+        kit.close(mut h, "span")
+    }
+    kit.end(mut h)
+    if !all.is_empty() { kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "terminal.open"), ("title", "New terminal"), ("aria-label", "New terminal")]) }
+    if !all.is_empty() {
+        kit.icon(mut h, "plus")
+        kit.close(mut h, "button")
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "terminal.menu"), ("title", "More"), ("aria-label", "More")])
+        kit.icon(mut h, "more")
+        kit.close(mut h, "button")
+    }
+    kit.end(mut h)
+    if all.is_empty() {
+        kit.empty(mut h, "No terminal yet", "A shell in the folder of this thread. It goes on when you close the page.")
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn terms-first"), ("data-c", "terminal.open")])
+        kit.icon(mut h, "plus")
+        kit.elem(mut h, "span", [], "Open terminal")
+        kit.close(mut h, "button")
+    }
+    for tab in tabs {
+        kit.open(mut h, "div", [("class", "terms-page"), ("id", "page-$tab"), ("role", "tabpanel"), ("aria-labelledby", "tab-$tab"), ("data-tab", tab.clone())])
+        let rows: Vec<u64> = []
+        for s in all { if s.tab == tab && !rows.contains(s.row) { rows.push(s.row) } }
+        rows.sort()
+        for row in rows {
+            kit.div(mut h, "terms-row")
+            for s in all { if s.tab == tab && s.row == row { w.draw_shell(mut h, s) } }
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The action, or the program that runs, or the folder.
+priv fn World.shell_label(w: World, s: Shell) -> str {
+    if !s.name.is_empty() { return s.name.clone() }
+    let .Some(x) = w.shell_states.get_view(s.id) else { return "Terminal" }
+    if x.busy && !x.program.is_empty() { return x.program.clone() }
+    let parts = x.folder.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { "Terminal" } else if x.folder == x.root { if x.program.is_empty() { "Terminal" } else { x.program.clone() } } else { last }
+}
+
+priv fn World.draw_shell(w: World, mut h: http.HtmlBuf, s: Shell) {
+    let x = w.shell_states.get_cloned(s.id) ?? wire.ShellState {}
+    kit.open(mut h, "section", [
+        ("class", if s.ended { "console ended" } else { "console" }), ("id", "console-${s.id}"), ("data-shell", s.id.clone()), ("data-owner", sha256(s.user)), ("data-busy", if x.busy && !s.ended { "1" } else { "" }),
+        ("data-folder", x.folder.clone()), ("data-root", x.root.clone()), ("data-action", s.action.clone()), ("aria-label", w.shell_label(s)),
+    ])
+    kit.div(mut h, "console-head")
+    kit.elem(mut h, "span", [("class", "grow console-name")], w.shell_label(s))
+    if s.ended { kit.badge(mut h, if s.code == 0 { .Good } else { .Bad }, if s.code == 0 { "Done" } else { "Exit ${s.code}" }) }
+    kit.elem(mut h, "span", [("class", "badge console-who")], "${w.name_from(s.user)} writes")
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "terminal.close"), ("title", "Close terminal"), ("aria-label", "Close terminal")])
+    kit.icon(mut h, "x")
+    kit.close(mut h, "button")
+    kit.end(mut h)
+    // The browser fills the screen itself, line by line, so that a selection and the place where somebody reads stay.
+    kit.open(mut h, "div", [("class", "screen"), ("id", "view-${s.id}"), ("tabindex", "0"), ("role", "group"), ("data-c", "terminal.keys"), ("aria-label", "Terminal"), ("data-ignore-morph", "")])
+    h.raw("<div class=\"term-above\"></div><div class=\"term-now\">Waiting for the server…</div></div>")
+    kit.open(mut h, "div", [("id", "feed-${s.id}"), ("hidden", "")])
+    kit.end(mut h)
+    kit.close(mut h, "section")
+}
+
+/// The drawer below the chat: the same terminals in another place, with a live connection of its own.
+priv fn World.shell_drawer(w: World, t: Thread, q: Req) -> str {
+    let h = http.HtmlBuf.new()
+    w.live_tag(mut h, "live-drawer", ["shell:${t.id}"])
+    if t.host.is_empty() { kit.empty(mut h, "Not on a server yet", "A server makes the folder of this thread when it starts to work.") } else { w.terminal_panel(mut h, t, q) }
+    h.finish().into_str()
+}
+
+// What people do.
+
+@derive(std.Json)
+priv struct ShellReply { id: str = "", tab: str = "", error: str = "" }
+priv fn shell_reply(r: ShellReply) -> Reply { .Data(std.json.encode(r)) }
+
+/// Starts a terminal and returns it. The caller has checked who may do that.
+pub fn World.start_shell(mut w: World, t: Thread, move s: Shell, cols: u16, rows: u16) -> Shell needs { Change } {
+    s.id = new_id("pty")
+    s.thread = t.id.clone()
+    s.host = t.host.clone()
+    s.at = now()
+    if s.tab.is_empty() { s.tab = s.id.clone() }
+    w.shells.put(s.clone())
+    let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: .Open { start: w.shell_start(s, cols, rows) } })
+    w.touch("shells:${t.id}")
+    s
+}
+
+priv fn World.shell_place(w: World, t: Thread) -> wire.Place { w.place_of(t, t.branch) }
+
+priv fn World.shell_start(w: World, s: Shell, cols: u16, rows: u16) -> wire.ShellStart {
+    wire.ShellStart { thread: s.thread.clone(), command: s.command.clone(), program: w.pref(.Host(s.host.clone()), "terminal.shell"), cols, rows }
+}
+
+pub fn World.close_shell(mut w: World, s: Shell) needs { Change } {
+    if w.threads.rows.get_cloned(s.thread) is .Some(t) { let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: .Close }) }
+    w.drop_shell(s)
+}
+
+priv fn World.drop_shell(mut w: World, s: Shell) needs { store.Db } {
+    w.shells.drop(s.id)
+    let busy = match w.shell_states.remove(s.id) { .Some(x) => x.busy, .None => false }
+    w.touch("shells:${s.thread}")
+    if busy { w.touch("side") }
+}
+
+/// A server is gone, and its terminals with it.
+pub fn World.drop_shells_on(mut w: World, host: str) needs { store.Db } {
+    let gone: Vec<Shell> = []
+    w.shells.rows.for_each({ _, s => if s.host == host { gone.push(s.clone()) } })
+    for s in gone { w.drop_shell(s) }
+}
+
+/// `/terminal/<thread>/new`, `/look`, `/drawer`, and `/terminal/<thread>/<id>/<what>`.
+pub fn World.terminal_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(q.at(1)) else { return .Missing }
+    if q.at(2) == "drawer" { return .Draw(w.shell_drawer(t, q)) }
+    let away = if t.host.is_empty() { "This thread is not on a server yet." } else if !w.reachable(t.host) { w.why_away(t.host, "The server is offline.") } else { "" }
+    let (cols, rows) = (dimension(q.field("cols"), 80), dimension(q.field("rows"), 24))
+    match q.at(2) {
+        "new" => {
+            if !away.is_empty() { return shell_reply(ShellReply { error: away }) }
+            return w.new_shell(t, q, cols, rows)
+        }
+        "look" => {
+            if !away.is_empty() { return shell_reply(ShellReply { error: away }) }
+            for id in q.field("ids").split(",") {
+                let .Some(s) = w.shells.rows.get_cloned(id) else { continue }
+                if s.thread != t.id { continue }
+                // After a restart of the machine this starts the shell again, with the lines that it had.
+                if q.field("first") == "1" && s.user == q.user && !s.ended { let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: .Open { start: w.shell_start(s, cols, rows) } }) }
+                let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: .Look { all: q.field("all") == "1", again: q.field("first") == "1" } })
+            }
+            return shell_reply(ShellReply {})
+        }
+        _ => ()
+    }
+    let .Some(s) = w.shells.rows.get_cloned(q.at(2)) else { return .Missing }
+    if s.thread != t.id { return .Missing }
+    let what = q.at(3)
+    // Everybody in the workspace may end an action. A shell belongs to its person.
+    if s.user != q.user && !(what == "close" && !s.command.is_empty()) { return .Missing }
+    if what == "close" {
+        w.close_shell(s)
+        w.shell_closed(s)
+        return .Done
+    }
+    if !away.is_empty() { return shell_reply(ShellReply { error: away }) }
+    let order: wire.ShellDo = match what {
+        "hands" => .Hands { hands: std.json.decode<Vec<wire.Hand>>(q.field("hands")) catch { _ => return .Missing } }
+        "resize" => .Resize { cols, rows }
+        "clear" => .Clear
+        _ => return .Missing
+    }
+    let _ = w.order(s.host, .Shell { id: s.id.clone(), place: w.shell_place(t), what: order })
+    shell_reply(ShellReply {})
+}
+
+priv fn World.new_shell(mut w: World, t: Thread, q: Req, cols: u16, rows: u16) -> Reply needs { Change } {
+    let all = w.shells_of(t.id)
+    let s = Shell { id: "", user: q.user.clone() }
+    if all.find_index({ x => x.id == q.field("beside") }) is .Some(i) {
+        let beside = all[i].clone()
+        let mates = all.filter { x => x.tab == beside.tab }
+        if mates.len() >= SHELL_SPLITS { return shell_reply(ShellReply { error: "A tab takes up to $SHELL_SPLITS terminals. Open another tab." }) }
+        s.tab = beside.tab.clone()
+        s.row = beside.row
+        if q.field("way") == "down" {
+            for m in mates { if m.row > beside.row { let _ = w.shells.edit(m.id, { mut x => x.row += 1 }) } }
+            s.row = beside.row + 1
+        }
+    } else {
+        let tabs: Set<str> = Set.new()
+        for x in all { let _ = tabs.insert(x.tab.clone()) }
+        if tabs.len() >= SHELL_TABS { return shell_reply(ShellReply { error: "A thread takes up to $SHELL_TABS tabs with terminals. Close one first." }) }
+    }
+    let made = w.start_shell(t, move s, cols, rows)
+    // A command from an answer, typed into the new shell.
+    let run = q.field("run").trim()
+    if !run.is_empty() {
+        let hands: Vec<wire.Hand> = [.Paste { text: short(run, 20_000) }, .Key { key: "Enter" }]
+        let _ = w.order(made.host, .Shell { id: made.id.clone(), place: w.shell_place(t), what: .Hands { hands } })
+    }
+    shell_reply(ShellReply { id: made.id.clone(), tab: made.tab.clone() })
+}
+
+// What the servers say.
+
+/// Passes a screen on to the pages that look, and keeps what the tabs show.
+pub fn World.shell_seen(mut w: World, host: str, view: wire.ShellView, mut frames: Vec<(str, http.SseFrame)>) needs { Change } {
+    let .Some(s) = w.shells.rows.get_cloned(view.id) else { return }
+    if s.host != host { return }
+    let x = wire.ShellState {
+        program: short(w.mask(view.state.program), 60), busy: view.state.busy && !view.state.ended, folder: w.mask(view.state.folder), root: view.state.root.clone(),
+        ended: view.state.ended, code: view.state.code,
+    }
+    if !view.quiet { frames.push(("shell:${s.thread}", shell_frame(view))) }
+    let before = w.shell_states.get_cloned(s.id) ?? wire.ShellState {}
+    if x != before {
+        w.shell_states.insert(s.id.clone(), x.clone())
+        w.touch("shells:${s.thread}")
+        if x.busy != before.busy { w.touch("side") }
+    }
+    if !x.ended || s.ended { return }
+    // A shell that a person left with `exit` is over. The output of a command stays, and why a shell did not start.
+    if s.command.is_empty() && x.code != 127 {
+        w.drop_shell(s)
+        return
+    }
+    let _ = w.shells.edit(s.id, { mut e =>
+        e.ended = true
+        e.code = x.code
+    })
+    s.ended = true
+    s.code = x.code
+    w.shell_done(s, w.mask(view.tail))
+}
+
+/// One step for the page, see `web/terminal.js`. It is put beside the screen, and the script takes it from there.
+priv fn shell_frame(view: wire.ShellView) -> http.SseFrame {
+    let h = http.HtmlBuf.with_capacity(view.html.len() + view.lines.len() + 512)
+    kit.open(mut h, "div", [
+        ("data-from", "${view.from}"), ("data-end", "${view.end}"), ("data-reset", if view.reset { "1" } else { "" }),
+        ("data-mouse", if view.mouse { "1" } else { "" }), ("data-full", if view.full { "1" } else { "" }), ("data-paste", if view.paste { "1" } else { "" }),
+    ])
+    kit.div(mut h, "")
+    kit.screen(mut h, view.lines)
+    kit.end(mut h)
+    kit.div(mut h, "")
+    kit.screen(mut h, view.html)
+    kit.end(mut h)
+    kit.end(mut h)
+    let f = patch(h.finish().as_str())
+    http.SseFrame { event: f.event.clone(), data: "selector #feed-${view.id}\nmode append\n${f.data}" }
+}
+
+/// A program in a terminal opens a page: it appears in the browser of the thread.
+pub fn World.shell_opens(mut w: World, host: str, thread: str, url: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if t.host != host || !(url.starts_with("http://") || url.starts_with("https://")) { return }
+    let _ = w.order(host, .Browser { thread: t.id.clone(), place: w.place_of(t, t.branch), site: w.origin.clone(), what: .Open { url: short(url, 4000) } })
+}
+

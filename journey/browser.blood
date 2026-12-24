@@ -629,6 +629,43 @@ pub fn Browser.press(mut b: Browser, name: str) needs { Drive } fails { Fault } 
     b.check()?
 }
 
+/// Types text where the focus is, letter by letter, as a keyboard does.
+pub fn Browser.write(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.drain()?
+    for i in 0..text.len() {
+        let one = text[i..i + 1].clone()
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":${quoted(one)},\"text\":${quoted(one)}}")?
+        let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":${quoted(one)}}")?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Mouse events at the middle of what a JavaScript expression finds, moved by `dx` and `dy`: `click`, `right`, `middle` or
+/// `double`.
+pub fn Browser.mouse_at(mut b: Browser, element: str, how: str = "click", dx: f64 = 0.0, dy: f64 = 0.0) needs { Drive } fails { Fault } {
+    b.wait_for("a place for the mouse", "(() => { const r = ($element)?.getBoundingClientRect(); return !!r && r.width > 0 })()")?
+    let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?
+    let place = "\"x\":${at[0] + dx},\"y\":${at[1] + dy}"
+    let (button, bit): (str, u64) = match how { "right" => ("right", 2), "middle" => ("middle", 4), _ => ("left", 1) }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",$place}")?
+    let times: u64 = if how == "double" { 2 } else { 1 }
+    for i in 1..=times {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"$button\",\"buttons\":$bit,\"clickCount\":$i,$place}")?
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"$button\",\"clickCount\":$i,$place}")?
+    }
+    b.settle()?
+    b.check()?
+}
+
+/// Turns the wheel over the middle of what a JavaScript expression finds.
+pub fn Browser.wheel_at(mut b: Browser, element: str, dy: i64) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${at[0]},\"y\":${at[1]},\"deltaX\":0,\"deltaY\":$dy}")?
+    b.settle()?
+    b.check()?
+}
+
 /// Waits until a control can be used: visible, enabled, still, inside the window and not covered.
 pub fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
@@ -753,7 +790,7 @@ pub fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
         "Enter" => ("Enter", 13, "\r"), "Escape" => ("Escape", 27, ""), "Tab" => ("Tab", 9, ""), "Backspace" => ("Backspace", 8, "")
         "ArrowUp" => ("ArrowUp", 38, ""), "ArrowDown" => ("ArrowDown", 40, ""), "ArrowLeft" => ("ArrowLeft", 37, ""), "ArrowRight" => ("ArrowRight", 39, "")
         "PageUp" => ("PageUp", 33, ""), "PageDown" => ("PageDown", 34, ""), "End" => ("End", 35, ""), "Home" => ("Home", 36, ""), "ContextMenu" => ("ContextMenu", 93, "")
-        "F2" => ("F2", 113, ""), "F6" => ("F6", 117, ""), "F10" => ("F10", 121, "")
+        "Delete" => ("Delete", 46, ""), "F2" => ("F2", 113, ""), "F5" => ("F5", 116, ""), "F6" => ("F6", 117, ""), "F10" => ("F10", 121, "")
         "[" | "{" => ("BracketLeft", 219, key.clone()), "]" | "}" => ("BracketRight", 221, key.clone()), "," | "<" => ("Comma", 188, key.clone()), "." | ">" => ("Period", 190, key.clone())
         "/" | "?" => ("Slash", 191, key.clone()), "`" => ("Backquote", 192, key.clone()), "=" | "+" => ("Equal", 187, key.clone()), "-" => ("Minus", 189, key.clone())
         _ => {

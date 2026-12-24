@@ -166,8 +166,10 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let room = w.is_room(t.id)
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
     if !t.turn.is_empty() { kit.button(mut h, "thread.stop", "Stop", "stop", .Plain, .Post("/t/${t.id}/stop")) }
+    w.action_buttons(mut h, t)
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
     kit.end(mut h)
+    w.action_menu(mut h, t)
     w.sign_in_needed(mut h, t)
     kit.menu(mut h, "thread-menu")
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))
@@ -178,6 +180,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
     }
     if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
+    kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))

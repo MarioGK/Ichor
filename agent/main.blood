@@ -17,6 +17,16 @@ pub enum Cli {
     },
     @cli.Command(help: "Give a model the tools of Noe, over standard input and output")
     Tools,
+    @cli.Command(help: "Hold a terminal of a thread. The agent starts this itself")
+    Hold {
+        @cli.Command(help: "Folder of the terminal")
+        folder: str,
+    },
+    @cli.Command(help: "Open an address in the browser of the thread, for programs in its terminal")
+    Open {
+        @cli.Command(help: "Address of the page")
+        url: str,
+    },
     @cli.Command(help: "Show the version")
     Version,
 }
@@ -42,6 +52,14 @@ pub fn main() -> u8 {
                 .Tools => {
                     let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "", browser: std.sys.Env.var("NOE_BROWSER") ?? "" }
                     provide { http.Client.Reactor(near_brain()) } { serve_tools(bridge) }
+                    0
+                }
+                .Hold { folder } => {
+                    provide { pty.PtySys, std.os.Libc } { hold_shell(folder)? }
+                    0
+                }
+                .Open { url } => {
+                    tell_opens(url)?
                     0
                 }
                 .Run { brain, token_file, data } => {
@@ -95,7 +113,7 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
 }
 
 priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
-    needs { http.Client, Report, Outbox, std.sys.Host, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { http.Client, http.HostLookup, Report, Outbox, std.sys.Host, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     let known = load_orders(setup)
     give_up_questions(setup)
     // Images of turns that ended with the last run of the agent.
@@ -113,6 +131,8 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     }
     let crew = Crew {
         setup, browsers, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
+        ports: std.sync.Channel.new<PortOrder>(0), lines: std.sync.Channel.new<u64>(0),
+        shells: std.sync.Channel.new<ShellOrder>(0), shells_busy: std.sync.Mutex.new<Vec<wire.ShellState>>([]),
         work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0),
         orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
         stopping: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
@@ -124,6 +144,9 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
         tasks.push_linear(fork { show_browsers(crew) })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_shells(crew) } })
+        tasks.push_linear(fork { watch_ports(crew) })
+        tasks.push_linear(fork { carry_lines(crew) })
         tasks.push_linear(fork { serve_hands(crew) })
         for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
         tasks.push_linear(fork { send_events(crew) })

@@ -489,12 +489,8 @@ priv fn World.change_server(mut w: World, thread: str, to: str, branch: str) nee
 
 priv fn World.close_terminals(mut w: World, thread: str, host: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    for id in w.terminals.keys() {
-        let here = match w.terminals.get_view(id) { .Some(x) => x.thread == thread && x.host == host, .None => false }
-        if !here { continue }
-        let _ = w.terminals.remove(id)
-        if w.reachable(host) { let _ = w.order(host, .Terminal { id: id.clone(), place: w.move_place(t), what: .Close }) }
-    }
+    for x in w.shells_of(thread) { if x.host == host { w.close_shell(x) } }
+    let _ = t.id.clone()
 }
 
 /// A person wrote while the move waited for the turn, so the thread stays.
@@ -502,7 +498,7 @@ pub fn World.keep_here(mut w: World, thread: str) needs { Change } {
     if w.move_of(thread) is .Some(m) { if m.step == .Pending { w.stop_move(thread) } }
 }
 
-priv fn World.has_setup(w: World, project: str) -> bool { match w.projects.find(project) { .Some(p) => !p.setup.trim().is_empty(), .None => false } }
+priv fn World.has_setup(w: World, project: str) -> bool { match w.projects.find(project) { .Some(p) => !p.setup.trim().is_empty() || w.actions_for(project).any({ a => a.create }), .None => false } }
 
 // --- When a server is lost ---
 

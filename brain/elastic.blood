@@ -242,6 +242,7 @@ pub fn World.runs_on(w: World, host: str) -> bool {
 priv fn World.host_busy(w: World, host: str) -> bool {
     let busy = w.runs_on(host)
     w.terminals.for_each({ _, t => if t.host == host { busy = true } })
+    w.shells.rows.for_each({ id, s => if s.host == host { if w.shell_states.get_view(id) is .Some(x) { if x.busy { busy = true } } } })
     w.looks.for_each({ _, l => if l.host == host && !l.part.starts_with("park:") { busy = true } })
     busy
 }
@@ -431,6 +432,7 @@ pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
     let terminals: Vec<str> = []
     w.terminals.for_each({ key, t => if t.host == m.host { terminals.push(key.clone()) } })
     for t in terminals { let _ = w.terminals.remove(t) }
+    w.drop_shells_on(m.host)
     let looks: Vec<str> = []
     w.looks.for_each({ key, l => if l.host == m.host { looks.push(key.clone()) } })
     for l in looks { let _ = w.looks.remove(l) }

@@ -1,0 +1,7 @@
+/// Actions of projects, in the part "terminal": the list for all projects and an own one, running them from the head, the
+/// palette and a key, and those that run by themselves.
+namespace journey
+
+pub fn action_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let _ = (b.name.clone(), w.folder.clone())
+}

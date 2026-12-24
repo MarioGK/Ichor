@@ -5,7 +5,8 @@ set -eu
 export PATH=/usr/local/bin:$PATH
 root="$HOME/noe"
 # NOE_ORIGIN, NOE_OWNER, NOE_LISTEN (address and port for the proxy), NOE_BRAIN (the same place as the bots see it) and
-# NOE_ACCOUNTS (address and port of the accounts). Without the last one Noe has no accounts of its own.
+# NOE_ACCOUNTS (address and port of the accounts). Without the last one Noe has no accounts of its own. NOE_PORTS is
+# optional: the host names for the ports of threads, such as https://*.apps.example.com.
 . "$root/settings"
 common=(-d -l homelab.autostart=true)
 
@@ -28,7 +29,7 @@ for part in "${@:-$all}"; do for name in $part; do
             container run "${common[@]}" --name noe-brain --cpus 4 --memory 1G -p "$NOE_LISTEN:8080" \
                 -v noe-brain:/data -v "$root/releases:/releases:ro" -v "$root/secrets/brain:/secrets:ro" \
                 -e "NOE_ORIGIN=$NOE_ORIGIN" -e "NOE_OWNER=$NOE_OWNER" -e NOE_DATABASE=main \
-                -e "NOE_ACCOUNTS=${NOE_ACCOUNTS:-}" noe-brain ;;
+                -e "NOE_ACCOUNTS=${NOE_ACCOUNTS:-}" -e "NOE_PORTS=${NOE_PORTS:-}" noe-brain ;;
         bots)
             container run "${common[@]}" --name noe-bots --cpus 8 --memory 7G \
                 -v noe-bots:/data -v "$root/releases:/releases:ro" -v "$root/secrets/bots:/secrets:ro" \

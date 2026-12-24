@@ -272,6 +272,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/workspaces/menu", OWN)
         rule("POST /settings/workspaces/*/open", OWN)
         rule("GET /settings/notifications", OWN)
+        rule("GET /settings/terminal", OWN)
         rule("GET /settings/workspaces", OWN)
 
         // Devices, tokens and people.
@@ -317,7 +318,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /browser/*/open", "browser.use", "Opened a page in the browser of a thread")
         rule("POST /browser/*/take", "browser.use", "Took over the browser of a thread")
         rule("POST /browser/**", "browser.use")
-        rule("POST /terminal/*/open", "terminals.use", "Opened a terminal")
+        rule("POST /terminal/*/look", "terminals.read")
+        rule("POST /terminal/*/drawer", "terminals.read")
+        rule("POST /terminal/*/new", "terminals.use", "Opened a terminal")
         rule("POST /terminal/**", "terminals.use")
         rule("POST /changes/*/refresh", "threads.read")
         rule("POST /changes/*/comment", "threads.write", "Commented on changes")
@@ -394,6 +397,17 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/list/**", "settings.write", "Changed what the lists show")
         rule("POST /settings/snooze/**", "settings.write", "Changed the times to snooze")
         rule("POST /settings/archive/**", "threads.write", "Changed the archive")
+        // Terminals, actions and ports.
+        rule("POST /settings/terminal", OWN)
+        rule("POST /settings/terminal/shell/*", "servers.manage", "Changed the shell of a server")
+        rule("POST /settings/actions/**", "settings.write", "Changed the actions for all projects")
+        rule("POST /actions/*/run/*", "terminals.use", "Ran an action")
+        rule("GET /ports", "threads.read")
+        rule("GET /port/*", "browser.use")
+        rule("POST /ports/host/*", "servers.manage", "Allowed or stopped the addresses of a server")
+        rule("POST /ports/*/look", "threads.read")
+        rule("POST /ports/*/stop/*", "terminals.use", "Ended a program on a port")
+        rule("POST /ports/**", "browser.use", "Changed the address of a port")
         // New lines go above this one.
     ]
 }
@@ -419,7 +433,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
-        "t" | "changes" | "files" | "terminal" | "browser" | "attach" | "rooms" => id
+        "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => id
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
         "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
         "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
@@ -454,7 +468,7 @@ priv fn World.why_not(w: World, q: Req, s: Session, right: str) -> str {
 /// The right that somebody needs to listen to a topic. What is not known here is refused.
 priv fn topic_right(kind: str) -> str {
     match kind {
-        "screen" => "terminals.read"
+        "screen" | "shell" => "terminals.read"
         "mine" | "devices" | "keys" | "keylist" => OWN
         "sessions" | "people" => "access.read"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"

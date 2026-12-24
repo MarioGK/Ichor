@@ -58,6 +58,22 @@ pub struct World {
     pub moves: store.Table<Move>,
     pub safe_copies: store.Table<SafeCopy>,
     pub thread_groups: store.Table<ThreadGroup>,
+    /// The terminals of the threads, and what their servers said about them last. See `shells.blood`.
+    pub shells: store.Table<Shell>,
+    pub shell_states: Map<str, wire.ShellState> = Map.new(),
+    /// Ports of threads that have an address of their own, who may use one right now, and what listens in each thread. See
+    /// `ports.blood`.
+    pub port_shares: store.Table<PortShare>,
+    pub ports_at: str = "",
+    pub port_tickets: Map<str, PortTicket> = Map.new(),
+    pub port_keys: Map<str, PortKey> = Map.new(),
+    pub port_views: Map<str, wire.PortView> = Map.new(),
+    /// Commands of projects, the threads that were settled at the last look, and what waits to run for them. See
+    /// `actions.blood`.
+    pub actions: store.Table<Action>,
+    pub settled_seen: Set<str> = Set.new(),
+    pub settled_known: bool = false,
+    pub settle_line: Vec<(str, str)> = [],
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -174,6 +190,7 @@ pub fn collections() -> Vec<str> {
         "members", "audit",
         "moves", "safe_copies",
         "thread_groups",
+        "shells", "actions", "port_shares",
     ]
 }
 
@@ -196,6 +213,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,
+        shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

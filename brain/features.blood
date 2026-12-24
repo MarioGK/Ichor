@@ -68,6 +68,7 @@ pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.access_page(q) is .Some(p) { return .Some(p) }
     if w.care_page(q) is .Some(p) { return .Some(p) }
+    if w.actions_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
@@ -81,6 +82,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
+        "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
@@ -88,6 +90,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         "rooms" => .Some(w.rooms_page(q))
+        "ports" => .Some(w.ports_page(q))
         _ => .None
     }
 }
@@ -107,6 +110,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
 priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }
+    if w.actions_change(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
@@ -121,6 +125,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "groups" => w.groups_act(q)
         "side" => w.side_act(q)
         "card" => w.card_act(q)
+        "settings" if q.at(1) == "terminal" => w.terminal_settings_act(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
         "settings" if q.at(1) == "keys" => if q.at(2) == "clash" { .Data(std.json.encode(w.key_clash(q))) } else { w.shortcuts_act(q) }
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
@@ -129,6 +134,8 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "attach" => w.attach_act(q)
         "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
+        "actions" => w.actions_act(q)
+        "ports" => w.ports_act(q)
         "browser" => w.browser_act(q)
         "menu" => w.menu_act(q)
         "palette" => w.palette_act(q)
@@ -159,6 +166,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "goback" => w.draw_going_back(id)
         "browser" => w.draw_browser(id)
+        "ports" => .Some(Drawn { topic: "shell:$id", html: w.draw_ports(id) })
+        "shells" => .Some(Drawn { topic: "shell:$id", html: w.draw_shells(id) })
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
@@ -197,6 +206,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("models:") { return models_parts(topic) }
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("browser:") { return [topic.clone()] }
+    if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

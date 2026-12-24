@@ -24,6 +24,12 @@ pub enum Do {
     Ask { place: Place, what: Question },
     /// Open, write to, resize or close a terminal.
     Terminal { id: str, place: Place, what: Key },
+    /// A terminal of a thread. See `shell.blood`.
+    Shell { id: str, place: Place, what: ShellDo },
+    /// The ports of a thread. See `ports.blood`.
+    Ports { thread: str, place: Place, what: PortDo },
+    /// Open this many lines to `/agent/line`, for browsers that want to reach a port of this server.
+    Lines { count: u64 },
     /// The thread is finished: remove its worktree if everything in it is committed.
     Forget { place: Place },
     /// Install this version once nothing runs.
@@ -154,6 +160,8 @@ pub enum Question {
     /// The same from a service with a key of its own, without the program of a provider. `kind` is `anthropic` or
     /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has.
     Compose { kind: str, url: str, key: str = "", model: str = "", prompt: str = "" },
+    /// Ends the program of a thread that listens on this port.
+    StopPort { thread: str, port: u64 },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
@@ -226,6 +234,12 @@ pub enum Said {
     Ended { turn: str, end: End },
     /// The screen of a terminal as HTML.
     Screen { terminal: str, html: str, closed: bool = false },
+    /// A terminal of a thread. Numbered when it ended.
+    Shell { view: ShellView },
+    /// The programs of a thread that listen on a port. Never numbered.
+    Ports { view: PortView },
+    /// A program in a terminal wants to open this address in a browser. Never numbered.
+    Opens { thread: str, url: str },
     /// Where a person signs in to a provider, and the code to type there. Never numbered.
     Login { terminal: str, url: str, code: str = "" },
     /// The browser of a thread, for whoever looks at it. Never numbered.

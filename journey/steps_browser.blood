@@ -143,13 +143,8 @@ priv fn app_browses(mut b: Browser, w: World, caddy: str, pages: str) needs { Dr
     let port = free_port()?
     std.sys.write_text("${w.folder}/app.sh", "HOME=${w.folder}/pages-home exec $caddy file-server --listen 127.0.0.1:$port --root $pages\n") catch { e => fail Fault.Wrong("cannot write the program: $e") }
     open_panel(mut b, "terminal")?
-    b.click_for("terminal.open", .Text("Close terminal"))?
-    b.gone("Waiting for the server…", "terminal.keys")?
-    b.press("Shift+Tab")?
-    b.click_for("terminal.keys", .Gone("Waiting for the server…"))?
-    b.wait_for("the terminal to take keyboard input", "document.activeElement.matches('.screen')")?
-    let command = "sh ${w.folder}/app.sh"
-    for i in 0..command.len() { b.press(command[i..i + 1])? }
+    open_terminal(mut b)?
+    b.write("sh ${w.folder}/app.sh")?
     b.press("Enter")?
     open_panel(mut b, "browser")?
     b.see(":$port", "browser.app")?

@@ -1,0 +1,311 @@
+/// The ports of a thread: which programs listen, and an address of its own for each one, such as
+/// `https://5173-0190aaaa.apps.example.com`, that any browser of a signed-in person can open. How the bytes travel is in
+/// `port_gate.blood`.
+namespace brain
+
+/// A port that a person has given an address. The id is its name: the port and the thread.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "port_shares")
+pub struct PortShare { pub id: str, pub thread: str = "", pub port: u64 = 0, pub user: str = "", pub at: u64 = 0 }
+
+/// Lets one browser in, once: whoever has a session of Noe gets it on the way to the address of a port.
+pub struct PortTicket { pub name: str, pub session: str, pub to: str, pub until: u64 }
+/// What the cookie of such an address stands for. Only in memory: after a restart the browser fetches a new one by itself.
+pub struct PortKey { pub name: str, pub session: str }
+
+priv const PORT_TICKET_MS: u64 = 60_000
+
+/// `https://*.apps.example.com`, or nothing when it cannot be used.
+pub fn ports_template(text: str) -> str {
+    let t = text.trim()
+    let end = if t.ends_with("/") { t.len() - 1 } else { t.len() }
+    let clean = t[0..end].clone()
+    if (clean.starts_with("https://*.") || clean.starts_with("http://*.")) && clean.split("*").len() == 2 { clean } else { "" }
+}
+
+/// `5173-0190aaaa...`: a part of a host name has small letters, digits and lines only.
+priv fn port_name(thread: str, port: u64) -> str { "$port-${thread.replace("th_", "")}" }
+
+/// The port and the thread of a name.
+pub fn read_port_name(name: str) -> Option<(u64, str)> {
+    let two = name.split("-")
+    if two.len() != 2 || two[0].len() > 5 || two[1].is_empty() || two[1].len() > 40 { return .None }
+    for i in 0..two[1].len() { if std.enc.hex_nibble(two[1].byte(i)).is_none() { return .None } }
+    let port = (try std.num.parse_u64(two[0])).ok()?
+    if port == 0 || port > 65535 { return .None }
+    .Some((port, "th_${two[1]}"))
+}
+
+/// Where people open a port. Empty when this Noe has no addresses for them.
+pub fn World.port_address(w: World, name: str) -> str { w.ports_at.replace("*", name) }
+
+pub fn World.ports_seen(mut w: World, host: str, view: wire.PortView) {
+    let .Some(t) = w.threads.find(view.thread) else { return }
+    if t.host != host { return }
+    let v = view.clone()
+    for x in mut v.apps {
+        x.name = short(w.mask(x.name), 60)
+        x.url = w.mask(x.url)
+    }
+    w.port_views.insert(view.thread.clone(), v)
+    w.touch("ports:${view.thread}")
+}
+
+/// Opens a page in the browser of the thread as soon as its program answers.
+pub fn World.open_when_ready(mut w: World, t: Thread, url: str) needs { Change } {
+    let _ = w.order(t.host, .Ports { thread: t.id.clone(), place: w.place_of(t, t.branch), what: .Await { url: url.clone(), site: w.origin.clone() } })
+}
+
+/// The programs that listen, below the terminals.
+pub fn World.draw_ports(w: World, thread: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "ports"), ("class", "ports")])
+    let apps = match w.port_views.get_cloned(thread) { .Some(v) => v.apps.clone(), .None => [] }
+    // The page of an action, unless its program is in the list anyway and the address has no path.
+    let ports = apps.filter { a => a.url.is_empty() }
+    for a in apps {
+        if a.url.is_empty() && !a.web { continue }
+        let port = if a.url.is_empty() { a.port } else { port_of_url(a.url) }
+        if !a.url.is_empty() && (a.url == "http://localhost:$port" || a.url == "http://localhost:$port/") && ports.any({ p => p.port == port && p.web }) { continue }
+        w.draw_port(mut h, thread, a, port)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn port_of_url(url: str) -> u64 {
+    let rest = url.replace("http://", "").replace("https://", "")
+    let place = rest[0..rest.find("/") ?? rest.len()].clone()
+    let colon = place.rfind(":") ?? return if url.starts_with("https://") { 443 } else { 80 }
+    std.num.parse_u64(place[colon + 1..place.len()].clone()) ?? 0
+}
+
+/// Whether the address is on the server itself, so that a line can reach it.
+priv fn is_here(url: str) -> bool {
+    for start in ["http://localhost", "http://127.0.0.1"] {
+        if url.starts_with(start) {
+            let rest = url[start.len()..url.len()].clone()
+            if rest.is_empty() || rest.starts_with(":") || rest.starts_with("/") { return true }
+        }
+    }
+    false
+}
+
+priv fn World.draw_port(w: World, mut h: http.HtmlBuf, thread: str, a: wire.PortApp, port: u64) {
+    let by = if !a.url.is_empty() { "Action" } else if a.terminal.is_empty() { "Agent" } else { match w.shells.find(a.terminal) { .Some(s) => if s.name.is_empty() { "Terminal" } else { s.name.clone() }, .None => "Terminal" } }
+    let name = if a.url.is_empty() { a.name.clone() } else { a.url.clone() }
+    kit.div(mut h, "port line")
+    kit.dot(mut h, .Good, "Answers")
+    kit.elem(mut h, "span", [("class", "grow port-name"), ("title", "Started by $by")], if a.url.is_empty() { "$name :$port" } else { name.clone() })
+    kit.elem(mut h, "span", [("class", "muted small")], by)
+    let path = if a.url.is_empty() { "/" } else { path_of_url(a.url) }
+    let open = if a.url.is_empty() { "http://localhost:$port/" } else { a.url.clone() }
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "port.open"), ("data-port-open", open), ("title", "Open in the browser of the thread"), ("aria-label", "Open in the browser of the thread")])
+    kit.icon(mut h, "globe")
+    kit.close(mut h, "button")
+    if !w.ports_at.is_empty() && (a.url.is_empty() || is_here(a.url)) { port_links(mut h, w.port_address(port_name(thread, port)), port_name(thread, port), path) }
+    if a.url.is_empty() {
+        kit.button(mut h, "port.stop", "Stop $name", "stop", .Icon, .Sure { url: "/ports/$thread/stop/$port", question: "End $name on port $port?" })
+    }
+    kit.end(mut h)
+}
+
+priv fn path_of_url(url: str) -> str {
+    let rest = url.replace("http://", "").replace("https://", "")
+    rest[rest.find("/") ?? rest.len()..rest.len()].clone()
+}
+
+/// The link leads through Noe, which gives the browser its cookie. What is copied is the address itself: whoever opens it is
+/// asked to sign in to Noe.
+priv fn port_links(mut h: http.HtmlBuf, address: str, name: str, path: str) {
+    let to = if path.is_empty() || path == "/" { "" } else { "?to=${encoded(path)}" }
+    kit.open(mut h, "a", [("class", "btn ghost icon"), ("data-c", "port.address"), ("href", "/port/$name$to"), ("target", "_blank"), ("rel", "noopener"), ("title", "Open on this device"), ("aria-label", "Open on this device")])
+    kit.icon(mut h, "out")
+    kit.close(mut h, "a")
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "port.copy"), ("data-port-copy", "$address$path"), ("data-port-share", "/ports/${name.replace("-", "/")}"), ("title", "Copy the address"), ("aria-label", "Copy the address")])
+    kit.icon(mut h, "copy")
+    kit.close(mut h, "button")
+}
+
+// The page with all addresses.
+
+pub fn World.ports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Forwarded ports")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    if w.ports_at.is_empty() {
+        kit.empty(mut h, "No addresses for ports", "This Noe has no domain for them. Set NOE_PORTS, see docs/deploy.md.")
+        h.raw("</div></div>")
+        return Page { title: "Forwarded ports", main: h.finish() }
+    }
+    kit.say(mut h, "muted", "Each port of a server gets an address of its own. Every device can open it, after signing in to Noe.")
+    let threads: Vec<(str, str)> = []
+    let list: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && !t.host.is_empty() && !t.settled && t.room.is_empty() && !w.ports_off(t.host) { list.push(t.clone()) } })
+    list.sort_by({ a, b => b.updated.cmp(a.updated) })
+    list.truncate(50)
+    for t in list { threads.push((t.id.clone(), t.title.clone())) }
+    if !threads.is_empty() {
+        post_form(mut h, "/ports/add")
+        kit.div(mut h, "line")
+        select(mut h, "ports.thread", "thread", "Thread", threads, "")
+        kit.open(mut h, "input", [("name", "port"), ("type", "number"), ("min", "1"), ("max", "65535"), ("required", ""), ("data-c", "ports.port"), ("aria-label", "Port"), ("placeholder", "Port, such as 5173")])
+        kit.button(mut h, "ports.add", "Forward", "plus", .Plain, .Submit)
+        h.raw("</div></form>")
+    }
+    let shares: Vec<PortShare> = []
+    w.port_shares.rows.for_each({ _, s => if w.workspace_of_thread(s.thread) == .Some(q.workspace.clone()) { shares.push(s.clone()) } })
+    shares.sort_by({ a, b => b.at.cmp(a.at) })
+    if shares.is_empty() { kit.empty(mut h, "No ports yet", "Open one from the servers below the terminals of a thread, or enter it here.") }
+    else {
+        kit.div(mut h, "list")
+        for s in shares {
+            let title = match w.threads.find(s.thread) { .Some(t) => t.title.clone(), .None => "" }
+            kit.div(mut h, "line port-row")
+            kit.div(mut h, "grow")
+            kit.elem(mut h, "div", [("class", "port-name")], w.port_address(s.id))
+            kit.open(mut h, "a", [("class", "muted small"), ("data-c", "ports.of"), ("href", "/t/${s.thread}")])
+            h.text(title)
+            kit.close(mut h, "a")
+            kit.end(mut h)
+            port_links(mut h, w.port_address(s.id), s.id, "/")
+            kit.button(mut h, "ports.stop", "Stop", "", .Plain, .Post("/ports/${s.thread}/close/${s.port}"))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    if w.is_owner(q.user) {
+        kit.elem(mut h, "h3", [], "Servers")
+        kit.div(mut h, "list")
+        for x in w.hosts.rows.values() {
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow")], x.name)
+            let off = w.ports_off(x.id)
+            if off { kit.badge(mut h, .Idle, "Off") }
+            kit.button(mut h, "ports.host", if off { "Allow addresses" } else { "Switch off" }, "", .Plain, .Post("/ports/host/${x.id}"))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    h.raw("</div></div>")
+    Page { title: "Forwarded ports", main: h.finish() }
+}
+
+priv fn World.ports_off(w: World, host: str) -> bool { w.pref(.Host(host.clone()), "ports.off") == "1" }
+
+priv fn World.share_port(mut w: World, thread: str, port: u64, user: str) needs { Change } {
+    let id = port_name(thread, port)
+    if !w.port_shares.has(id) { w.port_shares.put(PortShare { id, thread: thread.clone(), port, user: user.clone(), at: now() }) }
+}
+
+/// `/ports/<thread>/<what>`, `/ports/add`, `/ports/host/<server>`, and `/ports/<port>/<thread without th_>` to share one.
+pub fn World.ports_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "add" {
+        let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
+        let port = std.num.parse_u64(q.field("port")) ?? 0
+        if !w.may_enter(q.user, t.workspace) || w.ports_at.is_empty() { return .Missing }
+        if port == 0 || port > 65535 { return .Say("Enter a port from 1 to 65535.") }
+        w.share_port(t.id, port, q.user)
+        return .Go("/ports")
+    }
+    if q.at(1) == "host" {
+        if !w.is_owner(q.user) || !w.hosts.has(q.at(2)) { return .Missing }
+        w.set_pref(.Host(q.at(2)), "ports.off", if w.ports_off(q.at(2)) { "" } else { "1" })
+        return .Go("/ports")
+    }
+    if read_port_name("${q.at(1)}-${q.at(2)}") is .Some((port, thread)) {
+        let .Some(at) = w.workspace_of_thread(thread) else { return .Missing }
+        if !w.may_enter(q.user, at) || w.ports_at.is_empty() { return .Missing }
+        w.share_port(thread, port, q.user)
+        return .Done
+    }
+    let .Some(t) = w.threads.rows.get_cloned(q.at(1)) else { return .Missing }
+    let port = std.num.parse_u64(q.at(3)) ?? 0
+    match q.at(2) {
+        "look" => {
+            if t.host.is_empty() || !w.reachable(t.host) { return .Done }
+            let urls: Vec<str> = []
+            for a in w.actions_for(t.project) { if !a.url.is_empty() && !urls.contains(a.url) { urls.push(a.url.clone()) } }
+            let _ = w.order(t.host, .Ports { thread: t.id.clone(), place: w.place_of(t, t.branch), what: .Look { urls } })
+        }
+        "stop" => w.look(t.host, w.place_of(t, t.branch), .StopPort { thread: t.id.clone(), port }, "port-stop:${t.id}")
+        "close" => {
+            w.port_shares.drop(port_name(t.id, port))
+            return .Go("/ports")
+        }
+        _ => return .Missing
+    }
+    .Done
+}
+
+/// The program ended, or did not. The list says so itself, so only a failure is worth words.
+pub fn World.port_stopped(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = part[10..part.len()].clone()
+    if answer.error.is_empty() {
+        if w.threads.rows.get_cloned(id) is .Some(t) { let _ = w.order(t.host, .Ports { thread: id.clone(), place: w.place_of(t, t.branch), what: .Look {} }) }
+        return
+    }
+    w.port_views.insert(id.clone(), wire.PortView { thread: id.clone(), apps: [wire.PortApp { url: answer.error.clone(), web: true }] })
+    w.touch("ports:$id")
+}
+
+// Who gets in.
+
+/// `GET /port/<name>`: a signed-in person on the way to the address of a port. Only a click inside of Noe gives a port an
+/// address. A link from anywhere else opens one that has it already.
+pub fn port_door(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req, from: str) -> http.Response needs { Change } {
+    let name = q.at(1)
+    let to = q.asked("to")
+    let url = ""
+    let why = ""
+    world.with_mutex { mut w =>
+        let ticket = w.port_ticket(q, name, if to.starts_with("/") && !to.starts_with("//") && !to.contains("\\") { to } else { "/" }, from == "same-origin")
+        match ticket { .Ok(word) => url = "${w.port_address(name)}/_noe/enter?ticket=$word", .Err(text) => why = text.clone() }
+    }
+    if url.is_empty() { return http.Response.html(404, login_page(config, why)) }
+    http.Response.empty(302).with_header("Location", url).with_header("Referrer-Policy", "no-referrer")
+}
+
+priv fn World.port_ticket(mut w: World, q: Req, name: str, to: str, click: bool) -> Result<str, str> needs { Change } {
+    let .Some((port, thread)) = read_port_name(name) else { return .Err("There is nothing at this address.") }
+    let at = w.workspace_of_thread(thread)
+    if at.is_none() || w.ports_at.is_empty() || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
+    if !w.port_shares.has(name) {
+        if !click { return .Err("This port has no address any more. Open it from its thread in Noe.") }
+        w.share_port(thread, port, q.user)
+    }
+    let time = now()
+    for key in w.port_tickets.keys() { if (match w.port_tickets.get_view(key) { .Some(x) => x.until, .None => 0 }) < time { let _ = w.port_tickets.remove(key) } }
+    let word = random_hex(24)
+    w.port_tickets.insert(sha256(word), PortTicket { name: name.clone(), session: q.session.clone(), to: to.clone(), until: time + PORT_TICKET_MS })
+    .Ok(word)
+}
+
+/// Trades a ticket for the value of a cookie and the page to open. Each ticket works once.
+pub fn World.port_enter(mut w: World, name: str, word: str) -> Option<(str, str)> needs { std.sys.Clock, std.sys.Random } {
+    let t = w.port_tickets.remove(sha256(word))?
+    if t.name != name || t.until < now() || w.person_of(t.session).is_none() { return .None }
+    let old: Vec<str> = []
+    for key in w.port_keys.keys() { if w.port_keys.get_cloned(key) is .Some(k) { if (k.name == name && k.session == t.session) || w.person_of(k.session).is_none() { old.push(key.clone()) } } }
+    // Several devices of one session do not exist, but several tabs do, and they share the cookie.
+    for key in old { let _ = w.port_keys.remove(key) }
+    let value = random_hex(32)
+    w.port_keys.insert(sha256(value), PortKey { name: name.clone(), session: t.session.clone() })
+    .Some((value, t.to.clone()))
+}
+
+/// The server behind the name of a port, when the browser with this cookie may use it now. A sign-out, a person who left,
+/// and a port that somebody stopped count at once.
+pub fn World.port_host(w: World, name: str, key: str) -> Option<(str, u64)> needs { std.sys.Clock } {
+    let k = w.port_keys.get_cloned(sha256(key))?
+    if k.name != name || !w.port_shares.has(name) { return .None }
+    let user = w.person_of(k.session)?
+    let (port, thread) = read_port_name(name)?
+    let t = w.threads.rows.get_cloned(thread)?
+    if !w.may_enter(user, t.workspace) || !w.rights_in(k.session, t.workspace).contains("browser.use") { return .None }
+    if w.sessions.find(k.session) is .Some(s) { if !s.only.is_empty() && s.only != t.id { return .None } }
+    if t.host.is_empty() || w.ports_off(t.host) { return .None }
+    .Some((t.host.clone(), port))
+}

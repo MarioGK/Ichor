@@ -115,17 +115,13 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     open_panel(mut b, "terminal")?
     b.see("Open terminal", "#panel")?
     b.look("terminal")?
-    b.click_for("terminal.open", .Text("Close terminal"))?
-    b.gone("Waiting for the server…", "terminal.keys")?
-    b.press("Shift+Tab")?
-    b.click_for("terminal.keys", .Gone("Waiting for the server…"))?
-    b.wait_for("the terminal to take keyboard input", "document.activeElement.matches('.screen')")?
-    let command = "cat docs/guide.md"
-    for i in 0..command.len() { b.press(command[i..i + 1])? }
+    open_terminal(mut b)?
+    b.write("cat docs/guide.md")?
     b.press("Enter")?
     b.see("River guide", "terminal.keys")?
     b.look("terminal-output")?
-    b.click_for("terminal.close", .Gone("Close terminal"))?
+    b.click_for("terminal.close", .Sends("/close"))?
+    b.see("Open terminal", "#panel")?
     close_panel(mut b)?
 
     b.step("Browse, search and edit the guide")?

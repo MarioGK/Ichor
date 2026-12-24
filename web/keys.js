@@ -90,8 +90,8 @@
   const focus = css => !!document.activeElement?.closest(css)
   const box = () => document.querySelector('#composer [name=text]')
   const facts = {
-    terminalFocus: () => focus('[data-terminal]'),
-    terminalOpen: () => seen(document.querySelector('[data-terminal]')),
+    terminalFocus: () => focus('[data-terminal], .terms .screen'),
+    terminalOpen: () => seen(document.querySelector('[data-terminal], .terms .console')),
     previewFocus: () => focus('.browser-page, .browser-view, #browser'),
     previewOpen: () => seen(document.querySelector('#panel .browser-page, #panel #browser')),
     rightPanelOpen: () => seen(byId('panel')),

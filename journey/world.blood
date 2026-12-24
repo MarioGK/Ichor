@@ -21,6 +21,13 @@ pub struct World {
     pub cloud: str = "",
     /// Caddy in front of TerraScale.
     priv api: str = "",
+    /// The host names for the ports of threads, behind a Caddy as on beta, and the port of the brain for them.
+    pub ports: str = "",
+    priv ports_at: u16 = 0,
+    /// The session of a second person. They count once their address, guest@example.com, is on the list.
+    pub guest: str,
+    /// Ends the terminals when this run ends, however it ends.
+    priv ending: Option<Program> = Option.None,
     /// Caddy in front of the push services.
     priv push: str = "",
     /// Whether the database exists, so that it has to be deleted.
@@ -63,7 +70,7 @@ priv const LOCAL: http.ClientFetchConfig = http.ClientFetchConfig { allow_http: 
 pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
     let home = std.sys.Env.var("HOME") ?? ""
     World {
-        folder: folder.clone(), cookie: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
+        folder: folder.clone(), cookie: brain.random_hex(32), guest: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
         key_file: std.sys.Env.var_non_empty("NOE_TERRASCALE_KEY_FILE") ?? "$home/.config/noe/terrascale.header",
         bots_token: brain.random_hex(32), workers_token: brain.random_hex(32),
         accounts_key: brain.random_hex(32),
@@ -77,6 +84,9 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     let cloud = free_port()?
     let routes = here("deploy/agent37.caddy")?
     let push = free_port()?
+    let ports = free_port()?
+    w.ports_at = free_port()?
+    let gate = here("deploy/ports.caddy")?
     w.write("Caddyfile", """
         {
             admin off
@@ -96,6 +106,11 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
                 }
             }
         }
+        import $gate
+        http://*.localhost:$ports {
+            bind 127.0.0.1
+            import ports
+        }
         import $routes
         """)?
     let home = std.sys.Env.var("HOME") ?? ""
@@ -103,6 +118,7 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
         ?? fail Fault.Missing("Caddy is not installed.")
     let env = w.env("caddy")?
     env.push("NOE_AGENT37_PORT=$cloud")
+    env.push("NOE_PORTS_PORT=${w.ports_at}")
     let caddy = Program.start("Caddy", file, ["run", "--config", "${w.folder}/Caddyfile", "--adapter", "caddyfile"], move env, w.folder, "${w.folder}/caddy.log")?
     let ready = try caddy.wait_for_port(port, READY_MS)
     stop(std.mem.replace(mut w.caddy, .Some(move caddy)))
@@ -110,6 +126,7 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     w.api = "http://127.0.0.1:$port"
     w.cloud = "http://127.0.0.1:$cloud"
     w.push = "http://127.0.0.1:$push"
+    w.ports = "http://*.localhost:$ports"
 
     provide { http.ClientFetch(LOCAL) } {
         delete_old(w.api, key)?
@@ -147,6 +164,8 @@ priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio,
             users.put(brain.User { id: PERSON, email: "journey@example.com", name: "Journey", owner: true, since: now })
             let sessions: store.Table<brain.Session> = store.Table.new()
             sessions.put(brain.Session { id: brain.sha256(w.cookie), user: PERSON, until: now + 24 * 60 * 60 * 1000 })
+            users.put(brain.User { id: "us_guest", email: "guest@example.com", name: "Guest", since: now })
+            sessions.put(brain.Session { id: brain.sha256(w.guest), user: "us_guest", until: now + 24 * 60 * 60 * 1000 })
             let hosts: store.Table<brain.Host> = store.Table.new()
             hosts.put(brain.Host { id: "ho_bots", name: "Bot server", role: .Bots, token: brain.sha256(w.bots_token) })
             hosts.put(brain.Host { id: "ho_workers", name: "Work server", role: .Workers, token: brain.sha256(w.workers_token) })
@@ -235,6 +254,9 @@ pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
         let _ = stage(["agents", w.bots_token.clone(), w.workers_token.clone()])?
         return
     }
+    // A terminal outlives its agent, and ends when its folder is gone.
+    let ending = Program.start("The end of the terminals", "/bin/sh", ["-c", "trap 'rm -rf \"$$0\"/*/data/terminals; exit 0' TERM; while :; do sleep 1 & wait $$!; done", w.folder.clone()], w.env("ending")?, w.folder, "${w.folder}/ending.log")?
+    stop(std.mem.replace(mut w.ending, .Some(move ending)))
     let bots = w.start_agent("bots", w.bots_token)?
     stop(std.mem.replace(mut w.bots, .Some(move bots)))
     let workers = w.start_agent("workers", w.workers_token)?
@@ -294,7 +316,7 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
         "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",
         "NOE_OWNER=journey@example.com", "NOE_AGENT37_URL=${w.cloud}", "NOE_AGENT37_NAME=noe-test",
-        "NOE_PUSH_URL=${w.push}",
+        "NOE_PUSH_URL=${w.push}", "NOE_PORTS=${w.ports}", "NOE_PORTS_PORT=${w.ports_at}",
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }
@@ -593,11 +615,12 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { workers, spare, bots, brain, caddy, accounts, api, database, made, .. } = move w
+    let World { workers, spare, bots, brain, caddy, accounts, ending, api, database, made, .. } = move w
     stop(move accounts)
     stop(move workers)
     stop(move spare)
     stop(move bots)
+    stop(move ending)
     stop(move brain)
     let left = if made { delete_database(api, key, database) } else { Option<str>.None }
     stop(move caddy)

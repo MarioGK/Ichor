@@ -12,13 +12,16 @@ priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; s
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "" }
 
-pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
+pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
     let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
     defer close_lives(move lives)
     let logins: std.sync.Mutex<Map<str, Login>> = std.sync.Mutex.new<Map<str, Login>>(Map.new())
     defer close_logins(move logins)
     let relays: std.sync.Mutex<Relays> = std.sync.Mutex.new<Relays>(Relays {})
     defer close_relays(move relays)
+    // Lines of agents that are about to change from HTTP to bytes, with their server.
+    let hosts: std.sync.Mutex<Map<u64, str>> = std.sync.Mutex.new<Map<u64, str>>(Map.new())
+    defer close_hosts(move hosts)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", HOME)?
@@ -58,6 +61,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
+            "agent" if second == "line" => {
+                let host = ""
+                world.with_mutex { mut w => host = w.host_of(req.bearer() ?? "") ?? "" }
+                if host.is_empty() || meta.route_id == POST || !(req.header("upgrade") ?? "").eq_ignore_ascii_case("noe-line") { return .Reply(http.Response.status(401)) }
+                hosts.with { mut l => l.insert(meta.conn_id.raw(), host.clone()) }
+                return .Upgrade { head: head_of(101, [("Connection", "Upgrade"), ("Upgrade", "noe-line")]) }
+            }
             "agent" => return agent_call(world, config, lives, meta, req, second)
             "auth" => if second != "logout" && second != "tools" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
@@ -156,6 +166,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             world.with_mutex { mut w => lines = w.audit_export(q) }
             return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))
         }
+        if first == "port" { return .Reply(port_door(world, config, q, req.header("sec-fetch-site") ?? "")) }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
         if first == "image" {
             let file: Option<File> = .None
@@ -209,6 +220,14 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         world.with_mutex { mut w => for t in topics { if w.missed(t, mark) { for part in w.parts_of(t) { w.touch(part) } } } }
     }
     fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { passage_pull(world, relays, meta.conn_id.raw(), mut out) }
+    fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
+        let host = hosts.with({ mut l => l.remove(meta.conn_id.raw()) }) ?? ""
+        if host.is_empty() { return .Some(move conn) }
+        let (fd, early) = conn.into_fd()
+        let sent = lines.try_send(PortLine { host, fd: move fd, early: move early, since: std.sys.Clock.now() / 1_000_000 })
+        match move sent { .Ok(_) => {}, .Err(e) => drop_unsent(move e) }
+        .None
+    }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         passage_over(relays, meta.conn_id.raw())
         let was: Option<Live> = .None
@@ -222,6 +241,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
 
 priv fn close_lives(move m: std.sync.Mutex<Map<u64, Live>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_relays(move m: std.sync.Mutex<Relays>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn close_hosts(move m: std.sync.Mutex<Map<u64, str>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_logins(move m: std.sync.Mutex<Map<str, Login>>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 /// Headers for every answer that does not bring its own.

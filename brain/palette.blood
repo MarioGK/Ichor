@@ -5,20 +5,20 @@
 namespace brain
 
 /// One result. `url` opens a page, `command` runs a command.
-priv struct PaletteRow {
-    control: str,
-    name: str,
-    sign: str = "",
+pub struct PaletteRow {
+    pub control: str,
+    pub name: str,
+    pub sign: str = "",
     /// Words on the right, such as the kind of thing.
-    note: str = "",
-    url: str = "",
-    command: str = "",
+    pub note: str = "",
+    pub url: str = "",
+    pub command: str = "",
     /// What to do instead, for an entry of a list that is no command: like `Command.act`.
-    act: str = "",
-    keys: str = "",
-    score: i64 = 0,
+    pub act: str = "",
+    pub keys: str = "",
+    pub score: i64 = 0,
     /// The heading above it while nothing is typed.
-    under: str = "",
+    pub under: str = "",
 }
 
 pub fn World.palette(w: World, mut h: http.HtmlBuf, workspace: str) {
@@ -67,6 +67,7 @@ priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys
         if scope.is_empty() || scope == "@" || scope == "#" { w.palette_places(mut found, q, scope, term) }
         if scope == "@" || scope.is_empty() && !term.is_empty() { w.palette_new_in(mut found, q, if scope.is_empty() { "New thread in " } else { "" }) }
         if scope != "@" && scope != "#" { w.palette_commands(mut found, q.user, scope) }
+        if scope.is_empty() || scope == ">" { w.palette_actions(mut found, q.field("at")) }
     }
     let kept = rank_found(move found, term, w.visits.rows.get_cloned(q.user) ?? Visits { id: "" }, now())
     let h = http.HtmlBuf.with_capacity(16_384)

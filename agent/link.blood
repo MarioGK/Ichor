@@ -196,6 +196,11 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
                 if !crew.terminals.tell(terminal, what.clone()) { Report.say(.Screen { terminal: terminal.clone(), html: "", closed: true }) }
             }
         }
+        .Ports { thread, place, what } => { let _ = crew.ports.try_send(PortOrder { thread: thread.clone(), place: place.clone(), what: what.clone() }) }
+        .Lines { count } => { let _ = crew.lines.try_send(count) }
+        .Shell { id: terminal, place, what } => {
+            let _ = crew.shells.try_send(ShellOrder { id: terminal.clone(), place: place.clone(), what: what.clone() })
+        }
         .Browser { thread, place, site, what } => {
             crew.browsers.state.with { mut s => s.keep_site(site) }
             let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })

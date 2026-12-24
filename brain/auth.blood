@@ -30,6 +30,10 @@ pub struct Config {
     pub pool_base: u64 = 0,
     /// Where the brain reaches the API of GitHub: the local Caddy. Empty: it never asks.
     pub github: str = "",
+    /// Where people reach the ports of threads, with a star for the name of the port, such as `https://*.apps.example.com`,
+    /// and the port on which the brain listens for them. Empty: nobody can. See `port_gate.blood`.
+    pub ports: str = "",
+    pub ports_at: u16 = 0,
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.

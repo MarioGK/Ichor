@@ -64,6 +64,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         pool_base: std.num.parse_u64(setting("NOE_POOL_BASE", "21400")) ?? 21400,
         push: setting("NOE_PUSH_URL", "http://127.0.0.1:8792"),
         github: setting("NOE_GITHUB_URL", ""),
+        ports: ports_template(setting("NOE_PORTS", "")), ports_at: (std.num.parse_u64(setting("NOE_PORTS_PORT", "8083")) ?? 8083).to_u16(),
     }
     config.read_files()?
     let db = store.Config {
@@ -80,6 +81,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.web_files = config.files.clone()
         loaded.born = now()
         loaded.origin = config.origin.clone()
+        loaded.ports_at = config.ports.clone()
         if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
         loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
@@ -98,6 +100,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)
+        let lines = std.sync.Channel.new<PortLine>(0)
+        defer std.sync.Channel.close_drain(move lines, { move l => drop_line(move l) })
         let signals = std.sys.Signals.open([.Int, .Term])?
         defer signals.close() ?? ()
         std.sys.Stdio.eprintln("noe-brain ${config.version} listens on ${config.port}")
@@ -110,6 +114,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             let pusher = fork { send_pushes(world, config, stop) }
             let asker = fork { ask_github(world, stop, config.github) }
             let elastic = fork { run_elastic(world, config, stop) }
+            let gate = fork { run_port_gate(world, config, lines, stop) }
+            defer gate.join_ok()
             defer painter.join_ok()
             defer saver.join_ok()
             defer clock.join_ok()
@@ -121,7 +127,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             for i in 0..18 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
-            provide { Web(world, config), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
+            provide { Web(world, config, lines), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
                 http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?
             }
         }

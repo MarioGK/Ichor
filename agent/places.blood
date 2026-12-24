@@ -74,6 +74,8 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
     if !has(path) {
         let held = hold(setup, key)?
         defer std.sys.Fs.close_quiet(move held)
+        // A terminal and a turn can ask for the same folder at the same time.
+        if has(path) { return Folder { path, base: base_of(setup, repo, base), branch: branch.clone(), lock: key } }
         if has(repo) { fetch(setup, repo)? } else { clone(setup, url, home, repo)? }
         make_folder("$home/trees")?
         let start = base_of(setup, repo, base)

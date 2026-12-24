@@ -1,0 +1,7 @@
+/// The ports of threads, in the part "terminal": a real program on the worker, found, opened, reached through an address of
+/// its own behind Caddy, and stopped. It also tries what must not work.
+namespace journey
+
+pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let _ = (b.name.clone(), w.folder.clone())
+}

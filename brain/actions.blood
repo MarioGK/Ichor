@@ -1,0 +1,385 @@
+/// Actions: commands of a project with a name, such as "Dev" or "Test". They run in a terminal of the thread, from its
+/// head, the palette or a key. Some run by themselves, when a thread gets its folder or when it is settled. The actions of
+/// the workspace apply to every project, until a project has a list of its own.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "actions")
+pub struct Action {
+    pub id: str,
+    pub workspace: str = "",
+    /// Empty: for all projects of the workspace.
+    pub project: str = "",
+    pub name: str = "",
+    /// `play`, `test`, `lint`, `configure`, `build` or `debug`.
+    pub icon: str = "play",
+    pub command: str = "",
+    /// Such as `mod+shift+1`. `mod` is Ctrl, or Cmd on a Mac.
+    pub keys: str = "",
+    /// The page of what it starts, and whether it opens in the browser of the thread.
+    pub url: str = "",
+    pub open: bool = false,
+    /// Runs when a thread gets its folder. The agent starts at once, or waits for the end.
+    pub create: bool = false,
+    pub wait: bool = false,
+    /// When the thread is settled: run it, or end it.
+    pub settle: bool = false,
+    pub stop: bool = false,
+    pub at: u64 = 0,
+}
+
+priv const ACTION_MOST: u64 = 50
+priv const ACTION_ICONS: str = "play|test|lint|configure|build|debug"
+
+@derive(kit.Form)
+pub struct ActionForm {
+    @kit.Form(required: true, hint: "For example Dev") pub name: str = "",
+    @kit.Form(choices: "play|test|lint|configure|build|debug") pub icon: str = "play",
+    @kit.Form(required: true, kind: "area", hint: "Runs in the shell, in the folder of the thread") pub command: str = "",
+    @kit.Form(label: "Page", hint: "The address of what it starts, such as http://localhost:3000") pub url: str = "",
+    @kit.Form(label: "Open the page in the browser of the thread") pub open: bool = false,
+    @kit.Form(label: "Run it when a thread gets its folder") pub create: bool = false,
+    @kit.Form(label: "The agent waits until it is done", hint: "Otherwise the agent starts at the same time") pub wait: bool = false,
+    @kit.Form(label: "Run it when a thread is settled") pub settle: bool = false,
+    @kit.Form(label: "End it when the thread is settled") pub stop: bool = false,
+}
+
+priv fn action_sign(icon: str) -> str {
+    match icon { "test" => "check/green", "lint" => "list/sky", "configure" => "gear/slate", "build" => "tool/orange", "debug" => "pulse/pink", _ => "play/green" }
+}
+
+priv fn World.has_own_actions(w: World, project: str) -> bool { !project.is_empty() && w.pref(.Project(project.clone()), "actions.own") == "1" }
+
+/// The list that is kept for a project, or for all projects of a workspace.
+priv fn World.action_list(w: World, workspace: str, project: str) -> Vec<Action> {
+    let out: Vec<Action> = []
+    w.actions.rows.for_each({ _, a => if a.project == project && (!project.is_empty() || a.workspace == workspace) { out.push(a.clone()) } })
+    out.sort_by({ a, b => a.id.cmp(b.id) })
+    out
+}
+
+/// The actions of a project: its own, or those for all projects.
+pub fn World.actions_for(w: World, project: str) -> Vec<Action> {
+    let .Some(p) = w.projects.find(project) else { return [] }
+    if w.has_own_actions(project) { w.action_list(p.workspace, project) } else { w.action_list(p.workspace, "") }
+}
+
+// Running them.
+
+/// Starts an action in a terminal of the thread. One that runs already is only shown.
+pub fn World.run_action(mut w: World, t: Thread, a: Action, user: str, why: str) -> Shell needs { Change } {
+    for s in w.shells_of(t.id) {
+        if s.action != a.id { continue }
+        if !s.ended { return s.clone() }
+        w.close_shell(s)
+    }
+    let s = w.start_shell(t, Shell { id: "", user: user.clone(), command: a.command.clone(), name: a.name.clone(), action: a.id.clone(), why: why.clone() }, 100, 24)
+    if a.open && !a.url.is_empty() { w.open_when_ready(t, a.url) }
+    s
+}
+
+@derive(std.Json)
+priv struct ActionStarted { id: str = "", tab: str = "", page: str = "", error: str = "" }
+
+/// `/actions/<thread>/run/<action>`
+pub fn World.actions_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(q.at(1)) else { return .Missing }
+    if q.at(2) != "run" { return .Missing }
+    let all = w.actions_for(t.project)
+    let .Some(i) = all.find_index({ a => a.id == q.at(3) }) else { return .Data(std.json.encode(ActionStarted { error: "This action does not exist any more." })) }
+    if t.host.is_empty() { return .Data(std.json.encode(ActionStarted { error: "This thread is not on a server yet." })) }
+    if !w.reachable(t.host) { return .Data(std.json.encode(ActionStarted { error: w.why_away(t.host, "The server is offline.") })) }
+    let a = all[i].clone()
+    let s = w.run_action(t, a, q.user, "")
+    // The one on the button.
+    w.set_pref(.Project(t.project.clone()), "actions.last", a.id)
+    w.touch("head:${t.id}")
+    .Data(std.json.encode(ActionStarted { id: s.id.clone(), tab: s.tab.clone(), page: if a.open && !a.url.is_empty() { "/t/${t.id}?panel=browser" } else { "" } }))
+}
+
+/// Runs what a new folder needs. True while the first turn has to wait for it. The setup command of a project is an action
+/// that the turn waits for.
+pub fn World.run_setup(mut w: World, t: Thread, p: Project) -> bool needs { Change } {
+    let list: Vec<Action> = []
+    if !p.setup.trim().is_empty() { list.push(Action { id: "setup", name: "Setup", command: p.setup.clone(), wait: true }) }
+    for a in w.actions_for(p.id) { if a.create { list.push(a.clone()) } }
+    if list.is_empty() { return false }
+    let waits = false
+    for s in w.shells_of(t.id) { if s.why == "wait" && !s.ended { return true } }
+    let user = ""
+    if w.items.rows.get_cloned(match w.turns.find(t.turn) { .Some(x) => x.prompt.clone(), .None => "" }) is .Some(i) { if i.author == .Person { user = i.from.clone() } }
+    for a in list {
+        if a.wait { waits = true }
+        let _ = w.run_action(t, a, user, if a.wait { "wait" } else { "setup" })
+    }
+    if !waits { w.setup_over(t.id) }
+    waits
+}
+
+/// A command in a terminal ended.
+pub fn World.shell_done(mut w: World, s: Shell, tail: str) needs { Change } {
+    if s.why == "settle" && s.code == 0 { w.close_shell(s) }
+    if s.why != "wait" { return }
+    let .Some(t) = w.threads.rows.get_cloned(s.thread) else { return }
+    if s.code != 0 {
+        w.set_pref(.Thread(t.id.clone()), "move.setup", "")
+        if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "${s.name} exited with ${s.code}. ${short(tail, 2000)}" }) }
+        return
+    }
+    for other in w.shells_of(t.id) { if other.why == "wait" && !other.ended { return } }
+    w.setup_over(t.id)
+    w.dispatch()
+}
+
+/// The folder is ready, also a new one on another server.
+priv fn World.setup_over(mut w: World, thread: str) needs { store.Db } {
+    let _ = w.threads.edit(thread, { mut x => if x.branch.is_empty() { x.branch = "noe/$thread" } })
+    w.set_pref(.Thread(thread.clone()), "move.setup", "")
+}
+
+/// Somebody closed a terminal. A turn that waits for it would wait forever.
+pub fn World.shell_closed(mut w: World, s: Shell) needs { Change } {
+    if s.why != "wait" || s.ended { return }
+    if w.threads.rows.get_cloned(s.thread) is .Some(t) { if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "${s.name} was closed before it was done." }) } }
+}
+
+/// Runs every second. Threads are settled in many places, so this looks at the result.
+pub fn World.tick_actions(mut w: World) needs { Change } {
+    let first = !w.settled_known
+    w.settled_known = true
+    let changed: Vec<Thread> = []
+    w.threads.rows.for_each({ id, t => if t.settled != w.settled_seen.contains(id) { changed.push(t.clone()) } })
+    for t in changed {
+        if !t.settled {
+            let _ = w.settled_seen.remove(t.id)
+            continue
+        }
+        let _ = w.settled_seen.insert(t.id.clone())
+        if !first && !t.project.is_empty() { w.settle_actions(t) }
+    }
+    if w.settle_line.is_empty() { return }
+    let left: Vec<(str, str)> = []
+    let taken: Set<str> = Set.new()
+    w.shells.rows.for_each({ _, s => if s.why == "settle" && !s.ended { let _ = taken.insert(s.host.clone()) } })
+    for x in std.mem.replace(mut w.settle_line, []) {
+        let .Some(t) = w.threads.rows.get_cloned(x.0) else { continue }
+        // One after the other on a server.
+        if taken.contains(t.host) || !w.reachable(t.host) {
+            left.push(x.clone())
+            continue
+        }
+        for a in w.actions_for(t.project) {
+            if a.id != x.1 { continue }
+            let _ = w.run_action(t, a, "", "settle")
+            let _ = taken.insert(t.host.clone())
+        }
+    }
+    w.settle_line = move left
+}
+
+priv fn World.settle_actions(mut w: World, t: Thread) needs { Change } {
+    // Without a branch the thread never got a folder.
+    if t.host.is_empty() || t.branch.is_empty() { return }
+    for a in w.actions_for(t.project) {
+        if a.stop { for s in w.shells_of(t.id) { if s.action == a.id { w.close_shell(s) } } }
+        if a.settle { w.settle_line.push((t.id.clone(), a.id.clone())) }
+    }
+}
+
+// The head of a thread and the palette.
+
+priv fn action_run_attrs(thread: str, a: Action, class: str, control: str) -> Vec<(str, str)> {
+    [("type", "button"), ("class", class.clone()), ("data-c", control.clone()), ("data-run", "/actions/$thread/run/${a.id}"), ("title", a.command.clone())]
+}
+
+/// The last used action as a button, and the others in a menu.
+pub fn World.action_buttons(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if t.project.is_empty() || t.host.is_empty() { return }
+    let all = w.actions_for(t.project)
+    if all.is_empty() { return }
+    let last = w.pref(.Project(t.project.clone()), "actions.last")
+    let at = all.find_index({ a => a.id == last }) ?? 0
+    kit.open(mut h, "button", action_run_attrs(t.id, all[at], "btn action-run", "action.run"))
+    kit.icon(mut h, action_sign(all[at].icon))
+    kit.elem(mut h, "span", [], all[at].name)
+    kit.close(mut h, "button")
+    kit.button(mut h, "action.menu", "Actions", "down", .Icon, .Show("action-menu"))
+}
+
+pub fn World.action_menu(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if t.project.is_empty() || t.host.is_empty() { return }
+    let all = w.actions_for(t.project)
+    if all.is_empty() { return }
+    kit.menu(mut h, "action-menu")
+    for a in all {
+        let attrs = action_run_attrs(t.id, a, "item", "action.pick")
+        if !a.keys.is_empty() { attrs.push(("data-action-keys", a.keys.clone())) }
+        kit.open(mut h, "button", attrs)
+        kit.icon(mut h, action_sign(a.icon))
+        kit.elem(mut h, "span", [("class", "grow")], a.name)
+        draw_keys(mut h, a.keys)
+        kit.close(mut h, "button")
+    }
+    kit.button(mut h, "action.edit-all", "Edit actions", "edit", .Item, .Go("/p/${t.project}/actions"))
+    kit.end(mut h)
+}
+
+/// The actions of the thread that the window shows, for the palette. `at` is its address.
+pub fn World.palette_actions(w: World, mut found: Vec<PaletteRow>, at: str) {
+    if !at.starts_with("/t/") { return }
+    let .Some(t) = w.threads.rows.get_cloned(at[3..at.len()].clone()) else { return }
+    if t.host.is_empty() { return }
+    for a in w.actions_for(t.project) { found.push(PaletteRow { control: "palette.action", name: "Run ${a.name}", sign: action_sign(a.icon), act: "run:action:/actions/${t.id}/run/${a.id}", keys: a.keys.clone(), under: "Project scripts" }) }
+}
+
+// The pages: `/p/<project>/actions` and `/settings/actions`.
+
+pub fn World.actions_page(w: World, q: Req) -> Option<Page> {
+    let project = if q.at(0) == "p" && q.at(2) == "actions" { q.at(1) } else if q.at(0) == "settings" && q.at(1) == "actions" { "" } else { return .None }
+    let base = if project.is_empty() { "/settings/actions" } else { "/p/$project/actions" }
+    let h = http.HtmlBuf.new()
+    let own = project.is_empty() || w.has_own_actions(project)
+    let workspace = q.workspace.clone()
+    if !project.is_empty() {
+        let p = w.projects.rows.get_cloned(project)?
+        workspace = p.workspace.clone()
+        bar(mut h, "Actions of ${p.name}", "Projects")
+        kit.button(mut h, "action.back", "Project", "left", .Ghost, .Go("/p/$project"))
+    } else { bar(mut h, "Settings") }
+    if own { kit.button(mut h, "action.add", "Add action", "plus", .Plain, .Go("$base?edit=new")) }
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    if project.is_empty() {
+        settings_tabs(mut h, "Actions")
+        kit.say(mut h, "muted", "Commands with a name, for all projects of this workspace. A thread runs them in its terminal. A project can have its own list instead.")
+    } else if own {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "muted grow")], "This project has its own actions.")
+        kit.button(mut h, "action.shared", "Use those for all projects", "undo", .Plain, .Sure { url: "$base/shared", question: "Delete the actions of this project and use those for all projects?" })
+        kit.end(mut h)
+    } else {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "muted grow")], "These are the actions for all projects.")
+        kit.button(mut h, "action.own", "Change them for this project", "edit", .Plain, .Post("$base/own"))
+        kit.end(mut h)
+    }
+    let list = w.action_list(workspace, if own { project } else { "" })
+    if list.is_empty() { kit.empty(mut h, "No actions yet", "For example one that starts the dev server, and one that runs the tests.") }
+    else {
+        kit.div(mut h, "list")
+        for a in list { draw_action(mut h, base, a, own) }
+        kit.end(mut h)
+    }
+    h.raw("</div></div>")
+    let edit = q.asked("edit")
+    if own && !edit.is_empty() {
+        let a = if list.find_index({ x => x.id == edit }) is .Some(i) { list[i].clone() } else { Action { id: "" } }
+        action_dialog(mut h, base, a)
+    }
+    .Some(Page { title: "Actions", main: h.finish() })
+}
+
+priv fn draw_action(mut h: http.HtmlBuf, base: str, a: Action, own: bool) {
+    kit.div(mut h, "action-row line")
+    kit.icon(mut h, action_sign(a.icon))
+    kit.div(mut h, "grow")
+    kit.elem(mut h, "b", [], a.name)
+    kit.elem(mut h, "div", [("class", "muted small action-command")], a.command)
+    kit.end(mut h)
+    for x in [(a.create && !a.wait, "New folder"), (a.create && a.wait, "Before the agent"), (a.settle, "When settled"), (a.stop, "Ends when settled"), (a.open, "Opens its page")] { if x.0 { kit.badge(mut h, .Idle, x.1) } }
+    draw_keys(mut h, a.keys)
+    if own {
+        kit.button(mut h, "action.edit", "Edit", "edit", .Icon, .Go("$base?edit=${a.id}"))
+        kit.button(mut h, "action.delete", "Delete", "trash", .Icon, .Sure { url: "$base/delete/${a.id}", question: "Delete ${a.name}?" })
+    }
+    kit.end(mut h)
+}
+
+priv fn action_dialog(mut h: http.HtmlBuf, base: str, a: Action) {
+    let title = if a.id.is_empty() { "Add action" } else { "Edit action" }
+    kit.open(mut h, "div", [("id", "action-edit"), ("popover", "manual"), ("class", "dialog"), ("role", "dialog"), ("aria-label", title.clone()), ("data-init", "el.showPopover()")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], title)
+    kit.button(mut h, "action.cancel", "Close", "x", .Icon, .Go(base.clone()))
+    kit.end(mut h)
+    kit.form_open(mut h, "action", "$base/save/${a.id}")
+    let form = ActionForm {
+        name: a.name.clone(), icon: a.icon.clone(), command: a.command.clone(), url: a.url.clone(), open: a.open, create: a.create, wait: a.wait, settle: a.settle, stop: a.stop,
+    }
+    for f in ActionForm.fields(form) {
+        kit.input(mut h, "action", f)
+        if f.name != "command" { continue }
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Key")
+        kit.open(mut h, "input", [("name", "keys"), ("data-c", "action.keys"), ("data-shortcut", ""), ("data-catch-keys", ""), ("value", a.keys.clone()), ("autocomplete", "off"), ("placeholder", "Press the keys")])
+        kit.elem(mut h, "small", [], "With Ctrl, Cmd or Alt. Backspace takes it away.")
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "action", "Save")
+    kit.end(mut h)
+}
+
+/// `/p/<project>/actions/<what>` and `/settings/actions/<what>`.
+pub fn World.actions_change(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    let project = if q.at(0) == "p" && q.at(2) == "actions" { q.at(1) } else if q.at(0) == "settings" && q.at(1) == "actions" { "" } else { return .None }
+    let from: u64 = if project.is_empty() { 2 } else { 3 }
+    let base = if project.is_empty() { "/settings/actions" } else { "/p/$project/actions" }
+    let workspace = q.workspace.clone()
+    if !project.is_empty() {
+        let .Some(p) = w.projects.find(project) else { return .Some(.Missing) }
+        workspace = p.workspace.clone()
+    }
+    let own: Whose = .Project(project.clone())
+    let id = q.at(from + 1)
+    match q.at(from) {
+        "own" if !project.is_empty() => {
+            if !w.has_own_actions(project) {
+                // It starts with what it had.
+                for a in w.action_list(workspace, "") { w.actions.put(Action { id: new_id("ac"), project: project.clone(), ..a.clone() }) }
+                w.set_pref(own, "actions.own", "1")
+            }
+        }
+        "shared" if !project.is_empty() => {
+            for a in w.action_list(workspace, project) { w.actions.drop(a.id) }
+            w.set_pref(own, "actions.own", "")
+        }
+        "delete" => {
+            let .Some(a) = w.actions.rows.get_cloned(id) else { return .Some(.Missing) }
+            if a.project != project || (project.is_empty() && a.workspace != workspace) { return .Some(.Missing) }
+            w.actions.drop(id)
+        }
+        "save" => {
+            let f = try { ActionForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Some(.Wrong { form: "action", message }) }
+            let a = Action { id: new_id("ac"), workspace, project: project.clone(), at: now() }
+            let list = w.action_list(a.workspace, project)
+            if !id.is_empty() {
+                let .Some(i) = list.find_index({ x => x.id == id }) else { return .Some(.Missing) }
+                a = list[i].clone()
+            } else if list.len() >= ACTION_MOST { return .Some(.Wrong { form: "action", message: "A list takes up to $ACTION_MOST actions." }) }
+            let keys = std.text.lower(q.field("keys").trim())
+            if !keys.is_empty() {
+                if !(keys.contains("mod+") || keys.contains("alt+") || keys.contains("ctrl+") || (keys.starts_with("f") && keys.len() > 1)) { return .Some(.Wrong { form: "action", message: "The key needs Ctrl, Cmd or Alt." }) }
+                for c in commands() { for k in c.keys { if k.0 == keys { return .Some(.Wrong { form: "action", message: "Noe itself uses this key: ${c.name}." }) } } }
+                for x in list { if x.keys == keys && x.id != a.id { return .Some(.Wrong { form: "action", message: "${x.name} has this key already." }) } }
+            }
+            if !f.url.is_empty() && !f.url.starts_with("http://") && !f.url.starts_with("https://") { return .Some(.Wrong { form: "action", message: "The page needs http:// or https:// in front." }) }
+            a.name = short(f.name, 60)
+            a.icon = if ACTION_ICONS.split("|").contains(f.icon) { f.icon.clone() } else { "play" }
+            a.command = f.command.clone()
+            a.keys = keys
+            a.url = f.url.clone()
+            a.open = f.open && !f.url.is_empty()
+            a.create = f.create
+            a.wait = f.create && f.wait
+            a.settle = f.settle
+            a.stop = f.stop
+            w.actions.put(a)
+        }
+        _ => return .Some(.Missing)
+    }
+    // The heads of the open threads show the button.
+    let shown: Vec<str> = []
+    w.threads.rows.for_each({ tid, t => if !t.settled && !t.project.is_empty() && (project.is_empty() || t.project == project) { shown.push(tid.clone()) } })
+    for t in shown { w.touch("head:$t") }
+    .Some(.Go(base))
+}

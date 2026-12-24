@@ -13,7 +13,14 @@
 	}
 }
 
+import ports.caddy
+
 :8080 {
+	# Every port of a thread has a host name of its own. Nothing of Noe itself answers there.
+	@ports host {$NOE_PORTS_HOST:ports.invalid}
+	handle @ports {
+		import ports
+	}
 	# Requests to models, with the token of a running turn. The brain only says which accounts the turn may use. The
 	# traffic itself goes past it, so it also survives a restart of the brain.
 	@model path /model/v1/*

@@ -1,0 +1,30 @@
+/// The ports on which programs of a thread listen, and the lines through which a browser reaches them.
+namespace wire
+
+@derive(std.Json)
+pub enum PortDo {
+    /// Somebody looks. What listens follows for the next minute, and which of these addresses answer.
+    Look { urls: Vec<str> = [] },
+    /// Opens this address in the browser of the thread as soon as it answers. `site` is the address of Noe.
+    Await { url: str, site: str = "" },
+}
+
+@derive(std.Json, std.Eq)
+pub struct PortView { pub thread: str, pub apps: Vec<PortApp> = [] }
+
+/// A program that a thread started and that listens.
+@derive(std.Json, std.Eq)
+pub struct PortApp {
+    pub port: u64 = 0,
+    pub name: str = "",
+    /// The terminal that started it. Empty for an agent.
+    pub terminal: str = "",
+    /// It answers like a web page.
+    pub web: bool = false,
+    /// An address from an action that answers, instead of a program that was found.
+    pub url: str = "",
+}
+
+/// The first line that the brain writes into a line from an agent: which port it wants. After that both sides pass bytes on.
+@derive(std.Json)
+pub struct PortWish { pub port: u64 }

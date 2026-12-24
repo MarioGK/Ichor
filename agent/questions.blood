@@ -20,6 +20,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         copy_folder(setup, place, from)?
         return ""
     }
+    if what is .StopPort { thread, port } { return stop_port(thread, port)? }
     wait_for_copy(setup, place)
     let f = folder_of(setup, place)?
     match what {

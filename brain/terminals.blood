@@ -1,50 +1,13 @@
-/// Only the terminal handles live in the brain. Screen frames go directly to the signed-in person's stream.
+/// The terminal of a sign-in on a server. The terminals of threads are in `shells.blood`. Screen frames go directly to the
+/// stream of the person who signs in.
 namespace brain
 
-/// A shell in the folder of a thread, or a sign-in on a server.
+/// `thread` is the id of the sign-in itself.
 pub struct Terminal { pub thread: str, pub host: str, pub user: str, pub login: Option<SignIn> = Option.None }
-
-pub fn World.terminal_panel(w: World, mut h: http.HtmlBuf, t: Thread, user: str) {
-    kit.button(mut h, "terminal.open", "Open terminal", "plus", .Plain, .Post("/terminal/${t.id}/open"))
-    for id in w.terminals.keys() {
-        let .Some(term) = w.terminals.get_view(id) else { continue }
-        if term.thread != t.id || term.user != user { continue }
-        let url = "/terminal/${t.id}/$id"
-        kit.open(mut h, "section", [("class", "console"), ("data-terminal", url.clone())])
-        kit.button(mut h, "terminal.close", "Close terminal", "x", .Ghost, .Post("$url/close"))
-        kit.open(mut h, "div", [("class", "screen"), ("tabindex", "0"), ("data-c", "terminal.keys"), ("aria-label", "Terminal")])
-        kit.elem(mut h, "div", [("id", "screen-$id")], "Waiting for the server…")
-        h.raw("</div></section>")
-    }
-}
 
 priv fn dimension(s: str, fallback: u16) -> u16 {
     let n = std.num.parse_u64(s) ?? 0
     if n < 2 || n > 500 { fallback } else { n.to_u16() }
-}
-
-pub fn World.terminal_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let thread = q.at(1)
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
-    if !w.reachable(t.host) { return .Say(w.why_away(t.host, "The server is offline.")) }
-    let id = q.at(2)
-    let key: wire.Key = .Open { cols: 80, rows: 24 }
-    if id == "open" {
-        id = new_id("pty")
-        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: thread.clone(), host: t.host.clone() })
-    } else {
-        let .Some(term) = w.terminals.get_view(id) else { return .Missing }
-        if term.thread != thread || term.user != q.user || term.host != t.host { return .Missing }
-        key = match q.at(3) {
-            "write" => .Write { text: q.field("text") }
-            "resize" => .Resize { cols: dimension(q.field("cols"), 80), rows: dimension(q.field("rows"), 24) }
-            "close" => { let _ = w.terminals.remove(id); .Close }
-            _ => return .Missing
-        }
-    }
-    let _ = w.order(t.host, .Terminal { id, place: w.place_of(t, t.branch), what: key })
-    if q.at(2) == "open" || q.at(3) == "close" { return .Go("/t/$thread?panel=terminal") }
-    .Done
 }
 
 pub fn World.screen(mut w: World, host: str, id: str, html: str, closed: bool, mut frames: Vec<(str, http.SseFrame)>) {

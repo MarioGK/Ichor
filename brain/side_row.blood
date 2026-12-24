@@ -47,7 +47,10 @@ pub fn World.row_line(w: World, mut h: http.HtmlBuf, items: Vec<str>, t: Thread,
 
 pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: Status, part: str) needs { std.sys.Clock } {
     match item {
-        "title" => kit.elem(mut h, "span", [("class", "name")], t.title)
+        "title" => {
+            kit.elem(mut h, "span", [("class", "name")], t.title)
+            w.shell_mark(mut h, t.id)
+        }
         "projectIcon" => if w.projects.has(t.project) { kit.icon(mut h, kit.sign_of("Projects")) }
         "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [], p.name) }
         "environment" => if w.hosts.find(t.host) is .Some(x) { kit.elem(mut h, "small", [], x.name) }
@@ -86,9 +89,7 @@ pub fn World.row_pull(w: World, mut h: http.HtmlBuf, t: Thread) {}
 pub fn World.row_issues(w: World, mut h: http.HtmlBuf, t: Thread) {}
 
 pub fn World.terminals_of(w: World, thread: str) -> u64 {
-    let n: u64 = 0
-    for x in w.terminals.values() { if x.thread == thread { n += 1 } }
-    n
+    w.shells_of(thread).len()
 }
 
 /// The time of a row. `web/side.js` keeps it right without asking. Work counts up, and a snoozed row says when it comes back.
