@@ -140,9 +140,18 @@ priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces")?
     if b.value("workspace-model.model")? != "claude/$model" || b.value("workspace-model.rules")? != rules { fail Fault.Wrong("The saved model or instructions changed") }
     b.look("workspace-model")?
-    let _ = b.start_thread(w, "-", "Reply only pear. Use no tools.", "claude/$model")?
+    let id = b.start_thread(w, "-", "Reply only pear. Use no tools.", "claude/$model")?
     b.wait_for("the composer has no model, effort or comparison controls", "document.querySelector('#composer') && !document.querySelector('#composer [name=model], #composer [name=effort], #composer [name=several], #model-picker')")?
     b.proves("noe.models.workspace")
+    b.step("Older names resolve to the same Haiku in an existing conversation")?
+    modelx_over(mut b)?
+    for name in ["claude/haiku-5.5", "claude/claude-haiku-5.5", "haiku-5.5", "claude/Claude-Haiku-5-5-20261007"] {
+        let chosen = w.noe_ends(0, ["thread", "configure", id.clone(), "--model", name.clone(), "--json"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+        if !chosen.contains("claude/claude-haiku-5-5") { fail Fault.Wrong("$name did not resolve to Haiku 5.5") }
+    }
+    b.open("${w.origin}/t/$id")?
+    b.wait_for("the resolved id was saved", "document.querySelector('#head')?.dataset.model === 'claude/claude-haiku-5-5'")?
+    b.proves("t3.models.aliases")
 }
 
 /// Waits until the workspace offers a model. The agents say what they have a moment after the start.

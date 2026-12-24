@@ -19,7 +19,7 @@ pub fn World.start_thread(w: World, project: str, message: str, model: str = "",
 }
 
 /// A sign-in of its own, so that the steps about signing in find a command line that nobody has used.
-priv fn World.starter(w: World) -> str needs { Drive } fails { Fault } {
+fn World.starter(w: World) -> str needs { Drive } fails { Fault } {
     let folder = "${w.folder}/starter"
     if std.sys.Fs.exists("$folder/noe/login.json") catch { _ => false } { return folder }
     make_folder(folder)?
