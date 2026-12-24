@@ -8,7 +8,7 @@
     for (const row of list.querySelectorAll('.key-row')) row.hidden = !words.every(w => row.dataset.find.includes(w))
     for (const group of list.querySelectorAll('.key-group')) group.hidden = !group.querySelector('.key-row:not([hidden])')
   }
-  noe.features.main.push((root, later) => {
+  noe.onMain((root, later) => {
     if (!root.querySelector('#keys-list')) return
     // The list is drawn again when a shortcut changes, also on another device.
     const changes = new MutationObserver(filter)
@@ -69,9 +69,10 @@
   }
   function build(box) {
     const text = box.closest('form').elements.when, now = rows(text.value), facts = JSON.parse(box.dataset.facts)
-    const write = () => {
+    // The lists stay while somebody goes through them with the arrow keys. Only another number of rows draws them again.
+    const write = again => {
       text.value = now.list.map(r => (r.not ? '!' : '') + r.name).join(` ${now.word} `)
-      build(box)
+      if (again) build(box)
       clash(box.closest('form').elements.key)
     }
     box.replaceChildren()
@@ -85,7 +86,7 @@
       away.className = 'btn ghost'
       away.dataset.c = 'keys.drop'
       away.textContent = 'Remove'
-      away.addEventListener('click', () => { now.list.splice(i, 1); write() })
+      away.addEventListener('click', () => { now.list.splice(i, 1); write(true) })
       line.append(
         choice('keys.not', 'When or not', [['', 'When'], ['!', 'Not when']], r.not ? '!' : '', v => { r.not = !!v; write() }),
         choice('keys.fact', 'Condition', facts.map(f => [f.name, f.words]), r.name, v => { r.name = v; write() }), away)
@@ -96,9 +97,10 @@
     more.className = 'btn'
     more.dataset.c = 'keys.more'
     more.textContent = 'Add a condition'
-    more.addEventListener('click', () => { now.list.push({ not: false, name: facts.find(f => !now.list.some(r => r.name === f.name)).name }); write() })
+    more.addEventListener('click', () => { now.list.push({ not: false, name: facts.find(f => !now.list.some(r => r.name === f.name)).name }); write(true) })
     box.append(more)
   }
   document.addEventListener('toggle', e => { if (e.target.matches?.('.key-when') && e.target.open) build(e.target.querySelector('.when-builder')) }, true)
-  document.addEventListener('change', e => { if (e.target.matches?.('.key-when [name=when]')) build(e.target.closest('.key-when').querySelector('.when-builder')) })
+  // While somebody writes, not when they leave the field: then the button that they press would move away.
+  document.addEventListener('input', e => { if (e.target.matches?.('.key-when [name=when]')) build(e.target.closest('.key-when').querySelector('.when-builder')) })
 }

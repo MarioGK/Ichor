@@ -1,0 +1,66 @@
+'use strict'
+// What a screen reader hears beside the open thread, which is in `reading.js`: the menu, the panel and other threads.
+{
+  const byId = id => document.getElementById(id)
+  if (byId('side')) {
+    // Two regions take turns, so that the same words twice are also heard twice.
+    const box = document.createElement('div')
+    box.id = 'spoken'
+    box.className = 'only-heard'
+    for (let i = 0; i < 2; i++) {
+      const one = document.createElement('div')
+      one.setAttribute('aria-live', 'polite')
+      one.setAttribute('aria-atomic', 'true')
+      box.append(one)
+    }
+    document.body.append(box)
+    let turn = 0
+    const waiting = []
+    noe.announce = words => {
+      waiting.push(words)
+      // What happens at the same moment is one sentence. A region that is filled too fast is not read.
+      if (waiting.length === 1) setTimeout(() => {
+        const [a, b] = turn++ % 2 ? [...box.children].reverse() : box.children
+        b.textContent = ''
+        a.textContent = waiting.splice(0).join('. ')
+      }, 100)
+    }
+
+    // --- The menu and the panel ---
+
+    const app = document.querySelector('.app')
+    const menuShown = () => matchMedia('(max-width: 860px)').matches ? app.classList.contains('side-open') : !document.documentElement.hasAttribute('data-side-hidden')
+    let menu = menuShown(), panel = !byId('panel').hidden
+    const menuChanged = new MutationObserver(() => {
+      if (menuShown() === menu) return
+      menu = !menu
+      noe.announce(menu ? 'Menu shown' : 'Menu hidden')
+    })
+    menuChanged.observe(app, { attributeFilter: ['class'] })
+    menuChanged.observe(document.documentElement, { attributeFilter: ['data-side-hidden'] })
+    addEventListener('noe-page', () => {
+      const now = !byId('panel').hidden
+      if (now !== panel) noe.announce(now ? 'Panel shown' : 'Panel hidden')
+      panel = now
+    })
+
+    // --- Other threads ---
+
+    const WORDS = { 'Needs you': 'Needs you', Failed: 'Failed', 'New answer': 'Finished' }
+    let known = null
+    function others() {
+      const now = new Map()
+      for (const a of document.querySelectorAll('#side a[href^="/t/"]')) {
+        const state = a.querySelector('.dot')?.getAttribute('aria-label')
+        if (state) now.set(a.getAttribute('href'), { state, title: a.querySelector('.name')?.textContent ?? '' })
+      }
+      for (const [url, t] of now) {
+        // A thread that comes into the menu with news is news too, but not what is there when the page opens.
+        if (known && url !== location.pathname && known.get(url)?.state !== t.state && WORDS[t.state]) noe.announce(`${WORDS[t.state]}: ${t.title}`)
+      }
+      known = new Map([...(known ?? []), ...now])
+    }
+    others()
+    new MutationObserver(others).observe(byId('side').parentElement, { childList: true, subtree: true })
+  }
+}

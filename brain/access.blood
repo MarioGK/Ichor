@@ -336,6 +336,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /put/**", "files.write", "Uploaded a file")
         rule("POST /attach/**", "threads.write")
         rule("POST /t", "threads.write", "Started a thread")
+        rule("POST /t/*/find", "threads.read")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
         rule("POST /t/*/stop", "threads.write", "Stopped a turn")
         rule("POST /t/*/rename", "threads.write", "Renamed a thread")

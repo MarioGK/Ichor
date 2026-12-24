@@ -182,6 +182,10 @@
   // The keys of a command that work somewhere, the last one first, as the brain wrote them.
   const keysOf = id => { read(); return rules.filter(r => r.command === id && r.when !== 'false').map(r => r.key) }
 
+  // The browser takes these for itself, unless Noe is installed as an app.
+  const TAKEN = ['mod+n', 'mod+t', 'mod+w', 'mod+shift+n', 'mod+shift+t', 'mod+shift+w', 'ctrl+tab', 'ctrl+shift+tab']
+  const best = id => { const all = keysOf(id); return (app ? null : all.find(k => !TAKEN.includes(k))) ?? all[0] }
+
   let chord = null, waiting = 0
   function hint(step) {
     clearTimeout(waiting)
@@ -201,6 +205,8 @@
   addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || HELD.includes(e.key) || e.getModifierState?.('AltGraph')) return
     if (e.target.closest?.('[data-catch-keys]')) return
+    // A part that is open right now, such as the list of recent threads, takes its keys first.
+    if (noe.early.some(f => f(e))) { e.preventDefault(); e.stopImmediatePropagation(); return }
     read()
     const have = names(e), typing = facts.editableFocus() || facts.terminalFocus() || facts.previewFocus()
     const open = document.querySelector(':popover-open, dialog[open]'), palette = facts.paletteOpen()
@@ -235,7 +241,7 @@
     read()
     const all = new Map()
     for (const [id, c] of acts) {
-      const keys = keysOf(id)
+      const keys = [...new Set([best(id), ...keysOf(id)])].filter(Boolean)
       if (!keys.length) continue
       for (const a of c.act.split(' or ')) {
         const name = /^(click|show):/.test(a) ? a.slice(a.indexOf(':') + 1) : a.startsWith('panel:') ? a.replace(':', '.') : { 'run:palette': 'palette.open', 'run:new': 'side.new' }[a]
@@ -268,10 +274,16 @@
   }
 
   noe.commands = functions
+  // A part of the main page that a script adds: now, and on each page that comes. `noe.js` has started the first page already.
+  noe.onMain = f => {
+    noe.features.main.push(f)
+    if (byId('main')) f(byId('main'), [])
+  }
+  noe.early = []
   noe.run = run
   noe.can = can
   noe.act = act
-  noe.keys = { of: keysOf, label, written, parse, condition, facts, mac, app, first: id => { read(); return rules.filter(r => r.command === id && r.steps.length === 1 && r.test()).map(r => r.steps[0]) }, fits }
+  noe.keys = { of: keysOf, best, label, written, parse, condition, facts, mac, app, first: id => { read(); return rules.filter(r => r.command === id && r.steps.length === 1 && r.test()).map(r => r.steps[0]) }, fits }
 
   // --- What the list calls `run:` ---
 
@@ -307,6 +319,5 @@
   }
   functions.thread = by => step('/t/', +by)
   functions.project = by => step('/p/', +by)
-  functions.jump = n => jump('/t/', +n)
   functions.projectJump = n => jump('/p/', +n)
 }

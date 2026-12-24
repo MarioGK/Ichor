@@ -24,6 +24,11 @@
     function tidy() {
       const list = matches()
       for (const el of list.querySelectorAll('[data-command]')) if (!noe.can(el.dataset.command)) el.remove()
+      // In a browser tab some keys never arrive, so another one of the command is shown when it has one.
+      for (const el of list.querySelectorAll('[data-command] kbd')) {
+        const keys = noe.keys.best(el.parentElement.dataset.command)
+        if (keys && keys !== el.dataset.keys) { el.dataset.keys = keys; el.textContent = noe.keys.label(keys) }
+      }
       for (const el of list.querySelectorAll('.matches-title')) if (!el.nextElementSibling || el.nextElementSibling.matches('.matches-title')) el.remove()
       results().forEach((el, i) => { el.id = 'match-' + i })
       mark(results()[0])

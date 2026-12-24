@@ -56,6 +56,22 @@ pub fn panel_toggle(mut h: http.HtmlBuf, q: Req) {
     kit.close(mut h, "a")
 }
 
+/// The edge that changes the width of the panel, with the mouse or the arrow keys. `web/moving.js` keeps the width.
+pub fn panel_edge(mut h: http.HtmlBuf) {
+    kit.elem(mut h, "div", [
+        ("id", "panel-edge"), ("role", "separator"), ("tabindex", "0"), ("data-c", "panel.resize"), ("aria-orientation", "vertical"), ("aria-label", "Width of the panel"),
+        ("aria-valuemin", "360"), ("aria-valuemax", "1600"), ("title", "Drag, or use the arrow keys"),
+    ], "")
+}
+
+/// Wide, and over the whole window.
+priv fn panel_sizes(mut h: http.HtmlBuf) {
+    kit.open(mut h, "span", [("class", "panel-sizes")])
+    kit.button(mut h, "panel.wide", "Wide panel", "wide", .Icon, .Here("noe.commands.panelWide()"))
+    kit.button(mut h, "panel.full", "Panel over the whole window", "full", .Icon, .Here("noe.commands.panelFull()"))
+    kit.close(mut h, "span")
+}
+
 /// The panel. `on` gets the topics that its tab listens to. Links in it start with `?panel=`, so they keep the page.
 pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
@@ -68,6 +84,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     }
     kit.div(mut h, "panel-head")
     kit.tabs(mut h, "panel", links, name)
+    panel_sizes(mut h)
     kit.end(mut h)
     kit.div(mut h, "panel-body")
     if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }

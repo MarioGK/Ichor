@@ -38,6 +38,8 @@ pub fn all_parts() -> Vec<str> {
         "projectx",
         "look",
         "keys",
+        "going",
+        "heard",
         "access",
         "fleet",
         "phone",
@@ -350,6 +352,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "look" => {
             b.feature("Appearance and language")
             let done = try look_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "going" => {
+            b.feature("Moving around with keys")
+            let done = try going_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "heard" => {
+            b.feature("Accessibility")
+            let done = try heard_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "keys" => {

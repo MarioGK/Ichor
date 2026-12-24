@@ -335,6 +335,7 @@ function terminals(root, later) {
 
 // --- The first page ---
 
+if (localStorage.getItem('noe-panel')) document.documentElement.style.setProperty('--panel', localStorage.getItem('noe-panel') + 'px')
 start('main')
 start('panel')
 mark()

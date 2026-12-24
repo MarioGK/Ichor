@@ -407,7 +407,10 @@ pub fn World.documents(w: World, collection: str) -> Vec<str> needs { Drive } fa
 }
 
 /// Writes threads into the database, for what would take days otherwise. The brain must not run meanwhile.
-pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } {
+pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } { w.write_talk(threads, [])? }
+
+/// The same with what was said in them.
+pub fn World.write_talk(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>) needs { Drive } fails { Fault } {
     let key = w.key()?
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
@@ -415,6 +418,8 @@ pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive }
                 try {
                     let table: store.Table<brain.Thread> = store.Table.new()
                     for t in threads { table.put(t.clone()) }
+                    let said: store.Table<brain.Item> = store.Table.new()
+                    for i in items { said.put(i.clone()) }
                     while store.Db.send()? > 0 {}
                 } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
             }

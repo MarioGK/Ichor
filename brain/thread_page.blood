@@ -26,7 +26,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     let group = if thread.is_empty() && w.workspace_of_group(q.asked("group")) == .Some(q.workspace.clone()) { q.asked("group") } else { "" }
     let slot = if group.is_empty() { project.clone() } else { group.clone() }
     kit.open(mut h, "form", [
-        ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("data-thread", thread.clone()), ("data-post", url.clone()),
+        ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
     h.raw("<div id=\"composer-notes\"></div>")
     if thread.is_empty() { h.raw("<div id=\"started-behind\"></div>") }
@@ -111,7 +111,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let t = w.threads.rows.get_cloned(id)?
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
-    kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll")])
+    kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
     h.safe(w.draw_turns(id, q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT)))
     w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
@@ -399,6 +399,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_mode(id, q.field("mode"), q.field("plan"))
             return .Done
         }
+        "find" => return .Data(std.json.encode(w.find_in_thread(id, text)))
         "steer" => w.steer(id, q.at(3))
         "unqueue" => w.unqueue(id, q.at(3))
         "rename" => {

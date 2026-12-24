@@ -42,7 +42,7 @@ pub struct Browser {
     /// The current step stopped Noe on purpose, so requests that fail are no mistake.
     priv offline: bool = false,
     /// Keys that are held down, as the protocol counts them.
-    priv held: u64 = 0,
+    pub held: u64 = 0,
 
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
@@ -784,6 +784,29 @@ priv fn Browser.mouse(mut b: Browser, at: Spot) needs { Drive } fails { Fault } 
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,$place}")?
 }
 
+/// What the system says about the person, for example `[("prefers-reduced-motion", "reduce")]`. An empty list ends it.
+pub fn Browser.media(mut b: Browser, features: Vec<(str, str)>) needs { Drive } fails { Fault } {
+    let list: Vec<str> = []
+    for f in features { list.push("{\"name\":\"${f.0}\",\"value\":\"${f.1}\"}") }
+    let _ = b.call("Emulation.setEmulatedMedia", "{\"features\":[${std.text.join(list, ",")}]}")?
+}
+
+/// Moves two fingers over a touchpad, in small pieces.
+pub fn Browser.wheel(mut b: Browser, x: i64, y: i64) needs { Drive } fails { Fault } {
+    b.drain()?
+    for _ in 0..8 {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${b.width / 2},\"y\":${b.height / 2},\"deltaX\":${x / 8},\"deltaY\":${y / 8}}")?
+    }
+}
+
+/// Moves a finger over the page itself, from one place to another.
+pub fn Browser.swipe_page(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
+    b.drain()?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$from,\"y\":400}]}")?
+    for i in 1..=6 { let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":${(from * (6 - i) + to * i) / 6},\"y\":400}]}")? }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+}
+
 /// Holds Control, Shift, Alt or Meta down until `release`. Every key in between has it.
 pub fn Browser.hold(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     b.drain()?
@@ -939,4 +962,20 @@ pub fn Browser.take_ledger(mut b: Browser) -> (Vec<(str, str)>, Vec<str>, Vec<st
     let unsent: Vec<str> = []
     for t in b.typed { unsent.push(t.control.clone()) }
     (seen, used, unsent)
+}
+
+/// Drags a control to the side by so many pixels.
+pub fn Browser.drag_by(mut b: Browser, control: str, x: i64) needs { Drive } fails { Fault } {
+    let from = b.reach(control, "")?
+    b.begin(control, "")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=6 {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + x.to_f64() * i.to_f64() / 6.0},\"y\":${from.y}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${from.x + x.to_f64()},\"y\":${from.y}}")?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
+    b.settle()?
+    b.check()?
 }

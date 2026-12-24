@@ -20,6 +20,7 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     reading_switch(mut h, "broadcast", "Hide private details", "Blurs email addresses, IP addresses and keys while you share your screen. What you send and copy stays as it is.")
     kit.close(mut h, "form")
     kit.end(mut h)
+    keyboard_help(mut h)
     h.raw("</div></div>")
     Page { title: "Reading", main: h.finish() }
 }

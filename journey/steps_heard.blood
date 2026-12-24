@@ -1,0 +1,159 @@
+/// Accessibility: focus, lists, what a screen reader hears, contrast, motion, directions and translated pages.
+namespace journey
+
+pub fn heard_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Threads to go through")?
+    b.enter(w)?
+    going_seed(mut b, mut w)?
+    b.end_feature(.Ok(()))
+    // Everything is on the page at once here, because no model runs.
+    b.patience_ms = 9_000
+
+    b.feature("Skip link")
+    let skip = try heard_skip(mut b, w)
+    b.end_feature(move skip)
+
+    b.feature("Areas")
+    let areas = try heard_areas(mut b, w)
+    b.end_feature(move areas)
+
+    b.feature("The menu")
+    let menu = try heard_menu(mut b, w)
+    b.end_feature(move menu)
+
+    b.feature("Swiping")
+    let swipe = try heard_swipe(mut b, w)
+    b.end_feature(move swipe)
+
+    b.feature("Colors, motion and directions")
+    let colors = try heard_colors(mut b, w)
+    b.end_feature(move colors)
+
+    b.feature("Translated pages")
+    let translated = try heard_translated(mut b, w)
+    b.end_feature(move translated)
+}
+
+priv fn heard_skip(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The first link leads to the content")?
+    b.open("${w.origin}/t/th_talk_02")?
+    b.wait_for("begin before everything", "(b => (b.tabIndex = -1, b.focus(), b.removeAttribute('tabindex'), !document.activeElement.closest('main')))(document.body)")?
+    b.press("Tab")?
+    b.wait_for("the first stop is the link", "document.activeElement.dataset.c === 'skip' && document.activeElement.getBoundingClientRect().top > 0")?
+    b.click_for("skip", .Any)?
+    b.wait_for("the focus is in the content", "document.activeElement.id === 'main' && location.pathname === '/t/th_talk_02'")?
+    b.proves("old.nav.skip-link")
+}
+
+priv fn heard_areas(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("F6 goes around the areas, and each one gives the focus back to its last control")?
+    b.open("${w.origin}/t/th_talk_02?panel=missions")?
+    b.wait_for("begin in the message", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.effort\"]'))")?
+    b.press("F6")?
+    b.wait_for("the panel", "document.querySelector('#panel').contains(document.activeElement)")?
+    b.press("F6")?
+    b.wait_for("the menu, on the open thread", "document.activeElement.matches('#side [aria-current=page]')")?
+    b.press("Control+F6")?
+    b.wait_for("the conversation", "document.activeElement.id === 'scroll' && document.activeElement.getAttribute('role') === 'region'")?
+    b.press("F6")?
+    b.wait_for("the message, where the focus was last", "document.activeElement.dataset.c === 'composer.effort'")?
+    b.press("Shift+F6")?
+    b.wait_for("back to the conversation", "document.activeElement.id === 'scroll'")?
+    b.press("Control+Shift+F6")?
+    b.wait_for("back to the menu", "document.querySelector('#side').contains(document.activeElement)")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("in the message again", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"composer.text\"]'))")?
+    b.press("F6")?
+    b.wait_for("a closed panel is left out", "document.querySelector('#side').contains(document.activeElement)")?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("in the content", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.email\"]'))")?
+    b.press("Shift+F6")?
+    b.wait_for("the list of pages", "document.activeElement.dataset.c === 'settings.people'")?
+    b.press("F6")?
+    b.wait_for("the content, where it was", "document.activeElement.dataset.c === 'settings.email'")?
+    b.proves("t3.a11y.focus-areas")
+}
+
+priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The menu can be hidden, says so, and stays hidden")?
+    b.open("${w.origin}/t/th_talk_02")?
+    b.press("Control+b")?
+    b.wait_for("no menu", "!document.querySelector('#side').getClientRects().length")?
+    b.wait_for("it is said", was_heard("Menu hidden"))?
+    b.look("heard-no-menu")?
+    b.open("${w.origin}/t/th_talk_03")?
+    b.wait_for("still hidden after a new load", "!document.querySelector('#side').getClientRects().length")?
+    b.press("Control+b")?
+    b.wait_for("the menu", "document.querySelector('#side').getClientRects().length === 1")?
+    b.wait_for("it is said too", was_heard("Menu shown"))?
+    b.press("Control+b")?
+    b.wait_for("the other region has the same words", "(a => a.filter(e => e.textContent === 'Menu hidden').length === 1)([...document.querySelectorAll('#spoken [aria-live=polite]')])")?
+    b.click_for("side.open", .Any)?
+    b.wait_for("the button brings it back", "document.querySelector('#side').getClientRects().length === 1")?
+    b.proves("t3.keys.sidebar-toggle")
+    b.proves("old.nav.sidebar-toggle")
+    b.proves("t3.a11y.announce-sidebar")
+}
+
+priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("On a phone a swipe from the edge brings the menu, and another one takes it away")?
+    b.size(390, 844)?
+    b.swipe_page(6, 260)?
+    b.wait_for("the menu is there", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
+    b.swipe_page(300, 60)?
+    b.wait_for("the menu is gone", "!document.querySelector('.side-open')")?
+    b.swipe_page(200, 380)?
+    b.wait_for("not from the middle", "!document.querySelector('.side-open')")?
+    b.size(1280, 800)?
+    b.proves("old.nav.swipe")
+}
+
+priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Colors of the system, less motion, and languages from right to left")?
+    b.media([("prefers-reduced-motion", "reduce")])?
+    b.open("${w.origin}/t/th_talk_02")?
+    b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e)))")?
+    b.proves("t3.a11y.reduced-motion")
+    b.media([("forced-colors", "active")])?
+    b.wait_for("the colors of the system are on", "matchMedia('(forced-colors: active)').matches")?
+    b.wait_for("a dot has an edge, and the open thread a frame", "[...document.querySelectorAll('#side .dot')].every(e => getComputedStyle(e).borderTopStyle === 'solid') && getComputedStyle(document.querySelector('#side [aria-current=page]')).outlineStyle === 'solid'")?
+    let _ = b.shot("heard-contrast")?
+    b.media([])?
+    b.proves("t3.a11y.forced-colors")
+    b.fill("composer.text", "שלום עולם\n\n    code stays\n\nplain words")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("שלום עולם", "#turns .mine")?
+    b.wait_for("each paragraph has its own direction", """
+        (all => { const side = e => { const r = new Range(); r.selectNodeContents(e); const t = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return Math.abs(b.right - t.right) < 2 && t.left - b.left > 20 ? 'right' : 'left' }
+          return side(all[0]) === 'right' && side(all.at(-1)) === 'left' })([...[...document.querySelectorAll('#turns .mine')].at(-1).querySelectorAll('.md > p')])
+        """)?
+    b.wait_for("code goes from left to right", "getComputedStyle([...document.querySelectorAll('#turns .mine')].at(-1).querySelector('pre')).direction === 'ltr'")?
+    b.wait_for("the message field too", "getComputedStyle(document.querySelector('[data-c=\"composer.text\"]')).unicodeBidi === 'plaintext'")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.proves("t3.a11y.text-direction")
+}
+
+priv fn heard_translated(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A page that the browser translated goes on")?
+    b.wait_for("every text is in an element of the translator", """
+        (() => { const walk = document.createTreeWalker(document.querySelector('.app'), NodeFilter.SHOW_TEXT), all = []
+          while (walk.nextNode()) if (walk.currentNode.data.trim() && !walk.currentNode.parentElement.closest('textarea, option')) all.push(walk.currentNode)
+          for (const t of all) { const f = document.createElement('font'); f.append(document.createElement('font')); f.firstChild.textContent = t.data.toUpperCase(); t.replaceWith(f) }
+          return all.length > 20 })()
+        """)?
+    b.fill("composer.text", "Words after the translation")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Words after the translation", "#turns .mine")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.gone("Waiting for a server", "#head")?
+    b.click_for("thread.menu", .Any)?
+    b.click_for("thread.rename", .Any)?
+    b.fill("rename.title", "A new name")?
+    b.click_for("rename.save", .Sends("/rename"))?
+    b.see("A new name", "#head .title")?
+    b.see("A new name", "side.thread")?
+    b.proves("t3.a11y.page-translation")
+}
+
+/// Whether a screen reader got these words just now.
+pub fn was_heard(words: str) -> str { "document.querySelector('#spoken').textContent.includes(${std.json.encode(words)})" }

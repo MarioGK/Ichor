@@ -24,6 +24,8 @@ pub fn Browser.say(mut b: Browser, line: str) needs { std.sys.Stdio } {
 
 pub fn Browser.feature(mut b: Browser, name: str) needs { Drive } {
     b.report.feature = name.clone()
+    // A step that failed may have left a key down.
+    b.held = 0
     b.report.step = ""
     b.say(name)
 }

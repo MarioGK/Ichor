@@ -13,7 +13,7 @@ pub fn settings_pages() -> Vec<(str, str)> {
 
 /// A page of Settings calls this first thing inside its `wrap`, with its own name.
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.div(mut h, "settings-nav")
+    kit.open(mut h, "div", [("class", "settings-nav"), ("role", "region"), ("aria-label", "Pages of Settings")])
     kit.tabs(mut h, "settings", settings_pages(), tab)
     kit.end(mut h)
 }

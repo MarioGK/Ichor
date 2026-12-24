@@ -1,0 +1,32 @@
+/// Keyboard and screen readers: the help on Settings, Reading, and finding in a thread. See `web/moving.js` and `web/heard.js`.
+namespace brain
+
+/// The keys that belong to no command, on the page Reading.
+pub fn keyboard_help(mut h: http.HtmlBuf) {
+    kit.card(mut h, "With the keyboard", "")
+    kit.open(mut h, "ul", [("class", "key-help")])
+    for line in [
+        ("f6", "goes to the next area: menu, conversation, message, panel. With Shift it goes back"), ("mod+f6", "does the same in browsers that keep F6 for themselves"),
+        ("arrowdown", "and ↑ move in the menu, Enter opens, → and ← open and close a group"), ("f2", "gives the thread in the menu another name"), ("shift+f10", "opens its menu"), ("?", "lists all shortcuts"),
+    ] {
+        h.raw("<li>")
+        draw_keys(mut h, line.0)
+        kit.elem(mut h, "span", [], line.1)
+        h.raw("</li>")
+    }
+    kit.close(mut h, "ul")
+    kit.end(mut h)
+}
+
+/// `POST /t/<thread>/find`: the messages of a thread that have a text, in order, also those that are not on the page.
+pub fn World.find_in_thread(w: World, thread: str, text: str) -> Vec<str> {
+    let term = plain_text(text.trim())
+    let out: Vec<str> = []
+    if term.is_empty() { return out }
+    for id in w.shown_items(thread) {
+        let .Some(i) = w.items.find(id) else { continue }
+        let said = match i.kind { .Text | .Plan | .Failure | .Notice => true, _ => false }
+        if said && plain_text(i.text).contains(term) { out.push(id.clone()) }
+    }
+    out
+}
