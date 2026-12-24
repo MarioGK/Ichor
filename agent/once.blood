@@ -8,27 +8,19 @@ namespace agent
 /// Starts `noe-agent once` and does not wait for it.
 priv const BESIDE: str = "exec 3<&0; \"$$1\" once --path \"$$2\" <&3 3<&- >/dev/null 2>&1 &"
 
-/// Offers the values and says where they are. A name that begins with `op:` has a reference for 1Password as its value.
+/// Offers the values and says where they are.
 pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let program = std.sys.Process.self_path() catch { _ => return wire.Called { text: "The server could not offer the values.", failed: true } }
     let text = "The person gave you what you asked for. Each path can be read once, inside of the command that needs it. Never print a value.\n"
     for p in given {
-        let from = p.name.starts_with("op:")
-        let name = if from { p.name[3..p.name.len()].clone() } else { p.name.clone() }
-        let value = p.value.clone()
-        if from {
-            value = match from_op(p.value) {
-                .Some(v) => v.clone()
-                .None => return wire.Called { text: "1Password on this server could not read the reference for $name. Tell the person that the program op has to be installed and signed in there, or ask again.", failed: true }
-            }
-        }
+        let name = p.name.clone()
         let .Some(path) = make_pipe() else { return wire.Called { text: "The server could not make a place for $name.", failed: true } }
         let c = std.sys.command("sh")
         c.args = ["-c", BESIDE, "sh", program.clone(), path.clone()]
         c.timeout_ns = 10_000_000_000
         let ok: bool = try {
             let child = std.sys.spawn_stdin(c)?
-            let wrote = try child.write_all(std.bytes.of_str(value).view_of())
+            let wrote = try child.write_all(std.bytes.of_str(p.value).view_of())
             let end = child.close()?
             wrote.is_ok() && end.status is .Code { code: 0 }
         } catch { std.sys.IoError { .. } => false }
@@ -36,15 +28,6 @@ pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process,
         text.push("- $name: $path\n")
     }
     wire.Called { text }
-}
-
-/// Reads a reference once.
-priv fn from_op(reference: str) -> Option<str> needs { std.sys.Process } {
-    let c = std.sys.command("op")
-    c.args = ["read", "--no-newline", reference.clone()]
-    c.timeout_ns = 60_000_000_000
-    let out = (try std.sys.Process.run_status(c)).ok()?
-    if out.status is .Code { code: 0 } { .Some(out.stdout.clone()) } else { .None }
 }
 
 /// A new pipe for this user only. `mkfifo` refuses a name that is taken.

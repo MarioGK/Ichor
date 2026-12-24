@@ -4,7 +4,7 @@
 namespace brain
 
 /// A form that waits for a person. The key in it is only in memory.
-pub struct HeldForm { pub q: Req, pub at: u64 }
+pub struct HeldForm { pub q: Req, pub at: u64, pub proof: bool = false }
 
 priv const HELD_MS: u64 = 600_000
 
@@ -108,7 +108,7 @@ pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q
     let held: Option<HeldForm> = .None
     let keys: Vec<wire.Found> = []
     world.with_mutex { mut w =>
-        if w.held_forms.get_cloned(word) is .Some(f) && f.q.user == q.user {
+        if w.held_forms.get_cloned(word) is .Some(f) && !f.proof && f.q.session == q.session && f.q.workspace == q.workspace && f.at + HELD_MS > now() {
             keys = w.keys_of(f.q)
             held = .Some(f)
         }
@@ -125,7 +125,7 @@ pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q
     }
     let reply: Reply = .Done
     world.with_mutex { mut w =>
-        let _ = w.held_forms.remove(word)
+        if w.held_forms.remove(word).is_none() || w.refusal(form.q, true).is_some() { reply = .Missing; return }
         reply = w.go_on_without(form.q, keys, keep)
     }
     reply
@@ -150,10 +150,17 @@ priv fn pasted_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str
     let value = q.field("value").trim().clone()
     let name = match secret_name(q.field("name")) { .Ok(n) => n.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
     if value.len() < 4 { return .Data(std.json.encode(Pasted { error: "The value needs at least 4 characters." })) }
+    if value.len() > 16_384 { return .Data(std.json.encode(Pasted { error: "The value is too long." })) }
     let sealed = match seal(key_file, value) { .Ok(s) => s.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
     world.with_mutex { mut w =>
-        let bot = match w.threads.find(q.field("thread")) { .Some(t) => t.bot.clone(), .None => q.field("bot") }
-        if !bot.is_empty() && !w.fits(q, bot, "") { bot = "" }
+        if w.refusal(q, true) is .Some(why) { out.error = why.clone(); return }
+        let bot = q.field("bot")
+        if !q.field("thread").is_empty() {
+            let .Some(t) = w.threads.find(q.field("thread")) else { out.error = "This conversation is unavailable."; return }
+            if t.workspace != q.workspace { out.error = "This conversation is unavailable."; return }
+            bot = t.bot.clone()
+        }
+        if !w.fits(q, bot, "") { out.error = "This bot is unavailable."; return }
         if w.other_value(name, bot, q.workspace, value) || w.other_value(name, "", q.workspace, value) { out.error = "The vault has another value with the name $name. Choose another name." }
         else { w.keep_secret(name, bot, "From a message", value, sealed, q.workspace) }
     }

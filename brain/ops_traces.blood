@@ -35,7 +35,7 @@ pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs 
     let input: u64 = 0
     for field in q.sent { input += field.0.len() + field.1.len() }
     let output: u64 = match reply { .Data(text) => text.len(), .Draw(text) => text.len(), .Say(text) => text.len(), _ => 0 }
-    let error = match reply { .Wrong { .. } => "Form rejected", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
+    let error = match reply { .Wrong { .. } => "Form rejected", .ApiError { code, .. } => "HTTP $code", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
     let at = now()
     if !rule.words.is_empty() { w.usage_record(q.session, "", rule.words, "${at - std.num.min(at, began)} ms") }
     let host = if q.at(0) == "settings" && (q.at(1) == "diagnostics" || q.at(1) == "exports") && w.hosts.has(q.at(2)) { q.at(2) } else { "" }

@@ -84,7 +84,9 @@ priv fn World.api_do(mut w: World, q: Req, name: str, args: str, way: str) -> Re
 /// The lines for `access_rules`, so that the rights of an operation are looked up where all others are.
 pub fn api_rules() -> Vec<AccessRule> {
     let out: Vec<AccessRule> = []
-    for op in api_ops() { out.push(AccessRule { post: true, path: ["api", op.name.clone()], right: op.right.clone(), words: op.words.clone() }) }
+    for op in api_ops() {
+        out.push(AccessRule { post: true, path: ["api", op.name.clone()], right: op.right.clone(), words: op.words.clone(), asks: op.name == "resolve_effect" })
+    }
     out
 }
 
@@ -127,6 +129,7 @@ pub fn World.api_run(mut w: World, asked: Req, name: str, args: str, way: str) -
         if !op.words.is_empty() { w.audit_note(q, op.words, w.api_target(given), "Refused: ${short(why, 160)}", true) }
         return .Err(.Refused(why))
     }
+    if w.needs_proof(q) { return .Err(.Refused("Confirm this change in Noe.")) }
     let strange = unknown_args(op, given)
     if !strange.is_empty() { return .Err(.Wrong("$name has no argument named ${short(strange, 60)}. ${args_words(op)}")) }
     if !op.words.is_empty() {
@@ -312,13 +315,15 @@ pub fn api_call(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, req: http
         let list: Vec<str> = []
         let denied: Option<str> = .None
         world.with_mutex { mut w =>
-            denied = w.refusal(q, post)
+            let list_request = Req { workspace: w.place_for(q.session, q.user, q.workspace) ?? "", ..q.clone() }
+            denied = w.refusal(list_request, post)
             if denied.is_none() { for op in w.api { list.push("{\"right\":${std.json.encode(op.right)},\"reads\":${op.words.is_empty()},\"operation\":${op.entry}}") } }
         }
         if denied is .Some(why) { return .Reply(api_error(403, "refused", why)) }
         return .Reply(api_json(200, "[${std.text.join(list, ",")}]"))
     }
     if name == "threads" && q.at(3) == "mcp" { return if post { mcp_thread_call(world, q, q.at(2), std.bytes.to_str(req.body_bytes()) ?? "", conn) } else { .Reply(http.Response.status(405)) } }
+    if q.path.len() != 2 { return .Reply(api_error(403, "refused", "This address has no access rule.")) }
     let found: Option<ApiOp> = .None
     world.with_mutex { mut w => found = w.api_named(name) }
     let .Some(op) = found else { return .Reply(api_error(404, "missing", "There is no operation named ${short(name, 60)}. GET /api lists them.")) }
@@ -334,7 +339,7 @@ pub fn api_call(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, req: http
         if !key.is_empty() && post && !op.words.is_empty() {
             let principal = q.clone()
             let given = std.json.Value.parse(wait.args) ?? .Null
-            if w.api_settle(mut principal, given).is_ok() && w.refusal(principal, true).is_none() {
+            if w.api_settle(mut principal, given).is_ok() && w.refusal(principal, true).is_none() && !w.needs_proof(principal) {
                 id = api_retry_key(principal, key, wait.args)
                 if w.api_known(q.session, id) is .Some(old) {
                     answer = .Some(api_json(old.0, old.1))
@@ -420,6 +425,7 @@ pub fn api_reply(reply: Reply) -> http.Response {
         .Draw(html) => api_json(200, "{\"ok\":true,\"html\":${std.json.encode(html)}}")
         .Data(json) => api_json(200, "{\"ok\":true,\"data\":$json}")
         .Wrong { message, .. } => api_error(422, "wrong", message)
+        .ApiError { code, message } => api_error(code, "wrong", message)
         .Missing => api_error(404, "missing", "There is nothing like that.")
         .Refused(why) => api_error(403, "refused", why)
     }

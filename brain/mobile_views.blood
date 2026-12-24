@@ -190,8 +190,7 @@ pub struct ToolOverridesReq {
 }
 
 /// Applies JSON per-thread overrides: `{"servers":{"name_or_id":true|false|null},"skills":{"name_or_id":true|false|null}}`.
-pub fn World.apply_thread_tool_overrides(mut w: World, t: Thread, raw: str) needs { Change } {
-    let req = std.json.decode<ToolOverridesReq>(raw) ?? ToolOverridesReq {}
+pub fn World.apply_thread_tool_overrides(mut w: World, t: Thread, req: ToolOverridesReq) needs { Change } {
     req.servers.for_each({ k, v =>
         let target = ""
         for c in w.connections.rows.values() {

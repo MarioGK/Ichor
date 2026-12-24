@@ -138,6 +138,10 @@ Three hands write there, and they never write at the same time:
 - **Values of the vault** are replaced in every commit of a bot, whoever asks for it.
 - A bot could still get around the hook of its repository on purpose, for example with `git commit --no-verify`.
 
+### The key of the vault
+
+`vault/key` in the folder of the brain is a link to the key of the machine, or a newer key that Noe made there (`vault_key.blood`). A change encrypts every value again, and the key from before stays beside it as `key.old` for a week. A new kind of sealed text needs a line in `World.sealed_texts` and in `World.reseal`, or it cannot be read after that week.
+
 ## A message for a running turn
 
 The agent hands it to the program of the provider and answers when the model has it. Claude Code repeats the message, Codex and Antigravity answer the request, and OpenCode runs as a private server that takes it before the next step of the model. When the turn ends first, the agent says so. After a turn that ended by itself, the message starts the next one. After a turn that a person stopped, it goes along with the next message.
@@ -502,7 +506,7 @@ Every address needs a session, the token of a server or the token of a running t
 | Address | Answers with |
 |---|---|
 | any page | the sign-in page, with status 401 |
-| `/auth/login`, `/auth/callback` | the two steps of signing in |
+| `/auth/login?to=`, `/auth/callback` | the two steps of signing in |
 | `/pair`, `/pair/look`, `/pair/use` | the page for a link, what a code is for, and a session for a code that works once. At most 2 kB are read, and ten wrong codes a minute from one address |
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
@@ -518,18 +522,27 @@ Every address needs a session, the token of a server or the token of a running t
 - Signing out, taking a person off the list or removing a server also ends their live updates.
 - Text from models, files and Git is escaped. The screen of a terminal is HTML from a server, so `kit/screen.blood` lets only the tags of a screen through.
 
+### Local network access
+
+On a local HTTP installation, the owner can open **Settings → Devices → Network access**. Confirming the change restarts the web listener on all IPv4 interfaces or on loopback. The address appears there. HTTP is unencrypted; use a trusted network. The installation options `--lan` and `--host <IPv4 address>` fix the listening address at startup. A public installation keeps its loopback listener behind the HTTPS proxy.
+
+For a computer already connected to a tailnet, the same page offers Tailscale HTTPS on port 443 or another free port. It checks the MagicDNS name and the existing Serve routes before changing anything. Disabling HTTPS removes the matching root route only. The journey requires its own signed-in daemon and never uses the host's default socket.
+
 ### Who may do what
 
-`brain/access.blood` decides it, and nothing else does. `web.blood` asks `World.refusal` once for every page and every change, before it looks at the body, and `World.act` asks again before it changes something.
+`brain/access.blood` decides who may use each address. `before_session` lists the protocol routes, methods and path lengths that can run before browser sign-in. Agents, hooks, pairing and OAuth still check their own credentials. For signed-in pages and changes, `web.blood` asks `World.refusal` after choosing the workspace. `World.act` checks again before making a change, including when a form resumes after a password prompt.
 
 - A person has a role in each workspace: viewer, collaborator or owner (`members`). People from before there were roles are collaborators.
 - A session is a browser with a cookie, or a program with a token (`Authorization: Bearer noe_...`). It can be limited to some rights, to workspaces, and to one thread. It never may more than its person, and what it signs in never may more than itself.
-- `access_rules` names the right for each kind of address, and `topic_right` the one for each live topic. **A new address or topic needs a line there.** Without one only an owner of everything gets through, in a session without limits.
+- `access_rules` names the right for each kind of address, `topic_right` for each live topic, and `tool_right` for each built-in model tool. **Without a matching rule everyone is refused.** Tools from an MCP server must appear in the current list of enabled tools for the thread. The server checks again at call time.
+- The JSON API, CLI and outside MCP clients share the operations in `api_ops`. `api_rules` adds their rights to `access_rules`, and `World.api_run` checks each operation in the workspace of its target. A request to `/api/do/` uses the rules of the page it names. The short tool list searches the caller's allowed tools and checks the selected name before execution.
 - The page gets the same rules when some right is missing, and `web/access.js` turns off what the brain would refuse. That is only for people: the brain decides.
 - When a role changes, a session ends or a person leaves, the open pages of that person load again or stop at once (`cut_off`).
 - For another way into Noe use `World.open_session` (it returns the word once and keeps only its SHA-256), `World.session_with`, `World.rights_in` and `World.close_session`. A session lives for `days` after its last use, and `ends` limits it in any case.
 
 Links are in `pairing.blood`: for another device (ten minutes), as an invitation with a role (1 to 72 hours), and `noe-brain link` on the machine of the brain, which signs the owner in. The code stands behind `#`, so no server and no log gets it, and Noe keeps only its SHA-256. Somebody who joins with an invitation and proved no email address gets a name that never can be the address of another person.
+
+A few changes ask who is there (`step_up.blood`): a rule with `.asking()`, and making somebody an owner. The person needs a password for sensitive actions, or must have signed in less than ten minutes ago. The form waits in memory and goes on afterwards.
 
 Every change is in the audit log (`audit.blood`), also a refused one. The words come from the rule of the address. The log never has a value of the vault.
 

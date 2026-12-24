@@ -3,16 +3,16 @@ old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the toke
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
 old.access.change-role	proven	Change the role of a member	Owner sets another role (HTTP only, no page).
 old.access.choose-workspace	open	Choose a workspace after sign-in	/auth/workspaces lists the workspaces of the account and opens one. The browser remembers it for the next sign-in.
-old.access.first-owner	open	Create the first owner account	/auth/setup shows once while no user exists: handle 2 to 32 characters and password of at least 9. It makes the administrator and the first workspace. Afterwards the address answers 404.
+old.access.first-owner	proven	Create the first owner account	/auth/setup shows once while no user exists: handle 2 to 32 characters and password of at least 9. It makes the administrator and the first workspace. Afterwards the address answers 404.
 old.access.invite	proven	Invite a person with a role	Owner makes an invitation token for a role, valid 1 to 72 hours (default 24). The token is shown once. In the web only pending invitations are listed; creating is HTTP or CLI.
-old.access.login	open	Sign in and sign out	Handle and password open a session cookie for this device (HttpOnly, SameSite Strict). Wrong data answers 401, too many tries 429. Sign out revokes the session. The page returns to the address asked for.
+old.access.login	proven	Sign in and sign out	Handle and password open a session cookie for this device (HttpOnly, SameSite Strict). Wrong data answers 401, too many tries 429. Sign out revokes the session. The page returns to the address asked for.
 old.access.members-list	proven	List of members with role	Settings shows each person with name, handle and role, and pending invitations with who invited them. Searchable.
 old.access.presence	dead	See who is online or typing	HTTP and stream events tell who has a thread open (3 minutes) and who types (6 seconds).
 old.access.remove-member	proven	Remove a member	Owner removes a person; their access ends at once.
 old.access.revoke-invite	proven	Revoke a pending invitation	Owner takes back an invitation before it is used (HTTP /cmd/workspace/invites/{id}/revoke).
 old.access.roles	proven	Roles owner, collaborator and viewer	Each member has one role per workspace. Viewer reads only: no messages, no terminal input, no Git action. Collaborator writes. Owner also manages accounts, secrets, members, servers. Checked again on every command.
 old.access.sessions	proven	Revoke one session of a device	A person ends one of their sessions by id (HTTP /cmd/sessions/{id}/revoke).
-old.access.show-password	open	Show or hide the password	A button in the password field toggles its text.
+old.access.show-password	proven	Show or hide the password	A button in the password field toggles its text.
 old.access.step-up	open	Ask for the password again	Sensitive actions such as unfreeze, key rotation, approving an event handler and resolving effects need a password entered in the last 10 minutes. /auth/step-up asks for it.
 old.agents.children	proven	Links to the sub-agents	An agent page links to each of its sub-agents with their state.
 old.agents.filter	proven	Filter agents by text	From 7 agents on a field filters by title, project and activity.
@@ -381,9 +381,9 @@ old.voice.dictate	open	Speak a message	Microphone button with live level, time, 
 old.voice.model-audio	open	Send the recording to the model	When the model understands audio it gets the recording itself; it can be played in the chat.
 old.voice.order	open	Choose the way of recognition	Automatic or one of the three, for this browser.
 old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address that speaks like OpenAI, set with NOE_STT_PROXY_URL; Settings tests it with the time it took.
-old.workspace.cards	open	Workspaces with members and projects	Cards with the number of members and projects and your role.
+old.workspace.cards	proven	Workspaces with members and projects	Cards with the number of members and projects and your role.
 old.workspace.create	open	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
-old.workspace.rename	open	Rename a workspace	Settings, General (HTTP).
+old.workspace.rename	proven	Rename a workspace	Settings, General (HTTP).
 t3.a11y.announce-background-threads	proven	Screen reader hears other threads	When another thread needs an answer, fails or finishes, a live region says '<state>: <title>' without moving the focus.
 t3.a11y.announce-open-thread	proven	Screen reader hears the open thread	A polite live region tells the state of the open thread. Setting with three levels, default Status only: Status only says when a turn starts, needs the person and ends; Status and messages adds what the agent writes before its last message; Everything adds each step. Kept per device.
 t3.a11y.announce-sidebar	proven	Screen reader hears panels open and close	Showing or hiding the sidebar is announced ('Sidebar shown', 'Sidebar hidden'). Two alternating live regions, so the same text twice is heard twice.
@@ -1448,18 +1448,18 @@ t3.scroll.older	proven	Older turns load on demand	Long threads open with the new
 t3.scroll.restore	proven	Threads open where you left them	Each thread remembers its reading position. Setting: open at your last message instead of the end.
 t3.scroll.to-end	proven	Button to the end	Away from the end a button 'Scroll to end' shows, with what waits there, such as a question or running work.
 t3.scroll.unread-line	proven	Mark where new messages start	Opening a thread marks its result as seen; this can be turned back to unread.
-t3.secret-providers.connect	open	Connect 1Password	Add provider with name and account; needs the op command on the server. Also with a service account or a Connect server. Removing it clears the fields that used it.
-t3.secret-providers.reference	open	Use a reference instead of a value	Every secret field takes a value or op://vault/item/field, with a check button; read at the moment of use, never stored.
+t3.secret-providers.connect	dropped	Connect 1Password	Add provider with name and account; needs the op command on the server. Also with a service account or a Connect server. Removing it clears the fields that used it.
+t3.secret-providers.reference	dropped	Use a reference instead of a value	Every secret field takes a value or op://vault/item/field, with a check button; read at the moment of use, never stored.
 t3.secret.add	proven	Add a secret to the draft	/secret or the attach menu asks for a value and a name. The message only carries the name, and the agent gets a file or reference.
 t3.secret.pasted-key	proven	A pasted key is noticed before sending	Keys in pasted text become chips in the composer: Secure key, Secure all, Paste as is, Rename or Remove. Sending waits for the decision and a double name is refused.
 t3.secret.request-card	proven	Agent asks for a secret	request_secret shows a card with label, reason and hidden field; Save, Decline, Show value and an optional link. The agent only gets a one-use reference or file, with a time limit up to one hour.
 t3.secret.request-fields	proven	Several values in one request	A request can have up to 8 named fields, each hidden or visible and optional or required.
-t3.secret.request-reference	open	Answer with a reference to a password manager	Instead of a value a person gives a 1Password reference that the server reads once.
+t3.secret.request-reference	dropped	Answer with a reference to a password manager	Instead of a value a person gives a 1Password reference that the server reads once.
 t3.secrets.mask-output	open	Secrets removed from output	Values of requests are never written into the conversation.
-t3.secrets.onepassword	open	Connect 1Password	Settings, Secrets, Add provider: a name and account (shorthand, address or id). Values are read with the program op on the server when needed, within 45 seconds; locked is said, and Refresh tries again. Removing it clears the fields that use it.
-t3.secrets.onepassword-headless	open	1Password without a desktop	OP_SERVICE_ACCOUNT_TOKEN or OP_CONNECT_HOST with OP_CONNECT_TOKEN in the environment of the server.
+t3.secrets.onepassword	dropped	Connect 1Password	Settings, Secrets, Add provider: a name and account (shorthand, address or id). Values are read with the program op on the server when needed, within 45 seconds; locked is said, and Refresh tries again. Removing it clears the fields that use it.
+t3.secrets.onepassword-headless	dropped	1Password without a desktop	OP_SERVICE_ACCOUNT_TOKEN or OP_CONNECT_HOST with OP_CONNECT_TOKEN in the environment of the server.
 t3.secrets.paste-detect	open	Pasted keys become chips	Pasting lines with keys (alone or NAME=value) shows chips to view, rename, remove, secure one or all, or paste as it is; Ctrl+Shift+V skips it. Public names such as VITE_* are left alone.
-t3.secrets.reference-picker	open	Reference instead of a value	Every credential field has a source menu: Value, or a provider with op://vault/item/field, and a check button that says whether it resolves.
+t3.secrets.reference-picker	dropped	Reference instead of a value	Every credential field has a source menu: Value, or a provider with op://vault/item/field, and a check button that says whether it resolves.
 t3.secrets.request-card	open	Agent asks for a secret in a card	A private card in the thread with title, reason, optional link button and placeholder; Save securely or Decline. The value never enters the conversation. Ends after 10 minutes (1 second to 1 hour), and the agent is told what to do next.
 t3.secrets.request-fields	open	Several values in one card	Up to 8 named fields, each secret or readable, some optional, for example email and password.
 t3.secrets.request-in-turn	open	Use the secret in the same turn	The agent waits for the card and goes on in the same turn, with a one-use reference for a T3 tool or a private file for a command (deleted after 24 hours).

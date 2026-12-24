@@ -20,7 +20,9 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.fill("workspaces.name", "Home port")?
     b.click_for("workspaces.rename", .Text("Home port"))?
     b.see("Home port", "side.workspace")?
-    b.see("1 project")?
+    b.see("1 person, 0 bots, 1 project")?
+    b.see("You are an owner")?
+    b.proves("old.workspace.cards")
     b.click_for("workspaces.new", .Text("Create workspace"))?
     b.look("workspace-new")?
     b.click_for("new-workspace.close", .Gone("Create workspace"))?
@@ -30,6 +32,8 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.fill("workspace-new.name", "Lighthouse")?
     b.click_for("workspace-new.save", .Page("/settings/accounts"))?
     b.see("Lighthouse", "side.workspace")?
+
+    b.proves("old.workspace.rename")
 
     b.step("The new workspace is empty")?
     b.gone("Old harbor")?
@@ -64,6 +68,26 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open(old)?
     b.see("Home port", "side.workspace")?
 
+    b.step("Keys open a workspace and the form for a new one, and the next sign-in starts in the last one")?
+    unfocus(mut b)?
+    b.press("g")?
+    b.press("2")?
+    b.see("Lighthouse", "side.workspace")?
+    unfocus(mut b)?
+    b.press("g")?
+    b.press("c")?
+    b.wait_for("the page of workspaces", "location.pathname === '/settings/workspaces'")?
+    b.see("Create workspace")?
+    let printed = w.start_link()?
+    b.open("about:blank")?
+    b.cookie(w.origin, "noe_session", "")?
+    b.open(printed[printed.find("http://") ?? 0..].trim())?
+    b.wait_for("a new sign-in starts in the last workspace", "document.querySelector('[data-c=\"side.workspace\"]')?.innerText.includes('Lighthouse')")?
+    b.proves("old.access.choose-workspace")
+    b.proves("old.workspace.create")
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.open(old)?
+
     b.step("Let a person into one workspace only")?
     b.open("${w.origin}/settings/people")?
     b.fill("settings.email", "keeper@example.com")?
@@ -75,6 +99,29 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.look("people-places")?
     b.open("${w.origin}/settings/people")?
     b.wait_for("only the second workspace is chosen", "[...document.querySelectorAll('[data-c=\"places.box\"]')].map(e => e.checked).join() === 'false,false,true'")?
+
+    b.step("A token for one workspace only")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.fill("token.label", "Lamp script")?
+    b.choose("token.within", "Lighthouse")?
+    b.click_for("token.save", .Text("Copy it now."))?
+    let word = b.value("token.shown")?
+    b.see("only in Lighthouse", "#sessions")?
+    let there = new[w.origin.len()..new.len()].clone()
+    let here = old[w.origin.len()..old.len()].clone()
+    if w.direct(by_token(word), .Get, there)?.status != 200 || w.direct(by_token(word), .Get, here)?.status != 404 { fail Fault.Wrong("The token does not keep to its workspace") }
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.link", .Text("Name of the device"))?
+    b.choose("link.within", "Lighthouse")?
+    b.click_for("link.save", .Text("Or type this code"))?
+    b.open("${w.origin}/settings/people")?
+    b.click_for("people.invite", .Text("The person needs no account"))?
+    b.choose("invite.workspace", "Lighthouse")?
+    b.click_for("invite.save", .Text("Send this link"))?
+    b.open("${w.origin}/settings/people?q=invited")?
+    b.see("Lighthouse", ".person")?
+    b.click_for("invites.revoke", .Gone("Invited as viewer"))?
 
     b.step("Archive the second workspace and use it again")?
     b.open("${w.origin}/settings/workspaces")?

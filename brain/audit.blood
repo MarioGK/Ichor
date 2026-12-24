@@ -24,6 +24,8 @@ pub struct AuditEntry {
 priv const AUDIT_KEPT: u64 = 20_000
 priv const AUDIT_EXPORT: u64 = 10_000
 priv const AUDIT_PAGE: u64 = 200
+/// Refused changes of one person in a minute.
+priv const AUDIT_REFUSED: u64 = 100
 
 /// What a change is about, as it was before the change: afterwards the thing can be gone.
 pub struct AuditMark { pub words: str, pub target: str }
@@ -40,13 +42,25 @@ pub fn World.audit_after(mut w: World, q: Req, mark: AuditMark, reply: Reply) ne
         .Wrong { message, .. } => (short(message, 200), true)
         .Missing => ("There is nothing there", true)
         .Refused(why) => (short(why, 200), true)
+        .ApiError { code, .. } => ("HTTP $code", true)
         _ => ("Done", false)
     }
     w.audit_note(q, mark.words, mark.target, result, failed)
 }
 
 /// Somebody tried something that they may not do.
+///
+/// Somebody who may do nothing must not be able to push everything else out of the log, so a session has only so many of
+/// these in a minute.
 pub fn World.audit_refused(mut w: World, q: Req, why: str) needs { Change } {
+    let minute = now() / 60_000
+    if w.refused_minute != minute {
+        w.refused_minute = minute
+        w.refused_seen = Map.new()
+    }
+    let n = w.refused_seen.get_cloned(q.user) ?? 0
+    if n >= AUDIT_REFUSED { return }
+    w.refused_seen.insert(q.user.clone(), n + 1)
     let words = w.rule_at(true, q.path).words
     w.audit_note(q, if words.is_empty() { "Tried to change something" } else { words }, w.audit_target(q), "Refused: ${short(why, 160)}", true)
 }
@@ -95,25 +109,34 @@ priv fn World.audit_target(w: World, q: Req) -> str {
 
 // The page.
 
-/// The changes in a workspace and the commands of its models, newest first.
+/// The changes in a workspace and the commands of its models, newest first. There can be very many commands, so an entry is
+/// only made of those that are shown or searched.
 pub fn World.audit_list(w: World, workspace: str, term: str, limit: u64) -> Vec<AuditEntry> {
-    let out: Vec<AuditEntry> = []
     let words = std.text.lower(term.trim())
-    w.audit.rows.for_each({ _, a => if a.workspace == workspace && w.audit_has(a, words) { out.push(a.clone()) } })
-    w.items.rows.for_each({ _, i =>
+    let found: Vec<(u64, str, bool)> = []
+    w.audit.rows.for_each({ id, a => if a.workspace == workspace && w.audit_has(a, words) { found.push((a.at, id.clone(), false)) } })
+    w.items.rows.for_each({ id, i =>
         if i.kind == .Command {
-            let .Some(t) = w.threads.find(i.thread) else { return }
-            if t.workspace != workspace { return }
-            let a = AuditEntry {
-                id: i.id.clone(), workspace: workspace.clone(), user: "", what: "Ran a command", target: "${short(one_line(if i.input.is_empty() { i.text } else { i.input }), 160)}",
-                device: t.title.clone(), result: if !i.done { "Runs" } else if i.failed { "Failed" } else { "Done" }, failed: i.failed, at: i.at,
-            }
-            if w.audit_has(a, words) { out.push(move a) }
+            let here = match w.threads.find(i.thread) { .Some(t) => t.workspace == workspace, .None => false }
+            if here && (words.is_empty() || w.audit_has(w.audit_command(i, workspace), words)) { found.push((i.at, id.clone(), true)) }
         }
     })
-    out.sort_by({ a, b => b.at.cmp(a.at) })
-    out.truncate(limit)
+    found.sort_by({ a, b => b.0.cmp(a.0) })
+    found.truncate(limit)
+    let out: Vec<AuditEntry> = []
+    for f in found {
+        if f.2 { if w.items.find(f.1) is .Some(i) { out.push(w.audit_command(i, workspace)) } } else if w.audit.rows.get_cloned(f.1) is .Some(a) { out.push(a) }
+    }
     out
+}
+
+/// A command of a model as an entry.
+priv fn World.audit_command(w: World, i: Item, workspace: str) -> AuditEntry {
+    let title = match w.threads.find(i.thread) { .Some(t) => t.title.clone(), .None => "" }
+    AuditEntry {
+        id: i.id.clone(), workspace: workspace.clone(), what: "Ran a command", target: short(one_line(if !i.tool.is_empty() { i.tool } else if !i.input.is_empty() { i.input } else { i.text }), 160),
+        device: title, result: if !i.done { "Runs" } else if i.failed { "Failed" } else { "Done" }, failed: i.failed, at: i.at,
+    }
 }
 
 priv fn World.audit_who(w: World, a: AuditEntry) -> str { if a.user.is_empty() { "A model" } else { w.name_from(a.user) } }

@@ -156,6 +156,8 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     }
     kit.end(mut h)
     kit.end(mut h)
+    w.password_card(mut h, q)
+    if q.can(EVERYTHING) { w.network_card(mut h) }
     if q.can("addresses.change") { w.address_card(mut h, q) }
     kit.end(mut h)
     kit.end(mut h)
@@ -291,6 +293,7 @@ priv fn World.devices_act(mut w: World, q: Req) -> Reply needs { Change } {
         "token" => return w.make_token(q)
         "link" => return w.make_link(q)
         "address" => return w.address_act(q)
+        "network" => return w.network_act(q)
         "unlink" => {
             let .Some(p) = w.revoke_pairing("device", q.user, q.at(3)) else { return .Missing }
             w.audit_note(q, "Took back a link for a device", if p.label.is_empty() { "Without a name" } else { p.label }, "Done", false)

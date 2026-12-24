@@ -40,47 +40,28 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
     let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("threads.write") || !rights.contains("threads.read") { return [] }
     let scoped = match w.sessions.find(turn.tool_session) { .Some(s) => !s.only.is_empty() || s.kind == "link", .None => false }
-    let mode = w.turn_mode(by.thread, turn.host)
-    let acts = !turn.plan && !w.plans(by.thread)
-    let full = mode is .Ok(.Full) && acts
-    // Claude Code asks the person about every tool of Noe, or has its reviewer decide. The others run some without a question.
-    let asks = turn.provider == .Claude && mode.is_ok() && acts
-    let source = "git.write"
-    for r in RIGHTS { if r.0 == "source.write" { source = r.0.clone() } }
+    let full = !turn.plan && !w.plans(by.thread)
+    // Only a tool advertised by an enabled connection may use its namespace.
+    let connected = w.connection_entries(by)
     entries.filter { entry =>
         let name = tool_name(entry)
         let local = match name {
             "send_to_user" | "show_page" | "html_render" | "read_conversation" | "ask_user" | "wait_for_background" | "submit_result" => true
             _ => false
         }
-        let right = match name {
-            "project_create" | "project_clone" | "project_update" | "project_delete" => "settings.write"
-            "project_read" | "project_list" | "repo_status" => "files.read"
-            "repo_publish" => "git.write"
-            "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" | "create_issue" | "comment_on_issue" | "set_issue_state" => source.clone()
-            "device_list" | "device_open" | "device_close" | "device_screenshot" => "browser.use"
-            "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
-            "fleet_status" => "diagnostics.read"
-            "manage_server" | "set_server" | "add_server" | "remove_server" => "servers.manage"
-            "forget_link" | "ask_for_link" => "access.write"
-            "list_linked_noes" => "access.read"
-            "manage_mcp_server" => "accounts.manage"
-            "prepare_attachment" | "worktree" | "list_files" | "read_file" | "search" => "files.read"
-            "write_file" | "edit_file" | "delete_file" => "files.write"
-            "workspace_info" => "diagnostics.read"
-            "run_command" | "command_status" | "command_stop" => "terminals.use"
-            "manage_project" | "create_rule" | "change_rule" | "delete_rule" | "workflow" | "add_bot_rule" => "settings.write"
-            _ => "threads.write"
+        let right = match tool_right(name) {
+            .Some(r) => r.clone()
+            .None => if name.contains("__") && connected.contains(entry) { "threads.write" } else { return false }
         }
-        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == source || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
+        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == "source.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
         let enabled = match name {
             "project_create" | "project_clone" | "project_update" | "project_delete" => rights.contains("git.write") && w.personal_tool(turn, by.thread)
             "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
             "pull_request_create" => rights.contains("git.write")
-            "read_look" | "set_look" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
+            "read_look" | "set_look" | "arrange_rows" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true
         }
-        enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full || (asks && right == source))
+        enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full)
     }
 }

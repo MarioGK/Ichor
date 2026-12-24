@@ -26,7 +26,7 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Settings.** A feature with settings has a page `/settings/<name>` and one line in `settings_tabs` in `brain/settings.blood`. The page calls `settings_tabs` first thing inside its `wrap`. Do not add entries to the menu. Part 1 owns `brain/shell.blood`, `web/noe.css` and the look of Settings.
 
-**Rights.** Every new address needs a line in `access_rules` in `brain/access.blood`, and every new kind of topic one in `topic_right`. Do not check roles anywhere else. Without a line only the owner gets in, so it is easy to miss: test as a viewer. A page that may offer less asks `q.can("right")`.
+**Rights.** Register each address in `access_rules` in `brain/access.blood`, each live topic in `topic_right`, and each built-in model tool in `tool_right` in `brain/access_tools.blood`. For operations shared by the JSON API, CLI and outside MCP clients, give the right in `api_ops`; `api_rules` registers it. Without a rule, access is denied to everyone. List allowed actions explicitly, using `|` for alternatives and `*` for an id. Place specific rules first. Check the result as a viewer. Pages use `q.can("right")` to decide which controls to offer.
 
 **Right panel.** `World.work_panel` draws the selected tab. Add a kind in `panel_tabs` and give it a function in `World.work_panel`. Links inside the panel start with `?panel=<tab>`. `web/panel.js` remembers renamed, reordered and closed tabs, the files that stay open and additional tabs of the same kind. Include any new parameters that belong to the panel in `PANEL_WORDS` in `web/noe.js`.
 

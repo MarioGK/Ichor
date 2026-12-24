@@ -28,3 +28,5 @@ form:has(option[value="chosen"]:checked) .rights-choice { display: grid; }
 .pair-facts { margin: 0; padding-left: 18px; display: grid; gap: 6px; text-align: left; color: var(--muted); }
 .address { min-height: 34px; }
 details.card > summary { cursor: pointer; min-height: 24px; }
+.password { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.password input { flex: 1; min-width: 0; }

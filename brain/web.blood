@@ -72,7 +72,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => ok = w.policy.client(sender_of(req)) && (first != "pair" || w.policy.connect_enabled()) }
             if !ok { return .Reply(http.Response.text(403, "Organization policy does not allow this connection.")) }
         }
-        match first {
+        // An unknown action, method or extra path segment must go through the signed-in rules.
+        let entry = if before_session(parts, meta.route_id == POST) { first.clone() } else { "" }
+        match entry {
             "web" => return .Reply(if second == "app.webmanifest" { phone_manifest(world, config, req) } else { asset(config, if in_own_folder(second) { "$second/${parts.get_cloned(2) ?? ""}" } else { second }, http.Form.get_cloned(query, "v") ?? "") })
             "_noe" => return .Reply(health(world, config, second))
             "join" => {
@@ -135,7 +137,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 return .Upgrade { head: head_of(101, [("Connection", "Upgrade"), ("Upgrade", "noe-line")]) }
             }
             "agent" => return agent_call(world, config, lives, meta, req, second)
-            "auth" => if second != "logout" && second != "tools" && second != "openrouter" {
+            "auth" if second == "login" || second == "callback" => {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
                 return .Reply(auth_call(world, logins, config, req, second, query, own))
             }
@@ -159,9 +161,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let waits: Option<http.SafeHtml> = .None
             world.with_mutex { mut w => waits = w.approval_page(config, cookie) }
             if waits is .Some(html) { return .Reply(http.Response.html(401, html)) }
-            return .Reply(http.Response.html(401, login_page(config, "")))
+            let asked = std.bytes.to_str(req.query()) ?? ""
+            return .Reply(http.Response.html(401, login_page(config, "", "", "$path${if asked.is_empty() { "" } else { "?$asked" }}")))
         }
-        if first == "live" {
+        if first == "live" || (first == "auth" && second == "logout") {
+            let own = Req { user: user.clone(), session: session.clone(), path: parts.clone(), query: [], sent: [] }
+            let allowed = false
+            world.with_mutex { mut w => allowed = w.refusal(own, meta.route_id == POST).is_none() }
+            if !allowed { return .Reply(http.Response.status(403)) }
+        }
+        if first == "live" && parts.len() == 1 && meta.route_id == GET {
             let asked_topics: Vec<str> = []
             for q in query { if q.0 == "on" { asked_topics.push(q.1.clone()) } }
             let topics = asked_topics.clone()
@@ -190,17 +199,6 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             // The page compares it with its own files.
             let head = http.ResponseHead.sse().with_header("Noe-Files", config.files) catch { _ => http.ResponseHead.sse() }
             return .Sse { head, config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
-        }
-        if first == "auth" && second == "tools" && meta.route_id != POST {
-            // Somebody comes back from the sign-in to an MCP server.
-            let to = "/settings/tools"
-            world.with_mutex { mut w => if w.workspace_ids().any({ id => w.rights_in(session, id).contains("accounts.manage") }) { to = w.connection_returned(user, query) } }
-            return .Reply(http.Response.empty(302).with_header("Location", to))
-        }
-        if first == "auth" && second == "openrouter" && meta.route_id != POST {
-            let to = "/settings/texts"
-            world.with_mutex { mut w => if w.workspace_ids().any({ id => w.rights_in(session, id).contains("accounts.manage") }) { to = w.openrouter_returned(user, query) } }
-            return .Reply(http.Response.empty(302).with_header("Location", to))
         }
         // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
         let early = req.header("noe-early").is_some()
@@ -260,6 +258,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if refused is .Some(why) { if meta.route_id == POST { w.audit_refused(q, why) } }
         }
         if refused is .Some(why) { return .Reply(if scripted { api_reply(.Refused(why)) } else if meta.route_id == POST { answer(.Refused(why), way) } else { http.Response.html(403, login_page(config, why, "/")) }) }
+        if first == "auth" && second == "openrouter" && meta.route_id == GET {
+            let to = "/settings/texts"
+            world.with_mutex { mut w => to = w.openrouter_returned(q.user, q.query) }
+            return .Reply(http.Response.empty(302).with_header("Location", to))
+        }
+        if first == "auth" && second == "tools" && meta.route_id == GET {
+            let to = "/settings/tools"
+            world.with_mutex { mut w => to = w.connection_returned(q.user, q.query) }
+            return .Reply(http.Response.empty(302).with_header("Location", to))
+        }
         if meta.route_id == POST {
             if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
             if first == "settings" && second == "updates" && q.at(2) == "track" { return .Reply(answer(ops_switch_track(world, config, q), way)) }
@@ -282,92 +290,36 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 q.sent = [("statusLine", jtext(payload, "statusLine"))]
             }
             // Programs may send JSON. The feature reads it from the field `body`.
-            if first == "api" { q.sent = [("body", std.bytes.to_str(req.body_bytes()) ?? "")] }
+            if first == "api" && second != "work-items" { q.sent = [("body", std.bytes.to_str(req.body_bytes()) ?? "")] }
             if first == "put" || first == "shelf" {
                 world.with_mutex { mut w => w.audit_after(q, w.audit_before(q), .Done) }
                 return passage_call(world, relays, meta, req, q)
             }
-            // Encrypting runs a program, so it happens before the lock is taken.
-            if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
-            if !q.asked("grant").is_empty() { world.with_mutex { mut w => w.fill_grant(mut q) } }
-            if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
-            if carries_import(q.path) { seal_import(config.age_key, mut q.sent) }
-            if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
             if first == "link" {
                 let said: Option<str> = .None
                 world.with_mutex { mut w => said = w.link_post(mut q, std.bytes.to_str(req.body_bytes()) ?? "", req.header("noe-mode") ?? "full") }
                 if second == "leave" { cut_off(world, lives) }
                 return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
             }
-            if first == "api" && second == "projects" && q.at(2).is_empty() {
-                let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
-                let result: Result<str, str> = .Err("Invalid project request.")
-                world.with_mutex { mut w =>
-                    let before = w.audit_before(q)
-                    result = w.folder_project_request(q, raw)
-                    if result.is_ok() { w.audit_after(q, before, .Done) }
-                }
-                return .Reply(match result { .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"), .Err(why) => http.Response.text(422, why) })
-            }
-            if first == "api" && second == "threads" {
-                let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
-                let tid = q.at(2)
-                let verb = q.at(3)
-                if tid.is_empty() {
-                    let res: Result<str, (u16, str)> = .Err((500, "Failed"))
-                    world.with_mutex { mut w => res = w.api_threads_start(q, raw) }
-                    return .Reply(match res {
-                        .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store")
-                        .Err((code, msg)) => http.Response.text(code, msg)
-                    })
-                }
-                if verb == "tools" {
-                    let out: Option<str> = .None
-                    world.with_mutex { mut w =>
-                        if w.threads.rows.get_cloned(tid) is .Some(t) {
-                            if t.workspace == q.workspace {
-                                w.apply_thread_tool_overrides(t, raw)
-                                out = .Some(std.json.encode(w.thread_tools_state(t)))
-                            }
-                        }
-                    }
-                    let .Some(json) = out else { return .Reply(http.Response.status(404)) }
-                    return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
-                }
-                if verb == "send" || verb == "model" {
-                    let res: Result<str, (u16, str)> = .Err((404, "Not found"))
-                    world.with_mutex { mut w =>
-                        res = if verb == "send" { w.api_threads_send(q, tid, raw) } else { w.api_threads_model(q, tid, raw) }
-                    }
-                    return .Reply(match res {
-                        .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store")
-                        .Err((code, msg)) => http.Response.text(code, msg)
-                    })
-                }
-                return .Reply(http.Response.status(404))
-            }
-            if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q), way)) }
-            let held: Option<(str, Vec<str>)> = .None
-            world.with_mutex { mut w => held = w.hold_keys(mut q) }
-            if held is .Some(k) { return .Reply(if scripted { api_error(422, "wrong", "There is a key in the text: ${std.text.join(k.1, ", ")}. Put it into the vault and write its name instead.") } else { keys_card(k.0, k.1) }) }
-            let reply: Reply = .Done
-            let result: Option<http.Response> = .None
-            let key = if repeat.is_empty() { "" } else { api_retry_key(q, repeat, std.bytes.to_str(req.body_bytes()) ?? "") }
+            let waits: Option<(str, bool)> = .None
+            let proof = false
             world.with_mutex { mut w =>
-                if !key.is_empty() && w.refusal(q, true).is_none() {
-                    if w.api_known(session, key) is .Some(x) { result = .Some(api_json(x.0, x.1)); return }
-                }
-                reply = w.act(q)
-                if scripted {
-                    let done = api_reply(reply)
-                    if done.body is .Text(text) { w.api_keep(session, key, done.status, text) }
-                    result = .Some(done)
-                }
+                proof = w.needs_proof(q)
+                if proof && !scripted { waits = .Some(w.hold_for_proof(q)) }
             }
+            if proof && scripted { return .Reply(api_reply(.Refused("Confirm this change in Noe."))) }
+            if waits is .Some(x) { return .Reply(proof_card(x.0, x.1)) }
+            if first == "auth" && second == "prove" {
+                match prove(world, q) { .Ok(form) => { q = form.clone() }, .Err(why) => return .Reply(answer(.Wrong { form: "proof", message: why.clone() }, way)) }
+                first = q.at(0)
+                second = q.at(1)
+            }
+            let cut = first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive")
+            let key = if repeat.is_empty() { "" } else { api_retry_key(q, repeat, std.bytes.to_str(req.body_bytes()) ?? "") }
+            let done = carry_out(world, config, q, way, scripted, key)
             // The change may have removed a person, a server, or ended a guest link.
-            if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
-            if result is .Some(done) { return .Reply(done) }
-            return .Reply(answer(reply, way))
+            if cut { cut_off(world, lives) }
+            return .Reply(done)
         }
         if first == "api" && second == "threads" {
             let tid = q.at(2)
@@ -596,6 +548,42 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
 }
 
 priv fn close_spans(move m: std.sync.Mutex<Map<u64, (u64, bool, str)>>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+/// Does what a form asks for. What runs a program or takes long comes before the lock is taken.
+priv fn carry_out(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, move q: Req, way: Region, scripted: bool, key: str) -> http.Response needs { Change, std.sys.Process, std.sys.Fs } {
+    if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
+    if !q.asked("grant").is_empty() { world.with_mutex { mut w => w.fill_grant(mut q) } }
+    if carries_secret(q.path) || makes_hook_secret(q.path) {
+        seal_fields(config.age_key, mut q.sent)
+    }
+    if carries_import(q.path) { seal_import(config.age_key, mut q.sent) }
+    if carries_connections(q.path) {
+        seal_connections(config.age_key, mut q.sent)
+    }
+    if q.at(0) == "keys" { return answer(keys_call(world, config.age_key, q), way) }
+    if q.path == ["settings", "secrets", "key", "change"] { return answer(change_key(world, config, q), way) }
+    if q.at(0) == "settings" && q.at(1) == "devices" && q.at(2) == "tailscale" && among(["on", "off"], q.at(3)) { return answer(tailscale_action(world, config, q), way) }
+    if q.at(0) == "settings" && q.at(1) == "devices" && q.at(2) == "password" { return answer(change_password(world, q), way) }
+    let held: Option<(str, Vec<str>)> = .None
+    world.with_mutex { mut w => held = w.hold_keys(mut q) }
+    if held is .Some(k) { return if scripted { api_error(422, "wrong", "There is a key in the text: ${std.text.join(k.1, ", ")}. Put it into the vault and write its name instead.") } else { keys_card(k.0, k.1) } }
+    let reply: Reply = .Done
+    let result: Option<http.Response> = .None
+    world.with_mutex { mut w =>
+        if !key.is_empty() && w.refusal(q, true).is_none() {
+            if w.api_known(q.session, key) is .Some(x) { result = .Some(api_json(x.0, x.1)); return }
+        }
+        reply = w.act(q)
+        if scripted {
+            let done = api_reply(reply)
+            if done.body is .Text(text) { w.api_keep(q.session, key, done.status, text) }
+            result = .Some(done)
+        }
+    }
+    if result is .Some(done) { return done }
+    answer(reply, way)
+}
+
 priv fn close_lives(move m: std.sync.Mutex<Map<u64, Live>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_relays(move m: std.sync.Mutex<Relays>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_hosts(move m: std.sync.Mutex<Map<u64, str>>) { let _ = std.sync.Mutex.into_inner(move m) }
@@ -687,6 +675,7 @@ pub fn answer(reply: Reply, way: Region) -> http.Response {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
         .Refused(why) => http.Response.text(403, why.clone())
+        .ApiError { code, message } => http.Response.text(code, message.clone())
         .Go(url) => open_page(visit_code(url))
         .Leave(url) => open_page("location.assign(${std.json.encode(url)})")
         .Draw(html) => http.Response.text(200, way.html(html)).with_content_type("text/html")
@@ -781,9 +770,7 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
                 for id in old { let _ = l.remove(id) }
             }
             if l.len() >= 20_000 { l.clear() }
-            // Only a sign-in of an app goes on at its own page.
-            let to = http.Form.get_cloned(query, "to") ?? ""
-            l.insert(state.clone(), Login { verifier: verifier.clone(), at, to: if to.starts_with("/connect/") { to } else { "" } })
+            l.insert(state.clone(), Login { verifier: verifier.clone(), at, to: own_page(http.Form.get_cloned(query, "to") ?? "") })
         }
         let kept = http.Cookie.format(config.cookie("noe_login"), state, config.cookie_options(LOGIN_MS / 1000)) ?? ""
         return http.Response.empty(302).with_header("Location", url).with_header("Set-Cookie", kept)
@@ -805,7 +792,7 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
         world.with_mutex { mut w => done = w.enter(config, person, req.header("user-agent") ?? "", sender_of(req)) }
         return match done {
             .Ok(cookie) => {
-                http.Response.empty(302).with_header("Location", if l.to.is_empty() { "/" } else { l.to }).with_header("Set-Cookie", session_cookie(config, cookie))
+                http.Response.empty(302).with_header("Location", l.to).with_header("Set-Cookie", session_cookie(config, cookie))
             }
             .Err(why) => http.Response.html(403, login_page(config, why))
         }

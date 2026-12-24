@@ -1,0 +1,158 @@
+/// The key of the vault, and a new one in its place.
+///
+/// The key that the machine gives (`NOE_AGE_KEY_FILE`) is used where it is: `vault/key` in the folder of the brain is a link
+/// to it. A new key is a file there, and the one before stays beside it as `key.old` for a week. Everything is encrypted
+/// again at once. The old key is only for a copy of the database from before.
+namespace brain
+
+pub const OVERLAP_MS: u64 = 7 * 86_400_000
+
+/// Where the key is, for everything that encrypts. Empty when there is none. Runs at start.
+pub fn place_key(data: str, given: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let folder = "$data/vault"
+    let place = "$folder/key"
+    // A link is the key of the machine. A file is one that Noe made.
+    let own = (std.sys.Fs.exists(place) ?? false) && (try std.sys.Fs.read_link(place)).is_err()
+    if own { return place }
+    if given.is_empty() { return "" }
+    let done = try {
+        std.sys.Fs.make_dir_all(folder)?
+        let to = std.sys.Fs.resolve(given)?
+        let _ = try std.sys.Fs.remove(place)
+        std.sys.Fs.symlink(to, place)?
+    }
+    if done.is_ok() { place } else { given.clone() }
+}
+
+/// Deletes the key from before when its week is over. Looks once in ten minutes, until Noe stops.
+pub fn drop_old_key(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock } {
+    let next: u64 = 0
+    while !stop.load(.Relaxed) {
+        std.sys.Clock.sleep(std.time.millis(500))
+        let at = now()
+        if at < next { continue }
+        next = at + 600_000
+        world.with_mutex { mut w =>
+            let until = w.old_key_until()
+            if !w.rotating_vault && until > 0 && until < at { std.sys.Fs.remove("${config.age_key}.old") ?? () }
+        }
+    }
+}
+
+pub fn World.old_key_until(w: World) -> u64 { std.num.parse_u64(w.pref(.Host("noe"), "vault.overlap")) ?? 0 }
+
+/// Every sealed text, with the place that it is in.
+priv fn World.sealed_texts(w: World) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    w.secrets.rows.for_each({ id, x => out.push(("secret", id.clone(), x.value.clone())) })
+    w.hooks.rows.for_each({ id, x => out.push(("hook", id.clone(), x.sealed.clone())) })
+    w.connections.rows.for_each({ id, x => out.push(("connection", id.clone(), x.auth.sealed.clone())) })
+    w.push_keys.rows.for_each({ id, x => out.push(("push", id.clone(), x.sealed.clone())) })
+    w.forge_logins.rows.for_each({ id, x => out.push(("forge", id.clone(), x.sealed.clone())) })
+    w.tracker_logins.rows.for_each({ id, x => out.push(("tracker", id.clone(), x.sealed.clone())) })
+    w.endpoints.rows.for_each({ id, x => out.push(("endpoint", id.clone(), x.sealed.clone())) })
+    for id in w.hosts.rows.keys() { out.push(("opencode", id.clone(), w.pref(.Host(id.clone()), "programs.opencode-sealed"))) }
+    w.links.rows.for_each({ id, x => out.push(("link", id.clone(), x.sealed.clone())) })
+    w.asks.rows.for_each({ id, x => if x.found.len() > 1 { out.push(("ask", id.clone(), x.found.clone())) } })
+    out.push(("elastic", "", w.elastic().key))
+    out.filter { x => !x.2.is_empty() }
+}
+
+/// Puts the new text in place of the old one, when nobody has changed it since.
+priv fn World.reseal(mut w: World, kind: str, id: str, was: str, text: str) needs { store.Db } {
+    match kind {
+        "secret" => { let _ = w.secrets.edit(id, { mut x => if x.value == was { x.value = text.clone() } }) }
+        "hook" => { let _ = w.hooks.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "connection" => { let _ = w.connections.edit(id, { mut x => if x.auth.sealed == was { x.auth.sealed = text.clone() } }) }
+        "push" => { let _ = w.push_keys.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "forge" => { let _ = w.forge_logins.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "tracker" => { let _ = w.tracker_logins.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "endpoint" => { let _ = w.endpoints.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "opencode" => {
+            let of = Whose.Host(id.clone())
+            if w.pref(of, "programs.opencode-sealed") == was { w.set_pref(of, "programs.opencode-sealed", text) }
+        }
+        "link" => { let _ = w.links.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "ask" => { let _ = w.asks.edit(id, { mut x => if x.found == was { x.found = text.clone() } }) }
+        _ => {
+            let e = w.elastic()
+            if e.key == was {
+                e.key = text.clone()
+                w.elastics.put(move e)
+            }
+        }
+    }
+}
+
+/// Makes a new key and encrypts everything with it. Runs programs, so it is outside of the lock.
+pub fn change_key(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req) -> Reply needs { Change, std.sys.Process, std.sys.Fs } {
+    let place = config.age_key
+    if place.is_empty() || !place.ends_with("/vault/key") { return .Say("This installation has no local vault key to change.") }
+    let ready = false
+    let all: Vec<(str, str, str)> = []
+    world.with_mutex { mut w =>
+        if w.rotating_vault || w.refusal(q, true).is_some() || w.needs_proof(q) { return }
+        w.rotating_vault = true
+        ready = true
+        all = w.sealed_texts()
+    }
+    if !ready { return .Say("The vault key cannot be changed right now.") }
+    let result = rotate_vault(world, place, q, all)
+    let _ = try std.sys.Fs.remove("$place.new")
+    world.with_mutex { mut w => w.rotating_vault = false }
+    result
+}
+
+priv fn rotate_vault(world: std.sync.Shared<std.sync.Mutex<World>>, place: str, q: Req, all: Vec<(str, str, str)>) -> Reply needs { Change, std.sys.Process, std.sys.Fs } {
+    let before = std.sys.Fs.read_text(place) ?? ""
+    if before.is_empty() { return .Say("The current key cannot be read. Nothing changed.") }
+    let make = std.sys.command("age-keygen")
+    make.args = ["-o", "$place.new"]
+    let _ = try std.sys.Fs.remove("$place.new")
+    let made = try std.sys.Process.run_status(make)
+    if !(made is .Ok(out) && out.status is .Code { code: 0 }) { return .Say("The program age-keygen could not make a key.") }
+    // Prepare every replacement before installing the new key. Keep only ciphertext between calls.
+    let sealed: Vec<str> = []
+    for x in all {
+        let .Ok(text) = unseal(place, x.2) else { return .Say("A value cannot be read. Replace the values marked in the list and try again.") }
+        let .Ok(next) = seal("$place.new", text) else { return .Say("A value could not be encrypted again. The old key stays.") }
+        sealed.push(next.clone())
+    }
+    let reply = Reply.Say("The vault changed while preparing the new key. Try again.")
+    world.with_mutex { mut w =>
+        if w.refusal(q, true).is_some() || w.needs_proof(q) { reply = .Refused("Sign in again before changing the vault key."); return }
+        let current = w.sealed_texts()
+        if current.len() != all.len() { return }
+        for i in 0..all.len() {
+            if current[i].0 != all[i].0 || current[i].1 != all[i].1 || current[i].2 != all[i].2 { return }
+        }
+        if (std.sys.Fs.read_text(place) ?? "") != before { return }
+        let moved = try {
+            std.sys.Fs.write_atomic("$place.old", std.bytes.of_str(before))?
+            std.sys.Fs.rename("$place.new", place)?
+        }
+        if moved.is_err() { reply = .Say("The new key could not be installed. The old one stays."); return }
+        let until = now() + OVERLAP_MS
+        for i in 0..all.len() { w.reseal(all[i].0, all[i].1, all[i].2, sealed[i]) }
+        w.set_pref(.Host("noe"), "vault.changed", "${now()}")
+        w.set_pref(.Host("noe"), "vault.overlap", "$until")
+        w.audit_note(q, "Changed the key of the vault", "${all.len()} values", "Done", false)
+        w.touch("secretlist")
+        reply = .Go("/settings/secrets")
+    }
+    reply
+}
+
+pub fn World.vault_key_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    if !q.can(EVERYTHING) { return }
+    let changed = std.num.parse_u64(w.pref(.Host("noe"), "vault.changed")) ?? 0
+    let until = w.old_key_until()
+    kit.open(mut h, "details", [("class", "card")])
+    kit.elem(mut h, "summary", [("data-c", "vault.more")], "Key of the vault")
+    kit.say(mut h, "muted", "Noe encrypts every value with one key, which is only on its own machine. Change it when somebody else may have seen it. The key from before works for one more week, for a copy of the database from before.")
+    if changed > 0 { kit.say(mut h, "muted small", "Changed ${ago(changed, now())}. ${if until > now() { "Both keys work until ${audit_time(until)[0..10]}." } else { "Only the new key works." }}") }
+    kit.div(mut h, "line")
+    kit.button(mut h, "vault.rotate", "Change the key", "reload", .Plain, .Sure { url: "/settings/secrets/key/change", question: "Make a new key and encrypt every value again?" })
+    kit.end(mut h)
+    kit.close(mut h, "details")
+}

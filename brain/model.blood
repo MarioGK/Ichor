@@ -439,6 +439,11 @@ pub struct Secret {
     pub service: str = "",
     /// The last threads that got it, newest first.
     pub uses: Vec<str> = [],
+    /// Only threads of this project get it.
+    pub project: str = "",
+    /// How often it was set, and when a turn got it last.
+    pub version: u64 = 1,
+    pub last: u64 = 0,
 }
 
 @derive(std.Json, store.Doc)

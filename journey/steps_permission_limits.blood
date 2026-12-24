@@ -220,21 +220,6 @@ pub fn permission_opencode(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.proves("t3.permissions.modes")
 }
 
-/// A value that the server reads from 1Password. It needs the program `op` with an account, and an item that this step may
-/// read: `NOE_JOURNEY_OP=op://vault/item/field`.
-pub fn permission_reference(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("The server reads a reference of 1Password once")?
-    let .Some(reference) = std.sys.Env.var_non_empty("NOE_JOURNEY_OP") else { fail Fault.Missing("1Password with a test item is not here. NOE_JOURNEY_OP names one, and op must be signed in") }
-    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Door code and the reason To open the door. It answers with a path. Then use the Bash tool one time with this command, where P is the path: cat P | wc -c\nThen reply only with the word opened.")?
-    asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.reference\"]')")?
-    b.click("give.reference")?
-    b.fill("give.from", reference)?
-    b.click_for("give.save", .Sends("/give"))?
-    asked_long(mut b, "the model is done", model_says("/opened/i"))?
-    b.wait_for("1Password gave a value", "(t => document.querySelector('#turns .turn-work[open] .step') && !t.includes('could not read the reference'))($ALL_WORK)")?
-    b.proves("t3.secret.request-reference")
-}
-
 /// What an organization allows, and access to an app. Both need Codex with an account that has them.
 pub fn permission_codex_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Codex only offers the modes that its organization allows")?

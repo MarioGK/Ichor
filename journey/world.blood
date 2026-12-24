@@ -367,6 +367,8 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }
+    // Never point Serve at the machine's own daemon.
+    env.push("NOE_TAILSCALE_SOCKET=${std.sys.Env.var_non_empty("NOE_JOURNEY_TAILSCALE_SOCKET") ?? "${w.folder}/no-tailscale.sock"}")
     env.append_cloned(w.brain_env)
     w.make_age_key()?
     if !w.age_key.is_empty() {
@@ -650,6 +652,25 @@ pub fn World.open_near(mut w: World) -> str needs { Drive } fails { Fault } {
     "http://$own:$port"
 }
 
+/// Starts the brain with a database that has nobody in it, as on the first day. `old_brain` goes back.
+pub fn World.new_brain(mut w: World) -> str needs { Drive } fails { Fault } {
+    let before = w.database.clone()
+    w.stop_brain()?
+    w.database = "test_${brain.random_hex(6)}"
+    w.start_brain()?
+    before
+}
+
+pub fn World.old_brain(mut w: World, before: str) needs { Drive } fails { Fault } {
+    let new = w.database.clone()
+    w.database = before.clone()
+    w.stop_brain()?
+    let key = w.key()?
+    let left = provide { http.LiteralLookup, std.sys.TlsRoots.Empty } { delete_database(w.api, key, new) }
+    w.start_brain()?
+    if left is .Some(why) { fail Fault.Wrong(why) }
+}
+
 /// What `noe-brain link` prints on the machine of the brain.
 pub fn World.start_link(w: World) -> str needs { Drive } fails { Fault } {
     let c = std.sys.command(here("out/journey/bin/noe-brain")?)
@@ -657,6 +678,30 @@ pub fn World.start_link(w: World) -> str needs { Drive } fails { Fault } {
     c.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_OWNER=journey@example.com"])
     let out = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("noe-brain link did not work") }
     out.stdout.clone()
+}
+
+pub fn World.unseals(w: World, sealed: str, old: bool) -> bool needs { Drive } fails { Fault } {
+    w.write("sealed.txt", sealed)?
+    let c = std.sys.command("${w.age_folder}/age")
+    c.args = ["-d", "-i", "${w.folder}/brain/data/vault/key${if old { ".old" } else { "" }}", "${w.folder}/sealed.txt"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("age cannot be started: $e") }
+    out.status is .Code(0)
+}
+
+/// Puts one secret back as it was. The brain must not run meanwhile.
+pub fn World.write_secret(w: World, s: brain.Secret) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let table: store.Table<brain.Secret> = store.Table.new()
+                    table.put(s.clone())
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
 }
 
 /// How a direct request says who it is: a cookie, a token, or nothing.

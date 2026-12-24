@@ -52,10 +52,15 @@ priv fn secret_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
 @derive(std.Json)
 priv struct OAuthFile { client_id: str = "", client_secret: str = "" }
 
-priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals } {
+priv layer Clockwork(signals: std.sys.SignalWatcher, world: std.sync.Shared<std.sync.Mutex<World>>): http.Ticker needs { std.sys.Signals } {
     fn on_tick(_now_ms: u64) -> http.TickAction {
         let got = std.sys.Signals.try_recv(signals) ?? .None
-        if got.is_some() { .Stop } else { .Continue }
+        let restart = false
+        world.with_mutex { mut w =>
+            if got.is_some() { w.network.restart = false }
+            restart = w.network.restart
+        }
+        if got.is_some() || restart { .Stop } else { .Continue }
     }
 }
 
@@ -68,6 +73,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
     let oauth = std.json.decode<OAuthFile>(secret_file("NOE_OAUTH_FILE")) ?? OAuthFile {}
     let config = Config {
         port: (std.num.parse_u64(setting("NOE_PORT", "8081")) ?? 8081).to_u16(),
+        tailscale_socket: setting("NOE_TAILSCALE_SOCKET", ""),
         origin: setting("NOE_ORIGIN", "http://127.0.0.1:8081"),
         web: setting("NOE_WEB", "web"),
         version: setting("NOE_VERSION", "dev"),
@@ -94,6 +100,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
     std.sys.Fs.lock(owner, .ExclusiveNonBlocking) catch {
         _ => fail store.DbError { status: 0, message: "Cannot lock ${config.data}. Another brain may be running. Open the existing installation or use a separate data folder and database." }
     }
+    config.age_key = place_key(config.data, config.age_key)
     let db = store.Config {
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
         folder: "${setting("NOE_DATA", "data")}/db",
@@ -171,6 +178,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.pools_on = !config.accounts.is_empty() && !config.accounts_key.is_empty()
         loaded.pool_base = config.pool_base
         loaded.give_pools()
+        if !loaded.load_network(config, std.os.args()) { fail store.DbError { status: 0, message: "Use a local installation and a valid IPv4 address for --lan or --host." } }
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)
@@ -191,6 +199,8 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             let clock = fork { watch_clock(world, stop) }
             let tender = fork { tend_accounts(world, config, stop) }
             defer tender.join_ok()
+            let old_key = fork { drop_old_key(world, config, stop) }
+            defer old_key.join_ok()
             let pusher = fork { send_pushes(world, config, stop) }
             let asker = fork { ask_github(world, stop, config.github) }
             let elastic = fork { run_elastic(world, config, stop) }
@@ -207,11 +217,16 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             for i in 0..26 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
-            provide { Web(world, config, lines), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
-                http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?
+            let again = true
+            while again {
+                let addr = http.LOOPBACK
+                world.with_mutex { mut w => addr = w.network.bind; w.network.restart = false }
+                provide { Web(world, config, lines), Clockwork(signals, world), http.WorkerLane.None, http.PipeLane.None } {
+                    http.serve_exchange(config.port, http.ServeOptions { addr, tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?
+                }
+                world.with_mutex { mut w => again = w.network.restart }
             }
         }
     }
     0
 }
-

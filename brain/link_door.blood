@@ -166,7 +166,7 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str, level: str) -> Option<st
     let result = match method {
         "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":${std.json.encode(w.version)}}}"
         "ping" => "{}"
-        "tools/list" => "{\"tools\":[${std.text.join(door_tools(level), ",")}]}"
+        "tools/list" => "{\"tools\":[${std.text.join(w.door_tools(q, level), ",")}]}"
         "tools/call" => {
             let (name, args) = try {
                 let c = std.json.Cursor.new(params)
@@ -183,14 +183,16 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str, level: str) -> Option<st
     .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
 }
 
-priv fn door_tools(level: str) -> Vec<str> {
+priv fn World.door_tools(w: World, q: Req, level: str) -> Vec<str> needs { std.sys.Clock } {
     let list: Vec<str> = [DoorAbout.entry(), DoorList.entry(), DoorRead.entry(), DoorWait.entry()]
     if level != "read" { for x in [DoorStart.entry(), DoorSay.entry(), DoorStop.entry()] { list.push(x.clone()) } }
-    list
+    let rights = w.rights_in(q.session, q.workspace)
+    list.filter { entry => match tool_right(tool_name(entry)) { .Some(right) => rights.contains(right), .None => false } }
 }
 
 priv fn World.door_call(mut w: World, q: Req, level: str, name: str, args: str) -> Result<str, str> needs { Change } {
     if (name == "start_thread" || name == "send_message" || name == "stop_thread") && level == "read" { return .Err("This link may only read.") }
+    if !w.door_tools(q, level).any({ entry => tool_name(entry) == name }) { return .Err("This tool is unavailable to this link.") }
     match name {
         "about" => .Ok(w.door_about(q, level))
         "list_threads" => {

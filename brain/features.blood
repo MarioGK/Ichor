@@ -58,6 +58,7 @@ pub enum Reply {
     Draw(str),
     /// JSON for a script.
     Data(str),
+    ApiError { code: u16, message: str },
     /// Puts a message into the form with this control name.
     Wrong { form: str, message: str },
     Missing,
@@ -125,6 +126,8 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         w.audit_refused(q, why)
         return .Refused(why)
     }
+    // The web layer has asked already, see `step_up.blood`. Whatever comes another way ends here.
+    if w.needs_proof(q) { return .Refused("This change needs your password for sensitive actions.") }
     let mark = w.audit_before(q)
     let began = now()
     let previous = std.mem.replace(mut w.tool_session, q.session.clone())
@@ -136,6 +139,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "api" && (q.at(1) == "threads" || q.at(1) == "projects") { return w.api_change(q) }
     if q.at(0) == "api" && q.at(1) == "backups" { return w.backup_act(q) }
     if q.at(0) == "api" && q.at(1) == "work-items" && q.at(3) == "heartbeat" { return w.work_heartbeat(q) }
     if w.access_act(q) is .Some(r) { return r }

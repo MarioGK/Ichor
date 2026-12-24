@@ -115,9 +115,6 @@ pub fn permission_others_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.feature("Limits of an organization")
     b.end_feature(try permission_codex_account(mut b, w))
 
-    b.feature("1Password")
-    b.end_feature(try permission_reference(mut b, w))
-
     b.feature("OpenCode")
     b.end_feature(try permission_opencode(mut b, w))
 }
@@ -522,14 +519,13 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     let places = w.places_with(ONCE)?
     if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }
     b.proves("t3.secret.request-fields")
+    b.proves("t3.secrets.request-fields")
+    b.proves("t3.secrets.request-in-turn")
 
     b.step("Decline one, and the model hears it")?
     b.fill("composer.text", "Call request_secret once more, with the label Second code and the reason To go on. When the person declines, reply only with the word stopped.")?
     b.click_for("composer.send", .Sends("/say"))?
     asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.decline\"]')")?
-    b.click("give.reference")?
-    b.fill("give.from", "somewhere else")?
-    b.click_for("give.save", .Text("A reference looks like op://vault/item/field."))?
     b.click_for("give.decline", .Sends("/decline"))?
     asked_long(mut b, "the model knows it", model_says("/stopped/i"))?
 
@@ -538,6 +534,7 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     asked_long(mut b, "the model knows it", model_says("/locked/i"))?
     b.wait_for("the card is gone", "!document.querySelector('#asks section')")?
     b.proves("t3.secret.request-card")
+    b.proves("t3.secrets.request-card")
 }
 
 priv fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fault } {

@@ -233,17 +233,20 @@ priv fn World.api_list_events(w: World, q: Req, args: str) -> Result<Told, str> 
 }
 
 @derive(std.Json)
-priv struct ApiSecret { id: str, name: str, about: str, bot: str, who: str, updated: str, used_by: Vec<str> }
+priv struct ApiSecret { id: str, name: str, about: str, bot: str, project: str, who: str, version: u64, updated: str, last_used: str, used_by: Vec<str> }
 
 priv fn World.api_list_secrets(w: World, q: Req) -> Told {
     let list: Vec<ApiSecret> = []
     let lines: Vec<str> = []
     for s in w.secrets.rows.values() {
         if s.workspace != q.workspace { continue }
-        let owner = match w.bots.find(s.bot) { .Some(b) => b.name.clone(), .None => match w.connections.find(s.bot) { .Some(c) => "the MCP server ${c.name}", .None => "" } }
-        if speech_setting(s.name) { owner = "the speech service" }
+        let owner = if speech_setting(s.name) { "the speech service" }
+        else if !s.service.is_empty() { "the service ${s.service}" }
+        else if !s.project.is_empty() { match w.projects.find(s.project) { .Some(p) => "threads of ${p.name}", .None => "a removed project" } }
+        else if s.bot.is_empty() { "" }
+        else { match w.bots.find(s.bot) { .Some(b) => b.name.clone(), .None => match w.connections.find(s.bot) { .Some(c) => "the MCP server ${c.name}", .None => "a private integration or removed bot" } } }
         lines.push("${s.name}  ${if owner.is_empty() { "everybody" } else { "only $owner" }}  ${one_line(s.hint)}".trim())
-        list.push(ApiSecret { id: s.id.clone(), name: s.name.clone(), about: s.hint.clone(), bot: s.bot.clone(), who: if owner.is_empty() { "everybody" } else { "only $owner" }, updated: audit_time(s.at), used_by: s.uses.clone() })
+        list.push(ApiSecret { id: s.id.clone(), name: s.name.clone(), about: s.hint.clone(), bot: s.bot.clone(), project: s.project.clone(), who: if owner.is_empty() { "everybody" } else { "only $owner" }, version: s.version, updated: audit_time(s.at), last_used: if s.last == 0 { "" } else { audit_time(s.last) }, used_by: s.uses.clone() })
     }
     told(list, lines, "No secrets.")
 }
@@ -255,6 +258,8 @@ priv fn World.api_limit_secret(mut w: World, q: Req, args: str) -> Result<Told, 
     if speech_setting(s.name) || !s.service.is_empty() { return .Err("This value belongs to a service.") }
     let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${short(a.bot, 60)}.") }
     if b.workspace != s.workspace { return .Err("There is no bot ${short(a.bot, 60)}.") }
+    if !s.project.is_empty() || (!s.bot.is_empty() && s.bot != b.id) { return .Err("Only a secret shared with everybody can be limited to this bot.") }
+    if w.secret_of(s.name, b.id, s.workspace) is .Some(old) && old.id != s.id { return .Err("This bot already has a secret with that name.") }
     let _ = w.secrets.edit(s.id, { mut x => x.bot = b.id.clone() })
     w.touch("secretlist")
     .Ok(Told { text: "Only ${b.name} gets ${s.name} from the next turn on." })

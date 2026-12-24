@@ -58,7 +58,10 @@ pub fn mcp_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, r
     if method.is_empty() { return .Reply(api_json(400, mcp_bad(rpc, -32600, "This is no request."))) }
     let q = Req { user, session, path: ["mcp"], query: query.clone(), sent: [] }
     let denied: Option<str> = .None
-    world.with_mutex { mut w => denied = w.refusal(q, true) }
+    world.with_mutex { mut w =>
+        q.workspace = w.place_for(q.session, q.user, "") ?? ""
+        denied = w.refusal(q, true)
+    }
     if denied is .Some(why) { return .Reply(api_json(403, mcp_bad(rpc, -32001, why))) }
     // A notice wants no answer.
     if v.get_view("id").is_none() { return .Reply(http.Response.empty(202)) }
@@ -209,7 +212,7 @@ pub fn mcp_thread_call(world: std.sync.Shared<std.sync.Mutex<World>>, asked: Req
     let rpc = jpart(v, "id").encode()
     let answer: Option<http.Response> = .None
     world.with_mutex { mut w =>
-        let q = Req { path: ["t", id.clone(), "tools"], ..asked.clone() }
+        let q = asked.clone()
         let there = w.settle_workspace(mut q, "", false, false)
         let t = w.threads.rows.get_cloned(id)
         if !there || t.is_none() {

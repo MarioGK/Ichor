@@ -29,7 +29,7 @@ pub struct ShowPage {
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
-    if is_guide_thread(by.thread) { return [GiveReviewGuide.entry()] }
+    if is_guide_thread(by.thread) { return w.allowed_tools(by, [GiveReviewGuide.entry()]) }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ShowPage.entry().replace("show_page", "html_render"), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
@@ -66,7 +66,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     w.allowed_tools(by, list)
 }
 
-pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if is_tidy(by.thread) || w.at_board(by.thread) {
         if name == "read_board" { return w.read_board(by.thread.bot, read_args<ReadBoard>(args)?) }
         if name == "edit_board" { return w.edit_board(by, read_args<EditBoard>(args)?) }
@@ -215,7 +215,12 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         call.args = parsed.encode()
     }
     // Check the actual tool after unwrapping a search result, including stale lists and guessed names.
-    if call.name != "t3_tool_search" && !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) && !w.extra_tools(by).any({ entry => tool_name(entry) == call.name }) {
+    let available = if call.name == "t3_tool_search" {
+        !w.tools_for(by).is_empty() && !w.allowed_tools(by, [McpSearch.entry()]).is_empty()
+    } else {
+        w.tools_for(by).any({ entry => tool_name(entry) == call.name }) || w.extra_tools(by).any({ entry => tool_name(entry) == call.name })
+    }
+    if !available {
         return http.Response.json(200, wire.Called { text: "This tool is unavailable in this turn.", failed: true })
     }
     if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }

@@ -77,6 +77,17 @@ a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`
 
 Then sign in on the page Settings, Accounts. A server can still be signed in itself on the page Servers.
 
+## Signing in, and the key of the vault
+
+- `podman exec -u noe -e NOE_DATA=/data noe-brain /run/noe/$(podman exec noe-brain cat /releases/current)/noe-brain link` prints a link that
+  signs the owner in once. Use it when TerraScale does not answer, or for the first sign-in.
+- The key in `secrets/brain/age` is the first one. When somebody changes it in Settings, Secrets, the new key is
+  `/data/vault/key` and the file on the host is not used any more. **Copy `/data/vault/key` to a safe place after a change**:
+  without it no value of the vault can be read again.
+- Another address, for example inside a tailnet: `tailscale serve --bg --https=443 http://127.0.0.1:8080` on the machine
+  gives the brain an HTTPS name. Add that name in Settings, Devices, Addresses for links. `tailscale serve --https=443 off`
+  takes it back. Signing in with TerraScale leads to `NOE_ORIGIN`, so sign in there with a link.
+
 ## Accounts
 
 `deploy/accounts.sh` asks the brain every two seconds which workspaces there are (`/agent/pools`) and runs one CLIProxyAPI

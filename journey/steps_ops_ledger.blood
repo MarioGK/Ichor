@@ -35,6 +35,7 @@ pub fn ops_unknown_steps(mut b: Browser, mut w: World, script: bool = false) nee
     b.click_and_answer("checks.reviewed", false, .Any)?
     b.open("about:blank")?
     w.restart_brain()?
+    fresh_owner(mut b, w)?
     b.open("${w.origin}/settings/checks")?
     b.see("OpenTelemetry request · or_")?
     if script {

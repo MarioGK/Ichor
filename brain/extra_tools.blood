@@ -38,7 +38,7 @@ pub struct ManageMcpServer {
 }
 
 pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
-    if is_tidy(by.thread) || !by.thread.room.is_empty() { return [] }
+    if is_tidy(by.thread) || is_guide_thread(by.thread) || !by.thread.room.is_empty() { return [] }
     let list: Vec<str> = [ReadServer.entry(), ManageServer.entry(), ForgetLink.entry(), ManageProject.entry(), ManageMcpServer.entry()]
     if by.thread.bot.is_empty() {
         list.push(ListToolsAndSkills.entry())

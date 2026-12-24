@@ -4,6 +4,7 @@ namespace brain
 
 pub struct Config {
     pub port: u16 = 8081,
+    pub tailscale_socket: str = "",
     /// Address that people open, without a slash at the end.
     pub origin: str = "",
     pub web: str = "web",
@@ -44,8 +45,8 @@ pub struct Config {
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.
-/// `to` is the page to go on with, when it is not the first one.
-pub struct Login { pub verifier: str, pub at: u64, pub to: str = "" }
+/// `to` is the page that somebody wanted to see.
+pub struct Login { pub verifier: str, pub at: u64, pub to: str = "/" }
 pub const LOGIN_MS: u64 = 600_000
 
 /// A browser that is not used for so long has to sign in again.
@@ -126,7 +127,7 @@ pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip:
     let over: Vec<str> = []
     w.sessions.rows.for_each({ id, s => if s.until < at { over.push(id.clone()) } })
     for id in over { w.sessions.drop(id) }
-    let word = w.open_session(NewSession { user: person.sub.clone(), agent: agent.clone(), ip: ip.clone() })
+    let word = w.open_session(NewSession { user: person.sub.clone(), agent: agent.clone(), ip: ip.clone(), proved: true })
     w.greet_device(sha256(word))
     .Ok(word)
 }
@@ -144,7 +145,23 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
 }
 
 /// The page for everybody who is not signed in.
-pub fn login_page(config: Config, message: str, home: str = "") -> http.SafeHtml {
+/// An address of Noe to go to after a sign-in. Anything else becomes the first page, because a link could name another site.
+pub fn own_page(to: str) -> str {
+    let fine = to.starts_with("/") && !to.starts_with("//") && !to.contains("\\") && !to.contains("\n") && !to.contains("\r") && to.len() < 2000 && !to.starts_with("/auth/") && !to.starts_with("/pair")
+    if fine { to.clone() } else { "/" }
+}
+
+priv fn with_page(url: str, to: str) -> str {
+    let out = url.clone()
+    if own_page(to) != "/" {
+        out.push("?to=")
+        std.url.encode_component(mut out, to)
+    }
+    out
+}
+
+/// `home` is a page to go on to for somebody who is signed in. `to` is where somebody else goes after the sign-in.
+pub fn login_page(config: Config, message: str, home: str = "", to: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     page_head(mut h, if home.is_empty() { "Sign in to Noe" } else { "Noe" }, config.files)
     h.raw("<body><main class=\"login\">")
@@ -152,8 +169,8 @@ pub fn login_page(config: Config, message: str, home: str = "") -> http.SafeHtml
     kit.elem(mut h, "h1", [], "Noe")
     kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
-    if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login"))
-        kit.button(mut h, "login.link", "I have a link or a code", "", .Ghost, .Go("/pair"))
+    if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go(with_page("/auth/login", to)))
+        kit.button(mut h, "login.link", "I have a link or a code", "", .Ghost, .Go(with_page("/pair", to)))
     } else { kit.button(mut h, "login.home", "Open Noe", "", .Main, .Go(home.clone())) }
     h.raw("</main></body></html>")
     h.finish()

@@ -111,6 +111,8 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
         "prs" => w.workspace_of_thread(id)
         "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
+        "api" if id == "threads" => w.workspace_of_thread(next)
+        "e" => w.workspace_of_thread(next)
         "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "menu" | "card" => match id { "t" | "msg" | "file" | "filelink" | "link" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
@@ -194,7 +196,14 @@ pub fn World.may_see(w: World, user: str, address: str) -> bool {
 /// has opened it yet. False when the person may not see this.
 pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db, std.sys.Clock } {
     let kept = match w.sessions.find(q.session) { .Some(s) => s.workspace.clone(), .None => "" }
-    match w.workspace_at(q.path) {
+    let target = w.workspace_at(q.path)
+    if q.path == ["auth", "openrouter"] {
+        if w.openrouter.get_view(q.asked("state")) is .Some(login) && login.user == q.user { target = .Some(login.workspace.clone()) }
+    }
+    if q.at(0) == "auth" && q.at(1) == "tools" {
+        if w.connecting.logins.get_cloned(q.asked("state")) is .Some(login) && login.user == q.user { target = w.workspace_of_connection(login.connection) }
+    }
+    match target {
         .Some(at) => {
             if !w.session_enters(q.session, q.user, at) { return false }
             q.workspace = at.clone()
@@ -205,9 +214,10 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
         }
     }
     let first = q.at(0)
-    if page && !early && first != "image" && first != "icon" && first != "picture" && first != "page" && first != "raw" && first != "export" && q.workspace != kept {
+    if page && !early && !among(["image", "icon", "picture", "page", "raw", "export", "api", "auth"], first) && q.workspace != kept && w.refusal(q, false).is_none() {
         let to = q.workspace.clone()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
+        w.set_pref(.Person(q.user.clone()), LAST_WORKSPACE, workspace_key(to))
     }
     q.rights = w.rights_in(q.session, q.workspace)
     q.only = match w.sessions.find(q.session) { .Some(s) => s.only.clone(), .None => "" }
@@ -312,8 +322,8 @@ priv fn World.workspace_list(w: World, q: Req) -> str {
     // The menu can be drawn again while this is open.
     kit.open(mut h, "div", [("id", "workspace-list"), ("data-ignore-morph", "")])
     for id in w.workspace_ids() {
-        if !w.may_enter(q.user, id) { continue }
-        kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "workspace.open"), ("data-on:click", "@post('/settings/workspaces/${workspace_key(id)}/open')")])
+        if !w.session_enters(q.session, q.user, id) { continue }
+        kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "workspace.open"), ("data-workspace-key", workspace_key(id)), ("data-on:click", "@post('/settings/workspaces/${workspace_key(id)}/open')")])
         w.picture(mut h, .Workspace(id.clone()))
         kit.elem(mut h, "span", [("class", "grow"), ("translate", "no")], w.workspace_name(id))
         if id == q.workspace { kit.icon(mut h, "check") }
@@ -339,7 +349,7 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
     settings_tabs(mut h, "Workspaces")
     kit.say(mut h, "muted", "Nothing in one workspace is visible in another. Servers and the list of people are shared.")
     for id in w.workspace_ids() {
-        if !w.may_enter(q.user, id) { continue }
+        if !w.session_enters(q.session, q.user, id) { continue }
         let key = workspace_key(id)
         kit.card(mut h, "", "")
         post_form(mut h, "/settings/workspaces/$key/rename")
@@ -352,9 +362,11 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
         if all { w.picture_settings(mut h, id) }
         kit.div(mut h, "line")
         let (bots, projects): (u64, u64) = (0, 0)
+        let people = w.members_of(id)
         w.bots.rows.for_each({ _, b => if b.workspace == id && !b.archived { bots += 1 } })
         w.projects.rows.for_each({ _, p => if p.workspace == id && !p.archived { projects += 1 } })
-        kit.elem(mut h, "span", [("class", "muted small grow")], "$bots ${if bots == 1 { "bot" } else { "bots" }}, $projects ${if projects == 1 { "project" } else { "projects" }}")
+        kit.elem(mut h, "span", [("class", "muted small grow")], "$people ${if people == 1 { "person" } else { "people" }}, $bots ${if bots == 1 { "bot" } else { "bots" }}, $projects ${if projects == 1 { "project" } else { "projects" }}")
+        if w.rank_in(q.user, id) is .Some(rank) { kit.badge(mut h, .Idle, "You are ${match rank { .Owner => "an owner", .Collaborator => "a collaborator", .Viewer => "a viewer" }}") }
         if id == q.workspace { kit.badge(mut h, .Good, "Open now") } else { kit.button(mut h, "workspaces.open", "Open", "", .Plain, .Post("/settings/workspaces/$key/open")) }
         if all && !id.is_empty() { kit.button(mut h, "workspaces.archive", "Archive", "", .Danger, .Sure { url: "/settings/workspaces/$key/archive", question: "Archive ${w.workspace_name(id)}? Its running work stops and its routines wait. Nothing is deleted." }) }
         kit.end(mut h)
@@ -387,6 +399,15 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
     Page { title: "Workspaces", main: h.finish() }
 }
 
+/// How many people may enter a workspace: the owner, and everybody on the list with this place.
+priv fn World.members_of(w: World, workspace: str) -> u64 {
+    let n: u64 = 0
+    let owners: Vec<str> = []
+    w.users.rows.for_each({ _, u => if u.owner && !owners.contains(u.email) { owners.push(u.email.clone()) } })
+    for email in w.setting().allowed { if !owners.contains(email) && w.email_enters(email, workspace) { n += 1 } }
+    n + owners.len()
+}
+
 /// `/settings/workspaces/...` and `/settings/places`.
 pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "places" { return w.save_places(q) }
@@ -396,6 +417,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(3) == "open" {
         if !w.session_enters(q.session, q.user, id) { return .Missing }
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
+        w.set_pref(.Person(q.user.clone()), LAST_WORKSPACE, workspace_key(id))
         return .Leave("/")
     }
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change them.") }
@@ -405,6 +427,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.workspaces.put(Workspace { id: new.clone(), name: short(form.name.trim(), 60), created: now() })
         w.give_pools()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = new.clone() })
+        w.set_pref(.Person(q.user.clone()), LAST_WORKSPACE, workspace_key(new))
         return .Leave("/settings/accounts")
     }
     if key != FIRST && !w.workspaces.has(id) { return .Missing }

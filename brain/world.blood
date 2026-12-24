@@ -62,6 +62,7 @@ pub struct World {
     /// Roles, and who changed what. See `access.blood` and `audit.blood`.
     pub members: store.Table<Member>,
     pub audit: store.Table<AuditEntry>,
+    pub rotating_vault: bool = false,
     /// Links that sign somebody in, and the wrong codes of each address in this minute. See `pairing.blood`.
     pub pairings: store.Table<Pairing>,
     pub pair_minute: u64 = 0,
@@ -69,6 +70,9 @@ pub struct World {
     /// Which right each address needs, and how many live connections each session has.
     pub access: Vec<AccessRule> = access_rules(),
     pub lines: Map<str, u64> = Map.new(),
+    /// Refused changes of each person in this minute.
+    pub refused_minute: u64 = 0,
+    pub refused_seen: Map<str, u64> = Map.new(),
     /// People whose rights have changed, so that their open pages load again.
     pub reranked: Vec<str> = [],
     pub moves: store.Table<Move>,
@@ -152,6 +156,7 @@ pub struct World {
     pub sent_to: Map<str, u64> = Map.new(),
     /// Where people reach this Noe. No browser of a thread may open it.
     pub origin: str = "",
+    pub network: NetworkAccess = NetworkAccess {},
     pub ingress: str = "",
     /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
     pub browsers: Map<str, wire.BrowserView> = Map.new(),

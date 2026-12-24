@@ -161,7 +161,7 @@ pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
         if until > 0 {
             if until < now() {
                 std.sys.Fs.remove(file) ?? ()
-                return http.Response.json(200, pair_error("This link is too old. Make a new one with noe-brain link."))
+                return http.Response.json(401, pair_error("This link is too old. Make a new one with noe-brain link."))
             }
             start = !use || (try std.sys.Fs.remove(file)).is_ok()
         }
@@ -180,7 +180,7 @@ pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
         // The browser has a new session now, so the one before is nobody's any more.
         if !word.is_empty() && !old.is_empty() { w.close_session(old) }
     }
-    let answer = http.Response.json(200, said)
+    let answer = http.Response.json(if said.error.is_empty() || said.again { 200 } else { 401 }, said)
     if word.is_empty() { answer } else { answer.with_header("Set-Cookie", session_cookie(config, word)) }
 }
 
@@ -242,7 +242,7 @@ priv fn World.pair_use(mut w: World, code: str, name: str, agent: str, ip: str, 
     let _ = w.pairings.edit(p.id, { mut x => x.used = at })
     said.to = "/"
     let word = w.open_session(NewSession {
-        user: user.clone(), label: p.label.clone(), limited: p.kind == "device", rights: p.rights.clone(), within: p.within.clone(), only: p.only.clone(), ends: p.ends, agent: agent.clone(), ip: ip.clone(),
+        user: user.clone(), label: p.label.clone(), limited: p.kind == "device", rights: p.rights.clone(), within: p.within.clone(), only: p.only.clone(), ends: p.ends, agent: agent.clone(), ip: ip.clone(), proved: p.kind == "invite",
     })
     w.greet_device(sha256(word))
     w.touch("links:${person_key(p.user)}")
@@ -279,7 +279,7 @@ priv fn World.start_owner(mut w: World, config: Config, agent: str, ip: str) -> 
         owner = "us_owner"
         w.users.put(User { id: owner.clone(), email: email_key(config.owner), name: "", owner: true, since: now() })
     }
-    let word = w.open_session(NewSession { user: owner.clone(), agent: agent.clone(), ip: ip.clone() })
+    let word = w.open_session(NewSession { user: owner.clone(), agent: agent.clone(), ip: ip.clone(), proved: true })
     w.audit_note(Req { user: owner, session: sha256(word), path: [], query: [], sent: [] }, "Signed in with a start link", device_name(agent), "Done", false)
     word
 }
@@ -316,6 +316,8 @@ priv const ADDRESS_USUAL: str = "address.usual"
 /// All addresses, the one of `NOE_ORIGIN` first.
 pub fn World.addresses(w: World) -> Vec<Address> {
     let out: Vec<Address> = [Address { url: w.origin.clone(), hidden: w.pref(.Host("noe"), "address.hidden") == "1" }]
+    let tail = w.tail_address()
+    if !tail.is_empty() { out.push(Address { url: tail.clone() }) }
     for a in std.json.decode<Vec<Address>>(w.pref_or(.Host("noe"), ADDRESSES, "[]")) ?? [] { if a.url != w.origin { out.push(a.clone()) } }
     out
 }
@@ -327,7 +329,7 @@ pub fn World.usual_address(w: World) -> str {
 }
 
 /// Whether a page at this address may press buttons.
-pub fn World.knows_origin(w: World, origin: str) -> bool { !origin.is_empty() && w.addresses().any({ a => a.url == origin }) }
+pub fn World.knows_origin(w: World, origin: str) -> bool { !origin.is_empty() && ((w.network.bind != http.LOOPBACK && origin == w.network.address) || w.addresses().any({ a => a.url == origin })) }
 
 /// An address without a path, or why it cannot be one.
 pub fn World.read_address(w: World, text: str) -> Result<str, str> {
@@ -355,7 +357,7 @@ pub fn is_loopback(url: str) -> bool {
 
 pub fn World.address_act(mut w: World, q: Req) -> Reply needs { Change } {
     let list: Vec<Address> = []
-    for a in w.addresses() { if a.url != w.origin { list.push(a.clone()) } }
+    for a in w.addresses() { if a.url != w.origin && a.url != w.tail_address() { list.push(a.clone()) } }
     let url = q.field("url")
     match q.at(3) {
         "add" => {
@@ -472,8 +474,10 @@ pub fn World.address_card(w: World, mut h: http.HtmlBuf, q: Req) {
         hidden(mut h, "url", a.url)
         kit.elem(mut h, "span", [("class", "grow mono${if a.hidden { " muted" } else { "" }}")], a.url)
         if a.url == usual { kit.badge(mut h, .Good, "Usual") } else if !a.hidden { address_button(mut h, "address.usual", "Make usual", "usual") }
-        if a.url != usual { address_button(mut h, "address.hide", if a.hidden { "Show" } else { "Hide" }, "hide") }
-        if a.url != w.origin { address_button(mut h, "address.remove", "Remove", "remove") }
+        if a.url != w.tail_address() {
+            if a.url != usual { address_button(mut h, "address.hide", if a.hidden { "Show" } else { "Hide" }, "hide") }
+            if a.url != w.origin { address_button(mut h, "address.remove", "Remove", "remove") }
+        }
         h.raw("</form>")
     }
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/devices/address/add', {contentType: 'form'})")])

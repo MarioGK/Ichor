@@ -5,7 +5,7 @@
   const form = by('pair'), code = form.elements.code, name = form.elements.name, next = form.querySelector('[data-c="pair.next"]')
   const about = by('pair-about').textContent, title = by('pair-title').textContent
   let ready = false, given = decodeURIComponent((/^#c=([^&]{4,60})$/.exec(location.hash) ?? [])[1] ?? '')
-  if (location.hash) history.replaceState(null, '', location.pathname)
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search)
 
   function wrong(text) {
     by('pair-wrong').textContent = text
@@ -28,7 +28,7 @@
     next.disabled = true
     try {
       const answer = await fetch('/pair/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code.value, name: name.value }) })
-      if (!answer.ok && answer.status !== 429) throw Error()
+      if (!answer.ok && answer.status !== 401 && answer.status !== 429) throw Error()
       return await answer.json()
     } catch { return { error: 'Noe does not answer. Try again in a moment.', again: true } }
     finally { next.disabled = false }
@@ -53,7 +53,9 @@
   async function use() {
     const said = await ask('use')
     if (said.error) { said.again ? wrong(said.error) : begin(said.error); return }
-    location.replace(said.to)
+    // The page that somebody wanted to see, when it is one of Noe.
+    const to = new URL(new URLSearchParams(location.search).get('to') || said.to, location.origin)
+    location.replace(to.origin === location.origin ? to : said.to)
   }
   form.addEventListener('submit', e => { e.preventDefault(); ready ? use() : look() })
   by('pair-other').addEventListener('click', () => { code.value = ''; begin(); code.focus() })

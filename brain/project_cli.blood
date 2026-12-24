@@ -80,11 +80,11 @@ pub fn World.local_project(mut w: World, start: ProjectLaunch) -> Result<str, st
     let .Some(user) = w.person_of(session) else { return .Err("The project token is invalid or expired.") }
     let q = Req { session, user, path: ["api", "projects"], query: [], sent: [("body", start.body.clone())] }
     if !w.settle_workspace(mut q, "", false, false) { return .Err("No access to this workspace.") }
-    if w.refusal(q, true) is .Some(why) { w.audit_refused(q, why); return .Err(why.clone()) }
-    let before = w.audit_before(q)
-    let answer = w.folder_project_request(q, start.body)?
-    w.audit_after(q, before, .Done)
-    .Ok(answer)
+    match w.act(q) {
+        .Data(json) => .Ok(json.clone())
+        .ApiError { message, .. } | .Refused(message) => .Err(message.clone())
+        _ => .Err("This project is unavailable.")
+    }
 }
 
 /// The desktop opener gets the link alone. A headless client always gets the printable link.

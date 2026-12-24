@@ -20,17 +20,44 @@
     if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
+  let plainUntil = 0
+  addEventListener('keydown', e => {
+    plainUntil = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v' ? performance.now() + 500 : 0
+  }, true)
   addEventListener('paste', async e => {
     const area = field()
     if (!area || !area.contains(e.target) && e.target !== area) return
+    const plain = performance.now() < plainUntil
+    plainUntil = 0
     const text = e.clipboardData?.getData('text/plain') ?? ''
     // Copied from a message of Noe, or the address of a thread. The composer knows these.
     if (e.clipboardData.types?.includes('application/x-noe') || (text.startsWith(location.origin + '/t/th_') && !/\s/.test(text.trim()))) return
     if (!LIKELY.test(text) || text.length > 100000 || e.clipboardData.files.length) return
+    if (plain) { e.preventDefault(); e.stopImmediatePropagation(); insert(text); return }
+    const lines = text.split(/(\r?\n)/), publicLines = new Set()
+    for (const [i, line] of lines.entries()) {
+      if (/^\s*(?:export\s+)?(?:VITE_|NEXT_PUBLIC_|PUBLIC_|REACT_APP_|EXPO_PUBLIC_)[A-Za-z0-9_]+\s*=/.test(line)) publicLines.add(i)
+    }
     e.preventDefault()
     e.stopImmediatePropagation()
-    const said = await post('/keys/look', { text })
+    const said = await post('/keys/look', { text: lines.map((line, i) => publicLines.has(i) ? ' ' : line).join('') })
+    if (field() !== area || !area.isConnected) return
     if (said.error) return insert(text)
+    if (publicLines.size) {
+      const result = said.text.split(/(\r?\n)/)
+      if (result.length === lines.length) {
+        for (const i of publicLines) result[i] = lines[i]
+        said.text = result.join('')
+      } else return insert(text)
+    }
+    for (const k of said.found) {
+      const line = lines.find(l => l.includes(k.value))
+      const label = line?.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z_0-9]{0,127})\s*=/)?.[1]
+      if (label && !said.found.some(o => o.name === label)) {
+        said.text = said.text.replaceAll(`[${k.name}]`, `[${label}]`)
+        k.name = label
+      }
+    }
     // What the vault knows already has its name now, and nothing has to be decided.
     insert(said.text)
     for (const k of said.found) if (!keys.some(o => o.value === k.value)) keys.push({ id: ++number, name: k.name, first: k.name, value: k.value })
@@ -74,11 +101,20 @@
       name.spellcheck = false
       name.oninput = () => { swap(`[${k.name}]`, `[${name.value.trim()}]`); k.name = name.value.trim() }
       name.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); secure(k) } }
-      row.append(name,
+      const value = document.createElement('code')
+      value.hidden = true
+      value.style.overflowWrap = 'anywhere'
+      const view = button('pasted.view', 'Show', () => {
+        value.hidden = !value.hidden
+        value.textContent = value.hidden ? '' : k.value
+        view.textContent = value.hidden ? 'Show' : 'Hide'
+        view.setAttribute('aria-expanded', String(!value.hidden))
+      }, 'ghost')
+      row.append(name, view,
         button('pasted.secure', 'Secure key', () => secure(k), keys.length === 1 ? 'main' : ''),
-        button('pasted.plain', 'Paste as is', () => { swap(`[${k.name}]`, k.value); allow(k.value); forget(k) }, 'ghost'),
+        button('pasted.plain', 'Paste as is', () => { if (confirm('Put the full key in the draft? Sending it will put it in the conversation.')) { swap(`[${k.name}]`, k.value); allow(k.value); forget(k) } }, 'ghost'),
         button('pasted.remove', 'Remove', () => { swap(`[${k.name}]`, ''); forget(k) }, 'ghost'))
-      all.append(row)
+      all.append(row, value)
     }
     const wrong = document.createElement('div')
     wrong.className = 'wrong'

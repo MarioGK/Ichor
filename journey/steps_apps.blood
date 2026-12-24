@@ -167,10 +167,15 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the button works", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
     b.click_for("connect.approve", .Text("used already"))?
     b.cookie(w.origin, "noe_session", w.cookie)?
+    b.proves("t3.access.approve-agent-signin")
     b.proves("t3.outside.setup-dialog")
     b.proves("t3.outside.mcp-guide")
 
     b.step("Three tools that find all others")?
+    let unknown = app_tool(w, works, "unregistered_action", "{}")?
+    if !unknown.contains("Unknown tool: unregistered_action") { fail Fault.Wrong("Full access did not refuse an unknown tool") }
+    let wrapped = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_tool\",\"arguments\":{\"name\":\"unregistered_action\",\"arguments\":\"{}\"}}}", "")?
+    if json_at(wrapped.text, "result.isError")? != "true" { fail Fault.Wrong("The short list did not refuse an unknown tool") }
     let few = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", "")?
     if few.text.contains("\"list_threads\"") || !few.text.contains("\"search_tool\"") { fail Fault.Wrong("The short list is wrong: ${few.text}") }
     let found = w.command(by_token(works), "/mcp?tools=short", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_tool\",\"arguments\":{\"query\":\"\"}}}", "")?

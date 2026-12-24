@@ -330,6 +330,10 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.see("1 off", "#rulelist")?
     b.click_and_answer("events.approve-rule", false, .Any)?
     b.see("1 off", "#rulelist")?
+    b.click_and_answer("events.approve-rule", true, .Text("Is it you?"))?
+    fresh_owner(mut b, w)?
+    b.open("${w.origin}/settings/events")?
+    b.see("1 off", "#rulelist")?
     b.click_and_answer("events.approve-rule", true, .Text("Rule approved and enabled."))?
     b.see("0 off", "#rulelist")?
 
