@@ -90,8 +90,9 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
 - `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
 - `w.brain_env = ["NAME=value"]` gives the brain another setting from its next start.
-- `w.start_accounts()?` starts the accounts with the script that beta uses. They are empty and stay empty: a step goes to the
-  link of a provider and no further.
+- `w.start_accounts()?` starts the accounts service with the deployment script and an empty test data directory.
+  `signins`, `accountswitch` and `accountpolicy` use existing server sign-ins. `signinapproval` includes interactive
+  provider authorization, installation and sign-out. Exclude it on machines where sign-ins must stay unchanged.
 - `w.stop_workers()?` ends the server for work as if its machine was gone, and `w.start_workers()?` brings it back.
 - `w.write_threads(list)?` puts threads into the database while the brain is stopped, for what would take days.
 - `drag(control, row, onto)` drags a control from the row with one text to the row with another.

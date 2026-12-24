@@ -52,6 +52,9 @@ pub fn all_parts() -> Vec<str> {
         "uses",
         "whole",
         "signins",
+        "signinapproval",
+        "accountpolicy",
+        "accountswitch",
         "modelx",
         "god",
         "texts",
@@ -483,6 +486,18 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.feature("Accounts and programs")
             let done = try signins_steps(mut b, mut w)
             b.end_feature(move done)
+        }
+        "signinapproval" => {
+            b.feature("Provider approvals")
+            b.end_feature(try signin_approvals(mut b, mut w))
+        }
+        "accountpolicy" => {
+            b.feature("Organization policy")
+            b.end_feature(try signin_policies(mut b, mut w))
+        }
+        "accountswitch" => {
+            b.feature("Account continuation")
+            b.end_feature(try signin_switch(mut b, mut w))
         }
         "god" => {
             b.feature("Control the God of a workspace")

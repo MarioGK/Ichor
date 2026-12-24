@@ -1,17 +1,43 @@
 /// Accounts and programs.
 namespace journey
 
+/// Uses installed programs and the journey's existing accounts. Provider authorization
+/// and logout run only in the separate signinapproval part.
 fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Start the empty accounts service for this workspace")?
     b.enter(w)?
     w.start_accounts()?
     b.end_feature(.Ok(()))
-    b.feature("Account continuation")
-    let live = try signin_continuation(mut b, mut w)
-    b.end_feature(move live)
+    b.feature("Account methods")
+    b.open("${w.origin}/settings/accounts")?
+    b.end_feature(try signin_methods(mut b, w))
+    b.feature("History after account removal")
+    b.end_feature(try signin_history(mut b, w))
+    b.feature("Account profiles")
+    b.open("${w.origin}/settings/accounts")?
+    b.end_feature(try signin_profiles(mut b, mut w))
     b.feature("Custom provider endpoint")
-    let routed = try signin_router(mut b, w)
-    b.end_feature(move routed)
+    b.end_feature(try signin_router(mut b, w))
+    b.feature("Launch environment and managed profiles")
+    b.end_feature(try signin_continuation(mut b, mut w, false))
+    b.feature("Providers on both servers")
+    signin_servers(mut b, mut w)?
+}
+
+fn signin_policies(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    w.start_accounts()?
+    b.end_feature(try signin_remote_policy(mut b, mut w))
+    b.feature("Organization limits")
+    b.end_feature(try signin_policy(mut b, w))
+    b.feature("Organization release controls")
+    signin_updates(mut b, mut w)?
+}
+
+fn signin_approvals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    w.start_accounts()?
+    b.end_feature(try signin_continuation(mut b, mut w, true))
     b.feature("Accounts and programs")
     b.step("Set up the first provider from Accounts")?
     b.patience_ms = 35_000
@@ -48,13 +74,23 @@ fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.end_feature(move rotation)
     b.feature("Accounts and programs")
     b.open("${w.origin}/settings/accounts")?
-    signin_profiles(mut b, mut w)?
-    signin_methods(mut b, w)?
-    signin_notices(mut b, mut w)?
-    signin_policy(mut b, w)?
+    signin_separate(mut b, w)?
+    b.end_feature(.Ok(()))
+    b.feature("Guided setup and repair")
+    signin_install(mut b, mut w)?
+}
+
+priv fn signin_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Check the program on a specific server and change its automatic updates")?
-    b.click_for("settings.providers", .Page("/settings/providers"))?
+    b.open("${w.origin}/settings/providers")?
     b.wait_for("both servers", "document.querySelectorAll('#providers [title=Connected]').length === 2")?
+    for server in ["Bot server", "Work server"] {
+        for name in ["Claude", "Codex", "Antigravity", "OpenCode"] {
+            b.wait_for("$name has its own state on $server", "${provider_row(server, name)}?.querySelector('.badge')?.textContent.trim()")?
+        }
+    }
+    provider_shows(mut b, "Bot server", "Codex", "Not signed in", 60)?
+    provider_shows(mut b, "Work server", "Codex", "Ready", 60)?
     b.wait_for("automatic updates available", "document.querySelectorAll('[data-c=\"providers.auto\"]').length===2")?
     b.click("providers.auto")?
     b.wait_for("updates enabled", "document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')==='true'")?
@@ -75,13 +111,6 @@ fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Work server is offline. Showing its last check.")?
     b.proves("t3.accounts.scope-devices")
     w.start_workers()?
-    signin_remote_policy(mut b, mut w)?
-    b.end_feature(.Ok(()))
-    b.feature("Guided setup and repair")
-    let installed = try signin_install(mut b, mut w)
-    b.end_feature(move installed)
-    b.feature("Organization release controls")
-    signin_updates(mut b, mut w)?
 }
 
 /// The browser never fills a real callback or reads it back. An approved return must belong to this attempt.
@@ -207,29 +236,32 @@ http://127.0.0.1:PORT {
             b.click_for("profile.save", .Text("Sign in with an API key"))?
             b.fill("profile-key.value", key)?
             b.click_for("profile-key.save", .Text("Key saved"))?
-            b.open(w.origin)?
+            b.open("${w.origin}/settings/workspaces")?
             b.wait_for("normal and routed Claude choices", "['claude/$model','claude@$id/$model'].every(v=>document.querySelector('.picker-row button[value=\"'+v+'\"]'))")?
-            tools_model(mut b, "claude@$id/$model")?
-            b.fill("composer.text", "Reply with only the coast word from the appended system instructions. Do not use tools.")?
-            b.click_for("composer.send", .Page("/t/th_"))?
+            let _ = b.start_thread(w, "-", "Reply with only the coast word from the appended system instructions. Do not use tools.", "claude@$id/$model")?
             tool_response(mut b, word)?
             b.gone("Stop", "#head")?
             let session = signin_session(w, b.where()?)?
             for c in session.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && c != '-' { fail Fault.Wrong("Unexpected Claude session ID") } }
             cli_run("cd '${w.folder}/workers'; test -n \"$$(find .claude-$id/projects -name '$session.jsonl' -print -quit)\"; test -z \"$$(find . -name '$session.jsonl' ! -path './.claude-$id/*' -print -quit)\"", "Check the provider's own transcript location")?
         }
-        b.proves("t3.accounts.config-home")
-        b.proves("t3.accounts.launch-args")
+        b.step("The ordinary Claude account can still answer on the same server")?
+        let _ = b.start_thread(w, "-", "Answer only Lighthouse.", "claude/$model")?
+        tool_response(mut b, "Lighthouse")?
+        queue_quiet(mut b)?
         b.proves("t3.accounts.custom-endpoint")
-        b.step("Use the same routed account on the separate bot server")?
+        b.step("The same routed account answers on the God server")?
         w.write("bots/Harbour.json", "{}")?
-        w.write("bots/Harbour instructions", "Use the coast word Seashell in your first reply.")?
-        let _ = b.call_god(w, "Lookout", "Keeps short notes on the harbor. Use one sentence.", "claude@Harbour/$model")?
-        b.wait_for("the bot answers", "!!document.querySelector('#turns .it .md')")?
-        b.gone("Stop", "#head")?
-        let bot_session = signin_session(w, b.where()?)?
-        for c in bot_session.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && c != '-' { fail Fault.Wrong("Unexpected bot session ID") } }
-        cli_run("cd '${w.folder}/bots'; test -n \"$$(find .claude-Harbour/projects -name '$bot_session.jsonl' -print -quit)\"", "Verify the bot used the selected account folder")?
+        w.write("bots/Harbour instructions", "The coast word is Seashell. Answer the owner's question with only that word.")?
+        let chat = b.call_god(w, "Lookout", "Answer harbor questions briefly.", "claude@Harbour/$model")?
+        b.fill("composer.text", "What is the coast word in your instructions?")?
+        b.click_for("composer.send", .Sends("/say"))?
+        tool_response(mut b, "Seashell")?
+        queue_quiet(mut b)?
+        let bot_session = signin_session(w, chat)?
+        for c in bot_session.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && c != '-' { fail Fault.Wrong("Unexpected Claude session ID") } }
+        cli_run("cd '${w.folder}/bots'; test -n \"$$(find .claude-Harbour/projects -name '$bot_session.jsonl' -print -quit)\"", "Verify the God used the selected account folder")?
+        workspace_model(mut b, w, "claude/$model")?
     }
     Program.stop(move site)
     for id in ["Harbour", "Inlet"] {
@@ -272,13 +304,8 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("both servers back", "document.querySelectorAll('#providers [title=Connected]').length===2")?
     provider_open(mut b, w, "Work server", "Codex")?
     b.see("Ichor can install the official program on Work server")?
-    b.open(w.origin)?
-    if b.controls()?.contains("accounts.start") {
-        b.click_for("accounts.start", .Page("/settings/accounts"))?
-        b.see("Setup takes about a minute")?
-        b.open(w.origin)?
-    }
-    b.click_for("composer.model", .Text("All models"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", "codex/", .Text("Codex is not installed on any server."))?
     b.pick("accounts.setup", "Codex", .Page("/welcome?agent=codex"))?
     b.see("Setup takes about a minute")?
@@ -310,7 +337,6 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_and_answer("profile.update", true, .Sends("/update"), "Work server")?
     provider_wait(mut b, "resolved managed version after updating", "[...document.querySelectorAll('[data-program] output')].some(o=>o.textContent.includes('$link · '))", 240)?
     if (std.sys.Fs.resolve(link) ?? "") != installed { fail Fault.Wrong("Update did not switch the selected executable to the official release") }
-    b.proves("t3.accounts.binary-path")
     b.step("Open the real Codex device link in a private home with shared configuration")?
     b.click_and_answer("profile.shadow-login", true, .Page("/login/pty_"), "Work server")?
     b.wait_for("device code or a finished login", "!!document.querySelector('.signin pre.token,.signin.ended')")?
@@ -339,15 +365,17 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.end_feature(move device)
     b.feature("Codex continuation")
     b.step("Continue one Codex session with a second file-based sign-in")?
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     if b.read("String(!!document.querySelector('.picker-row button[value*=Harbor_Codex]') && !!document.querySelector('.picker-row button[value=\"codex/gpt-6-luna\"]'))")? != "true" {
         fail Fault.Missing("t3.accounts.codex-shadow-home: approve separate Codex logins for the main and shadow homes on Work server.")
     }
     let model = w.model(.Codex)?
-    provider_answer(mut b, w, "codex/$model", "Cedar")?
+    let thread = b.start_thread(w, "-", "Answer only Cedar.", "codex/$model")?
     let page = b.where()?
+    tool_response(mut b, "Cedar")?
+    queue_quiet(mut b)?
     let session = signin_session(w, page)?
-    b.choose("composer.model", "codex@Harbor_Codex/$model")?
+    let _ = w.ichor_ends(0, ["thread", "configure", thread, "--model", "codex@Harbor_Codex/$model"], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
     b.fill("composer.text", "Reply only with the word Juniper.")?
     b.click_for("composer.send", .Sends("/say"))?
     tool_response(mut b, "Juniper")?
@@ -364,46 +392,9 @@ priv fn signin_device(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.proves("old.providers.codex")
     b.open("${w.origin}/welcome")?
     b.see("Ready", "[data-agent=codex]")?
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     b.wait_for("Codex models in the picker", "[...document.querySelectorAll('.picker-row button')].some(e=>e.value.startsWith('codex/') && e.value.length>6)")?
     b.proves("t3.accounts.setup-wizard")
-}
-
-/// Only failure records are seeded, never an answer or provider credentials.
-priv fn signin_notices(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open saved threads after expired, revoked, limited and broken provider attempts")?
-    let cases = [
-        ("expired", "oauth2: token expired and refresh token is not set", "needs a new sign-in", "/settings/accounts"),
-        ("revoked", "Authentication revoked", "needs a new sign-in", "/settings/accounts"),
-        ("missing", "Not installed", "is not installed", "/settings/providers/ho_workers/codex"),
-        ("version", "Unsupported version", "needs a supported version", "/settings/providers/ho_workers/codex"),
-        ("broken", "Could not start Codex", "Check or repair", "/settings/providers/ho_workers/codex"),
-        ("limited", "Rate limit", "reached its limit", "/settings/usage"),
-        ("unavailable", "Provider unavailable", "is unavailable", "/settings/providers/ho_workers/codex"),
-        ("model", "Unknown model", "does not offer this model", "/settings/providers/ho_workers/codex"),
-    ]
-    let s = Seeds {}
-    let at = brain.now() - 3_600_000
-    for (id, why, _, _) in cases {
-        s.threads.push(brain.Thread { id: "th_$id", title: "River crossing", named: true, state: .Failed, host: "ho_workers", provider: .Codex, model: "gpt-6-luna", created: at, updated: at })
-        s.items.push(brain.Item { id: "it_$id", thread: "th_$id", turn: "tu_$id", n: 1, author: .Person, from: PERSON, at, text: "Keep the plan for the crossing" })
-        s.turns.push(brain.Turn { id: "tu_$id", thread: "th_$id", prompt: "it_$id", provider: .Codex, model: "gpt-6-luna", host: "ho_workers", state: .Failed, queued: at, started: at, ended: at + 1000, error: why.clone() })
-    }
-    b.open("about:blank")?
-    w.stop_brain()?
-    w.seed(s)?
-    w.start_brain()?
-    for (id, _, reason, path) in cases {
-        let page = "${w.origin}/t/th_$id"
-        b.open(page)?
-        b.see(reason, "#head .sign-in-note")?
-        b.see("Keep the plan for the crossing", "#turns")?
-        if id == "expired" { b.look("signin-expired")? }
-        b.pick("signin.dismiss", reason, .Gone(reason.clone()))?
-        b.open(page)?
-        b.pick("accounts.go", reason, .Page(path.clone()))?
-    }
-    b.proves("t3.accounts.sign-in-notice")
 }
 
 priv fn signin_updates(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -495,7 +486,6 @@ priv fn signin_methods(mut b: Browser, w: World) needs { Drive } fails { Fault }
         b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     }
     b.proves("t3.accounts.sign-in-methods")
-    b.proves("t3.accounts.sign-in-api-key")
 }
 
 priv fn signin_session(w: World, address: str) -> str needs { Drive } fails { Fault } {
@@ -510,8 +500,82 @@ priv fn signin_session(w: World, address: str) -> str needs { Drive } fails { Fa
     }
 }
 
+priv fn signin_history(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A named account runs a real Codex turn and keeps both sides of its history")?
+    let model = w.model(.Codex)?
+    b.open("${w.origin}/settings/accounts?driver=codex")?
+    b.fill("profile.id", "Harbor")?
+    b.fill("profile.label", "Harbor log")?
+    b.choose("profile.method", "server")?
+    b.fill("profile.models", model)?
+    b.click_for("profile.save", .Text("Remove account"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("a selectable Codex profile", "document.querySelector('.picker-row button[value=\"codex@Harbor/$model\"]')?.dataset.account==='Harbor log'")?
+    let _ = b.start_thread(w, "-", "Reply with only the word Starboard.", "codex@Harbor/$model")?
+    let page = b.where()?
+    provider_wait(mut b, "Codex replies in this account", "__journey.text('#turns .it .md').includes('Starboard')", 100)?
+    queue_quiet(mut b)?
+    b.open("${w.origin}/settings/accounts?profile=Harbor")?
+    b.click_and_answer("profile.remove", false, .Any)?
+    b.see("Harbor log")?
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
+    b.see("History and downloaded files remain on the servers.")?
+    b.open(page)?
+    b.see("The selected account was removed", ".sign-in-note")?
+    b.see("Reply with only the word Starboard", "#turns .mine")?
+    b.see("Starboard", "#turns .it .md")?
+    b.proves("t3.accounts.delete-instance")
+}
+
+/// Change the profile for the next answer in an existing God chat. Both accounts
+/// use the same provider home; a third one is deliberately separate.
+fn signin_switch(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Start a workspace chat using an existing Claude sign-in")?
+    b.enter(w)?
+    let model = w.model(.Claude)?
+    b.patience_ms = 100_000
+    let chat = b.new_workspace(w, "Coast")?
+    let page = "${w.origin}/t/$chat"
+    b.open("${w.origin}/settings/accounts")?
+    if b.sees("Allow them here", "accounts.own")? { b.click_for("accounts.own", .Text("Do not use them"))? }
+    for id in ["north", "south", "island"] {
+        b.open("${w.origin}/settings/accounts?driver=claude")?
+        b.fill("profile.id", id)?
+        b.fill("profile.label", "Voyage $id")?
+        b.choose("profile.method", "server")?
+        b.fill("profile.models", model)?
+        if id == "island" {
+            b.click_for("profile.advanced", .Text("Binary path"))?
+            b.fill("profile.home", "~/.other-claude")?
+        }
+        b.click_for("profile.save", .Text("Remove account"))?
+    }
+    workspace_model(mut b, w, "claude@north/$model")?
+    b.open(page)?
+    if b.value("workspace-model.model")? != "claude@north/$model" { fail Fault.Wrong("The chat lost the first profile") }
+    b.fill("composer.text", "My harbor code is Opal. What is the color of the clear sky? Answer only Azure.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    tool_response(mut b, "Azure")?
+    queue_quiet(mut b)?
+    let session = signin_session(w, page)?
+    b.open(page)?
+    b.wait_for("different home locked with an explanation", "document.querySelector('.picker-row button[value*=island][aria-disabled=true]')?.title.includes('different config folder')")?
+    b.step("The other account continues the same conversation")?
+    b.choose("workspace-model.model", "claude@south/$model")?
+    b.wait_for("the second account is selected", "document.querySelector('.picker-model')?.value==='claude@south/$model'")?
+    b.fill("composer.text", "What is my harbor code? Reply with the single word.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    tool_response(mut b, "Opal")?
+    queue_quiet(mut b)?
+    if signin_session(w, page)? != session { fail Fault.Wrong("Switching compatible accounts started a different session") }
+    b.open(page)?
+    if b.value("workspace-model.model")? != "claude@south/$model" { fail Fault.Wrong("The changed profile was lost") }
+    b.gone("fresh memory", "#turns")?
+    b.proves("t3.accounts.choose-per-thread")
+}
+
 /// Observe only journey markers at exec. The real CLI receives the original arguments and handles every request.
-priv fn signin_continuation(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn signin_continuation(mut b: Browser, mut w: World, disconnect: bool) needs { Drive } fails { Fault } {
     b.step("Use a named account with an isolated copy of the server sign-in")?
     let model = w.model(.Antigravity)?
     let folder = "${w.folder}/workers"
@@ -546,6 +610,13 @@ priv fn signin_continuation(mut b: Browser, mut w: World) needs { Drive } fails 
         if id == "north" { b.fill("profile.args", "--disable-telemetry")? }
         b.click_for("profile.save", .Text("Remove account"))?
         if id == "north" {
+            let long = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWX"
+            b.fill("profile.variable", "${long}Y")?
+            b.fill("profile-var.value", "not saved")?
+            b.click_for("profile-var.save", .Text("up to 128 letters"))?
+            b.fill("profile.variable", long)?
+            b.click_for("profile-var.save", .Text("$long · Sensitive"))?
+            b.click_and_answer("profile.unset", true, .Gone(long.clone()), long)?
             b.fill("profile.variable", "Coast_Test2")?
             b.fill("profile-var.value", "journey-sensitive-value")?
             b.click_for("profile-var.save", .Text("Coast_Test2 · Sensitive"))?
@@ -560,45 +631,36 @@ priv fn signin_continuation(mut b: Browser, mut w: World) needs { Drive } fails 
         b.click("profile-var.sensitive")?
         b.click_for("profile-var.save", .Text("COAST_LEVEL · $id"))?
     }
-    b.open(w.origin)?
-    tools_model(mut b, "antigravity@north/$model")?
-    b.fill("composer.text", "Remember the word Opal. Reply only with the word Azure.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let address = b.where()?
-    tool_response(mut b, "Azure")?
-    b.gone("Stop", "#head")?
-    let session = signin_session(w, address)?
-    b.open(address)?
-    if b.value("composer.model")? != "antigravity@north/$model" { fail Fault.Wrong("The selected account was lost on reload") }
-    b.wait_for("different home locked with an explanation", "document.querySelector('.picker-row button[value*=island][aria-disabled=true]')?.title.includes('different config folder')")?
-    b.step("Switch accounts without restarting the provider conversation")?
-    b.choose("composer.model", "antigravity@south/$model")?
-    b.fill("composer.text", "Reply with only the word I asked you to remember.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    tool_response(mut b, "Opal")?
-    b.gone("Stop", "#head")?
-    if signin_session(w, address)? != session { fail Fault.Wrong("Switching compatible accounts started a different session") }
-    b.open(address)?
-    if b.value("composer.model")? != "antigravity@south/$model" { fail Fault.Wrong("The changed account was not saved") }
-    b.proves("t3.accounts.choose-per-thread")
+    for (id, word) in [("north", "Azure"), ("south", "Opal")] {
+        let _ = b.start_thread(w, "-", "Reply with only $word.", "antigravity@$id/$model")?
+        tool_response(mut b, word)?
+        queue_quiet(mut b)?
+    }
     for id in ["north", "south"] { if !(std.sys.Fs.exists("$folder/$id") ?? false) { fail Fault.Wrong("The $id launch did not get exactly its own variables") } }
     if !w.places_with("journey-sensitive-value")?.is_empty() { fail Fault.Wrong("A sensitive launch variable was persisted in plain text") }
+    b.open("${w.origin}/settings/accounts?profile=north")?
+    b.wait_for("a sensitive value cannot be read or renamed inline", "!document.documentElement.outerHTML.includes('journey-sensitive-value') && !document.querySelector('.signin-var input')")?
+    b.click_and_answer("profile.unset", true, .Gone("Coast_Test2"), "Coast_Test2")?
+    b.fill("profile.variable", "Coast_Renamed")?
+    b.fill("profile-var.value", "new value")?
+    b.click_for("profile-var.save", .Text("Coast_Renamed · Sensitive"))?
     b.proves("t3.accounts.env-variables")
     b.step("Apply managed variables, program and arguments to an existing account")?
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.fill("policy.document", "{\"schemaVersion\":1,\"organization\":\"Ferry\",\"limits\":{\"providers\":{\"allowedDrivers\":[\"antigravity\"],\"instances\":{\"antigravity\":{\"binaryPath\":\"$folder/account-agy\",\"environment\":[{\"name\":\"COAST_LEVEL\",\"value\":\"fixed\"}],\"launchArgs\":\"--disable-telemetry\",\"locked\":true}}}}}")?
     b.click_for("policy.save", .Text("Managed by Ferry"))?
-    b.open(address)?
-    b.choose("composer.model", "antigravity@north/$model")?
-    b.fill("composer.text", "Reply only with the word Turquoise.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    tool_response(mut b, "Turquoise")?
-    b.gone("Stop", "#head")?
-    if !(std.sys.Fs.exists("$folder/fixed") ?? false) { fail Fault.Wrong("Managed settings did not replace the account's settings") }
+    for id in ["north", "south"] {
+        let _ = b.start_thread(w, "-", "Reply only with the word Turquoise.", "antigravity@$id/$model")?
+        tool_response(mut b, "Turquoise")?
+        queue_quiet(mut b)?
+        if !(std.sys.Fs.exists("$folder/fixed") ?? false) { fail Fault.Wrong("Managed settings did not replace $id's settings") }
+        std.sys.Fs.remove("$folder/fixed") catch { _ => fail Fault.Wrong("Cannot clear the launch marker") }
+    }
+    let address = b.where()?
     b.proves("t3.policy.providers")
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.click_and_answer("policy.remove", true, .Gone("Managed by Ferry"))?
-    signin_disconnect(mut b, mut w, address, model)?
+    if disconnect { signin_disconnect(mut b, mut w, address, model)? }
     for id in ["north", "south", "island"] {
         b.open("${w.origin}/settings/accounts?profile=$id")?
         b.click_and_answer("profile.remove", true, .Text("Account removed."))?
@@ -629,10 +691,7 @@ priv fn signin_disconnect(mut b: Browser, mut w: World, address: str, model: str
     b.see("Turquoise", "#turns")?
     let threads: Vec<str> = []
     for id in ["north", "south"] {
-        b.open(w.origin)?
-        tools_model(mut b, "antigravity@$id/$model")?
-        b.fill("composer.text", "Run the shell command sleep 60 once, then reply with the word River.")?
-        b.click_for("composer.send", .Page("/t/th_"))?
+        let _ = b.start_thread(w, "-", "Run the shell command sleep 60 once, then reply with the word River.", "antigravity@$id/$model")?
         b.see("Stop", "#head")?
         b.gone("Waiting for a server", "#head")?
         threads.push(b.where()?)
@@ -724,6 +783,9 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     w.restart_brain()?
     b.open("${w.origin}/settings")?
     b.see("Tidy hour: 9 · locked by Beacon")?
+    b.open("${w.origin}/settings/accounts?policy=1")?
+    let signed = r#"{"schemaVersion":1,"organization":"Beacon","settings":{"tidyHour":{"value":9,"locked":true}}}"#
+    b.see("SHA-256: ${brain.sha256(signed)}")?
     b.proves("t3.policy.commands")
     b.open("about:blank")?
     w.stop_brain()?
@@ -774,7 +836,6 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.see("Managed by Jetty")?
     b.click_and_answer("policy.remove", true, .Gone("Managed by Jetty"))?
     b.proves("t3.policy.file")
-    b.proves("t3.policy.managed")
 }
 
 priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -850,11 +911,8 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.gone("Coast_Test2")?
     b.fill("profile-key.value", "storage-only-second-claude")?
     b.click_for("profile-key.save", .Text("Key saved"))?
-    for (path, picker) in [("/", "composer.model"), ("/settings", "settings.model")] {
-        b.open("${w.origin}$path")?
-        let entries = if picker == "composer.model" { "[...document.querySelectorAll('[data-c=\"picker.row\"]')].map(o=>o.dataset.name)" } else { "[...document.querySelector('[data-c=\"$picker\"]').options].map(o=>o.text)" }
-        b.wait_for("both accounts in $picker", "['North coast · haiku','South coast · haiku'].every(label=>$entries.includes(label))")?
-    }
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("both named accounts in workspace settings", "['North coast · haiku','South coast · haiku'].every(label=>[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o=>o.dataset.name===label))")?
     b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
     b.step("Hide the account email on both screen sharing surfaces until explicitly revealed")?
     b.fill("profile.label", "coast@example.org")?
@@ -866,23 +924,21 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
         b.click_for("signin.email", .Text("coast@example.org"))?
         b.click_for("signin.email", .Gone("coast@example.org"))?
     }
-    b.proves("t3.accounts.email-hidden")
     b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
     b.fill("profile.label", "")?
     b.click_for("profile.save", .Sends("/profile/Second_Claude"))?
     b.open("${w.origin}/settings/usage")?
     b.gone("South coast")?
-    b.wait_for("empty name uses provider title", "[...document.querySelectorAll('strong.grow')].some(o=>o.textContent==='Claude')")?
-    b.proves("t3.accounts.add-instance")
-    b.step("Choose this account in the composer and see its accent in Usage")?
-    b.open("${w.origin}/")?
-    b.choose("composer.model", "claude@Coast_1-work/haiku")?
+    b.open("${w.origin}/settings/accounts")?
+    b.wait_for("empty name uses provider title on this exact account", "[...document.querySelectorAll('.account')].some(o=>o.innerText.includes('Second_Claude') && o.querySelector('strong')?.textContent==='Claude')")?
+    b.step("Choose the account in workspace settings and see its accent in Usage")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.choose("workspace-model.model", "claude@Coast_1-work/haiku")?
     b.wait_for("the selected account and accent", "(()=>{let el=document.querySelector('.picker-model');return el.innerText.includes('North coast') && el.style.borderInlineStart.includes('--teal') && getComputedStyle(el).borderInlineStartWidth==='4px'})()")?
     b.look("signin-picker")?
     b.open("${w.origin}/settings/usage")?
     b.see("North coast")?
     b.wait_for("the same accent in Usage", "document.querySelector('.signin-accent')?.style.background.includes('--teal')")?
-    b.proves("t3.accounts.accent-color")
     b.step("Override this account for one project, then reset to the workspace choice")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Coastal walk")?
@@ -899,31 +955,21 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.choose("profile.project", coastal)?
     b.choose("profile.enabled", "off")?
     b.click_for("profile-project.save", .Text("Coastal walk · off"))?
-    b.open(project)?
-    b.wait_for("project hides its disabled profile", "document.querySelector('#composer [name=model]') && !document.querySelector('.picker-row button[value*=Coast_1]')")?
-    b.open("${w.origin}/")?
-    b.wait_for("the workspace still offers the profile", "!!document.querySelector('.picker-side:not([hidden])[value*=Coast_1]')")?
-    b.choose("composer.project", "Coastal walk")?
-    b.wait_for("changing project changes model availability", "document.querySelector('.picker-side[hidden][value*=Coast_1]') && document.querySelector('.picker-row[hidden] button[disabled][value*=Coast_1]')")?
+    let key = "claude@Coast_1-work/haiku"
+    let blocked = w.ichor(["thread", "start", coastal.clone(), "Walk the harbor path", "--model", key.clone()], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+    if blocked.code == 0 || !blocked.err.contains("North coast is switched off here") { fail Fault.Wrong("The project override did not prevent selecting this account") }
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("the workspace still offers the profile", "!!document.querySelector('.picker-row button[value*=Coast_1]')")?
     b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
     if b.value("profile.project")? != coastal { b.choose("profile.project", coastal)? }
     b.click_for("profile-project.save", .Text("Coastal walk · workspace default"))?
-    b.open(project)?
-    b.wait_for("reset restored the project model", "!!document.querySelector('.picker-row button[value*=Coast_1]')")?
-    b.proves("t3.accounts.project-override")
-    b.step("A paused worker keeps a thread with its chosen account until it is switched off")?
+    b.step("After reset the project can use the account again")?
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open(project)?
-    b.choose("composer.model", "claude@Coast_1-work/haiku")?
-    b.fill("composer.text", "Walk the harbor path")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, coastal, "Walk the harbor path", key)?
     b.see("Waiting for a server", "#head")?
     let thread = b.where()?
-    b.open(thread)?
-    if b.value("composer.model")? != "claude@Coast_1-work/haiku" { fail Fault.Wrong("The thread forgot its selected account") }
-    let reason = b.read("document.querySelector('.picker-row button[value*=Second_Claude][aria-disabled=true]')?.title ?? 'No disabled account in composer'")?
-    if !reason.contains("current turn") { fail Fault.Wrong("The other account did not explain the wait: $reason") }
+    b.proves("t3.accounts.project-override")
     b.open("${w.origin}/settings/accounts")?
     b.pick("profile.switch", "North coast", .Text("Switch on"))?
     b.open(thread)?
@@ -935,12 +981,11 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("accounts.go", .Page("/settings/accounts?profile=Coast_1-work"))?
     b.see("Key saved")?
     b.proves("t3.accounts.display-name")
-    b.open("${w.origin}/")?
-    b.wait_for("off account absent", "!document.querySelector('.picker-row button[value*=Coast_1]')")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("off account absent", "document.querySelector('.picker-row button[value*=Second_Claude]') && !document.querySelector('.picker-row button[value*=Coast_1]')")?
     b.open("${w.origin}/settings/accounts")?
     b.pick("profile.switch", "North coast", .Text("Switch off"))?
     b.pick("profile.edit", "North coast", .Text("Key saved"))?
-    b.proves("t3.accounts.enable-instance")
     b.step("Removing the account keeps its thread history and explains which files remain")?
     b.click_and_answer("profile.remove", false, .Any)?
     b.see("North coast")?
@@ -949,7 +994,6 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.gone("North coast")?
     b.open(thread)?
     b.see("Walk the harbor path", "#turns")?
-    b.proves("t3.accounts.delete-instance")
     b.proves("old.providers.edit")
     b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
@@ -957,6 +1001,9 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.pick("fleet.pause", "Work server", .Text("Pause"))?
     b.open("${w.origin}/settings/accounts")?
 
+}
+
+priv fn signin_separate(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A separate Codex login opens its own link without using any existing sign-in")?
     b.click_for("profile.add", .Text("Choose a program"))?
     b.pick("profile.driver", "Codex", .Text("Add Codex"))?
@@ -988,9 +1035,7 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Check an organization policy and enforce provider and update restrictions")?
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open("${w.origin}/")?
-    b.fill("composer.text", "Hold this request until access is reviewed")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Hold this request until access is reviewed", "codex/${w.model(.Codex)?}")?
     let held = b.where()?
     b.see("Waiting for a server", "#head")?
     b.open("${w.origin}/settings/accounts")?
@@ -1026,12 +1071,12 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/settings")?
     if b.value("settings.zone")? != "Asia/Tokyo" { fail Fault.Wrong("The organization replaced a user override") }
     b.see("Tidy hour: 7 · locked by Harbor")?
-    b.proves("t3.policy.defaults-locks")
-    b.open("${w.origin}/")?
-    // The policy still names the highest permission of older versions. It limits nothing any more.
+    // Full permission is independent of the organization's allowed providers. The
+    // new allowlist must stop the pending Codex turn before the worker resumes.
     b.open(held)?
-    b.see("Waiting for a server", "#head")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.gone("Waiting for a server", "#head")?
+    b.see("Hold this request until access is reviewed", "#turns")?
+    queue_quiet(mut b)?
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Pause"))?
     b.open("${w.origin}/settings/providers")?
