@@ -305,7 +305,7 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         w.waiting_files(mut h, q.files)
         if t.turn.is_empty() { kit.button(mut h, "queue.start", "Send now", "", .Ghost, .Post("$url/interrupt")) }
         else if running && w.is_compacting(t) { kit.button(mut h, "queue.skip-compact", "Skip compaction and send this message", "", .Ghost, .Post("$url/interrupt")) }
-        else if running { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
+        else if running && (q.files.is_empty() || !w.at_board(t)) { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
         kit.menu(mut h, "queue-menu-${q.id}")

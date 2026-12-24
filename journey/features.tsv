@@ -102,14 +102,14 @@ old.audit.commands	open	Every shell command recorded	Agent threads and the audit
 old.audit.export	proven	Download the audit log	/audit export gives up to 10,000 entries as JSON lines.
 old.audit.log	open	Audit log of the workspace	Each control such as created, approved, server paired, secret set or shell command is stored with person, target, result and time. Settings shows it as a searchable list.
 old.bot.files	open	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
-old.bot.instructions	open	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
+old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
 old.bot.one-per-project	open	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
 old.bot.peer-list	open	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
 old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
 old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
-old.bot.rule-capture	open	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
-old.bot.rule-pin	open	Pin a rule	A pinned rule comes first and wins over others.
-old.bot.rule-undo	open	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
+old.bot.rule-capture	proven	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
+old.bot.rule-pin	proven	Pin a rule	A pinned rule comes first and wins over others.
+old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
 old.bot.rules	open	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
 old.bot.skill-learning	open	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
 old.bot.skills-list	open	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
@@ -1437,12 +1437,12 @@ t3.question.preview	proven	Preview under an option	An option can carry a Markdow
 t3.question.same-turn	proven	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
 t3.question.several	proven	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
 t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
-t3.queue.edit-files	open	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
+t3.queue.edit-files	proven	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
 t3.queue.force-stop	proven	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.
 t3.queue.limit-recovery	proven	Go on after a usage limit	A banner shows the reset time with Resume now, Resume at reset, Cancel auto-resume and Snooze until reset.
-t3.queue.manage	open	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
+t3.queue.manage	proven	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
 t3.queue.paused	proven	The queue pauses after Stop	After Stop or a restart waiting messages stay in order. Resume in an empty composer goes on, without a new prompt when the provider can.
-t3.queue.shortcuts	open	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
+t3.queue.shortcuts	proven	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
 t3.queue.steer	proven	Send while the agent works	A message is steered into the running turn or queued. A setting chooses the default (T3: steer), Ctrl/Cmd+Enter or Ctrl+click does the other one, and the button says which.
 t3.queue.steer-files	proven	Steer a message with files	Send now puts a message with attachments into the running turn.
 t3.queue.stop	proven	Stop the running turn	The send button becomes Stop when the composer is empty. Escape stops too, unless a dialog or text has the focus. After 10 seconds without effect it can be pressed again.
@@ -1660,10 +1660,10 @@ t3.threads.delegate.questions	open	Questions of subagents reach the person	Appro
 t3.threads.delegate.read-send	open	Agent reads, writes to and waits for threads	t3_thread_list, t3_thread_read (messages or all activity, in pages, single long items), t3_thread_send (auto, queue, steer, restart, fresh session, files, result as data), t3_thread_wait (45 seconds), t3_thread_interrupt, t3_pending_request (read and answer questions), t3_thread_configure (model)
 t3.threads.delegate.result	proven	Results wake the parent	When subagents finish, fail or ask, the parent gets one message for those that end together, or keeps waiting until all are done. Results already read are not sent again
 t3.threads.delegate.sender	proven	Show who sent a message	Messages of another agent, a schedule or T3 Code itself carry a sender line for the model and a visible author with a link to that thread
-t3.threads.delegate.start	open	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
+t3.threads.delegate.start	proven	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
 t3.threads.delegate.status-cancel	open	Agent reads and cancels a subagent	task_status: state (working, waiting for children, result available) and result; reading marks it delivered. task_cancel stops its turns, its own subagents and its watches
 t3.threads.delegate.stop-with-parent	proven	Stopping a thread stops its subagents	Stop on the parent also stops delegated work; archiving waits until it is done or cancelled
-t3.threads.delegate.structured-result	open	Result as data	A message can ask for a result that fits a JSON schema; the agent returns it with t3_submit_output, wrong data is refused with the reason; the CLI has --output-schema
+t3.threads.delegate.structured-result	proven	Result as data	A message can ask for a result that fits a JSON schema; the agent returns it with t3_submit_output, wrong data is refused with the reason; the CLI has --output-schema
 t3.threads.details.card	proven	Card with details of the thread	Beside the conversation: environment, checkout or worktree, open in editor, project scripts, branch and pull request, Git actions, repositories, changes, servers, automations, lineage, side chats, agent tasks, usage limits, context window, machine load. Toggled with Ctrl/Cmd+Shift+B
 t3.threads.details.customize	proven	Choose rows of the details card	Right-click the card or Settings, Appearance: show or hide each of the 16 items, drag them into another order, reset
 t3.threads.details.dev-servers	proven	Running dev servers of a thread	Lists local servers started by the terminals or the agent with their ports; a click opens the browser panel, Stop ends one, a port can be forwarded to this computer
@@ -1753,12 +1753,12 @@ t3.threads.prompt-link.pull-request	dropped	Link that opens a pull request	pr=ow
 t3.threads.prompt-link.thread	proven	Prompt link for one thread	/<environment>/<thread>?prompt=… fills the composer of that thread and asks before replacing a draft
 t3.threads.queue.agent-tool	open	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
 t3.threads.queue.background-send	dropped	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
-t3.threads.queue.edit	open	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
-t3.threads.queue.hold-after-stop	open	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
+t3.threads.queue.edit	proven	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
+t3.threads.queue.hold-after-stop	proven	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
 t3.threads.queue.interrupt	open	Stop the turn and send this message	Delivery "restart": the running turn is interrupted and the message starts at once
 t3.threads.queue.multi-line-shortcut	proven	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
 t3.threads.queue.offline-outbox	open	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
-t3.threads.queue.remove	open	Remove a waiting message	"Remove from queue"
+t3.threads.queue.remove	proven	Remove a waiting message	"Remove from queue"
 t3.threads.queue.reorder	open	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
 t3.threads.queue.resume	proven	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
 t3.threads.queue.send-now	proven	Send a waiting message into the running turn	"Send now" (Ctrl/Cmd+Shift+Enter) gives it to the running turn; on an idle thread it starts a turn; during a compaction it skips that; a slash command goes to the front of the queue

@@ -8,8 +8,8 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.restart_brain()?
     let model = queue_open(mut b, w)?
     b.step("Two bots")?
-    let (gardener, _) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
-    let (miller, chat) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
+    let (gardener, chat) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
+    let (miller, _) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
     for home in [gardener.clone(), miller.clone()] {
         b.open(home)?
         queue_until(mut b, "the first turn is over", "![...document.querySelectorAll('#bot-home [data-c=\"bot.running\"]')].length")?
@@ -21,7 +21,7 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.end_feature(move rules)
 
     b.feature("Rules in a long conversation")
-    let obeys = try botwork_obeys(mut b, miller, chat)
+    let obeys = try botwork_obeys(mut b, gardener, chat)
     b.end_feature(move obeys)
 
     b.feature("Bots that ask each other")
@@ -121,6 +121,13 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
 priv fn botwork_obeys(mut b: Browser, home: str, chat: str) needs { Drive } fails { Fault } {
     b.step("Ten answers in a row follow the standing rules")?
     b.open("$home/rules")?
+    // Without what the steps before have left.
+    while b.controls()?.contains("rule.delete") {
+        let left = b.read("String(document.querySelectorAll('#bot-rules .bot-rule').length)")?
+        b.reply = .Some(true)
+        b.pick("rule.delete", "", .Any)?
+        b.wait_for("one rule less", "document.querySelectorAll('#bot-rules .bot-rule').length < $left")?
+    }
     b.fill("rule.text", "Always end your answer with the word RED.")?
     b.click_for("rule.save", .Text("word RED"))?
     b.open(chat)?

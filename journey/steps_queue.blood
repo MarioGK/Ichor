@@ -141,11 +141,11 @@ priv fn queue_head_menu(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Opens the panel with the party.
 priv fn queue_party(mut b: Browser) needs { Drive } fails { Fault } {
-    if !b.controls()?.contains("panel.subagents") {
+    if !b.controls()?.contains("panel.party") {
         b.click_for("panel.toggle", .Page("panel="))?
-        b.wait_for("the panel has its tabs", "!!document.querySelector('[data-c=\"panel.subagents\"]')?.getClientRects().length")?
+        b.wait_for("the panel has its tabs", "!!document.querySelector('[data-c=\"panel.party\"]')?.getClientRects().length")?
     }
-    b.click_for("panel.subagents", .Page("panel=subagents"))?
+    b.click_for("panel.party", .Page("panel=subagents"))?
 }
 
 /// Uses "Send now" of one waiting message.
@@ -323,7 +323,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     close_menus(mut b)?
     // The archive refuses it for the same reason, and takes the thread when its party has stopped.
     queue_head_menu(mut b)?
-    b.wait_for("the archive says why it cannot be used", "(e => e.disabled && e.title.includes('Its party still works for this thread'))(document.querySelector('[data-c=\"thread.archive\"]'))")?
+    b.wait_for("the archive says why it cannot be used", "(e => e.ariaDisabled === 'true' && e.title.includes('Its party still works for this thread'))(document.querySelector('[data-c=\"thread.archive\"]'))")?
     close_menus(mut b)?
     b.see("1 of 8 at work", "#team")?
     b.click_for("thread.stop", .Text("None works right now"))?
@@ -618,7 +618,7 @@ priv fn queue_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
 }
 
 /// Opens everything that is folded in the conversation. Finished work and long steps load when somebody opens them.
-priv const OPEN_STEPS: str = "document.querySelectorAll('#turns details:is([data-load], .turn-group):not([open])').forEach(e => e.open = true)"
+priv const OPEN_STEPS: str = "document.querySelectorAll('#turns details:is([data-load], .turn-group, :has(> [data-c=\"turn.details\"])):not([open])').forEach(e => e.open = true)"
 
 /// What a tool answered in the open thread, in any call of it. Some tools are shown as a sentence instead of their name.
 pub fn queue_tool(mut b: Browser, title: str, text: str) needs { Drive } fails { Fault } {
