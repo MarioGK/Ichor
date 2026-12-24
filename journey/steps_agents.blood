@@ -168,6 +168,9 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_done_3")?
     b.wait_for("the menu of the thread", "(document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 30})), true)")?
     b.click_for("thread.archive", .Text("Archived."))?
+    // The page has gone on to the next thread.
+    b.open("${w.origin}/t/th_done_3")?
+    b.see("It takes no messages.", "#stand")?
     b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
 

@@ -171,6 +171,7 @@ priv fn World.end_setup(mut w: World, thread: str) needs { Change } {
         let _ = w.seen.remove("setup-text:${s.id}")
         w.close_shell(s)
     } }
+    w.touch("cards:$thread")
 }
 
 /// How the setup went, for the card. It stays while something is wrong.

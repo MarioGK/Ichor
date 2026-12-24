@@ -76,7 +76,8 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.pick("rule-note.edit", "", .Page("/rules?edit="))?
     b.wait_for("the rule is in the field", "document.querySelector('[data-c=\"rule.text\"]').value === 'Never use the word banana.'")?
     b.fill("rule.text", "Never use the word pineapple.")?
-    b.click_for("rule.save", .Gone("Never use the word banana."))?
+    b.click_for("rule.save", .Sends("/rules/"))?
+    b.gone("Never use the word banana.", "#bot-rules")?
     b.see("Never use the word pineapple.", "#bot-rules")?
     b.open(talk)?
     b.see("Saved as a rule: Never use the word pineapple.", "#turns .rule-note")?
@@ -137,7 +138,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
 
     b.step("It can wait for the answer, and sees what was written before")?
     queue_quiet(mut b)?
-    b.fill("composer.text", "Do exactly this. Call the tool ask_bot for Miller with the kind command and the text \"Run the shell command: sleep 6. Then reply only with the word WHEAT.\" Then call the tool bot_messages for Miller with wait 60. Then reply only with the word HEARD.")?
+    b.fill("composer.text", "Do exactly this. Call the tool ask_bot for Miller with the kind command and the text \"Run the shell command: sleep 6. Then reply only with the word WHEAT.\" Then call the tool bot_messages for Miller with wait 60. Then call bot_messages for Miller once more without wait. Then reply only with the word HEARD.")?
     b.press("Enter")?
     queue_later(mut b, "HEARD", "#turns .it .md")?
     queue_step(mut b, "the exchange has both answers", "/bot.messages/i.test(e.querySelector('summary').textContent) && e.textContent.includes('FLOUR') && e.textContent.includes('WHEAT')")?

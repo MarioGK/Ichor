@@ -100,3 +100,7 @@
 .beside .msg-acts { display: none; }
 .md-preview { overflow-wrap: anywhere; }
 .own-skill a { min-width: 0; }
+/* The way from a message to where it comes from is big enough for a finger. */
+.sender > summary > a { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; flex: none; }
+/* On a phone the path of a file of a bot has a line of its own, above its buttons. */
+@media (max-width: 640px) { #bot-files .line > .crumbs { flex-basis: 100%; } }

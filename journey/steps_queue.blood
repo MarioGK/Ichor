@@ -333,8 +333,7 @@ priv fn queue_children(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.gone("Waiting for a server", "#head")?
     b.click_for("thread.menu", .Text("Settle"))?
     b.click_for("thread.settle", .Text("Open again"))?
-    b.click_for("thread.settle", .Gone("Open again"))?
-    b.press("Escape")?
+    b.click_for("stand.open", .Gone("Open again"))?
     b.proves("t3.threads.delegate.stop-with-parent")
     close_panel(mut b)?
 }
@@ -587,6 +586,8 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Find a color", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.gone("Find a color", "#side")?
+    // The end of the turn folds its steps.
+    queue_until(mut b, "the steps of the turn are folded", "document.querySelector('#turns [data-c=\"turn.work\"]')")?
     queue_step(mut b, "the delegation has its own icon and title", "(s => s.querySelector('svg') && s.textContent.includes('Delegate task') && s.textContent.includes('Find a color'))(e.querySelector('summary'))")?
     if !b.sees("Open thread", "item.destination")? { b.pick("item.tool", "Delegate task", .Text("Open thread"))? }
     tools_follow(mut b, "Find a color", "item.destination")?
@@ -798,7 +799,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_send(mut b, "Run the shell command `sleep 541` in the foreground.")?
     queue_later(mut b, "sleep 541", "item.command")?
     b.open(reader)?
-    queue_send(mut b, "Do exactly this. Call the tool message_thread for the thread $side with mode queue and the text \"Reply only with the word LATER.\" Then again with mode steer and the text \"A word for you: SOONER.\" Then again with mode restart, the schema {\"type\":\"object\",\"required\":[\"word\"],\"properties\":{\"word\":{\"type\":\"string\"}}} and the text \"Call the tool submit_result with the data {\\\"word\\\":\\\"PEAR\\\"}. Then reply only with the word SENT.\" Then call the tool wait_for_thread for it with 45 seconds. Then reply only with the word WAITED.")?
+    queue_send(mut b, "Do exactly this. Call the tool message_thread for the thread $side with mode queue and the text \"Reply only with the word LATER.\" Then again with mode steer and the text \"A word for you: SOONER.\" Then again with mode restart, the schema {\"type\":\"object\",\"required\":[\"word\"],\"properties\":{\"word\":{\"type\":\"string\"}}} and the text \"Call the tool submit_result with the data {\\\"word\\\":\\\"PEAR\\\"}. Then reply only with the word SENT.\" After these three calls, call the tool wait_for_thread for it with 45 seconds. Your own reply at the very end is only the word WAITED.")?
     queue_says(mut b, "WAITED")?
     queue_tool(mut b, "message thread", "Your message waits for the end of that.")?
     queue_tool(mut b, "message thread", "reads your message before its next step")?

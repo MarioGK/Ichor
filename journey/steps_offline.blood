@@ -25,8 +25,10 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("Two threads whose messages wait, because no server takes work")?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
-    b.pick("fleet.pause", "Pause", .Text("Resume"))?
-    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    b.wait_for("both servers are there", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Bot server", .Text("Resume"))?
+    b.pick("fleet.pause", "Work server", .Sends("/pause"))?
+    b.wait_for("both are paused", "[...document.querySelectorAll('[data-c=\"fleet.pause\"]')].every(e => e.innerText.includes('Resume'))")?
     let first = offline_thread(mut b, w, "Paint the harbor blue")?
     let second = offline_thread(mut b, w, "Count the gulls")?
     for x in [first.clone(), second.clone(), w.origin.clone()] {

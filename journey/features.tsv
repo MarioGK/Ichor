@@ -34,9 +34,9 @@ old.api.search	proven	Search over HTTP	GET /api/search?q= gives up to 50 project
 old.audit.commands	open	Every shell command recorded	Agent threads and the audit log keep each command with its result. The chat of the bot leaves them out.
 old.audit.export	proven	Download the audit log	/audit export gives up to 10,000 entries as JSON lines.
 old.audit.log	open	Audit log of the workspace	Each control such as created, approved, server paired, secret set or shell command is stored with person, target, result and time. Settings shows it as a searchable list.
-old.bot.files	open	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
+old.bot.files	proven	Private files of the bot	Files under @bot/ live outside of the repository, per project, and the bot reads and writes them.
 old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
-old.bot.one-per-project	open	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
+old.bot.one-per-project	proven	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
 old.bot.peer-list	proven	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
 old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
 old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
@@ -46,10 +46,10 @@ old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved 
 old.bot.rules	proven	Standing rules as a list	Rules are single lines with a trigger word. Add by hand (300 characters), switch on and off, delete, with the origin: by hand, captured or learned.
 old.bot.skill-learning	proven	Skills learned from repeated work	A routine with "Learn skills" turns requests repeated 3 times, rules and results of workers into SKILL.md files.
 old.bot.skills-list	proven	Skills of the bot	Lists skills with name, description, short name and whether it was learned; switch on, open, edit SKILL.md, delete.
-old.bot.soul	open	Edit the soul of the bot	SOUL.md says role, style and limits. The editor is full height, saves with Ctrl+S and has a preview. The bot reads up to a fixed number of characters and the editor warns when the text is longer.
-old.bot.soul-limit	open	See when guidance is too long	The status bar says how many characters the bot reads and turns red above that.
+old.bot.soul	proven	Edit the soul of the bot	SOUL.md says role, style and limits. The editor is full height, saves with Ctrl+S and has a preview. The bot reads up to a fixed number of characters and the editor warns when the text is longer.
+old.bot.soul-limit	proven	See when guidance is too long	The status bar says how many characters the bot reads and turns red above that.
 old.bot.takeover	proven	Take over a conversation from the bot	A person takes over: the running turn stops and messages of others do not wake the bot until handback. HTTP command, no button in the last version.
-old.bot.template	open	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
+old.bot.template	proven	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
 old.browser.history	open	Back, forward and reload	Buttons go through the addresses opened here and load again.
 old.browser.new-tab	open	Open the preview in a new tab	A button opens the same address in the browser of the person.
 old.browser.preview-url	open	Open an https page beside the chat	A typed https address opens in a locked frame, only after a click. Addresses of Noe, of this machine and of the local network are refused.
@@ -571,7 +571,7 @@ t3.card.automation-result	open	Runs of automations in the thread	A message of a 
 t3.card.branch-changed	open	Notice when the branch changed	When the folder is on another branch than at the last turn, a notice offers Restore branch or Dismiss.
 t3.card.error	open	Error of the thread above the composer	The last error stays visible with Dismiss; a workspace limit of ChatGPT offers a request text for the admin to copy.
 t3.card.feedback	open	Agent proposes a report to the makers	A card shows the whole report before it leaves, with 'Include the conversation', Send and Don't send. Setting: off, when asked, or automatic.
-t3.card.guest-messages	open	Messages of guests wait for you	With a guest link a guest sees the thread live; each message shows with its name above the composer until Send or Dismiss, and sent ones are marked as from the guest.
+t3.card.guest-messages	proven	Messages of guests wait for you	With a guest link a guest sees the thread live; each message shows with its name above the composer until Send or Dismiss, and sent ones are marked as from the guest.
 t3.card.handoff	proven	Agent asks to move the thread	A card offers to move the thread with conversation and uncommitted changes to another machine: choose machine and project, Move or Not now. The old copy becomes read-only and links to the new one.
 t3.card.link-machine	proven	Agent asks to link a machine	A card lets the owner review and allow or decline a link to another machine, with address, pairing code and access level.
 t3.card.read-only	proven	Read-only view of a thread	A moved thread, a thread on a linked machine and one without rights show without composer and say why.
@@ -1370,10 +1370,10 @@ t3.question.preview	proven	Preview under an option	An option can carry a Markdow
 t3.question.same-turn	proven	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
 t3.question.several	proven	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
 t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
-t3.queue.edit-files	open	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
+t3.queue.edit-files	proven	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
 t3.queue.force-stop	proven	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.
 t3.queue.limit-recovery	open	Go on after a usage limit	A banner shows the reset time with Resume now, Resume at reset, Cancel auto-resume and Snooze until reset.
-t3.queue.manage	open	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
+t3.queue.manage	proven	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
 t3.queue.paused	proven	The queue pauses after Stop	After Stop or a restart waiting messages stay in order. Resume in an empty composer goes on, without a new prompt when the provider can.
 t3.queue.shortcuts	proven	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
 t3.queue.steer	proven	Send while the agent works	A message is steered into the running turn or queued. A setting chooses the default (T3: steer), Ctrl/Cmd+Enter or Ctrl+click does the other one, and the button says which.
@@ -1583,11 +1583,11 @@ t3.threads.copy.other	proven	Copy id, branch and path	"Copy other": Thread ID, B
 t3.threads.copy.reference	proven	Copy a reference	Ctrl/Cmd+Shift+C copies the address of the linked pull request, or else the thread link
 t3.threads.copy.thread-link	proven	Copy a link to a thread	"Copy link" gives an address that opens in T3 Code on every device and becomes a thread chip when pasted into a composer. Only people with access to the machine can open it
 t3.threads.delegate.background-work	proven	Thread waits for background work	A thread stays Working while shells, monitors or cloud tasks that its agent marked still run; a dialog lists them with state and output; needsUserAction turns it into "action needed"
-t3.threads.delegate.capabilities	open	Agent asks which models it can use	orchestrator_capabilities lists providers, models, options and modes, short or by search, also for a linked machine
+t3.threads.delegate.capabilities	proven	Agent asks which models it can use	orchestrator_capabilities lists providers, models, options and modes, short or by search, also for a linked machine
 t3.threads.delegate.launch-thread	proven	Agent starts normal threads	t3_thread_launch (one, with project or scratch, base branch, worktree, title, model, review of a pull request, wake once) and create_threads (several in this checkout). They show in the sidebar; the starting thread has a row "Created thread" with "Open chat"
-t3.threads.delegate.mention-model	open	Name a model for a subagent	"@opus" or "@opus:opencode" in the prompt becomes a chip and tells the agent which model to delegate to, without changing the thread
+t3.threads.delegate.mention-model	proven	Name a model for a subagent	"@opus" or "@opus:opencode" in the prompt becomes a chip and tells the agent which model to delegate to, without changing the thread
 t3.threads.delegate.native	proven	Subagents of the provider itself	Subagents that Claude, Codex and others start show as read-only threads with their messages and tool calls; approvals name them; writing goes to the parent
-t3.threads.delegate.other-machine	open	Subagent on another machine	With target.environmentId the child runs as a normal thread on a linked machine; the parent wakes when it is done and the person can watch it live, read-only
+t3.threads.delegate.other-machine	proven	Subagent on another machine	With target.environmentId the child runs as a normal thread on a linked machine; the parent wakes when it is done and the person can watch it live, read-only
 t3.threads.delegate.panel	open	Panel with all subagents	Tab Subagents in the right panel and rows in the conversation: name, model, state, time; "Show more" in place; open one beside or in the main view; stop one or a whole workflow; "Needs approval" and "Needs input" marks; the parent shows a bar while they run
 t3.threads.delegate.questions	open	Questions of subagents reach the person	Approvals and questions of a child show in the child and in the parent with its name, and can be answered there
 t3.threads.delegate.read-send	open	Agent reads, writes to and waits for threads	t3_thread_list, t3_thread_read (messages or all activity, in pages, single long items), t3_thread_send (auto, queue, steer, restart, fresh session, files, result as data), t3_thread_wait (45 seconds), t3_thread_interrupt, t3_pending_request (read and answer questions), t3_thread_configure (model)

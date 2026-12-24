@@ -233,7 +233,8 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
     }
     if bad { fail DbError { status: 0, message: "Invalid record in $path" } }
     let have: Vec<str> = []
-    let listed = try { ask(q, config, .Get, "/collections", "", "")? } catch {
+    // With the bookmark, or a copy that is behind would answer and hand out its older one for everything that follows.
+    let listed = try { ask(q, config, .Get, "/collections", "", bookmark)? } catch {
         DbError { status, message } => {
             if status != 404 { fail DbError { status, message } }
             let _ = request(q, config, .Post, "${config.url}/databases", "{\"name\":\"${config.database}\"}", "")?
@@ -293,8 +294,14 @@ priv fn request(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, u
         let text = resp.text()?
         if resp.status < 200 || resp.status >= 300 { fail DbError { status: resp.status, message: text } }
         if resp.header("x-terrascale-bookmark") is .Some(mark) {
-            q.with { mut s => s.bookmark = mark.clone() }
-            std.sys.write_text("${config.folder}/bookmark", mark) catch { e => std.sys.Stdio.eprintln("bookmark: $e") }
+            // A reader must not take back the bookmark that a write has set meanwhile. Else a restart could miss that write.
+            let reads = (method is .Get) || url.ends_with("/query")
+            q.with { mut s =>
+                if !reads || s.bookmark == bookmark {
+                    s.bookmark = mark.clone()
+                    std.sys.write_text("${config.folder}/bookmark", mark) catch { e => std.sys.Stdio.eprintln("bookmark: $e") }
+                }
+            }
         }
         text
     } catch {
