@@ -370,6 +370,9 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("markdown-math")?
     b.wait_for("a selection is copied as Markdown with its formula", "(async () => { const p = document.querySelector('$md .math').closest('p'); getSelection().selectAllChildren(p.parentElement); const d = new DataTransfer(); p.dispatchEvent(new ClipboardEvent('copy', {clipboardData: d, bubbles: true, cancelable: true})); const t = d.getData('text/plain'); getSelection().removeAllRanges(); return t.includes('\\\\frac{a}{b}') && t.includes('```mermaid') && t.includes('| Name | Price |') && d.getData('text/html').includes('<table>') && !d.getData('text/html').includes('<math') })()")?
     b.proves("t3.markdown.math")
+    b.fill("composer.text", "so $$x^2$$ stays")?
+    b.wait_for("the composer draws no formula", "!document.querySelector('#composer math') && document.querySelector('#composer [name=text]').value.includes('x^2')")?
+    b.proves("t3.appearance.math-setting")
     b.proves("t3.message.copy-selection")
     render_look(mut b, w, "look.math", "")?
     render_look(mut b, w, "look.wrap", "")?

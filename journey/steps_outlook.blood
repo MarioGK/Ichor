@@ -168,6 +168,7 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("details.reset", .Text("connected"))?
     b.wait_for("the usual order", "document.querySelector('#details .detail').dataset.detail === 'environment'")?
     b.proves("t3.threads.details.customize")
+    b.proves("t3.appearance.thread-details-items")
 
     b.step("Settling frees what a thread holds")?
     b.open("${w.origin}/t/th_sail?panel=details")?
