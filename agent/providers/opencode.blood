@@ -33,7 +33,7 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
     let env: Vec<str> = []
     for e in job.env { if !e.starts_with("OPENCODE_CONFIG=") && !e.starts_with("OPENCODE_CONFIG_CONTENT=") && !e.starts_with("OPENCODE_PASSWORD=") && !e.starts_with("OPENCODE_SERVER_PASSWORD=") { env.push(e.clone()) } }
     env.push("OPENCODE_CONFIG=$config")
-    let cmd = std.sys.command("opencode")
+    let cmd = std.sys.command(cli(job.env, "opencode"))
     cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
     cmd.cwd = job.folder.clone()
     cmd.env = .Some(env.clone())
@@ -92,20 +92,20 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
 
 /// Whether the conversation to go on with or to copy is there. `opencode run` would begin an empty one with the same id
 /// and say nothing. Any other answer than a clear no lets the turn try.
-fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process } {
+fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process, std.sys.Fs } {
     let id = if job.turn.session != "" { job.turn.session.clone() } else { job.turn.fork.clone() }
     if id == "" { return true }
     match l.open_ask(job, ["GET", "/api/session/$id"]) { .Some(out) => !out.stdout.contains("SessionNotFoundError"), .None => true }
 }
 
 /// Asks the server something. Empty means that it did not work.
-fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process } {
+fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } {
     let .Some(out) = l.open_ask(job, args) else { return "" }
     if out.status is .Code { code: 0 } { if out.stdout.is_empty() { "ok" } else { out.stdout.clone() } } else { "" }
 }
 
-fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
-    let cmd = std.sys.command("opencode")
+fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command(cli(job.env, "opencode"))
     cmd.args = ["--server", l.server.clone(), "api"]
     cmd.args.append_cloned(args)
     cmd.cwd = job.folder.clone()
@@ -115,7 +115,7 @@ fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> ne
 }
 
 /// Hands a message to the running turn. Returns the id of the message, or nothing.
-fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process } {
+fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process, std.sys.Fs } {
     // One argument of a program can have 128 kB. A longer message waits for the next turn.
     if text.len() > 60_000 { return "" }
     let said = l.open_api(job, ["POST", "/api/session/${l.end.session}/prompt", "--data", "{\"text\":${quoted(text)},\"delivery\":\"steer\"}"])
@@ -123,7 +123,7 @@ fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process 
 }
 
 /// After the turn: which messages did the model answer? The others are taken back, so that they do not come twice.
-fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process } {
+fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process, std.sys.Fs } {
     if !l.steers.any({ s => s.way == .Sent }) { return }
     let base = "/api/session/${l.end.session}"
     let list = field(std.json.Value.parse(l.open_api(job, ["GET", "$base/message?order=desc&limit=50"])) ?? .Null, "data")
@@ -139,8 +139,8 @@ fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process } 
     for s in l.steers { if s.way == .Sent { let _ = l.open_api(job, ["DELETE", "$base/inbox/${s.id}"]) } }
 }
 
-fn Live.open_command(l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("opencode")
+fn Live.open_command(l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = std.sys.command(cli(job.env, "opencode"))
     cmd.env = .Some(l.server_env.clone())
     let t = job.turn
     cmd.args = ["run", "--server", l.server.clone(), "--format", "json", "--auto", "--thinking"]

@@ -19,6 +19,8 @@ pub struct Job {
     pub google: str = "",
     /// Folder of the agent, for files that come with an answer.
     pub data: str = "",
+    /// For the programs beside the four built-in ones: the command with its full path, and its arguments.
+    pub launch: Vec<str> = [],
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.

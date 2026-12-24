@@ -7,13 +7,13 @@ priv const QUOTA_MS: u64 = 8_000
 priv const QUOTA_ROUNDS: u64 = 60
 
 /// Looks at one provider in one round, so that the server is never silent for long.
-pub fn look_at_quotas(crew: Crew, round: u64, mut known: Vec<wire.Quota>) needs { std.sys.Process, std.sys.Clock } {
+pub fn look_at_quotas(crew: Crew, round: u64, mut known: Vec<wire.Quota>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let provider: wire.Provider = match round % QUOTA_ROUNDS { 1 => .Claude, 2 => .Codex, 3 => .Antigravity, _ => return }
     let ready = false
     for o in crew.offers.with({ mut all => all.clone() }) { if o.provider == provider && o.signed_in && !o.by_key { ready = true } }
     known.retain({ q => q.provider != provider })
     if !ready { return }
-    let found = match provider { .Claude => claude_quotas(crew.setup.data), .Codex => codex_quotas(crew.setup.data), _ => agy_quotas() }
+    let found = match provider { .Claude => claude_quotas(crew.setup), .Codex => codex_quotas(crew.setup), _ => agy_quotas() }
     known.append_move(move found)
 }
 
@@ -59,8 +59,9 @@ priv fn window_name(minutes: u64) -> str {
     "$minutes minutes"
 }
 
-priv fn claude_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("claude")
+priv fn claude_quotas(setup: Setup) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let folder = setup.data.clone()
+    let cmd = std.sys.command(cli(setup.env, "claude"))
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]
     cmd.cwd = folder.clone()
     let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"noe-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"noe-quota\"")
@@ -98,8 +99,9 @@ priv fn claude_window(kind: str) -> str {
     }
 }
 
-priv fn codex_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("codex")
+priv fn codex_quotas(setup: Setup) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let folder = setup.data.clone()
+    let cmd = std.sys.command(cli(setup.env, "codex"))
     cmd.args = ["app-server"]
     cmd.cwd = folder.clone()
     let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"

@@ -1,0 +1,132 @@
+/// The programs of providers: a turn of Pi, installing the official releases, and updating them. The agents of these steps
+/// find only copies in the folder of the journey, so no program of this machine is ever changed.
+namespace journey
+
+pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Pi answers with its own protocol")?
+    b.enter(w)?
+    if !(std.sys.Fs.exists("out/journey/tools/pi") ?? false) { fail Fault.Missing("Pi is not in out/journey/tools. journey/run.sh puts it there.") }
+    open_settings(mut b, "providers", "/settings/providers")?
+    provider_shows(mut b, "Work server", "Pi", "Ready", 60)?
+    provider_answer(mut b, w, "pi/anthropic/claude-haiku-5-5", "Indigo")?
+
+    b.step("Servers start with old programs, or without any")?
+    cli_ground(mut w)?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "fx", "Not signed in", 90)?
+    cli_install(mut b, w)?
+    cli_update(mut b, w)?
+    cli_alone(mut b, mut w)?
+}
+
+/// Runs a shell command for the ground of a step.
+priv fn cli_run(command: str, what: str) needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "set -euo pipefail; $command"]
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("$what: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
+}
+
+/// Both agents get a PATH without the programs of providers. The worker has an old fx that Noe installed and an old Pi from
+/// npm. The server for bots has a Pi that is too old, in the folder of Bun, which is not there.
+priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
+    w.stop_agents()?
+    let bin = "${w.folder}/plain-bin"
+    cli_run("""
+        mkdir -p '$bin'; IFS=:; for d in $$PATH; do case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
+        find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x -exec ln -s -t '$bin' {} + 2>/dev/null || true; done
+        cd '$bin'; rm -f claude codex agy opencode pi fx bun kiro-cli muse cursor-agent agent
+        """, "the folder of plain programs cannot be made")?
+    cli_run("""
+        t='${w.folder}/workers/data/tools'; mkdir -p "$$t/fx/0.0.19" "$$t/bin"
+        curl -fsSL --retry 3 https://releases.fx.sh/v0.0.19/fx-linux-x86_64.tar.gz | tar xz -C "$$t/fx/0.0.19" fx; ln -s "$$t/fx/0.0.19/fx" "$$t/bin/fx"
+        export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @earendil-works/pi-coding-agent@1.10.0 &
+        b='${w.folder}/bots/.bun/install/global'; mkdir -p "$$b" '${w.folder}/bots/.bun/bin'
+        HOME='${w.folder}/bots' npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$$b" @earendil-works/pi-coding-agent@0.80.9; wait
+        ln -s "$$b/node_modules/.bin/pi" '${w.folder}/bots/.bun/bin/pi'
+        """, "old programs cannot be fetched")?
+    // `World.start_agent` puts the folder with the real programs in front of PATH, and this replaces it.
+    w.agent_env = ["PATH=$$ROLE/npm/bin:$$ROLE/.bun/bin:$bin", "NPM_CONFIG_PREFIX=$$ROLE/npm", "NOE_FX_PROBE_TIMEOUT_MS=20000"]
+    w.start_agents_again()?
+}
+
+priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Install Codex from the page, stop it, and install it again")?
+    provider_open(mut b, w, "Work server", "Codex")?
+    b.see("Noe can install the official program on Work server", "#provider")?
+    b.look("provider-install")?
+    b.click_for("provider.install", .Text("Installing"))?
+    provider_wait(mut b, "the progress in bytes", "/Installing, \\d+ of \\d+ MB/.test(document.querySelector('#provider').innerText)", 40)?
+    b.click_for("provider.cancel", .Text("The installation was stopped."))?
+    b.click_for("provider.install", .Text("Installing"))?
+    provider_wait(mut b, "Codex with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/codex') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 180)?
+    b.see("Not signed in", "#provider .badge")?
+    b.look("provider-installed")?
+
+    b.step("Install Claude Code and Antigravity, and let the new Claude answer")?
+    for name in ["Claude", "Antigravity"] {
+        provider_open(mut b, w, "Work server", name)?
+        if name == "Antigravity" { b.see("Antigravity needs 1.25 GB of free space.", "#provider")? }
+        b.click_for("provider.install", .Text("Installing"))?
+    }
+    for name in ["Claude", "Antigravity"] {
+        provider_open(mut b, w, "Work server", name)?
+        provider_wait(mut b, "$name with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
+    }
+    provider_answer(mut b, w, "claude/${w.model(.Claude)?}", "Amethyst")?
+
+    b.step("Remove a program that Noe installed")?
+    provider_open(mut b, w, "Work server", "Codex")?
+    b.click_and_answer("provider.uninstall", true, .Text("The program is not on this server."))?
+    if std.sys.Fs.exists("${w.folder}/workers/data/tools/codex") ?? true { fail Fault.Wrong("The program is still in the folder of the server") }
+    b.proves("t3.providers.install-cli")
+}
+
+priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A version that is too old is named, with the command to copy")?
+    provider_open(mut b, w, "Bot server", "Pi")?
+    provider_wait(mut b, "the reason and the command", "(t => t.includes('0.80.9 is too old') && t.includes('Noe cannot run its updater here') && t.includes('bun add -g @earendil-works/pi-coding-agent@latest'))(document.querySelector('#provider').innerText)", 60)?
+    b.look("provider-too-old")?
+
+    b.step("Update a program with what installed it")?
+    provider_open(mut b, w, "Work server", "Pi")?
+    provider_wait(mut b, "the old and the new version", "/Version \\d+\\.\\d+\\.\\d+ is out\\. This server has 1\\.10\\.0\\./.test(document.querySelector('#provider').innerText)", 60)?
+    b.see("Turns that run now keep the version that they have.", "#provider")?
+    b.click_for("provider.update", .Text("Updating"))?
+    provider_wait(mut b, "Pi in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.') && !document.querySelector('#provider').innerText.includes('1.10.0')", 120)?
+    b.proves("t3.providers.update-cli")
+
+    b.step("Update everything that is old with one button")?
+    b.open(w.origin)?
+    b.click_for("side.updates", .Page("/settings/providers/updates"))?
+    b.see("0.0.19", "#updates")?
+    b.see("No thread works on these servers, so nothing pauses.", "#updates")?
+    b.look("updates")?
+    b.click_for("updates.all", .Text("At work"))?
+    provider_wait(mut b, "fx to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('fx'))", 90)?
+    b.pick("updates.look", "Look", .Page("/pi"))?
+    b.open("${w.origin}/settings/providers/updates")?
+    b.click_for("updates.back", .Page("/settings/providers"))?
+}
+
+/// A release that rested for long enough, while nothing runs.
+priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A server updates its programs by itself after the release has rested")?
+    w.stop_agents()?
+    // The newest fx makes place for the old one again.
+    cli_run("cd '${w.folder}/workers/data/tools'; rm -rf fx/0.0.2*; ln -sfn \"$$PWD/fx/0.0.19/fx\" bin/fx", "the old fx cannot come back")?
+    w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
+    w.restart_brain()?
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_wait(mut b, "the old fx", "${provider_row("Work server", "fx")}?.querySelector('.provider-version')?.textContent === '0.0.19'", 60)?
+    let off = b.read("document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')")?
+    if off != "false" { fail Fault.Wrong("Updates by itself are on without a choice") }
+    // The switch of the worker is the second one, so its page is asked for by the name of the server.
+    let _ = b.read("(document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Bot server\"]').remove(), 'ok')")?
+    b.click_for("providers.auto", .Sends("/auto"))?
+    b.wait_for("the switch of the worker is on", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
+    provider_wait(mut b, "the new fx without a click", "(v => v && v !== '0.0.19')(${provider_row("Work server", "fx")}?.querySelector('.provider-version')?.textContent)", 150)?
+    b.proves("t3.providers.auto-update")
+}

@@ -461,6 +461,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.offers = hello.providers.clone()
         h.gate = hello.gate
         h.moves = hello.moves
+        h.programs = hello.programs.clone()
         h.seen = now()
     })
     let lost: Vec<str> = []
@@ -481,6 +482,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     w.touch("fleet")
     w.touch("accounts")
     w.touch_models()
+    w.programs_heard(host, hello.programs)
     w.dispatch()
 }
 

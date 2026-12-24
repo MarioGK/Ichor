@@ -41,8 +41,6 @@ pub struct ModelRow {
     pub star: bool = false,
 }
 
-priv fn model_providers() -> Vec<wire.Provider> { [.Claude, .Codex, .Antigravity, .OpenCode] }
-
 priv fn choices_id(workspace: str) -> str { if workspace.is_empty() { "mc_first" } else { "mc_$workspace" } }
 
 pub fn World.model_choices_of(w: World, workspace: str) -> ModelChoices {
@@ -56,7 +54,7 @@ pub fn World.default_model(w: World, workspace: str) -> (wire.Provider, str) {
     let s = w.setting()
     if (workspace.is_empty() && !s.model.is_empty()) || w.has_provider(workspace, s.provider) { return (s.provider, s.model.clone()) }
     // Nobody signed in to that one here, so the first provider that works is a better start.
-    for p in model_providers() { if w.has_provider(workspace, p) { return (p.clone(), "") } }
+    for p in w.providers() { if w.has_provider(workspace, p) { return (p.clone(), "") } }
     (s.provider.clone(), "")
 }
 
@@ -93,7 +91,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
     let off = as_set(c.off)
     let stars = as_set(c.favorites)
     let out: Vec<ModelRow> = []
-    for p in model_providers() {
+    for p in w.providers() {
         let from = out.len()
         let at: Map<str, u64> = Map.new()
         w.hosts.rows.for_each({ _, h =>
@@ -238,7 +236,7 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
     }
     let group = ""
     for x in menu {
-        let here = if x.star { "Favorites" } else { title_of(x.provider) }
+        let here = if x.star { "Favorites" } else { w.provider_title(x.provider) }
         if here != group {
             if !group.is_empty() { kit.close(mut h, "optgroup") }
             kit.open(mut h, "optgroup", [("label", here.clone())])
@@ -340,13 +338,13 @@ pub fn World.other_model(w: World, workspace: str, host: Host, provider: wire.Pr
 // --- Settings, Models ---
 
 pub fn World.touch_models(mut w: World) {
-    for ws in w.workspace_ids() { for part in models_parts("models:$ws") { w.touch(part) } }
+    for ws in w.workspace_ids() { for part in w.models_parts("models:$ws") { w.touch(part) } }
 }
 
 /// One part for each provider, such as `models:<workspace>:claude`.
-pub fn models_parts(topic: str) -> Vec<str> {
+pub fn World.models_parts(w: World, topic: str) -> Vec<str> {
     let out: Vec<str> = []
-    for p in model_providers() { out.push("$topic:${name_of(p)}") }
+    for p in w.providers() { out.push("$topic:${name_of(p)}") }
     out
 }
 
@@ -363,7 +361,7 @@ pub fn World.models_page(w: World, q: Req) -> Page {
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Models")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "models.find"), ("data-bind:model-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")])
-    for p in model_providers() { h.safe(w.draw_models_of(q.workspace, p)) }
+    for p in w.providers() { h.safe(w.draw_models_of(q.workspace, p)) }
     h.raw("</div></div>")
     Page { title: "Models", on: ["models:${q.workspace}"], main: h.finish() }
 }
@@ -375,7 +373,7 @@ priv fn model_url(what: str, key: str) -> str {
 }
 
 /// A switch whose state comes from the server.
-priv fn model_switch(mut h: http.HtmlBuf, control: str, label: str, on: bool, url: str) {
+pub fn model_switch(mut h: http.HtmlBuf, control: str, label: str, on: bool, url: str) {
     kit.open(mut h, "button", [
         ("type", "button"), ("class", "model-switch"), ("role", "switch"), ("aria-checked", if on { "true" } else { "false" }),
         ("aria-label", label.clone()), ("title", label.clone()), ("data-c", control.clone()), ("data-on:click", "@post(${std.json.encode(url)})"),
@@ -391,15 +389,15 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     let first = w.default_model(workspace)
     let on: u64 = 0
     for m in rows { if m.on { on += 1 } }
-    kit.open(mut h, "section", [("id", "models-$word"), ("class", "card models")])
+    kit.open(mut h, "section", [("id", "models-${word.replace(".", "-")}"), ("class", "card models")])
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of(title_of(p)))
-    kit.elem(mut h, "h3", [("class", "grow")], title_of(p))
+    kit.elem(mut h, "h3", [("class", "grow")], w.provider_title(p))
     if rows.is_empty() {
         kit.elem(mut h, "span", [("class", "muted small")], "No server offers it")
     } else {
         kit.elem(mut h, "span", [("class", "muted small num")], if closed { "All ${rows.len()} are off" } else { "$on of ${rows.len()} on" })
-        model_switch(mut h, "models.provider", "Use ${title_of(p)}", !closed, model_url("provider", word))
+        model_switch(mut h, "models.provider", "Use ${w.provider_title(p)}", !closed, model_url("provider", word))
     }
     kit.end(mut h)
     if p == first.0 && first.1.is_empty() { kit.say(mut h, "muted small", "There is no default model yet. New threads start here, with the model that ${title_of(p)} chooses.") }

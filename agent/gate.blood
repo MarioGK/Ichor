@@ -127,8 +127,8 @@ pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sig
     out
 }
 
-priv fn program_says(words: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
-    let cmd = std.sys.command(words[0])
+priv fn program_says(words: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let cmd = std.sys.command(cli(env, words[0]))
     cmd.args = words.slice(1, words.len())
     cmd.env = .Some(env.clone())
     cmd.timeout_ns = 25_000_000_000

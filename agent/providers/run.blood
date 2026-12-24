@@ -35,6 +35,10 @@ struct Live {
     /// nobody has told it.
     before: Vec<wire.Used> = [],
     counted: bool = false,
+    /// What an agent that speaks ACP or Pi can do, its options, and how many of the choices are made.
+    can: Vec<str> = [],
+    options: std.json.Value = std.json.Value.Null,
+    stage: u64 = 0,
     /// What the running request or prompt has used so far.
     during: wire.Used = wire.Used {},
     /// The subagent that the entry in hand belongs to, and everything else beside the turn. See `helpers.blood`.
@@ -156,7 +160,7 @@ fn Live.line(mut l: Live, job: Job, line: str) needs { Report, std.sys.Clock, st
         .Codex => if !l.codex_request(job, v) { l.codex_event(job, v) },
         .Antigravity => if !l.agy_request(job, v) { l.agy_event(job, v) },
         .OpenCode => l.open_event(v),
-        .Other { .. } => {}
+        .Other { .. } => if job.turn.provider.name() == "pi" { l.pi_event(job, v) } else { l.acp_event(job, v) }
     }
 }
 
@@ -172,6 +176,11 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                         let interrupt = "{\"id\":99,\"method\":\"turn/interrupt\",\"params\":{\"threadId\":${quoted(l.end.session)},\"turnId\":${quoted(l.turn_id)}}}\n"
                         let _ = child.write_some(std.bytes.of_str(interrupt)) ?? 0
                         let _ = child.wait_within(150000000) ?? .None
+                    }
+                    if job.turn.provider is .Other { id } {
+                        let stop = if id == "pi" { "{\"type\":\"abort\"}\n" } else { "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":${quoted(l.end.session)}}}\n" }
+                        let _ = child.write_some(std.bytes.of_str(stop)) ?? 0
+                        let _ = child.wait_within(300000000) ?? .None
                     }
                     end_commands(child.pid().to_u64())
                     l.end.result = .Stopped
@@ -196,7 +205,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                     .Claude => { l.claude_message(quoted(text)); "sent" }
                     .Antigravity => l.agy_prompt(text, ""),
                     .OpenCode => l.open_steer(job, text),
-                    .Other { .. } => ""
+                    .Other { .. } => if job.turn.provider.name() == "pi" { l.pi_steer(text) } else { l.acp_steer(text) }
                 }
                 l.steers[i].way = if id == "" { .Refused } else { .Sent }
                 l.steers[i].id = id
@@ -254,7 +263,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Codex => l.play(job, notes, l.codex_command(job), name),
         .Antigravity => l.play(job, notes, l.agy_command(job), name),
         .OpenCode => l.open_run(job, notes, name),
-        .Other { .. } => l.end.error = "This server cannot run $name.",
+        .Other { .. } => l.play(job, notes, if p.name() == "pi" { l.pi_command(job) } else { l.acp_command(job) }, name),
     }
     l.close_usage()
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }

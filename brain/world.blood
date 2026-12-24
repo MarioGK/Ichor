@@ -81,6 +81,7 @@ pub struct World {
     pub settled_known: bool = false,
     pub settle_line: Vec<(str, str)> = [],
     pub children: store.Table<Child>,
+    pub programs: store.Table<ProgramDoc>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -145,6 +146,11 @@ pub struct World {
     /// Tokens for models that are asked outside of a turn: whose accounts they may use, and until when.
     pub passes: Map<str, (str, u64)> = Map.new(),
     pub pools_on: bool = false,
+    /// What each server was told about the added programs: what it had, and the mark of the list. See `providers.blood`.
+    pub programs_sent: Map<str, str> = Map.new(),
+    /// How long a release rests before a server installs it by itself, and when that was looked at last.
+    pub release_rest: u64 = RELEASE_REST_MS,
+    pub updates_at: u64 = 0,
     pub pool_base: u64 = 0,
     /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
     pub watching: Map<str, Watching> = Map.new(),
@@ -211,6 +217,7 @@ pub fn collections() -> Vec<str> {
         "shells", "actions", "port_shares",
         "pairings",
         "children",
+        "programs",
     ]
 }
 
@@ -238,6 +245,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         pairings: store.Table.load()?,
         children: store.Table.load()?,
+        programs: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

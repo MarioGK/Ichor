@@ -77,6 +77,8 @@ pub struct Host {
     pub gate: bool = false,
     /// Its agent can pack and unpack threads that move.
     pub moves: bool = false,
+    /// The mark of the added programs that it knows, see `providers.blood`. Empty for an agent from before them.
+    pub programs: str = "",
     /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
     pub machine: str = "",
 }

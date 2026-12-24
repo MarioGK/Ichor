@@ -1,9 +1,12 @@
 /// Read CLI metadata concurrently. Each timeout is independent so a slow CLI cannot hide the others.
 namespace agent
 
-fn probe_cli(program: str, args: Vec<str>) -> std.sys.Command {
+/// The time of a program for one answer, when nobody gives it more.
+priv const CLI_MS: u64 = 3_800
+
+fn probe_cli(program: str, args: Vec<str>, limit: u64 = CLI_MS) -> std.sys.Command {
     let cmd = std.sys.command("timeout")
-    cmd.args = ["-k", "0.2", "3.8", program.clone()]
+    cmd.args = ["-k", "0.2", "${limit / 1000}.${limit % 1000 / 100}", program.clone()]
     for i in 0..args.len() { cmd.args.push(args[i].clone()) }
     cmd
 }
@@ -40,25 +43,31 @@ fn has_claude_key() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ANTHROPIC
 fn modes_of(p: wire.Provider) -> Vec<wire.Mode> { if p == .OpenCode { [.Ask, .Edits, .Full] } else { [.Ask, .Edits, .Auto, .Full] } }
 
 /// Installed providers, with no model calls.
-pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let programs = ["claude", "codex", "agy", "opencode"]
     let providers: Vec<wire.Provider> = [.Claude, .Codex, .Antigravity, .OpenCode]
+    let paths: Vec<str> = []
+    let limits: Vec<u64> = []
+    for i in 0..programs.len() {
+        paths.push(cli(env, programs[i]))
+        limits.push(probe_ms(env, providers[i], CLI_MS))
+    }
     let commands: Vec<std.sys.Command> = []
-    for name in programs { commands.push(probe_cli(name, ["--version"])) }
-    commands.push(probe_cli("claude", ["auth", "status", "--json"]))
-    commands.push(probe_cli("codex", ["login", "status"]))
-    commands.push(probe_cli("agy", ["models"]))
-    commands.push(probe_cli("opencode", ["--standalone", "auth", "list"]))
-    commands.push(probe_cli("opencode", ["--standalone", "models"]))
-    commands.push(probe_cli("opencode", ["--standalone", "api", "GET", "/api/model"]))
+    for i in 0..programs.len() { commands.push(probe_cli(paths[i], ["--version"], limits[i])) }
+    commands.push(probe_cli(paths[0], ["auth", "status", "--json"], limits[0]))
+    commands.push(probe_cli(paths[1], ["login", "status"], limits[1]))
+    commands.push(probe_cli(paths[2], ["models"], limits[2]))
+    commands.push(probe_cli(paths[3], ["--standalone", "auth", "list"], limits[3]))
+    commands.push(probe_cli(paths[3], ["--standalone", "models"], limits[3]))
+    commands.push(probe_cli(paths[3], ["--standalone", "api", "GET", "/api/model"], limits[3]))
     commands.push(claude_probe())
     let codex_list = codex_kept()
-    if codex_list == "" { commands.push(probe_cli("codex", ["debug", "models"])) }
+    if codex_list == "" { commands.push(probe_cli(paths[1], ["debug", "models"], limits[1])) }
     let outputs = std.sys.run_batch(commands, commands.len()) ?? []
     let result: Vec<wire.Offer> = []
     for i in 0..providers.len() {
-        if std.sys.which(programs[i], .BinaryOnly).is_none() { continue }
-        let offer = wire.Offer { provider: providers[i].clone(), forks: true, modes: modes_of(providers[i]) }
+        if !paths[i].contains("/") { continue }
+        let offer = wire.Offer { provider: providers[i].clone(), forks: true, path: paths[i].clone(), at: wall_ms(), modes: modes_of(providers[i]) }
         if outputs.len() == commands.len() {
             offer.version = outputs[i].stdout.trim()
             let status = outputs[i + 4].stdout.trim()
@@ -90,6 +99,11 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
             if offer.signed_in && providers[i] == .Antigravity && offer.details.is_empty() {
                 offer.details = [wire.Model { id: "gemini-helium-low" }]
             }
+        }
+        if outputs.len() == commands.len() && !offer.signed_in && !(outputs[i].status is .Code { code: 0 }) {
+            offer.broken = true
+            let late = outputs[i].status is .Code { code: 124 } || outputs[i].status is .Code { code: 137 }
+            offer.note = if late { "It did not answer within ${limits[i] / 1000} seconds. NOE_${std.text.upper(providers[i].name())}_PROBE_TIMEOUT_MS gives it more time." } else { clip("It does not start. ${outputs[i].stderr.trim()}", 400) }
         }
         offer.models = ids_of(offer.details)
         result.push(move offer)

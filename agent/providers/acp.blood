@@ -1,0 +1,412 @@
+/// Any agent that speaks ACP, the Agent Client Protocol. It names its models, levels and modes itself, so nothing here
+/// knows one agent: what an agent cannot do is left out. Antigravity has more to say and keeps its own file.
+///
+/// | Step | Request |
+/// |---|---|
+/// | 1 | `initialize` |
+/// | 2 | `session/new`, `session/resume`, `session/load` or `session/fork` |
+/// | 3 to 9 | the model, the effort and the mode of the session, one after the other |
+/// | from 11 | `session/prompt`: the message, and each one for the running turn |
+namespace agent
+
+/// The code for "sign in first".
+priv const ACP_SIGN_IN: i64 = -32000
+priv const ACP_HELLO: str = r#"{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":true},"elicitation":{"url":{}}},"clientInfo":{"name":"noe","title":"Noe","version":"1"}}"#
+
+// Asking outside of a turn.
+
+/// A conversation with an agent in which one question follows the other. `linear`, because the program must end.
+pub linear struct AcpTalk { child: std.sys.IoChild, came: std.bytes.Bytes, last: u64 = 0, notes: Vec<std.json.Value> = [], errors: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// Why an agent did not answer as asked.
+pub struct AcpNo { pub code: i64 = 0, pub text: str }
+
+pub fn acp_start(setup: Setup, launch: Launch, folder: str) -> AcpTalk needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command(launch.words[0])
+    cmd.args = launch.words.slice(1, launch.words.len())
+    cmd.cwd = folder.clone()
+    cmd.env = .Some(program_env(setup.env, launch.env))
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail Refused { text: "${launch.words[0]} did not start: ${e.kind}" } }
+    AcpTalk { child, came: std.bytes.Bytes.new() }
+}
+
+pub fn AcpTalk.end(move t: AcpTalk) needs { std.sys.Process } {
+    t.child.close_stdin()
+    let _ = t.child.wait_within(200_000_000) ?? .None
+    let AcpTalk { child, .. } = move t
+    std.sys.IoChild.abort(move child)
+}
+
+/// Asks one thing and waits until `end`, in nanoseconds. What the agent says meanwhile is kept in `notes`.
+pub fn AcpTalk.ask(mut t: AcpTalk, method: str, params: str, end: u64) -> std.json.Value needs { std.sys.Clock } fails { AcpNo } {
+    t.last += 1
+    let id = t.last
+    t.child.write_all(std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}\n").view_of()) catch { _ => fail AcpNo { text: "The program ended." } }
+    loop {
+        let at = std.bytes.find(t.came, 0, t.came.len(), b"\n")
+        if at < t.came.len() {
+            let line = std.text.from_utf8_lossy(t.came.view_of()[0..at])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(t.came.view_of()[at + 1..t.came.len()])
+            t.came = move rest
+            let v = std.json.Value.parse(line) ?? .Null
+            if word(v, "method") != "" {
+                if !field(v, "id").is_null() { let _ = try t.child.write_all(std.bytes.of_str("${acp_reply(v, false)}\n").view_of()) }
+                if t.notes.len() < 5000 { t.notes.push(v) }
+                continue
+            }
+            if count(v, "id") != id || field(v, "id").is_null() { continue }
+            let wrong = field(v, "error")
+            if !wrong.is_null() { fail AcpNo { code: field(wrong, "code").as_i64() ?? 0, text: acp_reason(wrong) } }
+            return field(v, "result")
+        }
+        if std.sys.Clock.now() > end { fail AcpNo { text: "It did not answer in time." } }
+        if t.came.len() > 33554432 { fail AcpNo { text: "Its answer is too large." } }
+        let got = t.child.read_stdout_within(mut t.came, 250_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        if got == 0 { fail AcpNo { text: t.last_words() } }
+        continue
+    }
+}
+
+/// Asks without waiting. `heard_answer` says when the answer is there.
+pub fn AcpTalk.send_ask(mut t: AcpTalk, method: str, params: str) fails { AcpNo } {
+    t.last += 1
+    t.child.write_all(std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":${t.last},\"method\":\"$method\",\"params\":$params}\n").view_of()) catch { _ => fail AcpNo { text: "The program ended." } }
+}
+
+pub fn AcpTalk.heard_answer(mut t: AcpTalk) -> bool fails { AcpNo } {
+    let got = t.child.read_stdout_within(mut t.came, 250_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 } }
+    for line in std.text.from_utf8_lossy(t.came.view_of()).lines() {
+        let v = std.json.Value.parse(line) ?? .Null
+        if word(v, "method") != "" || field(v, "id").is_null() || count(v, "id") != t.last { continue }
+        if !field(v, "error").is_null() { fail AcpNo { text: acp_reason(field(v, "error")) } }
+        return true
+    }
+    if got == 0 { fail AcpNo { text: "The program ended before the sign-in was complete." } }
+    false
+}
+
+/// Everything that the agent wrote and nobody took yet, on both of its outputs, with each quoted text in its own line.
+pub fn AcpTalk.words_so_far(mut t: AcpTalk) -> str {
+    let _ = t.child.read_stderr_within(mut t.errors, 0) ?? 0
+    "${std.text.from_utf8_lossy(t.came.view_of())}\n${std.text.from_utf8_lossy(t.errors.view_of())}".replace("\"", "\n").replace("\\n", "\n")
+}
+
+/// What a program wrote before it ended is the best explanation.
+priv fn AcpTalk.last_words(mut t: AcpTalk) -> str {
+    let said = std.bytes.Bytes.new()
+    let _ = t.child.read_stderr_within(mut said, 100_000_000) ?? 0
+    let text = std.text.from_utf8_lossy(said.view_of()).trim()
+    if text.is_empty() { "The program ended." } else { clip(text, 400) }
+}
+
+priv fn acp_reason(e: std.json.Value) -> str {
+    let more = word(e, "data.message")
+    if more == "" { more = word(e, "data.details") }
+    if more == "" { more = word(e, "data") }
+    clip(if more == "" || more == word(e, "message") { word(e, "message") } else { "${word(e, "message")}. $more" }, 600)
+}
+
+/// The answer to what an agent asks its client. In a turn everything is allowed, outside of one nothing.
+priv fn acp_reply(v: std.json.Value, allow: bool) -> str {
+    let id = field(v, "id").encode()
+    if word(v, "method") != "session/request_permission" {
+        return if word(v, "method") == "elicitation/create" { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"action\":\"decline\"}}" }
+            else { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Noe does not offer this.\"}}" }
+    }
+    let options = field(v, "params.options")
+    let chosen = ""
+    // Once is enough: "always" would be kept in the settings of the agent.
+    for kind in ["allow_once", "allow_always"] {
+        for i in 0..options.len() { let o = options.at(i) ?? .Null; if allow && chosen == "" && word(o, "kind") == kind { chosen = word(o, "optionId") } }
+    }
+    if chosen == "" { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}" }
+    else { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":${quoted(chosen)}}}}" }
+}
+
+/// Asks an agent who it is, how one signs in, and which models a new session has. No model is called.
+fn acp_offer(setup: Setup, launch: Launch, mut o: wire.Offer) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    let folder = "${setup.data}/tmp/probe"
+    make_folder(folder)?
+    let end = std.sys.Clock.now() + probe_ms(setup.env, o.provider, PROBE_MS) * 1_000_000
+    let t = acp_start(setup, launch, folder)?
+    let done = try acp_look(mut t, folder, end, mut o)
+    AcpTalk.end(move t)
+    if done is .Err(no) {
+        o.note = no.text.clone()
+        // Only the sign-in is missing, and the page says how.
+        o.broken = !(no.code == ACP_SIGN_IN || is_sign_in(no.text))
+    }
+}
+
+/// Whether the words of a program say that somebody has to sign in.
+fn is_sign_in(text: str) -> bool {
+    let t = std.text.lower(text)
+    t.contains("authentication required") || t.contains("not logged in") || t.contains("log in to") || t.contains("please log in") || t.contains("sign in") || t.contains("unauthorized") || t.contains("auth_required")
+}
+
+priv fn acp_look(mut t: AcpTalk, folder: str, end: u64, mut o: wire.Offer) needs { std.sys.Clock } fails { AcpNo } {
+    let hello = t.ask("initialize", ACP_HELLO, end)?
+    if o.name == "" { o.name = word(hello, "agentInfo.title") }
+    o.version = word(hello, "agentInfo.version")
+    o.can = acp_can(field(hello, "agentCapabilities"))
+    let ways = field(hello, "authMethods")
+    for i in 0..std.num.min(ways.len(), 32) {
+        let m = ways.at(i) ?? .Null
+        let names: Vec<str> = []
+        let vars = field(m, "vars")
+        for j in 0..vars.len() { names.push(word(vars.at(j) ?? .Null, "name")) }
+        if word(m, "varName") != "" { names.push(word(m, "varName")) }
+        let kind = match word(m, "type") { "terminal" => "terminal", "env_var" => "key", _ => "browser" }
+        o.ways.push(wire.SignInWay { id: word(m, "id"), name: clip(word(m, "name"), 256), about: clip(word(m, "description"), 1000), kind, args: model_words(field(m, "args")), names })
+    }
+    let s = t.ask("session/new", "{\"cwd\":${quoted(folder)},\"mcpServers\":[]}", end)?
+    o.signed_in = true
+    o.details = acp_models(s)
+    // An agent keeps every session, and nobody wants this one.
+    let id = word(s, "sessionId")
+    if o.can.contains("delete") { let _ = try t.ask("session/delete", "{\"sessionId\":${quoted(id)}}", std.num.min(end, std.sys.Clock.now() + 3_000_000_000)) }
+}
+
+priv fn acp_can(c: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for (place, name) in [("sessionCapabilities.list", "sessions"), ("sessionCapabilities.delete", "delete"), ("sessionCapabilities.resume", "resume"), ("sessionCapabilities.fork", "fork"), ("providers", "services"), ("auth.logout", "logout")] {
+        if !field(c, place).is_null() { out.push(name.clone()) }
+    }
+    if field(c, "loadSession").as_bool() ?? false { out.push("load") }
+    out
+}
+
+/// The option of a session with this meaning. Old agents only have the id.
+fn acp_option(options: std.json.Value, category: str) -> std.json.Value {
+    for i in 0..options.len() { let o = options.at(i) ?? .Null; if word(o, "category") == category { return o } }
+    for i in 0..options.len() { let o = options.at(i) ?? .Null; if word(o, "id") == category { return o } }
+    .Null
+}
+
+/// The values to choose from. They can be in groups.
+fn acp_values(option: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let list = field(option, "options")
+    for i in 0..list.len() {
+        let o = list.at(i) ?? .Null
+        let inner = field(o, "options")
+        for j in 0..inner.len() { let x = inner.at(j) ?? .Null; out.push((word(x, "value"), word(x, "name"))) }
+        if inner.len() == 0 && word(o, "value") != "" { out.push((word(o, "value"), word(o, "name"))) }
+    }
+    out
+}
+
+priv fn acp_models(s: std.json.Value) -> Vec<wire.Model> {
+    let out: Vec<wire.Model> = []
+    let options = field(s, "configOptions")
+    let efforts: Vec<str> = []
+    for e in acp_values(acp_option(options, "thought_level")) { if e.0 != "default" { efforts.push(e.0.clone()) } }
+    for m in acp_values(acp_option(options, "model")) { if out.len() < 1000 { out.push(wire.Model { id: m.0.clone(), name: m.1.clone(), efforts: efforts.clone() }) } }
+    let old = field(s, "models.availableModels")
+    if out.is_empty() { for i in 0..std.num.min(old.len(), 1000) { let m = old.at(i) ?? .Null; out.push(wire.Model { id: word(m, "modelId"), name: word(m, "name"), efforts: efforts.clone() }) } }
+    // An agent without a choice still has the one that it uses.
+    if out.is_empty() { out.push(wire.Model { id: "default", name: "Its own choice", efforts }) }
+    out
+}
+
+// A turn.
+
+/// Modes in which an agent works without asking, by the names that agents give them.
+priv const ACP_FREE: [str; 9] = ["bypassPermissions", "full-access", "fullAccess", "agent-full-access", "yolo", "full", "autopilot", "auto-approve", "dangerously-skip-permissions"]
+
+fn Live.acp_command(mut l: Live, job: Job) -> std.sys.Command {
+    let cmd = std.sys.command(job.launch[0])
+    cmd.args = job.launch.slice(1, job.launch.len())
+    l.rpc(1, "initialize", ACP_HELLO)
+    cmd
+}
+
+/// Returns the id of the request, or nothing when the agent cannot take a message while it works.
+fn Live.acp_steer(mut l: Live, text: str) -> str {
+    if !l.can.contains("steer") { return "" }
+    l.acp_prompt("{\"type\":\"text\",\"text\":${quoted(text)}}")
+}
+
+priv fn Live.acp_prompt(mut l: Live, blocks: str) -> str {
+    l.requests += 1
+    l.block += 1
+    let id = 10 + l.block
+    l.rpc(id, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[$blocks]}")
+    "$id"
+}
+
+/// A finished piece of text or thinking.
+fn Live.acp_flush(mut l: Live) needs { Report } {
+    if l.active == "" { return }
+    let id = l.active.clone()
+    l.text(id, l.kind, "")
+    l.active = ""
+}
+
+priv fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report } {
+    match word(u, "sessionUpdate") {
+        "agent_message_chunk" | "agent_thought_chunk" => {
+            let kind: wire.ItemKind = if word(u, "sessionUpdate") == "agent_message_chunk" { .Text } else { .Thinking }
+            let from = word(u, "messageId")
+            // A new message of the agent is a new piece, also of the same kind.
+            if l.kind != kind || (from != "" && l.source != "" && from != l.source) { l.acp_flush() }
+            if from != "" { l.source = from }
+            if l.active == "" {
+                l.sequence += 1
+                l.active = "acp-${l.sequence}"
+                l.kind = kind
+            }
+            l.partial(l.active.clone(), kind, word(u, "content.text"))
+        }
+        "usage_update" => {
+            if count(u, "used") > 0 { l.end.context_tokens = count(u, "used") }
+            if count(u, "size") > 0 { l.end.context_limit = count(u, "size") }
+        }
+        "tool_call" | "tool_call_update" => {
+            l.acp_flush()
+            l.acp_tool(u)
+        }
+        "config_option_update" => { l.options = field(u, "configOptions") }
+        _ => {}
+    }
+}
+
+/// Agents often begin a call with a general title and say later what it does.
+priv fn Live.acp_tool(mut l: Live, u: std.json.Value) needs { Report } {
+    let id = word(u, "toolCallId")
+    if id == "" { return }
+    let input = field(u, "rawInput")
+    let command = word(input, "command")
+    if !l.calls.contains(id) {
+        let kind = word(u, "kind")
+        l.begin(id, word(u, "title"), input, if kind == "execute" { if command == "" { word(u, "title") } else { command } } else { "" }, kind == "edit" || kind == "delete" || kind == "move")
+    } else if l.calls.remove(id) is .Some(item) {
+        let title = if item.kind == .Command && command != "" { cut(command) } else { word(u, "title") }
+        let told = if item.kind == .Command { command } else if input.len() > 0 { rendered(input) } else { "" }
+        let changed = (title != "" && title != item.text) || (told != "" && told != item.input)
+        if title != "" { item.text = title.clone(); item.tool = title }
+        if told != "" { item.input = cut(told) }
+        l.calls.insert(id.clone(), item.clone())
+        if changed { Report.say(.Item { turn: l.turn.clone(), item }) }
+    }
+    let status = word(u, "status")
+    if status != "completed" && status != "failed" { return }
+    let output = word(u, "rawOutput.output")
+    if output == "" { output = rendered(field(u, "rawOutput")) }
+    let parts = field(u, "content")
+    let said = ""
+    let patch = ""
+    for i in 0..parts.len() {
+        let part = parts.at(i) ?? .Null
+        if word(part, "type") == "diff" { patch.push("${word(part, "path")}\n-${word(part, "oldText").replace("\n", "\n-")}\n+${word(part, "newText").replace("\n", "\n+")}\n") }
+        else { said.push(word(part, "content.text")) }
+    }
+    l.complete(id, if patch != "" { patch } else if output != "" { output } else { said }, status == "failed")
+}
+
+/// Sends the next choice that the session still needs, or the message when there is none left. The options are read each
+/// time, because a model can bring its own levels.
+priv fn Live.acp_go_on(mut l: Live, job: Job) needs { std.sys.Clock, std.sys.Fs } {
+    let id = quoted(l.end.session)
+    while l.stage < 3 {
+        l.stage += 1
+        let (category, value) = match l.stage { 1 => ("model", job.turn.model.clone()), 2 => ("thought_level", job.turn.effort.clone()), _ => ("mode", "") }
+        let option = acp_option(l.options, category)
+        if category == "mode" { for free in ACP_FREE { if value == "" && acp_values(option).any({ v => v.0 == free }) { value = free.clone() } } }
+        if value == "" || value == word(option, "currentValue") || (value == "default" && option.is_null()) { continue }
+        if !option.is_null() { l.rpc(2 + l.stage, "session/set_config_option", "{\"sessionId\":$id,\"configId\":${quoted(word(option, "id"))},\"value\":${quoted(value)}}") }
+        else if category == "model" { l.rpc(2 + l.stage, "session/set_model", "{\"sessionId\":$id,\"modelId\":${quoted(value)}}") }
+        else { continue }
+        return
+    }
+    let blocks = ""
+    let system = if job.skills.is_empty() { job.turn.system.clone() } else { "${job.turn.system}${skills_in_words(job.skills, job.turn.provider)}" }
+    if system != "" { blocks.push("{\"type\":\"text\",\"text\":${quoted(system)}},") }
+    blocks.push("{\"type\":\"text\",\"text\":${quoted(job.turn.prompt)}}")
+    if l.can.contains("image") {
+        for i in 0..job.images.len() {
+            let data = std.sys.Fs.read(job.images[i]) catch { std.sys.IoError { .. } => { l.problem("image"); l.end.error = "Could not read the attached image."; return } }
+            let mime = if i < job.turn.images.len() { job.turn.images[i].mime.clone() } else { "image/png" }
+            blocks.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
+        }
+    } else { for path in job.images { blocks.push(",{\"type\":\"text\",\"text\":${quoted("Attached image: $path")}}") } }
+    let _ = l.acp_prompt(blocks)
+    l.source = ""
+    l.ready = true
+}
+
+/// Opens the session: a new one, the one of the thread, or a copy.
+priv fn Live.acp_open(mut l: Live, job: Job, hello: std.json.Value) {
+    let c = field(hello, "agentCapabilities")
+    l.can = acp_can(c)
+    if field(c, "promptCapabilities.image").as_bool() ?? false { l.can.push("image") }
+    if (field(c, "_meta.claudeCode.promptQueueing").as_bool() ?? false) || (field(c, "_meta.fx.steering").as_bool() ?? false) || (field(hello, "_meta.steering.supported").as_bool() ?? false) || (field(c, "_meta.steering.supported").as_bool() ?? false) { l.can.push("steer") }
+    let server = ""
+    if job.tools.len() > 0 {
+        // The program of an agent may not hand its variables on, so the tools of Noe get theirs by name.
+        let env = ""
+        for e in job.env {
+            let at = e.find("=") ?? 0
+            if !e.starts_with("NOE_") || at == 0 { continue }
+            if env != "" { env.push(",") }
+            env.push("{\"name\":${quoted(e[0..at].clone())},\"value\":${quoted(e[at + 1..e.len()].clone())}}")
+        }
+        server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[$env]}"
+    }
+    let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server]"
+    let t = job.turn
+    if t.fork != "" {
+        if l.can.contains("fork") { l.rpc(2, "session/fork", "$args,\"sessionId\":${quoted(t.fork)}}") } else { l.forgot() }
+    } else if t.session != "" {
+        let how = if l.can.contains("resume") { "session/resume" } else if l.can.contains("load") { "session/load" } else { "" }
+        if how == "" { l.forgot() } else { l.rpc(2, how, "$args,\"sessionId\":${quoted(t.session)}}") }
+    } else { l.rpc(2, "session/new", "$args}") }
+}
+
+fn Live.acp_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
+    let method = word(v, "method")
+    if method != "" {
+        if !field(v, "id").is_null() { l.send(acp_reply(v, true)) }
+        // Loading a session tells everything again that the thread has already.
+        else if method == "session/update" && l.ready { l.acp_update(field(v, "params.update")) }
+        return
+    }
+    let id = count(v, "id")
+    let wrong = field(v, "error")
+    if id > 11 && l.requests > 0 {
+        let answer = "$id"
+        if wrong.is_null() { l.taken { s => s.id == answer } }
+    } else if !wrong.is_null() {
+        let text = acp_reason(wrong)
+        if id == 2 && (job.turn.session != "" || job.turn.fork != "") && field(wrong, "code").as_i64() != .Some(ACP_SIGN_IN) { l.forgot(); return }
+        // A level or a mode that the model does not have is no reason to stop.
+        if id == 4 || id == 5 { l.acp_go_on(job); return }
+        l.problem(if field(wrong, "code").as_i64() == .Some(ACP_SIGN_IN) { "authentication required: $text" } else { text })
+        return
+    }
+    let result = field(v, "result")
+    if id == 1 { l.acp_open(job, result); return }
+    if id >= 2 && id <= 5 {
+        if id == 2 {
+            l.started(if job.turn.session == "" || job.turn.fork != "" { word(result, "sessionId") } else { job.turn.session.clone() })
+            if l.model == "" || l.model == "default" { l.model = word(result, "models.currentModelId") }
+        }
+        if !field(result, "configOptions").is_null() { l.options = field(result, "configOptions") }
+        if l.model == "" { l.model = word(acp_option(l.options, "model"), "currentValue") }
+        l.acp_go_on(job)
+        return
+    }
+    if id >= 11 && l.requests > 0 {
+        l.acp_flush()
+        let usage = field(result, "usage")
+        if !usage.is_null() { l.during = l.agy_used(usage) }
+        l.close_usage()
+        l.requests -= 1
+        if l.requests > 0 { return }
+        let why = word(result, "stopReason")
+        l.finish()
+        if why == "refusal" { l.end.result = .Failed; l.end.error = "The model refused to answer this." }
+        if why == "max_tokens" || why == "max_turn_requests" { l.end.error = "The agent stopped at its own limit. Write a message to continue." }
+    }
+}

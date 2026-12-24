@@ -1,8 +1,8 @@
 /// Codex app-server. Request ids 1 to 3 set up the session and turn.
 namespace agent
 
-fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("codex")
+fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = std.sys.command(cli(job.env, "codex"))
     cmd.args = ["app-server"]
     if job.tools.len() > 0 {
         cmd.args.push("-c")

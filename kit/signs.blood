@@ -38,6 +38,9 @@ pub fn sign_of(name: str) -> str {
         "Let another Noe in" => "key/sky"
         "Models" => "spark/violet"
         "Texts" => "edit/pink"
+        "Providers" | "Program" => "code/clay"
+        "Updates" => "reload/green"
+        "Sign in" => "key/violet"
         "Tools" => "tool/orange"
         "Skills" => "book/pink"
         "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"
@@ -65,6 +68,11 @@ pub fn sign_of(name: str) -> str {
         "Codex" => "hex/green"
         "Antigravity" => "lift/blue"
         "OpenCode" => "frame/slate"
+        "Grok Build" => "bolt/slate"
+        "Kiro" => "layers/violet"
+        "Pi" => "terminal/teal"
+        "Muse Code" => "spark/sky"
+        "fx" => "code/orange"
         _ => ""
     }
 }

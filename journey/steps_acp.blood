@@ -1,0 +1,72 @@
+/// Agents that speak ACP: the registry, own commands, and their turns with the cheap models.
+namespace journey
+
+pub fn acp_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    provider_registry(mut b, w)?
+    provider_turns(mut b, w)?
+}
+
+priv fn provider_registry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Search the ACP Registry and add three agents")?
+    open_settings(mut b, "providers", "/settings/providers")?
+    b.click_for("providers.add", .Page("/settings/providers/add"))?
+    provider_wait(mut b, "the agents of the registry", "document.querySelectorAll('.registry-row').length > 20", 60)?
+    b.look("registry")?
+    if b.read("document.querySelector('[data-c=\"registry.find\"]').getAttribute('maxlength')")? != "120" { fail Fault.Wrong("The search takes another length than 120") }
+    b.fill("registry.find", "copilot")?
+    b.gone("Claude Agent", "#registry")?
+    b.see("GitHub Copilot", "#registry")?
+    b.wait_for("version, license, source and icon", """
+        (r => /\\d+\\.\\d+/.test(r.innerText) && r.innerText.includes('proprietary') && r.querySelector('a').href.startsWith('https://') && r.querySelector('img').naturalWidth > 0)([...document.querySelectorAll('.registry-row')].find(r => r.innerText.includes('GitHub Copilot')))
+        """)?
+    b.fill("registry.find", "claude agent")?
+    b.see("download with checksum", "#registry")?
+    b.pick("registry.add", "Claude Agent", .Text("Added"))?
+    b.fill("registry.find", "pi acp")?
+    b.see("npx", "#registry")?
+    b.pick("registry.add", "pi ACP", .Text("Added"))?
+    b.fill("registry.find", "fast-agent")?
+    b.see("uvx", "#registry")?
+    b.pick("registry.add", "fast-agent", .Text("Added"))?
+
+    b.step("The servers install them by themselves")?
+    b.click_for("registry.back", .Page("/settings/providers"))?
+    // One comes as an archive of 244 MB with its checksum, the others through npx and uvx.
+    provider_wait(mut b, "the three agents to be installed", """
+        ['Claude Agent', 'pi ACP', 'fast-agent'].every(n => /\\d+\\.\\d+/.test([...document.querySelectorAll('.provider-row')].find(r => r.querySelector('.name').textContent === n)?.querySelector('.provider-version')?.textContent ?? ''))
+        """, 240)?
+    b.look("providers-added")?
+}
+
+priv fn provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A turn of an agent from the registry runs a command and remembers it")?
+    let _ = w.model(.Claude)?
+    provider_shows(mut b, "Work server", "Claude Agent", "Ready", 120)?
+    b.open(w.origin)?
+    b.choose("composer.model", "acp.claude-acp/haiku")?
+    b.fill("composer.text", "Run the command `echo cobalt-$$((40+2))` in the shell. Then answer with its output only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    provider_wait(mut b, "the answer with the output", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('cobalt-42'))", 90)?
+    b.wait_for("the command as a step", "document.querySelector('#turns').textContent.includes('echo cobalt-')")?
+    b.gone("Stop", "#head")?
+    b.look("acp-turn")?
+    b.fill("composer.text", "Which word did the command print before the dash? Answer with that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the answer from memory", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('COBALT'))", 90)?
+    b.gone("Stop", "#head")?
+    b.proves("t3.providers.acp-registry")
+
+    b.step("An own command with arguments answers")?
+    let haiku = w.model(.Claude)?
+    b.open("${w.origin}/settings/providers/add")?
+    b.click_for("registry.command", .Text("Any agent that speaks ACP"))?
+    b.fill("program.name", "Local agent")?
+    b.fill("program.command", "npx")?
+    b.fill("program.args", "--yes\n@agentclientprotocol/claude-agent-acp@0.119.2")?
+    b.click_for("program.save", .Page("/settings/providers"))?
+    provider_shows(mut b, "Work server", "Local agent", "Ready", 90)?
+    let key = b.read("${provider_row("Work server", "Local agent")}.getAttribute('href').split('/').pop()")?
+    provider_answer(mut b, w, "$key/$haiku", "Saffron")?
+    b.proves("t3.providers.acp-local")
+}

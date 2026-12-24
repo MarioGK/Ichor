@@ -1,0 +1,179 @@
+/// Pi speaks its own protocol, one JSON object in each line (`pi --mode rpc`). It keeps its sessions as files, and the
+/// path of the file is the name of the conversation.
+namespace agent
+
+/// The first version with all commands that are used here.
+priv const PI_LEAST: str = "0.84.3"
+
+/// "1.2.3" as a number that can be compared.
+fn version_rank(text: str) -> u64 {
+    let digits = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if is_digit(c) || c == '.' { digits.push_byte(c) } else if digits.len() > 0 { break }
+    }
+    let rank: u64 = 0
+    let parts = (digits.to_str() ?? "").split(".")
+    for i in 0..3 { rank = rank * 1_000_000 + std.num.min(999_999, std.num.parse_u64(parts.get_cloned(i) ?? "") ?? 0) }
+    rank
+}
+
+fn pi_offer(setup: Setup, launch: Launch, mut o: wire.Offer) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    let env = program_env(setup.env, launch.env)
+    let folder = "${setup.data}/tmp/probe"
+    make_folder(folder)?
+    let limit = probe_ms(setup.env, o.provider, PROBE_MS) * 1_000_000
+    let ask = std.sys.command(launch.words[0])
+    ask.args = ["--version"]
+    ask.env = .Some(env.clone())
+    ask.timeout_ns = limit
+    let said = try { let r = std.sys.Process.run_status(ask)?; "${r.stdout} ${r.stderr}" } catch { e => fail Refused { text: "Pi did not say its version: ${e.kind}" } }
+    o.version = said.trim().split("\n")[0].clone()
+    o.can = ["fork", "resume"]
+    if version_rank(o.version) < version_rank(PI_LEAST) { fail Refused { text: "Pi ${o.version} is too old. Noe needs $PI_LEAST or newer." } }
+    let cmd = std.sys.command(launch.words[0])
+    cmd.args = ["--mode", "rpc", "--no-session"]
+    cmd.cwd = folder
+    cmd.env = .Some(env)
+    o.ways.push(wire.SignInWay { id: "terminal", name: "Sign in with Pi", about: "Pi opens here. Type /login and choose a service.", kind: "terminal" })
+    let v = ask_lines(cmd, "{\"id\":\"1\",\"type\":\"get_available_models\"}\n", "\"id\":\"1\"", limit)
+    if v.is_null() { fail Refused { text: "Pi did not say which models it has." } }
+    let models = field(v, "data.models")
+    for i in 0..std.num.min(models.len(), 2000) {
+        let m = models.at(i) ?? .Null
+        let id = "${word(m, "provider")}/${word(m, "id")}"
+        let efforts: Vec<str> = []
+        if field(m, "reasoning").as_bool() ?? false {
+            for e in ["minimal", "low", "medium", "high", "xhigh", "max"] {
+                let level = field(m, "thinkingLevelMap")
+                // A level that is not in the map is one of the usual ones. The two highest must be named.
+                let known = level.get_view(e)
+                if (known.is_none() && e != "xhigh" && e != "max") || (known is .Some(k) && !k.is_null()) { efforts.push(e.clone()) }
+            }
+        }
+        o.details.push(wire.Model { id, name: word(m, "name"), efforts, context: count(m, "contextWindow") })
+    }
+    o.signed_in = !o.details.is_empty()
+    if !o.signed_in { o.note = "Pi has no service with a sign-in or key yet." }
+}
+
+/// Starts a program, writes `lines` and returns the first line of its answer that has `mark` in it.
+fn ask_lines(cmd: std.sys.Command, lines: str, mark: str, limit: u64) -> std.json.Value needs { std.sys.Process, std.sys.Clock } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => return .Null }
+    let _ = try child.write_all(std.bytes.of_str(lines).view_of())
+    let end = std.sys.Clock.now() + limit
+    let buf = std.bytes.Bytes.new()
+    let found: std.json.Value = .Null
+    while std.sys.Clock.now() < end && found.is_null() && buf.len() < 33554432 {
+        let n = child.read_stdout_within(mut buf, 250_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        let whole = text.rfind("\n") ?? 0
+        for line in text[0..whole].lines() { if line.contains(mark) { found = std.json.Value.parse(line) ?? .Null } }
+        if n == 0 { break }
+    }
+    child.abort()
+    found
+}
+
+fn Live.pi_command(mut l: Live, job: Job) -> std.sys.Command {
+    let cmd = std.sys.command(job.launch[0])
+    cmd.args = job.launch.slice(1, job.launch.len())
+    cmd.args.push("--mode")
+    cmd.args.push("rpc")
+    if job.tools.len() > 0 { cmd.env = .Some(with_env(job.env, "NOE_PROGRAM", job.tools[0])) }
+    let t = job.turn
+    if t.session != "" { cmd.args.push("--session"); cmd.args.push(t.session.clone()) }
+    if t.fork != "" { cmd.args.push("--fork"); cmd.args.push(t.fork.clone()) }
+    if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
+    if t.effort != "" { cmd.args.push("--thinking"); cmd.args.push(t.effort.clone()) }
+    if t.system != "" { cmd.args.push("--append-system-prompt"); cmd.args.push(t.system.clone()) }
+    if !job.skills.is_empty() { cmd.args.push("--skill"); cmd.args.push("${job.skills}/${skill_place(t.provider)}") }
+    l.send("{\"id\":\"state\",\"type\":\"get_state\"}")
+    cmd
+}
+
+fn Live.pi_steer(mut l: Live, text: str) -> str {
+    l.block += 1
+    let id = "steer-${l.block}"
+    l.send("{\"id\":\"$id\",\"type\":\"steer\",\"message\":${quoted(text)}}")
+    id
+}
+
+priv fn pi_used(m: std.json.Value) -> wire.Used {
+    let u = field(m, "usage")
+    wire.Used {
+        model: "${word(m, "provider")}/${word(m, "model")}", input: count(u, "input") + count(u, "cacheWrite"), written: count(u, "cacheWrite"),
+        cached: count(u, "cacheRead"), output: count(u, "output"), thinking: count(u, "reasoning"), micros: micros(field(u, "cost.total")),
+    }
+}
+
+fn Live.pi_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
+    match word(v, "type") {
+        "response" => l.pi_answer(job, v)
+        "message_update" => {
+            let e = field(v, "assistantMessageEvent")
+            let id = "pi-${l.sequence}-${count(e, "contentIndex")}"
+            match word(e, "type") {
+                "text_delta" => l.partial(id, .Text, word(e, "delta"))
+                "text_end" => l.text(id, .Text, word(e, "content"))
+                "thinking_delta" => l.partial(id, .Thinking, word(e, "delta"))
+                "thinking_end" => l.text(id, .Thinking, word(e, "content"))
+                _ => {}
+            }
+        }
+        "message_end" => {
+            let m = field(v, "message")
+            // A steered message comes back as one of the person when the model gets it.
+            if word(m, "role") == "user" {
+                let said = word(field(m, "content").at(0) ?? .Null, "text")
+                l.taken { s => s.way == .Sent && s.text == said }
+            }
+            if word(m, "role") != "assistant" { return }
+            l.sequence += 1
+            let used = pi_used(m)
+            l.end.context_tokens = used.input + used.cached + used.output
+            l.use_tokens(used)
+            l.options = m
+        }
+        "tool_execution_start" => {
+            let name = word(v, "toolName")
+            l.begin(word(v, "toolCallId"), name, field(v, "args"), if name == "bash" { word(v, "args.command") } else { "" }, name == "edit" || name == "write")
+        }
+        "tool_execution_end" => {
+            let parts = field(v, "result.content")
+            let out = word(v, "result.details.diff")
+            if out == "" { for i in 0..parts.len() { out.push(word(parts.at(i) ?? .Null, "text")) } }
+            l.complete(word(v, "toolCallId"), out, field(v, "isError").as_bool() ?? false)
+        }
+        // Retries and messages that wait are over now.
+        "agent_settled" => {
+            l.close_usage()
+            let why = word(l.options, "stopReason")
+            if why == "error" { l.problem(word(l.options, "errorMessage")) } else { l.finish() }
+        }
+        "extension_ui_request" => {
+            let how = word(v, "method")
+            if how == "notify" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: "pi-note-${word(v, "id")}", kind: .Notice, text: word(v, "message") } }) }
+            if how == "select" || how == "confirm" || how == "input" || how == "editor" { l.send("{\"type\":\"extension_ui_response\",\"id\":${quoted(word(v, "id"))},\"cancelled\":true}") }
+        }
+        _ => {}
+    }
+}
+
+priv fn Live.pi_answer(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
+    let good = field(v, "success").as_bool() ?? false
+    if word(v, "id") == "state" {
+        l.started(word(v, "data.sessionFile"))
+        l.end.context_limit = count(v, "data.model.contextWindow")
+        let images = ""
+        for i in 0..job.images.len() {
+            let data = std.sys.Fs.read(job.images[i]) catch { std.sys.IoError { .. } => { l.problem("image"); l.end.error = "Could not read the attached image."; return } }
+            let mime = if i < job.turn.images.len() { job.turn.images[i].mime.clone() } else { "image/png" }
+            if images != "" { images.push(",") }
+            images.push("{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
+        }
+        l.send("{\"id\":\"prompt\",\"type\":\"prompt\",\"message\":${quoted(job.turn.prompt)}${if images == "" { "" } else { ",\"images\":[$images]" }}}")
+        l.ready = true
+    }
+    if word(v, "id") == "prompt" && !good { l.problem(word(v, "error")) }
+}

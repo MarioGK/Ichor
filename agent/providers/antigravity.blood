@@ -1,8 +1,8 @@
 /// Antigravity ACP supports in-flight prompts, MCP and session-local instructions.
 namespace agent
 
-fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command {
-    let cmd = std.sys.command("agy")
+fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = std.sys.command(cli(job.env, "agy"))
     cmd.args = ["acp"]
     if job.turn.mode == .Full && !job.turn.plan { cmd.args.push("--dangerously-skip-permissions") }
     if !job.google.is_empty() { cmd.args.push("--gemini-dir"); cmd.args.push(job.google.clone()) }

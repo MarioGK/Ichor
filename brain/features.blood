@@ -89,6 +89,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" if q.at(1) == "reading" => .Some(w.reading_page(q))
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "links" => .Some(w.links_page(q))
+        "settings" if q.at(1) == "providers" => w.providers_page(q)
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
@@ -133,6 +134,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "settings" if q.at(1) == "terminal" => w.terminal_settings_act(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
         "settings" if q.at(1) == "keys" => if q.at(2) == "clash" { .Data(std.json.encode(w.key_clash(q))) } else { w.shortcuts_act(q) }
+        "settings" if q.at(1) == "providers" => w.providers_act(q)
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
@@ -184,6 +186,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
+        "providers" | "providerone" | "registry" | "setup-provider" | "updates" => w.draw_provider_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
@@ -201,6 +204,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
+    if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") ||  topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
@@ -217,7 +221,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         }
         return parts
     }
-    if topic.starts_with("models:") { return models_parts(topic) }
+    if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("browser:") || topic.starts_with("team:") { return [topic.clone()] }

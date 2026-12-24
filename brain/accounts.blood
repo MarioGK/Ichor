@@ -32,6 +32,7 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
     let out: Vec<wire.Offer> = []
     let own = w.may_use_servers(workspace)
     for o in h.offers {
+        if w.provider_off(h.id, o.provider) { continue }
         if h.gate && w.pool_offer(workspace, o.provider) is .Some(p) {
             let ids = p.models.clone()
             // OpenCode has the services of both. The others use one account at a time.

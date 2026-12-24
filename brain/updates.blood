@@ -1,0 +1,194 @@
+/// New versions of the programs of providers and of the servers themselves: what is old, one button for all of it, and
+/// servers that update their programs without being asked.
+namespace brain
+
+/// How long a release must have been the newest before a server installs it by itself. The same time passes before the
+/// second try, and there is no third one.
+pub const RELEASE_REST_MS: u64 = 86_400_000
+
+/// Something with a newer version. Without a provider it is Noe on the server itself.
+pub struct Outdated { pub host: str, pub provider: Option<wire.Provider> = Option.None, pub from: str = "", pub to: str = "", pub can: bool = false, pub busy: str = "", pub failed: str = "" }
+
+pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
+    let out: Vec<Outdated> = []
+    for h in w.hosts.rows.values() {
+        if !w.online(h.id) { continue }
+        if w.version.len() == 64 && h.version.len() == 64 && h.version != w.version {
+            out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy: if w.asked_update.contains(h.id) { "Updates when nothing runs there" } else { "" } })
+        }
+        for o in h.offers {
+            let failed = match w.seen.get_view(setup_part(h.id, o.provider)) { .Some(a) => a.error.clone(), .None => "" }
+            let old = !o.newest.is_empty() && !o.path.is_empty() && is_newer(o.newest, o.version)
+            if !old && o.busy.is_empty() { continue }
+            if !old && o.path.is_empty() { continue }
+            out.push(Outdated { host: h.id.clone(), provider: .Some(o.provider.clone()), from: plain_version(o.version), to: plain_version(o.newest), can: o.updates, busy: o.busy.clone(), failed: if o.busy.is_empty() { failed } else { "" } })
+        }
+    }
+    out
+}
+
+/// The line in the menu. It is only there when something can be updated.
+pub fn World.side_updates(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    let n: u64 = 0
+    for x in w.outdated() { if x.can { n += 1 } }
+    if n == 0 { return }
+    kit.open(mut h, "a", [("class", "item"), ("href", "/settings/providers/updates"), ("data-c", "side.updates")])
+    kit.icon(mut h, "reload/green")
+    kit.elem(mut h, "span", [("class", "name grow")], "Update")
+    kit.elem(mut h, "span", [("class", "muted small num")], "$n")
+    kit.close(mut h, "a")
+}
+
+/// `/settings/providers/updates`
+pub fn World.updates_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Updates")
+    kit.button(mut h, "updates.back", "Providers", "", .Ghost, .Go("/settings/providers"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Providers")
+    h.safe(w.draw_updates())
+    h.raw("</div></div>")
+    Page { title: "Updates", on: ["updates"], main: h.finish() }
+}
+
+priv fn World.running_on(w: World, host: str) -> u64 {
+    let n: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.host == host && t.state == .Running { n += 1 } })
+    n
+}
+
+pub fn World.draw_updates(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let all = w.outdated()
+    kit.open(mut h, "div", [("id", "updates"), ("class", "stack")])
+    if all.is_empty() { kit.empty(mut h, "Everything is up to date", "Servers look for new versions every six hours.") }
+    else {
+        let open: u64 = 0
+        for x in all { if x.can && x.busy.is_empty() { open += 1 } }
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow muted small")], w.pause_words(all))
+        if open > 0 { kit.button(mut h, "updates.all", "Update everything", "reload", .Main, .Post("/settings/providers/updates/all")) }
+        kit.end(mut h)
+    }
+    for x in w.hosts.rows.values() {
+        let mine = all.filter { a => a.host == x.id }
+        if mine.is_empty() { continue }
+        kit.card(mut h, "", "")
+        kit.elem(mut h, "h3", [], x.name)
+        for a in mine { w.update_line(mut h, a) }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// What happens to threads that work right now.
+priv fn World.pause_words(w: World, all: Vec<Outdated>) -> str {
+    let running: u64 = 0
+    let seen: Vec<str> = []
+    for x in all { if !seen.contains(x.host) { seen.push(x.host.clone()); running += w.running_on(x.host) } }
+    if running == 0 { return "No thread works on these servers, so nothing pauses." }
+    let one = running == 1
+    "$running ${if one { "thread works" } else { "threads work" }} there. ${if one { "It keeps its program" } else { "They keep their programs" }}, and a server restarts only when nothing runs."
+}
+
+priv fn World.update_line(w: World, mut h: http.HtmlBuf, x: Outdated) {
+    let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+    let url = match x.provider { .Some(p) => "/settings/providers/updates/one/${x.host}/${p.name()}", .None => "/settings/providers/updates/server/${x.host}" }
+    kit.div(mut h, "line update-row")
+    if x.provider is .Some(p) { w.provider_sign(mut h, p) } else { kit.chip(mut h, "server/sky") }
+    kit.div(mut h, "grow")
+    kit.say(mut h, "strong", name)
+    kit.say(mut h, "muted small num wraps", if !x.busy.is_empty() { "${x.busy}…" } else { "${x.from} → ${x.to}" })
+    if !x.failed.is_empty() { kit.elem(mut h, "div", [("class", "wrong small wraps"), ("role", "status")], x.failed) }
+    kit.end(mut h)
+    if !x.busy.is_empty() { kit.badge(mut h, .Busy, "At work") }
+    else if !x.can { if x.provider is .Some(p) { kit.button(mut h, "updates.look", "Look", "", .Ghost, .Go(provider_url(x.host, p))) } }
+    else { kit.button(mut h, "updates.one", if x.failed.is_empty() { "Update" } else { "Retry" }, "", .Plain, .Post(url)) }
+    kit.end(mut h)
+}
+
+pub fn World.updates_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(3) {
+        "all" => {
+            for x in w.outdated() { if x.can && x.busy.is_empty() { w.update_one(x) } }
+            w.touch("updates")
+            .Done
+        }
+        "one" | "server" => {
+            for x in w.outdated() {
+                let same = match x.provider { .Some(p) => q.at(3) == "one" && p.name() == q.at(5), .None => q.at(3) == "server" }
+                if x.host == q.at(4) && same { w.update_one(x) }
+            }
+            w.touch("updates")
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.update_one(mut w: World, x: Outdated) needs { Change } {
+    if x.provider is .Some(p) {
+        if w.hosts.rows.get_cloned(x.host) is .Some(h) { let _ = w.set_up_provider(h, p, "update") }
+        return
+    }
+    // The agent itself waits until nothing runs there.
+    w.asked_update.insert(x.host.clone(), now())
+    let _ = w.order(x.host, .Update { version: w.version.clone() })
+}
+
+// By itself.
+
+pub fn World.updates_itself(w: World, host: str) -> bool { w.pref(.Host(host.clone()), "providers.auto") == "1" }
+
+/// What is known about the newest release of a provider on a server: its version, when it may be installed, and how often
+/// that was tried.
+priv struct Rest { version: str = "", at: u64 = 0, tries: u64 = 0 }
+
+priv fn read_rest(text: str) -> Rest {
+    let p = text.split(" ")
+    if p.len() != 3 { return Rest {} }
+    Rest { version: p[0].clone(), at: std.num.parse_u64(p[1]) ?? 0, tries: std.num.parse_u64(p[2]) ?? 0 }
+}
+
+/// Runs every second and looks twice in a minute: a release that has been the newest for a day is installed while no agent
+/// works on the server. A failed one is tried once more, a day later.
+pub fn World.tick_updates(mut w: World) needs { Change } {
+    let at = now()
+    if w.updates_at + 30_000 > at { return }
+    w.updates_at = at
+    for h in w.hosts.rows.values() {
+        if !w.updates_itself(h.id) || !w.online(h.id) || h.programs.is_empty() { continue }
+        let idle = w.running_on(h.id) == 0
+        for o in h.offers {
+            if o.newest.is_empty() || o.path.is_empty() || !o.updates || !o.busy.is_empty() || !is_newer(o.newest, o.version) { continue }
+            // A release that Noe does not support is never installed without a person.
+            if !works_with(o.provider.name(), o.newest) { continue }
+            let of: Whose = .Host(h.id.clone())
+            let name = "providers.rest.${o.provider.name()}"
+            let r = read_rest(w.pref(of, name))
+            if r.version != o.newest {
+                // Its day starts now, also when an older one is the newest again.
+                w.set_pref(of, name, "${o.newest} ${at + w.release_rest} 0")
+                continue
+            }
+            if r.at > at || r.tries >= 2 || !idle { continue }
+            w.set_pref(of, name, "${r.version} ${at + w.release_rest} ${r.tries + 1}")
+            let _ = w.set_up_provider(h, o.provider, "update")
+        }
+    }
+}
+
+/// Versions that do not work with Noe: the provider, and the first good one. Newer ones that turn out to be broken are named
+/// with `=`.
+priv const KNOWN_BAD: [(str, str); 7] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0"), ("cursor", "2026.5.9"), ("kiro", "3.0.0"), ("pi", "0.84.3"), ("fx", "0.0.13")]
+
+pub fn works_with(provider: str, version: str) -> bool {
+    for x in KNOWN_BAD {
+        if x.0 != provider { continue }
+        if x.1.starts_with("=") { if x.1 == "=${plain_version(version)}" { return false } }
+        else if is_newer(x.1, version) { return false }
+    }
+    true
+}

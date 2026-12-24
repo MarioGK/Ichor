@@ -58,3 +58,38 @@ pub fn provider_named(name: str) -> Option<Provider> {
 }
 
 pub fn Provider.is_acp(p: Provider) -> bool { if p is .Other { id } { id.starts_with(ACP) } else { false } }
+
+/// A program that somebody added in Settings, Providers. The brain tells every server about all of them, and each server
+/// installs what it needs by itself. The values in `env` come from the vault, so an agent keeps them only in memory.
+@derive(std.Json, std.Eq)
+pub struct Program {
+    /// The id in `Provider.Other`.
+    pub id: str,
+    pub name: str = "",
+    /// Its id in the ACP Registry. Empty for a command that is on the server already.
+    pub registry: str = "",
+    pub command: str = "",
+    pub args: Vec<str> = [],
+    pub env: Vec<Pair> = [],
+}
+
+/// An agent of the ACP Registry, as one kind of server can run it.
+@derive(std.Json, std.Eq)
+pub struct RegistryAgent {
+    pub id: str,
+    pub name: str,
+    pub version: str = "",
+    pub about: str = "",
+    pub license: str = "",
+    /// Where it comes from: its repository or its page.
+    pub source: str = "",
+    pub icon: str = "",
+    /// "binary", "npx" or "uvx". Empty when this kind of server cannot run it.
+    pub kind: str = "",
+    /// Whether the registry names the SHA-256 of the archive.
+    pub sealed: bool = false,
+}
+
+/// How somebody signs in to a program. `kind` is "terminal", "browser" or "key"; `names` are variables for a key.
+@derive(std.Json, std.Eq)
+pub struct SignInWay { pub id: str, pub name: str = "", pub about: str = "", pub kind: str = "browser", pub args: Vec<str> = [], pub names: Vec<str> = [] }

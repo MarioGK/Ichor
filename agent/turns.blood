@@ -24,8 +24,12 @@ pub struct Crew {
     pub work: std.sync.Channel<Work>,
     /// Short work, so that a page does not wait for a turn.
     pub asks: std.sync.Channel<Work>,
+    /// Installing and updating programs, one after the other.
+    pub setups: std.sync.Channel<Work>,
     pub orders: std.sync.Mutex<Orders>,
     pub offers: std.sync.Mutex<Vec<wire.Offer>>,
+    /// The programs beside the four built-in ones. See `programs.blood`.
+    pub programs: std.sync.Mutex<Programs>,
     pub stopping: std.sync.Atomic<bool>,
     /// Queued and running folder operations.
     pub asking: std.sync.Atomic<u64>,
@@ -49,7 +53,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew.setup, order, what)? } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .SetUp { provider, what: how } { if how == "cancel" { "" } else { set_up(crew, provider, how)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 Report.say(a)
@@ -65,7 +69,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, .. } => {
                 let error = try {
-                    if place is .Login { provider } { run_login(crew, me, id, provider)? }
+                    if place is .Login { provider, way, .. } { run_login(crew, me, id, provider, way)? }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -115,13 +119,19 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "NOE_THREAD", turn.thread)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
+    let launch: Vec<str> = []
+    if turn.provider is .Other { .. } {
+        let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), turn.provider)?
+        env = program_env(env, l.env)
+        launch = l.words.clone()
+    }
     crew.browsers.seat(turn, folder.path)
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"],
+        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch,
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)
@@ -186,7 +196,7 @@ priv fn file_name(name: str) -> str {
 }
 
 pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
-    let Crew { setup: _, turns, browsers, terminals, ports, lines, shells, shells_busy, work, asks, orders, offers, stopping: _, asking: _ } = move c
+    let Crew { setup: _, turns, browsers, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, stopping: _, asking: _ } = move c
     turns.close()
     browsers.close()
     terminals.close()
@@ -196,6 +206,8 @@ pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
     std.sync.Channel.release(move ports)
     std.sync.Channel.release(move lines)
     let _ = std.sync.Mutex.into_inner(move shells_busy)
+    std.sync.Channel.release(move setups)
     let _ = std.sync.Mutex.into_inner(move orders)
     let _ = std.sync.Mutex.into_inner(move offers)
+    let _ = std.sync.Mutex.into_inner(move programs)
 }

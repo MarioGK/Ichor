@@ -45,6 +45,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.dispatch()
     w.run_missions()
     w.update_fleet()
+    w.tick_updates()
     w.keep_bots()
     w.tick_accounts()
     w.watch_threads()
@@ -68,6 +69,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
     if part.starts_with("reply:") { w.reply_answer(part, answer) }
     w.routine_checked(part, answer)
+    if part.starts_with("setup-provider:") { w.touch_providers() }
     if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }
     if part.starts_with("ferry:") { w.ferry_answer(part, answer) }

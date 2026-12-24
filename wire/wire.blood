@@ -40,6 +40,8 @@ pub enum Do {
     Update { version: str },
     /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
+    /// All programs that somebody added. Only for agents that say `Hello.programs`.
+    Programs { list: Vec<Program>, mark: str },
 }
 
 /// The folder where a thread works.
@@ -51,8 +53,8 @@ pub enum Place {
     Bot { bot: str, branch: str },
     /// An empty folder.
     Scratch { thread: str },
-    /// No folder: the sign-in of a provider, only for `Do.Terminal`.
-    Login { provider: Provider, account: str = "" },
+    /// No folder: the sign-in of a provider, only for `Do.Terminal`. `way` is the id of a `SignInWay`.
+    Login { provider: Provider, account: str = "", way: str = "" },
     /// What people attached to a thread, beside its folder and outside of Git.
     Beside { thread: str },
     /// Folders that were packed for a download. They go away after an hour.
@@ -188,6 +190,13 @@ pub enum Question {
     Forges,
     /// The token of one sign-in in there, for the brain alone. The answer is the token as text.
     ForgeToken { program: str, web: str, user: str = "" },
+    /// The agents of the ACP Registry. The answer is `Vec<RegistryAgent>`. `fresh` asks the registry again.
+    Registry { fresh: bool = false },
+    /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
+    /// right now. The answer comes when it is done.
+    SetUp { provider: str, what: str },
+    /// Looks again at what this server can run. The answer comes when it is done and the brain knows the result.
+    Probe,
 }
 
 pub const AT_WORK: str = "The bot works in this folder."
@@ -284,6 +293,8 @@ pub struct Hello {
     pub gate: bool = false,
     /// It knows `Question.Leave` and what belongs to it.
     pub moves: bool = false,
+    /// The mark of the last `Do.Programs` that it has, or "none". An agent that says nothing here does not know that order.
+    pub programs: str = "",
 }
 
 @derive(std.Json, std.Eq)
@@ -300,6 +311,27 @@ pub struct Offer {
     pub modes: Vec<Mode> = [],
     /// What the program says about its models. Agents from before this field send only `models`.
     pub details: Vec<Model> = [],
+    /// The name for people, when the program or the registry says one.
+    pub name: str = "",
+    /// Why it is not ready, or what a person should know about it. `broken` means that it cannot run.
+    pub note: str = "",
+    pub broken: bool = false,
+    /// What the server does with it right now, such as "Installing, 12 of 244 MB". Empty otherwise.
+    pub busy: str = "",
+    /// When the agent looked, in milliseconds.
+    pub at: u64 = 0,
+    /// The newest release, the command that updates it, whether the server can run that by itself, and whether Noe
+    /// installed the program.
+    pub newest: str = "",
+    pub update: str = "",
+    pub updates: bool = false,
+    pub managed: bool = false,
+    /// Where the program is on the server.
+    pub path: str = "",
+    /// How somebody can sign in, when Noe does not know it by itself.
+    pub ways: Vec<SignInWay> = [],
+    /// What else it can do: "sessions", "delete", "load", "resume", "services", "fork" or "logout".
+    pub can: Vec<str> = [],
 }
 
 @derive(std.Json, std.Eq)

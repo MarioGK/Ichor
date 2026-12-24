@@ -20,6 +20,8 @@ pub fn all_parts() -> Vec<str> {
         "permission",
         "mcp",
         "providers",
+        "acp",
+        "clis",
         "signins",
         "modelx",
         "texts",
@@ -140,6 +142,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "promises" => {
             b.feature("Promises")
             let done = try promises_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "acp" => {
+            b.feature("Agents that speak ACP")
+            let done = try acp_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "clis" => {
+            b.feature("Programs of providers")
+            let done = try clis_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "move" => {

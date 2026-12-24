@@ -97,7 +97,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns, gate: true, moves: true }
+    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, programs: crew.programs.with({ mut p => p.mark.clone() }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -183,6 +183,8 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             if !crew.turns.tell(turn, .Reply { order: id.clone(), request: request.clone(), reply: reply.clone() }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
         }
         .Ask { place, what } => {
+            // What is stopped waits in the same line, so this does not queue.
+            if what is .SetUp { provider, what: how } && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
@@ -210,11 +212,13 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
         }
         .Update { version } => update_to(crew, version)
+        .Programs { list, mark } => crew.keep_programs(list, mark)
     }
 }
 
 priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std.sys.Fs } {
-    if crew.asks.try_send(move work) is .Ok(_) { return }
+    let long = match work { .Ask { what, .. } => what is .SetUp { .. }, _ => false }
+    if (if long { crew.setups.try_send(move work) } else { crew.asks.try_send(move work) }) is .Ok(_) { return }
     Report.say(.Answer { order: id.clone(), error: "The server could not accept this request. Try again." })
     close_question(crew.setup, id)
     let _ = crew.asking.fetch_sub(1, .AcqRel)
@@ -310,7 +314,8 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
         std.sys.Clock.sleep(ms(10_000))
         look_at_quotas(crew, round, mut quotas)
         if round % 30 == 0 {
-            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers())
+            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env))
+            for i in 0..found.len() { add_versions(crew, mut found[i]) }
             let changed = crew.offers.with({ mut o =>
                 let other = o != found
                 if other { o = found.clone() }

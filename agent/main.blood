@@ -114,6 +114,10 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
         let value = e.value.to_str() catch { _ => continue }
         env.push("$name=$value")
     }
+    // What Noe installed itself comes last, so that the programs of the server go first.
+    let path = "${tools_folder(full)}/bin"
+    for e in env { if e.starts_with("PATH=") { path = "${e[5..e.len()]}:$path" } }
+    env = with_env(env, "PATH", path)
     let address = if brain.ends_with("/") { clip(brain, brain.len() - 1) } else { brain.clone() }
     Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("NOE_VERSION") ?? VERSION, update_file: std.sys.Env.var("NOE_UPDATE_FILE") ?? "", env }
 }
@@ -128,7 +132,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     let _ = try std.sys.Fs.remove_tree("${setup.data}/copying")
     clean_files(setup)
     clean_moves(setup)
-    let found = offers()
+    let found = offers(setup.env)
     let browsers = Browsers.open() catch {
         e => {
             std.sys.Stdio.eprintln("The agent cannot listen on this machine: $e")
@@ -139,8 +143,9 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         setup, browsers, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
         ports: std.sync.Channel.new<PortOrder>(0), lines: std.sync.Channel.new<u64>(0),
         shells: std.sync.Channel.new<ShellOrder>(0), shells_busy: std.sync.Mutex.new<Vec<wire.ShellState>>([]),
-        work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0),
+        work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0), setups: std.sync.Channel.new<Work>(0),
         orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
+        programs: std.sync.Mutex.new<Programs>(Programs {}),
         stopping: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
     }
     scope {
@@ -148,6 +153,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         // The environment is read from a copy, because tasks run on several threads.
         for i in 0..LONG_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.work) } }) }
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
+        for i in 0..2 { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.setups) } }) }
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
         tasks.push_linear(fork { show_browsers(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_shells(crew) } })
@@ -158,6 +164,8 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         tasks.push_linear(fork { send_events(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot, std.tasks.PoolTasks } { tend_programs(crew) } })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tell_programs(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
         stop(crew)
         // Connections and shells would hold the tasks for longer. The journal is complete, so nothing is lost.
