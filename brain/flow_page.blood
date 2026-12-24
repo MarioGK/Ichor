@@ -52,7 +52,7 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
         flow_form(mut h, "/settings/flows/save/$id")
         kit.input(mut h, "flows", kit.Field { name: "file", label: "File name", value: f.file.clone(), required: true })
         kit.input(mut h, "flows", kit.Field { name: "source", label: "TypeScript", value: f.draft.clone(), kind: "area", required: true })
-        kit.say(mut h, "muted small", "The worker checks the file before replacing the current version. A run keeps its own copy.")
+        kit.say(mut h, "muted small", "The work server checks the file before replacing the current version. A run keeps its own copy.")
         if !f.problem.is_empty() { kit.elem(mut h, "pre", [("class", "wrong wraps")], f.problem) }
         kit.button(mut h, "flows.save", "Save and check", "", .Main, .Submit)
         kit.close(mut h, "form")
@@ -62,7 +62,7 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
         kit.elem(mut h, "h2", [("class", "grow")], "Workflows")
         kit.button(mut h, "flows.enable", if enabled { "Disable" } else { "Enable workflows" }, "", .Plain, .Post("/settings/flows/toggle"))
         kit.end(mut h)
-        kit.say(mut h, "muted", "TypeScript runs on a worker. Each named step saves its result. Disabling workflows pauses new steps.")
+        kit.say(mut h, "muted", "TypeScript runs on a work server. Each named step saves its result. Disabling workflows pauses new steps.")
         if enabled {
             kit.div(mut h, "line")
             kit.button(mut h, "flows.new", "New file", "plus", .Plain, .Go("/settings/flows/edit/new"))
@@ -104,7 +104,7 @@ pub fn World.flow_list_html(w: World, workspace: str) -> http.SafeHtml {
         kit.button(mut h, "flows.edit", "Edit", "edit", .Plain, .Go("/settings/flows/edit/${f.id}"))
         kit.button(mut h, "flows.delete", "Delete", "trash", .Icon, .Sure { url: "/settings/flows/delete/${f.id}", question: "Delete this file? Existing runs keep their copy." })
         kit.end(mut h)
-        if f.checking { kit.say(mut h, "muted", "Waiting for a worker to check this file…") }
+        if f.checking { kit.say(mut h, "muted", "Waiting for a work server to check this file…") }
         if !f.problem.is_empty() { kit.elem(mut h, "pre", [("class", "wrong wraps")], f.problem) }
         if f.version > 0 {
             kit.say(mut h, "strong", "Active: ${f.name} v${f.version}")

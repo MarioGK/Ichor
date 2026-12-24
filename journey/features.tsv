@@ -2065,6 +2065,7 @@ ichor.workspace.repositories	open	Repositories of a workspace	Add, take out and 
 ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
 ichor.workspace.oldest-god	open	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
 ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
+ichor.words.pages	open	The words of the owner	All pages, their labels and hints, and the palette say God, Leader, party and quest, and never bot, mission or adventurer.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.

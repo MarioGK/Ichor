@@ -10,7 +10,7 @@ pub fn ops_history(setup: Setup, thread: str, offset: u64) -> str needs { std.sy
     cmd.cwd = dir.clone()
     cmd.args = ["-I", "-c", HISTORY_READER.clone(), "$offset"]
     cmd.timeout_ns = 15_000_000_000
-    let out = std.sys.run_bytes(cmd, 1_048_576) catch { _ => fail Refused { text: "This worker needs Python 3 with SQLite. Each imported conversation must fit in 1 MiB." } }
+    let out = std.sys.run_bytes(cmd, 1_048_576) catch { _ => fail Refused { text: "This work server needs Python 3 with SQLite. Each imported conversation must fit in 1 MiB." } }
     if !(out.status is .Code(0)) { fail Refused { text: "Check the closed state.sqlite copy, its attachments and the 1 MiB conversation limit. Imported threads so far are safe." } }
     std.bytes.to_str(out.stdout) catch { _ => fail Refused { text: "The old conversation contains unreadable text." } }
 }

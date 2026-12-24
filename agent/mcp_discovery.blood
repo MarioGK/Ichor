@@ -10,7 +10,7 @@ pub fn mcp_google_view(data: str, turn: wire.Turn, profile: str) -> str needs { 
     make_folder("$data/provider-views")?
     let cmd = std.sys.command("python3")
     cmd.args = ["-I", "-c", MCP_GOOGLE, root.clone(), std.json.encode(turn.hidden_servers), std.json.encode(turn.hidden_skills), if turn.own_servers { "yes" } else { "no" }]
-    let answer = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "This worker needs Python 3 to filter Antigravity settings." } }
+    let answer = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "This work server needs Python 3 to filter Antigravity settings." } }
     if !(answer.status is .Code(0)) {
         let _ = try std.sys.Fs.remove_tree(root)
         fail Refused { text: "Could not prepare the selected Antigravity tools and skills." }
@@ -66,8 +66,8 @@ pub fn discover_mcp(folder: str) -> str needs { std.sys.Process } fails { Refuse
     let cmd = std.sys.command("python3")
     cmd.cwd = folder.clone()
     cmd.args = ["-I", "-c", MCP_INVENTORY]
-    let answer = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "This worker needs Python 3 to list provider files." } }
-    if !(answer.status is .Code(0)) || answer.stdout.len() > 1_500_000 { fail Refused { text: "The worker could not read the provider inventory." } }
+    let answer = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "This work server needs Python 3 to list provider files." } }
+    if !(answer.status is .Code(0)) || answer.stdout.len() > 1_500_000 { fail Refused { text: "The work server could not read the provider inventory." } }
     answer.stdout.clone()
 }
 

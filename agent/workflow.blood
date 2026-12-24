@@ -10,10 +10,10 @@ pub fn workflow_call(token: str, data: str) -> str needs { std.sys.Process } fai
         let child = std.sys.spawn_stdin(cmd)?
         let wrote = try child.write_all(std.bytes.of_str(data).view_of())
         let done = child.close()?
-        if wrote.is_err() { fail Refused { text: "The worker stopped before receiving the script." } }
+        if wrote.is_err() { fail Refused { text: "The work server stopped before receiving the script." } }
         done
-    } catch { std.sys.IoError { .. } => fail Refused { text: "The worker needs Node 24 or newer. Scripts have 12 seconds per step." }, _ => ? }
-    if !(result.status is .Code { code: 0 }) || result.stdout.len() > 160_000 { fail Refused { text: "Workflow failed on the worker. Check Node 24 and keep step results under 160 kB." } }
+    } catch { std.sys.IoError { .. } => fail Refused { text: "The work server needs Node 24 or newer. Scripts have 12 seconds per step." }, _ => ? }
+    if !(result.status is .Code { code: 0 }) || result.stdout.len() > 160_000 { fail Refused { text: "Workflow failed on the work server. Check Node 24 and keep step results under 160 kB." } }
     "${token}:${result.stdout}"
 }
 

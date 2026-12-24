@@ -3,7 +3,7 @@ namespace brain
 pub fn speech_setting(name: str) -> bool { name == "ICHOR_STT_PROXY_URL" || name == "ICHOR_STT_PROXY_TOKEN" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "speech_health", about: "Check the configured speech proxy from a connected worker without sending audio or a token. Use result to read the status.")
+@kit.Args(tool: "speech_health", about: "Check the configured speech proxy from a connected work server without sending audio or a token. Use result to read the status.")
 pub struct SpeechHealth { pub result: bool = false, pub seconds: u64 = 10 }
 
 priv fn speech_part(q: Req) -> str { "speech-check:${workspace_key(q.workspace)}:${q.session}" }
@@ -47,7 +47,7 @@ pub fn World.api_speech(mut w: World, q: Req, args: str) -> Result<Told, str> ne
 }
 
 pub fn World.speech_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    kit.card(mut h, "Speech proxy", "Optional. In Settings, Secrets, save ICHOR_STT_PROXY_URL as the server address and ICHOR_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.")
+    kit.card(mut h, "Speech proxy", "Optional. In Settings, Secrets, save ICHOR_STT_PROXY_URL as the server address and ICHOR_STT_PROXY_TOKEN as the key. A work server checks /health without sending the key or audio.")
     let status = w.speech_status(q)
     if !status.is_empty() { kit.say(mut h, "hint", if status == "checking" { "Checking the speech proxy. Choose Check again to see the result." } else { "Speech proxy: $status" }) }
     kit.button(mut h, "checks.speech", "Test speech proxy", "", .Plain, .Post("/settings/checks/speech"))

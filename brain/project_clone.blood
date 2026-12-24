@@ -397,7 +397,7 @@ pub const CLONE_ENDED: str = "cancelled"
 /// `POST /p/<project>/clone/<what>`
 pub fn World.clone_change(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
     let .Some(s) = w.clone_of(p.id) else { return .Say("The clone is over already.") }
-    if s.copying { return .Say("The repository is there. The worker is copying the selected files.") }
+    if s.copying { return .Say("The repository is there. The work server is copying the selected files.") }
     match q.at(3) {
         "cancel" => {
             w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: s.to.clone() })), "clone-gone:${p.id}")

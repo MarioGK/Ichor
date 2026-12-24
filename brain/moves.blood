@@ -71,7 +71,7 @@ pub fn World.move_blocker(w: World, t: Thread) -> str needs { std.sys.Clock } {
     if w.is_room(t.id) || !t.room.is_empty() { return "A room has no files and no server of its own." }
     let place = w.place_of(t, t.branch)
     if place is .Bot { .. } { return "The files of a God stay on the server of the God." }
-    if !t.task.is_empty() { return "The quest keeps this worker and its checker on the server with their files." }
+    if !t.task.is_empty() { return "The quest keeps this work server and its checker on the server with their files." }
     if !t.folder.is_empty() { return "It works in the folder of another thread. Move that one." }
     if place is .Project { suite, .. } { if !suite.folder.is_empty() { return "Its project is a folder on one server, and its files stay there." } }
     if w.pref(.Thread(t.id.clone()), "start.mode") == "local" { return "It works in the checkout that all threads of the project share. Give it a worktree of its own first." }

@@ -52,7 +52,7 @@ priv fn browser_packages(setup: Setup, home: str, kind: str) needs { std.sys.Fs,
     download.env = .Some(browser_env(setup, home))
     download.timeout_ns = 180_000_000_000
     let result = std.sys.Process.run_status(download) catch { e => fail refused(e) }
-    if !(result.status is .Code(0)) { fail Refused { text: "The worker could not prepare Chromium $kind. Choose a worker with Chromium and system fonts, or one with a current Debian package index." } }
+    if !(result.status is .Code(0)) { fail Refused { text: "The work server could not prepare Chromium $kind. Choose a work server with Chromium and system fonts, or one with a current Debian package index." } }
 }
 
 // Download authenticated distribution archives into a private staging folder. No package scripts run.

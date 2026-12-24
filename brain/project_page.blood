@@ -292,7 +292,7 @@ pub fn World.project_answered(mut w: World, part: str, answer: Answer) needs { C
 /// Only shared threads follow the project. Private checkouts keep their original root.
 pub fn World.move_project_folder(mut w: World, p: Project, b: wire.Browsed) -> str needs { Change } {
     let id = p.id.clone()
-    if p.folder.is_empty() || b.path.is_empty() { return "Choose a project folder on this worker." }
+    if p.folder.is_empty() || b.path.is_empty() { return "Choose a project folder on this work server." }
     if p.folder == b.path { return "" }
     if w.is_cloning(id) || w.looks.values().any({ l => l.part == "collection:$id" }) { return "Wait for the repository change to finish." }
     for x in w.projects.rows.values() {

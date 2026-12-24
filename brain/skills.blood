@@ -215,7 +215,7 @@ priv fn read_git_address(mut f: SkillFetch) -> Result<(), str> {
         }
     }
     let user = if url.contains("://") { host_of_url(url) } else { "" }
-    if user.contains("@") && (user.contains(":") || url.starts_with("http")) && !url.starts_with("ssh://") { return .Err("Take the password out of the address. The workers use their own access to Git.") }
+    if user.contains("@") && (user.contains(":") || url.starts_with("http")) && !url.starts_with("ssh://") { return .Err("Take the password out of the address. The work servers use their own access to Git.") }
     if f.folder.starts_with("/") { f.folder = f.folder[1..f.folder.len()].clone() }
     if f.folder.ends_with("/") { f.folder = f.folder[0..f.folder.len() - 1].clone() }
     if !f.folder.is_empty() && !wire.is_skill_path(f.folder) { return .Err("This folder cannot be used.") }
@@ -521,7 +521,7 @@ priv fn World.draw_fetch(w: World, mut h: http.HtmlBuf, id: str, f: SkillFetch) 
     let waiting = f.error.is_empty() && f.others.is_empty()
     kit.dot(mut h, if waiting { .Busy } else if f.error.is_empty() { .Ask } else { .Bad }, if waiting { "Fetching" } else if f.error.is_empty() { "Choose" } else { "Failed" })
     let place = if f.url.is_empty() { w.name_from(f.from) } else { f.url.clone() }
-    kit.elem(mut h, "span", [("class", "grow wraps")], if waiting { "A worker fetches $place" } else if f.error.is_empty() { "$place has several skills. Take the ones you want." } else { "$place could not be fetched" })
+    kit.elem(mut h, "span", [("class", "grow wraps")], if waiting { "A work server fetches $place" } else if f.error.is_empty() { "$place has several skills. Take the ones you want." } else { "$place could not be fetched" })
     // Also while it runs: a worker that went away never answers.
     kit.button(mut h, "skills.fetch-close", "Close", "x", .Icon, .Post("/settings/skills/fetch/$id/close"))
     kit.end(mut h)

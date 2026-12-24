@@ -36,12 +36,12 @@ pub fn World.ops_checks(w: World, workspace: str, strict: bool) -> OpsReport nee
         if h.role == .Bots { bot = true } else { worker = true }
         if w.offers_on(h, workspace).any({ o => o.signed_in }) { provider = true }
     }
-    report.check("Worker connection", worker, "Add or resume a worker to run project threads.", "/settings/servers")
+    report.check("Work server connection", worker, "Add or resume a work server to run project threads.", "/settings/servers")
     report.check("Connection for Gods", bot, "Add or resume a server for Gods.", "/settings/servers")
     report.check("Chat provider", provider, "Sign in to a provider on a connected server.", "/settings/accounts")
     report.check("HTTPS", w.origin.starts_with("https://"), "Choose an HTTPS address before using this installation outside the local machine.", "/settings/devices", true)
-    report.check("Agent 37", !w.cloud.key.is_empty() && w.cloud.problem.is_empty(), "Check the account and its balance to use on-demand workers.", "/settings/elastic", true)
-    report.check("Sandbox image", w.elastic().proven, "Build the worker image and connect a machine with it.", "/settings/elastic", true)
+    report.check("Agent 37", !w.cloud.key.is_empty() && w.cloud.problem.is_empty(), "Check the account and its balance to use on-demand servers.", "/settings/elastic", true)
+    report.check("Sandbox image", w.elastic().proven, "Build the server image and connect a machine with it.", "/settings/elastic", true)
     report.check("GitHub", github || w.forge_logins_in(workspace).any({ login => login.host == "github.com" }), "Connect GitHub or add GITHUB_TOKEN to the workspace vault.", "/settings/accounts", true)
     let pending: u64 = 0
     for t in w.threads.rows.values() {

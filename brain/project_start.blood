@@ -98,7 +98,7 @@ pub fn World.send_card(w: World, mut h: http.HtmlBuf, p: Project, f: wire.Projec
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Push with")
     select(mut h, "publish.way", "way", "Push with", [("https", "HTTPS"), ("ssh", "SSH")], "https")
-    kit.elem(mut h, "small", [], "HTTPS uses your workspace account. SSH uses the key on the worker.")
+    kit.elem(mut h, "small", [], "HTTPS uses your workspace account. SSH uses the key on the work server.")
     kit.close(mut h, "label")
     kit.form_end(mut h, "publish", "Publish")
     kit.end(mut h)

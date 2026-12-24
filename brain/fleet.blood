@@ -4,7 +4,7 @@ namespace brain
 @derive(kit.Form)
 pub struct NewHost {
     @kit.Form(required: true, hint: "For example delta") pub name: str = "",
-    @kit.Form(label: "Runs", choices: "workers|bots", hint: "A server runs either Gods or workers, never both.") pub role: str = "workers",
+    @kit.Form(label: "Runs", choices: "workers=The work of quests|bots=Gods", hint: "A server runs either Gods or the work of quests, never both.") pub role: str = "workers",
 }
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
@@ -28,7 +28,7 @@ pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "add-host", "Add server")
-    kit.say(mut h, "hint", "The agent connects out to this brain. No inbound worker port is needed. Use HTTPS or a private network. Create a separate token for each machine and remove the server here to revoke it.")
+    kit.say(mut h, "hint", "The agent connects out to this brain. No inbound port is needed. Use HTTPS or a private network. Create a separate token for each machine and remove the server here to revoke it.")
     kit.form(mut h, "host", "/fleet/add", NewHost {}, "Create token")
     h.raw("<div id=\"new-token\"></div>")
     let mail = match w.users.find(q.user) { .Some(u) => u.email.clone(), .None => "" }
@@ -53,7 +53,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.open(mut h, "div", [("id", "fleet"), ("class", "stack")])
     let worker_count: u64 = 0
     for x in w.hosts.rows.values() { if x.role == .Workers { worker_count += 1 } }
-    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for Gods and one for workers.") } else { w.fleet_totals(mut h) }
+    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for Gods and one for work.") } else { w.fleet_totals(mut h) }
     let some = w.hosts_in_order()
     let pins = some.any({ x => w.is_pinned_host(x.id) })
     let above = false

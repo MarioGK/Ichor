@@ -218,7 +218,7 @@ pub fn World.flow_answer(mut w: World, part: str, answer: Answer) needs { Change
     if answer.error.is_empty() {
         let (token, text) = split_part(answer.text)
         if sha256(token) != lease.hash { return }
-        reply = std.json.decode<FlowCall>(text) ?? FlowCall { error: "The worker returned invalid workflow data." }
+        reply = std.json.decode<FlowCall>(text) ?? FlowCall { error: "The work server returned invalid workflow data." }
     }
     let _ = w.flow_leases.remove(id)
     if w.flows.rows.get_cloned(id) is .Some(f) {

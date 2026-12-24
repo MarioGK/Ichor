@@ -11,7 +11,7 @@ pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive } fa
     let all: Vec<str> = match part {
         "sidebarlive" => ["Titles", "News", "Tools of models", "Rules", "Triage", "Overloaded servers"]
         "sidebarlook" => ["The menu of a thread", "Settling", "The archive", "Deleting", "Quiet threads", "Card, name and width", "Where a thread opens", "Details", "The family of a thread", "Activity"]
-        _ => ["The first screen", "A workspace and its God", "What the menu says", "The settings of a workspace", "The menu on a phone", "Older data"]
+        _ => ["The first screen", "A workspace and its God", "What the menu says", "The settings of a workspace", "The menu on a phone", "Older data", "The words"]
     }
     for name in all {
         b.check()?

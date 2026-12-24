@@ -3,7 +3,7 @@
 namespace brain
 
 priv fn worker_command(s: Shell) -> wire.Aside {
-    wire.Aside { id: s.id.clone(), kind: "command", title: "Worker command ${s.id}", since: s.at, output: short(s.output, 4000) }
+    wire.Aside { id: s.id.clone(), kind: "command", title: "Work server command ${s.id}", since: s.at, output: short(s.output, 4000) }
 }
 
 pub fn World.background_commands(mut w: World, by: Caller, a: WaitForBackground) -> Result<str, str> needs { Change } {
@@ -27,7 +27,7 @@ pub fn World.background_commands(mut w: World, by: Caller, a: WaitForBackground)
         if !s.ended { work.push(worker_command(s)) }
     }
     if !a.tasks.all({ id => ids.contains(id) }) { return .Err("Use run_command IDs from this thread. Check command_status.") }
-    if ids.is_empty() { return .Ok("No worker commands are running.") }
+    if ids.is_empty() { return .Ok("No work server commands are running.") }
     if ids.len() > 20 { return .Err("Choose at most 20 commands.") }
     if !w.aside_of(by.thread).work.is_empty() { return .Err("Finish native background work first.") }
     let key = new_id("background")

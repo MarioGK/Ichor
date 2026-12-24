@@ -258,7 +258,7 @@ priv fn do_job(config: Config, key: str, job: Job) -> Did needs { http.Client } 
         }
         .Image => ask_cloud(.Get, "$api/templates/$IMAGE_NAME", key, "", 30)
         .Build { print, dockerfile, boot, versions } => start_build(config, key, print, dockerfile, boot, versions)
-        .Snapshot { instance, name, .. } => ask_cloud(.Post, "$api/instances/$instance/snapshot", key, "{\"name\":${std.json.encode(name)},\"description\":\"The start of new workers of Ichor, made by Ichor.\"}", 60)
+        .Snapshot { instance, name, .. } => ask_cloud(.Post, "$api/instances/$instance/snapshot", key, "{\"name\":${std.json.encode(name)},\"description\":\"The start of new work servers of Ichor, made by Ichor.\"}", 60)
         .DropSnapshot { name } => ask_cloud(.Delete, "$api/templates/$name", key, "", 30)
         .Building { build } => ask_cloud(.Get, "$api/template-builds/$build", key, "", 60)
     }
@@ -277,7 +277,7 @@ priv fn start_build(config: Config, key: str, print: str, dockerfile: str, boot:
     let api = "${config.agent37}/api/v1"
     let files: Vec<(str, str)> = [("Dockerfile", dockerfile.clone()), ("boot.sh", boot.clone()), ("versions", versions.clone())]
     let archive = std.compress.gzip.compress(tar_of(files))
-    let made = ask_cloud(.Post, "$api/template-builds", key, "{\"name\":\"$IMAGE_NAME\",\"size_bytes\":${archive.len()},\"description\":\"Workers of Ichor, made by Ichor. $print\"}", 30)
+    let made = ask_cloud(.Post, "$api/template-builds", key, "{\"name\":\"$IMAGE_NAME\",\"size_bytes\":${archive.len()},\"description\":\"Work servers of Ichor, made by Ichor. $print\"}", 30)
     if made.status != 201 { return made }
     let build = std.json.decode<CloudBuild>(made.text) catch { _ => return Did { status: 502, text: "The answer to a new build cannot be read." } }
     // https://ACCOUNT.r2.cloudflarestorage.com/PATH goes through Caddy as /upload/ACCOUNT/PATH.

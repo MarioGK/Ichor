@@ -21,7 +21,7 @@ pub struct ProjectCreate {
     @kit.Args(about: "The name of the project", required: true) pub title: str = "",
     @kit.Args(about: "A whole path on the server, such as ~/projects/app") pub folder: str = "",
     @kit.Args(about: "Create the named folder if it does not exist") pub create_folder: bool = false,
-    @kit.Args(about: "Additional absolute folder paths on the same worker") pub tracked: Vec<str> = [],
+    @kit.Args(about: "Additional absolute folder paths on the same work server") pub tracked: Vec<str> = [],
     @kit.Args(about: "Initial actions as a JSON list like scripts in ichor.json") pub scripts: str = "",
     @kit.Args(about: "An address that Git can clone") pub address: str = "",
     @kit.Args(about: "The name of the server. Empty is the one of this conversation") pub server: str = "",
@@ -32,11 +32,11 @@ pub struct ProjectCreate {
 pub struct ProjectUpdate {
     @kit.Args(about: "The id, or the exact name", required: true) pub project: str = "",
     @kit.Args(about: "Another name") pub name: str = "",
-    @kit.Args(about: "Move the project to an existing folder on the same worker. Shared threads follow; private worktrees stay in place") pub folder: str = "",
+    @kit.Args(about: "Move the project to an existing folder on the same work server. Shared threads follow; private worktrees stay in place") pub folder: str = "",
     @kit.Args(about: "Settings as name=value, such as project.pull=on. An empty value takes the choice back") pub settings: Vec<str> = [],
     @kit.Args(about: "The icon: lucide:rocket:teal, emoji:🚀, letters:RB:blue, file:assets/logo.svg, or auto") pub icon: str = "",
     @kit.Args(about: "Replace the project's actions with a JSON list like scripts in ichor.json. Use [] to clear them") pub scripts: str = "",
-    @kit.Args(about: "Replace the additional folders with these absolute paths on the worker. Use [] to clear them") pub tracked: Vec<str> = [],
+    @kit.Args(about: "Replace the additional folders with these absolute paths on the work server. Use [] to clear them") pub tracked: Vec<str> = [],
     @kit.Args(about: "on or off: out of the lists, with everything kept") pub archive: str = "",
 }
 
@@ -49,18 +49,18 @@ pub struct ProjectDelete {
 
 /// Cloning and registering are separate, so that a model can inspect the checkout first.
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "project_clone", about: "Clone a Git address or owner/name into a new or empty folder on this worker. Register it separately with project_create.")
+@kit.Args(tool: "project_clone", about: "Clone a Git address or owner/name into a new or empty folder on this work server. Register it separately with project_create.")
 pub struct ProjectClone {
     @kit.Args(about: "Address or owner/name", required: true) pub repository: str = "",
     @kit.Args(about: "A host from Source control for owner/name, for example github.com") pub host: str = "github.com",
-    @kit.Args(about: "New or empty folder on this worker", required: true) pub destination: str = "",
+    @kit.Args(about: "New or empty folder on this work server", required: true) pub destination: str = "",
     @kit.Args(about: "auto, https or ssh") pub protocol: str = "auto",
 }
 
 priv fn World.clone_for_model(mut w: World, by: Caller, a: ProjectClone) -> wire.Called needs { Change } {
     let workspace = by.thread.workspace.clone()
     let host = by.thread.host.clone()
-    if !(w.hosts.find(host) is .Some(h) && h.role == .Workers && h.machine.is_empty() && w.reachable(host)) { return wire.Called { text: "Use a connected worker.", failed: true } }
+    if !(w.hosts.find(host) is .Some(h) && h.role == .Workers && h.machine.is_empty() && w.reachable(host)) { return wire.Called { text: "Use a connected work server.", failed: true } }
     let text = a.repository.trim()
     if text.is_empty() || a.destination.trim().is_empty() || project_has_login(text) { return wire.Called { text: "Give a destination and a repository address without a sign-in.", failed: true } }
     if a.protocol != "auto" && a.protocol != "https" && a.protocol != "ssh" { return wire.Called { text: "Choose auto, https or ssh.", failed: true } }
@@ -167,7 +167,7 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
     let p = w.project_for_model(by, a.project)?
     let own: Whose = .Project(p.id.clone())
     // Everything is checked before anything changes.
-    if tracking && p.folder.is_empty() { return .Err("Additional folders need a project on a worker.") }
+    if tracking && p.folder.is_empty() { return .Err("Additional folders need a project on a work server.") }
     let more = tracked_folders(if folder.path.is_empty() { p.folder } else { folder.path }, a.tracked)?
     if !a.archive.is_empty() && a.archive != "on" && a.archive != "off" { return .Err("archive is on or off.") }
     let chosen: Vec<(str, str)> = []
@@ -272,7 +272,7 @@ priv fn project_scripts(text: str) -> Result<Vec<wire.FileScript>, str> {
 
 priv fn World.check_project_move(mut w: World, by: Caller, a: ProjectUpdate, tracking: bool) -> wire.Called needs { Change } {
     let p = match w.project_for_model(by, a.project) { .Ok(found) => found.clone(), .Err(why) => return wire.Called { text: why.clone(), failed: true } }
-    if p.folder.is_empty() || a.folder.trim().is_empty() { return wire.Called { text: "Choose a worker project and a folder.", failed: true } }
+    if p.folder.is_empty() || a.folder.trim().is_empty() { return wire.Called { text: "Choose a work server project and a folder.", failed: true } }
     let update = ProjectUpdate { project: p.id.clone(), ..a.clone() }
     let request = ProjectCall { turn: by.turn.clone(), workspace: p.workspace.clone(), host: p.host.clone(), original: p.folder.clone(), update, tracking }
     w.ask_project_worker(by, request, .Browse { path: a.folder.trim() })
@@ -296,7 +296,7 @@ priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wi
     if tracked_folders(a.folder, a.tracked) is .Err(why) { return wire.Called { text: why.clone(), failed: true } }
     if !a.folder.is_empty() && !a.address.is_empty() { return wire.Called { text: "Give a folder or an address, not both.", failed: true } }
     if !a.address.is_empty() {
-        if !a.tracked.is_empty() { return wire.Called { text: "Additional folders need a project on a worker.", failed: true } }
+        if !a.tracked.is_empty() { return wire.Called { text: "Additional folders need a project on a work server.", failed: true } }
         let address = a.address.trim()
         if address.contains(" ") || project_has_login(address) { return wire.Called { text: "Leave spaces, names and passwords out of the address.", failed: true } }
         let p = Project { id: new_id("pr"), workspace: by.thread.workspace.clone(), name: name.clone(), url: address.clone(), base: "", created: now() }

@@ -228,10 +228,11 @@ pub fn input(mut h: http.HtmlBuf, control: str, f: Field) {
         elem(mut h, "textarea", attrs, f.value)
     } else if !f.choices.is_empty() {
         open(mut h, "select", attrs)
-        for choice in f.choices.split("|") {
+        for part in f.choices.split("|") {
+            let choice = choice_value(part)
             let o: Vec<(str, str)> = [("value", choice.clone())]
             if choice == f.value { o.push(("selected", "")) }
-            elem(mut h, "option", o, if choice.is_empty() { "Not set" } else { choice })
+            elem(mut h, "option", o, if part.is_empty() { "Not set" } else if part.len() > choice.len() { part[choice.len() + 1..part.len()].clone() } else { choice })
         }
         close(mut h, "select")
     } else if f.kind == "switch" {

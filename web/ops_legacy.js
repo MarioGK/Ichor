@@ -85,7 +85,7 @@
     if (button.disabled || !confirm('Copy conversations and supported images into this workspace? Everyone with access to these threads can read the imported messages.')) return
     button.disabled = true
     let offset = 0
-    progress.textContent = 'Reading the older database on the worker…'
+    progress.textContent = 'Reading the older database on the work server…'
     try {
       do {
         const body = new URLSearchParams({thread, offset})
@@ -107,7 +107,7 @@
       } while (button.isConnected)
       progress.textContent = `Import complete. ${offset} ${offset === 1 ? 'conversation' : 'conversations'} checked. Existing threads were left unchanged.`
       ichor.say('Conversation import complete.')
-    } catch { progress.textContent = `Stopped after ${offset} conversations. Check the worker and retry to continue.` }
+    } catch { progress.textContent = `Stopped after ${offset} conversations. Check the work server and retry to continue.` }
     finally { button.disabled = false }
   }
 })()

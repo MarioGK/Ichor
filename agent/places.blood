@@ -171,7 +171,7 @@ priv fn new_bot(setup: Setup, bot: str, repo: str) needs { std.sys.Process, std.
     let _ = git(setup, part, ["config", "user.email", "ichor@localhost"])?
     let _ = git(setup, part, ["config", "commit.gpgsign", "false"])?
     let _ = git(setup, part, ["add", "-A"])?
-    let _ = git(setup, part, ["commit", "--quiet", "--message=Create the bot"])?
+    let _ = git(setup, part, ["commit", "--quiet", "--message=Create the God"])?
     std.sys.Fs.rename(part, repo) catch { e => fail refused(e) }
 }
 
@@ -191,7 +191,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
         .Bot { bot, branch } => {
             check_id(bot)?
             check_branch(branch)?
-            if branch == "main" { fail Refused { text: "The files of a bot are never removed." } }
+            if branch == "main" { fail Refused { text: "The files of a God are never removed." } }
             let repo = "${setup.data}/bots/$bot/repo"
             remove_tree(setup, "bot-$bot", repo, "${setup.data}/bots/$bot/forks/${branch.replace("/", "~")}", branch, "main")?
         }

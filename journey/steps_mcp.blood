@@ -140,7 +140,7 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("A worker reads the earlier conversation and reports back to the bot")?
     mcp_bot_say(mut b, "Remember the parcel code MANDARIN517 for the next message. No calls now.", "NOTED")?
     mcp_bot_say(mut b, "Call delegate_task with title 'Read parcel' and task exactly 'Reply with the parcel code from the parent conversation. Do not use tools.' Do NOT include the code in the task. Call task_wait for all workers in this turn and then task_status for that id.", "RETURNED")?
-    mcp_tool_result(mut b, "The subagent works in the thread")?
+    mcp_tool_result(mut b, "The party member works in the thread")?
     mcp_tool_result(mut b, "MANDARIN517")?
     let child = b.read("document.querySelector('#turns').textContent.match(/The subagent works in the thread (th_\\w+)/)[1]")?
     b.open("${w.origin}/t/$child")?
@@ -193,13 +193,13 @@ priv fn mcp_delegate(mut b: Browser, home: str) needs { Drive } fails { Fault } 
     b.patience_ms = 120_000
     b.fill("composer.text", "Use Ichor tool_call for each step. Use delegate_task with title Oversize and source_block 2 (omit task, expect a size error), then delegate_task with title Slow and task 'Run sleep 75 in the foreground with your native shell, then reply SLOW', then delegate_task with title Fast and source_block 1 (omit task). Do not copy the blocks into arguments. Call task_wait with timeout_seconds 1801 to check the limit. Then task_wait with any true and timeout_seconds 1800 to get the first result. Next task_wait with any false and timeout_seconds 1800. When interrupted cancel the Slow worker with task_cancel and reply only BACK.\n```\n$task\n```\n```\n${task}x\n```")?
     b.click_for("composer.send", .Sends("/say"))?
-    mcp_tool_result(mut b, "Give the worker a task up to 8,000 characters.")?
+    mcp_tool_result(mut b, "Give the party member a task up to 8,000 characters.")?
     mcp_tool_result(mut b, "First of 2 workers ready.")?
     mcp_tool_result(mut b, "PEAR915")?
     b.proves("old.tools.delegate")
     b.step("A message interrupts the wait for all remaining workers")?
     mcp_tool_result(mut b, "Wait at most 1,800 seconds.")?
-    mcp_tool_result(mut b, "The worker is ready.")?
+    mcp_tool_result(mut b, "The party member is ready.")?
     b.wait_for("waiting for both after the first returned", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('task_wait') && e.querySelector('.busy'))")?
     b.fill("composer.text", "No more work. Reply only OK.")?
     b.click_for("composer.send", .Sends("/say"))?

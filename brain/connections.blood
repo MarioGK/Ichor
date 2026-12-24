@@ -962,7 +962,7 @@ priv fn World.propose_connection(mut w: World, by: Caller, a: ProposeServer) -> 
     if !vault.is_empty() { return .Err("Do not write the value of ${vault[0].name}. Write $${${vault[0].name}} in its place, and ask the person for it with ask_secret.") }
     if w.connection_named(by.thread.workspace, d.name) is .Some(c) { return .Err(if c.proposed.is_empty() { "There is already a server with the name ${d.name}." } else { "${d.name} is already proposed. Wait for the answer." }) }
     let id = new_id("co")
-    let place = if d.kind == .Address { "at ${d.url}" } else { "that runs `${d.command} ${short(std.text.join(d.args, " "), 400)}` on the workers" }
+    let place = if d.kind == .Address { "at ${d.url}" } else { "that runs `${d.command} ${short(std.text.join(d.args, " "), 400)}` on the work servers" }
     let ask = w.ask_about(by, "May I add the MCP server ${d.name} $place for this workspace? ${short(one_line(a.why.trim()), 500)}")
     w.keep_connection(Connection { id: id.clone(), workspace: by.thread.workspace.clone(), created: now(), proposed: by.thread.bot.clone(), why: short(a.why.trim(), 500), ask }, d, [])
     .Ok("The person is asked. End your turn. The answer arrives as your next message, and the tools are there in the turn after it.")

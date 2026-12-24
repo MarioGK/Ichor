@@ -183,7 +183,7 @@ pub fn World.collection_answer(mut w: World, part: str, answer: Answer) needs { 
         w.touch("project:$key")
         return
     }
-    if !answer.error.is_empty() || answer.text.is_empty() { w.making_says(key, "", if answer.error.is_empty() { "The worker did not return a folder." } else { answer.error.clone() }); return }
+    if !answer.error.is_empty() || answer.text.is_empty() { w.making_says(key, "", if answer.error.is_empty() { "The work server did not return a folder." } else { answer.error.clone() }); return }
     let id = "pr_${n.plan.slug}-${random_hex(6)}"
     let p = Project { id: id.clone(), workspace: n.workspace.clone(), host: n.host.clone(), folder: answer.text.clone(), name: n.name.clone(), created: now() }
     w.projects.put(p.clone())

@@ -10,7 +10,7 @@ pub fn World.history_choices(w: World, mut h: http.HtmlBuf, q: Req) needs { std.
         if history_source(t, q.workspace) && w.reachable(t.host) { list.push((t.id.clone(), t.title.clone())) }
     }
     if list.len() < 2 { return }
-    kit.card(mut h, "Import older conversations", "In Files on a scratch thread, upload a closed T3 state.sqlite copy, its attachments folder and optionally settings.json. The worker reads it without changing it. Each conversation can contain up to 1,000 messages and 1 MiB including PNG, JPEG or WebP images. Other file types stay in the original folder.")
+    kit.card(mut h, "Import older conversations", "In Files on a scratch thread, upload a closed T3 state.sqlite copy, its attachments folder and optionally settings.json. The work server reads it without changing it. Each conversation can contain up to 1,000 messages and 1 MiB including PNG, JPEG or WebP images. Other file types stay in the original folder.")
     kit.say(mut h, "hint", "Ichor copies messages to this workspace and imports the restart preference if unset. No accounts, tools, live sessions or approvals are transferred.")
     menu_field(mut h, "Source")
     select(mut h, "history.source", "source", "Source", list, "")
@@ -32,7 +32,7 @@ pub fn World.import_history(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(a) = w.seen.remove(part) else { return .Data("false") }
     if !a.error.is_empty() { return .Data(std.json.encode(a.error)) }
     if a.text.len() > 1_048_576 { return .Missing }
-    let old = std.json.decode<wire.OlderThread>(a.text) catch { std.json.Bad { .. } => return .Data(std.json.encode("The worker returned an unreadable conversation. Check the source copy and retry.")) }
+    let old = std.json.decode<wire.OlderThread>(a.text) catch { std.json.Bad { .. } => return .Data(std.json.encode("The work server returned an unreadable conversation. Check the source copy and retry.")) }
     if offset >= old.total { return .Data("0") }
     if old.source.is_empty() || old.source.len() > 512 || old.messages.len() > 1000 { return .Missing }
     let key = sha256("history:${q.workspace}:${old.source}")

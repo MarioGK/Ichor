@@ -2,7 +2,7 @@ namespace ichor
 
 @derive(cli.Command)
 pub enum VoiceCommand {
-    @cli.Command(help: "Check the speech proxy from a worker without sending any audio")
+    @cli.Command(help: "Check the speech proxy from a work server without sending any audio")
     TestProxy { @cli.Command(default: "10") timeout: u64, json: bool },
 }
 
@@ -18,7 +18,7 @@ pub fn voice(c: VoiceCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             let _ = say(if json { reply } else { "Speech proxy: $status" })?
             return if status == "healthy" { 0 } else { 1 }
         }
-        if std.sys.Clock.now() >= end { fail trouble("The worker did not answer in time.") }
+        if std.sys.Clock.now() >= end { fail trouble("The work server did not answer in time.") }
         std.sys.Clock.sleep(std.time.millis(500))
         reply = run(l, "speech_health", "{\"result\":true}")?
         continue

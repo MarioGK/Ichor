@@ -6,7 +6,7 @@ pub fn World.tool_checkout(w: World, by: Thread, project: str, checkout: str, ba
     if !base.is_empty() { return .Err("A shared checkout already has a base.") }
     let id = if checkout == "shared" { by.id.clone() } else { checkout.clone() }
     let .Some(t) = w.threads.find(id) else { return .Err("No such checkout.") }
-    if t.workspace != by.workspace || t.project != project || !t.bot.is_empty() || !t.room.is_empty() || t.is_archived() || t.host.is_empty() || !t.copy_from.is_empty() { return .Err("Choose a worker thread of the same project with a ready folder.") }
+    if t.workspace != by.workspace || t.project != project || !t.bot.is_empty() || !t.room.is_empty() || t.is_archived() || t.host.is_empty() || !t.copy_from.is_empty() { return .Err("Choose a thread of the party in the same repository with a ready folder.") }
     .Ok((if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }, t.host.clone(), t.branch.clone()))
 }
 
@@ -28,7 +28,7 @@ pub fn World.tool_worker(w: World, t: Thread, provider: wire.Provider, server: s
         if !x.0.machine.is_empty() { return .Err("A machine on demand is assigned by Ichor.") }
         return .Ok(x.0.id.clone())
     }
-    .Err("Choose another worker from list_servers.")
+    .Err("Choose another server from list_servers.")
 }
 
 pub fn World.check_inherited_profile(w: World, t: Thread, model: str, project: str) -> Result<(), str> {

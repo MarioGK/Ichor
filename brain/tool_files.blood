@@ -20,7 +20,7 @@ pub fn World.prepare_attachment(mut w: World, by: Caller, a: PrepareAttachment) 
     let parts = a.path.split("/")
     if a.path.is_empty() || a.path.ends_with("/") { return .Err("Give a file path.") }
     let name = clean_name(parts[parts.len() - 1])
-    if !w.reachable(by.thread.host) { return .Err("The worker is offline.") }
+    if !w.reachable(by.thread.host) { return .Err("The work server is offline.") }
     w.forget_abandoned()
     let id = new_id("fi")
     w.files.put(File { id: id.clone(), staged_by: by.turn.clone(), thread: by.thread.id.clone(), workspace: by.thread.workspace.clone(), host: by.thread.host.clone(), name: name.clone(), mime: short(a.mime, 100), at: now() })

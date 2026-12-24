@@ -16,7 +16,7 @@ pub struct ListModels {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "delegate_task", about: "Gives work to a subagent in a thread of its own. A God also shares its recent conversation in the same project. The result arrives as a message. Call several times for parallel tasks. If the person named a model, use it.")
+@kit.Args(tool: "delegate_task", about: "Gives work to a party member in a thread of its own. A God also shares its recent conversation in the same project. The result arrives as a message. Call several times for parallel tasks. If the person named a model, use it.")
 pub struct DelegateTask {
     @kit.Args(about: "The whole task: goal, context, limits and expected result. At most 8,000 characters for a God.") pub task: str = "",
     @kit.Args(about: "Instead of retyping a task, use this numbered fenced code block from the person's current message, starting at 1.") pub source_block: u64 = 0,
@@ -27,19 +27,19 @@ pub struct DelegateTask {
     @kit.Args(choices: "implementation|research|review|design|test|general") pub role: str = "",
     @kit.Args(about: "Id or name of another project to work in") pub project: str = "",
     @kit.Args(about: "Id or name of the server to work on. Left out, it is yours for the same project, and otherwise the one with the most room.") pub server: str = "",
-    @kit.Args(about: "True to hear of it only when all subagents that you started with this are done. One message has all results.") pub together: bool = false,
+    @kit.Args(about: "True to hear of it only when all party members that you started with this are done. One message has all results.") pub together: bool = false,
     @kit.Args(about: "A JSON schema. The result is then data that fits it.") pub schema: str = "",
     @kit.Args(about: "True when it should only plan and change nothing") pub plan: bool = false,
     @kit.Args(about: "Wait up to this many seconds for the result, at most 45. 0 does not wait and is best for real work.") pub wait: u64 = 0,
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "task_status", about: "Tells how one of your subagents is doing, and gives its result when there is one. A result that you read here is not sent to you again. Do not call this in a loop: the result arrives by itself.")
-pub struct TaskStatus { @kit.Args(about: "Id of the subagent. Left out, it lists all of them.") pub task: str = "" }
+@kit.Args(tool: "task_status", about: "Tells how one of your party members is doing, and gives its result when there is one. A result that you read here is not sent to you again. Do not call this in a loop: the result arrives by itself.")
+pub struct TaskStatus { @kit.Args(about: "Id of the party member. Left out, it lists all of them.") pub task: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "cancel_task", about: "Stops one of your subagents with everything that it started itself. No message about it arrives.")
-pub struct CancelTask { @kit.Args(about: "Id of the subagent", required: true) pub task: str = "" }
+@kit.Args(tool: "cancel_task", about: "Stops one of your party members with everything that it started itself. No message about it arrives.")
+pub struct CancelTask { @kit.Args(about: "Id of the party member", required: true) pub task: str = "" }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "submit_result", about: "Returns your result as data, when somebody asked for data that fits a JSON schema. Wrong data is refused with the reason, so correct it and call again.")
@@ -180,13 +180,13 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
     if !by.thread.bot.is_empty() {
         let length: u64 = 0
         for _ in task.chars() { length += 1 }
-        if length > 8000 { return .Err("Give the worker a task up to 8,000 characters.") }
+        if length > 8000 { return .Err("Give the party member a task up to 8,000 characters.") }
     }
     let project = if a.project.trim().is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     match a.role { "" | "implementation" | "research" | "review" | "design" | "test" | "general" => (), _ => return .Err("Unknown role.") }
     match a.folder { "" | "shared" | "own" | "worktree" => (), _ => return .Err("Unknown folder choice.") }
     if a.folder == "worktree" && by.thread.project.is_empty() { return .Err("A worktree needs a project.") }
-    if !a.server.is_empty() && (a.folder == "shared" || a.folder == "worktree" || a.folder == "own") { return .Err("Leave folder out for a fresh checkout on another worker.") }
+    if !a.server.is_empty() && (a.folder == "shared" || a.folder == "worktree" || a.folder == "own") { return .Err("Leave folder out for a fresh checkout on another server.") }
     if !a.schema.trim().is_empty() {
         let problem = shape_problem(a.schema)
         if !problem.is_empty() { return .Err(problem) }
@@ -197,20 +197,20 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
         role: a.role.clone(), committed: a.folder == "worktree",
     })?
     if a.wait > 0 { w.wait_in_call(by, id, std.num.min(a.wait, WAIT_LONGEST), true) }
-    .Ok("The subagent works in the thread $id: [open it](/t/$id). Its result arrives here as a message. Go on with something else, or end your turn. Do not wait in a loop.")
+    .Ok("The party member works in the thread $id: [open it](/t/$id). Its result arrives here as a message. Go on with something else, or end your turn. Do not wait in a loop.")
 }
 
 priv fn World.own_child(w: World, by: Caller, id: str) -> Result<Child, str> {
     let key = id.trim().replace("/t/", "")
     match w.children.rows.get_cloned(key) {
         .Some(c) if c.parent == by.thread.id => .Ok(c.clone())
-        _ => .Err("You have no subagent with the id $key. task_status without an id lists yours.")
+        _ => .Err("You have no party member with the id $key. task_status without an id lists yours.")
     }
 }
 
 pub fn World.status_as_text(mut w: World, child: str) -> str needs { Change } {
-    let .Some(c) = w.children.rows.get_cloned(child) else { return "This subagent is gone." }
-    let .Some(t) = w.threads.rows.get_cloned(child) else { return "This subagent is gone." }
+    let .Some(c) = w.children.rows.get_cloned(child) else { return "This party member is gone." }
+    let .Some(t) = w.threads.rows.get_cloned(child) else { return "This party member is gone." }
     let busy = w.busy_children(child)
     let questions = w.open_asks(child)
     if !questions.is_empty() {
@@ -225,7 +225,7 @@ pub fn World.status_as_text(mut w: World, child: str) -> str needs { Change } {
     "The result is available.\n\n$news"
 }
 
-priv fn own_subagents(n: u64) -> str { if n == 1 { "1 subagent of its own" } else { "$n subagents of its own" } }
+priv fn own_subagents(n: u64) -> str { if n == 1 { "1 party member of its own" } else { "$n party members of its own" } }
 
 priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str, str> needs { Change } {
     if !a.task.trim().is_empty() {
@@ -239,7 +239,7 @@ priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str
         let word = if !w.open_asks(c.id).is_empty() { "waits for the person" } else if t.turn.is_empty() && own > 0 { "waits for ${own_subagents(own)}" } else if w.is_at_work(c.id) { "working" } else if c.told == w.last_ended(c.id) { "done, you know the result" } else { "done, the result is available" }
         s.push("- ${c.id} \"${t.title}\": $word\n")
     }
-    .Ok(if s.is_empty() { "You have no subagents." } else { s })
+    .Ok(if s.is_empty() { "You have no party members." } else { s })
 }
 
 priv fn World.cancel_task(mut w: World, by: Caller, a: CancelTask) -> Result<str, str> needs { Change } {
@@ -283,7 +283,7 @@ pub fn World.child_system(w: World, t: Thread) -> str {
     if w.is_child(t.id) {
         let role = w.pref(.Thread(t.id.clone()), "delegate.role")
         if !role.is_empty() { parts.push("Your role for this task: $role.") }
-        parts.push("## You are a subagent\nAnother conversation gave you this task, and you see nothing else of it. Your last message is your result and goes back there by itself. Start with the outcome, then say what you changed and where, how you checked it, and what is open.${if !t.folder.is_empty() { " You share the folder with it, so change only what your task is about." } else { "" }}")
+        parts.push("## You are a party member\nAnother conversation gave you this task, and you see nothing else of it. Your last message is your result and goes back there by itself. Start with the outcome, then say what you changed and where, how you checked it, and what is open.${if !t.folder.is_empty() { " You share the folder with it, so change only what your task is about." } else { "" }}")
     }
     let schema = w.pref(.Thread(t.id.clone()), "result.schema")
     if !schema.is_empty() { parts.push("## Your result is data\nReturn it with the tool `submit_result`. It must fit this JSON schema:\n```json\n$schema\n```") }
@@ -327,7 +327,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     let (folder, host, branch) = w.tool_checkout(by, project, o.checkout, o.base)?
     let files = w.tool_files(by, o.files, host)?
     if !files.is_empty() && host.is_empty() {
-        if !by.bot.is_empty() && by.agent.is_empty() { return .Err("A worker cannot open files from the server for Gods.") }
+        if !by.bot.is_empty() && by.agent.is_empty() { return .Err("A member of the party cannot open files from the server for Gods.") }
         host = by.host.clone()
     }
     if !o.effort.is_empty() && w.fit_effort(by.workspace, model_key(provider, model), o.effort).is_empty() { return .Err("This model does not take that effort.") }
@@ -343,7 +343,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
 
 priv fn World.launch_threads(mut w: World, by: Caller, a: LaunchThreads) -> Result<str, str> needs { Change } {
     if a.threads.is_empty() || a.threads.len() > 20 { return .Err("Start 1 to 20 threads at a time.") }
-    if w.is_child(by.thread.id) { return .Err("A subagent cannot start threads of their own. Say in your result what else there is to do.") }
+    if w.is_child(by.thread.id) { return .Err("A party member cannot start threads of their own. Say in your result what else there is to do.") }
     if a.request_id.len() > 128 { return .Err("Use a request id of at most 128 bytes.") }
     let key = "launch.${sha256(a.request_id)}"
     let of = Whose.Thread(by.thread.id.clone())

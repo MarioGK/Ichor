@@ -20,7 +20,7 @@ pub fn World.task_model_words(w: World, workspace: str) -> str needs { std.sys.C
 priv fn World.task_catalog(w: World, workspace: str) -> str needs { std.sys.Clock } {
     let choices = w.quest_models(workspace)
     let out = ""
-    if choices.is_empty() { out.push("No worker has an available model right now.") }
+    if choices.is_empty() { out.push("No server has an available model right now.") }
     let previous = ""
     for m in choices {
         let group = "${m.provider.title()}: ${m.limits}"

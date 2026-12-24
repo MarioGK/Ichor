@@ -52,7 +52,7 @@ pub fn World.publishing_card(w: World, mut h: http.HtmlBuf, p: Project) {
     if url.is_empty() { return }
     let own = Whose.Project(p.id.clone())
     let enabled = w.pref(own, "publish.remote") == url
-    kit.card(mut h, "Publish completed turns", "After an owner's successful turn, commit the worktree and push to main. A project and its worker must both allow this. Shared folders and plan turns never publish.")
+    kit.card(mut h, "Publish completed turns", "After an owner's successful turn, commit the worktree and push to main. A project and its work server must both allow this. Shared folders and plan turns never publish.")
     kit.elem(mut h, "div", [("class", "path")], url)
     let root = "/p/${p.id}/publishing"
     kit.button(mut h, "publishing.project", if enabled { "Disable for this project" } else { "Allow for this project" }, "fork", .Plain, .Sure { url: "$root/project?on=${if enabled { "0" } else { "1" }}&at=${sha256(url)}", question: if enabled { "Stop publishing from this project?" } else { "Allow automatic pushes to main at $url for ${p.name}?" } })

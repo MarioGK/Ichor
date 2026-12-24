@@ -177,7 +177,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
             let act_label = if !setup_err.is_empty() { "Retry" } else if installed { "Sign in" } else { "Set up" }
             kit.button(mut h, "welcome.setup", act_label, if !setup_err.is_empty() { "reload" } else { "key" }, if highlighted { .Main } else { .Plain }, .Post("/welcome/setup/$id"))
         } else {
-            kit.say(mut h, "muted small grow", "${w.provider_title(p)} is ready on your worker.")
+            kit.say(mut h, "muted small grow", "${w.provider_title(p)} is ready on your work server.")
         }
         if !signed {
             kit.button(mut h, "welcome.other-signin", "API key", "key", .Ghost, .Go("/settings/accounts"))
@@ -275,11 +275,11 @@ priv fn World.draw_welcome_workspace(w: World, mut h: http.HtmlBuf, workspace: s
 pub fn World.draw_import_card(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
     let ws = workspace_key(workspace)
     let saved_root = w.pref(.Workspace(workspace.clone()), IMPORT_ROOT_PREF)
-    kit.card(mut h, "3. Import old conversations", "Scan Claude Code and Codex sessions on your worker server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
+    kit.card(mut h, "3. Import old conversations", "Scan Claude Code and Codex sessions on your work server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/welcome/import/scan', {contentType: 'form'})")])
     kit.open(mut h, "input", [
         ("type", "text"), ("name", "root"), ("data-c", "import.root"), ("class", "grow mono"),
-        ("aria-label", "Session home folder"), ("placeholder", "Worker home folder (leave empty for server home)"),
+        ("aria-label", "Session home folder"), ("placeholder", "Home folder on the work server (leave empty for server home)"),
         ("value", saved_root), ("autocomplete", "off"),
     ])
     kit.button(mut h, "import.scan", "Scan", "search", .Plain, .Submit)
@@ -304,9 +304,9 @@ pub fn World.draw_import_box(w: World, workspace: str) -> http.SafeHtml needs { 
     let scanning = w.looks_for(scan_key)
     let importing = w.looks_for(run_key)
     if scanning {
-        kit.say(mut h, "muted", "Scanning Claude Code and Codex folders on the worker…")
+        kit.say(mut h, "muted", "Scanning Claude Code and Codex folders on the work server…")
     } else if importing {
-        kit.say(mut h, "muted", "Importing selected conversations from the worker…")
+        kit.say(mut h, "muted", "Importing selected conversations from the work server…")
     } else if w.seen.get_view(scan_key) is .Some(ans) {
         if !ans.error.is_empty() {
             kit.say(mut h, "wrong", ans.error)
@@ -423,7 +423,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Draw(h.finish().into_str())
         }
         "setup-all" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a worker server first.") }
+            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server first.") }
             if host.offers.is_empty() { return .Say("Waiting for ${host.name} to finish checking installed agents…") }
             let missing: Vec<str> = []
             for id in PRIMARY_AGENTS {
@@ -444,7 +444,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             let id = q.at(2)
             let .Some(p) = provider_of(id) else { return .Missing }
             if !w.policy.allows(p) { return .Say("${w.policy.organization} has disabled ${p.title()}.") }
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a worker server first.") }
+            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server first.") }
             if !w.provider_installed(p) {
                 let r = w.set_up_provider(host, p, "install")
                 w.touch("welcome:$ws")
@@ -480,7 +480,7 @@ priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = workspace_key(q.workspace)
     match q.at(2) {
         "scan" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a worker server to scan sessions.") }
+            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server to scan sessions.") }
             let root = q.field("root").trim().clone()
             w.set_pref(.Workspace(q.workspace.clone()), IMPORT_ROOT_PREF, root)
             w.set_pref(.Workspace(q.workspace.clone()), IMPORT_ALL_PREF, "")
@@ -497,7 +497,7 @@ priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Done
         }
         "run" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a worker server to import sessions.") }
+            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server to import sessions.") }
             let selected: Vec<str> = []
             for pair in q.sent {
                 if pair.0 == "project" && !pair.1.trim().is_empty() && !selected.contains(pair.1.trim()) {
@@ -543,7 +543,7 @@ pub fn World.import_answer(mut w: World, part: str, answer: Answer) needs { Chan
     }
     let report = std.json.decode<wire.ImportReport>(answer.text) catch {
         _ => {
-            w.seen.insert(summary_key, Answer { error: "Could not read import report from worker.", at: now() })
+            w.seen.insert(summary_key, Answer { error: "Could not read import report from work server.", at: now() })
             w.touch("import:$ws")
             return
         }

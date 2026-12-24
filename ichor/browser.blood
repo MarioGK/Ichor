@@ -5,7 +5,7 @@ namespace ichor
 pub enum BrowserCommand {
     @cli.Command(help: "Open an HTTP or HTTPS address in a thread's browser")
     Open { @cli.Command(positional: true) url: str, thread: Option<str>, json: bool },
-    @cli.Command(help: "Ask the worker to prepare Chromium without changing the current page")
+    @cli.Command(help: "Ask the work server to prepare Chromium without changing the current page")
     Setup { thread: Option<str>, json: bool },
 }
 
@@ -27,7 +27,7 @@ pub fn browser(c: BrowserCommand) -> u8 needs { std.sys.Host } fails { Trouble }
     if !why.is_empty() { fail trouble(why) }
     if action == "setup" {
         let request = text_of(std.json.Value.parse(answer) ?? .Null, "data")
-        if request.is_empty() { fail trouble("The worker did not acknowledge browser setup.") }
+        if request.is_empty() { fail trouble("The work server did not acknowledge browser setup.") }
         let check = Args {}
         check.text("request", request)
         let end = std.sys.Clock.now() + 1_200_000_000_000
@@ -43,7 +43,7 @@ pub fn browser(c: BrowserCommand) -> u8 needs { std.sys.Host } fails { Trouble }
                 return say(if json { "{\"ready\":true}" } else { "The browser is ready." })?
             }
         }
-        fail trouble("The worker did not finish browser setup in time.")
+        fail trouble("The work server did not finish browser setup in time.")
     }
     say(if json { answer } else { "Request sent to the browser of $id." })?
 }

@@ -3,7 +3,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "run_command", about: "Run bash on a work server, in this thread's folder or a scratch folder on another named worker. After 120 seconds it continues. Use command_status instead of repeating the command.")
+@kit.Args(tool: "run_command", about: "Run bash on a work server, in this thread's folder or a scratch folder on another named work server. After 120 seconds it continues. Use command_status instead of repeating the command.")
 pub struct McpRun {
     @kit.Args(required: true) pub command: str = "",
     pub server: str = "",
@@ -39,10 +39,10 @@ pub fn World.mcp_command(mut w: World, by: Caller, name: str, args: str) -> Resu
             let selected = ""
             for h in w.hosts.rows.values() {
                 if h.role != .Workers || h.paused || (h.id != a.server && h.name != a.server) { continue }
-                if !selected.is_empty() { return .Err("Several workers have that name. Give the id.") }
+                if !selected.is_empty() { return .Err("Several work servers have that name. Give the id.") }
                 selected = h.id.clone()
             }
-            if selected.is_empty() { return .Err("There is no worker with that name.") }
+            if selected.is_empty() { return .Err("There is no work server with that name.") }
             if selected != target.host {
                 target = Thread { id: by.thread.id.clone(), workspace: by.thread.workspace.clone(), host: selected }
             }

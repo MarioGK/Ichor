@@ -46,7 +46,7 @@ pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<st
     }
     if matches.len() > 1 { return .Err("Several projects match. Give the project ID or server.") }
     if creating {
-        if !cli_project_path(r.project) { return .Err("Give an absolute folder on the worker.") }
+        if !cli_project_path(r.project) { return .Err("Give an absolute folder on the work server.") }
         let more = tracked_folders(r.project, r.track)?
         if matches.is_empty() {
             let b = wire.Browsed { path: r.project.clone() }

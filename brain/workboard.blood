@@ -145,7 +145,7 @@ pub fn World.work_act(mut w: World, q: Req) -> Reply needs { Change } {
             t.started = now()
             w.say(t.thread, .Person, q.user, t.title, [])
         } else if q.at(2) == "done" {
-            if w.is_busy(t.thread) { return .Say("Stop the worker or wait for it to finish first.") }
+            if w.is_busy(t.thread) { return .Say("Stop the party member or wait for it to finish first.") }
             t.state = .Done
             t.ended = now()
         } else { return .Missing }

@@ -302,7 +302,7 @@ pub enum Question {
     Compare { ask: Compare },
 }
 
-pub const AT_WORK: str = "The bot works in this folder."
+pub const AT_WORK: str = "The God works in this folder."
 
 /// A file for `Question.Keep`: its whole text, or that it goes away. With `lines` the text is only the head of a new
 /// file, and each line is added at its end, or replaces the one that has the same `key` in it.

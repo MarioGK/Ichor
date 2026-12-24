@@ -12,7 +12,7 @@ pub enum Cli {
         brain: str,
         @cli.Command(help: "File with the token of this server")
         token_file: str,
-        @cli.Command(help: "Folder for projects, bots and the journal")
+        @cli.Command(help: "Folder for repositories, Gods and the journal")
         data: str,
     },
     @cli.Command(help: "Give a model the tools of Ichor, over standard input and output")

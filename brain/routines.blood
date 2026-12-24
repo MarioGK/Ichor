@@ -13,7 +13,7 @@ pub struct CreateRoutine {
     @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Ichor") pub zone: str = "",
     @kit.Args(about: "Go on in the same conversation each time instead of a new one") pub same_conversation: bool = false,
     @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
-    @kit.Args(about: "A shell command that a worker runs first. When it prints nothing, there is nothing to do and no model starts. What it prints is added to the message. It runs in a folder of its own, in the project if the routine has one") pub check: str = "",
+    @kit.Args(about: "A shell command that a work server runs first. When it prints nothing, there is nothing to do and no model starts. What it prints is added to the message. It runs in a folder of its own, in the project if the routine has one") pub check: str = "",
     @kit.Args(about: "Send no message when nothing has changed") pub quiet: bool = false,
     @kit.Args(about: "Where the result goes besides its own conversation: here is this conversation, main is your main one", choices: "own|here|main") pub result: str = "",
 }
@@ -497,7 +497,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         if r.skipped_at > r.last { kit.say(mut h, "small muted", "Skipped ${w.when(r.zone,r.skipped_at,at)} because the previous run was still active.") }
         kit.say(mut h, "plain instructions", r.instructions)
         if !r.check.is_empty() {
-            kit.say(mut h, "muted small", "Before each run a worker looks whether there is work:")
+            kit.say(mut h, "muted small", "Before each run a work server looks whether there is work:")
             kit.elem(mut h, "code", [("class", "wraps")], r.check)
         }
         for x in w.rules.rows.values() {
@@ -654,7 +654,7 @@ pub fn World.routine_form(w: World, id: str, q: Req) -> Option<Page> needs { std
     h.raw(w.routine_preview(r.schedule, r.zone, workspace))
     kit.input(mut h, "routines", kit.Field { name: "same", label: "Same conversation each time", value: if r.same_thread { "on" } else { "" }, kind: "switch", hint: "Off starts a new conversation for each run." })
     w.schedule_fields(mut h, r)
-    kit.input(mut h, "routines", kit.Field { name: "check", label: "Look first whether there is work", value: r.check.clone(), hint: "A command that a worker runs before each run. When it prints nothing, no model starts." })
+    kit.input(mut h, "routines", kit.Field { name: "check", label: "Look first whether there is work", value: r.check.clone(), hint: "A command that a work server runs before each run. When it prints nothing, no model starts." })
     kit.input(mut h, "routines", kit.Field { name: "quiet", label: "Quiet", value: if r.quiet { "on" } else { "" }, kind: "switch", hint: "Sends no message when nothing changed." })
     kit.input(mut h, "routines", kit.Field { name: "plan", label: "Only plan", value: if r.plan { "on" } else { "" }, kind: "switch", hint: "Changes nothing and leaves a plan that you can let begin. A God itself always acts." })
     kit.open(mut h, "label", [("class", "field")])

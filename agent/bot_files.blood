@@ -134,7 +134,7 @@ pub fn commit_bot(setup: Setup, folder: str, message: str, known: Vec<wire.Pair>
 /// Writes the files of Ichor and commits only them, so that a change of the bot is never in a commit of Ichor. The answer is
 /// the commit, or nothing when all of it was there.
 pub fn keep_notes(setup: Setup, f: Folder, files: Vec<wire.Note>, message: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    if !f.lock.starts_with("bot-") { fail Refused { text: "Only the repository of a bot takes these files." } }
+    if !f.lock.starts_with("bot-") { fail Refused { text: "Only the repository of a God takes these files." } }
     let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK)?
     defer std.sys.Fs.close_quiet(move alone)
     let held = hold(setup, f.lock)?

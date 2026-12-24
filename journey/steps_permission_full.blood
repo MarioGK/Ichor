@@ -54,7 +54,7 @@ pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { 
     b.step("What a thread starts while it plans only plans too")?
     let model = "claude/${w.model(.Claude)?}"
     begin_plan(mut b, w, model, "Call the tool delegate_task of the server ichor with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
-    asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
+    asked_long(mut b, "the party member", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
     b.pick("about.open", "Planning child", .Page("/t/th_"))?
     b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
     asked_long(mut b, "its plan", "document.querySelector('.plan-card')")?

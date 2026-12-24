@@ -383,7 +383,7 @@ priv fn snapshot_parent(setup: Setup, path: str, commit: str) -> str needs { std
 
 pub fn snapshot_work(setup: Setup, place: wire.Place, f: Folder, work: wire.SnapshotWork) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let thread = snapshot_thread(place)
-    if thread.is_empty() { fail Refused { text: "The files of a bot are kept as commits, not as snapshots." } }
+    if thread.is_empty() { fail Refused { text: "The files of a God are kept as commits, not as snapshots." } }
     match work {
         .Take { name } => {
             check_id(name)?

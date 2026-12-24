@@ -2,11 +2,11 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "task_wait", about: "Wait up to 30 minutes for all selected workers, or the first with any=true. A new message from a person interrupts the wait. Omit tasks to wait for the workers started this turn.")
+@kit.Args(tool: "task_wait", about: "Wait up to 30 minutes for all selected party members, or the first with any=true. A new message from a person interrupts the wait. Omit tasks to wait for the party members started this turn.")
 pub struct McpWait { pub tasks: Vec<str> = [], pub any: bool = false, pub timeout_seconds: u64 = 1800 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "task_cancel", about: "Stop one of your workers, including its children.")
+@kit.Args(tool: "task_cancel", about: "Stop one of your party members, including its children.")
 pub struct McpCancel { @kit.Args(required: true) pub task: str = "" }
 
 pub fn World.mcp_wait(mut w: World, by: Caller, a: McpWait) -> Result<str, str> needs { Change } {
@@ -15,8 +15,8 @@ pub fn World.mcp_wait(mut w: World, by: Caller, a: McpWait) -> Result<str, str> 
     for c in w.children_of(by.thread.id) {
         if (a.tasks.is_empty() && c.turn == by.turn) || a.tasks.contains(c.id) { tasks.push(c.id.clone()) }
     }
-    if !a.tasks.is_empty() && tasks.len() != a.tasks.len() { return .Err("Give each of your worker ids once.") }
-    if tasks.is_empty() { return .Ok("No workers started this turn.") }
+    if !a.tasks.is_empty() && tasks.len() != a.tasks.len() { return .Err("Give each of your task ids once.") }
+    if tasks.is_empty() { return .Ok("No party members started this turn.") }
     let id = new_id("workers")
     w.tool_waits.insert(id.clone(), ToolWait { turn: by.turn.clone(), thread: by.thread.id.clone(), until: now() + a.timeout_seconds * 1000, tasks, first: a.any, after: w.last_n(by.thread.id) })
     w.tool_wait = id
@@ -38,9 +38,9 @@ pub fn World.mcp_wait_result(mut w: World, by: Caller, id: str) -> wire.Called n
     let _ = w.tool_waits.remove(id)
     let out = if interrupted { "A person sent a message. The wait ended.\n" }
         else if ready.is_empty() || (!x.first && ready.len() < x.tasks.len()) { "The wait timed out.\n" }
-        else if x.first { "First of ${x.tasks.len()} workers ready.\n" }
-        else if x.tasks.len() == 1 { "The worker is ready.\n" }
-        else { "All ${x.tasks.len()} workers ready.\n" }
+        else if x.first { "First of ${x.tasks.len()} party members ready.\n" }
+        else if x.tasks.len() == 1 { "The party member is ready.\n" }
+        else { "All ${x.tasks.len()} party members ready.\n" }
     for key in ready {
         if w.children.find(key) is .Some(c) && c.parent == x.thread { out.push("$key: ${w.status_as_text(key)}\n") }
         if x.first { break }

@@ -117,7 +117,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     let folder = folder_of(git_setup(crew.setup, turn.git), turn.place)?
     note_used(crew.setup, turn.place)
     if !turn.quest.url.is_empty() || turn.quest.scratch {
-        if !(turn.place is .Project { .. }) && !(turn.quest.scratch && turn.place is .Scratch { .. }) { fail Refused { text: "A quest needs a worker folder." } }
+        if !(turn.place is .Project { .. }) && !(turn.quest.scratch && turn.place is .Scratch { .. }) { fail Refused { text: "A quest needs a work server folder." } }
         let conflict = prepare_quest(crew.setup, folder.path, turn)?
         let end = if conflict.is_empty() { run_in(crew, me, turn, folder)? } else {
             let resolving = turn.clone()

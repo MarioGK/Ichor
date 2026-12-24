@@ -42,7 +42,7 @@ pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
     if t.is_archived() { s.push(", archived") }
     if !t.queue.is_empty() { s.push(", ${t.queue.len()} messages wait") }
     if !w.open_asks(t.id).is_empty() { s.push(", waits for input") }
-    if w.is_child(t.id) { s.push(", subagent of ${t.parent}") }
+    if w.is_child(t.id) { s.push(", party member of ${t.parent}") }
     if w.is_helper(t.id) { s.push(" (read only)") }
     if w.projects.find(t.project) is .Some(p) { s.push(", ${p.name} ${t.branch}") }
     s
@@ -97,7 +97,7 @@ priv fn World.organize_thread(mut w: World, by: Caller, a: OrganizeThread) -> Re
     let verb = match a.action { "reopen" => "open", "restore" => "unarchive", _ => a.action.clone() }
     let .Some(step) = step_named(verb) else { return .Err("Unknown action.") }
     if t.id == by.thread.id && (verb == "settle" || verb == "archive") {
-        if w.busy_children(t.id) > 0 || !w.open_asks(t.id).is_empty() { return .Err("Finish the subagents and questions first.") }
+        if w.busy_children(t.id) > 0 || !w.open_asks(t.id).is_empty() { return .Err("Finish the party members and questions first.") }
         let _ = w.threads.edit(t.id, { mut x => x.stand.later = verb.clone() })
         return .Ok("This thread will $verb when the turn ends successfully unless a message waits.")
     }

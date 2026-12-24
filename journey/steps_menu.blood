@@ -84,6 +84,7 @@ pub fn menu_steps(name: str, mut b: Browser, mut w: World) needs { Drive } fails
         "What the menu says" => menu_says(mut b, mut w)?
         "The settings of a workspace" => menu_settings(mut b, w)?
         "The menu on a phone" => menu_phone(mut b, w)?
+        "The words" => menu_words(mut b, w)?
         _ => menu_older(mut b, mut w)?
     }
 }
@@ -300,4 +301,43 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("workspace.call-god", .Page("/t/th_"))?
     b.wait_for("its chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Main'")?
     b.proves("ichor.workspace.call-god")
+}
+
+/// Every page that a person can reach by its address says God, Leader, party and quest. The names in addresses and in the
+/// code are others, so only what people read or hear counts: the text, titles, labels and hints.
+priv fn menu_words(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("No page says bot or mission")?
+    b.open("${w.origin}/settings/workspaces")?
+    let key = b.read("document.body.dataset.workspace")?
+    let god = w.god_page("Beacon")?.replace(w.origin, "")
+    let own = "/settings/workspaces/$key"
+    let pages: Vec<str> = [
+        "/", "/b", "/t", "/p", "/m", "/asks", "/activity", "/agents", "/routines", "/routines/new", "/rooms", "/search", "/fleet", "/triage", "/welcome", "/reviews", "/new", "/settings",
+        own.clone(), "$own/repositories", "$own/routines", god.clone(), "$god/agents", "$god/rules", "$god/files", "$god/history", "$god/settings", "/b/bo_rosemary", "/b/bo_rosemary/settings", "/settings/events/rule/new",
+    ]
+    for page in brain.settings_pages() { if !page.1.is_empty() && !pages.contains(page.1) { pages.push(page.1.clone()) } }
+    if pages.len() < 50 { fail Fault.Wrong("Only ${pages.len()} pages are looked at") }
+    let found = b.read("""
+        (async pages => {
+            const old = /(?<![\\w./-])(bots?|missions?|adventurers?)(?![\\w/-]|\\.\\w)/i, out = []
+            for (const page of pages) {
+                const answer = await fetch(page), doc = new DOMParser().parseFromString(await answer.text(), 'text/html')
+                if (!answer.ok || !doc.querySelector('#main')) { out.push(page + ' answered ' + answer.status); continue }
+                for (const el of doc.querySelectorAll('script, style, code, pre, [translate=no]')) el.remove()
+                const said = [...doc.querySelectorAll('*')].flatMap(e => [...['title', 'aria-label', 'placeholder', 'alt'].map(a => e.getAttribute(a) ?? ''), ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)])
+                for (const text of new Set(said)) if (old.test(text)) out.push(page + ': ' + text.trim().slice(0, 90))
+            }
+            return out.join('\\n')
+        })(${std.json.encode(pages)})
+        """)?
+    if !found.is_empty() { fail Fault.Wrong("Old words are left:\n$found") }
+
+    b.step("The palette does not say them either")?
+    for word in ["god", "quest", "leader", "party"] {
+        b.click_for("palette.open", .Text("Find or open"))?
+        b.fill("palette.search", word)?
+        b.wait_for("the palette finds $word without an old word", "(t => t.trim() && !/\\b(bots?|missions?)\\b/i.test(t))(document.querySelector('#matches').innerText)")?
+        b.press("Escape")?
+    }
+    b.proves("ichor.words.pages")
 }

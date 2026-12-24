@@ -149,7 +149,7 @@ pub fn World.mcp_app_act(mut w: World, q: Req, t: Thread) -> Reply needs { Chang
     let .Some(c) = w.connections.rows.get_cloned(i.mcp.server) else { return .Missing }
     if c.kind == .Command {
         let .Some(turn) = w.turns.find(i.turn) else { return .Missing }
-        if turn.host != t.host || !w.reachable(t.host) { return mcp_problem("The app's worker is unavailable.") }
+        if turn.host != t.host || !w.reachable(t.host) { return mcp_problem("The app's work server is unavailable.") }
         let .Ok(local) = w.local_call(c, t, "", params) else { return mcp_problem("The server needs configuration.") }
         let run = local.clone()
         run.method = method.clone()
@@ -169,7 +169,7 @@ pub fn World.mcp_app_answer(mut w: World, part: str, a: Answer) needs { std.sys.
     let call = part["mcp-app:".len()..part.len()].clone()
     let .Some(owner) = w.connecting.open.remove(call) else { return }
     let ok = a.error.is_empty() && (std.json.Value.parse(a.text) ?? .Null).is_object()
-    let called = wire.Called { text: if ok { w.mask(a.text) } else { "The app's worker could not complete the request." }, failed: !ok }
+    let called = wire.Called { text: if ok { w.mask(a.text) } else { "The app's work server could not complete the request." }, failed: !ok }
     w.connecting.results.insert(call, ConnectionResult { called, turn: owner.clone(), at: now() })
 }
 

@@ -2,12 +2,12 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "manage_project", about: "Read or change a project. A clone is prepared by a worker on first use. Remove keeps its files.")
+@kit.Args(tool: "manage_project", about: "Read or change a project. A clone is prepared by a work server on first use. Remove keeps its files.")
 pub struct ManageProject {
     @kit.Args(required: true, choices: "read|create|clone|update|remove") pub action: str = "",
     @kit.Args(about: "Id or name; defaults to this project") pub project: str = "",
     pub name: str = "",
-    @kit.Args(about: "Git address or repository folder. Omit on create to start a repository on this worker.") pub url: str = "",
+    @kit.Args(about: "Git address or repository folder. Omit on create to start a repository on this work server.") pub url: str = "",
     pub base: str = "", pub setup: str = "",
     @kit.Args(about: "Required to remove a nonempty project") pub force: bool = false,
 }
@@ -118,7 +118,7 @@ priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Resu
         if a.name.trim().is_empty() || a.name.len() > 200 { return .Err("Give a project title of up to 200 bytes.") }
         let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
         if !w.turn_rights(turn, by.thread).contains("git.write") { return .Err("Creating a repository needs Git access.") }
-        if !w.reachable(by.thread.host) { return .Err("The worker is offline.") }
+        if !w.reachable(by.thread.host) { return .Err("The work server is offline.") }
         let id = new_id("repo")
         let base = if a.base.is_empty() { "main" } else { a.base.clone() }
         w.new_projects.insert(id.clone(), a.clone())

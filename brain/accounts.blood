@@ -357,7 +357,7 @@ pub fn World.sign_in_notes(w: World, mut h: http.HtmlBuf, workspace: str) {
 
 priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str, installed: bool = true) {
     kit.div(mut h, "line notice sign-in-note $class")
-    let msg = if installed { "Nobody has signed in to ${title_of(p)} in this workspace." } else { "${title_of(p)} is not installed on any worker server yet." }
+    let msg = if installed { "Nobody has signed in to ${title_of(p)} in this workspace." } else { "${title_of(p)} is not installed on any work server yet." }
     kit.elem(mut h, "span", [("class", "grow")], msg)
     kit.button(mut h, "accounts.setup", "Set up", "spark/blue", .Plain, .Go("/welcome?agent=${name_of(p)}"))
     kit.button(mut h, "accounts.go", "Sign in", "key", .Plain, .Go("/settings/accounts"))

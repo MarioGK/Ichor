@@ -65,7 +65,7 @@ priv fn World.ops_welcome(w: World, mut h: http.HtmlBuf, workspace: str) needs {
     let checks: Vec<(str, bool, str)> = [
         ("Connected server", agent, "/settings/servers"), ("Vault entry", vault, "/settings/secrets"),
         ("Agent 37 account", !w.cloud.key.is_empty(), "/settings/elastic"), ("GitHub account", github, "/settings/accounts"),
-        ("TerraScale storage", w.stored, "/settings/backups"), ("Verified worker image", w.elastic().proven, "/settings/elastic"),
+        ("TerraScale storage", w.stored, "/settings/backups"), ("Verified image for servers", w.elastic().proven, "/settings/elastic"),
     ]
     let ready: u64 = 0
     for check in checks { if check.1 { ready += 1 } }

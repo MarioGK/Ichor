@@ -17,7 +17,7 @@ priv fn quest_head(setup: Setup, path: str) -> str needs { std.sys.Process } fai
 priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let q = turn.quest.clone()
     if q.checking {
-        if q.expected.is_empty() || quest_head(setup, path)? != q.expected { fail Refused { text: "The worker revision changed before checking." } }
+        if q.expected.is_empty() || quest_head(setup, path)? != q.expected { fail Refused { text: "The revision changed before checking." } }
         return ""
     }
     let revisions: Vec<str> = []
