@@ -4,14 +4,61 @@ Decided by the owner on 2026-12-24, in answers to questions. Where another docum
 
 ## The idea
 
-| Thing | What it is |
+It works like a guild. The owner says what is needed, the bot at the entrance writes quests, and adventurers go out with their party and bring back
+the finished thing.
+
+| Word | What it is |
 |---|---|
 | Workspace | One project of the owner, such as Bryta or TerraScale. It has one or more repositories, and exactly one bot |
-| Bot | The only entry point. The owner talks to it and to nobody else in the workspace |
-| Quest | Something that the owner asked for. It is done when it is delivered: built, tested, checked and ready for production |
-| Task | A part of a quest. The bot decides the tasks and what proves each of them |
-| Agent | Works for the bot. A small lasting team with roles, and temporary ones when a task needs them. The bot decides |
-| Thread | Where an agent does the work. Nobody has to look at it |
+| Bot | The entrance. The owner talks to it and to nobody else in the workspace. It listens, writes everything on its board, makes quests out of it, and hands over what comes back. **It never does the work itself**, so it always has time for the next message |
+| Board | The own task list of the bot. Everything the owner ever asked for is there until it is delivered or taken back |
+| Quest | One thing that is delivered as a whole: built, tested, verified, on the main branch and ready for production |
+| Adventurer | An agent that takes one quest and answers for it from the start to the delivery |
+| Party | The agents that the adventurer calls together for this quest, each with a role, a model and a task of its own |
+| Task | A part of a quest. The adventurer cuts the quest into tasks, not the bot |
+| Thread | Where a member of the party works. Nobody has to look at it |
+
+## The board: nothing gets lost
+
+The owner writes many short, loose messages all day: "hey, fix this", and a minute later "hey, fix that other thing", about something else entirely.
+
+1. **Noe itself, not the model, makes sure that nothing is lost.** Every message of the owner is an open note on the board the moment it arrives, also
+   while the bot is busy, offline or out of quota. A note closes only when the bot linked it to a quest, a task on the board, an answer or a reason
+   why not. A turn of the bot cannot end with a note that it did not deal with; Noe asks again, and shows what is left.
+2. **Fast.** The bot's turn is short: read the open notes, sort them, post quests, answer in one or two lines. From the message to the posted quest it
+   should take seconds. It does not explore the code first; that is the work of the adventurer.
+3. **One message can become several quests, and several messages can belong to one.** "Also make it blue" goes to the quest that already runs, and its
+   adventurer hears it at once. The exact words of the owner always travel with the quest.
+4. **Keeping it tidy.** The bot joins doubles, puts things in order, sees what blocks what, drops what is done or outdated and says so. It does that
+   between messages and in its nightly tidy-up. Small things that fit together may become one quest, but never wait for that.
+5. The board survives everything: long conversations, a new session, another model, a restart. It is stored by Noe and given to the bot in a short form,
+   so the bot needs no long memory to know what is open.
+
+**The prompt of the bot is very small and direct.** The fixed part has at most 1,200 characters. It says: you are the entrance, write down everything,
+post quests at once, never do the work yourself, answer short. The state (board, running quests, rules of the owner) follows as short lists.
+Everything else is in tools that the bot asks when it needs them. A test keeps the limit.
+
+## Adventurers and their party
+
+1. The bot posts the quest with the words of the owner, what it means as a result, and when it is done. An adventurer takes it at once: one of the lasting
+   team that fits, or a new one.
+2. The adventurer looks at the code, cuts the quest into tasks and calls a party: as many as the work can use at the same time, for example a scout who
+   explores, builders, a tester, and always a **judge** who built nothing. Roles, number and models are the choice of the adventurer, by the text of the owner
+   about models. A member may ask the adventurer for more help, but does not call a party of its own.
+3. All members work at the same time, each in an own thread and worktree, spread over the servers. They see each other's results and write to each
+   other through the adventurer.
+4. The judge tries to break it: against the words of the owner, with tests that run and pictures where something is visible. What fails goes back to the
+   party, not to the bot.
+5. The adventurer puts everything together, the judge checks the whole on the newest main branch, the code goes to main by the rule of the repository, and
+   the adventurer **delivers the quest to the bot** with its proof.
+6. The bot compares the delivery with the notes of the owner, sends it back when something is missing, and otherwise tells the owner in one or two lines.
+7. An adventurer that is stuck tells the bot what it tried and what it needs. The bot decides, changes the party or asks the owner.
+8. What a party learned goes to the routine "Improve", so the team gets better: a lasting adventurer keeps its skills and a short history of its quests.
+
+**How it looks.** Like a good game, but calm and quick to read: the board with quests as cards, the state of each (posted, party forms, under way, trial by
+the judge, delivered, stuck), the faces of the party with name, role and what each one does this second, a way that fills up from the start to the
+delivery, and a small moment of joy when a quest is delivered. Adventurers have a face, a name and a level that comes from delivered quests and
+learned skills. No points that mean nothing, no noise, and with reduced motion it stands still.
 
 ## What the owner sees
 
@@ -40,12 +87,12 @@ The owner likes the rooms and wants them for working together with other people 
 1. The owner writes to the bot. Several wishes in one message become several quests. A question or a small talk is no quest.
 2. Normal work starts at once. For large work the bot shows a short plan in the card first and waits for "go". Large is what changes much, is hard
    to take back, costs a lot, or can be understood in different ways.
-3. The bot cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
+3. The adventurer cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
    not have to wait runs **at the same time**, each task in an own agent, thread and worktree, spread over the servers, up to what the servers and the
    limits of the accounts allow. Several quests run at the same time too. The bot goes on talking while they run.
-4. The bot picks the model for each task, see "Models", and another provider when a limit is reached.
-5. Each task gets a check by another agent that did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
-   reason. The bot tries another way before it asks the owner.
+4. The adventurer picks the model for each member, see "Models". When a limit is reached, Noe goes on with another provider.
+5. Each task gets a check by the judge, who did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
+   reason. The party tries another way before the bot asks the owner.
 6. When the tasks are together, the whole is tested again on the newest main branch, against what the owner asked for and not only task by task.
 7. Then the code goes to the main branch, by the rule of the repository: **push alone** or **ask me first**. A project that deploys itself is watched
    until the new version runs.
