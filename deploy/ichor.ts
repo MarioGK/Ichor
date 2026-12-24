@@ -71,7 +71,7 @@ if (what === "state") {
   const want = rest[0] ?? ""
   if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
   for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(1_000)) {
-    const v = await fetch(`${url}/health`).then(r => r.json() as Promise<{ version: string }>, () => undefined)
+    const v = await fetch(`${url}/health`).then(r => r.json() as Promise<{ version: string }>).catch(() => undefined)
     if (v?.version.startsWith(want)) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
   }
   fail(`${want.slice(0, 9)} is not live after four minutes. Look at: ssh beta /usr/local/bin/container logs ichor-app`)
