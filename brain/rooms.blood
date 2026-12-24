@@ -354,7 +354,7 @@ priv fn World.seat_start(mut w: World, room: str, bot: str) needs { Change } {
         if !i.shows.is_empty() && !i.done && i.from != bot { open.push(id.clone()) }
     }
     s.missed = move open
-    s.read = w.next_n(room) - 1
+    s.read = if r.shared && w.items.find(s.call) is .Some(call) { call.n } else { w.next_n(room) - 1 }
     s.answers = s.call.clone()
     s.call = s.waiting.remove(0) ?? ""
     let thread = s.thread.clone()

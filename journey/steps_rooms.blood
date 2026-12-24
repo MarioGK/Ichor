@@ -14,6 +14,9 @@ pub fn rooms_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     b.feature("People in a shared room")
     let people = try multiplayer(mut b, w)
     b.end_feature(move people)
+    b.feature("Invite a person by email address")
+    let mail = try room_email(mut b, mut w)
+    b.end_feature(move mail)
     b.feature("A guest asks another workspace for a Quest")
     let wish = try room_wish(mut b, w)
     b.end_feature(move wish)
@@ -25,7 +28,7 @@ pub fn rooms_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     rooms_relay(mut b)?
     rooms_stop(mut b)?
     rooms_find(mut b, w, room)?
-    rooms_guest(mut b, model)?
+    rooms_guest(mut b, w, model)?
 }
 
 priv fn rooms_empty(mut b: Browser) needs { Drive } fails { Fault } {
@@ -65,7 +68,7 @@ priv fn rooms_bots(mut b: Browser, w: World, model: str) needs { Drive } fails {
         b.open("${w.origin}/b?new=1")?
         b.fill("bot-new.name", name)?
         b.fill("bot-new.purpose", ROOM_PURPOSE)?
-        b.choose("bot-new.model", "claude/$model")?
+        quest_god_model(mut b, "claude/$model")?
         b.choose("bot-new.effort", "low")?
         b.click_for("bot-new.save", .Page("/t/th_"))?
     }
@@ -171,12 +174,9 @@ priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { 
     b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"threads.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
 }
 
-priv fn rooms_guest(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A thread of an agent, without a bot")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
-    b.fill("composer.text", "The code word is Walnut. Answer with only: noted")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "The code word is Walnut. Answer with only: noted", "claude/$model")?
     rooms_later(mut b, "the agent answers", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.toLowerCase().includes('noted'))")?
     b.gone("Stop", "#head")?
 

@@ -92,12 +92,44 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     room_denied(mut guest, "/rooms/$room/message", true, 401)?
     b.proves("noe.room.remove")
     b.include_device(mut guest)?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
+}
+
+pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Address an invitation to a verified account and revoke it")?
+    let word = brain.random_hex(32)
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_dara", email: "dara@example.org", email_verified: true, name: "Dara", since: at }], [(word.clone(), brain.Session { id: "", user: "us_dara", kind: "room", limited: true, until: at + 86_400_000 })])?
+    w.start_brain()?
+    let guest = Browser.start("${w.folder}/room-email", "${b.shots}/room-email")?
+    defer Browser.stop(move guest)
+    guest.cookie(w.origin, "noe_session", word)?
+    let room = room_create(mut b, w, "Evening crew")?
+    b.click_for("room.open", .Text("Invite someone"))?
     b.fill("room.email", "invitee@example.org")?
     b.click_for("room.invite", .Text("Only invitee@example.org can join"))?
-    b.wait_for("the draft has the right recipient and sign-in address", "decodeURIComponent(document.querySelector('[data-c=\"room.mail\"]').href).startsWith('mailto:invitee@example.org?') && document.querySelector('#room-link').textContent.includes('/auth/login')")?
+    b.wait_for("the draft has the right recipient and room address", "decodeURIComponent(document.querySelector('[data-c=\"room.mail\"]').href).startsWith('mailto:invitee@example.org?') && document.querySelector('#room-link').textContent.endsWith('/t/$room')")?
+    if w.direct(by_cookie(word), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An invitation to someone else admitted Dara") }
     b.click_for("room.cancel", .Gone("Only invitee@example.org can join"))?
+    b.fill("room.email", "Dara@example.org")?
+    b.click_for("room.invite", .Text("Only dara@example.org can join"))?
+    let link = b.read("document.getElementById('room-link').textContent")?
     b.click_for("room-set.close", .Gone("Invite someone"))?
+    guest.open(link)?
+    guest.see("Dara", "room.profile")?
+    guest.fill("room.text", "Evening shift confirmed.")?
+    guest.click_for("room.send", .Sends("/message"))?
+    b.see("Evening shift confirmed.", "#turns")?
+    b.see("Dara", "#turns .from")?
+    room_denied(mut guest, "/settings/accounts")?
+    b.proves("noe.room.email")
+    guest.allow_status(401)
+    guest.click_for("room.profile", .Text("Sign out"))?
+    guest.click_for("room.logout", .Text("Sign in with TerraScale"))?
+    b.include_device(mut guest)?
+    b.step("Accept a first invitation with a new TerraScale account")?
     fail Fault.Missing("Verified email acceptance needs a second real TerraScale OAuth account and its approval.")
 }
 
@@ -118,7 +150,7 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
         b.open("${w.origin}/b?new=1")?
         b.fill("bot-new.name", name)?
         b.fill("bot-new.purpose", "Harbor work. Use $model for the entire Party, in scratch folders only.")?
-        b.choose("bot-new.model", model)?
+        quest_god_model(mut b, model)?
         b.click_for("bot-new.save", .Page("/t/"))?
         homes.push(b.read("location.pathname")?)
         queue_quiet(mut b)?

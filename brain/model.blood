@@ -3,7 +3,7 @@ namespace brain
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "users")
-pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owner: bool = false, pub since: u64 = 0 }
+pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owner: bool = false, pub since: u64 = 0, pub email_verified: bool = false }
 
 /// A signed-in browser. The id is the SHA-256 of the cookie, so a copy of the database cannot sign in.
 @derive(std.Json, store.Doc)

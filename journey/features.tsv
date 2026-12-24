@@ -30,7 +30,8 @@ noe.quest.bots	proven	Workspace conversations	Gods exchange questions and work a
 noe.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
 noe.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
 noe.room.link	open	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
-noe.room.email	open	Join by email	The owner addresses an invitation to one verified TerraScale email. Only that account can join through sign-in.
+noe.room.email	open	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
+noe.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
 noe.room.identity	open	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
 noe.room.access	open	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
 noe.room.presence	open	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.

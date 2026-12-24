@@ -116,7 +116,7 @@ pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -
     kit.button(mut h, "room.invite", "Invite", "plus", .Main, .Submit)
     kit.close(mut h, "form")
     if !code.is_empty() {
-        let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/auth/login?to=%2Ft%2F$room" }
+        let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/t/$room" }
         kit.div(mut h, "line")
         kit.elem(mut h, "code", [("id", "room-link"), ("class", "grow share-addr")], link.clone())
         kit.button(mut h, "room.copy", "Copy", "files", .Plain, .Here("noe.copyText(${std.json.encode(link)})"))
@@ -179,6 +179,15 @@ pub fn World.room_people_act(mut w: World, q: Req, r: Room) -> Reply needs { Cha
             let email = email_key(q.field("email"))
             if !email.is_empty() && (!email.contains("@") || email.len() > 254 || email != one_line(email) || email.contains(" ")) { return .Say("Check the email address.") }
             let code = w.add_pairing(Pairing { id: "", kind: "room", only: room.clone(), user: q.user.clone(), email: email.clone(), until: now() + GUEST_MS })
+            // A sign-in by link proves no email address. Only a verified identity can
+            // receive the invitation here; new people join on the OAuth callback.
+            if !email.is_empty() {
+                for u in w.users.rows.values() {
+                    if !u.email_verified || email_key(u.email) != email { continue }
+                    if w.pairings.rows.get_cloned(sha256(code)) is .Some(p) { w.accept_room(p, u.id) }
+                    break
+                }
+            }
             return .Draw(w.room_manage(room, code, email).into_str())
         }
         "cancel" => {

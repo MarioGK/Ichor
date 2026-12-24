@@ -125,7 +125,7 @@ pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip:
     if !owner && !known && w.joined_rooms(person.sub).is_empty() { return .Err("${person.email} is not on the list of this Noe. Ask the owner to add it.") }
     let old = w.users.rows.get_cloned(person.sub)
     let since = match old { .Some(u) => u.since, .None => now() }
-    w.users.put(User { id: person.sub.clone(), email, name: person.name.clone(), owner, since })
+    w.users.put(User { id: person.sub.clone(), email, name: person.name.clone(), owner, since, email_verified: true })
     if !owner && !known { return .Ok(w.open_session(NewSession { kind: "room", user: person.sub.clone(), limited: true, agent: agent.clone(), ip: ip.clone(), proved: true })) }
     let at = now()
     let over: Vec<str> = []
