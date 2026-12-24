@@ -208,7 +208,7 @@ http://127.0.0.1:PORT {
             b.fill("profile-key.value", key)?
             b.click_for("profile-key.save", .Text("Key saved"))?
             b.open(w.origin)?
-            b.wait_for("normal and routed Claude choices", "['claude/$model','claude@$id/$model'].every(v=>document.querySelector('#composer option[value=\"'+v+'\"]'))")?
+            b.wait_for("normal and routed Claude choices", "['claude/$model','claude@$id/$model'].every(v=>document.querySelector('.picker-row button[value=\"'+v+'\"]'))")?
             tools_model(mut b, "claude@$id/$model")?
             b.fill("composer.text", "Reply with only the coast word from the appended system instructions. Do not use tools.")?
             b.click_for("composer.send", .Page("/t/th_"))?
@@ -280,11 +280,11 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.controls()?.contains("accounts.start") {
         b.click_for("accounts.start", .Page("/settings/accounts"))?
         b.see("Setup takes about a minute")?
-        b.open("${w.origin}/welcome")?
-    } else {
-        tools_model(mut b, "codex/")?
-        b.pick("accounts.setup", "Codex", .Page("/welcome?agent=codex"))?
+        b.open(w.origin)?
     }
+    b.click_for("composer.model", .Text("All models"))?
+    b.pick("picker.side", "codex/", .Text("Codex is not installed on any server."))?
+    b.pick("accounts.setup", "Codex", .Page("/welcome?agent=codex"))?
     b.see("Setup takes about a minute")?
     b.wait_for("all three providers in the welcome guide", "['codex','claude','antigravity'].every(id=>document.querySelector('[data-agent='+id+'] [data-c=\"welcome.setup\"]'))")?
     b.pick("welcome.setup", "Codex", .Sends("/setup/codex"))?
@@ -344,7 +344,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.feature("Codex continuation")
     b.step("Continue one Codex session with a second file-based sign-in")?
     b.open(w.origin)?
-    if b.read("String(!!document.querySelector('#composer option[value*=Harbor_Codex]') && !!document.querySelector('#composer option[value=\"codex/gpt-6-luna\"]'))")? != "true" {
+    if b.read("String(!!document.querySelector('.picker-row button[value*=Harbor_Codex]') && !!document.querySelector('.picker-row button[value=\"codex/gpt-6-luna\"]'))")? != "true" {
         fail Fault.Missing("t3.accounts.codex-shadow-home: approve separate Codex logins for the main and shadow homes on Work server.")
     }
     let model = w.model(.Codex)?
@@ -369,7 +369,7 @@ priv fn signin_device(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/welcome")?
     b.see("Ready", "[data-agent=codex]")?
     b.open(w.origin)?
-    b.wait_for("Codex models in the picker", "[...document.querySelectorAll('#composer option')].some(e=>e.value.startsWith('codex/') && e.value.length>6)")?
+    b.wait_for("Codex models in the picker", "[...document.querySelectorAll('.picker-row button')].some(e=>e.value.startsWith('codex/') && e.value.length>6)")?
     b.proves("t3.accounts.setup-wizard")
 }
 
@@ -574,7 +574,7 @@ priv fn signin_continuation(mut b: Browser, mut w: World) needs { Drive } fails 
     let session = signin_session(w, address)?
     b.open(address)?
     if b.value("composer.model")? != "antigravity@north/$model" { fail Fault.Wrong("The selected account was lost on reload") }
-    b.wait_for("different home locked with an explanation", "document.querySelector('#composer option[value*=island]')?.closest('optgroup[disabled]')?.title.includes('different config folder')")?
+    b.wait_for("different home locked with an explanation", "document.querySelector('.picker-row button[value*=island][aria-disabled=true]')?.title.includes('different config folder')")?
     b.step("Switch accounts without restarting the provider conversation")?
     b.choose("composer.model", "antigravity@south/$model")?
     b.fill("composer.text", "Reply with only the word I asked you to remember.")?
