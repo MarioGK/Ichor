@@ -262,7 +262,7 @@ pub fn World.any_tool(mut w: World, by: Caller, name: str, args: str, session: s
     // The tool has begun to wait for something, and the agent asks for its answer.
     if done is .Ok(_) && !w.tool_wait.is_empty() { return wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") } }
     match done {
-        .Ok(text) => wire.Called { text: "$text${w.tavern_new(by.thread, by.turn)}" }
+        .Ok(text) => wire.Called { text: if name == "tavern" { text.clone() } else { "$text${w.tavern_new(by.thread, by.turn)}" } }
         .Err(text) => wire.Called { text: text.clone(), failed: true }
     }
 }

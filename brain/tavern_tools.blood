@@ -82,5 +82,6 @@ pub fn World.tavern_tool(mut w: World, by: Caller, a: Tavern) -> Result<str,str>
         let news = w.tavern_new(by.thread, by.turn)
         return .Ok(if news.is_empty() { "No new messages." } else { news })
     }
-    w.post_tavern(m.workspace, m.leader, m.id, a)
+    let sent = w.post_tavern(m.workspace, m.leader, m.id, a)?
+    .Ok("$sent${w.tavern_new(by.thread, by.turn)}")
 }

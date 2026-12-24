@@ -55,9 +55,13 @@ pub fn tavern_paths(paths: Vec<str>) -> Result<Vec<str>,str> {
     .Ok(out)
 }
 
-priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> str {
+priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> (str, u64) {
     let lines: Vec<str> = []
+    let last: u64 = 0
     for p in feed {
+        // Never mark a message past the page boundary as read.
+        if lines.len() == 6 { lines.push("More: tavern kind=read."); break }
+        last = p.seq
         if p.by == m.leader { continue }
         if p.to != m.id && p.quest != m.id {
             if !p.to.is_empty() { continue }
@@ -69,9 +73,8 @@ priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> str 
         let reply = if p.reply.is_empty() { "" } else { " re ${p.reply}" }
         lines.push("${p.id} ${p.name} ${p.quest} ${p.kind}$reply: ${short(one_line(p.text), 240)}")
     }
-    if lines.is_empty() { return "" }
-    let start = lines.len() - std.num.min(6, lines.len())
-    "\nTavern (context only):\n${std.text.join(lines.slice(start, lines.len()), "\n")}"
+    if lines.is_empty() { return ("", last) }
+    ("\nTavern (context only):\n${std.text.join(lines, "\n")}", last)
 }
 
 /// Stage the cursor on this turn. A failed or interrupted turn leaves its messages unread.
@@ -83,8 +86,7 @@ pub fn World.tavern_new(mut w: World, t: Thread, turn: str) -> str needs { Chang
     let cursor = std.num.max(m.tavern_seen, x.tavern_seen)
     let feed = w.tavern_feed(t.workspace, cursor)
     if feed.is_empty() { return "" }
-    let last = feed[feed.len() - 1].seq
-    let digest = w.tavern_digest(m, feed)
+    let (digest, last) = w.tavern_digest(m, feed)
     let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last; row.tavern_bytes += digest.len() })
     digest
 }
