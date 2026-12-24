@@ -1840,7 +1840,7 @@ t3.tools.schedule	proven	Tool: schedule a task	schedule_task creates or changes 
 t3.tools.send-to-user	proven	Tool: show a message at once	send_to_user shows Markdown up to 4000 characters in the thread before the turn ends, for drafts or what a question is about.
 t3.tools.structured-output	proven	Tool: answer as data	A message can carry a JSON Schema; the agent answers with t3_submit_output, wrong data is refused with the reason, and the caller reads it as output.
 t3.tools.task-cancel	proven	Tool: cancel a delegated task	task_cancel stops the child, its waiting turns, its own children and watches; a finished one keeps its result.
-t3.tools.task-status	open	Tool: state of a delegated task	task_status gives state, open question or approval, last result and whether children still work.
+t3.tools.task-status	proven	Tool: state of a delegated task	task_status gives state, open question or approval, last result and whether children still work.
 t3.tools.theme	open	Tool: restyle the app	t3_theme_read and t3_theme_set publish a theme with colors, CSS and background, choose light or dark and arrange the thread rows, only when asked.
 t3.tools.thread-configure	proven	Tool: change the model of a thread	t3_thread_configure reads or sets account, model and options of this or another thread.
 t3.tools.thread-group	proven	Tool: group threads	t3_thread_group puts a thread into a group with name, icon and color, or takes it out.
