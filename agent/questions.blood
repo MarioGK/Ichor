@@ -28,7 +28,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.ImportSessions { root, projects, already }) { return std.json.encode(import_sessions(setup, root, projects, already)) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     if what is .Models { keys, sign_in } && place is .Login { provider, .. } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
-    if what is .Projects { work } { return project_work(setup, place, work)? }
+    if what is .Agent(.Projects(work)) { return project_work(setup, place, work)? }
     if what is .Copy { from, committed } {
         defer finish_copy(setup, place)
         copy_folder(setup, place, from, committed)?
@@ -41,8 +41,8 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         let folder = if std.os.target() is .MacOs { folder_of(setup, place)?.path } else { "" }
         return stop_port(thread, port, folder)?
     }
-    if what is .TryRoute { url, who } { return try_route(url, who) }
-    if what is .Service { log } { return service_answer(setup, log) }
+    if what is .Agent(.TryRoute { url, who }) { return try_route(url, who) }
+    if what is .Agent(.ServiceInfo { log }) { return service_answer(setup, log) }
     wait_for_copy(setup, place)
     let f = folder_of(setup, place)?
     match what {

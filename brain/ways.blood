@@ -171,7 +171,7 @@ pub fn World.routes_act(mut w: World, q: Req, x: Host) -> Reply needs { Change }
 }
 
 priv fn World.try_route(mut w: World, host: str, url: str) needs { Change } {
-    w.look(host, .Scratch { thread: "none" }, .TryRoute { url: url.clone(), who: w.who_am_i() }, "route:$host $url")
+    w.look(host, .Scratch { thread: "none" }, .Agent(.TryRoute { url: url.clone(), who: w.who_am_i() }), "route:$host $url")
 }
 
 /// A server tried an address: the answer is empty when this Noe answered there.

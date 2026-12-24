@@ -63,7 +63,7 @@ priv fn World.clone_for_model(mut w: World, by: Caller, a: ProjectClone) -> wire
     if !f.host.is_empty() && w.forge_off(workspace, f.host) { return wire.Called { text: "This host is disabled.", failed: true } }
     let (url, other) = clone_order(f, a.protocol, text)
     let call = w.open_call(by)
-    w.look(host, .Packs, .Projects { work: .ToolClone { id: call.clone(), url, other, to: a.destination.trim() } }, "tool-clone:$call")
+    w.look(host, .Packs, .Agent(.Projects(.ToolClone { id: call.clone(), url, other, to: a.destination.trim() })), "tool-clone:$call")
     if w.seen.get_view("tool-clone:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
     wire.Called { text: "", wait: call }
 }
@@ -248,7 +248,7 @@ priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wi
     if !good { return wire.Called { text: "Name a server for work that belongs to the person.", failed: true } }
     let call = w.open_call(by)
     w.seen.insert("project-call:$call", Answer { text: std.json.encode(ProjectCall { call: call.clone(), turn: by.turn.clone(), workspace: by.thread.workspace.clone(), host: host.clone(), name: name.clone() }) })
-    w.look(host, .Packs, .Projects { work: if a.folder.trim().is_empty() { .Make { name, home: w.projects_home(host) } } else { .Browse { path: a.folder.trim() } } }, "project-called:$call")
+    w.look(host, .Packs, .Agent(.Projects(if a.folder.trim().is_empty() { .Make { name, home: w.projects_home(host) } } else { .Browse { path: a.folder.trim() } })), "project-called:$call")
     if w.seen.get_view("project-called:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
     wire.Called { text: "", wait: call }
 }

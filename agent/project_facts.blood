@@ -228,7 +228,7 @@ pub fn project_repos(setup: Setup, folder: str, more: Vec<str>, ignore: Vec<str>
     found.sort()
     for path in found { out.push(repo_facts(setup, "$folder/$path", path)) }
     for path in more {
-        let full = project_path(setup, path) catch { _ => out.push(wire.ProjectRepo { path: path.clone(), state: "missing", added: true }); continue }
+        let full = project_path(setup, path) catch { _ => { out.push(wire.ProjectRepo { path: path.clone(), state: "missing", added: true }); continue } }
         let r = if !is_folder(full) { wire.ProjectRepo { state: "missing" } } else if has("$full/.git") { repo_facts(setup, full, "") } else { wire.ProjectRepo { state: "plain" } }
         r.path = path.clone()
         r.added = true

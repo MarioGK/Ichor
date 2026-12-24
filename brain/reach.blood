@@ -65,7 +65,7 @@ pub fn World.reach_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.policy.denies("linkedEnvironments") { return .Refused("Adding machines is disabled.") }
     let what = q.at(2)
     if what == "names" {
-        for x in w.reach_vias("") { let _ = w.look(x.id, .Scratch { thread: "none" }, .Service { log: false }, "sshnames:${x.id}") }
+        for x in w.reach_vias("") { let _ = w.look(x.id, .Scratch { thread: "none" }, .Agent(.ServiceInfo { log: false }), "sshnames:${x.id}") }
         return .Done
     }
     if what.is_empty() {
@@ -257,7 +257,7 @@ pub fn World.mend_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
     if on && what != "install" {
         match what {
             "log" => {
-                w.look(x.id, .Scratch { thread: "none" }, .Service { log: true }, "hostlog:${x.id}")
+                w.look(x.id, .Scratch { thread: "none" }, .Agent(.ServiceInfo { log: true }), "hostlog:${x.id}")
                 return .Done
             }
             "restart" => {

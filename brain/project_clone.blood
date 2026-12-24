@@ -183,7 +183,7 @@ pub fn World.find_repo(mut w: World, q: Req) -> Reply needs { Change } {
 pub fn World.want_ignored(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(p) = w.projects.rows.get_cloned(q.at(2)) else { return .Missing }
     if p.workspace != q.workspace || p.folder.is_empty() { return .Missing }
-    w.look(p.host, .Packs, .Projects { work: .Ignored { folder: p.folder.clone() } }, "ignored:${p.id}")
+    w.look(p.host, .Packs, .Agent(.Projects(.Ignored { folder: p.folder.clone() })), "ignored:${p.id}")
     .Done
 }
 
@@ -229,7 +229,7 @@ priv fn World.begin_clone(mut w: World, project: str, s: CloneState) needs { Cha
     let c = CloneState { id: new_id("cl"), wrong: "", ..s.clone() }
     let _ = w.seen.remove("cloning:$project")
     w.keep_clone(project, .Some(c.clone()))
-    w.look(p.host, .Packs, .Projects { work: .Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() } }, "clone-began:$project:${c.id}")
+    w.look(p.host, .Packs, .Agent(.Projects(.Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() })), "clone-began:$project:${c.id}")
     if w.seen.get_cloned("clone-began:$project:${c.id}") is .Some(a) { w.clone_answered("clone-began:$project:${c.id}", a) }
 }
 
@@ -242,7 +242,7 @@ pub fn World.tick_clones(mut w: World) needs { Change } {
     }
     for x in list {
         if w.looks.values().any({ l => l.part == "clone-look:${x.0.id}:${x.1.id}" || l.part == "clone-began:${x.0.id}:${x.1.id}" }) || !w.reachable(x.0.host) { continue }
-        w.look(x.0.host, .Packs, .Projects { work: .CloneLook { id: x.1.id.clone() } }, "clone-look:${x.0.id}:${x.1.id}")
+        w.look(x.0.host, .Packs, .Agent(.Projects(.CloneLook { id: x.1.id.clone() })), "clone-look:${x.0.id}:${x.1.id}")
     }
 }
 
@@ -255,7 +255,7 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
     if kind == "ignored-kept" { w.ask_facts(p); return }
     if kind == "ignored-read" {
         let files = std.json.decode<Vec<wire.CopiedFile>>(answer.text) ?? []
-        if !files.is_empty() { w.look(p.host, .Packs, .Projects { work: .WriteIgnored { folder: p.folder.clone(), files } }, "ignored-kept:$id") }
+        if !files.is_empty() { w.look(p.host, .Packs, .Agent(.Projects(.WriteIgnored { folder: p.folder.clone(), files })), "ignored-kept:$id") }
         return
     }
     let .Some(s) = w.clone_of(id) else { return }
@@ -274,7 +274,7 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
     if !c.wrong.is_empty() {
         if !s.other.is_empty() && wire.clone_needs_login(c.wrong) {
             // The other protocol has a sign-in of its own.
-            w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: s.to.clone() } }, "clone-gone:$id")
+            w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: s.to.clone() })), "clone-gone:$id")
             w.begin_clone(id, CloneState { url: s.other.clone(), other: "", ..s.clone() })
             return
         }
@@ -282,12 +282,12 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
         w.keep_clone(id, .Some(s))
         return
     }
-    w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: "" } }, "clone-gone:$id")
+    w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: "" })), "clone-gone:$id")
     w.keep_clone(id, .None)
     w.seen.insert("cloned:$id", Answer { text: s.to.clone(), at: now() })
     w.touch_clone(id)
     w.ask_facts(p)
-    if !s.files.is_empty() { if w.projects.rows.get_cloned(s.from) is .Some(from) { w.look(from.host, .Packs, .Projects { work: .ReadIgnored { folder: from.folder.clone(), paths: s.files.clone() } }, "ignored-read:$id") } }
+    if !s.files.is_empty() { if w.projects.rows.get_cloned(s.from) is .Some(from) { w.look(from.host, .Packs, .Agent(.Projects(.ReadIgnored { folder: from.folder.clone(), paths: s.files.clone() })), "ignored-read:$id") } }
     w.dispatch()
 }
 
@@ -329,13 +329,13 @@ pub fn World.clone_change(mut w: World, q: Req, p: Project) -> Reply needs { Cha
     let .Some(s) = w.clone_of(p.id) else { return .Say("The clone is over already.") }
     match q.at(3) {
         "cancel" => {
-            w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: s.to.clone() } }, "clone-gone:${p.id}")
+            w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: s.to.clone() })), "clone-gone:${p.id}")
             s.wrong = CLONE_ENDED
             w.keep_clone(p.id, .Some(s))
         }
         "retry" => { if s.wrong.is_empty() { return .Say("The clone is still running.") }; w.begin_clone(p.id, s) }
         "remove" => {
-            w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: s.to.clone() } }, "clone-gone:${p.id}")
+            w.look(p.host, .Packs, .Agent(.Projects(.CloneStop { id: s.id.clone(), to: s.to.clone() })), "clone-gone:${p.id}")
             let threads: Vec<str> = []
             w.threads.rows.for_each({ id, t => if t.project == p.id { threads.push(id.clone()) } })
             if !threads.is_empty() { return .Go("/p/${p.id}/settings") }

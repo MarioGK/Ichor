@@ -39,7 +39,7 @@ pub fn World.ask_facts(mut w: World, p: Project) needs { Change } {
     let host = w.project_host(p)
     if host.is_empty() || w.looks.values().any({ l => l.part.starts_with("facts:${p.id}/") }) { return }
     let (chosen, have) = (w.icon_file(p.id), match w.project_facts.find(p.id) { .Some(s) => s.facts.icon.hash.clone(), .None => "" })
-    w.look(host, .Packs, .Projects { work: .Facts { at: project_at(p), icon: chosen, have } }, "facts:${p.id}/$host")
+    w.look(host, .Packs, .Agent(.Projects(.Facts { at: project_at(p), icon: chosen, have })), "facts:${p.id}/$host")
 }
 
 /// The answer of `World.ask_facts`.

@@ -164,7 +164,7 @@ pub fn World.has_suite(w: World, t: Thread) -> bool { match w.projects.find(t.pr
 
 pub fn World.look_at_suite(mut w: World, t: Thread) needs { Change } {
     if !w.has_suite(t) || w.looks.values().any({ l => l.part == "suite:${t.id}" }) { return }
-    w.look(t.host, w.place_of(t, t.branch), .Projects { work: .Suite }, "suite:${t.id}")
+    w.look(t.host, w.place_of(t, t.branch), .Agent(.Projects(.Suite)), "suite:${t.id}")
 }
 
 /// The place for them in the tab Changes. They are asked for when it opens.
@@ -269,14 +269,14 @@ pub fn World.suite_act(mut w: World, q: Req) -> Reply needs { Change } {
     let _ = w.seen.remove("suite-done:$id")
     if q.at(2) == "join" {
         let .Some(path) = s.others.get_cloned(i) else { return .Missing }
-        w.look(t.host, place, .Projects { work: .Join { path } }, "suite-join:$id")
+        w.look(t.host, place, .Agent(.Projects(.Join { path })), "suite-join:$id")
         return .Done
     }
     let .Some(r) = s.repos.get_cloned(i) else { return .Missing }
     match q.at(2) {
         "part" => {
             if !t.turn.is_empty() { return .Say("The model works in this folder. Stop it first, or wait.") }
-            w.look(t.host, place, .Projects { work: .Part { path: r.path.clone() } }, "suite-part:$id")
+            w.look(t.host, place, .Agent(.Projects(.Part { path: r.path.clone() })), "suite-part:$id")
         }
         "commit" => {
             if q.field("message").trim().is_empty() { return .Say("Enter a commit message.") }

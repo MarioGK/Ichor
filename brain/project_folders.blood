@@ -101,7 +101,7 @@ pub fn World.projects_act(mut w: World, q: Req) -> Reply needs { Change } {
                 path = std.path.normalize("$base/$path")
             }
             w.seen.insert("browse-host:$key", Answer { text: host.clone() })
-            w.look(host, .Packs, .Projects { work: .Browse { path } }, "browse:$key")
+            w.look(host, .Packs, .Agent(.Projects(.Browse { path })), "browse:$key")
             .Done
         }
         "new" => w.new_project_act(q)

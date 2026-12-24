@@ -219,17 +219,17 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
             w.drop_project(id)
             .Go("/p")
         }
-        "init" => { w.look(p.host, .Packs, .Projects { work: .Init { folder: p.folder.clone() } }, "folder-done:$id"); .Done }
+        "init" => { w.look(p.host, .Packs, .Agent(.Projects(.Init { folder: p.folder.clone() })), "folder-done:$id"); .Done }
         "folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
             if q.field("path").trim().is_empty() { return .Some(.Wrong { form: "newplace", message: "Choose a folder." }) }
-            w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "folder-move:$id")
+            w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: q.field("path").trim() })), "folder-move:$id")
             .Go(to)
         }
         "add-folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
             if p.more.len() >= wire.PROJECT_REPOS_MOST { return .Some(.Wrong { form: "morefolder", message: "A project takes up to ${wire.PROJECT_REPOS_MOST} more folders." }) }
-            w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "folder-add:$id")
+            w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: q.field("path").trim() })), "folder-add:$id")
             .Done
         }
         "drop-folder" => {

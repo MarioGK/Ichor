@@ -72,7 +72,7 @@ pub fn World.new_project_act(mut w: World, q: Req) -> Reply needs { Change } {
     let key = browse_key(q.user)
     w.seen.insert("new-project:$key", Answer { text: std.json.encode(NewProject { workspace: q.workspace.clone(), host: host.clone(), name: name.clone(), forge, user: q.user.clone() }) })
     w.making_says(key, "Making the folder…", "")
-    w.look(host, .Packs, .Projects { work: .Make { name, home: w.projects_home(host) } }, "made-project:$key")
+    w.look(host, .Packs, .Agent(.Projects(.Make { name, home: w.projects_home(host) })), "made-project:$key")
     .Done
 }
 
@@ -152,7 +152,7 @@ pub fn World.repo_made(mut w: World, plan: SendPlan, made: Result<ForgeRepo, str
         .Err(why) => w.sent_says(p.id, "", why)
         .Ok(r) => {
             w.sent_says(p.id, "Pushing to ${r.web}…", "")
-            w.look(p.host, .Packs, .Projects { work: .Send { folder: p.folder.clone(), remote: plan.remote.clone(), url: if plan.ssh && !r.ssh.is_empty() { r.ssh.clone() } else { r.clone.clone() } } }, "send-project:${p.id}")
+            w.look(p.host, .Packs, .Agent(.Projects(.Send { folder: p.folder.clone(), remote: plan.remote.clone(), url: if plan.ssh && !r.ssh.is_empty() { r.ssh.clone() } else { r.clone.clone() } })), "send-project:${p.id}")
         }
     }
 }
@@ -212,7 +212,7 @@ pub fn World.thread_to_project(mut w: World, t: Thread) -> Reply needs { Change 
     if !t.project.is_empty() || !t.bot.is_empty() || !t.folder.is_empty() { return .Say("Only a thread with a folder of its own can become a project.") }
     if t.host.is_empty() { return .Say("This thread has no folder yet. Write a message first.") }
     if !t.turn.is_empty() { return .Say("The model works in this folder. Stop it first, or wait.") }
-    w.look(t.host, .Scratch { thread: t.id.clone() }, .Projects { work: .Here }, "thread-folder:${t.id}")
+    w.look(t.host, .Scratch { thread: t.id.clone() }, .Agent(.Projects(.Here)), "thread-folder:${t.id}")
     .Done
 }
 

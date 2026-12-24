@@ -46,7 +46,7 @@ pub fn World.publishing_act(mut w: World, p: Project, q: Req) -> Reply needs { C
         if w.looks.values().any({ l => l.part == part }) { return .Say("The server is saving this choice.") }
         w.set_pref(own, "publish.$host", "")
         let _ = w.seen.remove("publish-error:${p.id}")
-        w.look(host, .Packs, .Projects { work: .Publishing { project: p.id.clone(), target } }, part)
+        w.look(host, .Packs, .Agent(.Projects(.Publishing { project: p.id.clone(), target })), part)
     }
     w.touch("project:${p.id}")
     .Done

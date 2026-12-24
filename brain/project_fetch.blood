@@ -24,7 +24,7 @@ pub fn World.tick_fetches(mut w: World) needs { Change } {
         if every == 0 || !remote { w.seen.insert("fetch-clock:${p.id}", Answer { text: "0", at: at + 5 }); continue }
         let waits = std.num.max(every, match w.seen.get_view("fetch-clock:${p.id}") { .Some(a) => std.num.parse_u64(a.text) ?? 0, .None => 0 })
         w.seen.insert("fetch-clock:${p.id}", Answer { text: "$waits", at: at + waits })
-        w.look(p.host, .Packs, .Projects { work: .Fetch { at: project_at(p), pull } }, "fetched:${p.id}")
+        w.look(p.host, .Packs, .Agent(.Projects(.Fetch { at: project_at(p), pull })), "fetched:${p.id}")
     }
 }
 

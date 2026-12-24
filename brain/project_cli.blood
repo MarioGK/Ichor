@@ -94,7 +94,7 @@ pub fn project_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.C
         i += 1
     }
     let raw = match cli_http(origin, token, "/api/projects", .Some(std.json.encode(r))) { .Ok(s) => s, .Err(why) => { std.sys.Stdio.eprintln(why); return 1 } }
-    let link = std.json.decode<ProjectLink>(raw) catch { _ => std.sys.Stdio.eprintln("Noe did not return a project."); return 1 }
+    let link = std.json.decode<ProjectLink>(raw) catch { _ => { std.sys.Stdio.eprintln("Noe did not return a project."); return 1 } }
     std.sys.Stdio.write_out(if json { "$raw\n" } else { "$origin/p/${link.id}\n" }) catch { _ => return 1 }
     0
 }

@@ -46,10 +46,10 @@ pub fn World.lost_folder_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return .Missing }
     let _ = w.seen.remove("lost-says:$id")
     match q.at(3) {
-        "check" => w.look(p.host, .Packs, .Projects { work: .Browse { path: p.folder.clone() } }, "lost-check:$id")
+        "check" => w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: p.folder.clone() })), "lost-check:$id")
         "choose" => {
             if q.field("path").trim().is_empty() { return .Wrong { form: "lostfolder", message: "Choose a folder." } }
-            w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "lost-choose:$id")
+            w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: q.field("path").trim() })), "lost-choose:$id")
         }
         "without" => {
             let _ = w.threads.edit(id, { mut x => { x.project = ""; x.folder = ""; x.branch = ""; x.session = ""; x.source = Source {}; x.epoch += 1 } })
