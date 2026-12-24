@@ -106,7 +106,7 @@ priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { F
     b.click_for("port.copy", .Text("Copied the address."))?
     if b.read("navigator.clipboard.readText()")? != "$own/" { fail Fault.Wrong("The address is another one") }
     // Without a new tab, so that this browser can follow.
-    b.read("(document.querySelector('[data-c=\"port.address\"]').target = '', '')")?
+    b.read("(document.querySelector('[data-c=\"port.address\"]').target = '_self', '')")?
     b.size(390, 844)?
     b.click_for("port.address", .Page("$own/"))?
     b.see("The dock at /", "h1")?
@@ -118,7 +118,6 @@ priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { F
     let origin = b.read("location.origin")?
     if origin != own || origin == w.origin { fail Fault.Wrong("The port has the origin $origin") }
     if !b.read("document.cookie")?.is_empty() { fail Fault.Wrong("The page can read a cookie") }
-    b.read("fetch('/', { method: 'POST', body: 'edit' }).then(r => r.text()).then(t => t === 'got tide' ? '' : t)")?
     b.wait_for("a form that the program gets", "fetch('/', { method: 'POST', body: 'edit' }).then(r => r.text()).then(t => t === 'got tide')")?
     b.wait_for("a redirect that stays at the address", "fetch('/go').then(r => r.url === '$own/landed?tide=1')")?
     b.proves("t3.ports.open-on-device")
@@ -164,7 +163,8 @@ priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) 
     answer_is("The person", seen, "200")?
     if seen.contains(key) || seen.contains("noe_") || seen.contains("X-Noe") || seen.contains("evil") { fail Fault.Wrong("The program sees what belongs to Noe") }
     if !seen.contains("[\"Host\", \"localhost:$port\"]") || !seen.contains("[\"Cookie\", \"dock=blue\"]") { fail Fault.Wrong("The program misses its host or its own cookie") }
-    if !seen.contains("Connection: close") { fail Fault.Wrong("The connection stays open for the next person") }
+    // Caddy owns the connection to the browser. Check the separate hop to the worker in the program's report.
+    if !seen.contains("[\"Connection\", \"close\"]") { fail Fault.Wrong("The connection to the worker stays open for the next person") }
     // Pages of others, also of another port, which the browser counts to the same site.
     answer_is("A form of another page", curl_port(w, own, "$cookie -X POST -d x -H 'Origin: ${w.ports.replace("*", "1-0190aaaaaaaa0000000001")}' -H 'Sec-Fetch-Site: same-site' '$own/'")?, "403")?
     answer_is("A picture of another page", curl_port(w, own, "$cookie -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: no-cors' '$own/seen'")?, "403")?
@@ -204,7 +204,7 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     b.click_for("ports.add", .Text("9-${SHELL_THREAD.replace("th_", "")}."))?
     // Nothing listens there, and the page says so.
     b.allow_status(502)
-    b.read("(document.querySelector('.port-row [data-c=\"port.address\"]').target = '', '')")?
+    b.read("(document.querySelector('.port-row [data-c=\"port.address\"]').target = '_self', '')")?
     b.click_for("port.address", .Text("Nothing listens on port 9"))?
     b.step("Stop forwarding, for one port and for a server")?
     b.open("${w.origin}/ports")?
