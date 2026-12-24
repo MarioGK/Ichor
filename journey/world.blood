@@ -659,10 +659,7 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { workers, spare, bots, brain, caddy, accounts, ending, api, database, made, .. } = move w
-    let World { workers, spare, bots, brain, caddy, accounts, api, database, made, .. } = move w
-    let World { workers, bots, brain, caddy, accounts, near, api, database, made, .. } = move w
-    let World { workers, spare, bots, brain, caddy, accounts, near, api, database, made, .. } = move w
+    let World { workers, spare, bots, brain, caddy, accounts, near, ending, api, database, made, .. } = move w
     stop(move accounts)
     stop(move near)
     stop(move workers)

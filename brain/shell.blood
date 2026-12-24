@@ -16,7 +16,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     // The field for messages is made by these, so they come before the first picture too.
     for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
     h.raw(NOTIFY_HEAD)
-    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "side.js", "files.js", "rewind.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "side.js", "files.js", "rewind.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 
