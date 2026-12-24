@@ -114,16 +114,20 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     render_activity(mut b, w, claude, prompt)?
 
     b.feature("Exit codes of the other programs")
-    b.step("A failed command of Antigravity shows its own exit code")?
-    let _ = render_ask(mut b, w, "antigravity/${w.model(.Antigravity)?}", "Run exactly this shell command once: echo third; exit 4   After it reply with only the word Done.")?
+    b.step("A failed command of Codex shows its own exit code")?
+    let _ = render_ask(mut b, w, "codex/${w.model(.Codex)?}", "Run exactly this shell command once: echo third; exit 4   After it reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("exit 4", "#turns .step .badge")?
     b.pick("item.command", "echo third", .Text("Exit code 4"))?
     b.gone("Command exited with code", ".step[open] .out")?
 
-    b.step("A failed command of OpenCode shows its own exit code")?
-    let _ = render_ask(mut b, w, "opencode/${w.model(.OpenCode)?}", "Run exactly this shell command once: echo fourth; exit 5   After it reply with only the word Done.")?
+    b.step("A failed command of Antigravity shows its own exit code")?
+    b.open("${w.origin}/fleet")?
+    if b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length)")? != "2" {
+        fail Fault.Missing("Antigravity is not signed in on both servers.")
+    }
+    let _ = render_ask(mut b, w, "antigravity/${w.model(.Antigravity)?}", "Run exactly this shell command once: echo fourth; exit 5   After it reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("exit 5", "#turns .step .badge")?
@@ -182,7 +186,7 @@ priv fn render_times(mut b: Browser, w: World, thread: str) needs { Drive } fail
     b.open(thread)?
     b.wait_for("the same time in 24 hours", "$times.length === 2 && $times.every(t => /^[0-9]{2}:[0-9]{2}$/.test(t))")?
     b.wait_for("a day that is not today is there too", "(() => { const e = document.querySelector('.msg-acts time'), was = e.dataset.at; e.dataset.at = String(Number(was) - 3 * 86400000); document.querySelector('#scroll').append(document.createElement('i')); return new Promise(r => setTimeout(() => r(/[A-Z][a-z]{2}/.test(e.innerText)), 200)) })()")?
-    render_look(mut b, w, "look.clock", "As usual in the language")?
+    render_look(mut b, w, "look.clock", "As usual")?
     b.proves("t3.message.time")
 }
 
@@ -221,7 +225,7 @@ priv fn render_choice(mut b: Browser, w: World, control: str, value: str) needs 
 
 /// Changes something on Settings, Appearance: a choice by its words, or a switch.
 priv fn render_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/settings/${if name == "look.clock" { "language" } else { "look" }}")?
+    b.open("${w.origin}/settings/look")?
     if option.is_empty() { b.click_for(name, .Sends("/settings/look/set"))? } else { b.choose(name, option)? }
     look_kept(mut b)?
     if name == "look.clock" { b.wait_for("the clock is the chosen one", "(document.documentElement.dataset.clock ?? '') === ${std.json.encode(if option.starts_with("12") { "12" } else if option.starts_with("24") { "24" } else { "" })}")? }

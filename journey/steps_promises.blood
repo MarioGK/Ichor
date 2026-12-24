@@ -29,7 +29,7 @@ pub fn promises_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let disk = try promise_disk(mut b, mut w)
     b.end_feature(move disk)
 
-    for provider in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+    for provider in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity] {
         b.feature("A message reaches a running turn of $provider")
         let steered = try promise_steer(mut b, w, provider)
         b.end_feature(move steered)

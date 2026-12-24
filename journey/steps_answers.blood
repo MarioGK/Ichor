@@ -251,8 +251,8 @@ priv fn answers_editor(mut b: Browser, w: World, model: str) needs { Drive } fai
 
 priv fn answers_open(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A turn that leaves steps open says how many, and goes on with them")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
-    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with update_steps. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
+    let model = "codex/${w.model(.Codex)?}"
+    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your tool update_plan, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with update_plan. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
     render_wait_end(mut b)?
     b.see("2 of 3 steps are open.", "#turns")?
     b.look("open-steps")?
@@ -299,7 +299,7 @@ priv fn answers_report(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.step("The results of workers come as one report, also after a failure, and the model sums them up")?
     let _ = render_ask(mut b, w, model, "Do exactly this. Call the tool delegate_task twice, both times with together true and the model $model. First with the title \"Pick pears\" and the task \"Reply only with the word PEAR.\" Then with the title \"Wait for plums\" and the task \"Run the shell command: sleep 600\". When a tool is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word STARTED. Later you get their results. Then write one sentence that begins with the word SUMMARY and says which of the two worked and which did not.")?
     queue_later(mut b, "STARTED", "#turns .it .md")?
-    open_panel(mut b, "subagents")?
+    b.click_for("team.show", .Page("panel=subagents"))?
     queue_later(mut b, "Wait for plums", "#team")?
     queue_until(mut b, "the first one is done", "!!document.querySelector('#team') && /Pick pears[^]*(Done|Finished|PEAR)/.test(document.querySelector('#team').innerText)")?
     b.gone("SUMMARY", "#turns .it .md")?

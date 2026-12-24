@@ -629,6 +629,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/usage", "threads.read")
         rule("POST /t/*/limit/now|ask|auto|cancel|use", "threads.write", "Changed how a thread continues after a limit")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
+        rule("POST /t/*/mission/*", "threads.write", "Started a Quest from a message")
         rule("POST /t/*/app/*/start", "threads.write", "Called an MCP app")
         rule("POST /t/*/app/*/info|close|context|message|result", "threads.write")
         rule("POST /t/*/tools/*/on|off|reset", "threads.write", "Changed tools for a thread")

@@ -122,8 +122,9 @@ priv fn links_menu(mut b: Browser, thread: str) needs { Drive } fails { Fault } 
     let url = b.opened_url.clone()
     if !url.contains("/raw/t/") { fail Fault.Wrong("The browser did not open the raw file") }
     close_panel(mut b)?
-    b.open(url)?
-    b.see("const kettle = 2", "body")?
+    // The raw response is sandboxed. Read it from the page that opened the tab.
+    let source = b.read("fetch(${quoted(url)}).then(r => r.ok ? r.text() : '')")?
+    if source != there { fail Fault.Wrong("The new tab did not serve the selected file") }
     b.proves("t3.markdown.link-menu")
 }
 
