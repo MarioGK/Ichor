@@ -2,7 +2,9 @@
 namespace brain
 
 pub fn World.quest_model_instructions(w: World, workspace: str) -> str needs { std.sys.Clock } {
-    "\n${w.task_model_words(workspace)}"
+    let words = w.task_model_words(workspace)
+    if w.model_rules(workspace).is_empty() { return "\n$words" }
+    "\n$words\nApply the workspace instructions to each Party role separately. In plan_mission set each task's role and exact model key. A Tester is a Party member; name the independent Judge separately."
 }
 
 /// A Leader can take an open Quest long after the God posted it. Use current availability.

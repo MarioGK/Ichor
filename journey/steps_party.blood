@@ -1,0 +1,57 @@
+/// The owner names the models only in settings. Check the Leader's plan and the actual turns.
+namespace journey
+
+pub fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Save the owner's routing instructions with both providers available")?
+    b.enter(w)?
+    let haiku = "claude/${w.model(.Claude)?}"
+    let helium = "antigravity/${w.model(.Antigravity)?}"
+    let rules = "Helium for tests, Haiku for everything else"
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are reporting", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    for name in ["Claude", "Antigravity"] {
+        if b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('$name') && e.querySelector('.dot.good')).length)")? != "2" { fail Fault.Missing("Both servers need a signed-in $name model.") }
+    }
+    workspace_model(mut b,w,haiku)?
+    b.fill("workspace-model.rules",rules)?
+    b.click_for("workspace-model.save",.Text("Workspace model settings saved."))?
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.rules")? != rules || b.value("workspace-model.model")? != haiku { fail Fault.Wrong("The workspace lost the routing instructions or God model.") }
+    b.step("The Leader plans a Builder, a Writer and a Tester using the saved instructions")?
+    b.patience_ms = 240_000
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name","Cartographer")?
+    b.fill("bot-new.purpose","Post each request promptly. Use scratch worktrees.")?
+    b.click_for("bot-new.save",.Page("/t/th_"))?
+    queue_quiet(mut b)?
+    b.wait_for("the approved God model", "document.querySelector('[data-model=\"$haiku\"]')")?
+    let words = "One small Quest: deliver a compass in a scratch worktree. Use three Party roles. Builder writes heading.txt with NORTH. Writer writes guide.txt with Read heading.txt. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."
+    b.fill("composer.text",words)?
+    b.click_for("composer.send",.Sends("/say"))?
+    b.see("heading.txt", ".quest-card")?
+    b.wait_for("three completed Party tasks", "document.querySelector('.quest-card')?.innerText.match(/[34] of [34] done/)")?
+    let m = guild_post(w,words)?
+    let turns: Vec<brain.Turn> = []
+    for raw in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(raw) ?? continue
+        if turn.state == .Finished && turn.started > 0 && !turn.host.is_empty() { turns.push(turn.clone()) }
+    }
+    let roles: Set<str> = Set.new()
+    for raw in w.documents("tasks")? {
+        let task = std.json.decode<brain.Task>(raw) ?? continue
+        if task.mission != m.id || task.integration || task.state == .Dropped { continue }
+        let role = std.text.lower(task.role)
+        let expected = if role == "tester" { helium.clone() } else { haiku.clone() }
+        let .Some(turn) = turns.find({ t => t.thread == task.thread }) else { fail Fault.Wrong("No finished worker turn for ${task.title}.") }
+        let actual = brain.model_key(turn.provider,turn.model)
+        b.say("${task.role} · Leader ${task.planner} chose ${task.model}; server ${turn.host} ran $actual in ${turn.id}.")
+        if task.planner != m.leader || task.model != expected || actual != expected || !task.verified || task.thread == task.check_thread { fail Fault.Wrong("${task.role} needed $expected and an independent check.") }
+        if !roles.insert(role.clone()) { fail Fault.Wrong("Duplicate role: $role") }
+        b.see("${task.role}: $actual", ".quest-card .quest-models")?
+    }
+    if !roles.contains("tester") || !roles.contains("builder") || !roles.contains("writer") { fail Fault.Wrong("Missing Tester, Builder or Writer in the Leader's plan.") }
+    b.look("party-models")?
+    b.proves("noe.quest.model-rules")
+    b.step("The Judge checks the combined result and the God accepts the delivery")?
+    b.see("Verified ·", ".quest-card .quest-proof")?
+}

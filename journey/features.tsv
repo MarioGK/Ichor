@@ -20,6 +20,7 @@ noe.quest.distribute	proven	Server placement	Independent tasks use available cap
 noe.quest.dependencies	proven	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
 noe.quest.concurrent	proven	Concurrent Quests	Three different Leaders have active Parties at once and the God continues the conversation.
 noe.quest.models	proven	Model selection	The Leader chooses an available task model, shown on the card and in Party details without a task model picker.
+noe.quest.model-rules	open	Models by role	The owner writes “Helium for tests, Haiku for everything else”. A Leader sends the Tester to Helium and the other Party members to Haiku, and the card names both.
 noe.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
 noe.quest.check	proven	Independent check	A separate Judge checks each Party member's evidence and records findings.
 noe.quest.retry	proven	Failed check	A failed check returns findings to the Party and requires new evidence before retrying.
