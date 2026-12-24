@@ -40,12 +40,12 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state } as Message : undefined
     }
     case "user": {
-      const { id, name, email, role, at, seen } = doc as Docs["user"]
-      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
+      const { id, name, email, role, at, seen, feast } = doc as Docs["user"]
+      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "", ...(id === s.me.id && feast !== undefined && { feast }) } as Docs["user"] : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, at } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, goal: "", round: 1, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      const { id, n, project, room, title, state, plan, at, ended } = doc as Docs["quest"]
+      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 1, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]

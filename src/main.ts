@@ -173,13 +173,20 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
   },
   "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
   typing(x, me) { rooms.typing(me, id(x.room)) },
+  feast(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    const feast = Math.max(old?.feast ?? 0, at)
+    if (old && old.feast === feast) return
+    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+  },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
 }
-const GUESTS = new Set(["say", "typing", "room.leave", "older"])
+const GUESTS = new Set(["say", "typing", "room.leave", "older", "feast"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 

@@ -58,13 +58,18 @@ const setTurn = (p: Project, room: string | undefined, run: Run | undefined, rea
 
 // --- What the God is told ---
 
-const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name ?? (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
+const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
 
 function quests(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
+  const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
-    .map(q => `${q.n}. ${q.title}: ${q.state}${q.why ? ` (${q.why.replace(/\s+/g, " ").slice(0, 200)})` : ""}`)
+    .map(q => {
+      const why = oneLine(q.why)
+      const plan = ["asking", "push?", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
+      return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${plan ? ` — ${plan}` : ""}`
+    })
 }
 
 function stateOf(p: Project, room: string | undefined, notes: Note[], files: string): prompts.GodState {
