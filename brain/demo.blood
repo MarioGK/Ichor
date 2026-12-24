@@ -1,6 +1,13 @@
 /// An isolated, read-only copy of the thread showcase. Never start the normal server in demo mode.
 namespace brain
 
+priv layer DemoClock(signals: std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        let got = std.sys.Signals.try_recv(signals) ?? .None
+        if got.is_some() { .Stop } else { .Continue }
+    }
+}
+
 priv layer DemoPages(config: Config): http.Exchange needs { std.sys.Fs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 1)?
@@ -42,7 +49,7 @@ pub fn demo(args: Vec<str>) -> u8 needs { std.sys.Host } {
         defer signals.close() ?? ()
         let url = "http://127.0.0.1:${config.port}/"
         std.sys.Stdio.write_out(if json { "{\"address\":\"$url\"}\n" } else { "$url\n" })?
-        provide { DemoPages(config), Clockwork(signals), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None } {
+        provide { DemoPages(config), DemoClock(signals), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None } {
             http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(100), drain_ms: 200 })?
         }
         0
