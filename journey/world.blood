@@ -931,6 +931,8 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
     }
     w.write("$role/token", token)?
     make_folder("${w.folder}/$role/data")?
+    // A new start begins a new log, and `only_cheap_models` reads the old one too.
+    w.write("$role-before.log", "${std.sys.Fs.read_text("${w.folder}/$role-before.log") ?? ""}${std.sys.Fs.read_text("${w.folder}/$role.log") ?? ""}")?
     for line in [
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }

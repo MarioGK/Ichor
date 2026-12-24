@@ -299,6 +299,8 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Other { .. } => { l.end.error = p.gone() }
     }
     l.close_usage()
+    // Which models really answered, also for a small text that is no turn and leaves no other trace on this server.
+    if !l.end.used.is_empty() { std.sys.Stdio.eprintln("Models that answered ${job.turn.id}: ${std.text.join(l.end.used.map({ u => u.model.replace("\n", " ") }), ", ")}") }
     remember_chat(job.data, p, l.end.session)
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }
     l.end
