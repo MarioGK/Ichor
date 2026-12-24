@@ -187,7 +187,7 @@
       const mark = byId('next-prompt'), turn = mark?.dataset.turn
       if (!turn || mark.dataset.words || wanted === turn || area.value || document.hidden || running()) return
       wanted = turn
-      post('/composer/next', { thread: form.dataset.thread }).then(a => a.text()).catch(() => {})
+      post('/composer/next', { thread: form.dataset.thread }).then(async a => { await a.text(); if (!a.ok) wanted = '' }).catch(() => { wanted = '' })
     }
     area.addEventListener('keydown', e => {
       const mark = hint()

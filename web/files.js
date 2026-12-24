@@ -125,7 +125,11 @@ function noeComposer(composer) {
     attach(e.target.files)
     e.target.value = ''
     // The next words, or Enter, belong to the message and not to the button.
-    if (matchMedia('(pointer: fine)').matches) composer.querySelector('[name=text]').focus({ preventScroll: true })
+    if (!matchMedia('(pointer: fine)').matches) return
+    const write = () => { if (!composer.contains(document.activeElement) || document.activeElement.localName !== 'noe-editor') composer.querySelector('[name=text]').focus({ preventScroll: true }) }
+    write()
+    // The dialog of the system gives the focus back to the button when it is gone.
+    setTimeout(() => { if (document.activeElement === document.body || document.activeElement?.closest('[data-c="composer.attach"]')) write() }, 150)
   }
   area.addEventListener('paste', e => {
     if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); return }

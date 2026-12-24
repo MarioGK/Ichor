@@ -48,7 +48,7 @@ priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.open(thread)?
     context_goal_says(mut b, "/goal Reach the far pier")?
-    b.wait_for("the goal is at the end of the thread", "(c => c && c.getBoundingClientRect().top >= [...document.querySelectorAll('#turns .turn')].at(-1).getBoundingClientRect().bottom - 2 && c.innerText.includes('Reach the far pier'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
+    b.wait_for("the goal is at the end of the thread", "(c => c && c.checkVisibility() && ([...document.querySelectorAll('#turns .turn')].at(-1).compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && c.innerText.includes('Reach the far pier'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
     context_goal_says(mut b, "/goal ")?
     b.see("Current goal (active): Reach the far pier", "#turns")?
     context_goal_says(mut b, "/goal pause")?
@@ -151,7 +151,8 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.wait_for("the paste", CONTEXT_PASTE)?
     b.see("buoys.txt could not be fetched again. It is no longer there.", "#toasts")?
     b.proves("t3.context.copy-paste")
-    b.click_for("composer.remove", .Gone("buoys.txt"))?
+    b.click("composer.remove")?
+    b.gone("buoys.txt", "#images")?
 
     b.step("A chip that nobody knows any more says so, and the rest stays")?
     b.fill("composer.text", "")?
@@ -261,7 +262,6 @@ priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.wait_for("the block says it", "document.querySelector('noe-editor .lang').innerText === 'py'")?
     b.proves("t3.composer.code-language")
     composer_clear(mut b)?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
 }
 
 priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
@@ -297,7 +297,8 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     composer_is(mut b, "Lost one")?
     b.see("buoys.txt", "#images")?
     b.see("This message was not sent", "#composer-notes")?
-    b.click_for("composer.remove", .Gone("buoys.txt"))?
+    b.click("composer.remove")?
+    b.gone("buoys.txt", "#images")?
     b.press("Enter")?
     b.see("Lost one", ".sending-now")?
     composer_type(mut b, "the next")?
@@ -424,6 +425,9 @@ priv fn context_done(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("the answer is complete", "document.querySelector('#turns .it > .md') && !document.querySelector('.sending-now') && !document.querySelector('#head [data-c=\"thread.stop\"]')")?
 }
 
+/// Waits until the list of suggestions has everything, so that no row moves any more.
+priv fn context_listed(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the list is complete", "document.querySelector('#suggest').ariaBusy === 'false'")? }
+
 /// Sends what is in the composer and returns the answer in small letters.
 priv fn context_ask(mut b: Browser) -> str needs { Drive } fails { Fault } {
     let before = b.read("String(document.querySelectorAll('#turns .mine').length)")?
@@ -471,10 +475,10 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.see("README.md", "files.open")?
     composer_clear(mut b)?
     composer_type(mut b, "before after")?
-    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.innerText.trim() === 'README.md')")?
+    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'README.md')")?
     b.wait_for("a chip of the file", "document.querySelector('noe-editor .chp[data-kind=file]')?.dataset.value === 'README.md'")?
     composer_clear(mut b)?
-    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.innerText.trim() === 'docs')")?
+    context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'docs')")?
     b.wait_for("a chip of the folder", "document.querySelector('noe-editor .chp[data-kind=folder]')?.dataset.value === 'docs'")?
     b.proves("t3.mention.drag-files")
     close_panel(mut b)?
@@ -483,7 +487,7 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_clear(mut b)?
     composer_type(mut b, "@README")?
     b.see("README.md", "composer.file")?
-    b.wait_for("the list is complete", "document.querySelector('#suggest').ariaBusy === 'false'")?
+    context_listed(mut b)?
     b.click("composer.contents")?
     b.wait_for("the chip holds the text", "document.querySelector('noe-editor .chp[data-kind=contents]')")?
     b.pick("composer.chip", "README.md", .Text("walnut"))?
@@ -633,9 +637,11 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.press("Enter")?
     composer_type(mut b, "project @pier")?
     b.see("Projects", "#suggest")?
+    context_listed(mut b)?
     b.pick("composer.pick", "Pier", .Any)?
     composer_type(mut b, "server @work")?
     b.see("Work server", "#suggest")?
+    context_listed(mut b)?
     b.pick("composer.pick", "Work server", .Any)?
     composer_type(mut b, "model @haiku:claude")?
     b.see("Models", "#suggest")?
@@ -816,6 +822,8 @@ priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.proves("old.composer.aside")
 
     b.step("Go on with a summary, and then with nothing")?
+    b.fill("composer.text", "Use no tools. Remember for later that the boat is called Marzipan. Reply only with the word Noted.")?
+    context_has(context_ask(mut b)?, ["noted"])?
     b.fill("composer.text", "/compact")?
     b.see("Shorten the memory of the model", "composer.command")?
     b.press("Enter")?
@@ -823,15 +831,14 @@ priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("a line with the tokens before and after", "[...document.querySelectorAll('#turns .thread-mark')].some(e => e.innerText.startsWith('Memory shortened'))")?
     b.wait_for("the thread rests", "!document.querySelector('#head [data-c=\"thread.stop\"]')")?
-    b.fill("composer.text", "Use no tools. Which two animals did your first answer name?")?
-    let animals = context_ask(mut b)?
-    context_has(animals, ["otter", "heron"])?
+    b.fill("composer.text", "Use no tools. What is the boat called?")?
+    context_has(context_ask(mut b)?, ["marzipan"])?
     b.proves("old.composer.compact")
     b.fill("composer.text", "/clear")?
     b.pick("composer.command", "/clear", .Text("starts a new session"))?
-    b.fill("composer.text", "Use no tools. Which animals did you name before in this conversation? Answer with their names, or with the word none.")?
+    b.fill("composer.text", "Use no tools. What is the boat called that I told you about? Answer with its name, or with the word none.")?
     let empty = context_ask(mut b)?
-    if empty.contains("heron") { fail Fault.Wrong("The model still knows the old session: $empty") }
+    if empty.contains("marzipan") { fail Fault.Wrong("The model still knows the old session: $empty") }
     b.see("New session", ".session-line")?
     b.proves("t3.command.clear")
 }

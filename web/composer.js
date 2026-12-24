@@ -558,15 +558,16 @@
         if (el.localName === 'select' && [...el.options].some(o => o.value === value)) el.value = value
         else if (el.type === 'checkbox') el.checked = value === 'on'
         else if (el.localName === 'input' && el.type === 'text') el.value = value
-        // The picker of models has hidden fields and hears of a change. A model that is gone stays out.
-        else if (el.type === 'hidden' && PICKED.includes(key) && el.value !== value && (key !== 'model' || [...form.querySelectorAll('[data-c="picker.row"]')].some(r => r.value === value))) {
+        // The picker of models has hidden fields and hears of a change. Without a draft the usual model counts, and one that
+        // is gone stays out.
+        else if (el.type === 'hidden' && drafted && PICKED.includes(key) && el.value !== value && (key !== 'model' || [...form.querySelectorAll('[data-c="picker.row"]')].some(r => r.value === value))) {
           el.value = value
           el.dispatchEvent(new Event('change', { bubbles: true }))
         }
       }
     }
-    const PICKED = ['model', 'effort'], picker = form.querySelector('#picker')
-    if (picker && more.options) picker.dataset.options = JSON.stringify(more.options)
+    const drafted = !!text || !!more.files?.length, PICKED = ['model', 'effort'], picker = form.querySelector('#picker')
+    if (picker && drafted && more.options) picker.dataset.options = JSON.stringify(more.options)
     applyFields(more.fields)
     const menu = new Menu(form)
     let typing = false
