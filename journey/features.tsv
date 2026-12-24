@@ -1172,7 +1172,7 @@ t3.ports.configured	proven	Addresses of scripts as servers	Preview addresses of 
 t3.ports.discover	proven	Find running dev servers	Ports that terminals and agents of a thread opened are found every 3 seconds, checked for a web page, and shown with program and who started them.
 t3.ports.forward	native	Forward a port to this computer	Any port of a host becomes localhost here, from the servers list or 'Forwarded ports' in the palette; open, copy address, stop.
 t3.ports.open	proven	Open a dev server with one click	Opens it in the browser tab of the thread.
-t3.ports.open-on-device	open	Open a dev server on the phone	'Open on this device' loads a localhost page natively on the phone through the tunnel.
+t3.ports.open-on-device	proven	Open a dev server on the phone	'Open on this device' loads a localhost page natively on the phone through the tunnel.
 t3.ports.stop	proven	Stop a dev server	'Stop' ends the program (macOS and Linux).
 t3.ports.tunnel	native	Page of a remote server at home speed	A tab opened for a remote machine loads on your computer, while requests to localhost go through a tunnel, so tools work locally. Can be switched off on the host.
 t3.pr-create.create	proven	Open a pull request from a thread	Commits if needed, pushes and opens the pull request against the base branch with generated or typed title and text; when one is open for the branch it is opened instead. Refused with a reason: no branch, detached HEAD, head is base, nothing pushed, unpushed commits, head moved.
