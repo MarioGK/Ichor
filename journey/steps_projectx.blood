@@ -731,6 +731,13 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Give a project its own model, and switch a provider off")?
     let model = px_live_model(w)?
     b.open("$tide/settings")?
+    // Some approved models expose no effort setting. Prefer one that can exercise both defaults.
+    for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
+        let .Ok(id) = try w.model(kind) else { continue }
+        let key = "$name/$id"
+        let levels = b.words_of("[...document.querySelector('[data-c=\"pwork.model\"]').options].find(o=>o.value===${quoted(key)} && !o.disabled)?.dataset.efforts ?? ''")?
+        if !levels.is_empty() { model = key; break }
+    }
     if b.value("pwork.model")? != model { b.choose("pwork.model", model)? }
     let effort = b.words_of("[...document.querySelector('[data-c=\"pwork.effort\"]').options].find(o=>o.value && !o.disabled)?.value ?? ''")?
     if !effort.is_empty() && b.value("pwork.effort")? != effort { b.choose("pwork.effort", effort)? }
