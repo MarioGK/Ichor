@@ -15,10 +15,8 @@ pub fn World.suite_of(w: World, t: Thread, p: Project) -> wire.Suite {
 
 /// How worktrees are made: the choice of the project or the workspace, and else what the file of the repository says.
 pub fn World.tree_choice(w: World, p: Project, name: str) -> str {
-    let own = w.pref_first([.Project(p.id.clone()), .Workspace(p.workspace.clone())], name, "")
-    let f = w.project_file(p.id)
-    let v = if !own.is_empty() { own } else if name == "git.modules" { f.modules } else { f.sparse }
-    if v == "all" { "" } else { v }
+    let v = w.setting_of(p.id, name)
+    if name == "git.modules" && v == "all" { "" } else { v }
 }
 
 /// The place of one repository of a thread. `path` is empty for the project itself.

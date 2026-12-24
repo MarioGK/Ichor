@@ -337,6 +337,18 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(boat)?
     b.wait_for("all fifty actions", "document.querySelectorAll('#project-facts [data-script]').length === 50")?
     for words in ["assets/sail.svg", "A new worktree", "sparse.txt", "Left out", "gear", "echo hello", "echo bye", "Sail 50"] { b.see(words, "#project-facts")? }
+    // Layer choices are drawn when the page opens, after the worker has returned the new file.
+    b.open(boat)?
+    if px_inherits(mut b, "git.modules")? != "Inherit: None" { fail Fault.Wrong("The submodule setting did not inherit the file") }
+    b.wait_for("the inherited pattern file", "document.querySelector('[data-c=\"setting.git-sparse\"]').placeholder === 'Inherit: sparse.txt'")?
+    px_set(mut b, "git.modules", "Top level only", "top")?
+    b.fill("setting.git-sparse", "only-source.txt")?
+    b.press("Tab")?
+    b.wait_for("a project override for sparse checkout", "document.querySelector('[data-setting=\"git.sparse\"]').dataset.saved === 'only-source.txt'")?
+    b.fill("setting.git-sparse", "")?
+    b.press("Tab")?
+    b.wait_for("inherit the sparse patterns again", "document.querySelector('[data-setting=\"git.sparse\"]').dataset.saved === ''")?
+    px_set(mut b, "git.modules", "Inherit: None", "")?
     b.click_for("project.back", .Page("/p/pr_"))?
     if b.value("composer.place")? != "tree" { fail Fault.Wrong("The file did not choose a worktree") }
     scripts.push("{\"name\":\"Extra\",\"command\":\"echo extra\"}")

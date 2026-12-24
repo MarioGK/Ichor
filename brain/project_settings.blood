@@ -14,6 +14,8 @@ pub fn layered() -> Vec<Layered> {
         Layered { name: "permission.mode", label: "Permission of new threads", hint: "What a thread may do without asking. Bots always have full permission.", usual: "full", options: [("ask", "Ask first"), ("edits", "Accept edits"), ("auto", "Automatic"), ("full", "Full permission")], host: false },
         Layered { name: "access.browser", label: "Agents may use the browser", hint: "Counts from the next message.", usual: "on", options: [("on", "Yes"), ("off", "No")] },
         Layered { name: "devices.agent", label: "Agents may use phones and simulators", hint: "Requires Devices in Settings, Simulators.", usual: "off", options: [("on", "Yes"), ("off", "No")] },
+        Layered { name: "git.modules", label: "Submodules in new worktrees", hint: "Choose which submodules to check out in project folders.", usual: "all", options: [("all", "Include nested submodules"), ("top", "Top level only"), ("off", "None")], file: "worktreeSubmodules" },
+        Layered { name: "git.sparse", label: "Sparse checkout patterns", hint: "Path in the repository. Clear it to inherit the setting.", usual: "", options: [], file: "worktreeSparsePatternsPath" },
     ]
 }
 
@@ -22,7 +24,18 @@ pub struct FromLayer { pub value: str, pub layer: str }
 
 priv fn World.file_value(w: World, project: str, name: str) -> str {
     if project.is_empty() { return "" }
-    match name { "project.place" => w.project_file(project).place, _ => "" }
+    match name {
+        "project.place" => w.project_file(project).place
+        "git.modules" => w.project_file(project).modules
+        "git.sparse" => w.project_file(project).sparse
+        _ => ""
+    }
+}
+
+pub fn Layered.accepts(l: Layered, value: str) -> bool {
+    if value.is_empty() { return true }
+    if l.name != "git.sparse" { return l.options.any({ o => o.0 == value }) }
+    value.len() <= 512 && !value.starts_with("/") && !value.starts_with("-") && !value.contains("\n") && !value.contains("\0") && !value.split("/").any({ x => x == ".." || std.text.lower(x) == ".git" })
 }
 
 pub fn World.layer_value(w: World, project: str, host: str, workspace: str, name: str, usual: str) -> FromLayer {
@@ -100,7 +113,9 @@ pub fn World.layered_rows(w: World, mut h: http.HtmlBuf, workspace: str, scope: 
         kit.open(mut h, "form", [("data-on:change__debounce.350ms", "@post('/settings/projects/set', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
         hidden(mut h, "for", id)
         hidden(mut h, "setting", l.name)
-        select(mut h, "setting.${l.name.replace(".", "-")}", "value", l.label, options, own)
+        if l.name == "git.sparse" {
+            kit.open(mut h, "input", [("name", "value"), ("data-c", "setting.git-sparse"), ("aria-label", l.label.clone()), ("maxlength", "512"), ("placeholder", options[0].1.clone()), ("value", own)])
+        } else { select(mut h, "setting.${l.name.replace(".", "-")}", "value", l.label, options, own) }
         kit.close(mut h, "form")
         kit.button(mut h, "setting.layers", "Where ${l.label} comes from", "layers", .Icon, .Menu("/menu/setting/${l.name}?for=$id"))
         kit.end(mut h)
@@ -202,7 +217,7 @@ pub fn World.projects_settings_act(mut w: World, q: Req) -> Reply needs { Change
             let .Some(l) = layered().filter { x => x.name == q.field("setting") }.get_cloned(0) else { return .Missing }
             let .Some(scope) = w.scope_of(q.workspace, q.field("for")) else { return .Missing }
             let value = q.field("value")
-            if !value.is_empty() && !l.options.any({ o => o.0 == value }) { return .Missing }
+            if !l.accepts(value) { return .Say("Choose a file inside the repository.") }
             // A server belongs to every workspace.
             if scope is .OneHost(_) && !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
             w.set_pref(scope.whose(q.workspace), l.name, value)

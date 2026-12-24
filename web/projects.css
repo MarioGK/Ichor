@@ -43,6 +43,7 @@
 .setting-row small { display: block; color: var(--faint); font-size: 12px; }
 .setting-row form { flex: none; }
 .setting-row select.quiet { width: 190px; max-width: 190px; }
+.work .setting-row form input[data-c="setting.git-sparse"] { width: 190px; max-width: 100%; }
 dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .setting-row { flex-wrap: wrap; } .setting-row .grow { flex: 1 0 100%; } .setting-row form { flex: 1; } .setting-row select.quiet { width: 100%; max-width: none; } }

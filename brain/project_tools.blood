@@ -141,9 +141,13 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     s.push("\n\nActions:")
     for x in w.actions_for(p.id) { s.push("\n- ${x.name}: ${x.command}") }
     s.push("\n\nSettings:")
+    for key in ["project.model", "project.effort", "project.spare-model"] {
+        let value = w.pref(.Project(p.id.clone()), key)
+        s.push("\n- $key = ${if value.is_empty() { "inherit" } else { value }}")
+    }
     for l in layered() {
         let v = w.layer_value(p.id, p.host, p.workspace, l.name, l.usual)
-        let options = l.options.map { o => o.0.clone() }
+        let options: Vec<str> = if l.name == "git.sparse" { ["path in repository"] } else { l.options.map { o => o.0.clone() } }
         s.push("\n- ${l.name} = ${if v.value.is_empty() { "usual" } else { v.value.clone() }}  (from ${match v.layer { "project" => "the project", "host" => "the server", "workspace" => "the workspace", "file" => "the file", _ => "Noe" }}; ${l.label}: ${std.text.join(options, ", ")})")
     }
     .Ok(s)
@@ -155,15 +159,33 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
     // Everything is checked before anything changes.
     for x in [a.pin.clone(), a.archive.clone()] { if !x.is_empty() && x != "on" && x != "off" { return .Err("pin and archive are on or off.") } }
     let chosen: Vec<(str, str)> = []
+    let model = w.pref(own, "project.model")
+    let effort = w.pref(own, "project.effort")
+    let changed_model = false
+    let changed_effort = false
     for s in a.settings {
         let cut = s.find("=") catch { _ => return .Err("Write settings as name=value.") }
         let (name, value) = (s[0..cut].trim().clone(), s[cut + 1..s.len()].trim().clone())
+        if name == "project.model" || name == "project.spare-model" {
+            if !value.is_empty() && w.model_named(p.workspace, value, p.id) is .Err(why) { return .Err(why.clone()) }
+            if name == "project.model" { model = value.clone(); changed_model = true }
+            chosen.push((name, value))
+            continue
+        }
+        if name == "project.effort" { effort = value.clone(); changed_effort = true; continue }
         let all = layered().filter { l => l.name == name }
         if all.is_empty() { return .Err("There is no setting $name. project_read names them.") }
         // A model may not give its own kind more than a person did.
         if name.starts_with("permission.") || name.starts_with("access.") || name == "devices.agent" { return .Err("Only a person can change $name.") }
-        if !value.is_empty() && !all[0].options.any({ o => o.0 == value }) { return .Err("$name cannot be $value.") }
+        if !all[0].accepts(value) { return .Err("$name cannot be $value.") }
         chosen.push((name, value))
+    }
+    if changed_model || changed_effort {
+        if !effort.is_empty() && (model.is_empty() || !w.efforts_of(p.workspace, model).contains(effort)) {
+            if changed_effort { return .Err("Choose an effort that the project model supports.") }
+            effort = ""
+        }
+        chosen.push(("project.effort", effort))
     }
     let scripts: Vec<wire.FileScript> = []
     if !a.scripts.trim().is_empty() {
@@ -177,7 +199,7 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
     if !a.name.trim().is_empty() { let to = short(one_line(a.name.trim()), 200); let _ = w.projects.edit(p.id, { mut x => x.name = to.clone() }); said.push("name") }
     for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
     if said.contains("project.fetch") || said.contains("project.pull") { w.reset_project_fetch(p.workspace, .OneProject(p.id.clone())) }
-    if !icon.is_empty() { w.set_pref(own, "icon", if icon == "auto" { "" } else { icon }); if icon.starts_with("file:") { w.ask_facts(p) }; said.push("icon") }
+    if !icon.is_empty() { w.set_pref(own, "icon", if icon == "auto" { "" } else { icon }); if icon.starts_with("file:") || icon == "auto" { w.ask_facts(p) }; w.touch("icon-now:${p.id}"); said.push("icon") }
     if !scripts.is_empty() { w.put_scripts(p, scripts); said.push("actions") }
     if !a.pin.is_empty() { w.set_pref(own, "side.pinned", if a.pin == "on" { "on" } else { "" }); said.push("pin") }
     if !a.archive.is_empty() { let on = a.archive == "on"; let _ = w.projects.edit(p.id, { mut x => x.archived = on }); said.push("archive") }
