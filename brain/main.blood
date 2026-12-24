@@ -142,6 +142,10 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }
         loaded.fleet.drain_minutes = std.num.min(std.num.parse_u64(setting("NOE_DRAIN_MINUTES", "")) ?? DRAIN_MINUTES, 100_000)
         loaded.web_files = config.files.clone()
+        let faces: Vec<str> = []
+        if std.sys.Fs.exists("${config.web}/leaders/small") ?? false { for entry in std.sys.Fs.list("${config.web}/leaders/small")? { faces.push(entry.name.clone()) } }
+        loaded.portraits = read_portraits(std.sys.Fs.read_text("${config.web}/leaders/index.tsv") ?? "", faces)
+        loaded.give_portraits()
         loaded.born = now()
         loaded.look.palette = read_palette(config.styles)
         loaded.look.calls_above = (std.num.parse_u64(setting("NOE_TIDY_ABOVE_KB", "1048576")) ?? 1_048_576) * 1024

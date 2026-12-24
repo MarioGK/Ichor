@@ -1,0 +1,295 @@
+/// What the card, the board and the pages know about a quest. It is made from `World.quest_state` and the tasks, each time
+/// something is drawn, so nothing here is stored.
+namespace brain
+
+/// Members get a name when they join, always the same one for the same task. No leader has one of these.
+priv const PARTY_NAMES: [str; 48] = [
+    "Ada", "Aiko", "Alma", "Amir", "Anouk", "Arlo", "Bram", "Cato", "Dara", "Edda", "Emil", "Enzo", "Esme", "Finn", "Gita", "Hugo",
+    "Ilse", "Ivo", "Jana", "Juno", "Kofi", "Lena", "Lio", "Luca", "Mara", "Milo", "Mina", "Nils", "Noor", "Okko", "Olga", "Omar",
+    "Pim", "Ravi", "Remy", "Rosa", "Runa", "Sven", "Suna", "Tariq", "Tess", "Thea", "Tuva", "Vera", "Wim", "Yara", "Yuki", "Zofia",
+]
+
+/// The names of everybody in a party, by the id of the task, and of the judge as "judge". The order is the number of a task,
+/// which never changes, so nobody gets another name later.
+priv fn party_names(quest: str, tasks: Vec<Task>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let taken: Set<str> = Set.new()
+    let keys: Vec<(u64, str)> = [(0, "judge")]
+    for t in tasks { keys.push((t.n + 1, t.id.clone())) }
+    keys.sort_by({ a, b => a.0.cmp(b.0) })
+    for k in keys {
+        let sum: u64 = 7
+        let mark = sha256("$quest:${k.1}")
+        for i in 0..8 { sum = sum * 31 + mark.byte(i).to_u64() }
+        let at = sum % 48
+        let tries: u64 = 0
+        while taken.contains(PARTY_NAMES[at]) && tries < 48 { at = (at + 1) % 48; tries += 1 }
+        let _ = taken.insert(PARTY_NAMES[at].clone())
+        out.insert(k.1.clone(), PARTY_NAMES[at].clone())
+    }
+    out
+}
+
+/// What a thread does this second, from the newest step of its turn. Nothing when no turn runs in it.
+pub fn World.guild_doing(w: World, thread: str) -> Option<(kit.Doing, str)> {
+    let t = w.threads.find(thread)?
+    let turn = w.turns.find(t.turn)?
+    if turn.state != .Running || turn.started == 0 { return .None }
+    let ids = w.by_thread.get_view(thread)?
+    let n = ids.len()
+    while n > 0 {
+        n -= 1
+        let .Some(i) = w.items.find(ids[n]) else { continue }
+        if i.turn != t.turn { break }
+        if i.author != .Model { continue }
+        let line = one_line(i.purpose).trim().clone()
+        if line.is_empty() && i.kind == .Tool { line = w.tool_sentence(i).0 }
+        if line.is_empty() && i.kind == .Edit && !i.files.is_empty() { line = "Writes ${last_name("/${i.files[0]}")}" }
+        let sign = match i.kind { .Command => kit.Doing.Runs, .Edit => kit.Doing.Builds, .Tool => kit.Doing.Reads, _ => kit.Doing.Thinks }
+        return .Some((sign, short(line, 100)))
+    }
+    .Some((.Thinks, ""))
+}
+
+priv fn quest_look(state: str) -> kit.QuestLook {
+    match state {
+        "forming" => .Forming, "running" => .Running, "trial" => .Trial, "delivered" => .Delivered, "stuck" => .Stuck, "waiting" => .Asks
+        "paused" => .Paused, "stopped" => .Stopped, _ => .Given
+    }
+}
+
+/// The member that works on a task. `page` leads to its thread, only for people who may see it.
+priv fn World.guild_worker(w: World, t: Task, name: str) -> kit.GuildMember {
+    let x = kit.GuildMember { name: name.clone(), role: if t.person { "Owner" } else if t.role.is_empty() { "Builder" } else { t.role.clone() }, task: t.title.clone() }
+    if w.agents.find(t.agent) is .Some(a) { x.name = a.name.clone(); x.picture = w.portrait_url(a.face) }
+    if x.picture.is_empty() && !t.person { x.picture = w.member_portrait(x.role, t.id) }
+    if w.threads.find(t.thread) is .Some(th) {
+        x.model = model_key(th.provider, th.model)
+        x.why = w.pref(.Thread(th.id.clone()), "quest.model.reason")
+        x.page = "/t/${th.id}"
+        if w.hosts.find(th.host) is .Some(s) { x.server = s.name.clone() }
+    }
+    x.doing = match t.state { .Done => .Done, .NeedsYou => .Stuck, .Running => .Waits, _ => .Waits }
+    x.line = match t.state {
+        .Done => "Finished ${t.title}", .Checking => "Waits for the judge", .NeedsYou => "Needs you: ${short(one_line(w.ask_line(t)), 140)}"
+        .Running => if t.heartbeat.is_empty() { t.title.clone() } else { one_line(t.heartbeat) }
+        .Waiting => if t.wait_note.is_empty() { "Waits" } else { short(one_line(t.wait_note), 140) }
+        _ => "Will do ${t.title}"
+    }
+    if t.state == .Running && w.guild_doing(t.thread) is .Some(now_at) {
+        x.doing = now_at.0
+        if !now_at.1.is_empty() { x.line = now_at.1.clone() }
+    }
+    x
+}
+
+/// Column 0 has the tasks that wait for nobody, and each next one what waits for the columns before it.
+priv fn waves_of(tasks: Vec<Task>) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for t in tasks { out.insert(t.id.clone(), 0) }
+    // A plan cannot go in circles, and with one step for each task even a wrong one ends.
+    for _ in tasks {
+        let moved = false
+        for t in tasks {
+            let at: u64 = 0
+            for id in t.after { if out.get_cloned(id) is .Some(n) { at = std.num.max(at, n + 1) } }
+            if t.integration { for o in tasks { if !o.integration { at = std.num.max(at, (out.get_cloned(o.id) ?? 0) + 1) } } }
+            if at != (out.get_cloned(t.id) ?? 0) && at < tasks.len() { out.insert(t.id.clone(), at); moved = true }
+        }
+        if !moved { break }
+    }
+    out
+}
+
+/// One line or a picture for each proof.
+priv fn guild_proof(e: Evidence) -> Option<kit.GuildProof> {
+    if e.kind == "commit" { return .None }
+    let link = if kit.safe_url(e.link) { e.link.clone() } else { "" }
+    let end = std.text.lower(link.split("?")[0])
+    let picture = if [".png", ".jpg", ".jpeg", ".webp", ".gif"].any({ x => end.ends_with(x) }) { link.clone() } else { "" }
+    .Some(kit.GuildProof { kind: e.kind.clone(), text: short(one_line(e.text).trim(), 180), link, picture })
+}
+
+/// For a row of the board `parts` is 0, for the card in the chat 1, and for the page 2. In a room nobody sees who works
+/// behind it.
+pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -> kit.GuildQuest needs { std.sys.Clock } {
+    let at = now()
+    let tasks = w.tasks_of(m.id)
+    tasks.retain({ t => t.state != .Dropped })
+    let s = w.quest_state(m.id) ?? return kit.GuildQuest { id: m.id.clone(), title: m.title.clone() }
+    let look = quest_look(s.state)
+    let q = kit.GuildQuest { id: m.id.clone(), title: m.title.clone(), look, done: s.done, total: s.total, asker: m.requester.clone() }
+    if !room { q.page = "/m/${m.id}" }
+    q.age = if m.ended > 0 { kit.ago(m.ended, at) } else { kit.duration(at - std.num.min(at, m.created)) }
+    let names = party_names(m.id, tasks)
+    let judge = names.get_cloned("judge") ?? "Judge"
+
+    // How far the ichor runs: the tasks that are done, and a part for each one that somebody works on.
+    let half: u64 = 0
+    for t in tasks { if t.state == .Running { half += 40 } else if t.state == .Checking { half += 75 } }
+    q.fill = match look { .Delivered => 100, .Given => 0, .Forming => 5, _ => if s.total == 0 { 4 } else { std.num.clamp((s.done * 100 + half) / s.total, 4, 94) } }
+
+    if m.large && !m.approved && m.state == .Running && look == .Asks {
+        for t in tasks { if !t.integration { q.plan.push(t.title.clone()) } }
+        q.ask = if room { "Waiting for the owner of the workspace" } else { "Read the plan and write “go”" }
+    } else if !room {
+        if !m.problem.is_empty() { q.ask = if parts == 2 { m.problem.clone() } else { short(m.problem, 240) } }
+        else { for t in tasks { if t.state == .NeedsYou { q.ask = short(one_line(w.ask_line(t)), 240); break } } }
+    }
+    if look == .Delivered {
+        q.report = if room { "Done, and checked by a judge who did not build it." } else if parts == 2 { m.report.clone() } else { short(m.report, 320) }
+        if parts == 0 { q.news = short(one_line(m.report), 120) }
+    }
+    if room {
+        for t in tasks { q.steps.push(kit.GuildStep { title: "", state: step_state(t) }) }
+        return q
+    }
+
+    // The leader.
+    let lead = kit.GuildMember { name: if s.leader.name.is_empty() || m.leader.is_empty() { "Leader" } else { s.leader.name.clone() }, role: "Leader", leader: true, picture: w.portrait_url(s.leader.face), level: s.leader.level, model: s.leader.model.clone(), why: s.leader.reason.clone(), page: "/t/${m.thread}" }
+    lead.line = match look {
+        .Forming => "Makes the plan and calls the party", .Given => "Begins soon", .Delivered => "Delivered the quest", .Stuck => "Needs help", .Paused => "Paused", .Stopped => "Stopped"
+        .Asks => "Waits for you", .Trial => "Waits for the judge", .Running => if m.offer.is_empty() { "Leads the party" } else { "Waits for the god to look at the delivery" }
+    }
+    lead.doing = match look { .Delivered => .Done, .Stuck | .Asks => .Stuck, .Paused | .Stopped => .Rests, _ => .Waits }
+    if w.guild_doing(m.thread) is .Some(now_at) {
+        lead.doing = now_at.0
+        if !now_at.1.is_empty() { lead.line = now_at.1.clone() }
+    }
+
+    // The party: one for each task, and one judge for all of them, who built nothing.
+    let judged = kit.GuildMember { name: judge.clone(), role: "Judge", line: "Tries to break what is ready", doing: .Waits, picture: w.member_portrait("judge scales verdict", m.id) }
+    let judges = false
+    let heard: u64 = 0
+    for t in tasks {
+        let name = names.get_cloned(t.id) ?? "Member"
+        let picture = judged.picture.clone()
+        if !t.integration {
+            let x = w.guild_worker(t, if t.person { "You" } else { name })
+            name = x.name.clone()
+            picture = x.picture.clone()
+            // The news is what somebody wrote or did last.
+            if x.doing.works() && (heard == 0 || t.heard > heard) { heard = std.num.max(1, t.heard); q.news = "${x.name}: ${x.line}" }
+            q.party.push(move x)
+        } else { name = judge.clone() }
+        let tried = if t.integration && t.check_thread.is_empty() { t.thread.clone() } else { t.check_thread.clone() }
+        if w.threads.find(tried) is .Some(th) {
+            judges = true
+            let now_at = w.guild_doing(tried)
+            if judged.page.is_empty() || now_at.is_some() {
+                judged.page = "/t/${th.id}"
+                judged.model = model_key(th.provider, th.model)
+                judged.why = w.pref(.Thread(th.id.clone()), "quest.model.reason")
+            }
+            if now_at is .Some(x) {
+                judged.doing = .Judges
+                judged.line = if x.1.is_empty() { "Tries to break ${t.title}" } else { x.1.clone() }
+            }
+        }
+        q.steps.push(kit.GuildStep { title: t.title.clone(), state: step_state(t), who: name, picture, page: "/m/${m.id}/list/${t.id}" })
+    }
+    if judges {
+        if judged.doing != .Judges && (look == .Delivered || s.done == s.total) { judged.doing = .Done; judged.line = "Tried everything, and it holds" }
+        q.party.push(judged.clone())
+    }
+    if judged.doing == .Judges && (look == .Trial || q.news.is_empty()) { q.news = "$judge: ${judged.line}" }
+    if q.news.is_empty() && look != .Delivered { q.news = if look == .Forming { "The Leader is making the plan" } else { "${lead.name}: ${lead.line}" } }
+    if !m.pushed_at.eq(0) && m.delivered.is_empty() && m.state == .Running && m.problem.is_empty() { q.news = "It is on the main branch. Waits until the new version runs" }
+    if look == .Stuck { for i in 0..q.steps.len() { if q.steps[i].state == "now" || q.steps[i].state == "open" { q.steps[i].state = "stuck"; break } } }
+    q.leader = .Some(move lead)
+    if parts == 0 { return q }
+
+    q.models = party_models(q.party)
+    if w.tasks.find(m.whole) is .Some(whole) { for e in whole.evidence { if guild_proof(e) is .Some(p) { q.proof.push(p) } } }
+    if look == .Delivered && q.proof.is_empty() { for t in tasks { for e in t.evidence { if guild_proof(e) is .Some(p) { q.proof.push(p) } } } }
+    if !m.delivered.is_empty() { q.proof.push(kit.GuildProof { kind: "commit", text: "Live on the main branch as ${short_commit(m.delivered)}" }) }
+    if parts == 2 { w.guild_details(mut q, m, tasks, names) }
+    q
+}
+
+priv fn step_state(t: Task) -> str { match t.state { .Done => "done", .Running => "now", .Checking => "trial", .NeedsYou => "stuck", _ => "open" } }
+
+/// "Party: claude/haiku, codex/gpt-6-luna. Judge: claude/haiku."
+priv fn party_models(party: Vec<kit.GuildMember>) -> str {
+    let work: Vec<str> = []
+    let judge = ""
+    for m in party {
+        if m.model.is_empty() { continue }
+        if m.role == "Judge" { judge = m.model.clone() } else if !work.contains(m.model) { work.push(m.model.clone()) }
+    }
+    let out: Vec<str> = []
+    if !work.is_empty() { out.push("Party: ${std.text.join(work, ", ")}") }
+    if !judge.is_empty() { out.push("Judge: $judge") }
+    std.text.join(out, ". ")
+}
+
+/// What only the page shows: the words of the owner, who waits for whom, the trials and the changed files.
+priv fn World.guild_details(w: World, mut q: kit.GuildQuest, m: Mission, tasks: Vec<Task>, names: Map<str, str>) needs { std.sys.Clock } {
+    let at = now()
+    let judge = names.get_cloned("judge") ?? "Judge"
+    // The notes keep the exact messages. Without them it is what the quest was started with.
+    for id in m.notes { if w.board.find(id) is .Some(e) { if !e.words.is_empty() { q.words.push((e.words.clone(), "${w.name_from(e.from)}, ${kit.ago(e.created, at)}")) } } }
+    if q.words.is_empty() { q.words.push((if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }, kit.ago(m.created, at))) }
+    q.done_when = m.done_when.clone()
+    q.commit = short_commit(m.delivered)
+    let waves = waves_of(tasks)
+    for i in 0..tasks.len() {
+        let t = tasks[i].clone()
+        if i >= q.steps.len() { break }
+        q.steps[i].wave = waves.get_cloned(t.id) ?? 0
+        for id in t.after { for o in tasks { if o.id == id && o.state != .Done { q.steps[i].after.push("“${o.title}”") } } }
+        q.steps[i].line = match t.state {
+            .Done => if t.rounds == 0 { "Held in the trial" } else { "Held in trial ${t.rounds + 1}" }
+            .Checking => "$judge tries to break it", .NeedsYou => "Needs you"
+            .Waiting => short(one_line(t.wait_note), 90)
+            .Running => if t.heartbeat.is_empty() { "" } else { short(one_line(t.heartbeat), 90) }
+            _ => ""
+        }
+        if t.integration && t.state == .Planned { q.steps[i].line = "When everything is ready" }
+    }
+    // Trials: what is tried now, what holds, and what was sent back.
+    for t in tasks {
+        if t.state == .Checking { q.trials.push(kit.GuildTrial { task: t.title.clone(), over: false, verdict: "Has to hold: ${t.done_when}", judge: judge.clone() }) }
+    }
+    for t in tasks {
+        if t.state != .Done || t.verdict.is_empty() { continue }
+        let x = kit.GuildTrial { task: t.title.clone(), verdict: t.verdict.clone(), judge: judge.clone(), when: if t.ended > 0 { kit.ago(t.ended, at) } else { "" } }
+        for e in t.evidence { if guild_proof(e) is .Some(p) { x.proof.push(p) } }
+        q.trials.push(move x)
+    }
+    let events = w.quest_events(m.id)
+    events.reverse()
+    for e in events {
+        if e.kind != "check" || !e.text.starts_with("Failed") { continue }
+        if w.tasks.find(e.task) is .Some(t) { q.trials.push(kit.GuildTrial { task: t.title.clone(), passed: false, verdict: e.text.clone(), judge: judge.clone(), when: kit.ago(e.at, at) }) }
+    }
+    w.guild_changes(mut q, tasks)
+}
+
+/// The files that the party changed, from the patches in its threads. A file that a command changed has only its name.
+priv const PATCH_MOST: u64 = 60_000
+priv fn World.guild_changes(w: World, mut q: kit.GuildQuest, tasks: Vec<Task>) {
+    let place: Map<str, u64> = Map.new()
+    let room: u64 = PATCH_MOST
+    for t in tasks {
+        if t.integration { continue }
+        let ids = w.by_thread.get_cloned(t.thread) ?? continue
+        for id in ids {
+            let .Some(i) = w.items.find(id) else { continue }
+            if i.kind != .Edit || i.failed || i.files.is_empty() { continue }
+            let path = i.files[0].clone()
+            let n = place.get_cloned(path) ?? q.changes.len()
+            if n == q.changes.len() { place.insert(path.clone(), n); q.changes.push(kit.GuildChange { path }) }
+            for line in i.output.split("\n") {
+                if line.starts_with("+") && !line.starts_with("+++") { q.changes[n].plus += 1 }
+                if line.starts_with("-") && !line.starts_with("---") { q.changes[n].minus += 1 }
+            }
+            if i.output.len() <= room { room -= i.output.len(); q.changes[n].patch.push("${i.output}\n") }
+        }
+        if w.threads.find(t.thread) is .Some(th) {
+            for id in w.turn_ids(th.id) { if w.turns.find(id) is .Some(turn) { for file in turn.files {
+                if !place.contains(file) { place.insert(file.clone(), q.changes.len()); q.changes.push(kit.GuildChange { path: file.clone() }) }
+            } } }
+        }
+    }
+}

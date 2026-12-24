@@ -140,6 +140,7 @@ priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<s
         id: id.clone(), bot: bot.clone(), name: short(one_line(a.name.trim()), 60), instructions: a.instructions.trim().clone(),
         provider: model.0.clone(), model: model.1.clone(), created: now(),
     })
+    w.give_portraits()
     w.touch("bot-agents:$bot")
     w.touch("side")
     .Ok("Created Leader $id. To assign a Quest directly, use this ID as leader in post_quest.")

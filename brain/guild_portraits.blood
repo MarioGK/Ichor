@@ -1,0 +1,109 @@
+/// The painted portraits of leaders and members. They lie in `web/leaders`, with a list of what each one fits. A leader gets
+/// one when it joins and keeps it, and no two leaders of this Noe have the same. The owner can choose another one.
+namespace brain
+
+/// A line of `web/leaders/index.tsv`. `id` is the three digits of the file.
+pub struct Portrait { pub id: str, pub small: bool = false, pub kind: str = "", pub words: str = "", pub accent: str = "", pub about: str = "" }
+
+/// `small` has the names of the files that show the face alone.
+pub fn read_portraits(text: str, small: Vec<str>) -> Vec<Portrait> {
+    let out: Vec<Portrait> = []
+    for line in text.replace("\r", "").split("\n") {
+        let cells = line.split("\t")
+        if cells.len() < 3 || !is_portrait(cells[0].trim()) { continue }
+        out.push(Portrait { id: cells[0].trim().clone(), small: small.contains("${cells[0].trim()}.webp"), kind: std.text.lower(cells[1].trim()), words: std.text.lower(cells[2].trim()), accent: (cells.get_cloned(3) ?? "").trim().clone(), about: (cells.get_cloned(4) ?? "").trim().clone() })
+    }
+    out
+}
+
+/// Three digits. Leaders from before have their own id there.
+priv fn is_portrait(face: str) -> bool {
+    if face.len() != 3 { return false }
+    for i in 0..3 { if face.byte(i) < '0' || face.byte(i) > '9' { return false } }
+    true
+}
+
+/// The address of a portrait, or nothing when there is none. `whole` is for the large places, otherwise it is the face.
+pub fn World.portrait_url(w: World, face: str, whole: bool = false) -> str {
+    let .Some(at) = w.portraits.find_index({ p => p.id == face }) else { return "" }
+    file_address(if !whole && w.portraits[at].small { "leaders/small/$face.webp" } else { "leaders/$face.webp" }, w.web_files)
+}
+
+/// The best one for some words that `free` allows. The same words choose the same one, and `key` decides between equals.
+priv fn World.portrait_for(w: World, words: str, key: str, free: (Portrait) -> bool) -> str {
+    let text = " ${std.text.lower(words)} "
+    let best = ""
+    let most: u64 = 0
+    for p in w.portraits {
+        if !free(p) { continue }
+        let fit: u64 = 1
+        for word in p.words.replace(",", " ").replace(";", " ").split(" ") { if word.len() >= 4 && text.contains(word) { fit += 1 } }
+        // A number from both, so that leaders without a special role do not all look alike.
+        let mark = sha256("$key:${p.id}")
+        let score = fit * 1000 + mark.byte(0).to_u64() + mark.byte(1).to_u64()
+        if score > most { most = score; best = p.id.clone() }
+    }
+    best
+}
+
+/// For everybody who leads and has none yet: after new portraits came, and when a leader joins.
+pub fn World.give_portraits(mut w: World) needs { Change } {
+    if w.portraits.is_empty() { return }
+    let used: Set<str> = Set.new()
+    let without: Vec<Agent> = []
+    for a in w.agents.rows.values() { if is_portrait(a.face) { let _ = used.insert(a.face.clone()) } else { without.push(a.clone()) } }
+    for a in without {
+        let words = "${a.name} ${a.instructions} ${std.text.join(a.skills, " ")}"
+        let face = w.portrait_for(words, a.id, { p => !used.contains(p.id) && !p.kind.contains("member") })
+        // More leaders than portraits: the initial stays, two never look the same.
+        if face.is_empty() { return }
+        let _ = used.insert(face.clone())
+        let _ = w.agents.edit(a.id, { mut x => x.face = face.clone() })
+        w.touch("bot-agents:${a.bot}")
+    }
+}
+
+/// The portrait of a member for its quest. It is not stored: the same task always gets the same one.
+pub fn World.member_portrait(w: World, role: str, key: str) -> str {
+    let own = w.portraits.any({ p => p.kind.contains("member") })
+    let taken: Set<str> = Set.new()
+    if !own { w.agents.rows.for_each({ _, a => let _ = taken.insert(a.face.clone()) }) }
+    w.portrait_url(w.portrait_for(role, key, { p => if own { p.kind.contains("member") } else { !taken.contains(p.id) } }))
+}
+
+/// All portraits, to choose another one for a leader.
+pub fn World.portrait_page(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
+    let of: Map<str, str> = Map.new()
+    for x in w.agents.rows.values() { if x.id != a.id { of.insert(x.face.clone(), x.name.clone()) } }
+    kit.div(mut h, "stack g-choose")
+    kit.div(mut h, "line")
+    kit.guild_person(mut h, a.name, w.portrait_url(a.face), "The portrait of ${a.name}", .Rests, true, "large")
+    kit.elem(mut h, "h2", [("class", "grow")], "A portrait for ${a.name}")
+    kit.button(mut h, "portrait.back", "Back to the team", "", .Plain, .Go("/b/${b.id}/agents"))
+    kit.end(mut h)
+    if w.portraits.is_empty() { kit.empty(mut h, "No portraits yet", "They come with the next version of Ichor. Until then the initial stands there.") }
+    h.raw("<ul class=\"g-portraits\">")
+    for p in w.portraits {
+        if p.kind.contains("member") { continue }
+        h.raw("<li>")
+        let owner = of.get_cloned(p.id) ?? ""
+        let label = if !owner.is_empty() { "Belongs to $owner" } else if p.about.is_empty() { "Portrait ${p.id}" } else { p.about.clone() }
+        let attrs: Vec<(str, str)> = [("type", "button"), ("data-c", "portrait.choose"), ("title", label.clone()), ("aria-label", label), ("aria-pressed", if p.id == a.face { "true" } else { "false" }), ("data-on:click", "@post('/b/${b.id}/agents/${a.id}/portrait/${p.id}')")]
+        if !owner.is_empty() { attrs.push(("disabled", "")) }
+        kit.open(mut h, "button", attrs)
+        kit.open(mut h, "img", [("src", w.portrait_url(p.id, true)), ("alt", ""), ("loading", "lazy"), ("decoding", "async"), ("width", "96"), ("height", "96")])
+        kit.close(mut h, "button")
+        h.raw("</li>")
+    }
+    h.raw("</ul>")
+    kit.end(mut h)
+}
+
+pub fn World.choose_portrait(mut w: World, a: Agent, face: str) -> Reply needs { Change } {
+    if w.portrait_url(face).is_empty() { return .Missing }
+    if w.agents.rows.values().any({ x => x.id != a.id && x.face == face }) { return .Say("Another leader has this portrait.") }
+    let _ = w.agents.edit(a.id, { mut x => x.face = face.clone() })
+    w.touch("bot-agents:${a.bot}")
+    w.missions.rows.for_each({ _, m => if m.leader == a.id { w.touch("gcard:${m.id}") } })
+    .Go("/b/${a.bot}/agents")
+}

@@ -230,6 +230,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.phone_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.access_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_guest_part(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_guild_part(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_forge_part(kind, id) is .Some(d) { return .Some(d) }
@@ -352,6 +353,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }
     }
+    if topic.starts_with("board:") { return [topic.clone()] }
     let parts = w.care_parts(topic)
     parts.append_move(w.mission_parts(topic))
     parts

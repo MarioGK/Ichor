@@ -145,6 +145,8 @@ pub struct World {
     pub traces: OpsTraces = OpsTraces {},
     /// The version of the files of the page. See `assets.blood`.
     pub web_files: str = "",
+    /// See `guild_portraits.blood`.
+    pub portraits: Vec<Portrait> = [],
     /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.
     pub born: u64 = 0,
     pub sent: u64 = 0,
@@ -492,8 +494,10 @@ pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
         w.touch("turns:${item.thread}")
     }
     if fresh { index_item(mut w, item.thread, item.id) }
+    let thread = item.thread.clone()
     w.search.keep(item)
     w.items.put(move item)
+    w.guild_moved(thread)
 }
 
 /// Whether the last items of a thread belong to this turn. New items always join the newest turn.

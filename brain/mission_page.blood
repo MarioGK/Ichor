@@ -46,6 +46,7 @@ pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     match q.at(1) {
         "" => .Some(w.missions_page(q))
         "tavern" => .Some(w.tavern_page(q))
+        "board" => .Some(w.board_page(q))
         "playbooks" => if q.at(2).is_empty() { .Some(w.playbooks_page(q)) } else { w.playbook_page(q.at(2)) }
         _ => w.one_mission_page(q)
     }
@@ -55,7 +56,7 @@ pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
 pub fn World.mission_parts(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("tavern:") { return [topic.clone()] }
     if topic.starts_with("mtask:") { return [topic.clone()] }
-    for kind in ["mhead:", "mmap:", "mlist:", "mtime:", "mthreads:"] { if topic.starts_with(kind) { return [topic.clone()] } }
+    for kind in ["mquest:", "mhead:", "mmap:", "mlist:", "mtime:", "mthreads:"] { if topic.starts_with(kind) { return [topic.clone()] } }
     []
 }
 
@@ -65,6 +66,7 @@ pub fn World.draw_mission_part(w: World, kind: str, id: str) -> Option<Drawn> ne
     if !kind.starts_with("m") { return .None }
     let m = w.missions.rows.get_cloned(id)?
     let html = match kind {
+        "mquest" => w.draw_quest(m)
         "mhead" => w.draw_mission_head(m), "mmap" => w.draw_map(m), "mlist" => w.draw_mission_list(m)
         "mtime" => w.draw_timeline(m), "mthreads" => w.draw_mission_threads(m)
         _ => return .None
@@ -78,6 +80,7 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(32_768)
     bar(mut h, "Quests")
     kit.button(mut h, "missions.tavern", "Tavern", "", .Plain, .Go("/m/tavern"))
+    kit.button(mut h, "missions.board", "Board", "map", .Plain, .Go("/m/board"))
     kit.button(mut h, "missions.playbooks", "Playbooks", "file", .Plain, .Go("/m/playbooks"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
@@ -168,7 +171,7 @@ priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list
 }
 
 /// The question of a task, or why it needs somebody.
-priv fn World.ask_line(w: World, t: Task) -> str {
+pub fn World.ask_line(w: World, t: Task) -> str {
     if w.asks.find(t.ask) is .Some(a) { return a.question.clone() }
     "${t.title}: ${t.wait_note}"
 }
@@ -248,25 +251,28 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
     let m = w.missions.rows.get_cloned(q.at(1))?
     let id = m.id.clone()
     let asked = q.at(2)
-    let view = if asked.is_empty() { "map" } else { asked.clone() }
-    if view != "map" && view != "list" && view != "timeline" && view != "threads" { return .None }
+    let view = if asked.is_empty() { "quest" } else { asked.clone() }
+    if view != "quest" && view != "map" && view != "list" && view != "timeline" && view != "threads" { return .None }
     let open = w.tasks.rows.get_cloned(q.at(3))
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_mission_head(m))
-    kit.div(mut h, if asked.is_empty() { "mission-tabs auto" } else { "mission-tabs" })
-    kit.tabs(mut h, "mission", [("Map", "/m/$id/map"), ("List", "/m/$id/list"), ("Timeline", "/m/$id/timeline"), ("Threads", "/m/$id/threads")], match view { "map" => "Map", "list" => "List", "timeline" => "Timeline", _ => "Threads" })
+    kit.div(mut h, "mission-tabs")
+    kit.tabs(mut h, "mission", [("Quest", "/m/$id"), ("Map", "/m/$id/map"), ("List", "/m/$id/list"), ("Timeline", "/m/$id/timeline"), ("Threads", "/m/$id/threads")], match view { "quest" => "Quest", "map" => "Map", "list" => "List", "timeline" => "Timeline", _ => "Threads" })
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "mission.take", "Add a thread", "chat", .Ghost, .Show("take-thread"))
     kit.button(mut h, "mission.add", "Add task", "plus", .Plain, .Show("add-task"))
     kit.end(mut h)
-    // A phone gets the list, unless the person asked for the map.
-    kit.div(mut h, if asked.is_empty() { "scroll mission auto" } else { "scroll mission" })
+    kit.div(mut h, "scroll mission")
     let on: Vec<str> = ["mhead:$id"]
+    if view == "quest" {
+        h.safe(w.draw_quest(m))
+        on.push("mquest:$id")
+    }
     if view == "map" {
         h.safe(w.draw_map(m))
         on.push("mmap:$id")
     }
-    if view == "list" || asked.is_empty() {
+    if view == "list" {
         h.safe(w.draw_mission_list(m))
         on.push("mlist:$id")
     }

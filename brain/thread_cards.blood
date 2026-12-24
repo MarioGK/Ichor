@@ -5,18 +5,6 @@ namespace brain
 pub fn World.draw_cards(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "cards"), ("class", "stack thread-cards")])
-    if w.at_board(t) {
-        let entries = w.board_for(t.bot)
-        if !entries.is_empty() {
-            kit.open(mut h, "details", [("class", "thread-card"), ("id", "open-board")])
-            kit.elem(mut h, "summary", [], "Board · ${entries.len()} open")
-            for e in entries {
-                let label = if e.state == "open" { e.words.clone() } else { e.title.clone() }
-                kit.elem(mut h, "p", [("data-entry", e.id.clone())], "${e.state}: $label")
-            }
-            kit.close(mut h, "details")
-        }
-    }
     w.taken_card(mut h, t)
     w.goal_card(mut h, t)
     w.setup_card(mut h, t)

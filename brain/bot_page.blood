@@ -48,7 +48,8 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
             if q.at(3).is_empty() {
                 on.push("bot-agents:${b.id}")
                 h.safe(w.draw_bot_agents(b))
-            } else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
+            } else if q.at(4) == "portrait" { w.portrait_page(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
+            else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
         }
         "Settings" => w.bot_settings(mut h, b)
         "Rules" => {
@@ -250,27 +251,10 @@ pub fn list_row(mut h: http.HtmlBuf, control: str, url: str, tone: kit.Tone, wor
 priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bot-agents"), ("class", "stack")])
-    let count: u64 = 0
-    for a in w.agents.rows.values() {
-        if a.bot != b.id || a.archived { continue }
-        count += 1
-        kit.card(mut h, "", "")
-        kit.div(mut h, "line")
-        kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], a.name)
-        kit.badge(mut h, .Idle, if a.model.is_empty() { "Model of the bot" } else { model_key(a.provider, a.model) })
-        kit.button(mut h, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
-        kit.end(mut h)
-        kit.say(mut h, "muted two-lines", short(one_line(a.instructions), 400))
-        cost_line(mut h, w.cost_sum(b.id, a.id, ""))
-        let open = w.newest(b.id, a.id, "*", 6)
-        if !open.is_empty() {
-            kit.div(mut h, "list")
-            for t in open { list_row(mut h, "agent.thread", "/t/${t.id}", tone_of(t), word_of(t), t.title, kit.ago(t.updated, now())) }
-            kit.end(mut h)
-        }
-        kit.end(mut h)
-    }
-    if count == 0 { kit.empty(mut h, "No agents yet", "${b.name} creates agents when a kind of work comes back. You can also make one.") }
+    let team: Vec<Agent> = []
+    for a in w.agents.rows.values() { if a.bot == b.id && !a.archived { team.push(a.clone()) } }
+    if !team.is_empty() { w.draw_team_of(mut h, b, team) }
+    if team.is_empty() { kit.empty(mut h, "No leaders yet", "The first one joins with the first quest. You can also make one.") }
     let away: Vec<Agent> = []
     for a in w.agents.rows.values() { if a.bot == b.id && a.archived { away.push(a.clone()) } }
     if !away.is_empty() {

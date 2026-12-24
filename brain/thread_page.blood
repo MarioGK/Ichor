@@ -193,6 +193,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     message_menu(mut h)
     let on: Vec<str> = ["thread:$id"]
     if w.is_room(id) { on.push("here:$id") }
+    if w.at_board(t) { w.board_beside(mut h, t.bot); on.push("board:${t.bot}") }
     .Some(Page { title: t.title.clone(), on, main: h.finish() })
 }
 
@@ -250,7 +251,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         h.raw("<span class=\"open-side\">")
         kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
         h.raw("</span>")
-        w.picture(mut h, .Bot(t.bot.clone()), "large")
+        w.draw_god(mut h, t.bot, "small")
         kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], t.title)
     } else { bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" }) }
     w.title_said(mut h, t.id)
@@ -273,6 +274,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     // Stop also ends what works for this thread while its own turn is over.
     if !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0 { kit.button(mut h, "thread.stop", if w.stopping(t) == .Now { "Stopping" } else { "Stop" }, "stop", .Plain, .Post("/t/${t.id}/stop")) }
     w.action_buttons(mut h, t)
+    if w.at_board(t) { w.board_button(mut h, t.bot) }
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
     kit.end(mut h)
     w.action_menu(mut h, t)

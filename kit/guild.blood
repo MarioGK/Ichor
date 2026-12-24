@@ -23,6 +23,8 @@ pub fn QuestLook.key(q: QuestLook) -> str {
 
 pub struct GuildMember {
     pub name: str,
+    /// The address of the portrait. Without one the initial stands there.
+    pub picture: str = "",
     pub role: str = "",
     pub leader: bool = false,
     pub doing: Doing = Doing.Rests,
@@ -52,6 +54,7 @@ pub struct GuildStep {
     /// The names of the tasks that this one waits for.
     pub after: Vec<str> = [],
     pub who: str = "",
+    pub picture: str = "",
     pub line: str = "",
     /// Where the task has its details.
     pub page: str = "",
@@ -125,7 +128,14 @@ pub fn guild_way(mut h: http.HtmlBuf, nodes: Vec<str>, fill: u64, look: QuestLoo
             h.raw("<i data-state=\"${nodes[i]}\" style=\"left:$at\"></i>")
         }
     }
-    h.raw("<b><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"m4 8.400 2.700 2.700L12 5.400\"/></svg></b></div>")
+    guild_seal(mut h)
+    h.raw("</div>")
+}
+
+/// The seal at the end of the way, in the shape of the brand: two blades that hold a bloom. The bloom opens when the quest is
+/// delivered.
+pub fn guild_seal(mut h: http.HtmlBuf) {
+    h.raw("<b><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path class=\"blade\" d=\"M10.6 2.6C4.4 6.200 2.400 12 3.400 17.400c.8 4.200 3.600 7 7 8.200l1.600-.2c1.800.6 3 2 3.600 4.800v-3.800c-.7-2-2-3.400-3.800-4.200l-.5-.2.1-1.200c-2-1-3.300-2.600-3.600-4.600l.4-.3c-1.700-3.600-1.200-8.400 2.400-13.300z\"/><path class=\"blade\" d=\"M21.400 2.600c6.200 3.600 8.200 9.400 7.200 14.800-.8 4.200-3.600 7-7 8.200l-1.600-.2c-1.800.6-3 2-3.600 4.800v-3.800c.7-2 2-3.400 3.800-4.200l.5-.2-.1-1.200c2-1 3.300-2.600 3.600-4.600l-.4-.3c1.700-3.600 1.200-8.400-2.400-13.300z\"/><path class=\"bloom\" d=\"M16 5.200c2.300 3.200 3 5.900 2.500 8.300 1.200-1.700 2.200-3 3.300-4.600.8 3.700-.5 7.400-3.900 9.200L16 21.400l-1.900-3.300c-3.400-1.800-4.700-5.500-3.900-9.200 1.100 1.600 2.100 2.900 3.300 4.600-.5-2.400.2-5.100 2.500-8.300z\"/></svg></b>")
 }
 
 priv fn way_layer(mut h: http.HtmlBuf, name: str, d: str) {
@@ -150,7 +160,7 @@ priv fn guild_state(mut h: http.HtmlBuf, q: GuildQuest, id: str) { elem(mut h, "
 pub fn guild_party(mut h: http.HtmlBuf, q: GuildQuest, most: u64) {
     if q.leader.is_none() && q.party.is_empty() { return }
     open(mut h, "span", [("class", "g-party")])
-    if q.leader is .Some(l) { guild_person(mut h, l.name, "${l.name}, leader, level ${l.level}. ${if l.line.is_empty() { l.doing.words() } else { l.line }}", l.doing, true) }
+    if q.leader is .Some(l) { guild_person(mut h, l.name, l.picture, "${l.name}, leader, level ${l.level}. ${if l.line.is_empty() { l.doing.words() } else { l.line }}", l.doing, true) }
     // With more than fit, those who work right now are seen.
     let shown = q.party.clone()
     if shown.len() > most {
@@ -159,7 +169,7 @@ pub fn guild_party(mut h: http.HtmlBuf, q: GuildQuest, most: u64) {
     }
     for i in 0..std.num.min(most, shown.len()) {
         let m = shown[i].clone()
-        guild_person(mut h, m.name, "${m.name}, ${m.role}. ${if m.line.is_empty() { m.doing.words() } else { m.line }}", m.doing)
+        guild_person(mut h, m.name, m.picture, "${m.name}, ${m.role}. ${if m.line.is_empty() { m.doing.words() } else { m.line }}", m.doing)
     }
     if q.party.len() > most { elem(mut h, "span", [("class", "g-more")], "+${q.party.len() - most}") }
     h.raw("</span>")
@@ -304,7 +314,7 @@ priv fn guild_lane(mut h: http.HtmlBuf, title: str, key: str, quests: Vec<GuildQ
 priv fn guild_row(mut h: http.HtmlBuf, q: GuildQuest) {
     h.raw("<li>")
     open(mut h, "a", [("class", "g-row"), ("data-look", q.look.key()), ("data-c", "board.quest"), ("href", q.page.clone())])
-    if q.leader is .Some(l) { guild_person(mut h, l.name, "${l.name}, leader", l.doing, true) } else { h.raw("<span class=\"g-person none\"></span>") }
+    if q.leader is .Some(l) { guild_person(mut h, l.name, l.picture, "${l.name}, leader", l.doing, true) } else { h.raw("<span class=\"g-person none\"></span>") }
     h.raw("<span>")
     elem(mut h, "strong", [], q.title)
     let line = if !q.ask.is_empty() { q.ask.clone() } else if !q.news.is_empty() { q.news.clone() } else { q.look.words() }
@@ -428,7 +438,7 @@ priv fn guild_map(mut h: http.HtmlBuf, q: GuildQuest) {
         for s in q.steps {
             if s.wave != k { continue }
             open(mut h, "div", [("class", "g-step"), ("data-state", s.state.clone())])
-            if !s.who.is_empty() { guild_person(mut h, s.who, s.who, match s.state { "done" => .Done, "now" => .Builds, "trial" => .Judges, "stuck" => .Stuck, _ => .Waits }, false) }
+            if !s.who.is_empty() { guild_person(mut h, s.who, s.picture, s.who, match s.state { "done" => .Done, "now" => .Builds, "trial" => .Judges, "stuck" => .Stuck, _ => .Waits }, false) }
             h.raw("<span>")
             if s.page.is_empty() { elem(mut h, "strong", [], s.title) }
             else {
@@ -449,7 +459,7 @@ priv fn guild_map(mut h: http.HtmlBuf, q: GuildQuest) {
 
 priv fn crew_row(mut h: http.HtmlBuf, m: GuildMember) {
     h.raw("<li>")
-    guild_person(mut h, m.name, m.doing.words(), m.doing, m.leader, "large")
+    guild_person(mut h, m.name, m.picture, m.doing.words(), m.doing, m.leader, "large")
     h.raw("<span class=\"g-who\">")
     elem(mut h, "strong", [], m.name)
     elem(mut h, "small", [], if m.leader { "Leader" } else { m.role })
@@ -479,14 +489,14 @@ priv fn trial_row(mut h: http.HtmlBuf, t: GuildTrial) {
 
 // --- The team ---
 
-/// `more` adds what only the real page has, such as the button to change somebody.
-pub fn guild_team(mut h: http.HtmlBuf, leaders: Vec<GuildMember>, more: (mut http.HtmlBuf, u64) -> ()) {
+/// `more` has what only the real page adds below each leader, such as the button to change somebody.
+pub fn guild_team(mut h: http.HtmlBuf, leaders: Vec<GuildMember>, more: Vec<http.SafeHtml>) {
     open(mut h, "ul", [("class", "g-team")])
     for n in 0..leaders.len() {
         let m = leaders[n].clone()
         open(mut h, "li", [("data-leader", m.name.clone())])
         div(mut h, "g-portrait")
-        guild_person(mut h, m.name, m.doing.words(), m.doing, true, "huge")
+        guild_person(mut h, m.name, m.picture, m.doing.words(), m.doing, true, "huge")
         end(mut h)
         div(mut h, "g-about")
         div(mut h, "g-line")
@@ -500,7 +510,7 @@ pub fn guild_team(mut h: http.HtmlBuf, leaders: Vec<GuildMember>, more: (mut htt
             for s in m.skills { elem(mut h, "li", [], s) }
             h.raw("</ul>")
         }
-        more(mut h, n)
+        if n < more.len() { h.safe(more[n]) }
         end(mut h)
         div(mut h, "g-past")
         elem(mut h, "h3", [], match m.delivered { 0 => "No quest yet", 1 => "1 quest delivered", n => "$n quests delivered" })

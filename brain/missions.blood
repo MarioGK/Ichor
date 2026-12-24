@@ -108,6 +108,7 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
     if w.missions.rows.get_cloned(mission) is .Some(q) {
+        w.guild_changed(q)
         for chat in [q.asked_in.clone(), q.room.clone()] { if !chat.is_empty() { w.touch("turns:$chat") } }
         for thread in [q.thread.clone(), q.partner_thread.clone()] { if !thread.is_empty() { w.touch("opening:$thread") } }
     }

@@ -1,0 +1,96 @@
+/// The board of a god: what it has on its mind, and the quests by how far they are. It stands beside the chat on a wide
+/// screen, lies over it on a small one, and has a page of its own. All three are the same part, `board:<bot>`.
+namespace brain
+
+/// More of what is over is on the page with all quests.
+priv const BOARD_OVER: u64 = 12
+
+pub fn World.draw_board_of(w: World, bot: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    let at = now()
+    let name = match w.bots.find(bot) { .Some(b) => b.name.clone(), .None => "" }
+    kit.open(mut h, "div", [("id", "guild-board")])
+    let notes: Vec<kit.GuildNote> = []
+    let tasks: Vec<kit.GuildNote> = []
+    let entries = w.board_for(bot)
+    for e in entries {
+        if e.state == "open" { notes.push(kit.GuildNote { words: short(one_line(e.words), 200), age: kit.ago(e.created, at) }); continue }
+        let before: Vec<str> = []
+        for id in e.after {
+            if w.missions.find(id) is .Some(m) { before.push("“${m.title}”") }
+            else { for o in entries { if o.id == id { before.push("“${o.title}”") } } }
+        }
+        let why = if !before.is_empty() { "After ${std.text.join(before, " and ")}" } else { short(one_line(e.reason), 120) }
+        tasks.push(kit.GuildNote { words: short(one_line(e.title), 200), why, waits: e.state == "waiting" })
+    }
+    let open: Vec<Mission> = []
+    let over: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m =>
+        if m.bot == bot { if m.state == .Done || m.state == .Dropped { over.push(m.clone()) } else { open.push(m.clone()) } }
+    })
+    open.sort_by({ a, b => b.created.cmp(a.created) })
+    over.sort_by({ a, b => b.ended.cmp(a.ended) })
+    let left = over.len() - std.num.min(over.len(), BOARD_OVER)
+    over.truncate(BOARD_OVER)
+    let quests: Vec<kit.GuildQuest> = []
+    let waits: u64 = 0
+    for m in open {
+        let q = w.guild_quest(m, 0)
+        if q.look == .Asks || q.look == .Stuck { waits += 1 }
+        quests.push(move q)
+    }
+    for m in over { quests.push(w.guild_quest(m, 0)) }
+    let line = if open.is_empty() { "Nothing is under way" } else if open.len() == 1 { "1 quest is under way" } else { "${open.len()} quests are under way" }
+    if waits > 0 { line = "$line, $waits ${if waits == 1 { "waits" } else { "wait" }} for you" }
+    if quests.is_empty() && notes.is_empty() && tasks.is_empty() {
+        kit.empty(mut h, "The board is empty", "Write to $name what you need. Each wish becomes a quest here.")
+    } else {
+        kit.guild_board(mut h, name, line, notes, tasks, quests)
+        if left > 0 { kit.elem(mut h, "a", [("class", "more"), ("href", "/m"), ("data-c", "board.all")], "All $left older quests") }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Beside the chat with a god. `web/guild.js` opens and closes it.
+pub fn World.board_beside(w: World, mut h: http.HtmlBuf, bot: str) needs { std.sys.Clock } {
+    kit.open(mut h, "aside", [("class", "g-beside"), ("id", "guild-beside"), ("aria-label", "Quest board")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h2", [("class", "grow")], "Quest board")
+    kit.open(mut h, "a", [("class", "btn ghost icon"), ("href", "/m/board"), ("data-c", "board.page"), ("title", "The board on its own page"), ("aria-label", "The board on its own page")])
+    kit.icon(mut h, "out")
+    kit.close(mut h, "a")
+    kit.button(mut h, "board.close", "Close the board", "x", .Icon, .Here("noe.board(false)"))
+    kit.end(mut h)
+    h.safe(w.draw_board_of(bot))
+    kit.close(mut h, "aside")
+}
+
+/// In the head of the chat. The number is what waits for the owner.
+pub fn World.board_button(w: World, mut h: http.HtmlBuf, bot: str) {
+    let n = w.god_needs(bot)
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost g-open-board"), ("data-c", "board.open"), ("aria-controls", "guild-beside"), ("title", "Quest board"), ("data-on:click", "noe.board()")])
+    kit.icon(mut h, "map")
+    kit.elem(mut h, "span", [], "Board")
+    if n > 0 { kit.badge(mut h, .Ask, "$n") }
+    kit.close(mut h, "button")
+}
+
+pub fn World.board_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    let bot = w.god_of(q.workspace)
+    bar(mut h, "Quest board", "Quests")
+    if w.bots.find(bot) is .Some(b) { if !b.main.is_empty() { kit.button(mut h, "board.chat", "Write to ${b.name}", "chat", .Plain, .Go("/t/${b.main}")) } }
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap g-wide\">")
+    if bot.is_empty() { kit.empty(mut h, "No board yet", "It appears with the god of this workspace.") } else { h.safe(w.draw_board_of(bot)) }
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Quest board", on: if bot.is_empty() { [] } else { ["board:$bot"] }, main: h.finish() }
+}
+
+/// The god of a workspace.
+pub fn World.god_of(w: World, workspace: str) -> str {
+    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived { return b.id.clone() } }
+    ""
+}

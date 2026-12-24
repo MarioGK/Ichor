@@ -1,0 +1,45 @@
+/// The team of a god: the leaders with portrait, level, skills and the quests that they have delivered.
+namespace brain
+
+/// What a leader stands for, in its own words. The text that every new leader starts with says nothing about it.
+priv fn leader_role(a: Agent) -> str {
+    let text = one_line(a.instructions).trim().clone()
+    if text.starts_with("Lead the Party from planning") { "" } else { short(text, 160) }
+}
+
+pub fn World.draw_team_of(w: World, mut h: http.HtmlBuf, b: Bot, agents: Vec<Agent>) needs { std.sys.Clock } {
+    let at = now()
+    let team: Vec<kit.GuildMember> = []
+    for a in agents {
+        let x = kit.GuildMember { name: a.name.clone(), picture: w.portrait_url(a.face, true), role: leader_role(a), leader: true, level: 1 + a.deliveries + a.skills.len(), skills: a.skills.clone(), delivered: a.deliveries, doing: .Rests, line: "Is free" }
+        w.missions.rows.for_each({ _, m =>
+            if m.leader == a.id && m.state != .Done && m.state != .Dropped {
+                x.doing = if w.guild_doing(m.thread) is .Some(d) { d.0 } else if m.state == .Paused { .Rests } else { .Waits }
+                x.line = "${if m.state == .Planning { "Calls a party for" } else if m.state == .Paused { "Paused" } else { "Leads" }} “${m.title}”"
+                x.page = "/m/${m.id}"
+            }
+        })
+        let ids = a.history.clone()
+        ids.reverse()
+        for id in ids { if x.history.len() < 5 && w.missions.find(id) is .Some(m) { x.history.push(kit.GuildPast { title: m.title.clone(), page: "/m/$id", when: if m.ended > 0 { kit.ago(m.ended, at) } else { "" } }) } }
+        team.push(move x)
+    }
+    let more: Vec<http.SafeHtml> = []
+    for a in agents {
+        let x = http.HtmlBuf.new()
+        kit.div(mut x, "line g-edit")
+        kit.button(mut x, "portrait.open", "Another portrait", "", .Ghost, .Go("/b/${b.id}/agents/${a.id}/portrait"))
+        kit.button(mut x, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
+        kit.elem(mut x, "span", [("class", "muted small")], if a.model.is_empty() { "Model by the text of the workspace" } else { model_key(a.provider, a.model) })
+        kit.end(mut x)
+        cost_line(mut x, w.cost_sum(b.id, a.id, ""))
+        let open = w.newest(b.id, a.id, "*", 6).filter { t => w.mission_of(t).is_none() }
+        if !open.is_empty() {
+            kit.div(mut x, "list")
+            for t in open { list_row(mut x, "agent.thread", "/t/${t.id}", tone_of(t), word_of(t), t.title, kit.ago(t.updated, at)) }
+            kit.end(mut x)
+        }
+        more.push(x.finish())
+    }
+    kit.guild_team(mut h, team, more)
+}

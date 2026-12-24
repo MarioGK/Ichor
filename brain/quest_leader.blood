@@ -52,6 +52,7 @@ pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str
     if count >= names.len() || w.agent_named(n.bot, name).is_some() { name.push(" ${count + 1}") }
     w.agents.put(Agent { id: id.clone(), bot: n.bot.clone(), name, face: id.clone(), created: now(), instructions: "Lead the Party from planning through independent verification and delivery." })
     w.touch("bot-agents:${n.bot}")
+    w.give_portraits()
     id
 }
 

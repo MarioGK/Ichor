@@ -1,0 +1,54 @@
+/// The live card of a quest in the chat, and what is drawn again while a party works.
+namespace brain
+
+/// The card of a quest. In a room it shows how far it is, and not who works on it or where.
+pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.Clock } {
+    let .Some(m) = w.missions.rows.get_cloned(i.from) else { return }
+    let room = i.thread == m.room
+    if !room && i.thread != m.asked_in { return }
+    kit.guild_card(mut h, "i-${i.id}", w.guild_quest(m, 1, room))
+}
+
+/// The newest card of a quest in a chat.
+priv fn World.card_item(w: World, chat: str, quest: str) -> Option<Item> {
+    let ids = w.by_thread.get_view(chat)?
+    let n = ids.len()
+    while n > 0 {
+        n -= 1
+        if w.items.find(ids[n]) is .Some(i) { if i.tool == "quest-card" && i.from == quest { return w.items.rows.get_cloned(ids[n]) } }
+    }
+    .None
+}
+
+/// Somebody in the party did a step: the card and the page of the quest say so. The board waits for the next change of the
+/// quest itself, so it stays calm.
+pub fn World.guild_moved(mut w: World, thread: str) {
+    let quest = ""
+    if w.threads.find(thread) is .Some(t) {
+        if w.tasks.find(t.task) is .Some(k) { quest = k.mission.clone() }
+        else if !t.agent.is_empty() { w.missions.rows.for_each({ id, m => if m.thread == thread { quest = id.clone() } }) }
+    }
+    if quest.is_empty() { return }
+    w.touch("gcard:$quest")
+    w.touch("mquest:$quest")
+}
+
+/// The quest itself changed.
+pub fn World.guild_changed(mut w: World, m: Mission) {
+    w.touch("mquest:${m.id}")
+    if m.bot.is_empty() { return }
+    w.touch("board:${m.bot}")
+    if w.bots.find(m.bot) is .Some(b) { let main = b.main.clone(); if !main.is_empty() { w.touch("head:$main") } }
+}
+
+pub fn World.draw_guild_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if kind == "gcard" {
+        let m = w.missions.rows.get_cloned(id)?
+        let i = w.card_item(m.asked_in, id)?
+        let h = http.HtmlBuf.new()
+        w.quest_card(mut h, i)
+        return .Some(Drawn { topic: "thread:${m.asked_in}", html: h.finish() })
+    }
+    if kind == "board" { return .Some(Drawn { topic: "board:$id", html: w.draw_board_of(id) }) }
+    .None
+}

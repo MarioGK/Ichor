@@ -267,6 +267,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
     let adding = id == "new"
     let old = if adding { Agent { id: "", bot: b.id.clone() } } else { w.agents.rows.get_cloned(id) ?? Agent { id: "" } }
     if old.bot != b.id { return .Missing }
+    if q.at(4) == "portrait" { return w.choose_portrait(old, q.at(5)) }
     if q.at(4) == "archive" {
         let _ = w.agents.edit(id, { mut x => x.archived = !x.archived })
     } else {
@@ -278,6 +279,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
             id: target, name: form.name.clone(), instructions: form.instructions.clone(),
             created: if adding { now() } else { old.created }, ..old.clone()
         })
+        w.give_portraits()
     }
     w.touch("bot-agents:${b.id}")
     w.touch("side")

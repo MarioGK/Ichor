@@ -1,16 +1,3 @@
-.turns .quest-card {
-  display: grid; grid-template-columns: minmax(0,1fr); gap: 7px;
-  width: min(100%, 32rem); margin: 10px 0; padding: 14px 16px;
-  border: 1px solid var(--line-strong); border-radius: var(--radius);
-  color: var(--text); background: var(--card); text-decoration: none;
-  line-height: 1.45; overflow-wrap: anywhere;
-}
-.turns a.quest-card:is(:hover,:focus-visible) { border-color: var(--edge); color: var(--text); text-decoration: none }
-.quest-card strong { font-size: 1.06em; font-weight: 600 }
-.quest-card .work-ring { display: none }
-.quest-card .steps { width: 100%; max-width: none }
-.quest-card .quest-ask { color: var(--ask) }
-.quest-card .quest-proof { color: var(--good); white-space: pre-wrap }
 .bot-line { color: var(--muted); font-size: .92em; overflow-wrap: anywhere; margin: 8px 0 }
 .bot-line summary { cursor: pointer; min-height: 24px; line-height: 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .bot-line p { color: var(--soft); white-space: pre-wrap }
