@@ -270,6 +270,7 @@ priv fn walls_box(mut b: Browser, w: World, x: Boxes, name: str, title: str, rol
     b.click_for("host.save", .Text("Copy this token now"))?
     let token = b.read("document.querySelector('#new-token .token').textContent.trim()")?
     let folder = "box/home/ichor/secrets/bots-${x.mark}-$name"
+    make_folder("${w.folder}/$folder")?
     w.write("$folder/bots-token", "$token\n")?
     let env = w.claude_env.clone()
     env.append_move(["ANTHROPIC_MODEL=haiku", "ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}", "ICHOR_RELEASES=$mirror", "ICHOR_AGENT_VERSION=$NEW_VERSION"])

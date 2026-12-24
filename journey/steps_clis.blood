@@ -97,6 +97,7 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     // The real curl gets the real release, and then one byte more is in the file.
     let curl = "${w.folder}/plain-bin/curl"
     let whole = std.sys.Fs.resolve(curl) catch { _ => fail Fault.Missing("curl is not installed") }
+    make_folder("${w.folder}/damage")?
     w.write("damage/curl", """
         #!/usr/bin/env bash
         to=''; last=''
