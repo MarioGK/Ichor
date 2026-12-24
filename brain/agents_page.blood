@@ -46,22 +46,6 @@ pub fn World.doing(w: World, t: Thread) -> str {
     if t.turn.is_empty() { "Has not answered yet" } else { "Reads the message" }
 }
 
-pub fn World.working_in(w: World, workspace: str) -> u64 {
-    let n: u64 = 0
-    w.threads.rows.for_each({ _, t => if t.workspace == workspace && (t.state == .Running || t.state == .Queued) && t.room.is_empty() && !is_tidy(t) { n += 1 } })
-    n
-}
-
-/// The line of the menu.
-pub fn World.side_agents(w: World, mut h: http.HtmlBuf, workspace: str) {
-    kit.open(mut h, "a", [("class", "item"), ("href", "/agents"), ("data-c", "side.agents")])
-    let n = w.working_in(workspace)
-    kit.icon(mut h, if n > 0 { "party/ichor" } else { "party/slate" })
-    kit.elem(mut h, "span", [("class", "grow")], "Agents")
-    if n > 0 { kit.badge(mut h, .Busy, "$n") }
-    kit.close(mut h, "a")
-}
-
 pub fn World.agents_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let open = q.at(1)
     let h = http.HtmlBuf.with_capacity(32_768)

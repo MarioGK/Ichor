@@ -76,12 +76,12 @@ old.agents.finished-short	proven	Show only the last finished agents	The group Fi
 old.agents.message	proven	Write to a running or idle agent	A box below the conversation sends to the agent: while it works the message steers it, otherwise it continues.
 old.agents.page	proven	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
 old.agents.side-by-side	proven	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
-old.agents.start	open	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
+old.agents.start	dropped	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
 old.agents.start-child	proven	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
 old.agents.stop	proven	Stop an agent	Stop ends the running turn and the commands that it started.
 old.agents.strip	proven	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	proven	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
-old.agents.working-count	proven	Number of working agents in the menu	The menu entry Agents shows how many work right now.
+old.agents.working-count	dropped	Number of working agents in the menu	The menu entry Agents shows how many work right now.
 old.api.health	proven	Health and version addresses	/_ichor/livez, /_ichor/readyz and /_ichor/version answer without a session.
 old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Ichor-Csrf, with a clientCommandId so that a repeat does nothing.
 old.api.mcp-endpoint	proven	Ichor as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
