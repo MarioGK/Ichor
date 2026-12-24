@@ -37,6 +37,7 @@ fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str
 
 fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match o.what {
+        .Prepare => { crew.browsers.ready()?; return }
         .Look { all } => {
             if !crew.browsers.state.with({ mut s => s.look(o.thread, all) }) { return }
             // Only the first look asks for the folder, because that can take a moment.

@@ -159,6 +159,7 @@ pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
     let looks = q.at(2) == "look"
     if t.host.is_empty() || !w.reachable(t.host) { return if looks { .Done } else { .Say(w.why_away(t.host, "The server is offline.")) } }
     let what: wire.BrowserHand = match q.at(2) {
+        "setup" => .Prepare
         "look" => .Look { all: !w.browsers.contains(id) }
         "open" => .Open { url: short(q.field("url").trim(), 4000) }
         "app" => .Open { url: "http://localhost:${std.num.parse_u64(q.asked("port")) ?? 80}" }

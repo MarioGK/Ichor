@@ -598,6 +598,8 @@ pub struct Called {
 /// What a person can do in the browser of a thread. Places are pixels of the page.
 @derive(std.Json)
 pub enum BrowserHand {
+    /// Prepare Chromium on the worker without navigating or taking over a page.
+    Prepare,
     /// Somebody looks. Pictures follow for the next half minute. `all` asks for everything and not only for what changed.
     Look { all: bool = false },
     Open { url: str },

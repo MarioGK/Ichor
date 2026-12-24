@@ -1,0 +1,28 @@
+/// The worker prepares Chromium on demand, the same way it does for the browser panel.
+namespace noe
+
+@derive(cli.Command)
+pub enum BrowserCommand {
+    @cli.Command(help: "Open an HTTP or HTTPS address in a thread's browser")
+    Open { @cli.Command(positional: true) url: str, thread: Option<str>, json: bool },
+    @cli.Command(help: "Ask the worker to prepare Chromium without changing the current page")
+    Setup { thread: Option<str>, json: bool },
+}
+
+pub fn browser(c: BrowserCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let a = Args {}
+    let (thread, action, json) = match c {
+        .Open { url, thread, json } => {
+            if (!url.starts_with("http://") && !url.starts_with("https://")) || url.len() > 4000 || url.contains("\n") || url.contains("\r") { fail trouble("Give an HTTP or HTTPS address of up to 4000 bytes.") }
+            a.text("url", url)
+            (thread.clone(), "open", json)
+        }
+        .Setup { thread, json } => (thread.clone(), "setup", json)
+    }
+    let id = thread ?? (std.sys.Env.var_non_empty("NOE_THREAD") ?? "")
+    if !id.starts_with("th_") || id.contains("/") || id.contains("?") || id.contains("#") || id.contains("%") { fail trouble("Give --thread ID or run in a thread with NOE_THREAD.") }
+    let answer = act(known_login(), "/browser/$id/$action", a)?
+    let why = text_of(std.json.Value.parse(answer) ?? .Null, "message")
+    if !why.is_empty() { fail trouble(why) }
+    say(if json { answer } else { "Request sent to the browser of $id." })?
+}

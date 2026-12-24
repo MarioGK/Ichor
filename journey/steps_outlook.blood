@@ -452,6 +452,7 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         if !playbook.contains(words) { fail Fault.Wrong("The playbook does not say \"$words\"") }
     }
     b.proves("t3.threads.triage.app")
+    b.proves("t3.feedback.triage")
 
     b.step("The same in a terminal, when Noe does not start")?
     b.open("${w.origin}/t/$thread?panel=terminal")?
