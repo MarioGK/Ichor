@@ -12,7 +12,13 @@ const say = text => {
   note.textContent = text
   byId('toasts')?.append(note)
 }
-const post = (what, fields = {}) => fetch('/settings/look/' + what, { method: 'POST', body: new URLSearchParams(fields) })
+// A theme can be larger than what may be sent while a page goes away.
+let open = 0
+const post = async (what, fields = {}) => {
+  const body = new URLSearchParams(fields)
+  open++
+  try { return await fetch('/settings/look/' + what, { method: 'POST', body, keepalive: what === 'set' || what === 'lab' }) } finally { open-- }
+}
 async function ask(what, fields) {
   const answer = await post(what, fields)
   if (!answer.ok) throw Error(answer.statusText)
@@ -89,13 +95,18 @@ async function here(name, value) {
   await ask('own', { value: 'on' })
   apply(await ask('set', { name, value }))
 }
-// Each choice waits a moment for the next step, so that arrow keys in a list or on a slider do not try everything between.
+// Arrow keys in a list and steps on a slider do not try everything between: the choice waits a moment for the next one. When
+// the page goes away before, it is sent at once.
 const waits = new Map()
+let arrowAt = 0
+addEventListener('keydown', e => { arrowAt = /^(Arrow|Page|Home|End)/.test(e.key) ? performance.now() : 0 }, true)
 function soon(el, time) {
-  const name = el.dataset.look
-  clearTimeout(waits.get(name))
-  waits.set(name, setTimeout(choose, time, name, valueOf(el)))
+  const name = el.dataset.look, value = valueOf(el)
+  clearTimeout(waits.get(name)?.timer)
+  const go = () => { waits.delete(name); return choose(name, value) }
+  waits.set(name, { go, timer: setTimeout(go, time) })
 }
+addEventListener('pagehide', () => { for (const { go, timer } of [...waits.values()]) { clearTimeout(timer); go() } })
 addEventListener('input', e => {
   if (!e.target.matches?.('input:is([type=range], [type=text])[data-look]')) return
   tell(e.target)
@@ -105,7 +116,7 @@ addEventListener('change', async e => {
   const el = e.target
   if (el.matches?.('[data-look]')) {
     tell(el)
-    soon(el, el.tagName === 'SELECT' ? 250 : 0)
+    soon(el, el.tagName === 'SELECT' && performance.now() - arrowAt < 250 ? 250 : 0)
   } else if (el.matches?.('[data-look-own]')) {
     if (el.checked) nameBrowser()
     apply(await ask('own', { value: valueOf(el) }))
@@ -559,5 +570,5 @@ async function update(source, version) {
   } catch (error) { say(error.message) }
 }
 noe.theme = { edit, read: () => readThemes(), update }
-noe.look = { apply, refresh, choose, ask, here }
+noe.look = { apply, refresh, choose, ask, here, busy: () => waits.size + open > 0 }
 }

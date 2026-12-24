@@ -497,10 +497,14 @@ priv fn lab_is(mut b: Browser, name: str, on: bool) needs { Drive } fails { Faul
 priv const LOOK_THREAD: str = "th_0190bbbbbbbb0000000001"
 priv const LOOK_LINE: str = "let tides = harbour.read_all_the_tides_of_the_year(from: january, to: december, with: moon, and: sun, also: wind) // a line that is longer than the page is wide, so that it has to wrap or to scroll"
 
+/// Waits until Noe has every choice of the look. A choice by arrow keys waits a moment for the next key.
+pub fn look_kept(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the choice is kept", "!noe.look.busy()")? }
+
 /// Sets one choice on the page Appearance and goes back to the thread.
 priv fn with_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/look")?
     if option.is_empty() { b.click(name)? } else { b.choose(name, option)? }
+    look_kept(mut b)?
     b.open("${w.origin}/t/$LOOK_THREAD")?
 }
 
@@ -712,14 +716,17 @@ priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.step("Dates, times and numbers of a region")?
     b.see("Mon 28 Dec 09:00", "#main")?
     b.choose("look.region", "United States")?
+    look_kept(mut b)?
     b.open("${w.origin}/settings/language")?
     b.see("Mon Dec 28 9:00 AM", "#main")?
     b.see("12/23/2026", "#main")?
     b.choose("look.clock", "24 hours")?
+    look_kept(mut b)?
     b.open("${w.origin}/settings/language")?
     b.see("Mon Dec 28 09:00", "#main")?
     b.choose("look.clock", "12 hours")?
     b.choose("look.region", "Germany")?
+    look_kept(mut b)?
     b.open("${w.origin}/settings/language")?
     b.see("1.234,5 tokens", "#main")?
     b.see("23.12.2026", "#main")?
@@ -729,6 +736,7 @@ priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.proves("t3.appearance.time-format")
     b.choose("look.clock", "As usual in the language")?
     b.choose("look.region", "As usual in the language")?
+    look_kept(mut b)?
     b.set_time("look.language", "ru")?
     b.see(words.say(brain.Voice { language: "ru" }, "1 thread"), "#main")?
     b.see(words.say(brain.Voice { language: "ru" }, "3 threads"), "#main")?
@@ -740,7 +748,6 @@ priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
 
 /// The composer remembers the last model, so it is only chosen when it is another one.
 priv fn take_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    b.wait_for("the model is offered", "[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === '$model')")?
     if b.value("composer.model")? != model { b.choose("composer.model", model)? }
 }
 
@@ -828,6 +835,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
             if ticks() > end { fail Fault.Wrong("${threads[at].1}: the old call is ${if left { "still there" } else { "gone too early" }}") }
             let _ = b.words_of("new Promise(r => setTimeout(r, 300, ''))")?
         }
+        open_work(mut b)?
         if gone { b.wait_for("the row says so", "document.querySelector('#turns .expired')?.textContent.includes('output expired')")? }
         else { b.wait_for("no row says so", "!document.querySelector('#turns .expired')")? }
     }
@@ -965,7 +973,7 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
-    b.right_click("side.thread", "")?
+    b.right_click("side.thread", "Paint the door")?
     b.click_for("thread.pin", .Any)?
     let pinned = b.words_of("document.querySelector('#side [data-part=pinned] .name').textContent")?
     b.open("about:blank")?
@@ -985,11 +993,13 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.wait_for("usually it is not there after the start", "!document.querySelector('.kept-branch')?.checkVisibility()")?
     b.open("${w.origin}/settings/look")?
     b.click("look.branch")?
+    look_kept(mut b)?
     b.open("${w.origin}/t/th_0190dddddddd0000000001")?
     b.see("lamp", "composer.branch")?
     b.see("Worktree", ".kept-branch")?
     b.click_for("composer.branch", .Page("panel=changes"))?
     b.open("${w.origin}/settings/look")?
     b.click("look.branch")?
+    look_kept(mut b)?
     b.proves("t3.appearance.composer-context")
 }

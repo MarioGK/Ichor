@@ -41,7 +41,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open("${w.origin}/settings/people")?
     b.wait_for("versions in all addresses", "(all => all.length >= 3 && all.every(r => /[?]v=[0-9a-f]{12}$/.test(r.name)))(performance.getEntriesByType('resource').filter(r => r.name.includes('/web/')))")?
     b.wait_for("nothing travels again", "performance.getEntriesByType('resource').filter(r => r.name.includes('/web/')).every(r => r.transferSize === 0)")?
-    b.wait_for("one style sheet", "document.styleSheets.length === 1")?
+    b.wait_for("one style sheet", "[...document.styleSheets].filter(s => s.href).length === 1")?
 
     b.step("The menu stays in place while pages change")?
     b.open("${w.origin}/p")?

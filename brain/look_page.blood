@@ -589,7 +589,7 @@ priv fn arrange_list(mut h: http.HtmlBuf, name: str, title: str, hint: str, item
 
 priv fn arrange_item(mut h: http.HtmlBuf, list: str, item: (str, str), on: bool, switch: bool) {
     let short_name = list.replace("look.", "")
-    kit.open(mut h, "li", [("draggable", "true"), ("data-name", item.0.clone()), ("class", "line"), ("data-c", "arrange.$short_name")])
+    kit.open(mut h, "li", [("data-name", item.0.clone()), ("class", "line"), ("data-c", "arrange.$short_name")])
     if switch {
         let attrs: Vec<(str, str)> = [("type", "checkbox"), ("class", "look-switch"), ("aria-label", item.1.clone()), ("data-c", "arrange.$short_name-show")]
         if on { attrs.push(("checked", "")) }

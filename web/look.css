@@ -21,7 +21,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .look-switch:checked::after { transform: translateX(14px); }
 .side .row[aria-current="page"] small { color: var(--muted); }
 /* The composer and the terminal have own fonts only when somebody wants that. Letters are thinner only on a Mac. */
-html:not([data-fonts="on"]) .look-row:is([data-row="look.font.prompt"], [data-row="look.size.prompt"], [data-row="terminal.font"], [data-row="terminal.size"]) { display: none; }
+html:not([data-fonts="on"]) .look-row:is([data-row="look.font.prompt"], [data-row="look.size.prompt"], [data-row="terminal.font"], [data-row="terminal.size"]):not(.ops-mark) { display: none; }
 html:not([data-mac]) .look-row[data-row="look.smooth"] { display: none; }
 .look-sample { display: grid; gap: 6px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; overflow: hidden; }
 .look-sample pre { margin: 0; font: var(--code-size)/1.6 var(--mono); }
@@ -76,6 +76,8 @@ html[data-smooth="off"] body { -webkit-font-smoothing: auto; }
 html[data-states="off"] .side :is(.row, .row-line) > .dot { display: none; }
 html[data-width="wide"] { --turns: 1120px; }
 html[data-width="full"] { --turns: 100%; }
+/* The marks of the messages stand at the right edge */
+@container thread-page (min-width: 920.1px) { html[data-width="full"] .turns { padding-right: 24px; } }
 html[data-width] .home { max-width: var(--turns); }
 html[data-page-width] .thread { container-type: inline-size; }
 html[data-page-width] .it:has(> .frame) { width: min(max(100%, 1120px), 100cqi); justify-self: center; }
@@ -105,7 +107,7 @@ html[data-motion="less"] * { animation: none !important; transition: none !impor
 .arrange h4 { margin: 8px 0 0; font-size: 12px; font-weight: 500; color: var(--muted); }
 .arrange ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; min-height: 12px; }
 .arrange ul:empty { border: 1px dashed var(--line-strong); border-radius: 8px; min-height: 38px; }
-.arrange li { flex-wrap: nowrap; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px 2px 12px; background: var(--bg); cursor: grab; font-size: 13.5px; }
+.arrange li { flex-wrap: nowrap; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px 2px 12px; background: var(--bg); cursor: grab; font-size: 13.5px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .arrange li[data-dragged] { opacity: .5; }
 .move-up svg { transform: rotate(90deg); }
 .move-down svg { transform: rotate(-90deg); }
@@ -122,8 +124,6 @@ html:not([data-stage-mark]) .side-head:has(.stage-mark) { background: repeating-
 html:not([data-stage-mark]) .stage-mark { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
 html[data-stage-mark="none"] .stage-mark { display: none; }
 
-/* The effort as bars: the word is still there for the list and for who cannot see the bars */
-html[data-effort="bars"] select[name="effort"].quiet { width: 58px; min-width: 58px; color: transparent; background-repeat: no-repeat; background-position: 8px center; }
 
 /* One block of code against the choice of the person */
 html .code[data-lines="long"] pre { white-space: pre; overflow-wrap: normal; }

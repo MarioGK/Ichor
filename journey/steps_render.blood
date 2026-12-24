@@ -220,6 +220,7 @@ priv fn render_choice(mut b: Browser, w: World, control: str, value: str) needs 
 priv fn render_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/${if name == "look.clock" { "language" } else { "look" }}")?
     if option.is_empty() { b.click_for(name, .Sends("/settings/look/set"))? } else { b.choose(name, option)? }
+    look_kept(mut b)?
 }
 
 /// Lets a real model repeat a text, so that it goes the whole way of an answer. The text is in a file, so only the answer has it.

@@ -10,6 +10,8 @@
 // Two windows can show two workspaces. Each request says which one its page belongs to.
 const send = window.fetch
 window.fetch = (to, options = {}) => {
+  // Another site gets the request as it is: it would refuse a header that it does not know.
+  if (new URL(to instanceof Request ? to.url : to, location.href).origin !== location.origin) return send(to, options)
   const headers = new Headers(options.headers)
   if (document.body?.dataset.workspace && !headers.has('X-Noe-Workspace')) headers.set('X-Noe-Workspace', document.body.dataset.workspace)
   return send(to, { ...options, headers })

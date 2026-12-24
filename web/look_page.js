@@ -1,4 +1,4 @@
-// What the look needs in the page besides colors: times in the zone of the browser, the effort as bars, the width of the
+// What the look needs in the page besides colors: times in the zone of the browser, the width of the
 // right panel, and lists that somebody arranges.
 {
 const root = document.documentElement
@@ -24,43 +24,23 @@ function write(el) {
   if (el.dateTime !== whole) { el.dateTime = whole; el.title = at.toLocaleString(place(), { dateStyle: 'full', timeStyle: 'short', ...clock() }) }
 }
 
-// --- Effort ---
-
-function bars(menu) {
-  if (root.dataset.effort !== 'bars') { menu.style.removeProperty('background-image'); return }
-  const all = menu.options.length - 1, on = menu.selectedIndex
-  if (menu.dataset.drawn === `${on}/${all}/${root.dataset.shown}`) return
-  menu.dataset.drawn = `${on}/${all}/${root.dataset.shown}`
-  const probe = document.createElement('i')
-  probe.style.cssText = 'color:var(--accent);background:var(--off);display:none'
-  document.body.append(probe)
-  const colors = getComputedStyle(probe), full = colors.color, empty = colors.backgroundColor
-  probe.remove()
-  let drawing = ''
-  for (let i = 0; i < Math.max(all, 1); i++) drawing += `<rect x="${i * 6}" y="${12 - i * 2.4}" width="4" height="${4 + i * 2.4}" rx="1" fill="${i < on ? full : empty}"/>`
-  menu.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(all, 1) * 6}" height="16">${drawing}</svg>`)}")`
-  menu.title = menu.selectedOptions[0]?.textContent ?? ''
-}
-
 // --- Everything that comes into the page ---
 
 function tidy(node) {
   if (node.nodeType !== 1) node = node.parentElement
   if (!node) return
   for (const el of [node, ...node.querySelectorAll('time[data-at]')]) if (el.matches('time[data-at]')) write(el)
-  for (const el of [node, ...node.querySelectorAll('select[name=effort]')]) if (el.matches('select[name=effort]')) bars(el)
 }
-const all = () => { for (const el of document.querySelectorAll('select[name=effort]')) delete el.dataset.drawn; tidy(document.body) }
+const all = () => tidy(document.body)
 all()
 new MutationObserver(list => {
   for (const change of list) {
-    if (change.type === 'attributes' || !change.addedNodes.length) { if (change.target.matches?.('time[data-at], select')) tidy(change.target); continue }
+    if (change.type === 'attributes' || !change.addedNodes.length) { if (change.target.matches?.('time[data-at]')) tidy(change.target); continue }
     for (const node of change.addedNodes) tidy(node)
-    if (change.target.matches?.('time[data-at], select')) tidy(change.target)
+    if (change.target.matches?.('time[data-at]')) tidy(change.target)
   }
 }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['data-at'] })
 addEventListener('noe-look', () => all())
-addEventListener('change', e => { if (e.target.matches?.('select')) for (const el of e.target.form?.querySelectorAll('select[name=effort]') ?? []) bars(el) })
 
 // --- The right panel ---
 
@@ -118,27 +98,41 @@ document.addEventListener('click', e => {
   button.focus()
   save(li.closest('[data-arrange]'))
 })
-let dragged
-document.addEventListener('dragstart', e => {
-  dragged = e.target.closest?.('[data-arrange] li')
-  if (!dragged) return
-  e.dataTransfer.effectAllowed = 'move'
-  e.dataTransfer.setData('text/plain', dragged.dataset.name)
-  dragged.dataset.dragged = ''
+// A mouse takes a piece along at once. A finger rests on it for a moment first, because it can also want to scroll.
+let held
+document.addEventListener('pointerdown', e => {
+  const li = e.target.closest?.('[data-arrange] li')
+  if (!li || e.button || e.target.closest('button, input')) return
+  held = { li, id: e.pointerId, y: e.clientY, on: false }
+  if (e.pointerType === 'mouse') e.preventDefault()
+  else held.timer = setTimeout(take, 350)
 })
-document.addEventListener('dragover', e => {
-  const list = dragged && e.target.closest?.('ul[data-line]')
-  if (!list || list.closest('[data-arrange]') !== dragged.closest('[data-arrange]')) return
-  e.preventDefault()
-  const after = [...list.children].filter(li => li !== dragged).find(li => { const r = li.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 })
-  if (after) { if (dragged.nextElementSibling !== after || dragged.parentElement !== list) after.before(dragged) }
-  else if (list.lastElementChild !== dragged) list.append(dragged)
+function take() {
+  held.on = true
+  held.li.dataset.dragged = ''
+}
+function letGo(e) {
+  if (!held || e.pointerId !== held.id) return
+  clearTimeout(held.timer)
+  delete held.li.dataset.dragged
+  if (held.on && e.type === 'pointerup') save(held.li.closest('[data-arrange]'))
+  held = null
+}
+document.addEventListener('pointermove', e => {
+  if (!held || e.pointerId !== held.id) return
+  if (!held.on) {
+    if (Math.abs(e.clientY - held.y) < 5) return
+    if (e.pointerType !== 'mouse') return letGo(e)
+    take()
+  }
+  for (const list of held.li.closest('[data-arrange]').querySelectorAll('ul')) {
+    const box = list.getBoundingClientRect()
+    if (e.clientY < box.top || e.clientY > box.bottom) continue
+    const after = [...list.children].filter(li => li !== held.li).find(li => { const r = li.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 })
+    if (after ? held.li.nextElementSibling !== after || held.li.parentElement !== list : list.lastElementChild !== held.li) after ? after.before(held.li) : list.append(held.li)
+  }
 })
-document.addEventListener('drop', e => { if (dragged && e.target.closest?.('[data-arrange]')) e.preventDefault() })
-document.addEventListener('dragend', () => {
-  if (!dragged) return
-  delete dragged.dataset.dragged
-  save(dragged.closest('[data-arrange]'))
-  dragged = null
-})
+for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, letGo)
+document.addEventListener('touchmove', e => { if (held?.on) e.preventDefault() }, { passive: false })
+document.addEventListener('contextmenu', e => { if (held && e.target.closest?.('[data-arrange]')) e.preventDefault() })
 }
