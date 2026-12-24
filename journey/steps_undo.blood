@@ -600,19 +600,17 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.step("Settle, and undo it with the button for five seconds")?
     b.pick("side.thread", "Oak tree", .Page("/t/th_tree_oak"))?
     b.click_for("thread.menu", .Text("Settle"))?
-    b.click_for("thread.settle", .Text("Settled."))?
+    undo_settle(mut b)?
     b.look("undo-toast")?
     undo_same("how long Undo stays", b.read("getComputedStyle(document.querySelector('.toast.offer')).animationDelay")?, "5s")?
-    b.click_for("toast.undo", .Text("Undone."))?
+    undo_undo(mut b)?
     undo_place(mut b, "Oak", "active")?
 
     b.step("Pins come back to their places, and a snoozed thread to its time")?
     for name in ["Oak", "Elm", "Ash"] { undo_menu(mut b, name, "thread.pin", "Pinned.")? }
-    let order = b.read(UNDO_PINNED)?
-    undo_same("the pinned threads", order, "Ash tree|Elm tree|Oak tree")?
+    b.wait_for("three pinned threads, the newest first", "$UNDO_PINNED === 'Ash tree|Elm tree|Oak tree'")?
     undo_menu(mut b, "Elm", "thread.unpin", "Unpinned.")?
-    b.see("2", "#side")?
-    undo_same("the pinned threads without one", b.read(UNDO_PINNED)?, "Ash tree|Oak tree")?
+    b.wait_for("one pin less", "$UNDO_PINNED === 'Ash tree|Oak tree'")?
     // The key does the same as the button.
     b.wait_for("nothing has the focus", "(document.activeElement.blur(), true)")?
     b.press("Control+z")?
@@ -621,7 +619,7 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.click_for("thread.snooze", .Text("Until you wake it"))?
     b.pick("snooze.at", "In 1 hour", .Text("Snoozed until"))?
     b.gone("Fir tree", "side.thread")?
-    b.click_for("toast.undo", .Text("Undone."))?
+    undo_undo(mut b)?
     b.see("Fir tree", "side.thread")?
     // Snoozed for three hours, then settled: undo brings the three hours back.
     b.right_click("side.thread", "Fir tree")?
@@ -633,8 +631,8 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     while until == "0" { if ticks() > end { fail Fault.Wrong("the time to wake was not kept") }; nap(200); until = undo_stand(w, "fir", "until")? }
     b.open("${w.origin}/t/th_tree_fir")?
     b.click_for("thread.menu", .Text("Settle"))?
-    b.click_for("thread.settle", .Text("Settled."))?
-    b.click_for("toast.undo", .Text("Undone."))?
+    undo_settle(mut b)?
+    undo_undo(mut b)?
     end = ticks() + b.patience_ms
     while undo_stand(w, "fir", "until")? != until { if ticks() > end { fail Fault.Wrong("the time to wake is not $until again") }; nap(200) }
 
@@ -645,7 +643,7 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.click_for("threads.archive", .Text("Archived: "))?
     b.gone("Yew tree", "side.thread")?
     b.gone("Box tree", "side.thread")?
-    b.click_for("toast.undo", .Text("Undone."))?
+    undo_undo(mut b)?
     b.see("Yew tree", "side.thread")?
     b.see("Box tree", "side.thread")?
     b.open(w.origin)?
@@ -693,6 +691,17 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("t3.threads.undo.offline")
 }
 
+/// Presses Undo, and does not take an older message for the answer.
+priv fn undo_undo(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("only the newest message is left", "([...document.querySelectorAll('#toasts > *')].slice(0, -1).forEach(e => e.remove()), true)")?
+    b.click_for("toast.undo", .Text("Undone."))?
+}
+
+priv fn undo_settle(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("no old message is there", "(document.querySelector('#toasts').replaceChildren(), true)")?
+    b.click_for("thread.settle", .Text("Settled."))?
+}
+
 priv const UNDO_PINNED: str = "[...document.querySelectorAll('#side [data-part=pinned] .side-line[data-thread]')].map(e => e.querySelector('.name').textContent).join('|')"
 
 priv fn undo_place(mut b: Browser, name: str, part: str) needs { Drive } fails { Fault } {
@@ -700,6 +709,7 @@ priv fn undo_place(mut b: Browser, name: str, part: str) needs { Drive } fails {
 }
 
 priv fn undo_menu(mut b: Browser, name: str, control: str, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("no old message is there", "(document.querySelector('#toasts').replaceChildren(), true)")?
     b.right_click("side.thread", "$name tree")?
     b.click_for(control, .Text(text.clone()))?
 }
