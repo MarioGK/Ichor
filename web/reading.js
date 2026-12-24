@@ -6,6 +6,8 @@
 
   function apply() {
     root.dataset.chat = now.width ?? ''
+    root.dataset.sendModifier = now.modifier ? 'yes' : ''
+    root.dataset.quietTab = now.quietTab ? 'yes' : ''
     if (now.font) root.style.setProperty('--prompt-font', `"${now.font.replace(/["\\;{}]/g, '')}", var(--sans)`)
     else root.style.removeProperty('--prompt-font')
     const size = Number(now.size)

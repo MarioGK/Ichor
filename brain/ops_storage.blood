@@ -13,7 +13,8 @@ priv fn World.retention(w: World, host: str, kind: str) -> u64 {
 priv fn World.storage_start(mut w: World, host: str, manual: bool) needs { Change } {
     let logs = w.retention(host, "logs")
     let captures = w.retention(host, "captures")
-    if !manual && logs == 0 && captures == 0 { return }
+    let days = w.retention(host, "trees")
+    if !manual && logs == 0 && captures == 0 && days == 0 { return }
     if host == "brain" {
         if !w.cleanup.running && !w.cleanup.pending {
             w.cleanup.pending = true
@@ -28,7 +29,24 @@ priv fn World.storage_start(mut w: World, host: str, manual: bool) needs { Chang
     w.looks.for_each({ _, x => if x.part == part { busy = true } })
     if busy { return }
     let _ = w.seen.remove(part)
-    w.look(host, .Scratch { thread: "" }, .Agent(.CleanStorage { captures, logs, manual }), part)
+    let trees: Vec<wire.StorageTree> = []
+    if days > 0 {
+        let at = now()
+        let shared: Set<str> = Set.new()
+        for t in w.threads.rows.values() { if !t.folder.is_empty() { let _ = shared.insert(t.folder.clone()) } }
+        for t in w.threads.rows.values() {
+            if t.host != host || t.project.is_empty() || !t.folder.is_empty() || t.branch.is_empty() || !t.bot.is_empty() { continue }
+            if !t.settled && !t.is_archived() { continue }
+            let .Some(project) = w.projects.find(t.project) else { continue }
+            let last = std.num.max(t.updated, std.num.max(t.stand.settled, t.stand.archived))
+            let reason = if shared.contains(t.id) { "Shared worktree" }
+                else if last == 0 || last >= at || at - last < days * 86_400_000 { "Recently active" }
+                else if !t.turn.is_empty() || !t.queue.is_empty() || t.is_asleep() || !t.task.is_empty() || !t.parent.is_empty() || w.move_holds(t.id) || !w.open_asks(t.id).is_empty() || w.shells_of(t.id).any({ s => !s.ended }) { "In use" }
+                else { "" }
+            trees.push(wire.StorageTree { thread: t.id.clone(), url: project.url.clone(), branch: t.branch.clone(), reason, until: at + 60_000 })
+        }
+    }
+    w.look(host, .Scratch { thread: "" }, .Agent(.CleanStorage { captures, logs, manual, trees }), part)
 }
 
 pub fn World.storage_tick(mut w: World) needs { Change } {
@@ -43,8 +61,8 @@ pub fn World.storage_act(mut w: World, q: Req) -> Reply needs { Change } {
     if host != "brain" && !w.hosts.has(host) { return .Missing }
     if q.at(3) == "save" {
         let rules: Vec<(str, str)> = []
-        for key in ["logs", "captures"] {
-            if key == "captures" && host == "brain" { continue }
+        for key in ["logs", "captures", "trees"] {
+            if key != "logs" && host == "brain" { continue }
             let value = q.field(key).trim()
             if !q.sent.any({ field => field.0 == key }) { return .Missing }
             if !value.is_empty() {
@@ -78,9 +96,10 @@ pub fn World.storage_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     let url = "/settings/storage/$host"
     kit.form_open(mut h, "storage", "$url/save")
-    for key in ["logs", "captures"] {
-        if key == "captures" && host == "brain" { continue }
+    for key in ["logs", "captures", "trees"] {
+        if key != "logs" && host == "brain" { continue }
         let (label, hint) = if key == "captures" { ("Browser captures", "Pictures and recordings. Cookies and chat attachments stay.") }
+            else if key == "trees" { ("Settled or archived worktrees", "Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.") }
             else if host == "brain" { ("Rotated logs", "The open file stays. The 14-day and 20 MB limits still apply.") }
             else { ("Old logs", "Leftover service discovery logs on this agent.") }
         kit.input(mut h, "storage", kit.field(w.pref(.Host(host.clone()), "storage.$key"), key, "$label after days", "$hint 1 to 3650 days. Empty means off.", "number", "", false))

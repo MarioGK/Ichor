@@ -24,7 +24,7 @@ pub fn World.delete_asked(mut w: World, q: Req, ids: Vec<str>) -> Reply needs { 
     for id in ids {
         if w.threads.find(id) is .Some(t) { if w.lone_worktree(t, ids) { trees.push("trees/${t.id} on ${match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "its server" }}") } }
     }
-    if trees.is_empty() && !w.asks_first(q.user, "delete") { return w.delete_chosen(q, ids) }
+    if trees.is_empty() && !w.asks_first(q.session, "delete") { return w.delete_chosen(q, ids) }
     let h = http.HtmlBuf.new()
     let name = match w.threads.find(ids[0]) { .Some(t) => t.title.clone(), .None => "" }
     open_ask(mut h, "delete", if ids.len() == 1 { "Delete thread" } else { "Delete ${ids.len()} threads" }, "/threads/forget", ids, q)

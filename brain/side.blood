@@ -220,7 +220,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     let v = w.side_view(workspace, session)
     let l = w.side_lists(v)
     let h = http.HtmlBuf.with_capacity(32_768)
-    kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Menu"), ("data-mode", if v.by_project { "projects" } else { "states" }), ("data-ask-unpin", if w.asks_first(v.user, "unpin") { "on" } else { "" }), ("data-ask-archive", if w.asks_first(v.user, "archive") { "on" } else { "" })])
+    kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Menu"), ("data-mode", if v.by_project { "projects" } else { "states" }), ("data-ask-unpin", if w.asks_first(session, "unpin") { "on" } else { "" }), ("data-ask-archive", if w.asks_first(session, "archive") { "on" } else { "" })])
     kit.div(mut h, "side-head")
     kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
     h.raw("<b>Noe</b>")

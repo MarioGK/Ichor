@@ -9,6 +9,11 @@ pub fn archive_recipient_valid(text: str) -> bool {
 }
 
 @derive(std.Json)
+pub struct StorageTree {
+    pub thread: str, pub url: str, pub branch: str, pub reason: str, pub until: u64,
+}
+
+@derive(std.Json)
 pub struct StorageEntry {
     pub path: str, pub thread: str = "", pub bytes: u64 = 0,
     pub outcome: str, pub reason: str,

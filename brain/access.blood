@@ -298,6 +298,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/backups", EVERYTHING)
         rule("GET /settings/storage", EVERYTHING)
         rule("GET /settings/labs", "diagnostics.read")
+        rule("POST /settings/labs/theme", EVERYTHING)
         rule("POST /settings/labs/**", "diagnostics.read", "Changed a device preview")
         rule("GET /settings/service/*", EVERYTHING)
         rule("POST /settings/service/*/*", EVERYTHING, "Managed an agent service")

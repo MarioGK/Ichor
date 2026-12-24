@@ -32,5 +32,37 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
     b.open("${w.origin}/settings/labs")?
     b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    b.step("Track a live stylesheet on a worker and reject another process on the same port")?
+    let port = free_port()?
+    let dir = "${w.folder}/workers/data/scratch/$SHELL_THREAD/theme"
+    make_folder(dir)?
+    let file = "$dir/noe-theme.css"
+    std.sys.write_text(file, ":root { --accent: #ee8844; }") catch { _ => fail Fault.Wrong("Could not write a theme") }
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    let serve = "python3 -m http.server $port --bind 127.0.0.1 --directory theme"
+    shell_run(mut b, serve)?
+    b.see("Serving HTTP", ".terms .screen")?
+    b.open("${w.origin}/settings/labs")?
+    b.choose("frontend.thread", SHELL_THREAD)?
+    b.fill("frontend.address", "http://localhost:$port")?
+    b.click_and_answer("frontend.live", true, .Text("Using http://localhost:$port"))?
+    let accent = "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
+    b.wait_for("the initial theme", "$accent === '#ee8844'")?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("saved on this device with existing connections", "$accent === '#ee8844' && document.querySelectorAll('#fleet [title=Connected]').length>=2")?
+    b.proves("t3.frontend.custom")
+    let loaded = b.read("String(performance.timeOrigin)")?
+    std.sys.write_text(file, ":root { --accent: #33ccaa; }") catch { _ => fail Fault.Wrong("Cannot edit a theme") }
+    b.wait_for("the edit applied without a reload", "$accent === '#33ccaa' && String(performance.timeOrigin) === '$loaded'")?
+    b.open(thread_address(w, "terminal"))?
+    b.wait_for("the terminal with the server", "document.activeElement?.matches('.screen') && document.activeElement.innerText.includes('Serving HTTP')")?
+    b.press("Control+c")?
+    b.wait_for("server stopped", "!document.activeElement.closest('.console').dataset.busy")?
+    shell_run(mut b, serve)?
+    b.wait_for("a new server cannot replace the trusted one", "$accent !== '#33ccaa'")?
+    b.press("Control+c")?
+    b.proves("t3.frontend.live-edits")
+    b.open("${w.origin}/settings/labs")?
     b.click_for("labs.custom_frontend", .Gone("Choose stylesheet"))?
 }

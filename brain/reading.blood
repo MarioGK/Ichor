@@ -17,6 +17,8 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     kit.input(mut h, "reading", kit.Field { name: "size", label: "Letters of the composer in pixels", value: "", hint: "From 10 to 32. Empty is the usual size.", kind: "number" })
     reading_menu(mut h, "announce", "What a screen reader hears", [("", "Only the status"), ("messages", "Status and messages"), ("all", "Everything")], "Status is the start of a turn, when it needs you, and its end. Everything also names the current step.")
     reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.")
+    reading_switch(mut h, "modifier", "Send with Ctrl or Command + Enter", "Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.")
+    reading_switch(mut h, "quietTab", "Hide notification badges", "Keep unread activity counts out of the tab title, icon and installed app badge on this device.")
     reading_switch(mut h, "broadcast", "Hide private details", "Blurs email addresses, IP addresses and keys while you share your screen. What you send and copy stays as it is.")
     kit.close(mut h, "form")
     kit.end(mut h)

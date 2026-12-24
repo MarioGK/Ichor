@@ -318,10 +318,12 @@
     const mark = document.getElementById('activity-mark')
     const state = document.getElementById('notify-state')
     if (!mark) return
-    const failed = Number(mark.dataset.failed) || 0, all = failed + (Number(mark.dataset.done) || 0)
+    const quiet = root.dataset.quietTab === 'yes'
+    const failed = quiet ? 0 : Number(mark.dataset.failed) || 0
+    const all = quiet ? 0 : failed + (Number(mark.dataset.done) || 0)
     const plain = document.title.replace(/^\(\d+\) /, ''), title = all ? `(${all}) ${plain}` : plain
     if (document.title !== title) document.title = title
-    const badgeCount = state ? (Number(state.dataset.badge) || 0) : all
+    const badgeCount = quiet ? 0 : state ? (Number(state.dataset.badge) || 0) : all
     if (badgeCount !== badged) {
       badged = badgeCount
       if (badgeCount > 0) navigator.setAppBadge?.(badgeCount).catch(() => {})
@@ -342,7 +344,7 @@
     link.href = 'data:image/svg+xml,' + encodeURIComponent(icon.replace('</svg>', dot))
   }
   // A tab in the background has slow clocks, so changes are not left to them.
-  new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge'] })
+  new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge', 'data-quiet-tab'] })
   new MutationObserver(count).observe(document.head, { subtree: true, childList: true, characterData: true })
 
   async function start() {

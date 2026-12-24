@@ -709,7 +709,7 @@ t3.diagnostics.app-io	proven	Reads and writes by operation	Logical bytes, count 
 t3.diagnostics.host-state	proven	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
 t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
 t3.diagnostics.otlp	open	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.
-t3.diagnostics.page	open	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
+t3.diagnostics.page	proven	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
 t3.diagnostics.process-signal	proven	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
 t3.diagnostics.processes	proven	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
 t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
@@ -1486,7 +1486,7 @@ t3.settings.inheritance	open	Show where a value comes from	A layers icon lists p
 t3.settings.labs	proven	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	open	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
-t3.settings.reset	open	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
+t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	proven	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
 t3.settings.scope-project	open	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
 t3.settings.search	proven	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.

@@ -1,0 +1,32 @@
+namespace journey
+
+pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("Two browsers of the same owner share workspace settings and keep independent device choices")?
+    let other = Browser.start("${w.folder}/second-device", "${b.shots}/second-device")?
+    defer Browser.stop(move other)
+    other.cookie(w.origin, "noe_session", second)?
+    b.open("${w.origin}/settings/reading")?
+    b.choose("reading.width", "wide")?
+    b.click("reading.modifier")?
+    b.click("reading.quietTab")?
+    b.open(w.origin)?
+    b.wait_for("this browser keeps its reading options", "((d)=>d.chat==='wide' && d.sendModifier==='yes' && d.quietTab==='yes')(document.documentElement.dataset)")?
+    b.fill("composer.text", "First line")?
+    b.press("Enter")?
+    b.write("Second line")?
+    if b.value("composer.text")? != "First line\nSecond line" { fail Fault.Wrong("Plain Enter did not insert a newline") }
+    b.fill("composer.text", "")?
+    b.open("${w.origin}/settings/list")?
+    let choices = "['delete','archive','unpin'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]').checked).join()"
+    b.wait_for("saved confirmations on the original device", "$choices === 'false,true,true'")?
+    other.open("${w.origin}/settings/list")?
+    other.wait_for("another device starts with the defaults", "$choices === 'true,false,false' && !document.documentElement.dataset.chat && !document.documentElement.dataset.sendModifier && !document.documentElement.dataset.quietTab")?
+    b.open("${w.origin}/settings")?
+    b.fill("settings.hour", "10")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    other.open("${w.origin}/settings")?
+    if other.value("settings.hour")? != "10" { fail Fault.Wrong("Workspace settings did not travel to the second device") }
+    b.open("${w.origin}/settings/reading")?
+    b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
+    b.proves("t3.settings.device-settings")
+}

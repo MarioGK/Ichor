@@ -138,9 +138,10 @@ pub enum AgentTask {
     NewProject { id: str, title: str, base: str },
     Worktree { thread: str, branch: str = "", base: str = "" },
     Otlp { signal: str, endpoint: str, probe: bool = false },
-    CleanStorage { captures: u64, logs: u64, manual: bool },
+    CleanStorage { captures: u64, logs: u64, manual: bool, trees: Vec<StorageTree> = [] },
     ArchiveFiles { id: str, recipient: str },
     Service { action: str },
+    Theme { thread: str, port: u64, fingerprint: str },
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },
     Forges,

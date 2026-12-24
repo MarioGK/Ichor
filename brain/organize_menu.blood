@@ -2,9 +2,11 @@
 /// as those for one, so there is only one place that changes something, `World.threads_act`.
 namespace brain
 
-/// What a person wants to be asked first. Deleting asks unless somebody turned that off.
-pub fn World.asks_first(w: World, user: str, what: str) -> bool {
-    w.pref_or(.Person(user.clone()), "threads.ask.$what", if what == "delete" { "on" } else { "off" }) == "on"
+/// Keep the old personal choice until this device makes its own choice.
+pub fn World.asks_first(w: World, session: str, what: str) -> bool {
+    let base = if what == "delete" { "on" } else { "off" }
+    let inherited = match w.sessions.find(session) { .Some(s) => w.pref_or(.Person(s.user.clone()), "threads.ask.$what", base), .None => base }
+    w.pref_or(.Device(session.clone()), "threads.ask.$what", inherited) == "on"
 }
 
 priv fn sure(yes: bool, url: str, question: str) -> kit.Act { if yes { .Sure { url: url.clone(), question: question.clone() } } else { .Post(url.clone()) } }
@@ -33,7 +35,7 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
     let list: Vec<kit.Choice> = []
     let away = t.is_archived()
     if !away {
-        list.push(if t.is_pinned() { kit.Choice { control: "thread.unpin", label: "Unpin", sign: "pin", note: w.key_note(q.user, "thread.pin"), act: sure(w.asks_first(q.user, "unpin"), "/threads/unpin", "Unpin this thread?") } } else { kit.Choice { control: "thread.pin", label: "Pin", sign: "pin", note: "Ctrl Shift P", act: .Post("/threads/pin") } })
+        list.push(if t.is_pinned() { kit.Choice { control: "thread.unpin", label: "Unpin", sign: "pin", note: w.key_note(q.user, "thread.pin"), act: sure(w.asks_first(q.session, "unpin"), "/threads/unpin", "Unpin this thread?") } } else { kit.Choice { control: "thread.pin", label: "Pin", sign: "pin", note: "Ctrl Shift P", act: .Post("/threads/pin") } })
         list.push(if t.is_asleep() { kit.Choice { control: "thread.wake", label: "Wake", sign: "moon", note: left_words(t.stand.until, now()), act: .Post("/threads/wake") } } else { kit.Choice { control: "thread.snooze", label: "Snooze", sign: "moon", act: .Menu("$here/snooze"), off: w.no_step(t, .Snooze(0)) } })
         list.push(if t.settled { kit.Choice { control: "thread.reopen", label: "Open again", sign: "undo", note: w.key_note(q.user, "thread.settle"), act: .Post("/threads/open") } } else { kit.Choice { control: "thread.settle", label: "Settle", sign: "check", note: "Ctrl Shift S", act: .Post("/threads/settle") } })
         list.push(if t.unread { kit.Choice { control: "thread.read", label: "Mark as read", sign: "mail", act: .Post("/threads/read") } } else { kit.Choice { control: "thread.unread", label: "Mark as new", sign: "mail", act: .Post("/threads/unread"), off: w.no_step(t, .Unread) } })
@@ -50,8 +52,8 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
         list.push(kit.Choice { control: "thread.select", label: "Select threads", sign: "check", act: .Here("noePhone.selectThread('${t.id}')") })
     }
-    list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.user, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
-    list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.user, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })
+    list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.session, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
+    list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.session, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })
     .Some(kit.choices(t.title, "", list, sent))
 }
 
@@ -85,7 +87,7 @@ priv fn World.many_menu(w: World, q: Req, ids: Vec<str>, sent: Vec<(str, str)>) 
         list.push(move join)
         if grouped { list.push(kit.Choice { control: "threads.ungroup", label: "Remove from group $n", sign: "x", act: .Post("/threads/ungroup") }) }
     }
-    list.push(kit.Choice { control: "threads.archive", label: "Archive $n", sign: "archive", act: sure(w.asks_first(q.user, "archive"), "/threads/archive", "Archive ${ids.len()} threads?"), apart: true })
+    list.push(kit.Choice { control: "threads.archive", label: "Archive $n", sign: "archive", act: sure(w.asks_first(q.session, "archive"), "/threads/archive", "Archive ${ids.len()} threads?"), apart: true })
     list.push(kit.Choice { control: "threads.delete", label: "Delete $n…", sign: "trash", act: .Post("/threads/delete"), bad: true })
     list.push(kit.Choice { control: "threads.none", label: "Select none", sign: "x", note: "Esc", act: .Here("noe.side.selectNone()"), apart: true })
     kit.choices("${ids.len()} threads", "", list, sent)

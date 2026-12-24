@@ -20,6 +20,7 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("Reading", "Letters of the composer", "/reading", "reading.size", "font size pixels tamanho"),
         ("Reading", "Screen reader", "/reading", "reading.announce", "accessibility announce leitor de tela"),
         ("Reading", "Status in window title", "/reading", "reading.title", "tab título janela"),
+        ("Reading", "Send with Ctrl or Command + Enter", "/reading", "reading.modifier", "keyboard shortcut newline enviar atalho"),
         ("Reading", "Hide private details", "/reading", "reading.broadcast", "privacy sharing stream blur ocultar dados"),
         ("Notifications", "Be quiet at night", "/notifications", "notify.quiet", "silence mute do not disturb silencioso"),
         ("Side list", "Ask before deleting a thread", "/list", "list-ask.delete", "confirmation excluir conversa"),

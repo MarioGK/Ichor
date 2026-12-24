@@ -37,7 +37,7 @@ priv fn storage_files(mut report: wire.StorageReport, base: str, relative: str, 
     }
 }
 
-pub fn clean_storage(setup: Setup, captures: u64, logs: u64, manual: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn clean_storage(setup: Setup, captures: u64, logs: u64, manual: bool, trees: Vec<wire.StorageTree>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused } {
     if captures > 3650 || logs > 3650 { fail Refused { text: "Retention must be between 1 and 3650 days, or off." } }
     let report = wire.StorageReport { at: wall_ms(), manual }
     let base = std.sys.Fs.resolve(setup.data) catch { e => fail refused(e) }
@@ -50,5 +50,43 @@ pub fn clean_storage(setup: Setup, captures: u64, logs: u64, manual: bool) -> st
         }
     }
     storage_files(mut report, base, "tmp", "", logs, "server-", ".log")
+    for tree in trees {
+        let row = wire.StorageEntry { path: "trees/${tree.thread}", thread: tree.thread.clone(), outcome: "Kept", reason: tree.reason.clone() }
+        let present = storage_tree(setup, base, tree, mut row) catch { _ => { row.outcome = "Failed"; row.reason = "Check repository and worktree permissions"; true } }
+        if present { report.record(move row) }
+    }
     std.json.encode(report)
+}
+
+/// Never create a checkout to inspect it, follow a linked directory or force
+/// removal. Keep the branch so that opening the thread can recreate the tree.
+priv fn storage_tree(setup: Setup, base: str, tree: wire.StorageTree, mut row: wire.StorageEntry) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(tree.thread)?
+    check_branch(tree.branch)?
+    let key = url_key(tree.url)
+    let home = "projects/$key"
+    let path = "$base/$home/${row.path}"
+    let repo = "$base/$home/repo.git"
+    if !has(path) { return false }
+    if !storage_directory(base, "$home/${row.path}") || !storage_directory(base, "$home/repo.git") { row.reason = "Not a local worktree"; return true }
+    let size = std.sys.command("du")
+    size.args = ["-sB1", "--", path.clone()]
+    size.timeout_ns = 10_000_000_000
+    let out = std.sys.Process.run_status(size) catch { _ => fail Refused { text: "Cannot measure worktree" } }
+    if !(out.status is .Code(0)) { fail Refused { text: "Cannot measure worktree" } }
+    row.bytes = std.num.parse_u64(out.stdout.split("\t")[0]) ?? 0
+    if !row.reason.is_empty() { return true }
+    let f = Folder { path: path.clone(), lock: key.clone(), branch: tree.branch.clone() }
+    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => { row.reason = "In use"; return true } }
+    defer std.sys.Fs.close_quiet(move alone)
+    let held = open_lock(setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => { row.reason = "Repository busy"; return true } }
+    defer std.sys.Fs.close_quiet(move held)
+    if git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim() != repo || git(setup, path, ["symbolic-ref", "--short", "HEAD"])?.trim() != tree.branch { row.reason = "Checkout changed"; return true }
+    if !git(setup, path, ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=none"])?.is_empty() { row.reason = "Local files or edits"; return true }
+    if !git(setup, path, ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes=origin"])?.is_empty() { row.reason = "Unpushed commits"; return true }
+    if wall_ms() >= tree.until { row.reason = "Cleanup request expired"; return true }
+    let _ = git(setup, repo, ["worktree", "remove", path.clone()])?
+    row.outcome = "Removed"
+    row.reason = "Inactive worktree, all commits pushed"
+    true
 }

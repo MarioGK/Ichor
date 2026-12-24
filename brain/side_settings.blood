@@ -33,11 +33,11 @@ priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
     let me: Whose = .Person(q.user.clone())
     let here: Whose = .Workspace(q.workspace.clone())
-    kit.card(mut h, "Ask first", "")
+    kit.card(mut h, "Ask first", "These confirmations apply to this device.")
     kit.form_open(mut h, "list-ask", "/settings/list/ask")
-    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "delete"), "delete", "Before a thread is deleted", "", "", "", false))
-    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "archive"), "archive", "Before a thread is archived", "", "", "", false))
-    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "unpin"), "unpin", "Before a thread is unpinned", "", "", "", false))
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.session, "delete"), "delete", "Before a thread is deleted", "", "", "", false))
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.session, "archive"), "archive", "Before a thread is archived", "", "", "", false))
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.session, "unpin"), "unpin", "Before a thread is unpinned", "", "", "", false))
     kit.form_end(mut h, "list-ask", "Save")
     kit.end(mut h)
 
@@ -123,9 +123,9 @@ priv fn World.side_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
             return .Draw(w.row_editor(q).into_str())
         }
         "ask" => {
-            w.set_pref(me, "threads.ask.delete", if q.field("delete") == "on" { "" } else { "off" })
-            w.set_pref(me, "threads.ask.archive", if q.field("archive") == "on" { "on" } else { "" })
-            w.set_pref(me, "threads.ask.unpin", if q.field("unpin") == "on" { "on" } else { "" })
+            for key in ["delete", "archive", "unpin"] {
+                w.set_pref(.Device(q.session.clone()), "threads.ask.$key", if q.field(key) == "on" { "on" } else { "off" })
+            }
         }
         "groups" => {
             w.set_pref(here, "threads.groups", if q.field("groups") == "on" { "on" } else { "" })

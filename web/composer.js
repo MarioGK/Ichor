@@ -399,10 +399,12 @@
     if (e.key !== 'Enter') return
     // A key that is held down sends nothing.
     if (e.repeat) return e.preventDefault()
+    const withModifier = document.documentElement.dataset.sendModifier === 'yes'
+    if (withModifier && !mod) return
     if (e.shiftKey && !mod) return
     if (!mod && (!fine.matches || (rich && (area.codeAt(area.selectionStart) || /^[ \t]*(`{3,}|~{3,})[^`\n]*$/.test(area.value.slice(area.value.lastIndexOf('\n', area.selectionStart - 1) + 1).split('\n')[0]))))) return
     e.preventDefault()
-    way(form, mod ? 'other' : '')
+    way(form, (withModifier ? e.shiftKey : mod) ? 'other' : '')
     form.requestSubmit()
   }
 

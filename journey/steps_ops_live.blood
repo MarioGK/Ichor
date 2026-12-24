@@ -22,7 +22,8 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open(address)?
-    b.wait_for("queued message answered after restart", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
+    b.wait_for("queued message answered after restart", "document.querySelector('#turns').innerText.includes('reached its limit') || [...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
+    if b.sees("reached its limit", "#turns")? { fail Fault.Missing("The approved Claude Haiku account is rate limited") }
     b.gone("Stop", "#head")?
     b.proves("old.ops.stuck-work")
 

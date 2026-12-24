@@ -36,7 +36,8 @@
   const enabled = () => document.querySelector('#main')?.dataset.frontend === 'yes'
   let source, timer, generation = 0
   function apply(css, name) {
-    layer.textContent = checked(css)
+    const clean = checked(css)
+    if (clean !== layer.textContent) layer.textContent = clean
     if (!layer.isConnected) document.head.append(layer)
     status(`Using ${name}`)
   }
@@ -72,20 +73,58 @@
     try { await store(null); noe.say('Using the bundled frontend.') }
     catch { noe.say('Restored for this tab. Could not clear the saved choice.') }
   }
+  async function theme({thread, port, fingerprint = ''}, id) {
+    const body = new URLSearchParams({thread, port, fingerprint})
+    for (let attempt = 0; attempt < 20 && id === generation; attempt++) {
+      const response = await fetch('/settings/labs/theme', {method: 'POST', body, signal: AbortSignal.timeout(5000)})
+      if (!response.ok) throw Error()
+      const result = await response.json()
+      if (result === null) throw Error()
+      if (result) {
+        if (!/^[a-f0-9]{64}$/.test(result.fingerprint) || (fingerprint && result.fingerprint !== fingerprint)) throw Error()
+        return result
+      }
+      body.set('read', 'yes')
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    throw Error()
+  }
+  noe.liveFrontend = async () => {
+    const thread = document.querySelector('[data-c="frontend.thread"]').value
+    const value = document.querySelector('[data-c="frontend.address"]').value.trim()
+    const port = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d{4,5})\/?$/.exec(value)?.[1]
+    if (!thread || !port || +port < 1024 || +port > 65535) return status('Choose a thread and enter its local HTTP address and port.')
+    if (!confirm(`Trust live style changes from ${value} in this thread? The server can change how Noe looks on this device.`)) return
+    const id = generation
+    try {
+      const result = await theme({thread, port}, id)
+      const css = checked(result.css)
+      if (id !== generation || !enabled()) return
+      const next = {thread, port, fingerprint: result.fingerprint, name: `${value} · ${result.fingerprint.slice(0, 12)}`}
+      await store(next)
+      if (id !== generation) return
+      clear()
+      source = next
+      apply(css, next.name)
+      const active = generation
+      timer = setTimeout(() => refresh(active), 2000)
+    } catch { if (id === generation) status('No supported stylesheet at that address. Check the thread, port and noe-theme.css.') }
+  }
   async function refresh(id) {
     if (id !== generation || !source || !enabled()) return
     try {
       const current = source
       const file = current.directory && await (await current.directory.getFileHandle('noe-theme.css')).getFile()
       if (file?.size > 65536) throw Error()
-      const css = file ? await file.text() : current.css
+      const css = current.thread ? (await theme(current, id)).css : file ? await file.text() : current.css
       if (id !== generation) return
       apply(css, current.name)
-      if (file) timer = setTimeout(() => refresh(id), 2000)
+      if (file || current.thread) timer = setTimeout(() => refresh(id), 2000)
     } catch {
       if (id === generation) {
         clear()
         status('Style source unavailable. Using the bundled frontend.')
+        store(null).catch(() => {})
       }
     }
   }
@@ -123,10 +162,11 @@
     input.click()
   }
   // This URL bypasses all overrides, including a broken saved choice.
-  if (new URLSearchParams(location.search).get('frontend') === 'bundled') noe.restoreFrontend()
+  const recovery = new URLSearchParams(location.search).get('frontend') === 'bundled'
+  if (recovery) noe.restoreFrontend()
   noe.onMain(async () => {
     clear()
-    if (!enabled()) return
+    if (!enabled() || recovery) return
     const id = generation
     try {
       const saved = await store()

@@ -2,7 +2,7 @@
 /// here starts a turn, so models that are not for tests can be chosen.
 namespace journey
 
-pub fn models_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Every model of Claude is listed, and the search finds one")?
     b.enter(w)?
     b.click_for("side.settings", .Text("Tidy hour"))?
@@ -47,6 +47,20 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Menus show favorites first and leave out what is off")?
     // Menus have only what a signed-in server offers.
     let _ = w.model(.Claude)?
+    b.step("An independent browser sees hidden models and the server's order of favorites")?
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.star", "Latest Haiku", .Sends("/settings/models/star"))?
+    model_shows(mut b, "Latest Haiku", "models.star", "aria-pressed", "true")?
+    let other = Browser.start("${w.folder}/models-device", "${b.shots}/models-device")?
+    defer Browser.stop(move other)
+    other.enter(w)?
+    let favorites = "[...document.querySelectorAll('[data-c=\"composer.model\"] optgroup[label=Favorites] option')].map(e=>e.value).join()"
+    other.wait_for("favorites in selection order and hidden Sonnet", "$favorites === 'claude/opus,claude/haiku' && !document.querySelector('[data-c=\"composer.model\"] option[value=\"claude/sonnet\"]')")?
+    b.pick("models.star", "Latest Haiku", .Sends("/settings/models/star"))?
+    model_shows(mut b, "Latest Haiku", "models.star", "aria-pressed", "false")?
+    other.open(w.origin)?
+    other.wait_for("the other client sees the changed list", "$favorites === 'claude/opus'")?
+    b.proves("t3.settings.client-sync")
     b.open(w.origin)?
     b.wait_for("Opus under Favorites, Haiku below and no Sonnet", """
         (menu => menu.querySelector('optgroup')?.label === 'Favorites' &&

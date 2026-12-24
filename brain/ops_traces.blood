@@ -12,6 +12,7 @@ pub struct OpsTraces { pub recent: Vec<OpsSpan> = [], pub pending: Vec<OpsSpan> 
 
 priv const OPS_KEEP: u64 = 14 * 86_400_000
 priv const OPS_BLOCK: u64 = 1_000_000
+priv const OPS_CAP: u64 = 20 * OPS_BLOCK
 
 priv fn OpsTraces.add(mut log: OpsTraces, move span: OpsSpan) {
     if log.recent.len() >= 2000 { log.recent = log.recent.slice(200, log.recent.len()) }
@@ -46,7 +47,7 @@ priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
     for e in std.sys.Fs.list(dir) ?? [] {
         if e.kind == .File && e.name.ends_with(".jsonl") && (std.num.parse_u64(e.name[0..e.name.len() - 6]) ?? 0) > 0 { files.push(e.name.clone()) }
     }
-    files.sort()
+    files.sort_by({ a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } })
     files
 }
 
@@ -78,8 +79,18 @@ pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clo
     let dir = "$folder/logs"
     let files = ops_segments(dir)
     let at = now()
-    for i in 0..files.len() {
-        if i + 20 < files.len() { continue }
+    let first = files.len()
+    let bytes: u64 = 0
+    while first > 0 {
+        let file = files[first - 1]
+        let st = std.sys.Fs.lstat("$dir/$file") catch { _ => break }
+        if st.kind != .File || st.len > OPS_CAP - bytes { break }
+        bytes += st.len
+        first -= 1
+    }
+    for i in first..files.len() {
+        let stamp = std.num.parse_u64(files[i][0..files[i].len() - 6]) ?? 0
+        if stamp > at || at - stamp >= OPS_KEEP { continue }
         for line in (std.sys.Fs.read_text("$dir/${files[i]}") ?? "").lines() {
             let span = std.json.decode<OpsSpan>(line) catch { _ => continue }
             if span.at <= at && at - span.at < OPS_KEEP { log.add(move span) }
@@ -88,13 +99,20 @@ pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clo
     log
 }
 
-priv fn ops_rotate(dir: str, at: u64) needs { std.sys.Fs } {
+/// A restart may leave a nearly empty segment. Count bytes, not files.
+priv fn ops_rotate(dir: str, at: u64, active: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
     let files = ops_segments(dir)
+    let total: u64 = 0
     for i in 0..files.len() {
-        let name = files[i]
+        let name = files[files.len() - 1 - i]
         let stamp = std.num.parse_u64(name[0..name.len() - 6]) ?? at
-        if i + 20 <= files.len() || (stamp < at && at - stamp >= OPS_KEEP) { let _ = try std.sys.Fs.remove("$dir/$name") }
+        let st = std.sys.Fs.lstat("$dir/$name") catch { _ => continue }
+        if st.kind != .File { continue }
+        if stamp != active && (st.len > OPS_CAP - total || (stamp <= at && at - stamp >= OPS_KEEP)) {
+            std.sys.Fs.remove("$dir/$name") catch { _ => std.sys.Stdio.eprintln("Cannot remove an expired diagnostics segment") }
+        } else { total += std.num.min(st.len, OPS_CAP - total) }
     }
+    total
 }
 
 priv fn ops_expire_logs(dir: str, active: u64, days: u64, manual: bool) -> wire.StorageReport needs { std.sys.Fs, std.sys.Clock } {
@@ -122,6 +140,8 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
     let began: u64 = 0
     let size: u64 = 0
     std.sys.Fs.make_dir_all(dir) catch { _ => { std.sys.Stdio.eprintln("Cannot create the diagnostics folder"); return } }
+    let total = ops_rotate(dir, now(), 0)
+    let next = now() + 3_600_000
     loop {
         let ending = stop.load(.Relaxed)
         let pending: Vec<OpsSpan> = []
@@ -135,6 +155,7 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
             }
         }
         if clean is .Some((days, manual)) {
+            total = ops_rotate(dir, now(), began)
             let report = ops_expire_logs(dir, began, days, manual)
             world.with_mutex { mut w =>
                 w.cleanup.last = .Some(report.clone())
@@ -146,14 +167,21 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
             if size + line.len() > OPS_BLOCK || span.at >= began + 86_400_000 {
                 began = std.num.max(span.at, began + 1)
                 size = 0
-                ops_rotate(dir, began)
+                total = ops_rotate(dir, span.at, began)
             }
             try {
                 let fd = std.sys.Fs.open("$dir/$began.jsonl", .Append)?
                 defer std.sys.Fs.close_quiet(move fd)
                 std.sys.Fs.write_all(fd, line)?
                 size += line.len()
+                total += line.len()
             } catch { _ => std.sys.Stdio.eprintln("Could not append a diagnostic entry") }
+        }
+        let at = now()
+        if total > OPS_CAP || at >= next {
+            if at >= began + 86_400_000 { began = 0; size = 0 }
+            total = ops_rotate(dir, at, began)
+            next = at + 3_600_000
         }
         if ending { break }
         std.sys.Clock.sleep(std.time.millis(500))

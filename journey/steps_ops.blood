@@ -1,10 +1,12 @@
 /// Diagnostics, backup and updates.
 namespace journey
 
-pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Open Noe")?
     w.stop_brain()?
     let at = brain.now()
+    let second_device = brain.random_hex(32)
+    w.write_people([], [(second_device.clone(), brain.Session { id: "", user: PERSON, until: at + 3_600_000 })])?
     w.write_threads([
         brain.Thread { id: SHELL_THREAD, title: "Monitor shell", named: true, host: "ho_workers", created: at, updated: at },
         brain.Thread { id: "th_ops_checks", title: "Notes on the forecast", named: true, host: "ho_workers", created: at, updated: at },
@@ -62,12 +64,18 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
+    b.feature("Two devices")
+    let devices = try ops_device_steps(mut b, w, second_device)
+    b.end_feature(move devices)
     b.feature("Project preferences")
     let projects = try ops_projects(mut b, w)
     b.end_feature(move projects)
     b.feature("Workspace defaults")
     let defaults = try ops_defaults(mut b, w)
     b.end_feature(move defaults)
+    b.feature("Worktree retention")
+    let trees = try ops_tree_steps(mut b, mut w)
+    b.end_feature(move trees)
     b.feature("User service")
     let service = try ops_service_steps(mut b, w)
     b.end_feature(move service)
@@ -357,8 +365,10 @@ priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
     b.see(note, "#side")?
     b.right_click("side.thread", note)?
     b.click_for("thread.pin", .Text("Pinned."))?
+    b.see(note, "#side [data-part=pinned]")?
     b.right_click("side.thread", note)?
     b.click_for("thread.unpin", .Text("Unpinned."))?
+    b.gone(note, "#side [data-part=pinned]")?
     b.right_click("side.thread", note)?
     b.click_for("thread.archive", .Text("Archived."))?
     b.gone(note, "#side")?
@@ -369,6 +379,7 @@ priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Cancel an unpin, confirm it, archive, undo and delete without another prompt")?
     b.right_click("side.thread", note)?
     b.click_for("thread.pin", .Text("Pinned."))?
+    b.see(note, "#side [data-part=pinned]")?
     b.right_click("side.thread", note)?
     b.click_and_answer("thread.unpin", false, .Any)?
     b.see(note, "#side [data-part=pinned]")?

@@ -35,15 +35,45 @@ pub fn World.labs_page(w: World, q: Req) -> Page {
         kit.button(mut h, "frontend.file", "Choose stylesheet", "", .Plain, .Here("noe.chooseFrontend(false)"))
         kit.button(mut h, "frontend.folder", "Choose build folder", "", .Plain, .Here("noe.chooseFrontend(true)"))
         kit.button(mut h, "frontend.restore", "Use bundled frontend", "", .Ghost, .Here("noe.restoreFrontend()"))
-        h.raw("</div></div></div>")
+        kit.end(mut h)
+        if q.can(EVERYTHING) {
+            let threads: Vec<(str, str)> = [("", "Choose a thread")]
+            for t in w.threads.rows.values() {
+                if t.workspace == q.workspace && !t.host.is_empty() && !t.is_archived() && !t.settled && !t.title.is_empty() { threads.push((t.id.clone(), t.title.clone())) }
+            }
+            kit.elem(mut h, "h3", [], "Live style preview")
+            kit.say(mut h, "hint", "Serve noe-theme.css at the root of a development server in a Noe terminal. The preview stops when that process changes. Press Alt+Shift+B to restore the bundled frontend.")
+            menu_field(mut h, "Thread")
+            select(mut h, "frontend.thread", "thread", "Thread", threads, "")
+            kit.close(mut h, "label")
+            kit.input(mut h, "frontend", kit.field("", "address", "Development server", "http://localhost:5173", "text", "", false))
+            kit.button(mut h, "frontend.live", "Preview live edits", "", .Plain, .Here("noe.liveFrontend()"))
+        }
+        h.raw("</div></div>")
     }
     h.raw("</div></div>")
     Page { title: "Labs", main: h.finish() }
 }
 
-pub fn World.labs_act(mut w: World, q: Req) -> Reply needs { store.Db } {
+pub fn World.labs_act(mut w: World, q: Req) -> Reply needs { Change } {
     let who = Whose.Device(q.session.clone())
     let key = q.at(2)
+    if key == "theme" {
+        if !q.can(EVERYTHING) || !w.preview(q.session, "custom_frontend") { return .Missing }
+        let id = q.field("thread")
+        let port = std.num.parse_u64(q.field("port")) ?? 0
+        let fingerprint = q.field("fingerprint")
+        let .Some(t) = w.threads.rows.get_cloned(id) else { return .Data("null") }
+        if t.workspace != q.workspace || t.is_archived() || t.settled || !w.reachable(t.host) || port < 1024 || port > 65535 || fingerprint.len() > 64 { return .Data("null") }
+        let part = "theme:${sha256("${q.session}:$id:$port:$fingerprint")}"
+        if q.field("read") == "yes" {
+            if w.seen.get_view(part) is .Some(a) { return .Data(if a.error.is_empty() { a.text.clone() } else { "null" }) }
+        } else {
+            let _ = w.seen.remove(part)
+            w.look(t.host, .Packs, .Agent(.Theme { thread: id, port, fingerprint }), part)
+        }
+        return .Data("false")
+    }
     if key == "accept" { w.set_pref(who, "labs.accepted", "yes") }
     else {
         if (key != "resource_totals" && key != "custom_frontend") || w.preview_flags.contains(key) || w.pref(who, "labs.accepted") != "yes" { return .Missing }
