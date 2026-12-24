@@ -137,7 +137,6 @@ pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
 /// What a forge at this host is, when anybody knows.
 pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeKind> {
     for l in w.forge_logins_in(workspace) { if l.host == host { return .Some(l.kind) } }
-    if w.link_for_forge(workspace, host) is .Some(p) { return .Some(p.kind) }
     for k in FORGE_KINDS { if forge_traits(k).home == host { return .Some(k) } }
     for k in [ForgeKind.Forgejo, ForgeKind.Gitea] { if w.vault_forge_web(workspace, k, host).is_some() { return .Some(k) } }
     // An own GitLab is mostly called so. Somebody who signs in says it for sure.

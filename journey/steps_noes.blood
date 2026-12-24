@@ -298,8 +298,9 @@ priv fn noes_pulls_choice(mut b: Browser, w: World, other: World, what: str) nee
     b.wait_for("every link gets the choice $what", "(async () => { for (const m of [...document.querySelectorAll('[data-c=\"links.pulls\"]')]) { const to = m.form.getAttribute('data-on:change').match(/@post\\('([^']+)/)[1]; await (await fetch(to, { method: 'POST', body: new URLSearchParams({ pulls: '$what' }) })).text() } return true })()")?
     b.wait_for("the page shows it", "[...document.querySelectorAll('[data-c=\"links.pulls\"]')].every(m => m.value === '$what')")?
     b.open("${w.origin}/settings/links")?
+    if what == "read" { b.choose("links.via", "act")? }
     b.click_for("links.renew", .Text("Asking Pier."))?
-    b.wait_for("the answer is there", "new Promise(go => setTimeout(() => go(true), 1500))")?
+    b.see(match what { "read" => "Pier allows reading", "act" => "Pier allows changes", _ => "No sign-ins shared by Pier" }, "#noes")?
 }
 
 priv fn noes_review(mut b: Browser, w: World, model: str, s: ForgeServer, word: str) needs { Drive } fails { Fault } {
