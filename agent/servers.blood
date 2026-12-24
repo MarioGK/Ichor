@@ -81,7 +81,7 @@ priv fn answer_local(move old: Option<LocalServer>, call: wire.LocalCall, end: u
                 return (answer, .Some(move s))
             }
             if call.tool.is_empty() { return (wire.Called { text: "Ready" }, .Some(move s)) }
-            match s.ask("tools/call", wire.mcp_tool_params(call.tool, call.input), end, .Some(bridge.clone()), call.server) {
+            match s.ask_tool(call, bridge, end) {
                 .Ok(result) => {
                     if !call.resource.is_empty() || result.contains("resourceUri") { s.local_app(bridge, call, result, end) }
                     (wire.mcp_called(result), .Some(move s))
@@ -115,7 +115,7 @@ priv fn LocalServer.local_app(mut s: LocalServer, b: Bridge, call: wire.LocalCal
 }
 
 /// The turn's bridge can already have exited by the time a person interacts with its app.
-pub fn local_app_request(call: wire.LocalCall) -> str needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Refused } {
+pub fn local_app_request(call: wire.LocalCall) -> str needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Refused } {
     if call.method != "resources/read" && call.method != "tools/call" { fail Refused { text: "Unsupported app method." } }
     let s = match start_local(call, .Null) { .Ok(server) => move server, .Err(why) => fail Refused { text: why } }
     defer LocalServer.end(move s)
@@ -124,7 +124,7 @@ pub fn local_app_request(call: wire.LocalCall) -> str needs { http.Client, std.s
 }
 
 /// The tools of a server, for the page where a person tests it.
-pub fn local_tools(setup: Setup, call: wire.LocalCall) -> str needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn local_tools(setup: Setup, call: wire.LocalCall) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refused } {
     make_folder("${setup.data}/tmp")?
     // The last words of a server that does not start are the best explanation.
     let log = "${setup.data}/tmp/server-${std.sys.Clock.now()}.log"
@@ -139,7 +139,7 @@ pub fn local_tools(setup: Setup, call: wire.LocalCall) -> str needs { http.Clien
     std.json.encode(found)
 }
 
-priv fn list_local(call: wire.LocalCall, log: str) -> Vec<wire.ToolInfo> needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Refused } {
+priv fn list_local(call: wire.LocalCall, log: str) -> Vec<wire.ToolInfo> needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Refused } {
     let s = match start_local(call, .File { path: log.clone() }) { .Ok(server) => move server, .Err(why) => fail Refused { text: why } }
     let end = std.sys.Clock.now() + LOCAL_START_MS * 1_000_000
     let tools: Vec<wire.ToolInfo> = []
@@ -160,7 +160,7 @@ priv fn list_local(call: wire.LocalCall, log: str) -> Vec<wire.ToolInfo> needs {
     tools
 }
 
-priv fn start_local(call: wire.LocalCall, errors: std.sys.Stream) -> Result<LocalServer, str> needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn start_local(call: wire.LocalCall, errors: std.sys.Stream) -> Result<LocalServer, str> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
     let cmd = std.sys.command(call.command)
     cmd.args = call.args.clone()
     let env: Vec<str> = []
@@ -194,11 +194,43 @@ priv fn start_local(call: wire.LocalCall, errors: std.sys.Stream) -> Result<Loca
 }
 
 /// Asks one thing and waits for its answer.
-priv fn LocalServer.ask(mut s: LocalServer, method: str, params: str, end: u64, bridge: Option<Bridge> = .None, server: str = "") -> Result<str, str> needs { http.Client, std.sys.Clock } {
+priv fn LocalServer.ask(mut s: LocalServer, method: str, params: str, end: u64) -> Result<str, str> needs { std.sys.Clock } {
+    s.send_request(method, params)?
+    loop {
+        let line = s.next_line(end)?
+        if wire.mcp_answer(line, s.last) is .Some(a) { return a }
+        let reply = wire.mcp_reply(line)
+        if !reply.is_empty() { let _ = try s.child.write_all(std.bytes.of_str("$reply\n").view_of()) }
+        continue
+    }
+}
+
+priv fn LocalServer.ask_tool(mut s: LocalServer, call: wire.LocalCall, bridge: Bridge, end: u64) -> Result<str, str> needs { http.Client, std.sys.Clock } {
+    s.send_request("tools/call", wire.mcp_tool_params(call.tool, call.input))?
+    loop {
+        let line = s.next_line(end)?
+        if wire.mcp_answer(line, s.last) is .Some(a) { return a }
+        let v = std.json.Value.parse(line) ?? .Null
+        let reply = wire.mcp_reply(line)
+        if !reply.is_empty() && (v.get("method") ?? .Null).as_str() == .Some("elicitation/create") {
+            let question = v.get("params") ?? .Null
+            let r = local_mcp_question(bridge, call.server, question, end)
+            reply = "{\"jsonrpc\":\"2.0\",\"id\":${(v.get("id") ?? .Null).encode()},\"result\":${wire.mcp_response(question, r)}}"
+        }
+        if !reply.is_empty() { let _ = try s.child.write_all(std.bytes.of_str("$reply\n").view_of()) }
+        continue
+    }
+}
+
+priv fn LocalServer.send_request(mut s: LocalServer, method: str, params: str) -> Result<(), str> {
     s.last += 1
     let id = s.last
     let sent = try s.child.write_all(std.bytes.of_str("${wire.mcp_request(id, method, params)}\n").view_of())
     if sent.is_err() { return .Err("The program ended.") }
+    .Ok(())
+}
+
+priv fn LocalServer.next_line(mut s: LocalServer, end: u64) -> Result<str, str> needs { std.sys.Clock } {
     loop {
         let at = std.bytes.find(s.came, 0, s.came.len(), b"\n")
         if at < s.came.len() {
@@ -206,18 +238,7 @@ priv fn LocalServer.ask(mut s: LocalServer, method: str, params: str, end: u64, 
             let rest = std.bytes.Bytes.new()
             rest.push_bytes(s.came.view_of()[at + 1..s.came.len()])
             s.came = move rest
-            if wire.mcp_answer(line, id) is .Some(a) { return a }
-            let reply = wire.mcp_reply(line)
-            if bridge is .Some(b) && line.contains("elicitation/create") {
-                let v = std.json.Value.parse(line) ?? .Null
-                if (v.get("method") ?? .Null).as_str() == .Some("elicitation/create") {
-                    let question = v.get("params") ?? .Null
-                    let r = local_mcp_question(b, server, question, end)
-                    reply = "{\"jsonrpc\":\"2.0\",\"id\":${(v.get("id") ?? .Null).encode()},\"result\":${wire.mcp_response(question, r)}}"
-                }
-            }
-            if !reply.is_empty() { let _ = try s.child.write_all(std.bytes.of_str("$reply\n").view_of()) }
-            continue
+            return .Ok(line)
         }
         if std.sys.Clock.now() > end { return .Err("It did not answer in time.") }
         if s.came.len() > LOCAL_LINE { return .Err("Its answer is too large.") }

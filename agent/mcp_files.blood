@@ -71,7 +71,9 @@ pub fn mcp_file_work(root: str, name: str, args: str, protected: Vec<str>) -> st
         make_folder(std.path.parent(full) ?? root)?
     } else if name == "edit_file" {
         let wrong = Refused { text: "Give 1 to 50 edits, each with old_text and new_text." }
-        let edits = if (try a.get("edits")).ok() is .Some(list) { std.json.decode<Vec<McpEdit>>(list.encode()) ?? fail wrong } else { [std.json.decode<McpEdit>(args) ?? fail wrong] }
+        let edits: Vec<McpEdit> = []
+        if (try a.get("edits")).ok() is .Some(list) { edits = std.json.decode<Vec<McpEdit>>(list.encode()) ?? fail wrong }
+        else { edits.push(std.json.decode<McpEdit>(args) ?? fail wrong) }
         if edits.is_empty() || edits.len() > 50 { fail wrong }
         let original = mcp_read(full)?
         text = original.clone()
