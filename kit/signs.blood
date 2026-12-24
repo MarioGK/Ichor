@@ -78,6 +78,7 @@ pub fn sign_of(name: str) -> str {
         "Secrets" | "Key" | "Add a key for OpenCode" => "key/green"
         "Notifications" | "What Noe tells you" => "bell/blue"
         "Phone" | "Navigation on phones and tablets" => "frame/blue"
+        "Widgets" | "Home Screen widgets" => "frame/teal"
         "Quiet time" => "clock/violet"
         "For one bot" => "bot/violet"
         "Shortcuts" | "With the keyboard" => "key/teal"

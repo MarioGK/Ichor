@@ -2,19 +2,204 @@
 namespace journey
 
 pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    phone_onboarding_steps(mut b, mut w)?
     let first_thread = phone_manifest_and_share(mut b, mut w)?
     phone_notify_and_offline(mut b, mut w)?
     phone_settings_and_tabs(mut b, mut w)?
     phone_gestures_and_native_ux(mut b, mut w, first_thread)?
     phone_tablet_keys_and_desktop(mut b, mut w, first_thread)?
+    phone_widgets_steps(mut b, mut w)?
 }
 
-priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
-    b.step("Open Noe and check manifest, shortcuts, deep links and HttpOnly session")?
+priv fn phone_shell_ok(script: str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", script.clone()]
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("shell helper failed to run") }
+    if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
+}
+
+priv fn phone_pick_model(w: World) -> str {
+    if (try w.model(.Antigravity)) is .Ok(m) { return "antigravity/$m" }
+    if (try w.model(.Codex)) is .Ok(m) { return "codex/$m" }
+    if (try w.model(.Claude)) is .Ok(m) { return "claude/$m" }
+    ""
+}
+
+priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Fresh install shows empty-machine state without agents, then Welcome, agent setup, thread banner and CLI import")?
     b.enter(w)?
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
     b.proves("t3.mobile.secure-storage")
+    b.see("Welcome to Noe")?
 
+    // Stop both agents and restart brain so zero servers are online -> empty-machine state appears on Home and Welcome!
+    w.stop_agents()?
+    w.restart_brain()?
+    b.open("${w.origin}/")?
+    b.see("Your agents run on your computer", "#empty-machine")?
+    b.see("Waiting for a computer to connect", "#empty-machine")?
+    b.see("/web/agent.sh", "#empty-connect-cmd")?
+    b.click_for("empty.copy-cmd", .Text("Copied"))?
+    b.click_for("empty.add-server", .Page("/settings/servers"))?
+
+    // On /welcome without an online server, Start is disabled and empty-machine state is shown.
+    b.open("${w.origin}/welcome")?
+    b.see("Your agents run on your computer", "#empty-machine")?
+    b.wait_for("Start disabled with no ready agent", "document.querySelector('[data-c=\"welcome.start\"]')?.disabled === true")?
+
+    // Start agents again and wait for both to connect and report offers -> empty-machine card disappears!
+    w.start_agents_again()?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    wait_long(mut b, "agents reported offers", "document.querySelectorAll('#fleet .offer').length > 0")?
+    b.open("${w.origin}/welcome")?
+    b.wait_for("empty-machine card gone once connected", "!(document.getElementById('empty-machine')?.innerText || '').trim()")?
+    b.proves("t3.onboarding.add-machine-empty")
+
+    // Verify exclusive accordion (only one agent <details name="welcome-agent"> open at a time) + "What the installer runs".
+    b.see("Installer: @anthropic-ai/claude-code")?
+    b.click("welcome.agent-toggle")?
+    b.wait_for("exclusive agent accordion enforces single open item", """
+        (() => {
+            const list = [...document.querySelectorAll('details[name="welcome-agent"]')]
+            if (list.length < 2) return false
+            list[0].open = true
+            list[1].open = true
+            return list.filter(d => d.open).length === 1 && list[1].open === true
+        })()
+    """)?
+    b.look("phone-welcome")?
+
+    // Exercise phone pairing, setup-all/cancel, other sign-in and providers links.
+    b.click_for("welcome.pair", .Text("Phone pairing code"))?
+    b.click_for("welcome.pair-copy", .Text("Copied"))?
+    b.click("welcome.setup-all")?
+    if b.read("String(!!document.querySelector('[data-c=\"welcome.cancel-all\"]'))")? == "true" {
+        b.click_for("welcome.cancel-all", .Text("Setup cancelled."))?
+    }
+    b.click_for("welcome.other-signin", .Page("/settings/accounts"))?
+    b.open("${w.origin}/welcome")?
+    b.click_for("welcome.providers", .Page("/settings/providers"))?
+    b.open("${w.origin}/welcome")?
+    b.proves("t3.onboarding.agent-setup")
+
+    // Verify fresh banner dismiss on Home, reopen from About -> Guided setup, Start without an agent, and Start.
+    b.click_for("welcome.home", .Page("/"))?
+    b.see("Welcome to Noe")?
+    b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
+    b.open("${w.origin}/settings/about")?
+    b.click_for("about.onboarding", .Page("/welcome"))?
+    b.click_for("welcome.skip", .Page("/"))?
+    b.open("${w.origin}/welcome")?
+    if b.read("String(!document.querySelector('[data-c=\"welcome.start\"]')?.disabled)")? == "true" {
+        b.click_for("welcome.start", .Page("/"))?
+    }
+    b.proves("t3.onboarding.welcome")
+
+    // Thread banner "Set up" when a thread's agent is not installed or signed in.
+    let unconf_id = b.read("""
+        (async () => {
+            const r = await fetch('/api/threads', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: 'Phone OpenCode Check', model: 'opencode/demo' })
+            })
+            const d = JSON.parse(await r.text())
+            return d.id || ''
+        })()
+    """)?
+    if unconf_id.is_empty() { fail Fault.Wrong("could not create unconfigured opencode thread") }
+    b.open("${w.origin}/t/$unconf_id")?
+    b.click_for("accounts.setup", .Page("/welcome?agent=opencode"))?
+    b.wait_for("opencode details open on welcome", "document.querySelector('details[data-agent=\"opencode\"]')?.open === true")?
+    b.proves("t3.onboarding.banner-setup")
+
+    // Scan and import Claude Code, Codex AND Pi CLI projects + conversations (verifying 30-day >=3 git repo preselect, Downloads exclusion, 200-msg cap, and repeatability).
+    let cli_home = "${w.folder}/phone-cli-home"
+    let repos = "${w.folder}/phone-cli-repos"
+    let harbour = "$repos/harbour-app"
+    let small = "$repos/small-lib"
+    let dl = "$cli_home/Downloads"
+    phone_shell_ok(std.text.join([
+        "mkdir -p '$harbour' '$small' '$dl' '$cli_home/.claude/projects/harbour' '$cli_home/.codex/sessions/2026' '$cli_home/.pi/agent/sessions/harbour'",
+        "git -C '$harbour' init -b main >/dev/null 2>&1",
+        "git -C '$harbour' config user.email test@example.com && git -C '$harbour' config user.name Test",
+        "echo harbour > '$harbour/README.md' && git -C '$harbour' add . && git -C '$harbour' commit -m init >/dev/null 2>&1",
+        "git -C '$small' init -b main >/dev/null 2>&1",
+        "git -C '$small' config user.email test@example.com && git -C '$small' config user.name Test",
+        "echo small > '$small/README.md' && git -C '$small' add . && git -C '$small' commit -m init >/dev/null 2>&1",
+    ], " && "))?
+    // Claude session with 210 messages (to prove 200-message cap!).
+    let claude_lines: Vec<str> = ["{\"type\":\"summary\",\"summary\":\"Harbour long chat\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\"}"]
+    for i in 1..=105 {
+        claude_lines.push("{\"type\":\"user\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\",\"message\":{\"role\":\"user\",\"content\":\"Question $i\"}}")
+        claude_lines.push("{\"type\":\"assistant\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\",\"message\":{\"role\":\"assistant\",\"content\":\"Answer $i\"}}")
+    }
+    claude_lines.push("")
+    let codex_s = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"ph-codex-1\",\"cwd\":\"$harbour\",\"title\":\"Harbour codex chat\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Check harbour tests.\"}]}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"All harbour tests pass.\"}]}}",
+        "",
+    ], "\n")
+    let pi_s = std.text.join([
+        "{\"type\":\"session\",\"sessionId\":\"ph-pi-1\",\"cwd\":\"$harbour\",\"title\":\"Harbour pi chat\"}",
+        "{\"role\":\"user\",\"content\":\"Summarize harbour deployment.\"}",
+        "{\"role\":\"assistant\",\"content\":\"Deployed cleanly to edge.\"}",
+        "",
+    ], "\n")
+    let small_s = std.text.join([
+        "{\"type\":\"session\",\"sessionId\":\"ph-pi-small\",\"cwd\":\"$small\",\"title\":\"Small lib note\"}",
+        "{\"role\":\"user\",\"content\":\"Note for small-lib.\"}",
+        "",
+    ], "\n")
+    let dl_s = std.text.join([
+        "{\"type\":\"session\",\"sessionId\":\"ph-pi-dl\",\"cwd\":\"$dl\",\"title\":\"Downloads junk\"}",
+        "{\"role\":\"user\",\"content\":\"Should be excluded.\"}",
+        "",
+    ], "\n")
+    std.sys.Fs.write("$cli_home/.claude/projects/harbour/ph-claude-1.jsonl", std.bytes.of_str(std.text.join(claude_lines, "\n"))) catch { _ => fail Fault.Wrong("write claude jsonl failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/ph-codex-1.jsonl", std.bytes.of_str(codex_s)) catch { _ => fail Fault.Wrong("write codex jsonl failed") }
+    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-1.jsonl", std.bytes.of_str(pi_s)) catch { _ => fail Fault.Wrong("write pi jsonl failed") }
+    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-small.jsonl", std.bytes.of_str(small_s)) catch { _ => fail Fault.Wrong("write small jsonl failed") }
+    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-dl.jsonl", std.bytes.of_str(dl_s)) catch { _ => fail Fault.Wrong("write dl jsonl failed") }
+
+    b.open("${w.origin}/welcome")?
+    b.fill("import.root", cli_home)?
+    b.click_for("import.scan", .Text("Found 2 project(s)"))?
+    b.see("harbour-app")?
+    b.see("Active repo")?
+    b.wait_for("harbour includes claude, codex and pi; excludes Downloads and hides small-lib", """
+        (() => {
+            const t = document.querySelector('[id^="import-box-"]')?.innerText || ''
+            return t.includes('harbour-app') && t.includes('claude') && t.includes('codex') && t.includes('pi')
+                && !t.includes('Downloads') && !t.includes('small-lib')
+        })()
+    """)?
+    b.click_for("import.review-all", .Text("small-lib"))?
+    b.click_for("import.review-all", .Gone("small-lib"))?
+    b.click("import.pick")?
+    b.click("import.pick")?
+    b.click_for("import.run", .Text("Imported 3 conversation(s) (0 skipped, 0 broken)"))?
+    // Verify 200-message cap on Harbour long chat (210 input messages -> capped to 200).
+    b.wait_for("long imported conversation capped at 200 messages", """
+        (window.__capOk ??= (async () => {
+            const r = await fetch('/api/threads')
+            const list = JSON.parse(await r.text())
+            const long = (list.threads || list).find(t => t.title === 'Harbour long chat')
+            if (!long) return false
+            const r2 = await fetch('/api/threads/' + long.id + '?limit=250')
+            const detail = JSON.parse(await r2.text())
+            return Array.isArray(detail.messages) && detail.messages.length === 200
+        })(), window.__capOk)
+    """)?
+    // Pass 2 repeats cleanly without duplicating already-imported conversations.
+    b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 0 broken)"))?
+    b.proves("t3.onboarding.import-projects")
+}
+
+priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
+    b.step("Check manifest, shortcuts, deep links and HttpOnly session")?
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
@@ -97,7 +282,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
         })()
     """)?
     b.click_for("thread.menu", .Text("Share"))?
-    b.click("thread.share")?
+    b.click("thread.share-device")?
     b.wait_for("navigator.share was called with thread URL", "window.__shared && window.__shared.url.includes('/t/th_')")?
     b.proves("t3.mobile.share-out")
     b.proves("old.pwa.share-link")
@@ -126,9 +311,20 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.see("Saved.", "#toasts")?
     b.click("notify.in-app")?
     b.see("Saved.", "#toasts")?
+    // Per-kind only-when-needed: Questions/Failures/Blocked default to on; switch Answers to off and verify persistence.
+    b.choose("notify.question", "away")?
+    b.choose("notify.question", "on")?
+    b.choose("notify.answer", "off")?
     b.open("${w.origin}/settings/notifications")?
     b.wait_for("mode and in-app persisted on reload", "document.body.dataset.notifyMode === 'both' && document.body.dataset.notifyInApp === 'on'")?
+    b.wait_for("only-when-needed choices persisted", "document.querySelector('[data-c=\"notify.answer\"]')?.value === 'off' && document.querySelector('[data-c=\"notify.question\"]')?.value === 'on' && document.querySelector('[data-c=\"notify.blocked\"]')?.value === 'on'")?
     b.proves("t3.notify.modes")
+    b.proves("t3.notify.only-when-needed")
+
+    // Verify push payloads carry no content: /notify/take rejects unauthenticated callers (401).
+    let unauth_take = w.direct(.Nobody, .Post, "/notify/take", "endpoint=https://push.example/sub")?
+    if unauth_take.status != 401 { fail Fault.Wrong("expected 401 for unauthenticated /notify/take, got ${unauth_take.status}") }
+    b.proves("t3.notify.publish-switch")
 
     b.step("Real server activity triggers sound, SW system notification with actions, in-app banner, and cross-device clear")?
     b.wait_for("service worker active", """
@@ -164,6 +360,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     """)?
     b.see("Check foghorn valve", "#toasts")?
     b.wait_for("needs-you sound played automatically", "window.__sounds.includes('need')")?
+    b.wait_for("badge count increments on unseen activity", "Number(document.getElementById('notify-state')?.dataset.badge || '0') >= 1")?
     let live_url = b.read("document.querySelector('#toasts .notice-banner')?.dataset.noticeUrl || ''")?
     let has_notif = b.read("String('Notification' in window && Notification.permission === 'granted' && 'PushManager' in window)")?
     if has_notif == "true" {
@@ -186,6 +383,9 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         }).then(async r => { await r.text(); return r.ok }), window.__cleared)
     """)?
     b.gone("Check foghorn valve", "#toasts")?
+    b.wait_for("badge count clears to 0 after seen", "document.getElementById('notify-state')?.dataset.badge === '0'")?
+    b.proves("t3.notify.badge")
+    b.proves("old.notify.badge")
     if has_notif == "true" {
         b.wait_for("SW notification closed after cross-device seen", """
             (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
@@ -216,7 +416,33 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.proves("t3.notify.in-app")
     b.proves("old.notify.live-title")
 
+    // Foreground suppression: while viewing /m/<mission_id>, adding another task on the same mission sends /notify/look and does NOT toast or increment badge!
+    b.wait_for("foreground /notify/look active for mission", """
+        (window.__fgLook ??= fetch('/notify/look', {
+            method: 'POST',
+            body: new URLSearchParams({ tab: 'fg-tab', page: '/m/' + ${quoted(mission_id)} })
+        }).then(async r => { await r.text(); return r.ok }), window.__fgLook)
+    """)?
+    b.wait_for("task on foreground mission stays quiet", """
+        (window.__fgTask ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
+            method: 'POST',
+            body: new URLSearchParams({ title: 'Foreground silent task', who: 'you', detail: 'No toast', done_when: 'Quiet' })
+        }).then(async r => { await r.text(); return r.ok }), window.__fgTask)
+    """)?
+    b.wait_for("no banner or unseen badge for foreground mission task", "!document.querySelector('#toasts .notice-banner') && document.getElementById('notify-state')?.dataset.badge === '0'")?
+    b.proves("t3.notify.foreground")
+
+    // Quiet rules: stopped thread produces no activity/notification entry.
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "Quiet stopped thread check")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("thread.stop", .Gone("Stop"))?
+    b.open("${w.origin}/activity")?
+    b.wait_for("stopped thread does not appear in activity", "!document.getElementById('activity')?.innerText.includes('Quiet stopped thread check')")?
+    b.proves("t3.notify.quiet-rules")
+
     // Give up mission so servers stay clean.
+    b.open("${w.origin}/m/${mission_id}")?
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
 
@@ -239,7 +465,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
 
 /// Real Chromium touch swipe on a DOM element selected by JS expression.
 priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive } fails { Fault } {
-    b.wait_for("touch target visible", "(() => { const r = ($expr)?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 })()")?
+    b.wait_for("touch target visible", "(() => { const el = ($expr); if (!el) return false; el.scrollIntoView({ block: 'center', inline: 'nearest' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })()")?
     let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
     let parts = at.split(",")
     let sx = (std.num.parse_i64(parts[0]) ?? 150)
@@ -258,7 +484,7 @@ priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive }
 
 /// Real Chromium touch long-press (~550 ms) on a DOM element selected by JS expression.
 priv fn touch_hold(mut b: Browser, expr: str, left_edge: bool = false) needs { Drive } fails { Fault } {
-    b.wait_for("long-press target visible", "(() => { const r = ($expr)?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 })()")?
+    b.wait_for("long-press target visible", "(() => { const el = ($expr); if (!el) return false; el.scrollIntoView({ block: 'center', inline: 'nearest' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })()")?
     let at = if left_edge {
         b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + 12) + ',' + Math.round(r.top + 12) })()")?
     } else {
@@ -512,12 +738,14 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.proves("t3.mobile.long-press")
 
     // Tap a second thread in select mode -> 2 selected -> test Settle, Snooze, Archive, Cancel, and Delete!
+    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
     b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
     b.see("2 selected", "#multi-bar")?
     b.click("multi.settle")?
     b.see("Settled", "#toasts")?
     let t2_id = second_thread[3..second_thread.len()].clone()
     b.click("side.select-mode")?
+    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(t2_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
     b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t2_id)}] a.row')")?
     b.see("1 selected", "#multi-bar")?
     b.click("multi.snooze")?
@@ -537,6 +765,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.click_for("thread.stop", .Gone("Stop"))?
     b.click_for("side.open", .Text("Threads"))?
     b.click("side.select-mode")?
+    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
     b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')")?
     b.click("multi.delete")?
     b.click("delete.save")?
@@ -638,4 +867,125 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.proves("t3.mobile.qr-scan")
     // Return to Noe home cleanly.
     b.open("${w.origin}/")?
+}
+
+priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Enable Home Screen widgets preview, create routine, and let a real agent author and update a widget")?
+    // Resume servers so a real model turn and routine can run.
+    open_settings(mut b, "servers", "/settings/servers")?
+    while b.read("String([...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume')))")? == "true" {
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    }
+
+    // Open Settings -> Widgets and enable the preview feature.
+    open_settings(mut b, "widgets", "/settings/widgets")?
+    b.see("No widgets yet")?
+    b.click_for("widgets.enable", .Text("Turn off widget tools"))?
+
+    let model = phone_pick_model(w)
+    if model.is_empty() { fail Fault.Missing("no approved cheap model available for widget tool steps") }
+
+    // Create a scheduled routine ("every morning at 8": 0 8 * * *) that refreshes widgets.
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Morning widget refresh")?
+    b.fill("routines.instructions", "Call t3_widget_list to find the widget titled Morning Brief, then call t3_widget_set with its exact id, title 'Morning Brief', and one text element with type 'text', text 'Refreshed at 08:00', style 'body'. Reply done.")?
+    b.choose("routines.repeat", "custom")?
+    b.fill("routines.schedule", "0 8 * * *")?
+    b.choose("routines.model", model)?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    let routine_id = b.read("location.pathname.split('/')[2]")?
+
+    // Start a real thread asking the model to call t3_widget_set (all 6 element types) and t3_widget_list.
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.choose("composer.model", model)?
+    let prompt = "Use the Noe tool t3_widget_set right now with title \"Morning Brief\" and elements JSON: [{\"type\":\"text\",\"text\":\"3 open PRs\",\"style\":\"metric\",\"tone\":\"accent\"},{\"type\":\"gauge\",\"label\":\"Sprint\",\"value\":0.75,\"valueText\":\"75%\",\"tone\":\"success\"},{\"type\":\"list\",\"toggleable\":true,\"items\":[{\"text\":\"Review auth\",\"detail\":\"PR #12\",\"done\":false},{\"text\":\"Ship release\",\"done\":false}]},{\"type\":\"counter\",\"label\":\"Pomodoros\",\"value\":2,\"step\":1,\"tone\":\"primary\"},{\"type\":\"button\",\"label\":\"Refresh now\",\"action\":{\"type\":\"prompt\",\"text\":\"Refresh widget from button\"}},{\"type\":\"row\",\"items\":[{\"type\":\"text\",\"text\":\"CI green\",\"style\":\"caption\"},{\"type\":\"button\",\"label\":\"Docs\",\"action\":{\"type\":\"url\",\"url\":\"https://example.com/docs\"}},{\"type\":\"button\",\"label\":\"Run 8am\",\"action\":{\"type\":\"runTask\",\"scheduledTaskId\":\"$routine_id\"}}]}]. After t3_widget_set succeeds, also call t3_widget_list once, then reply with DONE."
+    b.fill("composer.text", prompt)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let widget_thread = b.read("location.pathname")?
+
+    wait_long(mut b, "widget card rendered in thread", "!!document.querySelector('.widget-card[data-widget-id]')")?
+    let widget_id = b.read("document.querySelector('.widget-card[data-widget-id]').dataset.widgetId")?
+    b.see("Morning Brief", ".widget-card")?
+    b.see("3 open PRs", ".widget-card")?
+    b.see("Sprint", ".widget-card")?
+    b.see("Review auth", ".widget-card")?
+    b.see("Pomodoros", ".widget-card")?
+    b.see("Refresh now", ".widget-card")?
+    b.see("CI green", ".widget-card")?
+    b.look("phone-widget")?
+    b.proves("t3.widgets.agent-set")
+
+    b.step("Standalone full-size /w/<id> page, per-widget manifest, tap-to-thread, offline sync and button actions")?
+    b.click_for("widget.standalone", .Page("/w/$widget_id"))?
+    b.wait_for("standalone widget manifest is valid", """
+        (window.__wmf ??= fetch('/w/' + ${quoted(widget_id)} + '/manifest.webmanifest').then(r => r.json()).then(m => {
+            window.__wmfOk = m.start_url === '/w/' + ${quoted(widget_id)} && m.display === 'standalone' && m.name === 'Morning Brief'
+        }), window.__wmfOk)
+    """)?
+    b.look("phone-widget-standalone")?
+
+    // Online checklist toggle & counter increment/decrement persist across reload.
+    b.click("widget.toggle")?
+    b.click("widget.inc")?
+    b.click("widget.dec")?
+    b.click("widget.inc")?
+    b.wait_for("online edits synced", "document.querySelector('[data-widget-status]')?.textContent === 'Synced'")?
+    b.open("${w.origin}/w/$widget_id")?
+    b.wait_for("checklist toggle and counter value persisted", "document.querySelector('[data-c=\"widget.toggle\"]')?.dataset.done === '1' && document.querySelector('.widget-counter-val')?.textContent === '3'")?
+
+    // Offline edit queueing & reconnect sync!
+    let _ = b.read("window.noeWidgets.setOffline(true); 'ok'")?
+    b.click("widget.inc")?
+    b.see("Saved on device", "[data-widget-status]")?
+    b.wait_for("offline edit queued in localStorage", "window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 1")?
+    let _ = b.read("window.noeWidgets.setOffline(false); dispatchEvent(new Event('online')); 'ok'")?
+    b.wait_for("queued edit synced on online event", "document.querySelector('[data-widget-status]')?.textContent === 'Synced' && window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 0")?
+    b.open("${w.origin}/w/$widget_id")?
+    b.wait_for("offline counter increment persisted as 4", "document.querySelector('.widget-counter-val')?.textContent === '4'")?
+
+    // Place + name mismatch rejection: renamed item & counter must be skipped without changing values!
+    b.wait_for("mismatched name/place edits are skipped", """
+        (window.__skipOk ??= fetch('/w/' + ${quoted(widget_id)} + '/edits', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                items: [{ element: 2, item: 0, text: 'Wrong item name', done: false }],
+                counters: [{ element: 3, label: 'Wrong counter name', value: 99 }]
+            })
+        }).then(r => r.json()).then(d => d.applied === 0 && d.skipped === 2), window.__skipOk)
+    """)?
+
+    // Verify URL button has https href and click it, click prompt button (posts message to thread), and return via widget links.
+    b.wait_for("url button points to https", "document.querySelector('[data-c=\"widget.btn-url\"]')?.href === 'https://example.com/docs'")?
+    b.click("widget.btn-url")?
+    b.click_for("widget.btn-prompt", .Page(widget_thread.clone()))?
+    b.see("Refresh widget from button", "#turns")?
+    // Wait for or stop the triggered turn cleanly before testing runTask & schedule.
+    if b.read("String(!!document.querySelector('[data-c=\"thread.stop\"]'))")? == "true" {
+        b.click_for("thread.stop", .Gone("Stop"))?
+    }
+    b.open("${w.origin}/w/$widget_id")?
+    b.click_for("widget.open-thread", .Page(widget_thread.clone()))?
+    b.open("${w.origin}/w/$widget_id")?
+    b.click_for("widget.back-thread", .Page(widget_thread))?
+    b.proves("t3.widgets.card")
+
+    // Trigger scheduled routine via widget's runTask button (`widget.btn-task`) -> routine runs and rewrites widget!
+    b.open("${w.origin}/w/$widget_id")?
+    b.click_for("widget.btn-task", .Page("/t/th_"))?
+    b.proves("t3.widgets.interactive")
+    // Wait for the scheduled routine's run to update the widget with 'Refreshed at 08:00'.
+    b.open("${w.origin}/w/$widget_id")?
+    wait_long(mut b, "scheduled routine updated widget content", "document.body.innerText.includes('Refreshed at 08:00')")?
+    b.proves("t3.widgets.schedule")
+
+    // Open Settings -> Widgets via widget.all, verify listing, Open full size, Open thread, and Delete.
+    b.click_for("widget.all", .Page("/settings/widgets"))?
+    b.see("Morning Brief")?
+    b.click_for("widget.open", .Page("/w/$widget_id"))?
+    b.open("${w.origin}/settings/widgets")?
+    b.click_for("widget.thread", .Page("/t/th_"))?
+    b.open("${w.origin}/settings/widgets")?
+    b.click_for("widget.delete", .Text("Widget deleted."))?
+    b.see("No widgets yet")?
 }

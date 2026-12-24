@@ -648,9 +648,15 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /guest/*/attach", "threads.read")
         rule("POST /t/*/share", "threads.write", "Shared a frozen copy of a thread")
         rule("POST /t/*/guest/**", "threads.write", "Changed guest sharing of a thread")
-        // Phone, sharing and deep links.
+        // Phone, sharing, widgets and deep links.
         rule("GET /settings/phone", OWN)
         rule("POST /settings/phone/**", OWN)
+        rule("GET /settings/widgets", "threads.read")
+        rule("POST /settings/widgets/**", "threads.write", "Changed widgets")
+        rule("GET /w/*", "threads.read")
+        rule("GET /w/*/manifest.webmanifest", "threads.read")
+        rule("POST /w/*/edits", "threads.write", "Updated a widget")
+        rule("POST /w/*/act", "threads.write", "Ran a widget button")
         rule("GET /open", "threads.read")
         rule("GET /share", "threads.write")
         rule("GET /share/**", "threads.write")
@@ -804,6 +810,7 @@ priv fn topic_right(kind: str) -> str {
         "forges" | "trackers" => "diagnostics.read"
         "pulls" | "pull" | "issues" | "issue" | "issue-new" => "threads.read"
         "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" | "welcome" | "import" => "threads.read"
+        "widget" | "widgets" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }
 }

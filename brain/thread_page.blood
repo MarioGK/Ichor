@@ -13,12 +13,13 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "What should happen?")
     if w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) { w.project_picker(mut h, q.workspace, q.session) } else { home_first(mut h) }
     w.home_welcome_banner(mut h)
+    h.safe(w.draw_empty_machine())
     w.composer(mut h, q, "", "/t")
     home_ideas(mut h)
     h.safe(w.draw_overview(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "New thread", on: ["overview"], main: h.finish() }
+    Page { title: "New thread", on: ["overview", "fleet"], main: h.finish() }
 }
 
 /// The box to write in. For a new thread it also asks who and where.
@@ -324,7 +325,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.popout('${t.id}')"))
-    kit.button(mut h, "thread.share", "Share", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
+    kit.button(mut h, "thread.share-device", "Share with device", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
@@ -482,6 +483,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         .Text | .Notice | .Failure | .Plan => kit.markdown_with(mut h, i.text, kit.Writing { key: i.id.clone(), math: false })
         .Page if !i.mcp.server.is_empty() => draw_mcp_app(mut h, i)
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}", std.num.parse_u64(i.input) ?? 240)
+        .Tool if i.tool == "t3_widget_set" && i.output.starts_with("widget:") => w.draw_widget_card(mut h, i.output[7..i.output.len()].clone(), true)
         _ => w.draw_step(mut h, i, false)
     } }
     draw_steer(mut h, i)

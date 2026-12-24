@@ -789,6 +789,7 @@
     return act(verb, [id])
   }
   addEventListener('touchstart', e => {
+    if (window.noePhone?.swipe) return
     if (e.touches.length !== 1) return
     const row = e.target.closest?.('#side-list .side-line[data-thread]')
     if (!row) return

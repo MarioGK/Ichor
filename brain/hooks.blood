@@ -99,6 +99,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_removing()
     w.tick_cleanup()
     w.tick_git()
+    w.tick_pending_activity()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.

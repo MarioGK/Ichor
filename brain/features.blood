@@ -314,6 +314,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if is_issue_topic(topic) { return [topic.clone()] }
     if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic.starts_with("widget:") || topic.starts_with("widgets:") { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {
         let id = topic[6..topic.len()].clone()
@@ -348,7 +349,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
     if topic.starts_with("prs:") { return [topic.clone()] }
     if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") { return [topic.clone()] }
-    if topic == "fleet" { return ["fleet", "fleetmap", "ways"] }
+    if topic == "fleet" { return ["fleet", "fleetmap", "ways", "empty-machine"] }
     if topic.starts_with("joins:") { return [topic.clone()] }
     if topic.starts_with("reach:") { return ["reach:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("screen:") {

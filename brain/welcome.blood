@@ -50,10 +50,13 @@ priv fn World.welcome_worker(w: World) -> Option<Host> needs { std.sys.Clock } {
     fallback
 }
 
-/// Whether at least one agent/provider is ready to run turns in this workspace.
-pub fn World.has_ready_agent(w: World, workspace: str) -> bool {
+/// Whether at least one agent/provider is ready to run turns on an online server in this workspace.
+pub fn World.has_ready_agent(w: World, workspace: str) -> bool needs { std.sys.Clock } {
     for p in w.providers() {
-        if w.policy.allows(p) && w.has_provider(workspace, p) { return true }
+        if !w.policy.allows(p) { continue }
+        for h in w.hosts.rows.values() {
+            if w.online(h.id) && w.offers_provider(h, workspace, p) { return true }
+        }
     }
     false
 }
@@ -78,12 +81,13 @@ pub fn World.welcome_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "welcome.home", "Home", "", .Ghost, .Go("/"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
+    h.safe(w.draw_empty_machine())
     h.safe(w.draw_welcome_agents(q.workspace, focus))
     w.draw_import_card(mut h, q.workspace)
     w.draw_welcome_phone(mut h)
     h.safe(w.draw_welcome_footer(q.workspace))
     h.raw("</div></div>")
-    Page { title: "Welcome to Noe", on: ["providers", "welcome:$ws", "import:$ws"], main: h.finish() }
+    Page { title: "Welcome to Noe", on: ["providers", "fleet", "welcome:$ws", "import:$ws"], main: h.finish() }
 }
 
 /// Step 1: Set up agents step by step (Claude, Codex, Antigravity first).
@@ -110,12 +114,13 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
     if !queue.is_empty() {
         kit.say(mut h, "notice", "Guided setup queue active: $queue")
     }
+    let opened_any = false
     for id in order {
         let .Some(p) = provider_of(id) else { continue }
         if !w.policy.allows(p) { continue }
         let highlighted = !focus.is_empty() && focus == id
         let installed = w.provider_installed(p)
-        let signed = w.has_provider(workspace, p)
+        let signed = w.hosts.rows.values().any({ x => w.online(x.id) && w.offers_provider(x, workspace, p) })
         let busy_text = ""
         let setup_err = ""
         let host_id = match worker { .Some(x) => x.id.clone(), .None => "" }
@@ -127,18 +132,35 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
             else if signed { (.Good, "Ready") }
             else if installed { (.Ask, "Not signed in") }
             else { (.Idle, "Not installed") }
-        kit.open(mut h, "div", [("class", if highlighted { "card stack welcome-agent focused" } else { "stack welcome-agent" }), ("data-agent", id.clone())])
-        kit.div(mut h, "line")
+        let open_now = if !focus.is_empty() { highlighted } else if !opened_any && !signed { true } else { false }
+        if open_now { opened_any = true }
+        let det_attrs: Vec<(str, str)> = [
+            ("class", if highlighted { "stack welcome-agent focused" } else { "stack welcome-agent" }),
+            ("name", "welcome-agent"),
+            ("data-agent", id.clone()),
+        ]
+        if open_now { det_attrs.push(("open", "")) }
+        kit.open(mut h, "details", det_attrs)
+        kit.open(mut h, "summary", [("class", "line welcome-agent-head"), ("data-c", "welcome.agent-toggle")])
         w.provider_sign(mut h, p)
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [], w.provider_title(p))
-        kit.say(mut h, "muted small mono", vendor_package(id))
+        kit.say(mut h, "muted small mono", "Installer: ${vendor_package(id)}")
         kit.end(mut h)
         kit.badge(mut h, tone, word)
+        kit.close(mut h, "summary")
+        kit.div(mut h, "stack welcome-agent-body")
+        kit.div(mut h, "line")
         if !busy_text.is_empty() {
             kit.button(mut h, "welcome.cancel", "Cancel", "x", .Plain, .Post("/welcome/cancel/$id"))
         } else if !signed {
-            kit.button(mut h, "welcome.setup", if installed { "Sign in" } else { "Set up" }, "key", if highlighted { .Main } else { .Plain }, .Post("/welcome/setup/$id"))
+            let act_label = if !setup_err.is_empty() { "Retry" } else if installed { "Sign in" } else { "Set up" }
+            kit.button(mut h, "welcome.setup", act_label, if !setup_err.is_empty() { "reload" } else { "key" }, if highlighted { .Main } else { .Plain }, .Post("/welcome/setup/$id"))
+        } else {
+            kit.say(mut h, "muted small grow", "${w.provider_title(p)} is ready on your worker.")
+        }
+        if !signed {
+            kit.button(mut h, "welcome.other-signin", "API key", "key", .Ghost, .Go("/settings/accounts"))
         }
         kit.end(mut h)
         if !setup_err.is_empty() && busy_text.is_empty() {
@@ -175,7 +197,8 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
                 kit.close(mut h, "form")
             }
         }
-        kit.close(mut h, "div")
+        kit.end(mut h)
+        kit.close(mut h, "details")
     }
     kit.div(mut h, "line")
     kit.button(mut h, "welcome.other-signin", "Other ways to sign in", "key", .Ghost, .Go("/settings/accounts"))
@@ -283,7 +306,7 @@ priv fn World.draw_welcome_phone(w: World, mut h: http.HtmlBuf) {
     kit.end(mut h)
 }
 
-pub fn World.draw_welcome_footer(w: World, workspace: str) -> http.SafeHtml {
+pub fn World.draw_welcome_footer(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let ws = workspace_key(workspace)
     let ready = w.has_ready_agent(workspace)
     let h = http.HtmlBuf.new()

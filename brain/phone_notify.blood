@@ -166,3 +166,24 @@ pub fn World.phone_notify_act(mut w: World, q: Req) -> Reply needs { Change } {
         _ => .Missing
     }
 }
+
+/// Holds a background-event turn activity for 5 seconds so a follow-up turn starting right away cancels it.
+pub fn World.queue_background_activity(mut w: World, thread: str, move a: Activity) needs { std.sys.Clock } {
+    w.pending_activity.insert(thread.clone(), (now() + 5_000, a))
+}
+
+/// Flushes delayed background-event activities whose 5-second quiet window has passed without another turn starting.
+pub fn World.tick_pending_activity(mut w: World) needs { Change } {
+    if w.pending_activity.len() == 0 { return }
+    let at = now()
+    let due: Vec<str> = []
+    w.pending_activity.for_each({ tid, pair => if pair.0 <= at { due.push(tid.clone()) } })
+    for tid in due {
+        let .Some(pair) = w.pending_activity.remove(tid) else { continue }
+        let busy = match w.threads.find(tid) {
+            .Some(t) => !t.turn.is_empty() || t.state == .Running || t.state == .Queued || t.is_archived() || t.is_asleep()
+            .None => true
+        }
+        if !busy { w.happened(pair.1) }
+    }
+}

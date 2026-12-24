@@ -1157,6 +1157,7 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
         b.wait_for("worker reported ready agents on welcome", "document.body.innerText.includes('Ready')")?
     }
     b.look("welcome")?
+    b.click("welcome.agent-toggle")?
 
     // Phone pairing QR code + one-time pairing code generation and copy.
     b.wait_for("phone QR code present", "!!document.querySelector('[data-qr]')")?

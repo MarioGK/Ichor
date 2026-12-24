@@ -102,6 +102,7 @@ pub struct World {
     pub endpoints: store.Table<EndpointDoc>,
     pub charges: store.Table<Charge>,
     pub joins: store.Table<Join>,
+    pub widgets: store.Table<Widget>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -206,6 +207,7 @@ pub struct World {
     pub push_private: str = "",
     pub push_problem: str = "",
     pub cleared_notices: Map<str, Vec<str>> = Map.new(),
+    pub pending_activity: Map<str, (u64, Activity)> = Map.new(),
     pub shared_drafts: Map<str, SharedDraft> = Map.new(),
     /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
     pub hook_loads: Map<str, HookLoad> = Map.new(),
@@ -312,6 +314,7 @@ pub fn collections() -> Vec<str> {
         "endpoints",
         "charges",
         "joins",
+        "widgets",
     ]
 }
 
@@ -354,6 +357,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         endpoints: store.Table.load()?,
         charges: store.Table.load()?,
         joins: store.Table.load()?,
+        widgets: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -407,6 +411,7 @@ pub fn World.touch(mut w: World, part: str) {
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
+    if part == "fleet" { let _ = w.dirty.insert("empty-machine") }
     // Mirror thread updates to the guest-only topic and right-panel side-chat topic when needed.
     if part.starts_with("turns:") {
         let tid = part[6..part.len()].clone()

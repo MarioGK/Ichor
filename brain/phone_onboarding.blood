@@ -1,0 +1,26 @@
+/// Empty-machine onboarding state shown live on Home and Welcome when no agent server is online.
+namespace brain
+
+/// Shown on Home (`/`) and `/welcome` when no server is currently connected.
+/// Renders an empty placeholder div once any server connects so other pages stay calm.
+pub fn World.draw_empty_machine(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "empty-machine"), ("class", "stack")])
+    let any_online = w.hosts.rows.values().any({ x => w.online(x.id) })
+    if !any_online {
+        let cmd = w.install_command("--for 'your@email.example'")
+        kit.card(mut h, "Your agents run on your computer", "Replace your@email.example with your Noe email and run this on the computer you want to connect. Compare the code in Settings, Servers.")
+        kit.div(mut h, "line small")
+        kit.dot(mut h, .Wait, "Waiting")
+        kit.elem(mut h, "span", [("class", "muted grow")], "Waiting for a computer to connect…")
+        kit.end(mut h)
+        kit.elem(mut h, "pre", [("class", "mono empty-cmd"), ("id", "empty-connect-cmd")], cmd)
+        kit.div(mut h, "line")
+        kit.button(mut h, "empty.copy-cmd", "Copy command", "copy", .Plain, .Here("noe.copyText(document.getElementById('empty-connect-cmd')?.textContent || ''); el.textContent = 'Copied'"))
+        kit.button(mut h, "empty.add-server", "Add a server", "server", .Main, .Go("/settings/servers"))
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}

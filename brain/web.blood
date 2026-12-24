@@ -266,6 +266,17 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
             if first == "settings" && second == "updates" && q.at(2) == "track" { return .Reply(answer(ops_switch_track(world, config, q), config.words, voice)) }
             if first == "share" && second.is_empty() { return .Reply(share_post(world, req, q)) }
+            if first == "w" && !second.is_empty() && (q.at(2) == "edits" || q.at(2) == "act") {
+                let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
+                let res: Result<str, (u16, str)> = .Err((404, "Not found"))
+                world.with_mutex { mut w =>
+                    res = if q.at(2) == "edits" { w.widget_apply_edits(q, second, raw) } else { w.widget_run_action(q, second, raw) }
+                }
+                return .Reply(match res {
+                    .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store")
+                    .Err((code, msg)) => http.Response.text(code, msg)
+                })
+            }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             } else if first == "api" && second == "work-items" && q.at(3) == "heartbeat" {
@@ -438,6 +449,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))
         }
         if first == "open" { return .Reply(open_link_response(q, config.origin)) }
+        if first == "w" && q.at(2) == "manifest.webmanifest" { return .Reply(widget_manifest_response(world, second)) }
+        if first == "w" && !second.is_empty() && q.at(2).is_empty() {
+            let html: Option<http.SafeHtml> = .None
+            world.with_mutex { mut w => html = w.widget_standalone_html(q, second) }
+            let .Some(doc) = html else { return .Reply(http.Response.html(404, login_page(config, "This widget was deleted or does not exist.", "/settings/widgets"))) }
+            return .Reply(http.Response.html(200, doc))
+        }
         if first == "share" && q.at(2) == "file" { return .Reply(share_file_response(world, q)) }
         if first == "port" { return .Reply(port_door(world, config, q, req.header("sec-fetch-site") ?? "")) }
         if first == "export" && second == "threads" {
