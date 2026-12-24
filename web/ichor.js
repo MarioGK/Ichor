@@ -260,15 +260,31 @@ function settings(root) {
   if (on) row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2
 }
 
-// Sizes the frames of agent pages. A frame only says how tall its page is, and only its own height changes.
+// Sizes the frames of agent pages up to 20,000 px with an oscillation guard so height:100% loops cannot shake the page.
+const frameFollowers = new WeakMap()
 addEventListener('message', (event) => {
   // A sandboxed frame has no origin. Anything else is not one of ours.
-  if (event.origin !== 'null' || !event.data || event.data.ichor !== 'height') return
-  const height = Number(event.data.height)
-  if (!Number.isFinite(height)) return
-  for (const frame of document.querySelectorAll('iframe[data-ichor-frame]')) {
-    if (frame.contentWindow !== event.source) continue
-    frame.style.height = Math.min(Math.max(height, 80), 20000) + 'px'
+  if (event.origin !== 'null' || !event.data) return
+  if (event.data.ichor === 'height') {
+    const raw = Number(event.data.height)
+    if (!Number.isFinite(raw) || raw <= 0) return
+    const height = Math.min(Math.max(Math.ceil(raw), 40), 20000)
+    for (const frame of document.querySelectorAll('iframe[data-ichor-frame]')) {
+      if (frame.contentWindow !== event.source) continue
+      let f = frameFollowers.get(frame)
+      if (!f) { f = { prev: null, dir: 0, flips: [], held: null }; frameFollowers.set(frame, f) }
+      if (f.held != null) { frame.style.height = f.held + 'px'; continue }
+      const nextDir = f.prev == null ? 0 : Math.sign(height - f.prev)
+      const now = performance.now()
+      if (nextDir !== 0 && nextDir === -f.dir) {
+        f.flips = f.flips.filter(t => now - t < 1000)
+        f.flips.push(now)
+        if (f.flips.length >= 4) f.held = Math.max(height, f.prev ?? height)
+      }
+      if (nextDir !== 0) f.dir = nextDir
+      f.prev = height
+      frame.style.height = (f.held ?? height) + 'px'
+    }
   }
 })
 

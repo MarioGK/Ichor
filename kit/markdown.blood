@@ -9,6 +9,27 @@ pub fn markdown(mut h: http.HtmlBuf, text: str) { markdown_with(mut h, text, Wri
 /// Draws text that is still being written: a half link or a table without its second line reads like what it will be.
 pub fn markdown_live(mut h: http.HtmlBuf, text: str) { markdown_with(mut h, text, Writing { live: true }) }
 
+priv const DATA_IMG_MARK: str = "/ichor-data-img/"
+
+/// Keeps safe raster `data:image/...` URIs across `md.to_html_with` (which rejects `data:`), only outside fenced code blocks.
+priv fn mark_data_images(text: str) -> str {
+    if !text.contains("](data:image/") { return text.clone() }
+    let out: Vec<str> = []
+    let fenced = false
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("```") || t.starts_with("~~~") { fenced = !fenced }
+        let cur = line.clone()
+        if !fenced && cur.contains("](data:image/") {
+            for kind in ["png", "jpeg", "jpg", "gif", "webp", "avif", "bmp"] {
+                cur = cur.replace("](data:image/$kind;", "]($DATA_IMG_MARK$kind;")
+            }
+        }
+        out.push(cur)
+    }
+    std.text.join(out, "\n")
+}
+
 pub fn markdown_with(mut h: http.HtmlBuf, text: str, ways: Writing) {
     h.raw("<div class=\"md\">")
     render(mut h, text, ways)
@@ -40,7 +61,7 @@ priv struct Drawing {
 priv fn render(mut h: http.HtmlBuf, text: str, ways: Writing) {
     let (shown, open_fence) = if ways.live { settle(text) } else { (text.clone(), false) }
     let l = lift(if ways.links.page.is_empty() { shown } else { with_dots(shown) }, ways)
-    let out = md.to_html_with(l.text, md.Options.gfm())
+    let out = md.to_html_with(mark_data_images(l.text), md.Options.gfm())
     let d = Drawing { links: ways.links.clone(), pieces: l.pieces.clone(), key: l.key.clone(), act: ways.act.clone(), depth: ways.depth, open_fence, heads: heading_names(out), out: move out }
     let at: u64 = 0
     while at < d.out.len() {
@@ -178,18 +199,50 @@ priv fn tag(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
         return end
     }
     if whole.starts_with("<img ") {
-        h.raw("<img loading=\"lazy\" referrerpolicy=\"no-referrer\" ")
-        let from: u64 = 5
-        if whole.starts_with("<img src=\"") {
-            let to = find(whole, "\"", 10)
-            if file_address(d.links.raw, unescape(whole[10..to].clone()), d.links.folder) is .Some(url) {
-                h.raw("src=\"")
-                h.text(url)
-                h.raw("\"")
-                from = lower_of(to + 1, whole.len())
+        if whole.len() > 6 && whole.ends_with(">") {
+            let body = whole[5..whole.len() - 1].clone()
+            let raw_src = unescape(without_marks(d, media_attr_of(body, "src"), false))
+            if raw_src.starts_with(DATA_IMG_MARK) { raw_src = "data:image/${raw_src[DATA_IMG_MARK.len()..raw_src.len()]}" }
+            let alt = unescape(without_marks(d, media_attr_of(body, "alt"), false))
+            let resolved = match file_address(d.links.raw, raw_src, d.links.folder) { .Some(u) => u, .None => raw_src.clone() }
+            if d.links.raw.is_empty() && file_target(raw_src, "").is_some() {
+                open(mut h, "span", [("class", "md-media md-missing muted small")])
+                h.text(if !alt.is_empty() { alt } else { media_basename(raw_src) })
+                close(mut h, "span")
+                return end
             }
+            let viewer = file_address(d.links.page, raw_src, d.links.folder) ?? ""
+            let label = if !alt.is_empty() { alt.clone() } else { media_basename(raw_src) }
+            let ext = media_ext(raw_src)
+            if is_video_ext(ext) {
+                let attrs: Vec<(str, str)> = [("class", "md-media md-video"), ("data-media-src", resolved.clone()), ("data-media-name", label.clone()), ("data-media-kind", "video")]
+                if !viewer.is_empty() { attrs.push(("data-media-viewer", viewer)) }
+                if !raw_src.is_empty() { attrs.push(("data-media-path", raw_src.clone())) }
+                open(mut h, "span", attrs)
+                open(mut h, "video", [("controls", ""), ("playsinline", ""), ("preload", "metadata"), ("src", "$resolved#t=0.001"), ("aria-label", label)])
+                close(mut h, "video")
+                close(mut h, "span")
+                return end
+            }
+            if is_audio_ext(ext) {
+                let attrs: Vec<(str, str)> = [("class", "md-media inline-audio"), ("data-src", resolved.clone()), ("data-name", label.clone())]
+                if !viewer.is_empty() { attrs.push(("data-viewer", viewer)) }
+                open(mut h, "span", attrs)
+                open(mut h, "audio", [("controls", ""), ("preload", "metadata"), ("src", resolved), ("aria-label", label)])
+                close(mut h, "audio")
+                close(mut h, "span")
+                return end
+            }
+            let attrs: Vec<(str, str)> = [("class", "md-media md-image loading"), ("data-media-src", resolved.clone()), ("data-media-name", label.clone()), ("data-media-kind", "image")]
+            if !viewer.is_empty() { attrs.push(("data-media-viewer", viewer)) }
+            if !raw_src.is_empty() { attrs.push(("data-media-path", raw_src.clone())) }
+            open(mut h, "span", attrs)
+            open(mut h, "img", [("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("src", resolved), ("alt", alt)])
+            close(mut h, "span")
+            return end
         }
-        h.raw(without_marks(d, whole[from..whole.len()].clone(), true))
+        h.raw("<img loading=\"lazy\" referrerpolicy=\"no-referrer\" ")
+        h.raw(without_marks(d, whole[5..whole.len()].clone(), true))
         return end
     }
     if whole == "<table>" {
@@ -512,4 +565,38 @@ priv fn count_of(text: str, needle: str) -> u64 {
         at = find(text, needle, at + needle.len())
     }
     n
+}
+
+priv fn media_attr_of(body: str, name: str) -> str {
+    let key = "$name=\""
+    let at = find(body, key, 0)
+    if at >= body.len() { return "" }
+    let from = at + key.len()
+    let to = find(body, "\"", from)
+    if to > body.len() { return "" }
+    body[from..to].clone()
+}
+
+priv fn media_basename(src: str) -> str {
+    let cut = src.find("?") ?? src.len()
+    let cut2 = src[0..cut].find("#") ?? cut
+    let clean = src[0..cut2].clone()
+    if clean.starts_with("data:") { return "Image" }
+    let parts = clean.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { "Media" } else { last }
+}
+
+priv fn media_ext(src: str) -> str {
+    let name = std.text.lower(media_basename(src))
+    let parts = name.split(".")
+    if parts.len() < 2 { "" } else { parts[parts.len() - 1].clone() }
+}
+
+priv fn is_video_ext(ext: str) -> bool {
+    match ext { "mp4" | "webm" | "mov" | "m4v" | "ogv" => true, _ => false }
+}
+
+priv fn is_audio_ext(ext: str) -> bool {
+    match ext { "mp3" | "wav" | "ogg" | "oga" | "m4a" | "flac" | "opus" | "aac" => true, _ => false }
 }

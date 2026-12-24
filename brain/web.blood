@@ -7,7 +7,7 @@ priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
 /// Nothing from outside may run in Ichor's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' blob:; media-src 'self' blob: https:; connect-src 'self' blob:; frame-src 'self' blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", way: str = "" }
@@ -206,6 +206,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             user, session: session.clone(), path: parts, query, sent: [], part: req.header("ichor-part").is_some(),
             device: look_device(http.Cookie.get(req.header("cookie") ?? "", "ichor_device") ?? ""),
             panel: http.Cookie.get(req.header("cookie") ?? "", config.cookie("ichor_panel")) ?? "",
+            direct: media_is_nearby(config.origin, sender_of(req), req.header("host") ?? ""),
         }
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
@@ -426,6 +427,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => found = w.theme_picture(q) }
             let .Some(p) = found else { return .Reply(http.Response.status(404)) }
             return .Reply(image_response(File { id: p.id.clone(), mime: p.mime.clone(), data: p.data.clone() }))
+        }
+        if first == "media" && (second == "meta" || second == "browser") {
+            let reply = http.Response.status(404)
+            world.with_mutex { mut w => reply = if second == "meta" { w.media_get_meta(q) } else { w.media_browser_answer(q) } }
+            return .Reply(reply)
         }
         if first == "export" && (second == "usage.csv" || second == "usage.jsonl") {
             let file: Option<http.Response> = .None

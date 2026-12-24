@@ -156,6 +156,17 @@ pub struct Pair { pub name: str, pub value: str }
 pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 
 @derive(std.Json)
+pub struct BrowserInspectAsk {
+    pub thread: str,
+    pub kind: str,
+    pub x: f64 = 0.0,
+    pub y: f64 = 0.0,
+    pub selector: str = "",
+    pub prop: str = "",
+    pub value: str = "",
+}
+
+@derive(std.Json)
 pub enum AgentTask {
     /// Checks out a branch that exists, with the changes that are there. Git refuses when they do not fit.
     Switch { branch: str },
@@ -168,6 +179,8 @@ pub enum AgentTask {
     ServiceInfo { log: bool = true },
     /// Whether this Ichor answers at an address: `who` is what it says at `/_ichor/who`.
     TryRoute { url: str, who: str },
+    /// Browser inspection and annotation on a thread's Chromium tab: `pick`, `style`, or `snapshot`.
+    BrowserInspect(BrowserInspectAsk),
     AppRequest { call: LocalCall },
     ModelFile { name: str, args: str },
     DiscoverMcp,
@@ -550,6 +563,8 @@ pub struct Item {
     pub about: str = "",
     /// Where the server keeps the whole output, when it is longer than what is here.
     pub log: str = "",
+    /// Images viewed or produced by this tool call: `path:<path>` or `b64:<mime>:<data>`.
+    pub files: Vec<str> = [],
 }
 
 /// A subagent of the provider. `id` is the call of the tool that started it, and `under` the subagent that made that call.

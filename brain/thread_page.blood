@@ -377,7 +377,27 @@ pub fn World.draw_turn_with(w: World, mut h: http.HtmlBuf, turn: str, items: Vec
         kit.close(mut h, "section")
         return
     }
-    w.draw_items(mut h, turn, items)
+    let last_answer: Option<u64> = .None
+    for idx in 0..items.len() {
+        if items[idx].author == .Model && items[idx].kind == .Text { last_answer = .Some(idx) }
+    }
+    let ordered: Vec<Item> = []
+    if last_answer is .Some(last_idx) {
+        let trailing_pages: Vec<Item> = []
+        for idx in (last_idx + 1)..items.len() {
+            if items[idx].kind == .Page { trailing_pages.push(items[idx].clone()) }
+        }
+        for idx in 0..items.len() {
+            if idx == last_idx {
+                for p in trailing_pages { ordered.push(p.clone()) }
+            }
+            if idx > last_idx && items[idx].kind == .Page { continue }
+            ordered.push(items[idx].clone())
+        }
+    } else {
+        for i in items { ordered.push(i.clone()) }
+    }
+    w.draw_items(mut h, turn, ordered)
     if runs {
         for key in w.partial.keys() {
             let .Some(p) = w.partial.get_view(key) else { continue }
@@ -464,7 +484,8 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         return
     }
     w.message_heading(mut h, i)
-    w.show_images(mut h, i)
+    let is_tool_kind = i.kind == .Tool || i.kind == .Command || i.kind == .Edit
+    if !is_tool_kind { w.show_images(mut h, i) }
     if i.expired { draw_expired(mut h, i) } else { match i.kind {
         .Plan if i.author == .Model => w.draw_plan(mut h, i)
         .Text if i.author == .Model => w.draw_answer(mut h, i)

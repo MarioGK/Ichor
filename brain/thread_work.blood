@@ -165,6 +165,9 @@ pub fn World.draw_fold(w: World, mut h: http.HtmlBuf, turn: str, of: Option<Turn
     kit.open(mut h, "div", [("class", "turn-work-body"), ("data-ignore-morph", "")])
     kit.end(mut h)
     kit.close(mut h, "details")
+    for i in hidden {
+        if !i.files.is_empty() { w.draw_viewed_images(mut h, i) }
+    }
 }
 
 /// How long the turn worked, or a piece of it after somebody said something.
@@ -236,7 +239,7 @@ pub fn World.items_to_draw(w: World, turn: str, ids: Vec<str>) -> Vec<Item> {
         }
         out.push(Item {
             id: i.id.clone(), thread: i.thread.clone(), turn: i.turn.clone(), n: i.n, kind: i.kind, tool: i.tool.clone(),
-            input: if i.input.len() <= STEP_INLINE { i.input.clone() } else { "" }, done: i.done, failed: i.failed, took: i.took, at: i.at,
+            input: if i.input.len() <= STEP_INLINE { i.input.clone() } else { "" }, done: i.done, failed: i.failed, took: i.took, files: i.files.clone(), at: i.at,
         })
     }
     out
@@ -342,6 +345,7 @@ pub fn World.draw_step(w: World, mut h: http.HtmlBuf, step: Item, here: bool, wh
             kit.tool(mut h, "item", kit.ToolRow { title: i.text.clone(), name: i.tool.clone(), input: i.input.clone(), output: i.output.clone(), done: i.done, failed: i.failed, links, sentence, page, logo: w.mcp_tool_logo(i), later, target, label, root })
         }
     }
+    if i.kind == .Tool || i.kind == .Command || i.kind == .Edit { w.draw_viewed_images(mut h, i) }
 }
 
 /// "Working for 1 min 5 s · Run the tests". The script of the page lets the clock run.

@@ -92,7 +92,15 @@
   // --- Archives ---
 
   views.archive = async (box, { src, name }) => {
-    const found = await ask(src, 'inside')
+    let found
+    try { found = await ask(src, 'inside') } catch (e) {
+      if (name.toLowerCase().endsWith('.zip') && /password|locked/i.test(e.message) && window.ichorRichPreview?.open) {
+        box.dataset.kind = 'zip'
+        delete box.dataset.ready
+        return window.ichorRichPreview.open(box)
+      }
+      throw e
+    }
     const folders = new Map([['', new Map()]])
     // The names in an archive are only words here. Those that would lead out of it are shown as they are.
     for (const f of found) {
@@ -139,7 +147,14 @@
           one.replaceChildren(part, save)
           await ichorEdit.show(part, text, r.name)
         }
-      } catch (e) { one.replaceChildren(quiet(e.message, true), ...(r.size > 10 * 1024 * 1024 ? [] : [save])) }
+      } catch (e) {
+        if (name.toLowerCase().endsWith('.zip') && window.ichorRichPreview?.open) {
+          box.dataset.kind = 'zip'
+          delete box.dataset.ready
+          return window.ichorRichPreview.open(box)
+        }
+        one.replaceChildren(quiet(e.message, true), ...(r.size > 10 * 1024 * 1024 ? [] : [save]))
+      }
     }
     box.replaceChildren(el('p', { class: 'muted small' }, `${total.length} ${total.length === 1 ? 'file' : 'files'}, ${sizeText(sum)} unpacked`), way, list, one)
     go('')

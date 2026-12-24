@@ -129,11 +129,13 @@ fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report
         return
     }
     if ty == "collabAgentToolCall" { l.codex_spawns(item) }
+    if ty == "imageView" { input = item.clone() }
     if l.helper == "" { l.note_wait(title, input) }
     l.begin(id, title, input, word(item, "command"), ty == "fileChange")
     if done {
         if output == "" { output = rendered(field(item, "error")) }
-        l.complete(id, output, word(item, "status") == "failed", field(item, "exitCode").as_i64())
+        let imgs = media_viewed_from_content(field(item, "result.content"))
+        l.complete_with(id, output, word(item, "status") == "failed", field(item, "exitCode").as_i64(), imgs)
     }
 }
 

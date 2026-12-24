@@ -2,7 +2,7 @@
 // file becomes HTML here: names and cells are always set as text.
 
 const PIECE = 2 * 1024 * 1024
-const MOST_FILES = 20
+const MOST_FILES = 100
 const MOST_BYTES = 50 * 1024 * 1024
 // A pasted text that is longer becomes a file.
 const LONG_TEXT = 8000
@@ -13,6 +13,10 @@ function ichorToast(text) {
   box.textContent = text
   document.querySelector('#toasts')?.append(box)
 }
+window.ichorToast = ichorToast
+window.ichorSize = ichorSize
+window.ichorPut = ichorPut
+window.ichorProblem = ichorProblem
 
 function ichorSize(n) {
   return n < 1000 ? `${n} B` : n < 1e6 ? `${Math.ceil(n / 1000)} kB` : `${(n / 1e6).toFixed(1)} MB`
@@ -43,6 +47,7 @@ function ichorProblem(e) {
 // --- Files of a message ---
 
 function ichorComposer(composer) {
+  if (window.ichorMedia?.setupComposer) return window.ichorMedia.setupComposer(composer)
   const area = composer.querySelector('[name=text]'), chips = composer.querySelector('#images')
   const pasted = composer.querySelector('#pasted'), pastedText = composer.querySelector('#pasted-text')
   let sending = false, open = null
@@ -254,6 +259,7 @@ addEventListener('drop', e => {
   if (!e.dataTransfer?.files.length) return
   // Without this the browser would leave Ichor and show the file.
   e.preventDefault()
+  if (window.ichorMedia?.handleDrop) return window.ichorMedia.handleDrop(e, ichorUpload)
   const folder = document.querySelector('#shelf-files'), composer = document.querySelector('#composer')
   if (folder && (!composer || e.target.closest?.('#panel'))) ichorUpload(folder, [...e.dataTransfer.files])
   else composer?.attachFiles([...e.dataTransfer.files])
@@ -424,5 +430,6 @@ function ichorCompose(root) {
   const form = root?.querySelector('#composer')
   if (form) ichorComposer(form)
 }
-ichorCompose(document.getElementById('main'))
+window.ichorCompose = ichorCompose
+addEventListener('DOMContentLoaded', () => { ichorCompose(document.getElementById('main')) })
 ichor.features.main.push(ichorCompose)

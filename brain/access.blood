@@ -814,6 +814,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/worktrees/place", "servers.manage", "Changed where a server keeps worktrees")
         rule("POST /settings/worktrees/new|row|clean|now", "settings.write", "Changed the rules for worktrees")
         rule("POST /settings/files/mine", OWN)
+        rule("POST /settings/files/media", OWN)
         rule("POST /settings/texts/service", "accounts.manage", "Changed a service for small texts")
         rule("POST /settings/texts/models|remove|switch|test/*", "accounts.manage", "Changed a service for small texts")
         rule("POST /settings/threads", "settings.write", "Changed the settings of threads")
@@ -898,6 +899,12 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /connection/look", OWN)
         rule("POST /api/fleet/spend", "settings.write", "Sent charges of another program")
         // New lines go above this one.
+        rule("GET /media/meta/*", "threads.read")
+        rule("GET /media/browser/**", "browser.use")
+        rule("POST /media/secrets", "threads.read")
+        rule("POST /media/meta/*", "threads.write")
+        rule("POST /media/drop/*", "threads.write")
+        rule("POST /media/browser/**", "browser.use")
     ]
     let out: Vec<AccessRule> = []
     for r in rules { add_access_rule(mut out, r) }
@@ -931,6 +938,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
         "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
+        "media" => match id { "meta" | "drop" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, "browser" => next, _ => "" }
         "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
         "menu" => if id == "t" || id == "file" || id == "link" { next } else { "" }
         "asks" => match w.asks.find(id) { .Some(a) => a.thread.clone(), .None => "" }

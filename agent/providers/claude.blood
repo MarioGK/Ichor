@@ -95,7 +95,8 @@ fn Live.claude_result(mut l: Live, id: str, b: std.json.Value, patch: str) needs
     let ran = match l.calls.get_view(id) { .Some(c) => c.kind == .Command, .None => false }
     let (exit, output) = if ran { claude_exit(rendered(field(b, "content")), failed) } else { (Option<i64>.None, rendered(field(b, "content"))) }
     if ran { output = claude_whole(output) }
-    l.complete(id, if patch != "" { patch } else { output }, failed, exit)
+    let imgs = media_viewed_from_content(field(b, "content"))
+    l.complete_with(id, if patch != "" { patch } else { output }, failed, exit, imgs)
 }
 
 /// A path in the head of a patch begins without a slash.

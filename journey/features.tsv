@@ -546,23 +546,23 @@ t3.approval.card	dropped	Approve or decline an action	Commands, file changes, re
 t3.approval.feedback	dropped	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
 t3.approval.subagent	dropped	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
 t3.attach.audio	open	Audio in messages	Sound files show a small player with waveform and length inside the message.
-t3.attach.download	open	Download or save an attachment	Each sent file and picture can be downloaded from its preview or menu.
-t3.attach.draft-preview	open	Preview any file before sending	A click on a file chip in the draft opens the same preview as after sending.
+t3.attach.download	proven	Download or save an attachment	Each sent file and picture can be downloaded from its preview or menu.
+t3.attach.draft-preview	proven	Preview any file before sending	A click on a file chip in the draft opens the same preview as after sending.
 t3.attach.early-upload	open	Upload starts when attached	A file goes to the machine of the thread as soon as it is attached, with a progress ring. Retry and Remove show after an error. Uploads that were never sent expire after 24 hours.
-t3.attach.file-cards	open	Files shown as cards in messages	Up to four files of a message are cards with name, type and size; the rest folds behind 'Show more'.
+t3.attach.file-cards	proven	Files shown as cards in messages	Up to four files of a message are cards with name, type and size; the rest folds behind 'Show more'.
 t3.attach.folder	native	Add a folder by its path	A dropped or picked folder adds its path; nothing is uploaded and the agent reads it in place. Only when the browser runs on the machine of the thread.
 t3.attach.heic	open	HEIC photos become JPEG	HEIC and HEIF photos are converted in the browser.
 t3.attach.large-direct	open	Files up to 2 GiB nearby	On this computer, in the LAN or over Tailscale a file may have up to 2 GiB.
 t3.attach.limits	open	Limits for attached files	Up to 100 files per message, pictures up to 10 MiB each and 80 MiB together, other files up to 50 MiB. Each refusal names the file and the reason.
-t3.attach.long-paste	open	A long paste becomes a file	Text of 32 KiB or more, or one that would pass the message limit, becomes a text file with a notice of its size.
+t3.attach.long-paste	proven	A long paste becomes a file	Text of 32 KiB or more, or one that would pass the message limit, becomes a text file with a notice of its size.
 t3.attach.password	open	Open files with a password	PDF, ZIP, Office and OpenDocument files ask for their password and are unlocked in the browser only.
-t3.attach.paste-inline	open	Paste long text inline	Ctrl/Cmd+Shift+V keeps a large paste as text in the message.
-t3.attach.pick	open	Attach files with a button, paste or drop	A menu offers Files, Folder and Secret; files can also be pasted or dropped anywhere in the thread, where 'Drop files to attach' shows.
+t3.attach.paste-inline	proven	Paste long text inline	Ctrl/Cmd+Shift+V keeps a large paste as text in the message.
+t3.attach.pick	proven	Attach files with a button, paste or drop	A menu offers Files, Folder and Secret; files can also be pasted or dropped anywhere in the thread, where 'Drop files to attach' shows.
 t3.attach.picture-types	open	Unsupported pictures are refused with a reason	GIF, JPEG, PNG and WebP go to the model as pictures; other types say which ones work.
 t3.attach.preview-kinds	open	Previews of attached files	Code and JSON with colors, Markdown, HTML, CSV and TSV rendered or raw, audio, video, PDF, ZIP contents, Word, Excel, PowerPoint, OpenDocument, notebooks, ebooks and fonts. Large ones ask 'Load anyway'.
-t3.attach.remove-ask	open	Ask before a referenced file goes	Removing a picture or file that the text mentions asks first and also removes the mentions.
+t3.attach.remove-ask	proven	Ask before a referenced file goes	Removing a picture or file that the text mentions asks first and also removes the mentions.
 t3.attach.resize	open	Large pictures are made smaller	Pictures are scaled to 2000 px on the long side and compressed until they fit. A setting keeps the original up to 10 MB.
-t3.attach.thumbnails	open	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
+t3.attach.thumbnails	proven	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
 t3.attach.video	open	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
 t3.backup.copy	proven	Copy of all data	By hand: stop the server and copy ~/.t3/userdata. No whole export exists.
 t3.backup.import-old	proven	Take over data of an older version	At the first start threads, messages, attachments and settings of the older version are copied, with progress in a toast; the old database stays.
@@ -2084,3 +2084,12 @@ ichor.look.team	open	Team with portraits	Leaders have a painted portrait, no two
 ichor.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write a note or answer. A note starts no turn.
 ichor.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.
 ichor.look.quiet	open	Quiet chat with the god	The chat shows the owner's messages, the answers of the god, quest cards and questions, and while it works one line in plain words that goes away. Steps, messages of the system, ids and costs are in Details. The chat has the name of its god.
+ichor.send.paste	proven	Paste a screenshot	Ctrl+V pastes a real clipboard picture into the current chat with focus outside the text field.
+ichor.send.batch	open	Paste mixed files	One paste adds several files, sound and film with previews and removal before sending.
+ichor.send.pending	open	Send during upload	Send once while files are uploading and the stored message includes all of them exactly once.
+ichor.send.phone	open	Camera and gallery	The phone composer opens photo, video and gallery pickers with one tap each.
+ichor.send.record	open	Voice message	Start recording with one tap, stop, preview, and send the recording.
+ichor.send.image	open	See the picture	The God identifies the content of a picture without a tool.
+ichor.send.sound	open	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
+ichor.send.video	open	Understand video	The God describes the change in a video and the words spoken in it.
+ichor.send.quest	open	Quest attachments	The Leader and Party receive the original files sent to the God.

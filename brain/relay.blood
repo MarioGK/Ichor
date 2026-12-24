@@ -10,8 +10,8 @@ priv const QUIET_MS: u64 = 60_000
 priv const PACKING_MS: u64 = 600_000
 /// A player asks again for the rest, so a film that stands still keeps no connection busy.
 priv const FILM_BYTES: u64 = 4_194_304
-/// The largest file that can be put into the folder of a thread or bot.
-priv const PUT_BYTES: u64 = 1_073_741_824
+/// The largest file that can be put into the folder of a thread or bot (matches 2 GiB nearby limit).
+priv const PUT_BYTES: u64 = 2_147_483_648
 
 priv enum Errand {
     /// A file on its way to the browser.

@@ -18,8 +18,12 @@ pub fn World.attach_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Change } {
     let list = std.json.decode<Vec<Announced>>(q.field("files")) catch { std.json.Bad { .. } => return .Err("These files cannot be read. Attach them again.") }
-    if list.is_empty() || list.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
-    for f in list { if f.size > wire.ATTACH_BYTES { return .Err("${f.name} is larger than 50 MB.") } }
+    let names: Vec<str> = []
+    let mimes: Vec<str> = []
+    let sizes: Vec<u64> = []
+    for f in list { names.push(f.name.clone()); mimes.push(f.mime.clone()); sizes.push(f.size) }
+    let limit_err = media_check_limits(names, mimes, sizes, q.direct, 0, 0)
+    if !limit_err.is_empty() { return .Err(limit_err) }
     w.forget_abandoned()
     let thread = q.at(1)
     let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), workspace: q.workspace.clone(), provider: w.default_model(q.workspace).0 }
@@ -106,9 +110,14 @@ pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str>
         let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
         if (!f.uploader.is_empty() || (q.is_guest && w.is_room(thread))) && f.uploader != q.session { return .Err("Attach your own file before sending.") }
         if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
+        for frame in f.frames {
+            let .Some(pic) = w.files.find(frame) else { return .Err("Attach ${f.name} again. Its preview expired.") }
+            if pic.uploader != f.uploader || !pic.ready || pic.sent || pic.thread != f.thread || pic.workspace != f.workspace || !pic.frames.is_empty() { return .Err("Attach ${f.name} again to refresh its preview.") }
+        }
         out.push(f)
     }
-    if out.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
+    let limit_err = media_check_taken(out, q.direct)
+    if !limit_err.is_empty() { return .Err(limit_err) }
     .Ok(out)
 }
 
@@ -134,6 +143,7 @@ pub fn World.keep_files(mut w: World, files: Vec<File>) -> Vec<str> needs { stor
     for f in files {
         ids.push(f.id.clone())
         let _ = w.files.edit(f.id, { mut x => x.sent = true; x.uploader = "" })
+        for key in f.frames { let _ = w.files.edit(key, { mut x => x.sent = true; x.uploader = "" }) }
     }
     ids
 }
@@ -145,7 +155,10 @@ pub fn World.files_for(w: World, ids: Vec<str>, host: str) -> (Vec<wire.Attachme
     for id in ids {
         let .Some(f) = w.files.rows.get_cloned(id) else { continue }
         if f.host.is_empty() { images.push(wire.Attachment { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() }) }
-        else { files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere: f.host != host }) }
+        else {
+            let elsewhere = f.host != host && (w.media_copies.get_cloned("media:$host:${f.id}") ?? "pending") != ""
+            files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere })
+        }
     }
     (images, files)
 }
@@ -168,32 +181,11 @@ pub fn image_controls(mut h: http.HtmlBuf) {
     h.raw("<input hidden type=\"file\" id=\"camera-attach\" accept=\"image/*\" capture=\"environment\">")
     kit.button(mut h, "composer.attach", "Attach files", "attach", .Icon, .Here("document.getElementById('attach').click()"))
     kit.button(mut h, "composer.camera", "Take photo", "camera", .Icon, .Here("document.getElementById('camera-attach').click()"))
+    media_attach_controls(mut h)
 }
 
 /// The files of a message, as pictures or names. Each one opens its preview.
-pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) {
-    if i.files.is_empty() { return }
-    kit.div(mut h, "line sent-files")
-    for id in i.files {
-        let .Some(f) = w.files.find(id) else { continue }
-        if f.host.is_empty() {
-            kit.open(mut h, "a", [("data-c", "composer.image"), ("href", "/image/$id"), ("target", "_blank"), ("rel", "noopener")])
-            kit.open(mut h, "img", [("src", "/image/$id"), ("class", "attachment"), ("alt", "Attached image"), ("loading", "lazy")])
-            kit.close(mut h, "a")
-            continue
-        }
-        let kind = kind_of_file(f.name)
-        // A copy of the message takes its files along by this.
-        kit.open(mut h, "span", [("data-file", id.clone()), ("title", f.name.clone()), ("class", if kind == .Sound { "sent-file sent-sound" } else { "sent-file" })])
-        if kind == .Sound {
-            kit.open(mut h, "audio", [("controls", ""), ("preload", "none"), ("src", "${Shelf { kind: "f", id: id.clone() }.raw("")}&size=${f.size}"), ("aria-label", f.name.clone())])
-            kit.close(mut h, "audio")
-        }
-        file_chip(mut h, if kind == .Image { "composer.image" } else { "composer.sent" }, "/t/${i.thread}?panel=files&file=$id", Shelf { kind: "f", id: id.clone() }.raw(""), f.name, bytes_text(f.size))
-        kit.close(mut h, "span")
-    }
-    kit.end(mut h)
-}
+pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) { w.draw_media_attachments(mut h, i) }
 
 /// The names of files that wait in the queue with their message.
 pub fn World.waiting_files(w: World, mut h: http.HtmlBuf, ids: Vec<str>) {

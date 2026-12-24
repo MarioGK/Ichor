@@ -229,6 +229,8 @@ pub struct World {
     /// Files between two servers, orders for moves with the time when they are given again, and safe copies that are due or
     /// on their way. See `ferry.blood`, `moves.blood` and `safe_copies.blood`.
     pub cargo: Map<str, Cargo> = Map.new(),
+    /// Completed transfers for Quest attachments. After a restart we verify delivery by copying again.
+    pub media_copies: Map<str, str> = Map.new(),
     pub move_asks: Map<str, u64> = Map.new(),
     pub move_names: Map<str, str> = Map.new(),
     pub safe_due: Map<str, u64> = Map.new(),

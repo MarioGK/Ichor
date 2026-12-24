@@ -8,7 +8,7 @@ priv const BROWSER_IMAGE: u64 = 4_000_000
 pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
     let url = "/browser/${t.id}"
     kit.open(mut h, "section", [
-        ("class", "browser"), ("data-browser", url.clone()), ("data-init", "@post('$url/look?first=1')"),
+        ("class", "browser"), ("data-browser", url.clone()), ("data-thread", t.id.clone()), ("data-init", "@post('$url/look?first=1')"),
         // The server sends pictures only while a page says that somebody looks.
         ("data-on-interval__duration.10s", "document.hidden || @post('$url/look')"),
     ])
@@ -18,7 +18,9 @@ pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
     browser_state(mut h, v)
     kit.open(mut h, "div", [("class", "browser-page"), ("tabindex", "0"), ("data-c", "browser.page"), ("aria-label", "The page. Click, scroll and type in it.")])
     browser_image(mut h, v.image)
+    h.raw("<svg class=\"annotate-layer\" aria-hidden=\"true\" hidden></svg>")
     kit.end(mut h)
+    h.raw("<div id=\"browser-annotate\" class=\"browser-annotate\" hidden data-ignore-morph></div>")
     // A phone only shows its keyboard for a field.
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url/type', {contentType: 'form'}); evt.target.reset()")])
     kit.open(mut h, "input", [("name", "text"), ("data-c", "browser.text"), ("aria-label", "Text for the page"), ("placeholder", "Text for the field in the page"), ("autocomplete", "off"), ("autocapitalize", "off"), ("required", "")])
@@ -37,6 +39,8 @@ priv fn browser_bar(mut h: http.HtmlBuf, v: wire.BrowserView) {
     let address = if v.url == "about:blank" { "" } else { v.url.clone() }
     kit.open(mut h, "input", [("name", "url"), ("data-c", "browser.url"), ("aria-label", "Address"), ("placeholder", "Address or port"), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("inputmode", "url"), ("required", ""), ("value", address)])
     kit.button(mut h, "browser.open", "Open", "", .Plain, .Submit)
+    kit.button(mut h, "browser.annotate", "Annotate page", "edit", .Icon, .Here("window.ichorMedia?.toggleBrowserAnnotate(el)"))
+    kit.button(mut h, "browser.snapshot", "Capture snapshot", "image", .Icon, .Here("window.ichorMedia?.captureBrowserSnapshot(el)"))
     kit.close(mut h, "form")
 }
 

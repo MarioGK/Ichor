@@ -96,6 +96,7 @@ priv fn World.shipped(mut w: World, job: str, error: str) needs { Change } {
     let (kind, id) = split_part(job)
     if kind == "move" { w.move_shipped(id, error) }
     if kind == "safe" { w.safe_shipped(id, error) }
+    if kind == "media" { w.media_copies.insert(job.clone(), error.clone()) }
 }
 
 /// Every second: orders that were lost, and servers that are back.

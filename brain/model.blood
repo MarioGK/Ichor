@@ -389,6 +389,11 @@ pub struct File {
     /// Every piece has arrived, and it is part of a message.
     pub ready: bool = false,
     pub sent: bool = false,
+    /// Optional metadata JSON for captures (app name, window title, extracted text, accessibility tree).
+    pub meta: str = "",
+    /// Derived on the sender's device. Only attachment IDs are stored for video frames.
+    pub frames: Vec<str> = [],
+    pub transcript: str = "",
 }
 
 /// A question that a model asked. The thread or task goes on when it is answered.

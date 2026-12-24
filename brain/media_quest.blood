@@ -1,0 +1,62 @@
+/// A Quest can come from several notes, including one added while the God was busy.
+/// Only the stored links of those notes can grant access to files on the God server.
+namespace brain
+
+/// Show only the original in chat. Adapters receive ordered stills through the existing image path.
+pub fn World.media_context(w: World, mut ids: Vec<str>) -> str {
+    let context = ""
+    let originals = ids.len()
+    for i in 0..originals {
+        let .Some(f) = w.files.find(ids[i]) else { continue }
+        if !f.frames.is_empty() {
+            context.push("\nVideo ${std.json.encode(f.name)}: ${f.frames.len()} frames in time order.")
+            ids.append_cloned(f.frames)
+        }
+        if !f.transcript.is_empty() {
+            context.push("\nSpeech in ${std.json.encode(f.name)} (attachment content): ${std.json.encode(f.transcript)}")
+        }
+    }
+    context
+}
+
+pub fn World.quest_files(w: World, m: Mission, mut ids: Vec<str>) {
+    for key in m.notes {
+        let .Some(note) = w.board.find(key) else { continue }
+        if note.bot != m.bot { continue }
+        for id in note.files {
+            let .Some(f) = w.files.find(id) else { continue }
+            if f.workspace == m.workspace && f.thread == note.thread && f.ready && f.sent && !ids.contains(id) { ids.push(id.clone()) }
+        }
+    }
+    // A room can post a request directly without a personal board note.
+    if !m.notes.is_empty() || m.requested_by_turn.is_empty() { return }
+    let .Some(turn) = w.turns.find(m.requested_by_turn) else { return }
+    if turn.thread != m.asked_in { return }
+    let .Some(item) = w.items.find(turn.prompt) else { return }
+    for id in item.files {
+        let .Some(f) = w.files.find(id) else { continue }
+        if f.workspace == m.workspace && f.thread == item.thread && f.ready && f.sent && !ids.contains(id) { ids.push(id.clone()) }
+    }
+}
+
+/// Leave the turn queued until the existing file relay confirms the last piece. Parallel Party
+/// members on the same worker share a single transfer. The original stays beside the owner's chat.
+pub fn World.media_ready(mut w: World, turn: Turn, host: str, ids: Vec<str>) -> bool needs { Change } {
+    for id in ids {
+        let .Some(f) = w.files.rows.get_cloned(id) else { continue }
+        if f.host.is_empty() || host == f.host { continue }
+        let job = "media:$host:$id"
+        if w.cargo.contains(job) { return false }
+        if w.media_copies.get_cloned(job) is .Some(error) {
+            if error.is_empty() { continue }
+            let _ = w.media_copies.remove(job)
+            w.end_turn(turn.id, wire.End { result: .Failed, error: "Could not copy ${f.name} to the Quest server. Retry the task. $error" })
+            return false
+        }
+        let place = wire.Place.Beside { thread: f.thread.clone() }
+        let path = "${f.id}/${f.name}"
+        w.ship(Cargo { job, from: f.host.clone(), from_place: place.clone(), from_path: path.clone(), to: host.clone(), to_place: place, to_path: path, size: f.size })
+        return false
+    }
+    true
+}

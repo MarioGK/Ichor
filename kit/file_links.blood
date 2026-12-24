@@ -47,7 +47,7 @@ priv fn names_line(target: str) -> bool {
 /// The path and the line of a link to a file, or nothing for any other link.
 pub fn file_target(url: str, folder: str) -> Option<(str, u64)> {
     let low = std.text.lower(url)
-    if url.is_empty() || url.starts_with("#") || url.starts_with("?") || url.starts_with("//") || url.starts_with("/\\") || low.contains("://") || low.starts_with("mailto:") { return .None }
+    if url.is_empty() || url.starts_with("#") || url.starts_with("?") || url.starts_with("//") || url.starts_with("/\\") || low.contains("://") || low.starts_with("mailto:") || low.starts_with("data:") { return .None }
     let cut = url.find("#") ?? url.len()
     let line = if cut < url.len() { first_number(url[cut + 1..url.len()].clone()) } else { 0 }
     let path = ""

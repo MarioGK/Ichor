@@ -45,7 +45,7 @@ pub fn kind_of_file(path: str) -> FileKind {
         "mp3" | "wav" | "ogg" | "oga" | "m4a" | "flac" | "opus" | "aac" => .Sound
         "mp4" | "webm" | "mov" | "m4v" | "ogv" => .Film
         "mmd" | "mermaid" => .Diagram
-        "zip" | "jar" | "tar" | "gz" | "tgz" | "dmg" => .Archive
+        "zip" | "jar" | "whl" | "tar" | "gz" | "tgz" | "dmg" => .Archive
         "sqlite" | "sqlite3" | "db" => .Base
         "ttf" | "otf" | "woff" | "woff2" => .Font
         "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" => .Office
@@ -75,6 +75,16 @@ priv fn type_of(path: str) -> str {
         "avif" => "image/avif", "bmp" => "image/bmp", "ico" => "image/x-icon", "pdf" => "application/pdf"
         "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" | "opus" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac", "aac" => "audio/aac"
         "mp4" | "m4v" | "mov" => "video/mp4", "webm" => "video/webm", "ogv" => "video/ogg"
+        "zip" | "jar" | "whl" => "application/zip"
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "odt" => "application/vnd.oasis.opendocument.text"
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet"
+        "odp" => "application/vnd.oasis.opendocument.presentation"
+        "ipynb" => "application/x-ipynb+json"
+        "epub" => "application/epub+zip"
+        "ttf" => "font/ttf", "otf" => "font/otf", "woff" => "font/woff", "woff2" => "font/woff2"
         _ => "text/plain; charset=utf-8"
     }
 }
@@ -121,13 +131,13 @@ pub fn draw_viewer(mut h: http.HtmlBuf, raw: str, path: str, size: u64) {
             h.raw("<span class=\"muted small num\" role=\"status\"></span>")
             kit.end(mut h)
             kit.div(mut h, "picture-box")
-            kit.open(mut h, "img", [("src", raw.clone()), ("alt", name.clone())])
+            kit.open(mut h, "img", [("src", raw.clone()), ("alt", name.clone()), ("data-media-src", raw.clone()), ("data-media-name", name.clone()), ("data-media-kind", "image")])
             kit.end(mut h)
             kit.end(mut h)
         }
         .Pdf => draw_script_viewer(mut h, "pdf", raw, name, size)
         .Table => {
-            kit.open(mut h, "div", [("class", "sheet"), ("data-src", raw.clone()), ("data-size", "$size"), ("data-tabs", if extension_of(path) == "tsv" { "1" } else { "" }), ("data-init", "ichorSheet(el)")])
+            kit.open(mut h, "div", [("class", "sheet"), ("data-src", raw.clone()), ("data-name", name.clone()), ("data-size", "$size"), ("data-tabs", if extension_of(path) == "tsv" { "1" } else { "" }), ("data-init", "ichorSheet(el)")])
             h.raw("Loading…")
             kit.end(mut h)
         }

@@ -151,13 +151,17 @@ fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: s
     if id == "" || l.calls.contains(id) { return }
     let kind: wire.ItemKind = if edit { .Edit } else if command != "" { .Command } else { .Tool }
     let title = if command == "" { name.clone() } else { cut(command) }
-    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, about: if command == "" { "" } else { cut(word(input, "description")) }, helper: l.helper.clone() }
+    let files = media_viewed_from_input(title, input)
+    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false, about: if command == "" { "" } else { cut(word(input, "description")) }, helper: l.helper.clone(), files }
     l.began.insert(id.clone(), std.sys.Clock.now())
     if l.helper == "" { l.step(edit) }
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 fn Live.complete(mut l: Live, id: str, output: str, failed: bool, exit: Option<i64> = Option.None) needs { Report, std.sys.Clock, std.sys.Fs } {
+    l.complete_with(id, output, failed, exit, [])
+}
+fn Live.complete_with(mut l: Live, id: str, output: str, failed: bool, exit: Option<i64>, extra_files: Vec<str>) needs { Report, std.sys.Clock, std.sys.Fs } {
     let .Some(item) = l.calls.remove(id) else { return }
     l.watched = l.watched.filter { w => w.id != id }
     let _ = l.drafts.remove(id)
@@ -171,6 +175,7 @@ fn Live.complete(mut l: Live, id: str, output: str, failed: bool, exit: Option<i
         // The end of the output of a command says how it went.
         item.output = newest(whole, 60_000)
     } else { item.output = cut(whole) }
+    for f in extra_files { if !item.files.contains(f) { item.files.push(f.clone()) } }
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 

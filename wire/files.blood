@@ -7,7 +7,10 @@ namespace wire
 pub const PIECE: u64 = 2_097_152
 /// The largest file that a person can attach, and how many fit into one message.
 pub const ATTACH_BYTES: u64 = 52_428_800
-pub const ATTACH_FILES: u64 = 20
+pub const ATTACH_DIRECT_BYTES: u64 = 2_147_483_648
+pub const ATTACH_IMAGE_BYTES: u64 = 10_485_760
+pub const ATTACH_IMAGE_TOTAL: u64 = 83_886_080
+pub const ATTACH_FILES: u64 = 100
 
 @derive(std.Json)
 pub enum FileWork {

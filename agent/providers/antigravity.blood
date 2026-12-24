@@ -84,7 +84,10 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report, std.sys.Clock
                 let head = "Command exited with code $code.\n\nCommand output:\n"
                 if output.starts_with(head) { output = output[head.len()..output.len()].clone() }
             }
-            l.complete(id, output, status == "failed", exit)
+            let imgs = media_viewed_from_input(word(u, "title"), field(u, "rawInput"))
+            for b64 in media_viewed_from_content(parts) { if !imgs.contains(b64) { imgs.push(b64.clone()) } }
+            for b64 in media_viewed_from_content(field(u, "rawOutput")) { if !imgs.contains(b64) { imgs.push(b64.clone()) } }
+            l.complete_with(id, output, status == "failed", exit, imgs)
         }
     }
 }

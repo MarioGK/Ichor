@@ -116,6 +116,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "api" if id == "threads" => w.workspace_of_thread(next)
         "e" => w.workspace_of_thread(next)
         "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
+        "media" => match id { "meta" | "drop" => w.workspace_of_file(next), "browser" => w.workspace_of_thread(next), _ => .None }
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "menu" if id == "w" => .Some(workspace_id(next))
         "menu" | "card" => match id { "t" | "msg" | "file" | "filelink" | "link" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), _ => .None }

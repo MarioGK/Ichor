@@ -24,6 +24,8 @@ pub struct Req {
     /// The only thread that a guest sees.
     pub only: str = "",
     pub is_guest: bool = false,
+    /// Whether the browser connects directly (localhost, LAN or Tailscale), allowing attachments up to 2 GiB.
+    pub direct: bool = false,
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
 pub fn Req.asked(q: Req, name: str) -> str { pick(q.query, name) }
@@ -191,6 +193,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "diffs" => w.diff_act(q)
         "words" => draw_words(q)
         "attach" => w.attach_act(q)
+        "media" => w.media_act(q)
         "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
         "actions" => w.actions_act(q)

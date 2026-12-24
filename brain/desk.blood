@@ -317,11 +317,13 @@ pub fn World.file_settings_page(w: World, q: Req) -> Page {
     h.raw("</select><small>Ctrl+O or ⌘O opens the file or folder that you see in it.</small></label>")
     kit.form_end(mut h, "editors", "Save")
     kit.end(mut h)
+    w.media_settings_card(mut h, q)
     h.raw("</div></div>")
     Page { title: "Files", main: h.finish() }
 }
 
 pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "media" { return w.media_settings_act(q) }
     if q.at(2) == "mine" {
         let chosen: Vec<str> = []
         for p in q.sent { if p.0 == "editor" && EDITORS.any({ e => e.0 == p.1 }) { chosen.push(p.1.clone()) } }
