@@ -184,7 +184,7 @@ A thread keeps its model with its effort and options (`brain/picks.blood`). A ne
 
 ## Small texts
 
-Titles, commit messages, pull requests, names of branches and the next message come from `World.write_text` in `brain/texts.blood`. It finds the model that the project or workspace chose, or the cheapest one, and asks a server. The answer comes to `World.on_answer` under the part that the caller named. A service with a key answers without a coding agent (`agent/service.blood`). Prompts are made by `title_prompt`, `commit_prompt`, `pull_prompt` and `branch_prompt`, which add the style and the rules of the person.
+Titles, commit messages, branch names, dictation cleanup and the suggested next message use `World.write_text` in `brain/texts.blood`. It finds the model that the project or workspace chose, or the cheapest one, and asks a server. The answer comes to `World.on_answer` under the part that the caller named. A service with a key answers without a coding agent (`agent/service.blood`). `title_prompt`, `commit_prompt` and `branch_prompt` add the chosen style and rules. A fresh worktree uses the thread ID unless a naming rule is selected in Settings, Texts. Generated names keep a short ID suffix.
 
 ## Limits
 

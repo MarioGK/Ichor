@@ -199,9 +199,9 @@ pub fn World.model_named(w: World, workspace: str, name: str, project: str = "")
 }
 
 /// Like `model_named`, but what is chosen already may stay, also when it is off or not offered right now.
-pub fn World.model_or_same(w: World, workspace: str, name: str, provider: wire.Provider, model: str) -> Result<(wire.Provider, str), str> {
+pub fn World.model_or_same(w: World, workspace: str, name: str, provider: wire.Provider, model: str, project: str = "") -> Result<(wire.Provider, str), str> {
     if name == model_key(provider, model) { return .Ok((provider.clone(), model.clone())) }
-    w.model_named(workspace, name)
+    w.model_named(workspace, name, project)
 }
 
 // --- Effort ---

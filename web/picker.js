@@ -221,7 +221,15 @@
     const got = document.createElement('div')
     got.innerHTML = await answer.text()
     if (box() !== picker || picker.dataset.project !== project) return
-    for (const row of got.querySelectorAll('.picker-row')) if (!rowOf(row.querySelector('[data-c="picker.row"]').value)) {
+    const list = got.querySelectorAll('.picker-row')
+    const key = row => row.querySelector('[data-c="picker.row"]').value
+    if (got.firstElementChild && !got.firstElementChild.dataset.waits) {
+      const offered = new Set([...list].map(key))
+      for (const row of part('.picker-row[data-project]', true)) {
+        if (!offered.has(key(row)) && key(row) !== field('model').value) row.remove()
+      }
+    }
+    for (const row of list) if (!rowOf(key(row))) {
       row.dataset.project = project
       part('.picker-list').append(row)
     }

@@ -111,7 +111,7 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     }
     for m in w.project_models(project) {
         if m.key == pick.key { there = true }
-        picker_row(mut h, m, project_model_facts(m), "", m.key == pick.key)
+        picker_row(mut h, m, project_model_facts(m), "", m.key == pick.key, "", project)
     }
     w.profile_options(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), thread: thread.clone(), project: project.clone(), chosen: pick.key.clone() })
     if !there && profile_choice(pick.key).0.is_empty() {
@@ -168,12 +168,13 @@ fn picker_profile(mut h: http.HtmlBuf, menu: ModelMenu, a: AccountProfile, model
         row.key = "$side$id"
         row.name = "${a.label()} · $id"
         row.star = false
-        picker_row(mut h, row, a.provider.title(), "", menu.chosen == row.key, reasons, side, a.label(), a.color, std.text.join(exceptions, " "), a.enabled)
+        picker_row(mut h, row, a.provider.title(), "", menu.chosen == row.key, reasons, "", side, a.label(), a.color, std.text.join(exceptions, " "), a.enabled)
     }
 }
 
-priv fn picker_row(mut h: http.HtmlBuf, m: ModelRow, facts: str, mark: str, chosen: bool, reason: str = "", side: str = "", account: str = "", accent: str = "", exceptions: str = "", enabled: bool = true) {
-    kit.div(mut h, "picker-row")
+priv fn picker_row(mut h: http.HtmlBuf, m: ModelRow, facts: str, mark: str, chosen: bool, reason: str = "", project: str = "", side: str = "", account: str = "", accent: str = "", exceptions: str = "", enabled: bool = true) {
+    if project.is_empty() { kit.div(mut h, "picker-row") }
+    else { kit.open(mut h, "div", [("class", "picker-row"), ("data-project", project.clone())]) }
     kit.open(mut h, "button", [
         ("type", "button"), ("role", "option"), ("class", "item"), ("data-c", "picker.row"), ("value", m.key.clone()), ("id", "pick-${sha256(m.key)[0..12]}"), ("tabindex", "-1"),
         ("aria-disabled", if reason.is_empty() { "false" } else { "true" }), ("title", reason.clone()),
