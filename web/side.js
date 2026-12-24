@@ -360,6 +360,7 @@
     field.className = 'row-rename'
     field.value = old
     field.maxLength = 512
+    field.name = 'title'
     field.dataset.c = 'side.rename'
     field.setAttribute('aria-label', 'Title of the thread')
     row.toggleAttribute('data-ignore-morph', true)
@@ -515,6 +516,9 @@
     el.innerHTML = '<span>Drafts</span>'
     return el
   }
+
+  // A dialog of a menu opens with its `data-init`, and that runs again only when it is new on the element.
+  document.addEventListener('toggle', e => { if (e.target.id === 'ask-dialog' && e.newState === 'closed') e.target.removeAttribute('data-init') }, true)
 
   // --- News of other threads ---
 

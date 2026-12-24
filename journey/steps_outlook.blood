@@ -217,8 +217,8 @@ pub fn outlook_activity(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     live_end(mut b)?
     b.wait_for("still no steps", "$shown === 0")?
     b.press("Control+f")?
-    b.fill("find.text", "cabin")?
-    b.wait_for("Find shows the hidden command", "[...document.querySelectorAll('#turns [data-c=\"item.command\"]')].some(e => e.checkVisibility() && e.innerText.includes('cabin'))")?
+    b.fill("find.text", "echo cabin")?
+    b.wait_for("Find shows the hidden command", "[...document.querySelectorAll('#turns [data-c=\"item.command\"]')].some(e => e.checkVisibility() && e.innerText.includes('cabin')) || (document.querySelector('[data-c=\"find.previous\"]').click(), new Promise(r => setTimeout(() => r(false), 700)))")?
     b.press("Escape")?
     b.wait_for("it is hidden again", "$shown === 0")?
     b.open("${w.origin}/settings/threads")?
@@ -241,7 +241,7 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click("details.former")?
     b.pick("details.thread", "Pick a green", .Page("/t/th_"))?
     b.see("works for", "[data-detail=lineage]")?
-    b.pick("details.thread", "works for", .Page("/t/$own"))?
+    b.click_for("details.thread", .Page("/t/$own"))?
     b.click_for("thread.menu", .Text("Fork from here"))?
     b.click_for("thread.fork", .Text("(fork)"))?
     b.see("forked from", "[data-detail=lineage]")?
@@ -370,7 +370,7 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Drop a file from the computer on a row")?
     living_begin(mut b, w)?
     b.open("${w.origin}/asks")?
-    b.wait_for("all rows of the threads without a project", "([...document.querySelectorAll('[data-c=\"side.more\"]')].filter(e => e.textContent.includes('Show more')).forEach(e => e.click()), !!document.querySelector('#side-th_ferry'))")?
+    all_rows(mut b, "th_ferry")?
     let file = "${w.folder}/tide-table.txt"
     std.sys.write_text(file, "High water at six\n") catch { e => fail Fault.Wrong("cannot write: $e") }
     b.drop_files(side_row("Ferry log"), [file])?
@@ -397,10 +397,11 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/t/th_long")?
     let end = "(s => s.scrollHeight - s.scrollTop - s.clientHeight < 80)(document.querySelector('#scroll'))"
     b.wait_for("at the end", end)?
-    b.wait_for("scroll up to read", "(document.querySelector('#scroll').scrollTop = 900, true)")?
+    let top = "[...document.querySelectorAll('#scroll article[id^=\"i-\"]')].find(e => e.getBoundingClientRect().bottom > document.querySelector('#scroll').getBoundingClientRect().top + 2)?.id"
+    b.wait_for("scroll up to read", "(async () => { document.querySelector('#i-it_long_20a').scrollIntoView(); await new Promise(r => setTimeout(r, 400)); return $top === 'i-it_long_20a' })()")?
     b.click_for("side.asks", .Page("/asks"))?
     b.pick("side.thread", "Long talk", .Page("/t/th_long"))?
-    b.wait_for("where it was left", "Math.abs(document.querySelector('#scroll').scrollTop - 900) < 60")?
+    b.wait_for("where it was left", "$top === 'i-it_long_20a'")?
     b.open("${w.origin}/settings/threads")?
     b.choose("chat.begin", "mine")?
     b.wait_for("this browser has not read it yet", "(localStorage.removeItem('noe-read'), true)")?

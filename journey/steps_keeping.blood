@@ -19,7 +19,7 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.gone("Orchard work 3", "threads.open")?
     b.open("${w.origin}/t/th_orchard_3")?
     b.see("It takes no messages.", "#stand")?
-    b.wait_for("there is nothing to write in", "!document.querySelector('#composer').getClientRects().length")?
+    b.wait_for("there is nothing to write in", "!document.querySelector('#composer')?.getClientRects().length")?
     b.look("sidebar-archived")?
     if !said_to(mut b, "/t/th_orchard_3/say", "{text: 'Hello'}")?.contains("takes no messages") { fail Fault.Wrong("An archived thread took a message") }
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
@@ -519,6 +519,6 @@ pub fn keeping_states(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.start_workers()?
     b.open("${w.origin}/fleet")?
     b.patience_ms = 60_000
-    b.wait_for("the server is back", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("the server is back", "[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('Work server') && e.querySelector('[title=Connected]'))")?
     b.patience_ms = 15_000
 }

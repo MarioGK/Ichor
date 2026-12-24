@@ -87,6 +87,8 @@ priv fn World.touch_details_of(mut w: World, user: str) {
     let key = person_key(user)
     for t in w.side_open.keys() { if t.starts_with("details:") && t.ends_with(":$key") { let _ = w.dirty.insert(t.clone()) } }
 }
+/// A server came or went, and each of them names one.
+pub fn World.touch_all_details(mut w: World) { for t in w.side_open.keys() { if t.starts_with("details:") { let _ = w.dirty.insert(t.clone()) } } }
 /// The lists about one thread.
 pub fn World.touch_details(mut w: World, thread: str) {
     for t in w.side_open.keys() { if t.starts_with("details:$thread:") { let _ = w.dirty.insert(t.clone()) } }

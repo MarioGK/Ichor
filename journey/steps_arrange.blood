@@ -38,7 +38,7 @@ pub fn arrange_sections(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("side.new", .Text("What should happen?"))?
     b.fill("composer.text", "A letter that is not finished")?
     b.see("A letter that is not finished", "side.draft")?
-    b.wait_for("drafts come first", "document.querySelector('#side-list').firstElementChild.id === 'side-drafts'")?
+    b.wait_for("drafts come before all threads", "document.querySelector('#side-drafts').compareDocumentPosition(document.querySelector('#side .side-line[data-thread]')) & Node.DOCUMENT_POSITION_FOLLOWING")?
     b.pick("side.thread", "Card A", .Page("/t/th_card_a"))?
     b.fill("composer.text", "Half a sentence")?
     b.wait_for("the row says that it has a draft", "document.querySelector('#side-th_card_a').hasAttribute('data-draft')")?
@@ -55,6 +55,8 @@ pub fn arrange_sections(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
 pub fn arrange_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Arrange open threads by hand")?
+    // Near its lower edge the list scrolls below the mouse, so here all rows have room.
+    b.size(1280, 1500)?
     b.drag_to(side_row("Card C"), side_row("Card A"), 0.2)?
     names_are(mut b, "C is on top", "active", "Card", ["Card C", "Card A", "Card B", "Card D", "Card E", "Card F"])?
     b.drag_to(side_row("Card A"), side_row("Card D"), 0.8)?

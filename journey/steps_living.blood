@@ -13,6 +13,15 @@ pub fn live_thread(mut b: Browser, w: World, prompt: str) -> str needs { Drive }
     b.read("location.pathname.split('/').pop()")?
 }
 
+/// Waits until a thread has the title that a model found, so that a step does not look for the one before.
+pub fn live_named(mut b: Browser, thread: str, prompt: str) -> str needs { Drive } fails { Fault } {
+    let was = b.patience_ms
+    b.patience_ms = 45_000
+    b.wait_for("it has its title", "(n => n && !n.startsWith(${std.json.encode(prompt)}) && n !== 'Looking for a title')(document.querySelector('#side-$thread .name')?.textContent)")?
+    b.patience_ms = was
+    b.read("document.querySelector('#side-$thread .name').textContent")?
+}
+
 /// Waits for the end of the turn on the open page.
 pub fn live_end(mut b: Browser) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
@@ -59,6 +68,7 @@ pub fn living_titles(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 60_000
     b.wait_for("the head says what became of it", "['Renamed', 'The title stays as it is'].includes(document.querySelector('.title-said.over')?.textContent)")?
     b.patience_ms = 15_000
+    b.wait_for("the title has room", "document.querySelector('#head .title').getBoundingClientRect().width > 150")?
     b.wait_for("the title knows the whole conversation", "/rye|bread|flour|bak/i.test(document.querySelector('#head .title').textContent)")?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "find a new title")?
@@ -72,6 +82,7 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     living_begin(mut b, w)?
     let maple = live_thread(mut b, w, "Reply with only the word maple.")?
     live_end(mut b)?
+    let _ = live_named(mut b, maple, "Reply with")?
     row_word(mut b, maple, "Idle")?
     b.press("Control+Shift+u")?
     row_word(mut b, maple, "New answer")?
@@ -202,10 +213,7 @@ pub fn living_wake(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("A message wakes it, its own answer does not, and a question does")?
     let birch = live_thread(mut b, w, "Run the shell command: sleep 15. Then reply with only the word birch.")?
     b.see("Working", "#head")?
-    b.patience_ms = 30_000
-    b.wait_for("it has its title", "(n => n && !n.startsWith('Run the shell') && !document.querySelector('#side-$birch .retitling'))(document.querySelector('#side-$birch .name')?.textContent)")?
-    b.patience_ms = 15_000
-    let name = b.read("document.querySelector('#side-$birch .name').textContent")?
+    let name = live_named(mut b, birch, "Run the shell")?
     from_menu(mut b, name, "thread.snooze", .Text("Until you wake it"))?
     b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
     b.open("${w.origin}/t/$birch")?
@@ -234,11 +242,16 @@ pub fn living_wake(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.fill("project.name", "Broken")?
     b.fill("project.url", "${w.folder}/there-is-nothing")?
     b.click_for("project.save", .Page("/p/pr_"))?
+    let place = b.where()?
+    // It only fails when the server takes it, and that is after it fell asleep.
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(place)?
     b.fill("composer.text", "Say yes")?
-    // The server has to try the address first, and that takes a moment.
     b.click_for("composer.send", .Page("/t/th_"))?
     let broken = b.read("location.pathname.split('/').pop()")?
     let _ = b.read("fetch('/threads/snooze', { method: 'POST', body: new URLSearchParams({ thread: '$broken' }) }).then(r => r.text())")?
+    living_begin(mut b, w)?
     b.open("${w.origin}/asks")?
     b.patience_ms = 60_000
     b.wait_for("it is awake, and failed", "document.querySelector('#side-$broken')?.dataset.part === 'active' && ['Failed', 'Woke from snooze'].includes(document.querySelector('#side-$broken .dot').title)")?

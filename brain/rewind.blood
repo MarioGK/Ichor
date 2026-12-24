@@ -462,7 +462,10 @@ pub fn World.title_again(mut w: World, t: Thread) -> str needs { Change } {
     if w.seen.contains("retitle:${t.id}") { return "A model is already looking for a title." }
     let (talk, _) = w.talk_of(t.id)
     if talk.is_empty() { return "There is nothing to name yet. Write a message first." }
-    w.write_title(t, talk, t.title, "retitle:${t.id}")
+    let problem = w.write_title(t, talk, t.title, "retitle:${t.id}")
+    w.touch("head:${t.id}")
+    w.touch("side")
+    problem
 }
 
 priv fn World.write_title(mut w: World, t: Thread, talk: str, before: str, part: str) -> str needs { Change } {
@@ -511,6 +514,7 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
     if up != w.connected {
         let old = w.connected.clone()
         w.connected = up.clone()
+        w.touch_all_details()
         let changed: Vec<str> = []
         w.threads.rows.for_each({ id, t => if !t.turn.is_empty() && old.contains(t.host) != up.contains(t.host) { changed.push(id.clone()) } })
         for id in changed { w.touch("head:$id") }

@@ -164,6 +164,11 @@ priv fn sidebar_menu_viewer(mut b: Browser, mut w: World) needs { Drive } fails 
     b.press("Escape")?
 }
 
+/// Unfolds what is behind "Show more", until this thread is there.
+pub fn all_rows(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.wait_for("the row of $thread", "([...document.querySelectorAll('[data-c=\"side.more\"]')].filter(e => e.textContent.includes('Show more')).forEach(e => e.click()), !!document.querySelector('#side-$thread'))")?
+}
+
 /// Points at a row and uses one of the buttons that it shows then.
 pub fn row_button(mut b: Browser, title: str, control: str, effect: Effect) needs { Drive } fails { Fault } {
     b.rest_on("side.thread", title)?
@@ -279,6 +284,7 @@ priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.proves("t3.threads.settle.settle")
 
     b.step("Settle several rows with one movement")?
+    all_rows(mut b, "th_loose_3")?
     sweep(mut b, "Loose talk 1", "Loose talk 3", false)?
     b.see("Loose talk 2", "side.thread")?
     sweep(mut b, "Loose talk 1", "Loose talk 3", true)?
