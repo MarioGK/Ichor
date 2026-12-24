@@ -38,4 +38,13 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Signs.** Each kind of thing has one icon and one color, in `kit/signs.blood`: threads blue, bots violet, rooms pink, projects teal, missions orange. They are the same in the menu, on the page, in tabs, in the palette and in empty lists. Amber only means that something needs a person. A page passes its kind to `bar`, and a new kind gets a line in `sign_of`. Style sheets are joined into one, so a class name must belong to one feature only.
 
+**Colors.** Noe has a black mode, a light mode and themes, so a style never has a color of its own. The names are at the top of `web/noe.css`, each with its value on white and on black, and `var(--name)` is all that a feature writes:
+
+- Surfaces from the page up: `--bg`, `--card`, `--raised` (pointer on a row), `--active` (chosen or pressed), `--chosen` (a card that is open beside). Behind a dialog: `--shade`.
+- Lines: `--line`, `--line-strong` (around controls), `--line-hover`. Words: `--text`, `--soft`, `--muted`, `--faint`. Links in texts: `--link`.
+- Controls: `--accent` with `--accent-ink` on it, `--on` and `--off` with `--knob` for switches, `--quiet` for a dot or bar that says nothing.
+- States: `--good`, `--bad`, `--busy`, `--ask`. Kinds of things: `--blue`, `--violet`, `--pink`, `--teal`, `--orange`, `--green`, `--sky`, `--slate`, `--clay`.
+- Code: `--code-bg`, `--code-text`, `--code-keyword` and its sisters, and `font: var(--code-size)/1.6 var(--mono)`. Terminals: `--screen-bg`, `--screen-text`, `--a0` to `--a15`.
+- A tint is `color-mix(in srgb, var(--good) 12%, var(--bg))`, see-through it is `color-mix(in srgb, var(--good) 12%, transparent)`. Never mix with `#000`, `black` or `white`, and never write `rgb(...)`, `white` or a hex color. The same holds for colors in `style="..."` and in drawings that Blood writes.
+
 **Speed.** A page answers in under 50 ms on the brain. Nothing slow runs while the world is locked.

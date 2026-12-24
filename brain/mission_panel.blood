@@ -39,7 +39,7 @@ pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut
     if m.workspace != q.workspace { return }
     let map = q.asked("mode") == "map"
     let link = "?panel=missions&mission=${m.id}&mode="
-    h.raw("<style>#around-${m.id}{background:#181818}</style>")
+    h.raw("<style>#around-${m.id}{background:var(--chosen)}</style>")
     kit.div(mut h, "line")
     kit.elem(mut h, "h2", [("class", "grow cut")], m.title)
     kit.button(mut h, "panel-missions.full", "Open", "out", .Plain, .Go("/m/${m.id}"))

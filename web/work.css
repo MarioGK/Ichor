@@ -32,7 +32,7 @@
 .btn.main { flex-direction: row; }
 .screen > div { position: relative; height: auto; }
 .vt-line { height: 18px; }
-.vt-cursor { position: absolute; top: calc(var(--row) * 18px); left: calc(var(--col) * 1ch); height: 18px; width: 1ch; background: #ffffff80; }
+.vt-cursor { position: absolute; top: calc(var(--row) * 18px); left: calc(var(--col) * 1ch); height: 18px; width: 1ch; background: var(--screen-cursor); }
 .composer-foot .btn.main { margin-left: auto; }
 @media (max-width: 600px) {
   .composer-foot .btn.main { width: 40px; padding: 0; }

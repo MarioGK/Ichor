@@ -288,7 +288,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
             p.safe(w.draw_task(t))
             kit.open(mut h, "span", [("data-init", "document.getElementById('node-${t.id}')?.scrollIntoView({block: 'nearest', inline: 'center'})")])
             kit.close(mut h, "span")
-            h.raw("<style>#node-${t.id},#row-${t.id}{border-color:#737373;background:#181818}</style>")
+            h.raw("<style>#node-${t.id},#row-${t.id}{border-color:var(--edge);background:var(--chosen)}</style>")
             return .Some(Page { title: m.title.clone(), on, main: h.finish(), panel: .Some(p.finish()) })
         }
     }
