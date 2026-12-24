@@ -52,9 +52,9 @@ priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sy
     }
 }
 
-/// Twelve tasks for MCP servers and six for forges, and four for issues. One place starts them all, because the compiler takes only one such loop.
+/// Twelve tasks for MCP servers, six for forges, four for issues and one that tries the addresses of Noe. One place starts them all, because the compiler takes only one such loop.
 priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process } {
-    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else { serve_issues(world, stop) }
+    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i < 22 { serve_issues(world, stop) } else { provide { HaltWhen(stop) } { check_ways(world, config, stop) } }
 }
 
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
@@ -117,6 +117,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }
+        loaded.fleet.drain_minutes = std.num.min(std.num.parse_u64(setting("NOE_DRAIN_MINUTES", "")) ?? DRAIN_MINUTES, 100_000)
         loaded.web_files = config.files.clone()
         loaded.born = now()
         loaded.look.palette = read_palette(config.styles)
@@ -146,6 +147,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.open_forges(config.age_key)
         loaded.open_trackers(config.age_key)
         loaded.open_push(config.age_key)
+        loaded.open_ways()
         loaded.open_hooks(config.age_key)
         loaded.fill_search()
         loaded.count_costs()
@@ -185,7 +187,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             defer elastic.join_ok()
             // Calls to MCP servers and forges wait for a network, so they have tasks of their own.
             let callers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-            for i in 0..22 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
+            for i in 0..23 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
             provide { Web(world, config, lines), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {

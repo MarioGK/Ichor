@@ -290,6 +290,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/look", OWN)
         rule("POST /settings/look/**", OWN)
         rule("GET /settings/language", OWN)
+        rule("GET /settings/account", OWN)
         rule("POST /settings/keys/**", OWN)
         rule("POST /settings/workspaces/menu", OWN)
         rule("POST /settings/workspaces/*/open", OWN)
@@ -300,6 +301,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         // Devices, tokens and people.
         rule("GET /settings/devices", "access.read")
         rule("POST /settings/devices/address/*", "addresses.change", "Changed the addresses of Noe")
+        rule("POST /settings/devices/*/approve", "access.write", "Let a new device in")
+        rule("POST /settings/devices/*/deny", "access.write", "Turned a new device away")
+        rule("POST /settings/devices/approval", "people.write", "Changed whether new devices need approval")
         rule("POST /settings/devices/**", "access.write")
         rule("GET /settings/people", "access.read")
         rule("POST /settings/add", "people.write", "Let a person in")
@@ -398,6 +402,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /raw/**", "files.read")
         rule("GET /fleet/*/login/**", "servers.manage")
         rule("GET /fleet", "diagnostics.read")
+        rule("GET /fleet/*/reach/*", "servers.manage")
+        rule("GET /fleet/*", "servers.manage")
         rule("GET /auth/tools", "accounts.manage")
         rule("GET /settings/list", OWN)
         rule("GET /settings/archive", "threads.read")
@@ -445,6 +451,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/app/**", "threads.write")
         rule("POST /t/*/tools/**", "threads.write", "Changed tools for a thread")
         rule("POST /t/*/stop", "threads.write", "Stopped a turn")
+        rule("POST /t/*/kill", "threads.write", "Ended all programs of a thread")
         rule("POST /t/*/rename", "threads.write", "Renamed a thread")
         rule("POST /t/*/back/*/files", "files.write", "Put the files of a thread back")
         rule("POST /t/*/settle", "threads.write", "Settled or reopened a thread")
@@ -516,6 +523,21 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/threads/**", "settings.write", "Changed the settings of threads")
         rule("POST /settings/files/**", "settings.write", "Changed the settings of files")
         rule("POST /settings", "settings.write", "Changed the settings")
+        rule("POST /fleet/*/hide/*", "threads.read")
+        rule("POST /fleet/join/notices", OWN)
+        rule("POST /fleet/join/*/later", OWN)
+        rule("POST /fleet/join/*/reject", "servers.manage", "Rejected a machine that asked to join")
+        rule("POST /fleet/join/**", "servers.manage", "Let a machine join")
+        rule("POST /fleet/ways/check", "servers.manage")
+        rule("POST /fleet/*/ways/**", "servers.manage", "Changed how a server reaches Noe")
+        rule("POST /fleet/reach/names", "servers.manage")
+        rule("POST /fleet/reach/*/answer", "servers.manage")
+        rule("POST /fleet/reach/*/stop", "servers.manage")
+        rule("POST /fleet/reach", "servers.manage", "Added a server over SSH")
+        rule("POST /fleet/*/mend/log", "servers.manage")
+        rule("POST /fleet/*/mend/restart", "servers.manage", "Started an agent again")
+        rule("POST /fleet/*/mend/remove", "servers.manage", "Removed a server")
+        rule("POST /fleet/*/mend/**", "servers.manage", "Repaired a server")
         rule("POST /fleet/add", "servers.manage", "Added a server")
         rule("POST /fleet/*/login/**", "servers.manage")
         rule("POST /fleet/*/remove", "servers.manage", "Removed a server")
@@ -611,6 +633,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /prs/*/do/*/merge-stack", "source.write", "Merged a stack of pull requests")
         rule("POST /prs/*/do/**", "source.write", "Changed a pull request")
         rule("POST /prs/**", "threads.write", "Changed the pull requests of a thread")
+        rule("POST /connection/look", OWN)
+        rule("POST /api/fleet/spend", "settings.write", "Sent charges of another program")
         // New lines go above this one.
     ]
 }
@@ -681,6 +705,7 @@ priv fn World.why_not(w: World, q: Req, s: Session, right: str) -> str {
 /// The right that somebody needs to listen to a topic. What is not known here is refused.
 priv fn topic_right(kind: str) -> str {
     match kind {
+        "reach" | "host" | "joins" => "servers.manage"
         "screen" | "shell" => "terminals.read"
         "backups" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"

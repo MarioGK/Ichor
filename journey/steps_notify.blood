@@ -123,7 +123,7 @@ priv fn feed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("The browser gets what an app needs, and no service worker without being asked")?
+    b.step("The browser gets what an app needs, and one service worker")?
     b.open("${w.origin}/settings/notifications")?
     b.wait_for("the manifest and icons of the right size", """
         (window.__app ??= fetch('/web/app.webmanifest').then(r => r.json()).then(m => Promise.all(m.icons.map(async i => {
@@ -131,7 +131,7 @@ priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
             return i.sizes === picture.width + 'x' + picture.height
         }))).then(l => { window.__icons = l.length > 0 && l.every(Boolean) }), window.__icons)
         """)?
-    b.wait_for("no service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 0)")?
+    b.wait_for("one service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 1)")?
     b.proves("t3.desktop.app")
     b.proves("old.pwa.install")
 }

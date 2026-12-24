@@ -76,6 +76,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_page(q) }
     if w.actions_page(q) is .Some(p) { return .Some(p) }
     if w.look_pages(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "account" { return .Some(w.account_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
@@ -111,7 +112,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" if q.at(1) == "shares" => .Some(w.shares_page(q))
         "settings" if q.at(1) == "composer" => .Some(w.composer_settings(q))
         "settings" => w.settings_page(q)
-        "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
+        "fleet" => if q.at(2) == "login" { w.login_page(q) } else if q.at(2) == "reach" { w.reach_page(q) } else if !q.at(1).is_empty() { w.host_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         "rooms" => .Some(w.rooms_page(q))
         "agents" => w.agents_page(q)
@@ -126,10 +127,13 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         w.audit_refused(q, why)
         return .Refused(why)
     }
+    let receipt = message_receipt(q)
+    if !receipt.is_empty() && w.has_receipt(q.user, receipt) { return accepted("") }
     let mark = w.audit_before(q)
     let began = now()
     let previous = std.mem.replace(mut w.tool_session, q.session.clone())
     let reply = w.do_act(q)
+    if !receipt.is_empty() && reply is .Draw(html) && html.contains("id=\"sent\"") { w.keep_receipt(q.user, receipt) }
     w.tool_session = previous
     w.trace_action(q, began, reply)
     w.audit_after(q, mark, reply)
@@ -186,6 +190,8 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "actions" => w.actions_act(q)
         "ports" => w.ports_act(q)
         "browser" => w.browser_act(q)
+        "connection" => w.connection_act(q)
+        "api" => w.spend_api(q)
         "menu" => w.menu_act(q)
         "linked" => w.linked_act(q)
         "links" => w.text_links_act(q)
@@ -245,7 +251,14 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "look" => .Some(Drawn { topic: part.clone(), html: w.look_mark(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "joins" => .Some(Drawn { topic: part.clone(), html: w.draw_joins(w.person_by_key(id)) })
         "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
+        "overs" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_over_list(t) }), .None => .None }
+        "ways" => .Some(Drawn { topic: "fleet", html: w.draw_ways() })
+        "fleetmap" => .Some(Drawn { topic: "fleet", html: w.draw_fleet_map() })
+        "sshnames" => .Some(Drawn { topic: "fleet", html: w.ssh_names() })
+        "reach" => match w.fleet.reaching.get_view(id) { .Some(r) => .Some(Drawn { topic: "reach:${sha256(r.user)}:$id", html: w.draw_reaching(id) }), .None => .None }
+        "host" => .Some(Drawn { topic: part.clone(), html: w.draw_host(id) })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
         "providers" | "providerone" | "registry" | "setup-provider" | "updates" | "endpoints" => w.draw_provider_part(kind, id)
         "welcome" | "welcome-footer" | "import" | "import-scan" | "import-run" => w.draw_welcome_part(kind, id)
@@ -261,6 +274,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "side-turns" => w.draw_side_panel_turns(id)
         "linked-items" => w.draw_links_part(id)
         "prs" => .Some(Drawn { topic: "prs:$id", html: w.draw_prs(id) })
+        "machine" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_thread_machine(t) }), .None => .None }
+        "away" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_away(t) }), .None => .None }
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -279,7 +294,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if is_issue_topic(topic) { return [topic.clone()] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {
         let id = topic[6..topic.len()].clone()
@@ -294,6 +309,8 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("opening:$id")
         parts.push("moving:$id")
         parts.push("next:$id")
+        parts.push("away:$id")
+        parts.push("machine:$id")
         parts.push("turns:$id")
         parts.push("guest-requests:$id")
         parts.push("phone-float:$id")
@@ -311,6 +328,9 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
     if topic.starts_with("prs:") { return [topic.clone()] }
     if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") || topic.starts_with("phone:") || topic.starts_with("simulators:") { return [topic.clone()] }
+    if topic == "fleet" { return ["fleet", "fleetmap", "ways"] }
+    if topic.starts_with("joins:") { return [topic.clone()] }
+    if topic.starts_with("reach:") { return ["reach:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

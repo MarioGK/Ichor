@@ -152,13 +152,19 @@ Install Git, curl, a SHA-256 tool and the provider CLIs. For HTTPS the script br
 its own Caddy, which uses loopback port 8791. Use plain HTTP only over
 a private encrypted link. No Blood installation is needed.
 
+Settings, Servers, Add server shows the whole command with its token. By hand it is:
+
 ```sh
-bash install/agent.sh --brain https://noe.mariogk.com < /private/noe-token
+curl -fsSL https://noe.mariogk.com/web/agent.sh | bash -s -- --brain https://noe.mariogk.com --token-file /private/noe-token
 ```
 
-The brain knows from the token whether a server runs bots or workers. Alternatively pass `--token-file PATH`.
-Pin a release with `--version FULL_SHA`. Linux uses systemd user services
-(`journalctl --user -u noe-agent`). Enable lingering for unattended startup.
+- The brain knows from the token whether a server runs bots or workers.
+- `--for you@example.com` instead of a token lets the machine ask to join. Compare its code in Settings, Servers.
+- `--route URL` names another address of the same Noe. The agent uses the first one that answers.
+- `--version FULL_SHA` pins a release, and `NOE_RELEASES` names a mirror of the releases.
+- Linux uses a systemd user service (`journalctl --user -u noe-agent`). Enable lingering for unattended startup. macOS uses
+  launchd (`~/.local/share/noe-agent/agent.log`). `NOE_SERVICE=keep` is for a machine without either.
+- `~/.local/share/noe-agent/service --status`, `--cancel` and `--remove` look at it, take a request back, and stop it.
 
 For the browser of the threads the agent uses `chromium` or Google Chrome on `PATH`, or the one in the folder of
 Playwright. Without one it downloads a pinned build of about 120 MB, and checks its SHA-256, when a thread first needs it.

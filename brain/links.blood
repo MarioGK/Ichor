@@ -60,6 +60,8 @@ pub enum LinkWork {
     Look { link: str, thread: str },
     Enter { link: str, thread: str, user: str },
     Leave { url: str, word: str },
+    /// A step of a thread that moves there, see `moves_over.blood`. `tag` says whose answer it is.
+    Over { link: str, path: str, body: str, tag: str },
     /// Asks a forge with a sign-in of this Noe, for the other side of a link.
     Forge { id: str, place: ForgePlace, ask: ForgeAsk },
 }
@@ -135,6 +137,13 @@ pub fn serve_link(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config)
                 .Err(f) => ForgeErrand { done: true, error: f.text() }
             }
             world.with_mutex { mut w => w.linking.errands.insert(id, e.clone()) }
+        }
+        .Over { link, path, body, tag } => {
+            let said: Result<str, str> = match ask_noe(world, link, path, body) {
+                .Ok(a) => if a.status == 200 { .Ok(a.body.clone()) } else if a.status == 401 || a.status == 403 { .Err(LINK_OVER) } else { .Err("It answered with status ${a.status}.") }
+                .Err(why) => .Err(why.clone())
+            }
+            world.with_mutex { mut w => w.over_heard(tag, said) }
         }
         .Leave { url, word } => { let _ = curl(CurlAsk { url: "$url/link/leave", headers: [("Authorization", "Bearer $word")], body: "{}", limit_ms: 15_000 }) }
     }

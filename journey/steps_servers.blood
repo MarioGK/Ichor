@@ -1,0 +1,338 @@
+/// The pages of servers: one page for each, how a machine is added with one line, how it asks to join, how it updates, and
+/// what Noe says when it is in trouble. The installer is the real one. It gets the agent of this checkout from a mirror on
+/// this machine, because the releases on GitHub have another version.
+namespace journey
+
+/// Two versions of the same program, as the releases name them.
+priv const OLD_VERSION: str = "1111111111111111111111111111111111111111111111111111111111111111"
+priv const NEW_VERSION: str = "2222222222222222222222222222222222222222222222222222222222222222"
+
+pub fn servers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    defer offline_patience(mut b, usual)
+    b.step("The page of all servers shows their load, their work and the sums")?
+    b.enter(w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("bars with numbers", "[...document.querySelectorAll('#fleet .card')].every(c => ['CPU', 'Memory', 'Disk'].every(n => [...c.querySelectorAll('.load-bar')].some(x => x.innerText.includes(n) && x.querySelector('.meter')))) && /\\d+%, load \\d+\\.\\d/.test(document.querySelector('#fleet').innerText)")?
+    b.wait_for("uptime and work", "[...document.querySelectorAll('#fleet .card')].every(c => /Linux, .*version .*\\d+ running, \\d+ waiting\\. Up for \\d+ (minutes|hours|days)/.test(c.innerText))")?
+    b.wait_for("the sums", "/Online\\s*2 of 2/.test(document.querySelector('.fleet-totals').innerText) && ['Running threads', 'Processors in use', 'Spent today', 'In 30 days'].every(t => document.querySelector('.fleet-totals').innerText.includes(t))")?
+    b.look("servers-list")?
+    for row in ["old.fleet.servers", "old.fleet.totals", "t3.environments.version-shown"] { b.proves(row) }
+
+    b.end_feature(.Ok(()))
+    b.feature("Charges and spending trends")
+    let charges = try servers_spend(mut b, w)
+    b.end_feature(move charges)
+    b.feature("Server preferences and connection")
+    servers_one(mut b, w)?
+    servers_choose(mut b, w)?
+    let line = servers_install(mut b, mut w)?
+    servers_update(mut b, mut w)?
+    servers_trouble(mut b, mut w)?
+    servers_join(mut b, mut w, line)?
+}
+
+/// Opens the page of a server.
+pub fn open_server(mut b: Browser, w: World, name: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.open", name, .Page("/fleet/ho_"))?
+    b.see(name, "#main .bar")?
+}
+
+priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("One server has a page with its connection, version, programs, load and threads")?
+    open_server(mut b, w, "Work server")?
+    b.wait_for("its facts", "['Machine', 'Runs since', 'Addresses', 'Reaches Noe at', 'Version'].every(t => document.querySelector('#host').innerText.includes(t))")?
+    b.see("Programs", "#host")?
+    b.see("have their folder here", "#host") catch { Fault.Wrong(_) => b.see("No thread has its folder here", "#host")?, Fault.Missing(why) => fail Fault.Missing(why) }
+    b.look("server-page")?
+    b.click_for("host.why", .Text("The connection"))?
+    b.wait_for("the way to its programs", "(t => t.includes('This device') && t.includes('Noe at') && t.includes('The database of Noe') && t.includes('The server Work server') && /Signed in|Nobody is signed in/.test(t))(document.querySelector('.way').innerText)")?
+    b.look("server-way")?
+    b.click_for("connection.close", .Any)?
+
+    b.step("Rename it, give it an icon and an address, and keep it on top")?
+    b.fill("host-set.name", "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde")?
+    b.click_for("host-set.save", .Text("more than 64 characters"))?
+    b.fill("host-set.name", "Harbor crane")?
+    b.choose("host-set.icon", "laptop")?
+    b.fill("host-set.ssh", "crane@100.64.0.7")?
+    b.click_for("host-set.save", .Text("Laptop"))?
+    b.see("Harbor crane", "#main .bar")?
+    b.click_for("host.commands", .Text("ssh crane@100.64.0.7"))?
+    b.click_for("command.copy", .Any)?
+    b.proves("old.fleet.ssh-command")
+    b.click_for("host.pin", .Any)?
+    b.wait_for("it is pinned", "document.querySelector('[data-c=\"host.pin\"]').title === 'Take off the top'")?
+    b.click_for("host.back", .Page("/fleet"))?
+    b.wait_for("it stands first, below its own heading", "document.querySelector('#fleet .fleet-title').innerText === 'Pinned' && document.querySelector('#fleet .card h3').innerText === 'Harbor crane'")?
+    b.proves("t3.environments.pin")
+    b.wait_for("a laptop in the list", "(a => a[0] !== a[1])([...document.querySelectorAll('#fleet .card .glyph path')].map(p => p.getAttribute('d')))")?
+    b.proves("t3.environments.icon")
+    b.pick("fleet.open", "Harbor crane", .Page("/fleet/ho_"))?
+    b.fill("host-set.name", "")?
+    b.click_for("host-set.save", .Gone("Harbor crane"))?
+    b.wait_for("it has the name of the machine", "document.querySelector('#main .bar h1').innerText === document.querySelector('#host').innerText.match(/Linux, ([^,\\n]+)/)[1]")?
+    b.proves("t3.environments.rename")
+    b.fill("host-set.name", "Work server")?
+    b.click_for("host-set.save", .Text("Work server"))?
+
+    b.step("Read its log and start its agent again from the page")?
+    b.click_for("mend.log", .Sends("/mend/log"))?
+    b.wait_for("the log or why there is none", "document.querySelector('#host-log')?.innerText.length > 10")?
+}
+
+priv fn servers_choose(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("This browser shows the threads of some servers only, and the others stay as they are")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Stay in sight")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.wait_for("it is on the server for work", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
+    b.see("Stay in sight", "side.thread")?
+    open_server(mut b, w, "Work server")?
+    b.click_for("host.here", .Any) catch { Fault.Wrong(_) => (), Fault.Missing(why) => fail Fault.Missing(why) }
+    b.wait_for("its threads are not in the list of this browser", "![...document.querySelectorAll('#side [data-c=\"side.thread\"]')].some(e => e.innerText.includes('Stay in sight'))")?
+    let other = w.direct(by_cookie(w.cookie), .Get, "/t")?
+    if !other.text.contains("Stay in sight") { fail Fault.Wrong("the thread is gone for everybody") }
+    b.click_for("host.here", .Any)?
+    b.see("Stay in sight", "side.thread")?
+    b.proves("t3.environments.filter-by-machine")
+    b.proves("t3.environments.switch-off")
+
+    b.step("A server that is switched off keeps its connection and gets no work")?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Switched off"))?
+    b.wait_for("its load is still shown", "[...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Work server')).querySelector('.load-bar')")?
+    b.open(w.origin)?
+    b.fill("composer.text", "Wait for the crane")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Waiting for a server", "#head")?
+    b.proves("old.fleet.monitor-only")
+    b.click_for("thread.stop", .Any)?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Switched off"))?
+}
+
+/// A folder with the files of two releases, and Caddy in front of it.
+priv fn servers_mirror(mut w: World) -> str needs { Drive } fails { Fault } {
+    let program = here("out/journey/bin/noe-agent")?
+    let _ = move_shell(w, w.folder, "for v in $OLD_VERSION $NEW_VERSION; do d=releases/download/agent-$$v; mkdir -p $$d; cp --reflink=auto '$program' $$d/noe-agent-linux-x86_64; cp $$d/noe-agent-linux-x86_64 $$d/noe-agent-linux-arm64; (cd $$d && sha256sum noe-agent-* > SHA256SUMS); done")?
+    w.serve_folder("${w.folder}/releases")?
+}
+
+/// Runs a line that Noe shows, as a person would in the terminal of the new machine.
+priv fn servers_run_line(w: World, mirror: str, folder: str, line: str) -> str needs { Drive } fails { Fault } {
+    move_shell(w, w.folder, "export NOE_AGENT_HOME='$folder' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line 2>&1")?
+}
+
+priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
+    b.step("Add a machine with the one line that the page shows")?
+    let mirror = servers_mirror(mut w)?
+    b.open("${w.origin}/fleet")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "Quay")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    b.look("server-command")?
+    let line = b.read("[...document.querySelectorAll('#new-token .command code')][0].textContent")?
+    if !line.contains("/web/agent.sh | bash -s -- --brain ${w.origin} --token noe_") { fail Fault.Wrong("the installation command is missing its address or token") }
+    b.click_for("host.ask", .Text("Nothing secret is in the command"))?
+    let ask = b.read("[...document.querySelectorAll('.add-other .command code')][0].textContent")?
+    b.click_for("add-host.close", .Any)?
+    b.wait_for("the state of a server that never came", "[...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText.includes('Connecting')")?
+    let token = line.split("--token ")[1].clone()
+    if !w.places_with(token)?.is_empty() { fail Fault.Wrong("the token of the server is written down in ${std.text.join(w.places_with(token)?, ", ")}") }
+    let _ = servers_run_line(w, mirror, "${w.folder}/quay", "$line --version $OLD_VERSION")?
+    w.start_installed("${w.folder}/quay", ["NOE_RELEASES=$mirror"])?
+    b.patience_ms = 60_000
+    b.wait_for("it is connected with its version", "(t => t.includes('Linux') && t.includes('111111111111') && !t.includes('Connecting'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
+    for row in ["t3.environments.add-command", "t3.environments.add", "old.fleet.add"] { b.proves(row) }
+
+    b.step("Choose the server for a new thread, and see its machine beside the thread")?
+    b.open(w.origin)?
+    b.wait_for("every worker is in the list", "[...document.querySelector('[data-c=\"composer.host\"]').options].map(o => o.text).join('|') === 'Any server|Quay|Work server'")?
+    b.press("Control+Shift+h")?
+    b.wait_for("the shortcut goes to the list", "document.activeElement?.dataset.c === 'composer.host'")?
+    b.wait_for("the next one", "(noe.run('composer.nextHost'), document.querySelector('[data-c=\"composer.host\"]').selectedOptions[0].text === 'Quay')")?
+    b.choose("composer.host", "Quay")?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Look at the tide")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("thread.menu", .Text("Usage"))?
+    b.click_for("thread.usage", .Text("Quay"))?
+    b.wait_for("processors, memory and every disk", "(t => t.includes('CPU') && t.includes('Memory') && /Disk \\//.test(t))(document.querySelector('#thread-machine').innerText)")?
+    b.look("server-beside")?
+    b.proves("t3.environments.choose-machine")
+    b.proves("t3.environments.machine-load")
+    b.click_for("thread.machine", .Page("/fleet/ho_"))?
+    b.see("Look at the tide", "#host")?
+    ask
+}
+
+priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Noe is newer than a server that is busy: the turn goes on, new work goes elsewhere, and then it updates")?
+    // A shell in a thread keeps the server busy without a model.
+    let model = w.model(.Claude)?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.host", "Quay")?
+    b.fill("composer.text", "Run exactly this shell command once and wait for it: sleep 500")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let busy = b.where()?
+    b.see("sleep 500", "#turns")?
+    b.open("about:blank")?
+    w.brain_env.push("NOE_VERSION=$NEW_VERSION")
+    w.brain_env.push("NOE_DRAIN_MINUTES=0")
+    w.stop_brain()?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("it is behind and takes no new work", "[...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText.includes('It takes no new work until what runs has ended')")?
+    b.look("server-behind")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Who has time?")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.wait_for("another server took it", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
+    b.open(busy)?
+    b.wait_for("the turn still runs on the old version", "!!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.click_for("thread.stop", .Any)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("it has the new version", "(t => t.includes('222222222222') && !t.includes('behind'))([...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText)")?
+    b.proves("old.fleet.update")
+    b.proves("t3.connection.version-mismatch")
+    b.proves("t3.connection.status-dot")
+}
+
+priv fn servers_trouble(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A server that stood still says so once")?
+    b.open(w.origin)?
+    w.freeze_spare(9)?
+    b.see("Quay froze for", "#toasts")?
+    b.wait_for("with its load", "/load \\d+/i.test(document.querySelector('#toasts [data-news]').innerText)")?
+    b.open(w.origin)?
+    b.wait_for("only once", "document.querySelector('#fleet-news').dataset.news && !document.querySelector('#toasts [data-news]')")?
+    b.proves("t3.connection.freeze-notice")
+
+    b.step("A server in trouble is in the menu, and can be hidden for a while")?
+    open_server(mut b, w, "Quay")?
+    // Any machine uses more than one percent of its memory.
+    b.fill("host-set.memory", "1")?
+    b.click_for("host-set.save", .Text("Quay is low on memory"))?
+    b.look("server-trouble")?
+    b.click_for("side.strain", .Text("programs wait for more"))?
+    b.look("server-trouble-menu")?
+    b.click_for("strain.hide", .Gone("Quay is low on memory"))?
+    b.fill("host-set.cpu", "1")?
+    b.click_for("host-set.save", .Text("Quay is overloaded"))?
+    b.click_for("side.strain", .Text("Hide for 1 hour"))?
+    b.click_for("strain.hide-hour", .Gone("Quay is overloaded"))?
+    b.fill("host-set.cpu", "0")?
+    b.fill("host-set.memory", "0")?
+    b.click_for("host-set.save", .Any)?
+    b.wait_for("nothing is wrong", "!/It is (low on memory|overloaded)/.test(document.querySelector('#host').innerText)")?
+    b.fill("host-set.memory", "1")?
+    b.click_for("host-set.save", .Text("Quay is low on memory"))?
+    b.click_for("side.strain", .Text("Hide until tomorrow"))?
+    b.click_for("strain.hide-day", .Gone("Quay is low on memory"))?
+    b.fill("host-set.memory", "0")?
+    b.click_for("host-set.save", .Any)?
+    b.proves("t3.environments.pressure-snooze")
+
+    b.step("Remove the server from the page: its agent goes too")?
+    let token = std.sys.Fs.read_text("${w.folder}/quay/token") catch { _ => fail Fault.Wrong("the token of the server cannot be read") }
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.open", "Quay", .Page("/fleet/ho_"))?
+    b.click_and_answer("mend.remove", true, .Page("/fleet"))?
+    b.wait_for("it is gone", "![...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Quay'))")?
+    let log = std.sys.Fs.read_text("${w.folder}/quay/agent.log") ?? ""
+    if !log.contains("Removed") { fail Fault.Wrong("the agent did not hear that it is removed") }
+    if std.sys.Fs.exists("${w.folder}/quay/token") ?? true { fail Fault.Wrong("the agent still has its token") }
+    let again = w.direct(by_token(token.trim()), .Get, "/agent/orders")?
+    if again.status != 401 { fail Fault.Wrong("the token still works after the server was removed: ${again.status}") }
+    w.stop_spare()?
+    b.proves("t3.environments.remove")
+    b.proves("t3.relay.deregister")
+}
+
+priv fn servers_join(mut b: Browser, mut w: World, line: str) needs { Drive } fails { Fault } {
+    b.step("A machine asks to join, and a person compares the code")?
+    let mirror = w.mirror.clone()
+    b.open(w.origin)?
+    w.start_line("export NOE_AGENT_HOME='${w.folder}/pier' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $NEW_VERSION")?
+    b.see("asks to join", ".side-ask")?
+    let shown = b.read("document.querySelector('.side-ask .join-code').textContent")?
+    let own = w.line_says("compare this code: ")?
+    if !own.starts_with(shown) { fail Fault.Wrong("the machine shows $own and Noe shows $shown") }
+    let status = move_shell(w, w.folder, "NOE_AGENT_HOME='${w.folder}/pier' bash pier/service --status")?
+    if !status.contains(shown) || !status.contains("wait") { fail Fault.Wrong("the status is another one: $status") }
+    b.look("server-asks")?
+    b.click_for("side.join-later", .Gone("asks to join"))?
+    b.open("${w.origin}/fleet")?
+    b.click_and_reject(shown)?
+    w.line_over("rejected")?
+
+    b.step("It is quiet for a day after a no, and the notices can be off")?
+    w.start_line("export NOE_AGENT_HOME='${w.folder}/pier' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $NEW_VERSION")?
+    b.see("asks to join", "#joins")?
+    b.wait_for("the menu says nothing", "!document.querySelector('.side-ask')")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.click_for("host.ask", .Text("Tell me when a machine asks"))?
+    b.click_for("host.notices", .Page("/fleet"))?
+    let first = b.read("document.querySelector('#joins .join-code').textContent")?
+    let _ = move_shell(w, w.folder, "NOE_AGENT_HOME='${w.folder}/pier' bash pier/service --cancel")?
+    b.wait_for("the request is gone", "!document.querySelector('#joins .join')")?
+    w.stop_line()?
+    w.start_line("export NOE_AGENT_HOME='${w.folder}/pier' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $NEW_VERSION")?
+    b.wait_for("a new request with a new code", "(c => c && c !== ${quoted(first)})(document.querySelector('#joins .join-code')?.textContent)")?
+    b.click_for("join.add", .Gone("asks to join"))?
+    w.line_over("The agent is installed")?
+    w.start_installed("${w.folder}/pier", ["NOE_RELEASES=$mirror"])?
+    b.wait_for("it is a server now", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    b.proves("t3.relay.join-request")
+    w.stop_spare()?
+}
+
+/// Rejects the machine with this code.
+priv fn Browser.click_and_reject(mut b: Browser, code: str) needs { Drive } fails { Fault } {
+    b.see(code, "#joins .join")?
+    b.click_for("join.reject", .Gone("asks to join"))?
+}
+
+priv fn servers_spend(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Charges of other programs, by hand and from a script, each counted once")?
+    open_settings(mut b, "usage", "/settings/usage")?
+    b.click_for("charge.add", .Text("Cost in dollars"))?
+    b.fill("charge.tool", "Codex")?
+    b.fill("charge.provider", "OpenAI")?
+    b.fill("charge.model", "gpt-6-luna")?
+    b.fill("charge.cost", "a lot")?
+    b.click_for("charge.save", .Text("Write the cost as dollars"))?
+    b.fill("charge.cost", "1.25")?
+    b.fill("charge.tokens", "18000")?
+    b.look("server-charge")?
+    b.click_for("charge.save", .Page("/settings/usage"))?
+    b.wait_for("the charge with its share", "[...document.querySelectorAll('.tools-table tr')].some(r => /^Codex\\s+\\$1\\.25\\s+\\$1\\.25\\s+\\$1\\.25\\s+100%\\s+18(\\.0)?k\\s+1$/i.test(r.innerText.replaceAll('\\n', ' ').trim()))")?
+    b.proves("old.fleet.spend-log")
+    let day_ago = brain.now() - 86_400_000
+    let at = "${brain.audit_time(day_ago).replace(" ", "T")}"
+    let body = "{\"id\":\"run-7\",\"tool\":\"T3 Code\",\"model\":\"sonnet\",\"cost\":2.5,\"tokens\":4000,\"at\":\"${at[0..10]}T12:00:00Z\"}\n{\"id\":\"run-8\",\"source\":\"T3 Code\",\"costUsd\":0.5,\"inputTokens\":100,\"outputTokens\":50}"
+    let sent = w.direct(by_cookie(w.cookie), .Post, "/api/fleet/spend", body)?
+    if sent.status != 200 || !sent.text.contains("\"kept\":2") { fail Fault.Wrong("the charges were not kept: ${sent.status} ${sent.text}") }
+    let again = w.direct(by_cookie(w.cookie), .Post, "/api/fleet/spend", body)?
+    if !again.text.contains("\"kept\":0,\"known\":2") { fail Fault.Wrong("the same charges counted twice: ${again.text}") }
+    if w.direct(.Nobody, .Post, "/api/fleet/spend", body)?.status != 401 { fail Fault.Wrong("a stranger could send charges") }
+    // A file that another program writes on a server. The last line is not finished yet.
+    let _ = move_shell(w, w.folder, "mkdir -p workers/data/fleet-feeds; printf '%s\\n%s\\n{\"tool\":\"Agent 37\",\"cost\":9' '{\"tool\":\"Agent 37\",\"cost\":0.75}' '{\"tool\":\"Agent 37\",\"cost\":0.75}' > workers/data/fleet-feeds/a.jsonl")?
+    b.patience_ms = 40_000
+    b.wait_for("the lines of the file", "(noe.visit(location.href), [...document.querySelectorAll('.tools-table tr')].some(r => /^Agent 37\\s+\\$1\\.50/.test(r.innerText.replaceAll('\\n', ' ').trim())))")?
+    b.wait_for("the charges of the script", "[...document.querySelectorAll('.tools-table tr')].some(r => /^T3 Code\\s+\\$0\\.50\\s+\\$3\\.00\\s+\\$3\\.00/.test(r.innerText.replaceAll('\\n', ' ').trim()))")?
+    b.look("server-spend")?
+    b.click_for("charge.last", .Text("from Work server"))?
+    b.click_and_answer("charge.remove", true, .Page("/settings/usage"), "Codex")?
+    b.wait_for("the charge is gone", "![...document.querySelectorAll('.tools-table tr')].some(r => r.innerText.startsWith('Codex'))")?
+    b.wait_for("30 days as bars, and the change against the week before", "document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] .touch').length === 30 && [...document.querySelectorAll('svg.chart[aria-label^=\"Cost in the last 30 days\"] title')].some(t => t.textContent.startsWith('Yesterday: $$2.50')) && /against the week before|nothing the week before/.test(document.querySelector('.trend')?.innerText ?? '')")?
+    b.proves("old.fleet.trend")
+    b.proves("old.fleet.spend-api")
+    b.proves("old.fleet.spend-tools")
+}

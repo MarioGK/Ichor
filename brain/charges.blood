@@ -1,0 +1,231 @@
+/// What other programs spend: those that Noe does not run. A person writes a charge down by hand, a script sends it to
+/// `POST /api/fleet/spend` with a token of Settings, Devices, and an agent reads the files in its folder `fleet-feeds`.
+///
+/// A charge with an id, or the same line of a file, counts once however often it arrives.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "charges")
+pub struct Charge {
+    pub id: str,
+    pub workspace: str = "",
+    /// The program, such as "Codex" or "T3 Code".
+    pub tool: str = "",
+    pub provider: str = "",
+    pub model: str = "",
+    /// Millionths of a dollar.
+    pub micros: u64 = 0,
+    pub tokens: u64 = 0,
+    pub requests: u64 = 1,
+    /// Who sent it: a person, or `server:<id>`.
+    pub from: str = "",
+    pub at: u64 = 0,
+}
+
+@derive(kit.Form)
+pub struct ChargeFields {
+    @kit.Form(label: "Program", required: true, hint: "For example T3 Code or Codex") pub tool: str = "",
+    pub provider: str = "",
+    pub model: str = "",
+    @kit.Form(label: "Cost in dollars", required: true, hint: "For example 1.25") pub cost: str = "",
+    @kit.Form(hint: "Input and output together") pub tokens: u64 = 0,
+}
+
+/// One charge as JSON. The names of the old Noe work too.
+priv fn World.charge_of(w: World, json: str, workspace: str, from: str) -> Result<Charge, str> needs { std.sys.Clock } {
+    let c = std.json.Cursor.new(json)
+    let words: Map<str, str> = Map.new()
+    for name in ["id", "tool", "source", "provider", "model", "at", "timestamp", "occurredAtUtc"] {
+        let v = try { match c.opt_str(name)? { .Some(x) => x.clone(), .None => "" } } catch { std.json.Bad { .. } => "" }
+        if !v.is_empty() { words.insert(name.clone(), short(v.trim(), 120)) }
+    }
+    let cost = charge_number(json, ["cost", "costUsd", "cost_usd"])
+    if cost < 0.0 || cost > 1_000_000.0 { return .Err("The cost must be a number of dollars from 0 to 1,000,000.") }
+    let tool = words.get_cloned("tool") ?? words.get_cloned("source") ?? ""
+    if tool.is_empty() { return .Err("The name of the program is missing: \"tool\".") }
+    let tokens = charge_number(json, ["tokens"]) + charge_number(json, ["input", "inputTokens"]) + charge_number(json, ["output", "outputTokens"])
+    let said = words.get_cloned("at") ?? words.get_cloned("timestamp") ?? words.get_cloned("occurredAtUtc") ?? ""
+    let at = if said.is_empty() { now() } else {
+        let read = std.time.parse_rfc3339(said) catch { _ => return .Err("The time \"at\" must look like 2026-12-23T18:00:00Z.") }
+        (std.num.max(read.ns, 0) / 1_000_000).to_u64()
+    }
+    let id = words.get_cloned("id") ?? ""
+    .Ok(Charge {
+        id: if id.is_empty() { "" } else { "ce_${sha256("$workspace $from $id")[0..32]}" }, workspace: workspace.clone(), tool,
+        provider: words.get_cloned("provider") ?? "", model: words.get_cloned("model") ?? "", micros: (cost * 1_000_000.0 + 0.5).to_u64(),
+        tokens: std.num.min(std.num.max(tokens, 0.0), 1_000_000_000_000.0).to_u64(), requests: std.num.max(1, std.num.min(charge_number(json, ["requests", "requestCount"]), 1_000_000_000.0).to_u64()),
+        from: from.clone(), at: std.num.min(at, now()),
+    })
+}
+
+priv fn charge_number(json: str, names: Vec<str>) -> f64 {
+    for name in names {
+        let n = try { std.json.Cursor.new(json).f64_or(name, -0.5)? } catch { std.json.Bad { .. } => -0.5 }
+        if n != -0.5 { return n }
+    }
+    0.0
+}
+
+/// Keeps a charge unless it is known. Returns whether it is new.
+priv fn World.keep_charge(mut w: World, move c: Charge) -> bool needs { Change } {
+    if !c.id.is_empty() && w.charges.has(c.id) { return false }
+    if c.id.is_empty() { c.id = new_id("ce") }
+    w.charges.put(move c)
+    w.count_spent()
+    w.touch("fleet")
+    true
+}
+
+/// `POST /api/fleet/spend`: one charge, or one for each line.
+pub fn World.spend_api(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) != "fleet" || q.at(2) != "spend" { return .Missing }
+    let kept: u64 = 0
+    let known: u64 = 0
+    let wrong: Vec<str> = []
+    let n: u64 = 0
+    for line in q.field("body").lines() {
+        if line.trim().is_empty() { continue }
+        n += 1
+        if n > 10_000 { break }
+        match w.charge_of(line, q.workspace, q.user) {
+            .Ok(c) => if w.keep_charge(c.clone()) { kept += 1 } else { known += 1 }
+            .Err(why) => if wrong.len() < 20 { wrong.push("Line $n: $why") }
+        }
+    }
+    if n == 0 { wrong.push("The body is empty. Send one JSON object, or one on each line.") }
+    .Data("{\"kept\":$kept,\"known\":$known,\"wrong\":${std.json.encode(wrong)}}")
+}
+
+/// Lines of the files in `fleet-feeds` of a server. The words of the line are its id, with its place.
+pub fn World.take_charges(mut w: World, host: str, file: str, lines: Vec<wire.FeedLine>) needs { Change } {
+    for l in lines {
+        if w.charge_of(l.text, "", "server:$host") is .Ok(c) {
+            let one = c.clone()
+            if one.id.is_empty() { one.id = "ce_${sha256("$host $file ${l.at} ${l.text}")[0..32]}" }
+            let _ = w.keep_charge(move one)
+        }
+    }
+}
+
+/// `POST /settings/usage/charge`: by hand, and taking one back.
+pub fn World.charge_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(3) == "remove" {
+        let .Some(c) = w.charges.rows.get_cloned(q.at(4)) else { return .Missing }
+        if c.workspace != q.workspace { return .Missing }
+        w.charges.drop(c.id)
+        return .Go("/settings/usage")
+    }
+    let f = try { ChargeFields.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "charge", message } }
+    let .Some(micros) = dollars(f.cost) else { return .Wrong { form: "charge", message: "Write the cost as dollars, such as 1.25." } }
+    let _ = w.keep_charge(Charge { id: "", workspace: q.workspace.clone(), tool: short(f.tool, 120), provider: short(f.provider, 120), model: short(f.model, 120), micros, tokens: std.num.min(f.tokens, 1_000_000_000_000), from: q.user.clone(), at: now() })
+    .Go("/settings/usage")
+}
+
+pub fn World.count_spent(mut w: World) needs { std.sys.Clock } {
+    let (today, month) = w.spent_lately()
+    w.fleet.spent_today = today
+    w.fleet.spent_month = month
+}
+
+/// What Noe and other programs spent today and in 30 days.
+pub fn World.spent_lately(w: World) -> (u64, u64) needs { std.sys.Clock } {
+    let today = now() / 86_400_000
+    let one: u64 = 0
+    let all: u64 = 0
+    w.turns.rows.for_each({ _, t =>
+        let day = t.ended / 86_400_000
+        if t.ended > 0 && day <= today && today - day < 30 {
+            let m = w.tally_turn(t).micros
+            all += m
+            if day == today { one += m }
+        }
+    })
+    w.charges.rows.for_each({ _, c =>
+        let day = c.at / 86_400_000
+        if day <= today && today - day < 30 {
+            all += c.micros
+            if day == today { one += c.micros }
+        }
+    })
+    (one, all)
+}
+
+pub struct ToolSum { pub tool: str, pub today: u64 = 0, pub month: u64 = 0, pub all: u64 = 0, pub tokens: u64 = 0, pub requests: u64 = 0 }
+
+/// The card on the page Usage: every program with its share, and Noe as one of them.
+pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, noe_today: u64, noe_month: u64, noe_all: CostSum, everything: bool) needs { std.sys.Clock } {
+    let day = now() / 86_400_000
+    let sums: std.OrderedMap<str, ToolSum> = std.OrderedMap.new<str, ToolSum>()
+    sums.insert("Noe", ToolSum { tool: "Noe", today: noe_today, month: noe_month, all: noe_all.micros, tokens: noe_all.tokens(), requests: noe_all.turns })
+    let mine: Vec<Charge> = []
+    w.charges.rows.for_each({ _, c => if everything || c.workspace == workspace { mine.push(c.clone()) } })
+    for c in mine {
+        let s = sums.get_cloned(c.tool) ?? ToolSum { tool: c.tool.clone() }
+        let on = c.at / 86_400_000
+        if on == day { s.today += c.micros }
+        if on <= day && day - on < 30 { s.month += c.micros }
+        s.all += c.micros
+        s.tokens += c.tokens
+        s.requests += c.requests
+        sums.insert(c.tool.clone(), s)
+    }
+    let list: Vec<ToolSum> = []
+    let total: u64 = 0
+    sums.for_each({ _, s =>
+        total += s.all
+        list.push(s.clone())
+    })
+    list.sort_by({ a, b => b.all.cmp(a.all) })
+    kit.card(mut h, "Programs that spend", "Noe counts its own turns. Others are written down here, sent by a script, or read from files of a server.")
+    h.raw("<div class=\"table-box\"><table class=\"tools-table num\"><thead><tr><th>Program</th><th>Today</th><th>30 days</th><th>In all</th><th>Share</th><th>Tokens</th><th>Requests</th></tr></thead><tbody>")
+    for s in list {
+        h.raw("<tr>")
+        for cell in [s.tool.clone(), money(s.today), money(s.month), money(s.all), "${s.all * 100 / std.num.max(1, total)}%", kit.tokens(s.tokens), "${s.requests}"] { kit.elem(mut h, "td", [], cell) }
+        h.raw("</tr>")
+    }
+    h.raw("</tbody></table></div>")
+    mine.sort_by({ a, b => b.at.cmp(a.at) })
+    if !mine.is_empty() {
+        h.raw("<details><summary data-c=\"charge.last\">The last charges</summary>")
+        for i in 0..std.num.min(20u64, mine.len()) {
+            let c = mine[i].clone()
+            kit.div(mut h, "line work-row")
+            kit.elem(mut h, "span", [("class", "grow")], "${c.tool}${if c.model.is_empty() { "" } else { ", ${c.model}" }}")
+            kit.elem(mut h, "span", [("class", "muted small num")], "${money(c.micros)}, ${ago(c.at, now())}${if c.from.starts_with("server:") { ", from ${w.server_name(c.from[7..c.from.len()].clone())}" } else { "" }}")
+            kit.button(mut h, "charge.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/usage/charge/remove/${c.id}", question: "Take this charge of ${money(c.micros)} back?" })
+            kit.end(mut h)
+        }
+        h.raw("</details>")
+    }
+    kit.button(mut h, "charge.add", "Write down a charge", "plus", .Plain, .Show("add-charge"))
+    kit.end(mut h)
+    kit.dialog(mut h, "add-charge", "Write down a charge")
+    kit.form(mut h, "charge", "/settings/usage/charge", ChargeFields {}, "Save")
+    kit.elem(mut h, "p", [("class", "muted small")], "A script can do the same with a token from Settings, Devices:")
+    kit.elem(mut h, "pre", [("class", "token")], "curl ${w.origin}/api/fleet/spend \\\n  -H 'Authorization: Bearer noe_...' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"id\":\"run-7\",\"tool\":\"Codex\",\"model\":\"gpt-6-luna\",\"cost\":0.42,\"tokens\":18000}'")
+    kit.elem(mut h, "p", [("class", "muted small")], "Or write such lines into a file that ends with .jsonl in the folder fleet-feeds of the data of an agent.")
+    kit.end(mut h)
+}
+
+/// The last seven days beside the seven before them.
+pub fn trend_words(week: u64, before: u64) -> str {
+    if before == 0 { return if week == 0 { "" } else { "nothing the week before" } }
+    if week >= before { "+${(week - before) * 100 / before}% against the week before" } else { "-${(before - week) * 100 / before}% against the week before" }
+}
+
+/// What other programs spent on each of the last 30 days, today last.
+pub fn World.charges_by_day(w: World, workspace: str, everything: bool) -> Vec<u64> needs { std.sys.Clock } {
+    let today = now() / 86_400_000
+    let out: Vec<u64> = []
+    for _ in 0..30 { out.push(0) }
+    w.charges.rows.for_each({ _, c =>
+        let day = c.at / 86_400_000
+        if (everything || c.workspace == workspace) && day <= today && today - day < 30 { out[29 - (today - day)] += c.micros }
+    })
+    out
+}
+pub fn sum_of_days(days: Vec<u64>, from: u64, to: u64) -> u64 {
+    let sum: u64 = 0
+    for i in from..to { sum += days[i] }
+    sum
+}

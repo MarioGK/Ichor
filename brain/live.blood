@@ -14,7 +14,7 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop
                 if part.starts_with("orders:") {
                     let host = part[7..part.len()].clone()
                     for o in w.orders.get_cloned(host) ?? [] {
-                        out.push(("host:$host", http.SseFrame { event: "order", id: o.id.clone(), data: std.json.encode(o) }))
+                        out.push(("orders:$host", http.SseFrame { event: "order", id: o.id.clone(), data: std.json.encode(o) }))
                     }
                     continue
                 }

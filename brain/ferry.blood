@@ -112,6 +112,20 @@ pub fn World.tick_ferry(mut w: World) needs { Change } {
 pub fn ferry_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, host: str, id: str, bring: bool, mut body: std.bytes.Bytes) -> Option<http.Response> {
     if !id.starts_with("ferry-") { return .None }
     let fits = false
+    // A piece of a thread that goes to a linked Noe, or comes from one.
+    let over = false
+    world.with_mutex { mut w => over = w.over_piece_of(host, id, bring) }
+    if over {
+        if bring {
+            let text = std.enc.base64_str(body.view_of(), .Standard)
+            world.with_mutex { mut w => w.over.pieces.insert(id.clone(), text.clone()) }
+            return .Some(http.Response.no_content())
+        }
+        let text = ""
+        world.with_mutex { mut w => text = w.over.pieces.get_cloned(id) ?? "" }
+        let bytes = std.enc.base64_decode_vec(text, .Standard) catch { _ => return .Some(http.Response.status(404)) }
+        return .Some(http.Response.bytes(200, move bytes).with_content_type("application/octet-stream"))
+    }
     world.with_mutex { mut w => w.cargo.for_each({ _, c => if c.id == id && host == (if bring { c.from.clone() } else { c.to.clone() }) { fits = true } }) }
     if !fits { return .Some(http.Response.status(404)) }
     if bring {

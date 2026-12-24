@@ -5,6 +5,7 @@ pub enum Work {
     Turn(wire.Turn),
     Ask { order: str, place: wire.Place, what: wire.Question },
     Forget { order: str, place: wire.Place },
+    Reach { id: str, work: wire.Reach },
     Terminal { order: str, id: str, place: wire.Place, cols: u16, rows: u16 },
 }
 
@@ -32,6 +33,12 @@ pub struct Crew {
     /// The programs beside the four built-in ones. See `programs.blood`.
     pub programs: std.sync.Mutex<Programs>,
     pub stopping: std.sync.Atomic<bool>,
+    /// The machine, found out once at the start.
+    pub about: wire.Machine,
+    /// The address of Noe in use, whether to connect again, and whether the addresses changed. See `routes.blood`.
+    pub route: std.sync.Mutex<str>,
+    pub again: std.sync.Atomic<bool>,
+    pub rerouted: std.sync.Atomic<bool>,
     /// Queued and running folder operations.
     pub asking: std.sync.Atomic<u64>,
 }
@@ -68,6 +75,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 close_question(crew.setup, order)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
+            .Reach { id, work } => run_reach(crew, me, id, work)
             .Terminal { order, id, place, .. } => {
                 let error = try {
                     if place is .Login { provider, way, home, shadow, binary, .. } { run_login(crew, me, id, provider, way, home, shadow, binary)? }
@@ -213,7 +221,7 @@ priv fn file_name(name: str) -> str {
 }
 
 pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
-    let Crew { setup: _, turns, browsers, devices, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, stopping: _, asking: _ } = move c
+    let Crew { setup: _, turns, browsers, devices, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, stopping: _, asking: _, about: _, route, again: _, rerouted: _ } = move c
     turns.close()
     browsers.close()
     devices.close()
@@ -225,6 +233,7 @@ pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
     std.sync.Channel.release(move lines)
     let _ = std.sync.Mutex.into_inner(move shells_busy)
     std.sync.Channel.release(move setups)
+    let _ = std.sync.Mutex.into_inner(move route)
     let _ = std.sync.Mutex.into_inner(move orders)
     let _ = std.sync.Mutex.into_inner(move offers)
     let _ = std.sync.Mutex.into_inner(move programs)

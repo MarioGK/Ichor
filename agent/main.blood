@@ -143,6 +143,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
             return
         }
     }
+    let about = machine_facts(setup)
     let crew = Crew {
         setup, browsers, devices: Devices.new(), turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
         ports: std.sync.Channel.new<PortOrder>(0), lines: std.sync.Channel.new<u64>(0),
@@ -150,7 +151,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0), setups: std.sync.Channel.new<Work>(0),
         orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
         programs: std.sync.Mutex.new<Programs>(Programs {}),
-        stopping: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
+        stopping: std.sync.Atomic.new<bool>(false), about, route: std.sync.Mutex.new<str>(""), again: std.sync.Atomic.new<bool>(false), rerouted: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
     }
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
@@ -163,6 +164,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         tasks.push_linear(fork { carry_lines(crew) })
         tasks.push_linear(fork { send_events(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_programs(crew) } })
+        for i in 0..2 { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { look_after(crew, i) } }) }
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
         stop(crew)
@@ -187,10 +189,16 @@ priv fn mind_browsers(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, s
     }
 }
 
+/// Two tasks that go on all the time. One loop starts them, because the compiler takes no more forks than there are.
+priv fn look_after(crew: Crew, i: u64) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    if i == 0 { report_load(crew) } else { keep_tunnels(crew) }
+}
+
 /// Takes no more orders, stops the turns and lets their last events reach the brain.
-priv fn stop(crew: Crew) needs { Outbox, std.sys.Clock, std.sys.Stdio } {
+priv fn stop(crew: Crew) needs { Report, Outbox, std.sys.Clock, std.sys.Stdio } {
     std.sys.Stdio.eprintln("Stopping")
     crew.stopping.store(true, .Release)
+    Report.say(.Bye { why: "restart" })
     for id in crew.turns.names() { let _ = crew.turns.tell(id, .Stop) }
     let begin = std.sys.Clock.now() / 1_000_000
     while (!crew.turns.names().is_empty() || crew.asking.load(.Acquire) > 0) && std.sys.Clock.now() / 1_000_000 < begin + TURNS_MS { std.sys.Clock.sleep(ms(50)) }

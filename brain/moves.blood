@@ -152,7 +152,7 @@ pub fn World.put_move(mut w: World, move m: Move) needs { Change } {
     w.touch("head:$id")
 }
 
-priv fn World.step_move(mut w: World, id: str, step: MoveStep) needs { Change } {
+pub fn World.step_move(mut w: World, id: str, step: MoveStep) needs { Change } {
     let _ = w.move_asks.remove(id)
     let _ = w.moves.edit(id, { mut m =>
         m.step = step
@@ -167,6 +167,7 @@ priv fn World.step_move(mut w: World, id: str, step: MoveStep) needs { Change } 
 pub fn World.stop_move(mut w: World, id: str) needs { Change } {
     if !w.move_holds(id) && w.move_of(id).is_none() { return }
     w.unship("move:$id")
+    let _ = w.over.leaves.remove(id)
     let _ = w.move_asks.remove(id)
     let held = w.move_holds(id)
     w.moves.drop(id)
@@ -175,7 +176,7 @@ pub fn World.stop_move(mut w: World, id: str) needs { Change } {
     if held { w.go_on_after_move(id, "") }
 }
 
-priv fn World.fail_move(mut w: World, id: str, why: str) needs { Change } {
+pub fn World.fail_move(mut w: World, id: str, why: str) needs { Change } {
     let .Some(m) = w.move_of(id) else { return }
     w.unship("move:$id")
     let _ = w.move_asks.remove(id)
@@ -202,7 +203,8 @@ priv fn World.go_on_after_move(mut w: World, id: str, text: str) needs { Change 
     w.dispatch()
 }
 
-pub fn World.server_name(w: World, id: str) -> str { match w.hosts.find(id) { .Some(h) => h.name.clone(), .None => "a server that is gone" } }
+pub fn World.server_name(w: World, id: str) -> str { if is_linked_move(id) { return w.over_name(id) }
+    match w.hosts.find(id) { .Some(h) => h.name.clone(), .None => "a server that is gone" } }
 
 // --- The steps ---
 
@@ -213,7 +215,7 @@ pub fn World.tick_moves(mut w: World) needs { Change } {
     for id in open { w.push_move(id) }
 }
 
-priv fn World.push_move(mut w: World, id: str) needs { Change } {
+pub fn World.push_move(mut w: World, id: str) needs { Change } {
     let .Some(m) = w.move_of(id) else { return }
     let .Some(t) = w.threads.rows.get_cloned(id) else {
         w.moves.drop(id)
@@ -236,7 +238,7 @@ priv fn World.push_move(mut w: World, id: str) needs { Change } {
             w.move_asks.insert(id.clone(), at + MOVE_ASK_MS)
             w.look(m.from, w.move_place(t), .Leave { what: wire.Leaving { id: m.key.clone(), helpers: w.move_helpers(t, m) } }, "moving:$id:${m.key}:pack")
         }
-        .Carrying => w.carry_next(m, t)
+        .Carrying => if is_linked_move(m.to) { w.push_over(m, t) } else { w.carry_next(m, t) }
         .Arriving => {
             if !w.move_reaches(m, m.to) { return }
             w.move_asks.insert(id.clone(), at + MOVE_ASK_MS)
@@ -558,9 +560,17 @@ pub fn World.move_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
 pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     let id = t.id.clone()
     match q.at(3) {
-        "open" => return .Draw(w.draw_move_box(t).into_str())
+        "open" => {
+            w.ask_over(t)
+            return .Draw(w.draw_move_box(t).into_str())
+        }
+        "adopt" => {
+            w.adopt_over(t)
+            return .Done
+        }
         "start" => {
-            let why = w.start_move(t, q.field("server"), q.user, "", q.field("go") == "on")
+            let to = q.field("server")
+            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, q.field("project-$to"), q.field("go") == "on") } else { w.start_move(t, to, q.user, "", q.field("go") == "on") }
             if !why.is_empty() { return .Wrong { form: "move", message: why } }
             return .Draw("<div id=\"move-box\"></div>")
         }
@@ -569,7 +579,7 @@ pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             let .Some(m) = w.move_of(id) else { return .Missing }
             if m.step != .Failed { return .Done }
             let to = m.to.clone()
-            let why = w.start_move(t, to, q.user, m.prompt, m.go_on)
+            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, w.pref(.Thread(id.clone()), "over.project"), m.go_on) } else { w.start_move(t, to, q.user, m.prompt, m.go_on) }
             if !why.is_empty() { return .Say(why) }
         }
         "dismiss" => if w.move_of(id) is .Some(m) { if m.step == .Failed || m.step == .Asked { w.moves.drop(id); w.touch("moving:$id") } }
@@ -599,7 +609,7 @@ priv fn World.draw_move_box(w: World, t: Thread) -> http.SafeHtml needs { std.sy
 /// The servers with their reasons, and the button. The dialog and the card of a model use the same.
 priv fn World.move_form(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
     let list = w.move_targets(t)
-    if list.is_empty() {
+    if list.is_empty() && w.over_targets(t).is_empty() {
         kit.say(mut h, "muted", "There is no other server for work yet.")
         kit.button(mut h, "move.servers", "Add a server", "server", .Plain, .Go("/settings/servers"))
         return
@@ -621,6 +631,7 @@ priv fn World.move_form(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sy
         kit.close(mut h, "label")
     }
     kit.end(mut h)
+    h.safe(w.draw_over_list(t))
     kit.input(mut h, "move", kit.field("on", "go", "Let the model go on at once", "Otherwise it waits for your next message.", "switch", "", false))
     kit.form_end(mut h, "move", "Move")
 }
@@ -629,6 +640,7 @@ priv fn World.move_form(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sy
 pub fn World.draw_moving(w: World, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "moving"), ("class", "moving")])
+    if w.threads.rows.get_cloned(thread) is .Some(t) { w.draw_over(mut h, t) }
     if w.move_of(thread) is .Some(m) { if w.threads.rows.get_cloned(thread) is .Some(t) { w.draw_move_notice(mut h, m, t) } }
     kit.end(mut h)
     h.finish()
@@ -653,7 +665,7 @@ priv fn World.draw_move_notice(w: World, mut h: http.HtmlBuf, m: Move, t: Thread
     let text = match m.step {
         .Pending => "Moving to $to when this turn ends. Sending a message keeps it here instead."
         .Packing => "Moving to $to. ${w.server_name(m.from)} packs the files."
-        .Carrying => "Moving to $to. ${if m.packed { "The attached files go over" } else { "The files go over" }}, ${w.ship_percent("move:${m.id}")} %."
+        .Carrying => "Moving to $to. ${if m.packed { "The attached files go over" } else { "The files go over" }}, ${if is_linked_move(m.to) { w.over_percent(m) } else { w.ship_percent("move:${m.id}") }} %."
         .Arriving => "Moving to $to. It makes the folder."
         _ => "Could not move to $to."
     }

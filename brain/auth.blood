@@ -123,7 +123,9 @@ pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip:
     let over: Vec<str> = []
     w.sessions.rows.for_each({ id, s => if s.until < at { over.push(id.clone()) } })
     for id in over { w.sessions.drop(id) }
-    .Ok(w.open_session(NewSession { user: person.sub.clone(), agent: agent.clone(), ip: ip.clone() }))
+    let word = w.open_session(NewSession { user: person.sub.clone(), agent: agent.clone(), ip: ip.clone() })
+    w.greet_device(sha256(word))
+    .Ok(word)
 }
 
 /// The person of a session, when it is still good and the person is still on the list.
@@ -131,6 +133,8 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
     let s = w.sessions.rows.get_cloned(session)?
     let at = now()
     if s.until < at || (s.ends > 0 && s.ends <= at) { return .None }
+    // Nobody has let this new browser in yet.
+    if w.approval_of(session).is_some() { return .None }
     let u = w.users.rows.get_cloned(s.user)?
     if !u.owner && !w.setting().allowed.contains(u.email) { return .None }
     .Some(s.user)

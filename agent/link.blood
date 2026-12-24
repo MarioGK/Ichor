@@ -71,10 +71,14 @@ priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.F
             .with_header("Accept", "text/event-stream")?
             // The brain sends something every 15 seconds.
             .with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: 30_000, total_ms: 0, idle_ms: 45_000 })
-        let (status, _, body) = http.Client.open(req)?.into_parts()
+        let (status, head, body) = http.Client.open(req)?.into_parts()
         defer http.Client.close_body_quiet(move body)
         if status == 401 || status == 403 { return "the brain does not accept the token of this server" }
         if status != 200 { return "it answered with status $status" }
+        // The door of the service says which address it took.
+        let route = ""
+        if head.get("noe-route") is .Some(r) { route = r.clone() }
+        crew.route.with { mut r => r = if route.is_empty() { crew.setup.brain.clone() } else { route.clone() } }
         Outbox.greet(greeting(crew))
         std.sys.Stdio.eprintln("Connected to the brain")
         let lines = Lines { bytes: std.bytes.Bytes.new() }
@@ -82,6 +86,10 @@ priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.F
             let chunk = http.Client.read_body(mut body, 65_536)?
             if !lines.feed(crew, chunk.data) { return "an order was too large" }
             if crew.is_stopping() { return "stopping" }
+            if crew.again.load(.Acquire) {
+                crew.again.store(false, .Release)
+                return "a better address of the brain is back"
+            }
             if chunk.done { return "the brain closed it" }
             continue
         }
@@ -98,7 +106,9 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, programs: crew.programs.with({ mut p => p.mark.clone() }) }
+    let about = crew.about.clone()
+    about.route = crew.route.with({ mut r => r.clone() })
+    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -107,7 +117,7 @@ priv struct Lines { bytes: std.bytes.Bytes, looked: u64 = 0, data: str = "" }
 
 priv const ORDER_LIMIT: u64 = 128_000_000
 
-priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
     l.bytes.push_bytes(chunk)
     let from: u64 = 0
     loop {
@@ -128,7 +138,7 @@ priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Rep
 }
 
 /// Lines that start with a colon are signs of life. An empty line ends an event.
-priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
     if line.starts_with("data:") {
         let value: view str = line[5..line.len()]
         if !l.data.is_empty() { l.data.push("\n") }
@@ -147,7 +157,7 @@ priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, 
     take_order(crew, order)
 }
 
-priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
     let id = order.id.clone()
     let (known, before) = crew.orders.with({ mut o => (o.now.contains(id), o.before.contains(id)) })
     if known || before {
@@ -182,6 +192,10 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
         .Reply { turn, request, reply } => {
             if !crew.turns.tell(turn, .Reply { order: id.clone(), request: request.clone(), reply: reply.clone() }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
+        }
+        .Kill { turn, thread } => {
+            let _ = crew.turns.tell(turn, .Stop)
+            end_programs(thread)
         }
         .Ask { place, what } => {
             // What is stopped waits in the same line, so this does not queue.
@@ -218,6 +232,9 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             let _ = crew.devices.orders.try_send(what.clone())
         }
         .Programs { list, mark, choices } => crew.keep_programs(list, mark, choices)
+        .Reach { id: work_id, work } => { if crew.terminals.expect(work_id) { let _ = crew.work.try_send(.Reach { id: work_id.clone(), work: work.clone() }) } }
+        .Service { what } => service_step(crew, what)
+        .Routes { urls } => new_routes(crew, urls)
     }
 }
 
@@ -231,7 +248,7 @@ priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std
 
 /// Leaves the place to another version. The service sees the file, installs that version and starts it. The brain asks
 /// only while nothing runs here, and work that arrived in the meantime goes first.
-priv fn update_to(crew: Crew, version: str, mirror: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+priv fn update_to(crew: Crew, version: str, mirror: str) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
     if version.len() != 64 { return }
     for i in 0..version.len() { if std.enc.hex_nibble(version.byte(i)).is_none() { return } }
@@ -245,6 +262,7 @@ priv fn update_to(crew: Crew, version: str, mirror: str) needs { Outbox, std.sys
         }
     }
     std.sys.Stdio.eprintln("Updating to $version")
+    Report.say(.Bye { why: "update" })
     crew.stopping.store(true, .Release)
     // The confirmation has to reach the brain first.
     let then = std.sys.Clock.now() / 1_000_000
@@ -310,20 +328,29 @@ priv fn post(setup: Setup, json: str) -> Result<u64, str> needs { http.Client } 
     }
 }
 
-/// Every 10 seconds how busy the machine is, every 5 minutes whether the providers changed, and every 10 minutes what is
+/// Every 5 seconds how busy the machine is and how it copes, every 5 minutes whether the providers changed, and every 10 minutes what is
 /// left of their plans.
-pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     let last = Ticks {}
     let quotas: Vec<wire.Quota> = []
+    let watch = StrainWatch.new()
     loop (round: u64 = 1) {
         if crew.is_stopping() { break }
         let load = load_now(crew.setup, mut last, crew.turns.names().len())
         load.quotas = quotas.clone()
+        let froze = watch.froze
+        load.strain = watch.look(crew.setup, load.turns > 0)
         Report.show(.Load { load })
-        std.sys.Clock.sleep(ms(10_000))
-        look_at_quotas(crew, round, mut quotas)
+        // Nobody heard it while the connection is gone.
+        if !Outbox.is_open() { watch.froze = froze }
+        read_feeds(crew.setup)
+        if round % 12 == 0 { look_for_better_route(crew) }
+        restart_for_routes(crew)
+        watch.rest(5)
+        // The programs of the providers are asked half as often.
+        if round % 2 == 0 { look_at_quotas(crew, round / 2, mut quotas) }
         let refresh = crew.orders.with({ mut o => std.mem.replace(mut o.refresh_offers, false) })
-        if refresh || (round % 30 == 0 && !crew.programs.with({ mut p => p.background.received })) {
+        if refresh || (round % 60 == 0 && !crew.programs.with({ mut p => p.background.received })) {
             let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() }))))
             for i in 0..found.len() { add_versions(crew, mut found[i]) }
             let changed = crew.offers.with({ mut o =>

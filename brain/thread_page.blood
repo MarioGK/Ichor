@@ -92,6 +92,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         }
         kit.close(mut h, "select")
     }
+    if thread.is_empty() { w.host_choice(mut h) }
     if !room {
         // Project default model wins over last-used model; explicit query/prefill wins over both.
         let model = if !prefill_model.is_empty() { prefill_model.clone() } else if thread.is_empty() { q.asked("model") } else { "" }
@@ -215,6 +216,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_moving(id))
     w.stamp_place(mut h, t)
     h.safe(w.draw_guest_requests(id))
+    h.safe(w.draw_away(t))
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
     h.safe(w.draw_lost_folder(t))
@@ -241,6 +243,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
             h.safe(w.draw_queue(t))
             h.safe(w.draw_stand(t))
             h.safe(w.draw_lost_folder(t))
+            h.safe(w.draw_away(t))
             .Some(Drawn { topic: "thread:$id", html: h.finish() })
         }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
@@ -544,6 +547,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Person(q.user.clone()), "composer.last-model", q.field("model"))
         }
         if !q.field("effort").is_empty() { w.set_pref(.Person(q.user.clone()), "composer.last-effort", q.field("effort")) }
+        if q.field("bot").is_empty() { if w.hosts.find(q.field("host")) is .Some(x) { if x.role == .Workers { n.host = x.id.clone() } } }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
@@ -660,6 +664,10 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         // Linked pull requests and issues (manual link/unlink/watch/unwatch and chat right-click).
         "pull" => return w.thread_pull_more_act(q, t)
         "issue" => return w.thread_issue_act(q, t)
+        "kill" => {
+            let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { return .Say("Nothing runs in this thread.") }
+            if turn.state == .Queued { w.stop(id) } else { let _ = w.order(turn.host, .Kill { turn: turn.id.clone(), thread: id.clone() }) }
+        }
         "steer" => w.steer(id, q.at(3))
         "unqueue" => w.unqueue(id, q.at(3))
         "rename" => {

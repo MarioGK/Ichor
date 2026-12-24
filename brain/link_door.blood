@@ -29,7 +29,7 @@ priv fn link_rights(level: str) -> Vec<str> {
 }
 
 /// The permission of threads that a link starts, see `permission.blood`.
-priv fn level_mode(level: str) -> str { match level { "full" => "full", "auto" => "auto", "edits" => "edits", _ => "ask" } }
+pub fn level_mode(level: str) -> str { match level { "full" => "full", "auto" => "auto", "edits" => "edits", _ => "ask" } }
 
 /// The lower one of the level of a link and the permission of the thread that uses it. What only plans only reads.
 priv fn least_level(level: str, mode: str) -> str {
@@ -162,6 +162,7 @@ pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option
             w.linking.entries.insert(sha256(code), LinkEntry { user: q.user.clone(), rights: s.rights.clone(), workspace: q.workspace.clone(), to, until: now() + 60_000 })
             .Some("${w.origin}/link/enter?code=$code")
         }
+        "arrive" => .Some(w.arrive_over(q, q.at(2), body, w.link_level(q.session)))
         "forge" => .Some(std.json.encode(w.run_errand(q, body)))
         "leave" => {
             w.close_session(q.session)

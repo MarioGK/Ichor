@@ -175,6 +175,27 @@ pub fn World.fire_rules(mut w: World) needs { Change } {
             for d in x.1.deliveries { w.rule_said(d, r.id, "The rule was paused before it started", "", false) }
             continue
         }
+        // While no server could do the work, a rule can keep the event for a day, or let old ones go.
+        let hold = w.rule_hold(r.id)
+        if hold == "hold" && !w.rule_has_server(r) && x.1.first + HOLD_MS > at {
+            let later = x.1.clone()
+            later.due = at + 15_000
+            let _ = w.rules.edit(r.id, { mut y => y.bunches.push(later.clone()) })
+            let held = "Held until a server is there, for 24 hours at most"
+            for d in x.1.deliveries {
+                if w.deliveries.find(d) is .Some(row) && row.outcomes.any({ o => o.rule == r.id && o.text == held }) { continue }
+                w.rule_said(d, r.id, held, "", false)
+            }
+            continue
+        }
+        if hold == "hold" && x.1.first + HOLD_MS <= at {
+            for d in x.1.deliveries { w.rule_said(d, r.id, "Not started: no server was there for 24 hours", "", false) }
+            continue
+        }
+        if hold == "fresh" && !w.rule_has_server(r) {
+            for d in x.1.deliveries { w.rule_said(d, r.id, "Not started: no server was there, and this rule skips what cannot start at once", "", false) }
+            continue
+        }
         if r.fired.len() >= r.limit {
             for d in x.1.deliveries { w.rule_said(d, r.id, "Not started: the limit of ${r.limit} in an hour is reached", "", false) }
             continue
@@ -500,4 +521,18 @@ pub fn World.newest_deliveries(w: World, workspace: str, most: u64) -> Vec<Deliv
     let out: Vec<Delivery> = []
     for f in found { if w.deliveries.rows.get_cloned(f.1) is .Some(d) { out.push(d) } }
     out
+}
+
+// --- When no server is there ---
+
+priv const HOLD_MS: u64 = 86_400_000
+
+/// `` starts it anyway, so that the turn waits. `hold` keeps the event, and `fresh` skips it.
+pub fn World.rule_hold(w: World, rule: str) -> str { w.pref(.Host("rule-$rule"), "events.hold") }
+
+/// Whether a server for this kind of work is connected and takes work.
+priv fn World.rule_has_server(w: World, r: Rule) -> bool needs { std.sys.Clock } {
+    if r.action == "wake" { return true }
+    let role: wire.Role = if r.action == "bot" { .Bots } else { .Workers }
+    w.hosts.rows.values().any({ h => h.role == role && !h.paused && w.online(h.id) })
 }

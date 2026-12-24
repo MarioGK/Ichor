@@ -1,0 +1,222 @@
+/// A page without its connection: what it says, what can be read and written meanwhile, and that everything is right again
+/// afterwards, also after more than three minutes.
+namespace journey
+
+/// Takes the network of the page away and gives it back, as a phone in a tunnel. The brain goes on.
+pub fn Browser.cut(mut b: Browser, off: bool) needs { Drive } fails { Fault } {
+    if off { b.away = true }
+    let _ = b.call("Network.emulateNetworkConditions", "{\"offline\":$off,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}")?
+    if !off { b.heard_again()? }
+}
+
+/// Waits until the page is connected again. From then on a request that fails is a mistake again.
+pub fn Browser.heard_again(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the page is connected", "typeof noe === 'object' && noe.connection.lost === 0 && noe.connection.heard > 0")?
+    b.settle()?
+    b.away = false
+}
+
+/// Milliseconds since the page lost its connection.
+priv const AWAY_FOR: str = "(noe.connection.lost ? Date.now() - noe.connection.lost : 0)"
+
+pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    defer offline_patience(mut b, usual)
+    b.step("Two threads whose messages wait, because no server takes work")?
+    b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    let first = offline_thread(mut b, w, "Paint the harbor blue")?
+    let second = offline_thread(mut b, w, "Count the gulls")?
+    for x in [first.clone(), second.clone(), w.origin.clone()] {
+        let url = if x == w.origin { "${w.origin}/" } else { x.clone() }
+        b.wait_for("a copy of $url", "(caches.open('noe-copies').then(c => c.match(${quoted(url)})).then(r => { window.__copy = !!r && ${quoted(url)} }), window.__copy === ${quoted(url)})") catch {
+            Fault.Wrong(_) => {
+                b.open(url)?
+                b.wait_for("a copy of $url", "(caches.open('noe-copies').then(c => c.match(${quoted(url)})).then(r => { window.__copy = !!r && ${quoted(url)} }), window.__copy === ${quoted(url)})")?
+            }
+            Fault.Missing(why) => fail Fault.Missing(why)
+        }
+    }
+
+    b.step("The network goes away, and the page says so and why")?
+    b.open(second)?
+    b.wait_for("the page is connected", "noe.connection.lost === 0 && noe.connection.heard > 0")?
+    b.cut(true)?
+    b.see("This device has no network.", "#connection")?
+    b.wait_for("when it tries again", "/Next try in|Trying/.test(document.querySelector('#connection').innerText)")?
+    b.click_for("connection.retry", .Sends("/live"))?
+    b.click_for("connection.why", .Text("The connection"))?
+    b.see("Turn on Wi-Fi or mobile data", "#connection-dialog")?
+    b.wait_for("the first step is the one that fails", "document.querySelector('.way-step[data-first]') === document.querySelector('.way-step') && document.querySelectorAll('.way-step.bad').length === 1")?
+    b.look("connection-lost")?
+    b.wait_for("the details for somebody else", "['Cause: This device', 'HTTP status: none', 'Attempts: ', 'Next try: ', 'Route: http', 'Version of this page: ', 'Version of Noe: ', 'Error: ', 'Trace: '].every(t => noe.connection.report().includes(t))")?
+    b.click_for("connection.copy", .Any)?
+    b.click_for("connection.close", .Any)?
+
+    b.step("Read another thread and write without a connection")?
+    b.pick("side.thread", "Paint the harbor blue", .Page(first.split("/t/")[1].clone()))?
+    b.see("Paint the harbor blue", "#turns")?
+    b.see("You see a copy from", "#connection")?
+    b.proves("t3.connection.offline-cache")
+    offline_say(mut b, "First the pier")?
+    b.see("Not sent yet", "#outbox")?
+    offline_say(mut b, "Then the lamp")?
+    offline_say(mut b, "And nothing else")?
+    b.see("3 messages wait here", "#connection")?
+    b.pick("outbox.delete", "And nothing else", .Gone("And nothing else"))?
+    b.pick("outbox.edit", "Then the lamp", .Any)?
+    b.fill("outbox.text", "Then the old lamp")?
+    b.click_for("outbox.save", .Text("Then the old lamp"))?
+    b.pick("outbox.edit", "First the pier", .Any)?
+    b.click_for("outbox.cancel", .Text("First the pier"))?
+    b.look("connection-outbox")?
+    b.click_for("side.new", .Text("What should happen?"))?
+    offline_say(mut b, "Buy rope for the boat")?
+    b.see("Buy rope for the boat", "#outbox")?
+    b.pick("side.thread", "Count the gulls", .Page(second.split("/t/")[1].clone()))?
+
+    b.step("More than three minutes later the network is back, and the page is right without a reload")?
+    b.patience_ms = 240_000
+    b.wait_for("a mark on the page", "(document.body.mine = true)")?
+    b.wait_for("the time in which the page gave up before", "$AWAY_FOR > 195000")?
+    b.wait_for("it still tries, with longer and longer pauses", "noe.connection.tries >= 7 && noe.connection.tries < 40")?
+    let renamed = w.direct(by_cookie(w.cookie), .Post, "/t/${second.split("/t/")[1]}/rename", "title=Count+the+terns")?
+    if renamed.status >= 300 { fail Fault.Wrong("the thread was not renamed: ${renamed.status}") }
+    b.cut(false)?
+    b.patience_ms = usual
+    b.see("Count the terns", "#head")?
+    b.wait_for("the notice is gone and nothing was loaded again", "document.querySelector('#connection').hidden && document.body.mine === true")?
+    b.proves("t3.connection.live-reconnect")
+
+    b.step("What was written goes out in its order")?
+    b.wait_for("nothing waits any more", "noe.letters.count() === 0")?
+    b.click_for("outbox.open", .Page("/t/th_"))?
+    b.see("Buy rope for the boat", "#turns")?
+    b.open(first)?
+    b.wait_for("both messages, in order and once", "(t => t.split('First the pier').length === 2 && t.split('Then the old lamp').length === 2 && t.indexOf('First the pier') < t.indexOf('Then the old lamp') && !t.includes('And nothing else'))(document.querySelector('#main').innerText)")?
+    b.proves("t3.connection.offline-outbox")
+
+    b.step("Noe itself is gone: open a page from its copy, and an address without one")?
+    b.away = true
+    w.stop_brain()?
+    b.see("Noe cannot be reached.", "#connection")?
+    b.wait_for("the page can be tried again", "!!document.querySelector('#connection [data-c=\"connection.retry\"]')")?
+    b.click_for("connection.why", .Text("nothing answers there"))?
+    b.wait_for("the second step is the one that fails", "document.querySelector('.way-step[data-first]') === document.querySelectorAll('.way-step')[1]")?
+    b.look("connection-gone")?
+    b.click_for("connection.again", .Sends("/live"))?
+    b.click_for("connection.reload", .Any)?
+    b.see("You see a copy from", "#connection")?
+    b.see("First the pier", "#main")?
+    b.allow_status(503)
+    b.open("${w.origin}/m")?
+    b.see("Threads that you can read here")?
+    b.click_for("offline.again", .Any)?
+    b.see("Threads that you can read here")?
+    b.pick("offline.thread", "Paint the harbor blue", .Page("/t/th_"))?
+    b.see("First the pier", "#main")?
+    b.proves("t3.connection.app-offline-banner")
+    w.start_brain()?
+    b.heard_again()?
+
+    offline_versions(mut b, mut w, first)?
+    offline_pages(mut b, w)?
+}
+
+pub fn offline_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+priv fn offline_thread(mut b: Browser, w: World, text: str) -> str needs { Drive } fails { Fault } {
+    b.open(w.origin)?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see(text, "#main")?
+    b.where()?
+}
+
+priv fn offline_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("outbox.queue", .Text(text.clone()))?
+    b.wait_for("the field is empty again", "document.querySelector('#composer [name=text]').value === ''")?
+}
+
+/// `thread` is an address.
+priv fn offline_versions(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Noe gets another version while a page is open")?
+    b.open(thread)?
+    b.fill("composer.text", "Half a sentence")?
+    let _ = move_shell(w, w.folder, "mkdir -p web2 && cp -r ${here("web")?}/. web2/ && printf '\n/* newer */\n' >> web2/work.css")?
+    let before = w.brain_env.clone()
+    w.brain_env.push("NOE_WEB=${w.folder}/web2")
+    b.away = true
+    w.stop_brain()?
+    b.see("Noe cannot be reached.", "#connection")?
+    w.start_brain()?
+    b.heard_again()?
+    b.see("This page is the older side", "#version-note")?
+    b.look("connection-version")?
+    b.click_for("version.dismiss", .Gone("This page is the older side"))?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.wait_for("the page has the new files", "document.querySelector('link[rel=stylesheet]').href.includes(document.body.dataset.files) && noe.connection.files === document.body.dataset.files")?
+    b.open(thread)?
+    if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("the draft is gone after an update") }
+    b.proves("t3.connection.stale-assets")
+    b.away = true
+    w.stop_brain()?
+    w.brain_env = before
+    b.see("Noe cannot be reached.", "#connection")?
+    w.start_brain()?
+    b.heard_again()?
+    b.click_for("version.reload", .Any)?
+    b.wait_for("the notice is gone after loading", "!document.querySelector('#version-note') && noe.connection.heard > 0")?
+    if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("the draft is gone after loading the page again") }
+    b.fill("composer.text", "")?
+}
+
+priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An unknown address, a part that breaks, and a page that does not start")?
+    b.allow_status(404)
+    b.open("${w.origin}/lost/and/found")?
+    b.see("There is nothing at this address.", "#main")?
+    b.look("connection-missing")?
+    b.click_for("missing.home", .Text("What should happen?"))?
+    b.wait_for("a feature with a mistake", "(noe.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
+    b.click_for("side.asks", .Text("Something went wrong"))?
+    b.see("the rusty part broke", "#broken")?
+    b.look("connection-broken")?
+    b.click_for("broken.copy", .Any)?
+    b.wait_for("the mistake is repaired", "(noe.features.main.splice(noe.features.main.findIndex(f => f.name === 'rusty'), 1), true)")?
+    b.click_for("broken.again", .Text("Nothing needs you"))?
+    b.proves("t3.connection.crash-page")
+    b.away = true
+    let _ = b.call("Network.setBlockedURLs", "{\"urls\":[\"*datastar.js*\"]}")?
+    let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":true}")?
+    b.open("${w.origin}/asks")?
+    b.see("Noe did not start", "#broken")?
+    b.see("datastar.js did not load", "#broken")?
+    b.see("can have names of files", "#broken")?
+    b.see("/_noe/version", "#broken")?
+    b.look("connection-start")?
+    b.click_for("broken.report", .Any)?
+    let _ = b.call("Network.setBlockedURLs", "{\"urls\":[]}")?
+    let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":false}")?
+    b.click_for("broken.reload", .Gone("Noe did not start"))?
+    b.heard_again()?
+    b.proves("t3.connection.boot-error")
+
+    b.step("See and clear what this browser keeps")?
+    open_settings(mut b, "devices", "/settings/devices")?
+    b.wait_for("the copies with their size", "/Threads\\s+\\d+, \\d+/.test(document.querySelector('#copies').innerText) && /(kB|MB) in all/.test(document.querySelector('#copies-sum').innerText)")?
+    b.look("connection-copies")?
+    b.wait_for("the row of the threads", "document.querySelectorAll('#copies [data-kind]').length >= 2")?
+    b.pick("copies.clear", "Threads", .Any)?
+    b.wait_for("the threads are gone and the others stay", "!document.querySelector('#copies [data-kind=Threads]') && document.querySelector('#copies [data-kind]')")?
+    b.click_for("copies.clear-all", .Text("Nothing is kept here."))?
+    b.wait_for("still signed in, with the same choices", "document.body.dataset.workspace && localStorage.getItem('noe-copies') !== 'off'")?
+    b.click("copies.on")?
+    b.wait_for("nothing is kept any more", "localStorage.getItem('noe-copies') === 'off'")?
+    b.click("copies.on")?
+    b.wait_for("the first copy is there again", "document.querySelector('#copies [data-kind]')")?
+    b.proves("t3.connection.client-cache-clear")
+}

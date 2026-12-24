@@ -1,0 +1,103 @@
+/// What a server says about the machine it runs on.
+namespace wire
+
+/// Facts that stay the same while the agent runs. They come with the greeting.
+@derive(std.Json, std.Eq)
+pub struct Machine {
+    /// `server`, `cloud`, `linux`, `desktop`, `laptop`, `mac-mini`, `mac-studio`, `mac` or `wsl`.
+    pub kind: str = "",
+    /// `linux` or `macos`, and `x86_64` or `arm64`.
+    pub os: str = "",
+    pub arch: str = "",
+    pub cores: u64 = 0,
+    /// The user of the agent, and the addresses of this machine in its networks, for people who sign in there.
+    pub user: str = "",
+    pub addresses: Vec<str> = [],
+    /// The address of Noe that the agent uses, and all that it knows.
+    pub route: str = "",
+    pub routes: Vec<str> = [],
+    /// Whether it can install another version by itself.
+    pub updates: bool = false,
+    /// Why the last update did not work, as the service of the agent says it.
+    pub problem: str = "",
+    /// It knows `Do.Reach`, `Do.Service` and `Question.Service`, and what belongs to it.
+    pub reaches: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+/// `own` is the one with the folder of the agent.
+pub struct Disk { pub mount: str, pub total: u64 = 0, pub free: u64 = 0, pub own: bool = false }
+
+/// How the machine copes. The waiting times come from Linux (`/proc/pressure`), in hundredths of a percent.
+@derive(std.Json, std.Eq)
+pub struct Strain {
+    /// Some work, or all of it, waited for memory in the last 10 seconds.
+    pub memory_some: u64 = 0,
+    pub memory_full: u64 = 0,
+    /// Some work waited for a processor, and all of it for a disk, in the last minute.
+    pub cpu_some: u64 = 0,
+    pub io_full: u64 = 0,
+    /// The load of the last minute, in hundredths.
+    pub load: u64 = 0,
+    /// Seconds since the machine started.
+    pub up: u64 = 0,
+    /// Milliseconds in which the agent could not run, although it wanted to. Said once.
+    pub froze: u64 = 0,
+    pub disks: Vec<Disk> = [],
+    /// The threads whose programs take most memory and most processor time, at most six.
+    pub heavy: Vec<Heavy> = [],
+}
+
+/// `cpu` is hundredths of one processor.
+@derive(std.Json, std.Eq)
+pub struct Heavy { pub thread: str, pub memory: u64 = 0, pub cpu: u64 = 0 }
+
+/// A line of a file in `fleet-feeds`, and where it begins.
+@derive(std.Json, std.Eq)
+pub struct FeedLine { pub at: u64, pub text: str }
+
+/// What an agent does with its own service.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ServiceStep {
+    /// Ends the agent, and its service starts it again.
+    Restart,
+    /// Stops the service and takes it out of the start of the machine. Folders of threads stay.
+    Remove,
+}
+
+/// Work on another machine over SSH, for a person who waits at the page.
+@derive(std.Json)
+pub struct Reach {
+    /// `user@host`, or a name from the SSH settings of the server that connects.
+    pub to: str,
+    pub port: u64 = 0,
+    pub what: ReachStep,
+    /// For an installation: the address of Noe for that machine, more of them, and the token.
+    pub brain: str = "",
+    pub routes: Vec<str> = [],
+    pub token: str = "",
+    /// Leave a key there, so that Noe gets in again without a password.
+    pub keep_key: bool = false,
+    /// Forget the local relay after removal. This never opens an SSH session.
+    pub close_tunnel: bool = false,
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ReachStep { Install, Restart, Log, Remove }
+
+/// How far it is. With `ask` it waits for an answer of the person, and `hidden` says that it is a password.
+@derive(std.Json)
+pub struct Reached {
+    pub id: str,
+    /// The steps that are done, and the one that goes on now.
+    pub done: Vec<str> = [],
+    pub now: str = "",
+    pub ask: str = "",
+    pub hidden: bool = false,
+    pub error: str = "",
+    pub over: bool = false,
+    /// What the machine said, for the log.
+    pub text: str = "",
+    /// It cannot reach Noe itself, so the server that connects passes its requests on.
+    pub tunnel: bool = false,
+}

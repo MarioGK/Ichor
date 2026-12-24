@@ -11,7 +11,7 @@
 const send = window.fetch
 window.fetch = (to, options = {}) => {
   const headers = new Headers(options.headers)
-  if (document.body?.dataset.workspace) headers.set('X-Noe-Workspace', document.body.dataset.workspace)
+  if (document.body?.dataset.workspace && !headers.has('X-Noe-Workspace')) headers.set('X-Noe-Workspace', document.body.dataset.workspace)
   return send(to, { ...options, headers })
 }
 
@@ -34,11 +34,16 @@ const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'view',
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
-window.noe = { features, visit: to => { ahead = null; return visit(to) } }
+window.noe = Object.assign(window.noe ?? {}, { features, visit: to => { ahead = null; return visit(to) } })
 
 function start(part) {
   const root = byId(part)
-  if (root) for (const feature of features[part]) feature(root, ending[part])
+  if (!root) return
+  // A part that breaks must not leave a page that looks well and does nothing.
+  try { for (const feature of features[part]) feature(root, ending[part]) } catch (error) {
+    console.warn(error)
+    noe.broken?.(`${error?.stack ?? error}`, () => visit(location.href))
+  }
 }
 function end(part) { for (const stop of ending[part].splice(0)) stop() }
 
@@ -113,7 +118,11 @@ async function visit(to, entry) {
   ahead = null
   document.documentElement.dataset.visiting = ''
   try {
-    const page = await ready || await load(url, stopper.signal)
+    const page = await ready || await load(url, stopper.signal).catch(async error => {
+      const kept = error.name !== 'AbortError' && await noe.copies?.page(url)
+      if (!kept) throw error
+      return kept
+    })
     if (mine !== turn) return
     const doc = new DOMParser().parseFromString(page.html, 'text/html')
     // Another version of Noe, another workspace with its own menu, a page for people who are not signed in, or no page:
@@ -126,6 +135,8 @@ async function visit(to, entry) {
     const shown = new URL(page.url)
     shown.hash = url.hash
     show(doc, shown, entry)
+    if (page.kept) document.body.dataset.kept = page.kept
+    else delete document.body.dataset.kept
   } catch (error) {
     if (mine !== turn) return
     console.warn(error)

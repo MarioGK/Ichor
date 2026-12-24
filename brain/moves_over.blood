@@ -1,0 +1,459 @@
+/// A thread goes on on a linked Noe, see `links.blood`. It is the same move as between two servers (`moves.blood`): the old
+/// server packs its folder, and the new one unpacks it. Between them are two brains. This one hands the pieces to the other
+/// one over the link, and the other one gives them to a server of its own.
+///
+///     here    Packing, Carrying ──── /link/arrive ────> there    a server is chosen, it takes the pack and makes the folder
+///
+/// Nothing changes here before the other side has said that the thread is there. Then this one is archived with the way to
+/// the new one. Models, permission and accounts are those of the other side. A thread that came over a link below full
+/// access stays inside of that link, until a person there makes it a normal one.
+namespace brain
+
+pub const OVER: str = "noe:"
+/// Words of a conversation that go along: the newest messages, up to this many and this long.
+priv const OVER_ITEMS: u64 = 2_000
+priv const OVER_BYTES: u64 = 4_000_000
+priv const OVER_TEXT: u64 = 200_000
+priv const OVER_LOST_MS: u64 = 1_200_000
+
+@derive(std.Json)
+pub struct OverItem { pub who: str = "", pub text: str = "", pub at: u64 = 0 }
+
+/// What the other side gets first.
+@derive(std.Json)
+pub struct OverAsk {
+    pub key: str = "",
+    pub title: str = "",
+    /// The address of the project, for the one with the same repository there. `project` is one that a person chose.
+    pub url: str = "",
+    pub project: str = "",
+    pub branch: str = "",
+    pub model: str = "",
+    pub go_on: bool = false,
+    pub prompt: str = "",
+    pub from: str = "",
+    pub items: Vec<OverItem> = [],
+    pub luggage: wire.Luggage = wire.Luggage {},
+    /// Only ask whether it could come.
+    pub only_ask: bool = false,
+}
+/// `step` is `can`, `cannot`, `takes`, `arrives`, `there` or `failed`. `at` is how many bytes have arrived.
+@derive(std.Json)
+pub struct OverSaid { pub id: str = "", pub step: str = "", pub at: u64 = 0, pub error: str = "", pub server: str = "", pub projects: Vec<wire.Pair> = [] }
+@derive(std.Json)
+pub struct OverPiece { pub id: str = "", pub at: u64 = 0, pub data: str = "" }
+
+/// A thread on its way out of this Noe, in memory. After a restart the move begins again from its pack.
+pub struct Leaves { pub link: str, pub there: str = "", pub at: u64 = 0, pub piece: str = "", pub waiting: bool = false, pub asked: u64 = 0, pub busy: bool = false, pub busy_at: u64 = 0 }
+/// One that comes in, by the id of the new thread.
+pub struct Comes { pub session: str, pub host: str, pub ask: OverAsk, pub name: str, pub at: u64 = 0, pub piece: str = "", pub step: str = "takes", pub error: str = "", pub heard: u64 = 0 }
+
+pub struct OverState {
+    pub leaves: Map<str, Leaves> = Map.new(),
+    pub comes: Map<str, Comes> = Map.new(),
+    /// Pieces between a server and the link, by the word that names them.
+    pub pieces: Map<str, str> = Map.new(),
+    /// What each link said about a thread that could go there: `<thread>/<link>`.
+    pub can: Map<str, OverSaid> = Map.new(),
+}
+
+pub fn is_linked_move(to: str) -> bool { to.starts_with(OVER) }
+priv fn link_of(to: str) -> str { to[OVER.len()..to.len()].clone() }
+
+/// The name of the other Noe, for all places that name the target of a move.
+pub fn World.over_name(w: World, to: str) -> str { match w.links.find(link_of(to)) { .Some(l) => l.name.clone(), .None => "a Noe that is not linked any more" } }
+
+// --- Here: the thread leaves ---
+
+/// The linked Noes in the dialog, each with the reason why it cannot take the thread.
+pub fn World.over_targets(w: World, t: Thread) -> Vec<(Link, OverSaid)> {
+    let out: Vec<(Link, OverSaid)> = []
+    for l in w.links.rows.values() {
+        if l.workspace != t.workspace { continue }
+        let said = w.over.can.get_cloned("${t.id}/${l.id}") ?? OverSaid { step: "asking" }
+        if l.over { said = OverSaid { step: "cannot", error: "The link is over. Link it again in Settings, Other Noes." } }
+        else if l.level == "read" { said = OverSaid { step: "cannot", error: "The link may only read." } }
+        out.push((l.clone(), said))
+    }
+    out
+}
+
+/// Asks every linked Noe whether it could take the thread. Runs when the dialog opens.
+pub fn World.ask_over(mut w: World, t: Thread) needs { Change } {
+    for l in w.links.rows.values() {
+        if l.workspace != t.workspace || l.over || l.level == "read" { continue }
+        let _ = w.over.can.remove("${t.id}/${l.id}")
+        w.link_job(.Over { link: l.id.clone(), path: "/link/arrive/ask", body: std.json.encode(w.over_ask(t, wire.Luggage {}, "", false, "", true)), tag: "can/${t.id}/${l.id}" })
+    }
+}
+
+priv fn World.over_ask(w: World, t: Thread, l: wire.Luggage, prompt: str, go_on: bool, project: str, only: bool) -> OverAsk {
+    let a = OverAsk { title: t.title.clone(), model: model_key(t.provider, t.model), go_on, prompt: prompt.clone(), from: w.own_link_name(), luggage: l.clone(), only_ask: only, project: project.clone(), branch: t.branch.clone() }
+    if w.projects.find(t.project) is .Some(p) { a.url = p.url.clone() }
+    if only { return a }
+    if w.moves.find(t.id) is .Some(m) { a.key = m.key.clone() }
+    // The newest messages of people and models. Tool calls, thoughts and files stay here.
+    let bytes: u64 = 0
+    let ids = w.shown_items(t.id)
+    ids.reverse()
+    for id in ids {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.kind != .Text || i.text.trim().is_empty() || !i.done || i.author == .Noe { continue }
+        let text = short(i.text, OVER_TEXT)
+        if a.items.len() >= OVER_ITEMS || bytes + text.len() > OVER_BYTES { break }
+        bytes += text.len()
+        a.items.push(OverItem { who: if i.author == .Model { "model" } else { "person" }, text, at: i.at })
+    }
+    a.items.reverse()
+    a
+}
+
+/// The project over there that a person chose for the next move of this thread.
+pub fn World.start_over(mut w: World, t: Thread, link: str, by: str, project: str, go_on: bool) -> str needs { Change } {
+    let .Some(l) = w.links.rows.get_cloned(link) else { return "This link is gone." }
+    if l.workspace != t.workspace || l.over || l.level == "read" { return "${l.name} cannot take it." }
+    if !w.policy.links_enabled() { return "Links to other Noes are switched off." }
+    if w.move_holds(t.id) { return "This thread is moving already." }
+    let why = w.move_blocker(t)
+    if !why.is_empty() { return why }
+    if t.host.is_empty() || !w.online(t.host) { return "Its server does not answer, and only that server can pack the files." }
+    if w.over.can.get_view("${t.id}/$link") is .Some(c) { if c.step == "cannot" { return "${l.name} cannot take it. ${c.error}" } }
+    w.set_pref(.Thread(t.id.clone()), "over.project", project)
+    w.put_move(Move { id: t.id.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), to: "$OVER$link", by: by.clone(), go_on, at: now(), step: if t.turn.is_empty() || t.state == .Queued { .Packing } else { .Pending } })
+    ""
+}
+
+/// The pack is ready. Called in place of `carry_next` when the target is a linked Noe.
+pub fn World.push_over(mut w: World, m: Move, t: Thread) needs { Change } {
+    let at = now()
+    let l = w.over.leaves.get_cloned(m.id) ?? Leaves { link: link_of(m.to) }
+    if l.busy && l.busy_at + 90_000 > at { return }
+    let total = if m.luggage.pack.is_empty() { 0 } else { m.luggage.size }
+    if l.there.is_empty() {
+        w.over_send(m.id, l.clone(), "/link/arrive/begin", std.json.encode(w.over_ask(t, m.luggage, m.prompt, m.go_on, w.pref(.Thread(t.id.clone()), "over.project"), false)))
+        return
+    }
+    if l.waiting || l.at >= total {
+        // Everything is over there. It says when the folder is ready.
+        if l.asked + 1_000 < at { w.over_send(m.id, l.clone(), "/link/arrive/state", std.json.encode(OverPiece { id: l.there.clone() })) }
+        return
+    }
+    if l.piece.is_empty() {
+        if !w.reachable(m.from) { return }
+        l.piece = "ferry-${random_hex(20)}"
+        l.asked = at
+        w.over.leaves.insert(m.id.clone(), l.clone())
+        w.look(m.from, .Packs, .Files { work: .Give { id: l.piece.clone(), path: m.luggage.pack.clone(), from: l.at, size: std.num.min(wire.PIECE, total - l.at) } }, "over:${m.id}")
+        return
+    }
+    if w.over.pieces.remove(l.piece) is .Some(data) {
+        // The remote agent acknowledges the write asynchronously. Ask how much it kept before reading again.
+        l.waiting = true
+        l.piece = ""
+        let piece = std.json.encode(OverPiece { id: l.there.clone(), at: l.at, data })
+        w.over_send(m.id, l.clone(), "/link/arrive/piece", piece)
+        return
+    }
+    // The server lost the order.
+    if l.asked + 120_000 < at {
+        l.piece = ""
+        w.over.leaves.insert(m.id.clone(), l)
+    }
+}
+
+priv fn World.over_send(mut w: World, id: str, move l: Leaves, path: str, body: str) needs { Change } {
+    l.busy = true
+    l.busy_at = now()
+    l.asked = now()
+    let link = l.link.clone()
+    w.over.leaves.insert(id.clone(), move l)
+    w.link_job(.Over { link, path: path.clone(), body: body.clone(), tag: "go/$id" })
+}
+
+/// Whether a server may post or fetch this piece, for `ferry_call`.
+pub fn World.over_piece_of(w: World, host: str, id: str, bring: bool) -> bool {
+    let fits = false
+    if bring { w.over.leaves.for_each({ thread, l => if l.piece == id { if w.moves.find(thread) is .Some(m) { fits = fits || m.from == host } } }) }
+    else { w.over.comes.for_each({ _, c => if c.piece == id && c.host == host { fits = true } }) }
+    fits
+}
+
+/// The other side answered, or did not.
+pub fn World.over_heard(mut w: World, tag: str, said: Result<str, str>) needs { Change } {
+    let words = tag.split("/")
+    let s = match said { .Ok(text) => std.json.decode<OverSaid>(text) ?? OverSaid { step: "failed", error: "Its answer cannot be read. Its version may be older." }, .Err(why) => OverSaid { step: "away", error: why.clone() } }
+    let id = words[1].clone()
+    if words[0] == "can" {
+        if s.step == "away" { s.step = "cannot"; s.error = "It does not answer right now. ${s.error}" }
+        w.over.can.insert("$id/${words[2]}", s)
+        w.touch("overs:$id")
+        return
+    }
+    let .Some(l) = w.over.leaves.get_cloned(id) else { return }
+    let .Some(m) = w.move_of(id) else {
+        let _ = w.over.leaves.remove(id)
+        return
+    }
+    l.busy = false
+    if s.step == "away" {
+        // It may come back. The move waits, and says for whom.
+        w.over.leaves.insert(id.clone(), l)
+        let text = "${w.server_name(m.to)} does not answer right now. The move goes on as soon as it does."
+        let _ = w.moves.edit(id, { mut x => x.problem = text.clone() })
+        w.touch("moving:$id")
+        if m.at + OVER_LOST_MS < now() { w.lose_over(id, s.error) }
+        return
+    }
+    if s.step == "failed" || s.step == "cannot" { return w.lose_over(id, s.error) }
+    if s.at > m.luggage.size || s.at < l.at { return w.lose_over(id, "The other Noe reported an invalid file position.") }
+    l.waiting = s.step == "busy" || s.step == "arrives"
+    if !m.problem.is_empty() { let _ = w.moves.edit(id, { mut x => x.problem = "" }) }
+    if !s.id.is_empty() { l.there = s.id.clone() }
+    if s.at != l.at || s.step == "takes" { l.piece = "" }
+    l.at = s.at
+    w.over.leaves.insert(id.clone(), l.clone())
+    w.touch("moving:$id")
+    if s.step == "there" { w.went_over(m, l, s) } else { w.push_move(id) }
+}
+
+priv fn World.lose_over(mut w: World, id: str, why: str) needs { Change } {
+    let _ = w.over.leaves.remove(id)
+    w.fail_move(id, why)
+}
+
+/// How much is over there, in percent.
+pub fn World.over_percent(w: World, m: Move) -> u64 { match w.over.leaves.get_view(m.id) { .Some(l) => if m.luggage.size == 0 { 0 } else { std.num.min(100, l.at * 100 / m.luggage.size) }, .None => 0 } }
+
+/// The thread lives there now. This one stays as it was, takes no messages and shows the way.
+priv fn World.went_over(mut w: World, m: Move, l: Leaves, s: OverSaid) needs { Change } {
+    let _ = w.over.leaves.remove(m.id)
+    let name = w.server_name(m.to)
+    let lines: Vec<str> = ["This thread went on to $name${if s.server.is_empty() { "" } else { ", on its server ${s.server}" }}. [Follow it there](?panel=linked&file=${l.link}/${l.there})"]
+    lines.push("The conversation went along: the messages of people and models. Tool calls, thoughts, terminals and attached files are only here.")
+    if !m.luggage.folder.is_empty() { lines.push("The old folder stays at ${m.luggage.folder} on ${w.server_name(m.from)}. Nobody works there any more.") }
+    if !m.luggage.stays.is_empty() { lines.push("These stayed there: ${std.text.join(m.luggage.stays, "; ")}.") }
+    w.tell_thread(m.id, std.text.join(lines, "\n\n"))
+    w.set_pref(.Thread(m.id.clone()), "over.to", "${l.link}/${l.there}")
+    w.step_move(m.id, .Done)
+    let _ = w.take_step(m.id, .Archive)
+    w.touch("head:${m.id}")
+    w.touch("side")
+}
+
+// --- There: the thread arrives ---
+
+priv fn over_no(why: str) -> str { std.json.encode(OverSaid { step: "failed", error: why.clone() }) }
+
+/// `/link/arrive/<step>`, with the token of the link.
+pub fn World.arrive_over(mut w: World, q: Req, step: str, body: str, level: str) -> str needs { Change } {
+    if level == "read" { return over_no("The link may only read.") }
+    match step {
+        "ask" | "begin" => {
+            let a = std.json.decode<OverAsk>(body) catch { std.json.Bad { .. } => return over_no("This request cannot be read.") }
+            std.json.encode(w.begin_over(q, a, level))
+        }
+        "piece" => {
+            let p = std.json.decode<OverPiece>(body) catch { std.json.Bad { .. } => return over_no("This piece cannot be read.") }
+            let .Some(c) = w.over.comes.get_cloned(p.id) else { return over_no("Nobody waits for this thread any more. Start the move again.") }
+            if c.session != q.session { return over_no("Nobody waits for this thread.") }
+            c.heard = now()
+            // A piece that came twice changes nothing.
+            if p.at == c.at && c.piece.is_empty() && c.step == "takes" {
+                c.piece = "ferry-${random_hex(20)}"
+                w.over.pieces.insert(c.piece.clone(), p.data)
+                w.over.comes.insert(p.id.clone(), c.clone())
+                w.look(c.host, .Packs, .Files { work: .Take { id: c.piece.clone(), key: c.name.clone(), path: c.name.clone(), from: c.at, total: c.ask.luggage.size, over: true } }, "came:${p.id}")
+            } else { w.over.comes.insert(p.id.clone(), c.clone()) }
+            std.json.encode(OverSaid { id: p.id, step: "busy", at: c.at })
+        }
+        "state" => {
+            let p = std.json.decode<OverPiece>(body) catch { std.json.Bad { .. } => return over_no("This request cannot be read.") }
+            let .Some(c) = w.over.comes.get_cloned(p.id) else { return over_no("Nobody waits for this thread any more. Start the move again.") }
+            if c.session != q.session { return over_no("Nobody waits for this thread.") }
+            std.json.encode(OverSaid { id: p.id, step: if c.piece.is_empty() { c.step.clone() } else { "busy" }, at: c.at, error: c.error, server: w.server_name(c.host) })
+        }
+        _ => over_no("There is no $step.")
+    }
+}
+
+/// The key of a repository: the same for all ways to write its address.
+priv fn repo_key(url: str) -> str {
+    let u = std.text.lower(url.trim())
+    for start in ["https://", "http://", "ssh://", "git://"] { if u.starts_with(start) { u = u[start.len()..u.len()].clone() } }
+    if u.starts_with("git@") { u = u[4..u.len()].clone() }
+    if u.ends_with("/") { u = u[0..u.len() - 1].clone() }
+    if u.ends_with(".git") { u = u[0..u.len() - 4].clone() }
+    if u.contains("/") { u } else { u.replace(":", "/") }
+}
+
+priv fn World.begin_over(mut w: World, q: Req, a: OverAsk, level: str) -> OverSaid needs { Change } {
+    if !a.only_ask {
+        if a.key.is_empty() || a.key.len() > 80 { return OverSaid { step: "cannot", error: "The move has no valid identifier." } }
+        // The first reply can be lost. Retrying it must not start another thread or another turn.
+        for id in w.over.comes.keys() {
+            if w.over.comes.get_view(id) is .Some(c) && c.session == q.session && c.ask.key == a.key {
+                return OverSaid { id: id.clone(), step: c.step.clone(), at: c.at, error: c.error.clone(), server: w.server_name(c.host) }
+            }
+        }
+    }
+    let project = ""
+    if !a.url.is_empty() {
+        let same: Vec<wire.Pair> = []
+        for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace && repo_key(p.url).replace(":", "/") == repo_key(a.url).replace(":", "/") { same.push(wire.Pair { name: p.id.clone(), value: p.name.clone() }) } }
+        if same.is_empty() { return OverSaid { step: "cannot", error: "No project there has the repository of this thread. Add it there first." } }
+        if same.len() > 1 && !same.any({ p => p.name == a.project }) { return OverSaid { step: if a.only_ask { "can" } else { "cannot" }, error: "Several projects there have this repository. Choose one.", projects: same } }
+        project = if same.len() == 1 { same[0].name.clone() } else { a.project.clone() }
+    }
+    if a.luggage.size > wire.MOVE_BYTES * 2 { return OverSaid { step: "cannot", error: "The files are too large." } }
+    let n = NewThread { workspace: q.workspace.clone(), project: project.clone(), title: short(a.title, 200) }
+    // The same model when this side has it, and else its own default.
+    if split_model(a.model) is .Some(m) && w.menu_models(q.workspace).any({ x => x.key == a.model }) {
+        n.provider = .Some(m.0)
+        n.model = m.1.clone()
+    }
+    let (usual, _) = w.default_model(q.workspace)
+    let probe = Thread { id: "", workspace: q.workspace.clone(), project: project.clone(), provider: match n.provider { .Some(p) => p.clone(), .None => usual } }
+    let host = w.best_target(probe, "")
+    if host.is_empty() { return OverSaid { step: "cannot", error: "No server there can take it right now." } }
+    if a.only_ask { return OverSaid { step: "can", server: w.server_name(host) } }
+    n.host = host.clone()
+    let id = w.create_thread(n)
+    w.set_pref(.Thread(id.clone()), "link.from", q.session)
+    w.set_pref(.Thread(id.clone()), "over.from", short(a.from, 60))
+    // Below full access its agent may only do what the link may.
+    w.set_mode(id, level_mode(level), "")
+    let k: u64 = 0
+    for i in a.items {
+        if k >= OVER_ITEMS { break }
+        k += 1
+        w.add_item(Item { id: new_id("it"), thread: id.clone(), turn: "", n: w.next_n(id), author: if i.who == "model" { .Model } else { .Person }, from: if i.who == "model" { "" } else { q.user.clone() }, text: short(i.text, OVER_TEXT), at: std.num.min(i.at, now()) })
+    }
+    let server = w.server_name(host)
+    let whole = a.luggage.pack.is_empty() || a.luggage.size == 0
+    let pending = OverAsk { key: a.key.clone(), luggage: a.luggage.clone(), go_on: a.go_on, from: short(a.from, 60), prompt: short(a.prompt, 8000) }
+    w.over.comes.insert(id.clone(), Comes { session: q.session.clone(), host, ask: pending, name: "${now()}-${random_hex(8)}.pack", heard: now() })
+    if whole { w.unpack_over(id) }
+    w.touch("side")
+    OverSaid { id: id.clone(), step: "takes", server }
+}
+
+/// The server took a piece, or not: "came:<thread>".
+pub fn World.piece_came(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = part[5..part.len()].clone()
+    let .Some(c) = w.over.comes.get_cloned(id) else { return }
+    let _ = w.over.pieces.remove(c.piece)
+    c.piece = ""
+    if !answer.error.is_empty() {
+        c.step = "failed"
+        c.error = answer.error.clone()
+    } else { c.at = std.num.min(c.ask.luggage.size, c.at + wire.PIECE) }
+    let done = c.step == "takes" && c.at >= c.ask.luggage.size
+    w.over.comes.insert(id.clone(), c)
+    if done { w.unpack_over(id) }
+}
+
+priv fn World.unpack_over(mut w: World, id: str) needs { Change } {
+    let .Some(c) = w.over.comes.get_cloned(id) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    c.step = "arrives"
+    let l = c.ask.luggage.clone()
+    l.pack = if l.pack.is_empty() { "" } else { c.name.clone() }
+    w.over.comes.insert(id.clone(), c.clone())
+    w.look(c.host, w.move_place(t), .Arrive { luggage: l }, "unpacked:$id")
+}
+
+/// "unpacked:<thread>": the folder is there.
+pub fn World.unpacked_over(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = part[9..part.len()].clone()
+    let .Some(c) = w.over.comes.get_cloned(id) else { return }
+    if !answer.error.is_empty() {
+        c.step = "failed"
+        c.error = answer.error.clone()
+        w.over.comes.insert(id.clone(), c)
+        return
+    }
+    let a = std.json.decode<wire.Arrived>(answer.text) ?? wire.Arrived {}
+    let nothing = c.ask.luggage.kind == .Nothing
+    let _ = w.threads.edit(id, { mut x =>
+        x.host = c.host.clone()
+        if !nothing && !a.branch.is_empty() { x.branch = a.branch.clone() }
+    })
+    if !nothing && !a.folder.is_empty() { w.set_pref(.Thread(id.clone()), "move.setup", "1") }
+    let lines: Vec<str> = ["This thread came from the Noe ${c.ask.from}, with its conversation${if nothing { "" } else { " and everything that was not committed or pushed" }}."]
+    for n in a.notes { lines.push(n.clone()) }
+    w.tell_thread(id, std.text.join(lines, "\n\n"))
+    let _ = w.threads.edit(id, { mut x => x.aside = "${std.text.join(lines, " ")} The folder is now ${a.folder}. Tool calls, terminals and attached files stayed there." })
+    c.step = "there"
+    w.over.comes.insert(id.clone(), c.clone())
+    w.touch("head:$id")
+    w.touch("side")
+    if c.ask.go_on { w.start_turn(id, .Noe, "", if c.ask.prompt.is_empty() { "This thread was just moved here from another Noe, with its conversation and its uncommitted work. Continue where it left off." } else { short(c.ask.prompt, 8000) }, []) }
+}
+
+/// Every second: threads that never arrived are taken away again after 20 minutes.
+pub fn World.tick_over(mut w: World) needs { Change } {
+    let old: Vec<str> = []
+    w.over.comes.for_each({ id, c => if c.heard + OVER_LOST_MS < now() { old.push(id.clone()) } })
+    for id in old {
+        if w.over.comes.remove(id) is .Some(c) {
+            let _ = w.over.pieces.remove(c.piece)
+            if c.step != "there" && w.threads.has(id) { let _ = w.take_step(id, .Archive) }
+        }
+    }
+}
+
+/// The notice on a thread that came over a link below full access, and on one that left.
+pub fn World.draw_over(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let of = Whose.Thread(t.id.clone())
+    let to = w.pref(of, "over.to")
+    if !to.is_empty() {
+        kit.div(mut h, "line move-line")
+        kit.icon(mut h, "globe/sky")
+        kit.elem(mut h, "span", [("class", "grow")], "This thread goes on on ${w.over_name("$OVER${to.split("/")[0]}")}. Here it can only be read.")
+        kit.button(mut h, "over.follow", "Follow it there", "", .Plain, .Go("?panel=linked&file=$to"))
+        kit.end(mut h)
+    }
+    let from = w.pref(of, "over.from")
+    let session = w.pref(of, "link.from")
+    if !from.is_empty() && !session.is_empty() && w.link_level(session) != "full" {
+        kit.div(mut h, "line move-line")
+        kit.icon(mut h, "globe/amber")
+        kit.elem(mut h, "span", [("class", "grow")], "It came over the link from $from, so it may only do what that link may.")
+        kit.button(mut h, "over.adopt", "Make it a normal thread", "", .Plain, .Sure { url: "/t/${t.id}/move/adopt", question: "Let this thread do what other threads here may? Its conversation was written on $from." })
+        kit.end(mut h)
+    }
+}
+
+/// A person here takes the thread over from the link.
+pub fn World.adopt_over(mut w: World, t: Thread) needs { Change } {
+    w.set_pref(.Thread(t.id.clone()), "link.from", "")
+    w.set_mode(t.id, mode_key(w.first_mode(t.workspace, t.project)), "")
+    w.touch("moving:${t.id}")
+    w.touch("head:${t.id}")
+}
+
+/// The linked Noes in the dialog. Their answers come one after the other, and each one draws this again.
+pub fn World.draw_over_list(w: World, t: Thread) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "move-over"), ("class", "move-servers"), ("role", "radiogroup"), ("aria-label", "Linked Noe")])
+    for x in w.over_targets(t) {
+        let to = "$OVER${x.0.id}"
+        let able = x.1.step == "can"
+        kit.open(mut h, "label", [("class", if able { "move-server" } else { "move-server off" })])
+        let a: Vec<(str, str)> = [("type", "radio"), ("name", "server"), ("value", to.clone()), ("data-c", if able { "move.noe" } else { "move.noe.off" })]
+        if !able { a.push(("disabled", "")) }
+        kit.open(mut h, "input", a)
+        kit.elem(mut h, "span", [("class", "name")], x.0.name)
+        kit.elem(mut h, "small", [("class", "muted")], if x.1.step == "asking" { "A linked Noe. Asking…" } else if able { "A linked Noe${if x.1.server.is_empty() { "" } else { ", on its server ${x.1.server}" }}" } else { x.1.error.clone() })
+        kit.close(mut h, "label")
+        if able && !x.1.projects.is_empty() {
+            let list: Vec<(str, str)> = []
+            for p in x.1.projects { list.push((p.name.clone(), p.value.clone())) }
+            select(mut h, "move.project", "project-$to", "Project on ${x.0.name}", list, "")
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}

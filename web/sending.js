@@ -9,57 +9,21 @@
 
   // --- The connection ---
 
-  // The live connection says when it breaks. From then on the brain is asked until it answers.
-  let asking = 0, pause = 1000
-  function lost() {
-    if (noe.away) return
-    noe.away = true
-    pause = 1000
-    show()
-    again()
-  }
+  // Use the same reconnection attempts as the rest of this page.
   function show() {
     ready(composer())
     const off = !navigator.onLine
     noe.note({
       id: 'connection', tone: 'ask', dismiss: false, text: off ? 'You are offline. What you write stays here.' : 'Noe does not answer. Connecting again…',
-      actions: [{ control: 'note.retry', text: 'Retry now', run: () => { pause = 1000; ask() } }],
+      actions: [
+        { control: 'outbox.queue', text: 'Send when connected', run: () => noe.composer.queue(composer()) },
+        { control: 'note.retry', text: 'Retry now', run: () => noe.retry() },
+      ],
     })
   }
-  function again() {
-    clearTimeout(asking)
-    asking = setTimeout(ask, pause)
-    pause = Math.min(pause * 1.6, 15000)
-  }
-  const alive = async () => navigator.onLine && await fetch('/_noe/livez', { cache: 'no-store' }).then(a => a.text().then(() => a.ok)).catch(() => false)
-  async function ask() {
-    clearTimeout(asking)
-    if (!await alive()) { if (noe.away) { show(); again() } return }
-    noe.away = false
-    reopen()
-    noe.unnote('connection')
-    ready(composer())
-  }
-  // A brain that stops in order ends its streams, and Datastar opens an ended one never again. The page would stand still
-  // from then on, so the ended ones open once more as soon as the brain answers.
-  const ended = new Set()
-  const isLive = el => el?.isConnected && /\/live\?/.test(el.getAttribute('data-init') ?? '')
-  function reopen() {
-    for (const el of ended) if (isLive(el)) el.setAttribute('data-init', el.getAttribute('data-init') + ' ')
-    ended.clear()
-  }
-  let probing = 0
-  function probe(left) {
-    clearTimeout(probing)
-    if (!noe.away && left) probing = setTimeout(async () => { if ((await alive())) probe(left - 1); else lost() }, 700)
-  }
-  document.addEventListener('datastar-fetch', ({ detail: { type, el } }) => {
-    if (!isLive(el) || type === 'started') return
-    if (type === 'finished' || type === 'retries-failed') ended.add(el)
-    if (['finished', 'retries-failed', 'retrying', 'error'].includes(type)) probe(5)
-  })
-  addEventListener('offline', lost)
-  addEventListener('online', () => { pause = 1000; ask() })
+  addEventListener('noe-lost', () => { noe.away = true; show() })
+  addEventListener('noe-back', () => { noe.away = false; noe.unnote('connection'); ready(composer()) })
+  if (noe.connection?.lost) { noe.away = true; show() }
 
   // --- Ways to send ---
 

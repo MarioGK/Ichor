@@ -22,7 +22,7 @@ pub fn World.access_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { 
 pub fn World.access_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     if q.at(0) != "settings" { return .None }
     match q.at(1) {
-        "devices" => .Some(w.devices_act(q))
+        "devices" => .Some(w.approval_act(q) ?? w.devices_act(q))
         "people" => .Some(w.people_act(q))
         _ => .None
     }
@@ -92,7 +92,7 @@ pub fn rights_words(rights: Vec<str>) -> str {
     if same { "Read only" } else { "${rights.len()} of ${RIGHTS.len()} rights" }
 }
 
-priv fn World.sessions_of(w: World, user: str) -> Vec<Session> needs { std.sys.Clock } {
+pub fn World.sessions_of(w: World, user: str) -> Vec<Session> needs { std.sys.Clock } {
     let at = now()
     let out: Vec<Session> = []
     w.sessions.rows.for_each({ _, s => if s.user == user && s.until >= at { out.push(s.clone()) } })
@@ -119,6 +119,18 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_links(q.user))
     kit.div(mut h, "line")
     kit.button(mut h, "devices.others", "Sign out all other devices", "out", .Danger, .Sure { url: "/settings/devices/others", question: "Sign out every device and token except this one? They stop at once." })
+    kit.end(mut h)
+    kit.card(mut h, "New devices", "Somebody with your password still needs a device that is signed in already.")
+    kit.open(mut h, "label", [("class", "field switch")])
+    kit.elem(mut h, "span", [("class", "label")], "Require approval for new devices")
+    let lever: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "devices.approval"), ("data-on:change", "@post('/settings/devices/approval')")]
+    if w.needs_approval() { lever.push(("checked", "")) }
+    kit.open(mut h, "input", lever)
+    kit.elem(mut h, "small", [], "A new browser shows a code for ten minutes. Compare it on a device where you are signed in, and let it in there. This counts for everybody. When nobody else is signed in, the first one gets in without it.")
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    kit.card(mut h, "Copies on this device", "")
+    h.raw("<div id=\"copies\" class=\"stack\" data-ignore-morph></div>")
     kit.end(mut h)
     kit.card(mut h, "What this device may do", "")
     kit.div(mut h, "rights")

@@ -75,7 +75,7 @@ priv fn World.tool_host(w: World, by: Caller, name: str) -> Result<Host, str> {
 
 priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> needs { std.sys.Clock } {
     let h = w.tool_host(by, name)?
-    let s = "${h.name} (${h.id}), ${h.system}, version ${h.version}, connected: ${w.online(h.id)}, paused: ${h.paused}, retry interrupted turns: ${w.goes_on(h.id)}."
+    let s = "${w.server_text(h)}\nConnected: ${w.online(h.id)}, paused: ${h.paused}, retry interrupted turns: ${w.goes_on(h.id)}."
     if w.loads.get_view(h.id) is .Some(l) {
         s.push(" CPU ${l.cpu}%, memory ${l.memory} of ${l.memory_total} bytes, disk ${l.disk_free} bytes free, ${l.turns} turns.")
         s.push(" Pressure (last 10 seconds):")
@@ -87,6 +87,7 @@ priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> n
 }
 
 priv fn World.manage_server(mut w: World, by: Caller, a: ManageServer) -> Result<str, str> needs { Change } {
+    if w.mode_of(by.thread) != .Full { return .Err("Only a conversation with full permission may change servers.") }
     let h = w.tool_host(by, a.server)?
     match a.action {
         "pause" | "resume" => { let _ = w.hosts.edit(h.id, { mut x => x.paused = a.action == "pause" }) }

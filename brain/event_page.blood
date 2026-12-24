@@ -307,6 +307,10 @@ priv fn World.rule_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     rule_select(mut h, "project", "Project", projects, r.project)
     kit.input(mut h, "rule", kit.Field { name: "instructions", label: "What to do", value: r.instructions.clone(), kind: "area", hint: "The event is added below, marked as information." })
     kit.input(mut h, "rule", kit.Field { name: "apart", label: "One conversation for each issue or pull request", value: if r.apart { "on" } else { "" }, kind: "switch" })
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "When no server is there")
+    select(mut h, "rule.hold", "hold", "When no server is there", [("", "Start anyway, and the work waits"), ("hold", "Keep the event for up to 24 hours"), ("fresh", "Skip the event")], w.rule_hold(r.id))
+    kit.close(mut h, "label")
     kit.input(mut h, "rule", kit.Field { name: "limit", label: "Starts in one hour at most", value: "${r.limit}", kind: "number", required: true })
     event_options(mut h, r)
     kit.div(mut h, "form-foot")
@@ -354,6 +358,8 @@ priv fn World.save_rule(mut w: World, q: Req, move r: Rule) -> Reply needs { Cha
     if !invalid.is_empty() { return .Wrong { form: "rule", message: invalid } }
     let problem = w.rule_problem(r)
     if !problem.is_empty() { return .Wrong { form: "rule", message: problem } }
+    let hold = q.field("hold")
+    w.set_pref(.Host("rule-${r.id}"), "events.hold", if hold == "hold" || hold == "fresh" { hold } else { "" })
     w.touch("events-rules:${r.workspace}")
     if !r.routine.is_empty() { w.touch_routine(r.routine) }
     w.rules.put(move r)

@@ -52,6 +52,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_elastic()
     w.tick_rooms()
     w.tick_moves()
+    w.tick_over()
     w.tick_ferry()
     w.tick_safe()
     w.tick_lost()
@@ -85,6 +86,9 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_issues()
     w.tick_stacks()
     w.tick_making()
+    w.tick_states()
+    w.tick_hosts()
+    w.tick_removing()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
@@ -98,6 +102,12 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("action:") && answer.error.is_empty() { w.forge_after_turn(part[7..part.len()].clone()) }
     if part.starts_with("guide-ready:") { w.guide_ready(part, answer) }
     if part.starts_with("pull-checkout:") { w.pull_checked_out(part, answer) }
+    if part.starts_with("hostlog:") { w.touch("host:${part[8..part.len()]}") }
+    if part.starts_with("came:") { w.piece_came(part, answer) }
+    if part.starts_with("unpacked:") { w.unpacked_over(part, answer) }
+    if part.starts_with("over:") { let _ = w.seen.remove(part) }
+    if part.starts_with("route:") { w.route_tried(part, answer) }
+    if part.starts_with("sshnames:") { w.touch("sshnames") }
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
     if part.starts_with("reply:") { w.reply_answer(part, answer) }
@@ -142,5 +152,6 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {
     w.proposal_answered(ask)
+    w.server_answered(ask)
     if w.task_answered(ask) { return }
 }

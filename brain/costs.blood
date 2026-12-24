@@ -332,6 +332,7 @@ pub fn World.thread_usage(w: World, mut h: http.HtmlBuf, t: Thread) {
     }
     cost_table(mut h, sum)
     if sum.tokens() > 0 { kit.say(mut h, "muted small", SUBSCRIPTION) }
+    h.raw("<div id=\"thread-machine\"></div>")
     kit.end(mut h)
     kit.end(mut h)
 }
@@ -363,7 +364,7 @@ priv fn cost_table(mut h: http.HtmlBuf, t: CostSum) {
 // Charts. They are plain SVG, so they work without scripts.
 
 /// A bar from 0 to 1000.
-priv fn meter(mut h: http.HtmlBuf, name: str, share: u64, high: bool) {
+pub fn meter(mut h: http.HtmlBuf, name: str, share: u64, high: bool) {
     let long = std.num.min(share, 1000)
     kit.open(mut h, "svg", [("class", if high { "meter high" } else { "meter" }), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("role", "img"), ("aria-label", "$name: ${long / 10}%")])
     h.raw("<rect class=\"rail\" width=\"1000\" height=\"8\"/>")
@@ -496,6 +497,11 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     })
     let week = CostSum {}
     for i in 23..30 { week.add(days[i]) }
+    let before = CostSum {}
+    for i in 16..23 { before.add(days[i]) }
+    // What other programs spent belongs to the days too.
+    let others = w.charges_by_day(q.workspace, everything)
+    let trend = trend_words(week.micros + sum_of_days(others, 23, 30), before.micros + sum_of_days(others, 16, 23))
 
     kit.div(mut h, "tiles")
     for x in [("Today", days[29]), ("Last 7 days", week), ("Last 30 days", month), ("In total", total)] {
@@ -503,11 +509,13 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
         kit.say(mut h, "muted small", x.0)
         kit.elem(mut h, "b", [("class", "num")], if x.1.micros > 0 { money(x.1.micros) } else { kit.tokens(x.1.tokens()) })
         kit.say(mut h, "muted small num", if x.1.micros > 0 { "${kit.tokens(x.1.tokens())} tokens" } else { "tokens" })
+        if x.0 == "Last 7 days" { kit.say(mut h, "muted small num trend", trend) }
         kit.end(mut h)
     }
     kit.end(mut h)
     kit.say(mut h, "muted small", SUBSCRIPTION)
     w.profile_usage(mut h, q.workspace)
+    w.draw_charges(mut h, q.workspace, days[29].micros, month.micros, total, everything)
 
     let tokens: Vec<(str, u64, str)> = []
     let costs: Vec<(str, u64, str)> = []
@@ -515,7 +523,7 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
         let ago = 29 - i
         let label = if ago == 0 { "Today" } else if ago == 1 { "Yesterday" } else { "$ago days ago" }
         tokens.push((label.clone(), days[i].tokens(), "${kit.tokens(days[i].tokens())} tokens"))
-        costs.push((label, days[i].micros, money(days[i].micros)))
+        costs.push((label, days[i].micros + others[i], money(days[i].micros + others[i])))
     }
     kit.card(mut h, "Cost in the last 30 days", "At list prices, by day in UTC")
     day_chart(mut h, "Cost in the last 30 days", costs)
@@ -620,6 +628,7 @@ pub fn World.prices_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.set_pref(device, "ops.show-used", if used { "" } else { "on" })
         return .Go(if q.at(3) == "all" { "/settings/usage?all=1" } else { "/settings/usage" })
     }
+    if q.at(2) == "charge" { return w.charge_act(q) }
     if !w.in_all(q.user) { return .Say("Prices count for all workspaces, so only people who may enter all of them can change them.") }
     let s = w.setting()
     match q.at(2) {

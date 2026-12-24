@@ -133,6 +133,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.increaseEffort", group: "Composer", name: "More effort", keys: [("ctrl+shift+.", CALM)], act: "run:effort:1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.decreaseEffort", group: "Composer", name: "Less effort", keys: [("ctrl+shift+,", CALM)], act: "run:effort:-1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.host", group: "Composer", name: "Choose the server", keys: [("mod+shift+h", FREE)], act: "show:composer.host", words: "machine environment", sign: "server/sky" },
+        Command { id: "composer.nextHost", group: "Composer", name: "Next server", act: "run:nextHost", words: "machine environment cycle", sign: "server/sky" },
         Command { id: "composer.mode", group: "Composer", name: "Choose the permissions", keys: [("mod+shift+a", FREE)], act: "show:composer.mode", words: "access approval", sign: "key/green" },
         Command { id: "composer.workspace", group: "Composer", name: "Choose the folder or worktree", keys: [("mod+shift+x", FREE)], act: "show:composer.workspace-mode", words: "workspace checkout", sign: "folder/teal" },
         Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.base-branch", words: "git", sign: "fork/slate" },

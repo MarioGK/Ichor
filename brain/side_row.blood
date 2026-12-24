@@ -50,6 +50,12 @@ pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: St
         "title" => {
             kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title)
             w.shell_mark(mut h, t.id)
+            let heavy = w.weighs(t)
+            if !heavy.is_empty() {
+                kit.open(mut h, "span", [("class", "row-weighs"), ("title", heavy.clone()), ("role", "img"), ("aria-label", heavy)])
+                kit.icon(mut h, "pulse")
+                kit.close(mut h, "span")
+            }
         }
         "projectIcon" => if w.projects.rows.get_cloned(t.project) is .Some(p) { w.draw_icon(mut h, p) }
         "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [("translate", "no")], p.name) }

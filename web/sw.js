@@ -1,11 +1,35 @@
-// The service worker of Noe. It shows notifications (one per thread replaced on state change, with actions),
-// clears them when read on any device, updates the app badge, and shows an offline page when Noe cannot be reached.
-// Only pull requests saved by pulls.js for offline reading are available when Noe cannot answer.
-const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+// The service worker of Noe. It shows notifications, and what this browser kept when Noe cannot be reached: the copy of the
+// page from `offline.js`, or a page that lists the copies. While Noe answers it never shows a copy.
+const escaped = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
+const OFFLINE = list => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="10"><title>Noe cannot be reached</title><style>
 :root { color-scheme: dark; } body { margin: 0; min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; background: #000; color: #fafafa; font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; text-align: center; }
 h1 { margin: 0; font-size: 20px; } p { margin: 0; color: #a1a1a1; } a { justify-self: center; padding: 8px 16px; border: 1px solid #2e2e2e; border-radius: 8px; color: inherit; text-decoration: none; }
-</style></head><body><h1>Noe cannot be reached</h1><p>Your bots go on working. This page tries again every ten seconds.</p><a href="" data-c="offline.retry">Try again</a></body></html>`
+h2 { margin: 20px 0 0; font-size: 15px; } ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; text-align: left; max-width: min(520px, 90vw); } li a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style></head><body><h1>Noe cannot be reached</h1><p>Your bots go on working. This page tries again every ten seconds.</p><a href="" data-c="offline.again">Try again</a>${list}</body></html>`
+
+// The copy of a page, with the time when it was made, or the list of threads that can be read.
+async function keptPage(url) {
+  const copies = await caches.open('noe-copies'), one = await copies.match(url.origin + url.pathname)
+  const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+  if (one) {
+    const html = (await one.text()).replace('<body ', `<body data-kept="${Number(one.headers.get('Noe-Kept'))}" `)
+    return new Response(html, { headers: { ...headers, 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'" } })
+  }
+  const rows = []
+  for (const request of await copies.keys()) {
+    const path = new URL(request.url).pathname
+    if (!path.startsWith('/t/')) continue
+    const h = (await copies.match(request)).headers
+    rows.push([+h.get('Noe-Kept'), `<li><a href="${escaped(path)}" data-c="offline.thread">${escaped(decodeURIComponent(h.get('Noe-Title') ?? '')) || 'A thread'}</a></li>`])
+  }
+  rows.sort((a, b) => b[0] - a[0])
+  const list = rows.length ? `<h2>Threads that you can read here</h2><ul>${rows.slice(0, 20).map(r => r[1]).join('')}</ul>` : ''
+  return new Response(OFFLINE(list), { status: 503, headers: { ...headers, 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } })
+}
+
+// Windows that show a copy.
+const copied = new Set()
 
 addEventListener('install', () => skipWaiting())
 addEventListener('activate', event => event.waitUntil((async () => {
@@ -27,6 +51,11 @@ async function kept(request) {
 addEventListener('fetch', event => {
   const { request } = event
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return
+  // The scripts and styles of a copy, when the browser has lost its own.
+  if (new URL(request.url).pathname.startsWith('/web/') && copied.has(event.clientId)) {
+    event.respondWith(fetch(request).catch(async () => await caches.match(request) ?? Response.error()))
+    return
+  }
   const path = new URL(request.url).pathname
   if (request.mode !== 'navigate' && (path.startsWith('/web/') || /^\/pulls(\/|$)/.test(path))) {
     event.respondWith(fetch(request).catch(async error => { const copy = await kept(request); if (copy) return copy; throw error }))
@@ -38,9 +67,8 @@ addEventListener('fetch', event => {
     try { return await event.preloadResponse ?? await fetch(request) } catch {
       const copy = await kept(request)
       if (copy) return copy
-      return new Response(OFFLINE, { status: 503, headers: {
-        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
-      } })
+      if (event.resultingClientId) copied.add(event.resultingClientId)
+      return keptPage(new URL(request.url))
     }
   })())
 })

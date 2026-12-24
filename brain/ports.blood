@@ -279,7 +279,8 @@ priv fn World.port_ticket(mut w: World, q: Req, name: str, to: str, click: bool)
     if w.policy.denies("previewTunnel") { return .Err("${w.policy.organization} has disabled port forwarding.") }
     let .Some((port, thread)) = read_port_name(name) else { return .Err("There is nothing at this address.") }
     let at = w.workspace_of_thread(thread)
-    if at.is_none() || !w.port_enabled(thread) || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
+    if at.is_none() || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
+    if !w.port_enabled(thread) { return .Err("Addresses are switched off for this server. Open the page in the browser of the thread.") }
     if !w.port_shares.has(name) {
         if !click { return .Err("This port has no address any more. Open it from its thread in Noe.") }
         w.share_port(thread, port, q.user)

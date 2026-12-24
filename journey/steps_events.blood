@@ -332,6 +332,22 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.see("1 off", "#rulelist")?
     b.click_and_answer("events.approve-rule", true, .Text("Rule approved and enabled."))?
     b.see("0 off", "#rulelist")?
+
+    b.step("A rule can keep an event while no server is there, or skip it")?
+    b.pick("events.open-rule", "Broken deploy", .Page("/settings/events/rule/ru_"))?
+    if b.value("rule.hold")? != "" { fail Fault.Wrong("holding events is not off at first") }
+    b.choose("rule.hold", "Keep the event for up to 24 hours")?
+    b.click_for("rule.save", .Page("/settings/events"))?
+    // Both servers are paused, so nobody can take the work.
+    expect_status(github.send("workflow_run", "d-8", workflow_body(43))?, 202, "a workflow without a server")?
+    b.see("Held until a server is there, for 24 hours at most", "#eventlog")?
+    b.pick("events.open-rule", "Broken deploy", .Page("/settings/events/rule/ru_"))?
+    b.choose("rule.hold", "Skip the event")?
+    b.click_for("rule.save", .Page("/settings/events"))?
+    b.see("this rule skips what cannot start at once", "#eventlog")?
+    b.proves("t3.relay.hold-webhooks")
+
+    b.step("Pause and delete the rules, and send an event again")?
     // Both rules are paused, the one of the routine too.
     b.click("events.pause-rule")?
     b.wait_for("one rule is paused", "document.querySelectorAll('#rulelist .badge.wait').length === 1")?

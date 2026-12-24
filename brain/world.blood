@@ -101,6 +101,8 @@ pub struct World {
     /// The drawings of Lucide by name: words to find one, and what is inside of its `svg`. See `project_icon.blood`.
     pub lucide: Map<str, (str, str)> = Map.new(),
     pub endpoints: store.Table<EndpointDoc>,
+    pub charges: store.Table<Charge>,
+    pub joins: store.Table<Join>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -240,6 +242,10 @@ pub struct World {
     pub asides: Map<str, AsideWork> = Map.new(),
     /// Colors, languages and what else the look of a page needs. See `look.blood`.
     pub look: LookState = LookState {},
+    /// Threads on their way to and from linked Noes. See `moves_over.blood`.
+    pub over: OverState = OverState {},
+    /// How the servers are connected. See `host_state.blood`.
+    pub fleet: FleetState = FleetState {},
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
@@ -284,6 +290,8 @@ pub fn collections() -> Vec<str> {
         "drafts",
         "project_facts",
         "endpoints",
+        "charges",
+        "joins",
     ]
 }
 
@@ -324,6 +332,8 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         drafts: store.Table.load()?,
         project_facts: store.Table.load()?,
         endpoints: store.Table.load()?,
+        charges: store.Table.load()?,
+        joins: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -395,6 +405,10 @@ pub fn World.touch(mut w: World, part: str) {
             if w.has_guest_session(th) { let _ = w.dirty.insert("guest-item:$iid") }
             if w.has_side_panel_interest(th) { let _ = w.dirty.insert("side-turns:$th") }
         }
+    }
+    if part == "fleet" {
+        let _ = w.dirty.insert("fleetmap")
+        for name in w.fleet.listened.keys() { if name.starts_with("joins:") { let _ = w.dirty.insert(name.clone()) } }
     }
     // The pages of a bot show the states of its threads.
     if part.starts_with("head:") {

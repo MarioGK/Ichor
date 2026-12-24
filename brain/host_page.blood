@@ -1,0 +1,454 @@
+/// The page of one server: its connection, its load, its version, its programs, its threads, and how Noe uses it. The page
+/// with all of them is in `fleet.blood`.
+namespace brain
+
+/// How gladly a server takes new threads, in percent of its free capacity.
+priv const WEIGHTS: [(str, u64); 4] = [("Prefer", 100), ("Normal", 50), ("Less often", 25), ("Manual only", 0)]
+priv const HOST_KINDS: str = "automatic|server|cloud|linux|desktop|laptop|mac-mini|mac-studio|mac|wsl"
+
+@derive(kit.Form)
+pub struct HostFields {
+    @kit.Form(hint: "Up to 64 characters. Empty takes the name of the machine.") pub name: str = "",
+    @kit.Form(label: "Icon", choices: "automatic|server|cloud|linux|desktop|laptop|mac-mini|mac-studio|mac|wsl") pub icon: str = "automatic",
+    @kit.Form(label: "New threads", choices: "Prefer|Normal|Less often|Manual only", hint: "Noe gives a new thread to the server with the most free room. With Manual only it goes there when somebody chooses this server.") pub weight: str = "Normal",
+    @kit.Form(label: "Turns at the same time", hint: "0 lets its load decide") pub limit: u64 = 0,
+    @kit.Form(label: "Warn when memory is used to", hint: "In percent. 0 warns when programs have to wait for memory") pub memory: u64 = 0,
+    @kit.Form(label: "Warn when the processors are busy to", hint: "In percent. 0 warns when work waits and almost nothing is idle") pub cpu: u64 = 0,
+    @kit.Form(label: "Warn when less disk is free than", hint: "In GB. 0 warns under 20 GB or 15 percent") pub disk: u64 = 0,
+    @kit.Form(label: "Address for SSH", hint: "For the commands below, for example mario@100.64.0.7") pub ssh: str = "",
+}
+
+/// The name in the greeting is "Linux, delta".
+pub fn machine_name(h: Host) -> str {
+    let at = h.system.find(", ") ?? return h.name.clone()
+    h.system[at + 2..h.system.len()].clone()
+}
+pub fn system_name(h: Host) -> str { h.system[0..h.system.find(", ") ?? h.system.len()].clone() }
+
+/// The icon of the kind of machine, always in the color of servers.
+pub fn World.host_sign(w: World, h: Host) -> str {
+    let kind = w.pref_or(.Host(h.id.clone()), "fleet.icon", h.about.kind)
+    match kind {
+        "cloud" => "cloud/sky", "linux" => "terminal/sky", "desktop" => "desktop/sky", "laptop" => "laptop/sky", "mac-mini" => "mini/sky", "mac-studio" => "studio/sky", "mac" => "desktop/sky", "wsl" => "frame/sky"
+        _ => "server/sky"
+    }
+}
+pub fn World.host_kind(w: World, h: Host) -> str {
+    match w.pref_or(.Host(h.id.clone()), "fleet.icon", h.about.kind) {
+        "cloud" => "Cloud machine", "linux" => "Linux machine", "desktop" => "Desktop", "laptop" => "Laptop", "mac-mini" => "Mac mini", "mac-studio" => "Mac Studio", "mac" => "Mac", "wsl" => "Windows with WSL", _ => "Server"
+    }
+}
+
+pub fn World.is_pinned_host(w: World, id: str) -> bool { w.pref(.Host(id.clone()), "fleet.pin") == "on" }
+
+/// Pinned servers first, and then by name.
+pub fn World.hosts_in_order(w: World) -> Vec<Host> {
+    let out = w.hosts.rows.values()
+    let keyed: Vec<(str, str)> = []
+    for h in out { keyed.push(("${if w.is_pinned_host(h.id) { "0" } else { "1" }}${std.text.lower(h.name)}", h.id.clone())) }
+    keyed.sort_by({ a, b => a.0.cmp(b.0) })
+    let list: Vec<Host> = []
+    for k in keyed { if w.hosts.rows.get_cloned(k.1) is .Some(h) { list.push(h) } }
+    list
+}
+
+/// 0 to 100. A server of nobody's choice is 50.
+pub fn World.host_weight(w: World, id: str) -> u64 {
+    let previous = w.pref(.Workspace(""), "fleet.weight.$id")
+    std.num.min(std.num.parse_u64(w.pref_or(.Host(id.clone()), "fleet.weight", previous)) ?? 50, 100)
+}
+
+/// Threads that work or wait on a server.
+pub fn World.host_work(w: World, id: str) -> (u64, u64) {
+    let running: u64 = 0
+    let waiting: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { if t.state == .Queued { waiting += 1 } else { running += 1 } } })
+    (running, waiting)
+}
+
+// --- How it runs ---
+
+pub fn up_words(seconds: u64) -> str {
+    if seconds >= 172_800 { "${seconds / 86_400} days" } else if seconds >= 7200 { "${seconds / 3600} hours" } else { "${std.num.max(1u64, seconds / 60)} minutes" }
+}
+
+/// A name, a bar and the numbers in words. `high` colors the bar.
+pub fn load_bar(mut h: http.HtmlBuf, name: str, percent: u64, words: str, high: bool) {
+    kit.div(mut h, "load-bar")
+    kit.elem(mut h, "span", [("class", "muted")], name)
+    meter(mut h, name, std.num.min(percent, 100) * 10, high)
+    kit.elem(mut h, "span", [("class", "num")], words)
+    kit.end(mut h)
+}
+
+/// Processors, memory and disks of a server. With `all` every disk has a bar.
+pub fn World.load_bars(w: World, mut h: http.HtmlBuf, id: str, all: bool) needs { std.sys.Clock } {
+    let .Some(l) = w.loads.get_cloned(id) else { return }
+    let bad = w.strains_of(id)
+    kit.div(mut h, "load-bars small")
+    let cores = match w.hosts.find(id) { .Some(x) => x.about.cores, .None => 0 }
+    load_bar(mut h, "CPU", l.cpu, "${l.cpu}%${if all && cores > 0 { " of $cores processors" } else { "" }}, load ${l.strain.load / 100}.${l.strain.load % 100 / 10}", bad.any({ x => x.kind == "cpu" }))
+    load_bar(mut h, "Memory", l.memory * 100 / std.num.max(1, l.memory_total), "${gigabytes(l.memory)} of ${gigabytes(l.memory_total)}", bad.any({ x => x.kind == "memory" }))
+    let full = bad.any({ x => x.kind == "disk" })
+    if l.strain.disks.is_empty() { kit.say(mut h, "muted", "${gigabytes(l.disk_free)} free") }
+    for d in l.strain.disks {
+        if !d.own && !all { continue }
+        let used = d.total - std.num.min(d.total, d.free)
+        load_bar(mut h, if all { "Disk ${d.mount}" } else { "Disk" }, used * 100 / std.num.max(1, d.total), "${gigabytes(d.free)} free${if all { " of ${gigabytes(d.total)}" } else { "" }}", full && d.own)
+    }
+    kit.end(mut h)
+}
+
+/// What there is to say about the version of an agent: the words, and whether somebody has to do something.
+pub fn World.version_words(w: World, x: Host) -> (str, bool) needs { std.sys.Clock } {
+    if w.version.len() != 64 || x.version.len() != 64 { return ("", false) }
+    if x.version == w.version { return ("It has the version of this Noe.", false) }
+    let asked = w.asked_update.get_cloned(x.id) ?? 0
+    if !w.online(x.id) { return ("It is behind this Noe, and updates when it is back.", false) }
+    if x.about.os.is_empty() || x.about.updates {
+        if asked == 0 { return if w.drains(x.id) { ("It is behind this Noe. It takes no new work until what runs has ended, and then it updates.", false) } else { ("It is behind this Noe, and updates as soon as nothing runs there.", false) } }
+        if asked + 180_000 > now() { return ("It installs the version of this Noe now.", false) }
+        let why = if x.about.problem.is_empty() { "" } else { " ${x.about.problem}" }
+        return ("The update did not work ${ago(asked, now())}.$why Noe tries again every ten minutes, and Update now tries at once.", true)
+    }
+    ("It is behind this Noe and cannot update by itself. Repair installs the right version.", true)
+}
+
+/// A server that is always busy would never update. After half an hour it takes no new work, until it has.
+pub const DRAIN_MINUTES: u64 = 30
+pub fn World.drains(w: World, host: str) -> bool needs { std.sys.Clock } { match w.fleet.behind.get_cloned(host) { .Some(since) => since + w.fleet.drain_minutes * 60_000 <= now(), .None => false } }
+
+/// Once a second: since when servers are behind. Every five minutes: who is online.
+pub fn World.tick_hosts(mut w: World) needs { Change } {
+    let at = now()
+    for id in w.hosts.rows.keys() {
+        let .Some(x) = w.hosts.rows.get_cloned(id) else { continue }
+        let late = w.version.len() == 64 && x.version.len() == 64 && x.version != w.version && w.online(id) && (x.about.os.is_empty() || x.about.updates)
+        if !late { let _ = w.fleet.behind.remove(id) } else if !w.fleet.behind.contains(id) { w.fleet.behind.insert(id.clone(), at) }
+    }
+    if at / SLOT_MS == w.fleet.counted { return }
+    w.fleet.counted = at / SLOT_MS
+    w.count_spent()
+    for id in w.hosts.rows.keys() { w.count_online(id) }
+}
+
+// --- Often offline ---
+
+/// The time online is counted in pieces of five minutes, for each day in UTC, as `<day>:<pieces>`.
+priv const SLOT_MS: u64 = 300_000
+priv const DAYS_KEPT: u64 = 14
+
+priv fn World.online_days(w: World, id: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for one in w.pref(.Host(id.clone()), "fleet.days").split(" ") {
+        let p = one.split(":")
+        if p.len() == 2 { out.push((std.num.parse_u64(p[0]) ?? 0, std.num.min(std.num.parse_u64(p[1]) ?? 0, 288))) }
+    }
+    out
+}
+
+priv fn World.count_online(mut w: World, id: str) needs { Change } {
+    // A machine at Agent 37 sleeps on purpose, and a new server has nothing to count.
+    if w.machine_of(id).is_some() || w.host_heard_id(id) == 0 { return }
+    let day = now() / 86_400_000
+    let days = w.online_days(id)
+    let on: u64 = if w.online(id) { 1 } else { 0 }
+    // Days in which this Noe itself did not run say nothing, so only days that it saw are here.
+    if days.find_index({ d => d.0 == day }) is .Some(i) { days[i] = (day, std.num.min(288, days[i].1 + on)) } else { days.push((day, on)) }
+    let from = if days.len() > DAYS_KEPT { days.len() - DAYS_KEPT } else { 0 }
+    let words: Vec<str> = []
+    for i in from..days.len() { words.push("${days[i].0}:${days[i].1}") }
+    w.set_pref(.Host(id.clone()), "fleet.days", std.text.join(words, " "))
+}
+priv fn World.host_heard_id(w: World, id: str) -> u64 { match w.hosts.find(id) { .Some(h) => w.host_heard(h), .None => 0 } }
+
+/// A machine that was online under 22 hours on two of its last three whole days. Before two whole days nobody knows.
+pub fn World.often_offline(w: World, id: str) -> bool needs { std.sys.Clock } {
+    let today = now() / 86_400_000
+    let days = w.online_days(id).filter { d => d.0 < today }
+    // The first day began in the middle.
+    if days.len() < 3 { return false }
+    let off: u64 = 0
+    for i in days.len() - std.num.min(3, days.len() - 1)..days.len() { if days[i].1 < 264 { off += 1 } }
+    off >= 2
+}
+
+// --- The page ---
+
+pub fn World.host_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let x = w.hosts.rows.get_cloned(q.at(1))?
+    let h = http.HtmlBuf.new()
+    bar(mut h, x.name, "Servers")
+    kit.button(mut h, "host.back", "All servers", "left", .Ghost, .Go("/fleet"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Servers")
+    h.safe(w.draw_host(x.id))
+    kit.card(mut h, "On this device", "")
+    kit.open(mut h, "label", [("class", "field switch")])
+    kit.elem(mut h, "span", [("class", "label")], "Show its threads here")
+    let lever: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "host.here"), ("data-on:change", "@post('/side/host/${x.id}')")]
+    if !w.side_view(q.workspace, q.session).hosts.contains(x.id) { lever.push(("checked", "")) }
+    kit.open(mut h, "input", lever)
+    kit.elem(mut h, "small", [], "Off hides them in this browser only. The server goes on working.")
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    w.host_settings(mut h, x)
+    w.host_commands(mut h, x)
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title: x.name.clone(), on: ["fleet", "host:${x.id}"], main: h.finish() })
+}
+
+/// What changes by itself. The forms below it stay as they are.
+pub fn World.draw_host(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "host"), ("class", "stack")])
+    let .Some(x) = w.hosts.rows.get_cloned(id) else {
+        kit.empty(mut h, "This server is gone", "Somebody removed it.")
+        kit.end(mut h)
+        return h.finish()
+    }
+    let s = w.host_state(x)
+    let (words, help) = w.state_words(x, s)
+    kit.div(mut h, "card")
+    kit.div(mut h, "line")
+    kit.dot(mut h, s.tone(), s.word())
+    kit.chip(mut h, w.host_sign(x))
+    kit.elem(mut h, "h3", [("class", "grow")], s.word())
+    kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+    kit.button(mut h, "host.pin", if w.is_pinned_host(id) { "Take off the top" } else { "Keep on top" }, "pin", .Icon, .Post("/fleet/$id/pin"))
+    kit.button(mut h, "host.why", "Details of the connection", "pulse", .Icon, .Here("noe.diagnose({host: ${kit.js(id)}})"))
+    kit.end(mut h)
+    kit.say(mut h, "", words)
+    if !help.is_empty() { kit.say(mut h, "muted small", help) }
+    if w.often_offline(id) { kit.say(mut h, "muted small", "It is often offline, so it only gets a new thread when no other server can take it.") }
+    fact(mut h, "Machine", "${w.host_kind(x)}, ${if x.system.is_empty() { "nothing known yet" } else { x.system.clone() }}${if x.about.arch.is_empty() { "" } else { ", ${x.about.arch}" }}")
+    if w.loads.get_view(id) is .Some(l) { if s == .Connected && l.strain.up > 0 { fact(mut h, "Runs since", up_words(l.strain.up)) } }
+    if !x.about.addresses.is_empty() { fact(mut h, "Addresses", std.text.join(x.about.addresses, ", ")) }
+    if !x.about.route.is_empty() { fact(mut h, "Reaches Noe at", x.about.route) }
+    let (about_version, wrong) = w.version_words(x)
+    if !x.version.is_empty() { fact(mut h, "Version", "${short_version(x.version)}. $about_version".trim()) }
+    if wrong { kit.badge(mut h, .Bad, "Needs an update") }
+    if !about_version.is_empty() && x.version != w.version && w.online(id) { kit.button(mut h, "host.update", "Update now", "reload", .Plain, .Post("/fleet/$id/update")) }
+    kit.end(mut h)
+
+    if s == .Connected {
+        kit.card(mut h, "Load", "")
+        for t in w.strains_of(id) {
+            kit.div(mut h, "line strain-line")
+            kit.icon(mut h, if t.level == .Severe { "pulse/amber" } else { "pulse/slate" })
+            kit.elem(mut h, "span", [("class", "grow")], "It is ${strain_words(t.kind)}. ${w.strain_about(id, t.kind)}")
+            kit.end(mut h)
+        }
+        w.load_bars(mut h, id, true)
+        w.draw_disk(mut h, id)
+        kit.end(mut h)
+    }
+    kit.card(mut h, "Programs", "Which account each one uses is on the page Accounts.")
+    draw_offers(mut h, x, w.online(id))
+    for o in x.offers { if !o.version.is_empty() { fact(mut h, title_of(o.provider), "version ${o.version}") } }
+    if x.offers.is_empty() { kit.say(mut h, "muted", "It has not said yet which programs it has.") }
+    kit.end(mut h)
+    w.draw_routes(mut h, x)
+    w.draw_mend(mut h, x)
+    w.host_threads(mut h, id)
+    w.host_days(mut h, id)
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn short_version(v: str) -> str { if v.len() == 64 { v[0..12].clone() } else { v.clone() } }
+
+pub fn fact(mut h: http.HtmlBuf, name: str, words: str) {
+    kit.div(mut h, "fact small")
+    kit.elem(mut h, "span", [("class", "muted")], name)
+    kit.elem(mut h, "span", [], words)
+    kit.end(mut h)
+}
+
+priv fn World.host_threads(w: World, mut h: http.HtmlBuf, id: str) {
+    let list: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.host == id && t.room.is_empty() && !t.is_archived() { list.push(t.clone()) } })
+    list.sort_by({ a, b => if a.turn.is_empty() != b.turn.is_empty() { if a.turn.is_empty() { .Greater } else { .Less } } else { b.updated.cmp(a.updated) } })
+    kit.card(mut h, "Threads", if list.is_empty() { "No thread has its folder here." } else { "${list.len()} threads have their folder here." })
+    for i in 0..std.num.min(12u64, list.len()) {
+        let t = list[i].clone()
+        kit.div(mut h, "line work-row")
+        kit.dot(mut h, tone_of(t), word_of(t))
+        kit.elem(mut h, "a", [("class", "grow"), ("data-c", "host.thread"), ("href", "/t/${t.id}")], t.title)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// One bar for each day that was counted.
+priv fn World.host_days(w: World, mut h: http.HtmlBuf, id: str) needs { std.sys.Clock } {
+    let days = w.online_days(id)
+    if days.len() < 2 { return }
+    kit.card(mut h, "Time online", "")
+    kit.div(mut h, "load-bars small")
+    for d in days {
+        let day = std.time.format_date(w.civil("UTC", d.0 * 86_400_000).date)
+        let today = d.0 == now() / 86_400_000
+        let hours = d.1 * 5 / 60
+        load_bar(mut h, day, d.1 * 100 / 288, if today { "$hours h so far" } else { "$hours h" }, !today && d.1 < 264)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+priv fn World.host_settings(w: World, mut h: http.HtmlBuf, x: Host) {
+    let of = Whose.Host(x.id.clone())
+    let weight = w.host_weight(x.id)
+    let name = "Normal"
+    for y in WEIGHTS { if y.1 == weight { name = y.0.clone() } }
+    kit.card(mut h, "How Noe uses it", "")
+    kit.form(mut h, "host-set", "/fleet/${x.id}/save", HostFields {
+        name: x.name.clone(), icon: w.pref_or(of, "fleet.icon", "automatic"), weight: name, limit: x.limit,
+        memory: w.warn_at(x.id, "memory"), cpu: w.warn_at(x.id, "cpu"), disk: w.warn_at(x.id, "disk"), ssh: w.pref(of, "fleet.ssh"),
+    }, "Save")
+    kit.end(mut h)
+}
+
+/// Ready commands for the terminal of a person.
+priv fn World.host_commands(w: World, mut h: http.HtmlBuf, x: Host) {
+    let at = w.pref(.Host(x.id.clone()), "fleet.ssh")
+    if at.is_empty() && !x.about.addresses.is_empty() && !x.about.user.is_empty() { at = "${x.about.user}@${x.about.addresses[0]}" }
+    if at.is_empty() { return }
+    h.raw("<details class=\"card\"><summary data-c=\"host.commands\">Commands for a terminal</summary><div class=\"stack\">")
+    kit.say(mut h, "muted small", "Nobody needs them. Everything here works from this page too.")
+    {
+        let mac = x.about.os == "macos"
+        host_command_row(mut h, "Sign in there", "ssh $at")
+        host_command_row(mut h, "Look at the agent", if mac { "ssh $at tail -n 50 -f '~/.local/share/noe-agent/agent.log'" } else { "ssh $at journalctl --user -u noe-agent -n 50 -f" })
+        host_command_row(mut h, "Start the agent again", if mac { "ssh $at 'launchctl kickstart -k gui/$$(id -u)/noe.agent'" } else { "ssh $at systemctl --user restart noe-agent" })
+    }
+    h.raw("</div></details>")
+}
+
+/// A command with a button that copies it.
+pub fn host_command_row(mut h: http.HtmlBuf, name: str, command: str) {
+    kit.div(mut h, "command")
+    kit.elem(mut h, "span", [("class", "muted small")], name)
+    kit.elem(mut h, "code", [], command)
+    kit.button(mut h, "command.copy", "Copy", "files", .Icon, .Here("noe.copyCommand(el)"))
+    kit.end(mut h)
+}
+
+/// `/fleet/<server>/<verb>` for what this page changes. Nothing when the verb is another one.
+pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Change } {
+    let of = Whose.Host(id.clone())
+    let x = w.hosts.rows.get_cloned(id)?
+    match q.at(2) {
+        "save" => {
+            let f = try { HostFields.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Some(.Wrong { form: "host-set", message }) }
+            let name = f.name.trim().clone()
+            if count_chars(name) > 64 { return .Some(.Wrong { form: "host-set", message: "The name has more than 64 characters." }) }
+            if f.memory > 100 || f.cpu > 100 { return .Some(.Wrong { form: "host-set", message: "A percentage goes from 0 to 100." }) }
+            if !f.ssh.is_empty() && !is_ssh_address(f.ssh) { return .Some(.Wrong { form: "host-set", message: "Write the address as user@host." }) }
+            if f.ssh != w.pref(of, "fleet.ssh") {
+                if !w.is_owner(q.user) { return .Some(.Refused("Only the owner can change SSH addresses.")) }
+                if !w.pref(of, "fleet.tunnel").is_empty() { return .Some(.Wrong { form: "host-set", message: "Remove the SSH tunnel before changing its address." }) }
+            }
+            let _ = w.hosts.edit(id, { mut h =>
+                h.name = if name.is_empty() { machine_name(x) } else { name.clone() }
+                h.limit = std.num.min(f.limit, 1000)
+            })
+            w.set_pref(of, "fleet.icon", if f.icon == "automatic" { "" } else { f.icon })
+            for y in WEIGHTS { if y.0 == f.weight { w.set_pref(of, "fleet.weight", "${y.1}") } }
+            for k in [("memory", f.memory), ("cpu", f.cpu), ("disk", f.disk)] { w.set_pref(of, "fleet.warn.${k.0}", if k.1 == 0 { "" } else { "${k.1}" }) }
+            w.set_pref(of, "fleet.ssh", f.ssh)
+            w.judge_strain(id)
+            w.touch("fleet")
+            w.touch("host:$id")
+            w.touch("side")
+            w.dispatch()
+            .Some(.Go("/fleet/$id"))
+        }
+        "pin" => {
+            w.set_pref(of, "fleet.pin", if w.is_pinned_host(id) { "" } else { "on" })
+            w.touch("fleet")
+            w.touch("host:$id")
+            .Some(.Done)
+        }
+        "hide" => .Some(w.hide_strain(q, id))
+        "mend" => .Some(w.mend_act(q, x))
+        "ways" => .Some(w.routes_act(q, x))
+        "update" => {
+            if w.version.len() != 64 || x.version == w.version { return .Some(.Say("It has the version of this Noe.")) }
+            if w.host_work(id).0 > 0 { return .Some(.Say("Something runs there. It updates as soon as that has ended.")) }
+            w.asked_update.insert(id.clone(), now())
+            let _ = w.order(id, .Update { version: w.version.clone() })
+            w.touch("host:$id")
+            .Some(.Done)
+        }
+        _ => .None
+    }
+}
+
+/// `user@host`, `host` or a name from the settings of SSH, with nothing in it that a shell or SSH would take for more.
+pub fn is_ssh_address(text: str) -> bool {
+    if text.is_empty() || text.len() > 255 || text.starts_with("-") || text.contains("@-") { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let good = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 64 || c == 58
+        if !good { return false }
+    }
+    true
+}
+
+priv fn count_chars(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+pub fn bounded_machine(m: wire.Machine) -> wire.Machine {
+    let out = m.clone()
+    out.kind = short(m.kind, 20)
+    out.os = short(m.os, 20)
+    out.arch = short(m.arch, 20)
+    out.user = if is_ssh_address(m.user) { m.user.clone() } else { "" }
+    out.route = short(m.route, 300)
+    out.problem = short(m.problem, 300)
+    out.cores = std.num.min(m.cores, 100_000)
+    out.addresses = m.addresses.filter { a => is_ssh_address(a) }
+    out.addresses.truncate(8)
+    out.routes.truncate(8)
+    out.routes = out.routes.map { r => short(r, 300) }
+    out
+}
+
+/// The machine of a thread in the dialog with its usage.
+pub fn World.draw_thread_machine(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "thread-machine"), ("class", "stack")])
+    if w.hosts.rows.get_cloned(t.host) is .Some(x) {
+        kit.div(mut h, "line")
+        kit.icon(mut h, w.host_sign(x))
+        kit.elem(mut h, "b", [("class", "grow")], x.name)
+        kit.elem(mut h, "span", [("class", "muted small")], w.host_state(x).word())
+        kit.button(mut h, "thread.machine", "Open this server", "right", .Icon, .Go("/fleet/${x.id}"))
+        kit.end(mut h)
+        for s in w.strains_of(x.id) { kit.say(mut h, "small strain-words", "It is ${strain_words(s.kind)}. ${w.strain_about(x.id, s.kind)}") }
+        if w.online(x.id) { w.load_bars(mut h, x.id, true) }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Draws the load beside the threads of a server that somebody has open.
+pub fn World.touch_machines(mut w: World, host: str) {
+    if w.fleet.listened.contains("host:$host") { w.touch("host:$host") }
+    let open: Vec<str> = []
+    for t in w.fleet.listened.keys() { if t.starts_with("thread:") { open.push(t[7..t.len()].clone()) } }
+    for id in open { if w.threads.find(id) is .Some(t) { if t.host == host { w.touch("machine:$id") } } }
+}
+
+/// The list of servers beside a new thread. With one server there is nothing to choose.
+pub fn World.host_choice(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    let list: Vec<(str, str)> = [("", "Any server")]
+    for x in w.hosts_in_order() { if x.role == .Workers && x.machine.is_empty() { list.push((x.id.clone(), if w.online(x.id) { x.name.clone() } else { "${x.name} (${std.text.lower(w.host_state(x).word())})" })) } }
+    if list.len() > 2 { select(mut h, "composer.host", "host", "Server", list, "") }
+}

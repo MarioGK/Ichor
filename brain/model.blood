@@ -79,6 +79,8 @@ pub struct Host {
     pub moves: bool = false,
     /// The mark of the added programs that it knows, see `providers.blood`. Empty for an agent from before them.
     pub programs: str = "",
+    /// What its machine is. See `wire/machine.blood`.
+    pub about: wire.Machine = wire.Machine {},
     /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
     pub machine: str = "",
 }

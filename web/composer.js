@@ -385,15 +385,28 @@
   }
 
   // In a thread the message appears at once and the field is free for the next one. A new thread opens when it is there.
-  async function send(form, button) {
+  async function send(form, button, queue = false) {
     const area = field(form), text = area.value
     if (form.busy || length(form)) return
-    if (noe.away) return
+    if (noe.away && !queue) return
     form.elements.chips.value = JSON.stringify(recordsOf(text))
     const body = new URLSearchParams(new FormData(form, button?.form === form ? button : undefined))
     if (form.reply) body.set('text', noe.chipText(form.reply) + '\n\n' + text)
     const box = form.querySelector('#images'), files = [...box.children]
     const aside = !!form.elements.aside.value, fresh = !!form.elements.fresh.value
+    body.set('once', crypto.randomUUID())
+    function keepHere(taken) {
+      if (files.length || !text.trim() || !noe.letters?.take(form, body)) return false
+      form.taken = taken
+      form.dispatchEvent(new Event('sent'))
+      noe.unnote('failed')
+      dispatchEvent(new CustomEvent('noe-sent', { detail: { form, aside, fresh, text } }))
+      return true
+    }
+    if (queue) {
+      if (!keepHere(false)) noe.note({ id: 'failed', tone: 'bad', text: files.length ? 'Wait for a connection to send files.' : 'Could not save the message here. Your draft is still in the field.' })
+      return
+    }
     const row = form.dataset.thread ? sending(form, text) : null
     form.busy = true
     form.classList.toggle('waits', !row)
@@ -402,7 +415,7 @@
       if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
       box.replaceChildren()
     }
-    const answer = await fetch(form.dataset.post, { method: 'POST', body }).catch(() => null)
+    const answer = await fetch(form.dataset.post, { method: 'POST', body, signal: AbortSignal.timeout(30_000) }).catch(() => null)
     form.busy = false
     form.classList.remove('waits')
     way(form, '')
@@ -417,6 +430,7 @@
       return
     }
     row?.remove()
+    if (!answer && keepHere(!!row)) return
     if (row) back(form, area, text, files, answer)
     else if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is still here.' })
     if (answer) await apply(answer)
@@ -610,7 +624,7 @@
     for (const id of gone) noe.lost.add(id)
     if (gone.length) area.repaint?.()
   }
-  noe.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine }
+  noe.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine, queue: form => send(form, null, true) }
   start(byId('main'), [])
   noe.features.main.push(start)
 }

@@ -1,0 +1,178 @@
+/// How servers reach Noe over several addresses, the map of the servers, the account of a person, and the tools with which
+/// models look after servers.
+namespace journey
+
+pub fn ways_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    defer offline_patience(mut b, usual)
+    b.enter(w)?
+    let check = try ways_check(mut b, w)
+    b.end_feature(move check)
+    b.feature("Server map")
+    let map = try ways_map(mut b, w)
+    b.end_feature(move map)
+    b.feature("Account page")
+    let account = try ways_account(mut b, w)
+    b.end_feature(move account)
+    b.feature("Server routes")
+    ways_routes(mut b, mut w)?
+    ways_tools(mut b, w)?
+}
+
+priv fn ways_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Noe tries its own addresses and says what does not work")?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.click_for("ways.check", .Text("only on the machine of Noe"))?
+    b.wait_for("its address, webhooks and notifications", "(t => t.includes(${quoted(w.origin)}) && t.includes('Webhooks') && t.includes('Notifications'))(document.querySelector('#ways').innerText)")?
+    b.look("ways-check")?
+    b.proves("t3.relay.relay-status")
+
+    b.step("One address leads to all servers, from every device that is signed in")?
+    b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    let other = w.direct(by_cookie(w.cookie), .Get, "/settings/servers")?
+    if !other.text.contains("Bot server") || !other.text.contains("Work server") { fail Fault.Wrong("another client does not get the same servers") }
+    b.proves("t3.relay.account-environments")
+    // The brain has no program of a provider and no folder of a thread: everything runs on the two servers.
+    let runs = move_shell(w, w.folder, "ls brain/data")?
+    for name in ["projects", "scratch", "bots"] { if runs.split("\n").contains(name) { fail Fault.Wrong("the brain keeps a folder of threads: $runs") } }
+    b.proves("t3.environments.local-off")
+}
+
+priv fn ways_map(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The map shows Noe and its servers, and works with the keyboard")?
+    b.open("${w.origin}/settings/servers")?
+    b.click_for("fleet.view.map", .Page("view=map"))?
+    b.wait_for("a node and a line for each", "document.querySelectorAll('#fleet-map a.map-node').length === 2 && document.querySelectorAll('#fleet-map .map-wire.good').length === 2")?
+    b.look("ways-map")?
+    b.wait_for("remember the size", "(window.size = +document.querySelector('#fleet-map').style.getPropertyValue('--zoom')) > 0")?
+    b.click("map.in")?
+    b.wait_for("it is larger", "+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') > window.size")?
+    b.click("map.out")?
+    b.click("map.out")?
+    b.wait_for("it is smaller", "+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') < window.size")?
+    b.click("map.fit")?
+    b.wait_for("it fits again", "Math.abs(+document.querySelector('#fleet-map').style.getPropertyValue('--zoom') - window.size) < .001")?
+    b.fill("map.find", "work")?
+    b.wait_for("only one stays bright", "[...document.querySelectorAll('#fleet-map a.map-node')].filter(n => !n.hasAttribute('data-off')).map(n => n.querySelector('b').textContent).join() === 'Work server'")?
+    b.fill("map.find", "")?
+    b.wait_for("the focus is on a node", "(document.querySelector('#fleet-map a.map-node').focus(), document.activeElement.dataset.c === 'map.server')")?
+    b.wait_for("remember it", "!!(window.was = document.activeElement.dataset.id)")?
+    b.press(" ")?
+    b.press("ArrowDown")?
+    b.wait_for("the focus is on the other one", "document.activeElement.dataset.id !== window.was && document.activeElement.dataset.c === 'map.server'")?
+    b.press(" ")?
+    b.see("2 selected", "#map-selection")?
+    b.press("Escape")?
+    b.wait_for("the selection is empty", "!document.querySelector('.map-node[data-selected]')")?
+    b.press("Enter")?
+    b.see("Connected", "#host")?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.pick("map.server", "Work server", .Page("/fleet/ho_workers"))?
+    b.open("${w.origin}/settings/servers?view=map")?
+    b.click_for("fleet.view.list", .Gone("Arrow keys move between servers"))?
+}
+
+priv fn ways_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The page of the account: who, how, which devices and servers")?
+    open_settings(mut b, "your-account", "/settings/account")?
+    b.wait_for("the person and their way in", "(t => ['Journey', 'journey@example.com', 'TerraScale', 'Owner'].every(x => t.includes(x)))(document.querySelector('#main').innerText)")?
+    b.wait_for("the servers with a date", "document.querySelectorAll('[data-c=\"account.server\"]').length === 2 && /Heard/.test(document.querySelector('#main').innerText)")?
+    b.wait_for("the way to the password", "document.querySelector('[data-c=\"account.terrascale\"]').href.startsWith('https://terrascale.tech/')")?
+    b.look("ways-account")?
+    b.click("account.terrascale")?
+    b.click_for("account.devices", .Page("/settings/devices"))?
+    open_settings(mut b, "your-account", "/settings/account")?
+    b.pick("account.server", "Bot server", .Page("/fleet/ho_bots"))?
+    b.proves("t3.relay.account-page")
+}
+
+priv fn ways_routes(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A server knows two addresses of Noe and uses the first one that answers")?
+    let mirror = servers_mirror(mut w)?
+    let near = w.open_near()?
+    let caddy = caddy_here()
+    let port = free_port()?
+    b.open("${w.origin}/fleet")?
+    b.click_for("fleet.add", .Text("Create token"))?
+    b.fill("host.name", "Quay")?
+    b.click_for("host.save", .Text("Copy this token now"))?
+    let line = b.read("[...document.querySelectorAll('#new-token .command code')][0].textContent")?
+    b.click_for("add-host.close", .Any)?
+    let _ = move_shell(w, w.folder, "export NOE_AGENT_HOME='${w.folder}/quay' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $OLD_VERSION 2>&1")?
+    w.start_installed("${w.folder}/quay", ["NOE_RELEASES=$mirror", "NOE_CADDY=$caddy", "NOE_AGENT_PORT=$port"])?
+    b.patience_ms = 90_000
+    open_server(mut b, w, "Quay")?
+    b.wait_for("one address, in use", "document.querySelectorAll('#routes .route').length === 1 && document.querySelector('#routes').innerText.includes('In use')")?
+
+    b.step("Noe tells its other address, and the server finds it by itself")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("address.more", .Text("Links use the usual address"))?
+    b.fill("address.url", near)?
+    b.click_for("address.add", .Sends("/address/add"))?
+    open_server(mut b, w, "Quay")?
+    b.click_for("route.find", .Text(near.clone()))?
+    b.wait_for("both answer as this Noe", "[...document.querySelectorAll('#routes .route')].filter(r => r.innerText.includes('Found by itself')).length === 2")?
+    b.proves("t3.environments.route-discovery")
+    b.fill("route.url", "https://example.com")?
+    b.click_for("route.add", .Text("tries this address"))?
+    b.wait_for("a strange address does not join", "document.querySelectorAll('#routes .route').length === 2")?
+
+    b.step("Put the other address first: the server changes to it when nothing runs")?
+    b.pick("route.up", near, .Any)?
+    b.wait_for("the new order", "document.querySelector('#routes .route').innerText.includes(${quoted(near)})")?
+    b.wait_for("it is in use", "(r => r.innerText.includes(${quoted(near)}) && r.innerText.includes('In use'))(document.querySelector('#routes .route'))")?
+    b.look("ways-routes")?
+
+    b.step("That address fails: the next one takes over, and gives back later")?
+    w.stop_near()?
+    b.wait_for("the other one is in use", "(r => r.innerText.includes(${quoted(w.origin)}) && r.innerText.includes('In use'))([...document.querySelectorAll('#routes .route')][1])")?
+    b.wait_for("the server is connected", "document.querySelector('#host h3').innerText === 'Connected'")?
+    w.start_near_again()?
+    b.patience_ms = 130_000
+    b.wait_for("the better one is in use again", "(r => r.innerText.includes(${quoted(near)}) && r.innerText.includes('In use'))(document.querySelector('#routes .route'))")?
+    b.proves("t3.environments.route-failover")
+    b.click_for("route.down", .Any)?
+    b.pick("route.remove", near, .Any)?
+    b.wait_for("one is left", "document.querySelectorAll('#routes .route').length === 1")?
+    b.proves("t3.environments.routes")
+    b.proves("t3.environments.details-page")
+    b.wait_for("it is back", "document.querySelector('#host h3').innerText === 'Connected'")?
+}
+
+priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A model looks at the servers, changes one, and asks before it adds or removes")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.patience_ms = 120_000
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "This is a test of your noe tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" and threads \"less\". Afterwards write the word lantern.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    move_word(mut b, "lantern")?
+    b.wait_for("what the tools said", "(t => t.includes('CPU') && t.includes('free') && t.includes('processors'))(document.querySelector('#turns').textContent)")?
+    b.open("${w.origin}/fleet")?
+    b.see("Old quay", "#fleet")?
+    b.pick("fleet.open", "Old quay", .Page("/fleet/ho_"))?
+    b.wait_for("less often", "document.querySelector('[data-c=\"host-set.weight\"]').value === 'Less often'")?
+    b.proves("t3.environments.agent-read-machine")
+    b.proves("t3.environments.agent-set-preferences")
+
+    b.open(thread)?
+    b.fill("composer.text", "Now call add_server with name \"Pontoon\", role \"workers\" and why \"More room\". Then end your turn.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("May I add the server Pontoon", "#main")?
+    b.look("ways-ask")?
+    b.click_for("task.option", .Any)?
+    b.see("The server is in the list.", "#turns")?
+    b.open("${w.origin}/fleet")?
+    b.see("Pontoon", "#fleet")?
+    b.open(thread)?
+    move_done(mut b)?
+    b.fill("composer.text", "Now call remove_server with server \"Pontoon\" and why \"A test\". Then end your turn.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("May I remove the server Pontoon", "#main")?
+    b.click_for("task.option", .Any)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("it is gone", "document.querySelector('#fleet') && !document.querySelector('#fleet').innerText.includes('Pontoon')")?
+    b.proves("old.fleet.tools")
+}

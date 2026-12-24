@@ -482,8 +482,16 @@ they are only entries when a person wrote the message.
 - **Together.** What happens within 4 seconds becomes one notification, and so does everything in the quiet time. A
   device that was off gets one push and then asks for all of its news.
 
-The service worker (`web/sw.js`) is only registered in the installed app and where notifications are on. It keeps no
-copies: without a connection it shows a page that says so.
+The browser registers `web/sw.js` for offline reading as well as notifications. When a network request fails it can
+show a dated copy. `web/offline.js` keeps up to 80 pages, including the 30 most recent threads, and removes pages
+older than 30 days during cleanup. Settings → Devices shows their sizes and lets you clear them or turn off saving.
+Signing out or changing accounts clears the copies. A device without a connection cannot learn of remote revocation
+until it reconnects, so turn off offline reading on a shared device.
+
+`web/connection.js` reopens lost streams indefinitely, with a maximum wait of five minutes. Coming online or waking
+the browser triggers another try. While disconnected, the composer keeps unsent text in local storage, with its
+workspace and a unique message ID. The brain remembers recent IDs to prevent a lost response from sending a message
+twice. A person can edit or delete a waiting message before the browser reconnects.
 
 ## Data
 

@@ -42,7 +42,7 @@ priv fn with_other(mut b: Browser, mut w: World, mut other: World) needs { Drive
 }
 
 /// Makes a project on the page for them.
-priv fn Browser.fill_project(mut b: Browser, name: str, url: str) needs { Drive } fails { Fault } {
+pub fn Browser.fill_project(mut b: Browser, name: str, url: str) needs { Drive } fails { Fault } {
     b.click_for("project.list", .Page("/p"))?
     b.fill("project.name", name)?
     b.fill("project.url", url)?
@@ -50,7 +50,7 @@ priv fn Browser.fill_project(mut b: Browser, name: str, url: str) needs { Drive 
 }
 
 /// Makes a code on the other Noe and returns its line. The browser is there afterwards.
-priv fn noes_code(mut b: Browser, other: World, level: str) -> str needs { Drive } fails { Fault } {
+pub fn noes_code(mut b: Browser, other: World, level: str) -> str needs { Drive } fails { Fault } {
     b.cookie(other.origin, "noe_session", other.cookie)?
     b.open("${other.origin}/settings/links")?
     b.fill("links.name", "Pier")?

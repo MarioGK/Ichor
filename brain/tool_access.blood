@@ -55,7 +55,8 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" | "create_issue" | "comment_on_issue" | "set_issue_state" => source.clone()
             "device_list" | "device_open" | "device_close" | "device_screenshot" => "browser.use"
             "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
-            "manage_server" => "servers.manage"
+            "fleet_status" => "diagnostics.read"
+            "manage_server" | "set_server" | "add_server" | "remove_server" => "servers.manage"
             "forget_link" | "ask_for_link" => "access.write"
             "list_linked_noes" => "access.read"
             "manage_mcp_server" => "accounts.manage"

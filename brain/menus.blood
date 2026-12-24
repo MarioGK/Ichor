@@ -15,6 +15,7 @@ pub fn World.menu_act(mut w: World, q: Req) -> Reply needs { Change } {
         "file" => w.file_menu(q)
         "filelink" => w.file_link_menu(q)
         "link" => w.web_link_menu(q)
+        "h" => w.host_menu(q)
         _ => .None
     }
     match move html { .Some(lines) => .Draw(http.SafeHtml.into_str(move lines)), .None => .Missing }

@@ -209,7 +209,7 @@
 
   // --- Notifications of this browser ---
 
-  // The service worker is only there for notifications and for the installed app.
+  // The service worker also shows copies of pages, see `offline.js`.
   const register = () => navigator.serviceWorker.register('/web/sw.js', { scope: '/', updateViaCache: 'none' })
   const subscription = async () => (await navigator.serviceWorker.getRegistration('/'))?.pushManager.getSubscription()
   const set = (el, name, value) => { if (el.getAttribute(name) !== value) el.setAttribute(name, value) }
@@ -299,7 +299,6 @@
           await post('remove/' + await digest(sub.endpoint), {})
           await sub.unsubscribe()
         }
-        if (!installed && !localStorage.getItem('noe-keep-pulls')) await (await navigator.serviceWorker.getRegistration('/'))?.unregister()
         device = ''
       } catch (e) { say('This browser could not turn off notifications: ' + e.message) }
       finally { paint() }

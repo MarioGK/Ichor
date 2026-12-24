@@ -41,6 +41,8 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         let folder = if std.os.target() is .MacOs { folder_of(setup, place)?.path } else { "" }
         return stop_port(thread, port, folder)?
     }
+    if what is .TryRoute { url, who } { return try_route(url, who) }
+    if what is .Service { log } { return service_answer(setup, log) }
     wait_for_copy(setup, place)
     let f = folder_of(setup, place)?
     match what {

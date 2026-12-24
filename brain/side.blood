@@ -244,6 +244,8 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.div(mut h, "side-top")
     w.side_workspace(mut h, workspace)
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
+    w.side_strain(mut h, v.session)
+    w.side_joins(mut h, v.session)
     kit.div(mut h, "side-pair")
     kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks"), ("data-entry", "questions")])
     let open = w.asks_in(workspace).len()

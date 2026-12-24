@@ -1,0 +1,94 @@
+/// A machine that only SSH reaches: Noe installs its agent, asks the person what SSH asks, passes its requests on because it
+/// has no way to Noe, and later reads its log, repairs, restarts and removes it, all from the page.
+namespace journey
+
+pub fn ssh_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    defer offline_patience(mut b, usual)
+    b.step("A machine with nothing but SSH")?
+    w.start_far()?
+    w.stop_workers()?
+    w.start_workers()?
+    b.enter(w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+
+    b.step("Nobody answers what SSH asks, so it ends by itself")?
+    ssh_begin(mut b)?
+    b.see("continue connecting", "#reach-ask")?
+    b.wait_for("the fingerprint is there, and the answer may be seen", "/SHA256:/.test(document.querySelector('.reach-question').innerText) && document.querySelector('#reach-ask input').type === 'text'")?
+    b.look("ssh-fingerprint")?
+    b.patience_ms = 220_000
+    b.see("Nobody answered within three minutes.", "#reach")?
+    b.patience_ms = 60_000
+    b.click_for("reach.server", .Page("/fleet/ho_"))?
+    b.click_and_answer("mend.remove", true, .Any)?
+    b.see("Nobody answered", "body") catch { Fault.Wrong(_) => (), Fault.Missing(why) => fail Fault.Missing(why) }
+    b.open("${w.origin}/fleet")?
+
+    b.step("Add it over SSH: confirm its key, give the passphrase, and watch the steps")?
+    ssh_begin(mut b)?
+    b.see("continue connecting", "#reach-ask")?
+    b.fill("reach.answer", "yes")?
+    b.click_for("reach.send", .Sends("/answer"))?
+    b.see("Enter passphrase", "#reach-ask")?
+    b.wait_for("nobody can read along", "document.querySelector('#reach-ask input').type === 'password'")?
+    b.look("ssh-passphrase")?
+    b.fill("reach.answer", FAR_WORDS)?
+    b.click_for("reach.send", .Sends("/answer"))?
+    b.patience_ms = 180_000
+    b.see("This server passes its requests on", "#reach")?
+    b.see("It is connected", "#reach")?
+    b.look("ssh-done")?
+    b.patience_ms = 60_000
+    if !w.far_runs()? { fail Fault.Wrong("no agent runs on the far machine") }
+    if !w.places_with(FAR_WORDS)?.is_empty() { fail Fault.Wrong("the passphrase was written down in ${std.text.join(w.places_with(FAR_WORDS)?, ", ")}") }
+    if !move_shell(w, w.folder, "grep -rlF '$FAR_WORDS' workers bots far/home 2>/dev/null || true")?.is_empty() { fail Fault.Wrong("a server wrote the passphrase down") }
+    b.proves("t3.environments.ssh-prompts")
+    b.click_for("reach.server", .Page("/fleet/ho_"))?
+    b.see("Far away", "#main .bar")?
+
+    b.step("The connection comes back when it breaks")?
+    let _ = move_shell(w, w.folder, "pkill -f -- '^[^ ]*ssh .* -N -i ${w.folder}/workers/data/ssh/id_ed25519 '")?
+    b.wait_for("it is connected again", "(t => t.includes('Connected'))(document.querySelector('#host h3').innerText) && noe.connection.lost === 0")?
+    b.patience_ms = 90_000
+    b.click_for("mend.log", .Sends("/mend/log"))?
+    b.see("Connected to the brain", "#host-log")?
+    b.proves("t3.environments.add-ssh")
+
+    b.step("Its agent is gone: repair it from the page without a password")?
+    let _ = move_shell(w, w.folder, "pkill -KILL -f -- '^([^ ]*bash )?${w.folder}/far/home/[.]local/share/noe-agent/'")?
+    b.see("Repair", "#host")?
+    b.wait_for("it is away", "document.querySelector('#host h3').innerText !== 'Connected'")?
+    b.click_for("mend.log", .Page("/reach/re_"))?
+    b.see("Connected to the brain", ".reach-log")?
+    b.look("ssh-log")?
+    b.click_for("reach.back", .Page("/fleet"))?
+    b.pick("fleet.open", "Far away", .Page("/fleet/ho_"))?
+    b.click_and_answer("mend.install", true, .Page("/reach/re_"))?
+    b.see("It is connected", "#reach")?
+    if !w.far_runs()? { fail Fault.Wrong("the agent does not run again") }
+
+    b.step("Restart it and remove it")?
+    b.click_for("reach.server", .Page("/fleet/ho_"))?
+    b.click_and_answer("mend.restart", true, .Text("The agent starts again."))?
+    b.wait_for("it goes and comes back", "['Restarting', 'Reconnecting'].includes(document.querySelector('#host h3').innerText)")?
+    b.wait_for("it is there again", "document.querySelector('#host h3').innerText === 'Connected'")?
+    b.click_and_answer("mend.remove", true, .Page("/fleet"))?
+    b.wait_for("it is gone from the list", "![...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Far away'))")?
+    let end = ticks() + 30_000
+    while w.far_runs()? {
+        if ticks() > end { fail Fault.Wrong("the agent still runs on the far machine") }
+        nap(300)
+    }
+}
+
+/// Fills the dialog, with the name that the settings of SSH know.
+priv fn ssh_begin(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("fleet.ssh", .Text("Which server connects"))?
+    b.click_for("reach.known", .Any)?
+    b.wait_for("the name is in the field", "document.querySelector('[data-c=\"reach.to\"]').value === 'far'")?
+    b.fill("reach.name", "Far away")?
+    b.look("ssh-add")?
+    b.click_for("reach.save", .Page("/reach/re_"))?
+}

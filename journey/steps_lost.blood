@@ -32,21 +32,25 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if b.value("move-settings.minutes")? != "15" { fail Fault.Wrong("the time until a thread goes on is not 15 minutes at first") }
     b.fill("move-settings.minutes", "99999")?
     b.click_for("move-settings.save", .Text("Enter a number of minutes from 0 to 10000."))?
-    b.fill("move-settings.minutes", "1")?
+    b.fill("move-settings.minutes", "2")?
     b.click_for("move-settings.save", .Text("Settings saved."))?
     b.open(thread)?
+    b.patience_ms = 210_000
     if way.from == "spare" { w.stop_spare()? } else { w.stop_workers()? }
+    let lost_at = ticks()
     b.fill("composer.text", "Which secret color did I tell you? And what is the last line of pier.txt? Run nothing but cat. Answer with these two words.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("is not connected. This thread waits until it is back.", "#queue")?
     move_open_lost(mut b)?
     move_landed(mut b, 1)?
+    if ticks() < lost_at + 120_000 { fail Fault.Wrong("the thread left before its two-minute wait ended") }
     b.see("the files are those of the safe copy from", "#turns .note")?
     move_same("the work", before, move_shell(w, move_tree(w, way.to, id)?, "git status --porcelain; git log --format=%s; cat pier.txt saved.txt")?)?
     move_done(mut b)?
     let answer = std.text.lower(b.read(MOVE_ANSWER)?)
     if !answer.contains("teal") || !answer.contains("five") { fail Fault.Wrong("the model does not go on with the work. It answered $answer") }
     b.proves("old.fleet.move")
+    b.proves("old.fleet.project-copy")
 }
 
 /// The dialog tells what a person gets when the server is gone.

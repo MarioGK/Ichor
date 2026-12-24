@@ -14,6 +14,8 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("telemetry.js", files))], "")
+    // It keeps the streams open and says so when the rest does not start, so it is the first one.
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     // Nothing is painted before this ran: it puts the draft into its field and a thread at its end.
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
@@ -28,7 +30,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("devices.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("prs.js", files))], "")
     for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "phone.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
-    for name in ["permission.js", "reading.js", "pasted.js", "signins.js", "guest.js", "views.js", "copy_links.js", "sending.js", "drafts.js", "quotes.js", "composer_blocks.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["permission.js", "reading.js", "pasted.js", "signins.js", "guest.js", "views.js", "copy_links.js", "sending.js", "drafts.js", "quotes.js", "composer_blocks.js", "offline.js", "fleet.js", "map.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("pulls.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("forges.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("issues.js", files))], "")
@@ -50,6 +52,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
     for name in ["blocks.js", "files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
@@ -94,7 +97,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         ("data-side-target", w.side_open_target(q.user)),
         ("data-notify-mode", w.notify_mode(q.session)), ("data-notify-in-app", if w.notify_in_app(q.session) { "on" } else { "" }),
         ("data-signals", "{side: false}"),
-        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "look:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
+        ("data-live", live_address([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "look:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
     ]
     w.phone_body_attrs(q, mut body)
     w.limits_of(mut body, q)
@@ -145,17 +148,18 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
 /// Opens a page from code: `noe.js` changes the main part, like for a link.
 pub fn visit_code(url: str) -> str { "noe.visit(${std.json.encode(url)})" }
 
-/// Listens to topics. The mark says how far the page is drawn, so the brain sends only what the page does not have.
-priv fn listen_code(topics: Vec<str>, mark: str) -> str {
+/// The address of the stream for topics, which `connection.js` keeps open. The mark says how far the page is drawn, so the
+/// brain sends only what the page does not have.
+priv fn live_address(topics: Vec<str>, mark: str) -> str {
     let url = "/live?at=$mark"
     for t in topics { url.push("&on=$t") }
-    "@get(${std.json.encode(url)}, {openWhenHidden: true, requestCancellation: 'cleanup'})"
+    url
 }
 
 /// An element with a live connection. When it leaves the page, the connection ends.
 pub fn World.live_tag(w: World, mut h: http.HtmlBuf, id: str, topics: Vec<str>) {
     let attrs: Vec<(str, str)> = [("id", id.clone()), ("hidden", "")]
-    if !topics.is_empty() { attrs.push(("data-init", listen_code(topics, w.mark()))) }
+    if !topics.is_empty() { attrs.push(("data-live", live_address(topics, w.mark()))) }
     kit.elem(mut h, "i", attrs, "")
 }
 

@@ -43,6 +43,8 @@ pub struct Browser {
     priv allowed: u64 = 0,
     /// The current step stopped Noe on purpose, so requests that fail are no mistake.
     priv offline: bool = false,
+    /// Requests may fail, because the step took the connection away. See `Browser.cut`.
+    pub away: bool = false,
     /// Keys that are held down, as the protocol counts them.
     pub held: u64 = 0,
 
@@ -303,7 +305,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = b.open_requests.remove(p.str_or("requestId", "")?) ?? "a request"
             let why = p.str_or("errorText", "")?
             // The browser itself ends requests when it leaves a page.
-            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline {
+            if !p.bool_or("canceled", false)? && why != "net::ERR_ABORTED" && !b.offline && !b.away {
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }

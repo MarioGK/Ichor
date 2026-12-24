@@ -244,6 +244,7 @@ priv fn World.pair_use(mut w: World, code: str, name: str, agent: str, ip: str, 
     let word = w.open_session(NewSession {
         user: user.clone(), label: p.label.clone(), limited: p.kind == "device", rights: p.rights.clone(), within: p.within.clone(), only: p.only.clone(), ends: p.ends, agent: agent.clone(), ip: ip.clone(),
     })
+    w.greet_device(sha256(word))
     w.touch("links:${person_key(p.user)}")
     let q = Req { user, session: sha256(word), workspace: workspace_id(p.workspace), path: [], query: [], sent: [] }
     w.audit_note(q, if p.kind == "invite" { "Accepted an invitation" } else { "Signed in with a link" }, if p.label.is_empty() { device_name(agent) } else { p.label }, "Done", false)

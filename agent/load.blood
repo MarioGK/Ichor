@@ -39,7 +39,7 @@ priv fn load_pressure(resource: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-priv fn output(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+pub fn output(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.env = .Some(["LC_ALL=C", "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin"])

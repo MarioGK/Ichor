@@ -27,6 +27,13 @@ pub enum Do {
     StopWork { turn: str, work: str },
     /// The answer of a person to a `Said.Request`. An error means that the turn does not wait for it any more.
     Reply { turn: str, request: str, reply: Reply },
+    /// Ends the turn and every program that its thread started, at once.
+    Kill { turn: str, thread: str },
+    /// Works on another machine over SSH. Answers of the person come as `Terminal { what: Write }` with the same id.
+    Reach { id: str, work: Reach },
+    Service { what: ServiceStep },
+    /// The addresses of Noe that the service of the agent uses, the best one first.
+    Routes { urls: Vec<str> },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
     Ask { place: Place, what: Question },
     /// Open, write to, resize or close a terminal.
@@ -232,6 +239,10 @@ pub enum Question {
     Skill { url: str = "", branch: str = "", folder: str = "" },
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
+    /// The last lines of the log of the agent, or the names in the SSH settings of its user. The place does not matter.
+    Service { log: bool = true },
+    /// Whether this Noe answers at an address: `who` is what it says at `/_noe/who`. The answer is empty, or why not.
+    TryRoute { url: str, who: str },
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },
@@ -336,6 +347,11 @@ pub enum Said {
     DeviceView { view: DevicePanelView },
     /// Answer to an agent device tool call or remote source test.
     DeviceResult { result: DeviceCallResult },
+    /// The agent goes and comes back: `update` when another version is installed first, or `restart`.
+    Bye { why: str },
+    Reached { state: Reached },
+    /// Charges of other programs, from a file in `fleet-feeds`.
+    Charges { file: str, lines: Vec<FeedLine> },
 }
 
 @derive(std.Json)
@@ -355,6 +371,8 @@ pub struct Hello {
     pub moves: bool = false,
     /// The mark of the last `Do.Programs` that it has, or "none". An agent that says nothing here does not know that order.
     pub programs: str = "",
+    /// The machine that it runs on. See `machine.blood`.
+    pub about: Machine = Machine {},
 }
 
 @derive(std.Json, std.Eq)
@@ -416,6 +434,7 @@ pub struct Model {
 @derive(std.Json, std.Eq)
 pub struct Load {
     pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [],
+    pub strain: Strain = Strain {},
     /// Percentage of time some task stalled over the last ten seconds. Empty when the OS doesn't report it.
     pub cpu_pressure: str = "", pub memory_pressure: str = "", pub io_pressure: str = "",
 }

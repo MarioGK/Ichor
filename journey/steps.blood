@@ -65,6 +65,12 @@ pub fn all_parts() -> Vec<str> {
         "heard",
         "access",
         "fleet",
+        "offline",
+        "servers",
+        "ssh",
+        "watch",
+        "ways",
+        "over",
         "phone",
         "ops",
     ]
@@ -581,6 +587,36 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "fleet" => {
             b.feature("Servers and connection")
             let done = try fleet_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "over" => {
+            b.feature("A thread goes to a linked Noe")
+            let done = try over_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "servers" => {
+            b.feature("The pages of servers")
+            let done = try servers_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "ssh" => {
+            b.feature("Machines over SSH")
+            let done = try ssh_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "watch" => {
+            b.feature("What Noe says about its servers")
+            let done = try watch_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "ways" => {
+            b.feature("Ways to Noe, the map and the account")
+            let done = try ways_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "offline" => {
+            b.feature("Without a connection")
+            let done = try offline_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "phone" => {
