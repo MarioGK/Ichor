@@ -56,3 +56,16 @@ RUN set -eu; cd /tmp; arch=arm64 sum=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af
 RUN HOME=/opt/agy bash -c 'mkdir -p /opt/agy && curl -fsSL https://antigravity.google/cli/install.sh | bash' && install -m 755 "$(readlink -f /opt/agy/.local/bin/agy)" /usr/local/bin/agy
 COPY bots.sh /app/bots.sh
 CMD ["/app/bots.sh"]
+
+# A work server that can also build and test Ichor itself: Blood and a C compiler. The TerraScale server for the tests stays on the
+# machine, see ICHOR_BOTS_RUN in deploy/up.sh.
+FROM bots AS workshop
+ARG TARGETARCH=arm64
+RUN apt-get update && apt-get install -y --no-install-recommends clang lld libc6-dev jq && rm -rf /var/lib/apt/lists/*
+# Blood refuses headers that a link leads out of /usr/include, so these links become files.
+RUN find /usr/include -type l -lname '*/lib/linux/uapi/*' -exec sh -c 'for f; do cp -rL "$f" "$f.real" && rm "$f" && mv "$f.real" "$f"; done' _ {} +
+RUN set -eu; cd /tmp; arch=arm64 sum=248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90; \
+    [ "$TARGETARCH" = arm64 ] || { arch=x86_64; sum=1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8; }; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-$arch.tar.gz -o blood.tgz; \
+    echo "$sum  blood.tgz" | sha256sum -c -; mkdir /opt/blood; tar xzf blood.tgz -C /opt/blood; rm blood.tgz; ln -s /opt/blood/blood /usr/local/bin/blood; blood --version
+CMD ["/app/bots.sh"]
