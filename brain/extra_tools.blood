@@ -2,13 +2,6 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "more_tools", about: "Files, projects, servers, links, MCP, workflows and webhooks. Omit name to list, give name to see arguments, add input to run.")
-pub struct MoreTools {
-    pub name: str = "",
-    @kit.Args(about: "JSON object as text, {} for no arguments") pub input: str = "",
-}
-
-@derive(std.Json, kit.Args)
 @kit.Args(tool: "manage_project", about: "Read or change a project. A clone is prepared by a worker on first use. Remove keeps its files.")
 pub struct ManageProject {
     @kit.Args(required: true, choices: "read|create|clone|update|remove") pub action: str = "",
@@ -55,26 +48,17 @@ pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock
     w.allowed_tools(by, list)
 }
 
-pub fn World.more_tools(mut w: World, by: Caller, a: MoreTools) -> Result<str, str> needs { Change } {
-    let entries = w.extra_tools(by)
-    let names: Vec<str> = []
-    for entry in entries {
-        let name = tool_name(entry)
-        names.push(name.clone())
-        if a.name == name && a.input.is_empty() { return .Ok(entry.clone()) }
-    }
-    if a.name.is_empty() { return .Ok(std.text.join(names, ", ")) }
-    if !names.contains(a.name) { return .Err("Unavailable here. Omit name to list your tools.") }
-    if w.rule_tool(by, a.name, a.input) is .Some(done) { return done }
-    match a.name {
-        "workflow" => w.workflow_tool(by, read_args<WorkflowTool>(a.input)?)
-        "worktree" => w.worktree_tool(by, read_args<WorktreeTool>(a.input)?)
-        "prepare_attachment" => w.prepare_attachment(by, read_args<PrepareAttachment>(a.input)?)
-        "read_server" => w.tool_server(by, read_args<ReadServer>(a.input)?.server)
-        "manage_server" => w.manage_server(by, read_args<ManageServer>(a.input)?)
-        "forget_link" => w.tool_forget_link(by, read_args<ForgetLink>(a.input)?)
-        "manage_project" => w.manage_project(by, read_args<ManageProject>(a.input)?)
-        "manage_mcp_server" => w.manage_mcp_server(by, read_args<ManageMcpServer>(a.input)?)
+pub fn World.extra_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if w.rule_tool(by, name, args) is .Some(done) { return done }
+    match name {
+        "workflow" => w.workflow_tool(by, read_args<WorkflowTool>(args)?)
+        "worktree" => w.worktree_tool(by, read_args<WorktreeTool>(args)?)
+        "prepare_attachment" => w.prepare_attachment(by, read_args<PrepareAttachment>(args)?)
+        "read_server" => w.tool_server(by, read_args<ReadServer>(args)?.server)
+        "manage_server" => w.manage_server(by, read_args<ManageServer>(args)?)
+        "forget_link" => w.tool_forget_link(by, read_args<ForgetLink>(args)?)
+        "manage_project" => w.manage_project(by, read_args<ManageProject>(args)?)
+        "manage_mcp_server" => w.manage_mcp_server(by, read_args<ManageMcpServer>(args)?)
         "list_tools_and_skills" => .Ok(w.tools_as_text(by))
         _ => .Err("Unknown tool.")
     }
@@ -137,21 +121,17 @@ priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Resu
 priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) -> Result<str, str> needs { Change } {
     let here = by.thread.workspace.clone()
     let project = if a.project.is_empty() { "" } else { w.project_named(by.thread, a.project)? }
-    let old = w.connection_named(here, a.name)
+    if w.policy.denies("mcpGateway") { return .Err("MCP is disabled.") }
+    let old = w.connection_named(here, a.name, project)
     if old.is_some() && a.action == "add" { return .Err("That name is in use.") }
     if old.is_none() && a.action != "add" { return .Err("No such server.") }
-    let c = old ?? Connection { id: new_id("co"), workspace: here, created: now(), wide: project.is_empty() }
+    let c = old ?? Connection { id: new_id("co"), workspace: here, created: now(), wide: true }
     if !c.link.is_empty() || !c.proposed.is_empty() { return .Err("Linked Noes and proposals have their own settings.") }
-    if !project.is_empty() && (a.action == "remove" || a.action == "replace") && (c.wide || c.rules.len() != 1 || c.rules[0].who != project) { return .Err("This is a shared server. Disable it for the project instead.") }
     match a.action {
         "remove" => w.drop_connection(c.id)
         "enable" | "disable" => {
             let on = a.action == "enable"
-            let rules = c.rules.filter { r => r.who != project }
-            rules.push(Reach { who: project.clone(), on })
-            let _ = w.connections.edit(c.id, { mut x =>
-                if project.is_empty() { x.off = !on } else { x.rules = rules.clone() }
-            })
+            let _ = w.connections.edit(c.id, { mut x => x.off = !on })
             if on { w.test_connection(c.id) }
             w.touch_connection(c.id)
         }
@@ -160,7 +140,7 @@ priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) ->
             let vault: Vec<ConnectionVault> = []
             clean_draft(mut d, mut vault)?
             if !vault.is_empty() { return .Err("Supply credentials only by vault reference.") }
-            if !project.is_empty() { c.rules = [Reach { who: project, on: true }] }
+            d.project = project
             w.keep_connection(c, d, [])
         }
         _ => return .Err("Unknown MCP action.")

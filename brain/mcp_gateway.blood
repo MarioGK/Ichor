@@ -37,7 +37,9 @@ pub fn World.mcp_search(w: World, by: Caller, query: str) -> Result<str, str> ne
     let term = plain_text(query.trim())
     let names: Vec<str> = []
     let descriptions: Vec<str> = []
-    for entry in w.tools_for(by) {
+    let entries = w.tools_for(by)
+    entries.append_move(w.extra_tools(by))
+    for entry in entries {
         let v = std.json.Value.parse(entry) ?? continue
         let name = plain_text(jtext(v, "name"))
         if name.contains(term) { names.push(entry.clone()) }

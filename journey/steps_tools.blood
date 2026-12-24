@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let model = queue_open(mut b, w)?
+    let model = tools_open(mut b, w)?
     b.step("A person enables groups for this workspace")?
     b.open("${w.origin}/settings/list")?
     b.click("list-groups.groups")?
@@ -85,7 +85,7 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.pick("about.open", "First picker", .Page("/t/th_"))?
     let picker = b.read("location.pathname.split('/').pop()")?
     b.open("${w.origin}/t/$id")?
-    b.fill("composer.text", "Create note.txt containing the word CLEMENTINE. Use Noe more_tools with name prepare_attachment and input as JSON text with path note.txt. Use prepare_attachment again with discard set to that file id. Prepare note.txt again for real. Call message_thread with thread $picker, attachments containing only the new id, and text 'Read the attached note and reply only with ATTACHED= followed by the word in the file.' Wait for the thread with wait_for_thread and reply only SENTFILE.")?
+    b.fill("composer.text", "Create note.txt containing the word CLEMENTINE. Use Noe t3_tool_search for prepare_attachment then tool_call with name prepare_attachment and arguments as JSON text with path note.txt. Use prepare_attachment again with discard set to that file id. Prepare note.txt again for real. Call message_thread with thread $picker, attachments containing only the new id, and text 'Read the attached note and reply only with ATTACHED= followed by the word in the file.' Wait for the thread with wait_for_thread and reply only SENTFILE.")?
     b.press("Enter")?
     b.see("SENTFILE", "#turns .it .md")?
     tool_heard(mut b, "Discarded note.txt.")?
@@ -94,6 +94,16 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("note.txt", "#turns .mine")?
     b.see("ATTACHED=CLEMENTINE", "#turns .it .md")?
     b.proves("t3.tools.thread-send-files")
+}
+
+pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    if std.sys.Env.var("NOE_TOOLS_PROVIDER") != .Some("antigravity") { return queue_open(mut b, w)? }
+    b.step("Open Noe and wait for the worker to offer Antigravity")?
+    b.enter(w)?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open(w.origin)?
+    queue_until(mut b, "the low-tier model is offered", "document.querySelector('[data-c=\"composer.model\"] option[value=\"$model\"]:enabled') !== null")?
+    model
 }
 
 priv fn tool_heard(mut b: Browser, text: str) needs { Drive } fails { Fault } {

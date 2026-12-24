@@ -31,7 +31,7 @@ pub struct ReadPeer {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "message_thread", about: "Writes to another conversation of this workspace.")
 pub struct MessagePeer {
-    @kit.Args(about: "Up to eight attachment ids. Use more_tools with prepare_attachment for a local file.") pub attachments: Vec<str> = [],
+    @kit.Args(about: "Up to eight attachment ids. Find prepare_attachment with t3_tool_search for local files.") pub attachments: Vec<str> = [],
     @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
     @kit.Args(required: true) pub text: str = "",
     @kit.Args(about: "What happens when it works right now. auto and steer: the running model reads it before its next step. queue: it waits for the end. restart: the running turn stops and it starts with this. fresh: like queue, and the model forgets the conversation before.", choices: "auto|queue|steer|restart|fresh") pub mode: str = "",

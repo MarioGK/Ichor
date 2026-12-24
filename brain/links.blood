@@ -486,7 +486,8 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [], l.name)
         let left = l.seen + LINK_DAYS * 86_400_000
-        kit.say(mut h, "muted small", "${host_of_url(l.url)} · ${link_level_name(l.level)} · ${if l.over { l.error.clone() } else if !l.error.is_empty() { l.error.clone() } else { "ends after 30 days without use, in ${if left > at { (left - at) / 86_400_000 } else { 0 }} days" }}")
+        let days = if left > at { 1 + (left - at - 1) / 86_400_000 } else { 0 }
+        kit.say(mut h, "muted small", "${host_of_url(l.url)} · ${link_level_name(l.level)} · ${if l.over { l.error.clone() } else if !l.error.is_empty() { l.error.clone() } else { "ends after 30 days without use, in $days days" }}")
         kit.end(mut h)
         if !l.over { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
         kit.button(mut h, "links.forget", "Forget", "", .Ghost, .Sure { url: "/settings/links/forget/${l.id}", question: "End the link to ${l.name}?" })

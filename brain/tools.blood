@@ -44,13 +44,12 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
     if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
     list.append_move(w.thread_tool_entries(by))
-    if !w.extra_tools(by).is_empty() { list.push(MoreTools.entry()) }
     w.allowed_tools(by, list)
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
-    if name == "more_tools" { return w.more_tools(by, read_args<MoreTools>(args)?) }
+    if w.extra_tools(by).any({ entry => tool_name(entry) == name }) { return w.extra_tool(by, name, args) }
     if w.thread_tool(by, name, args) is .Some(done) { return done }
     if w.care_tool(by, name, args) is .Some(done) { return done }
     if w.room_tool(by, name, args) is .Some(done) { return done }
@@ -158,7 +157,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         call.args = a.arguments.clone()
     }
     // Check the actual tool after unwrapping a search result, including stale lists and guessed names.
-    if call.name != "t3_tool_search" && !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) {
+    if call.name != "t3_tool_search" && !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) && !w.extra_tools(by).any({ entry => tool_name(entry) == call.name }) {
         return http.Response.json(200, wire.Called { text: "This tool is unavailable in this turn.", failed: true })
     }
     if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }
