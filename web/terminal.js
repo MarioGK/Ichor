@@ -85,6 +85,7 @@
   function size(t) {
     if (t.closing) return
     if (shown(t) && !t.looked) return begin(t)
+    alignCursor(t)
     if (!shown(t) || !mine(t) || consoleOf(t).classList.contains('ended')) return
     const m = measure(t), key = `${m.cols}x${m.rows}`
     if (key === t.sized) return
@@ -133,6 +134,8 @@
     const s = t.screen, under = s.scrollHeight - s.scrollTop
     for (const step of [...feed.children]) {
       step.remove()
+      if (t.ended && !step.dataset.ended) continue
+      t.ended = !!step.dataset.ended
       const [lines, now] = step.children, from = Number(step.dataset.from), end = Number(step.dataset.end)
       t.mouse = !!step.dataset.mouse
       t.full = !!step.dataset.full
@@ -186,7 +189,22 @@
     for (const line of have.slice(next.length)) line.remove()
     t.rows.length = next.length
     t.cursor = cursor
-    if (cursor) t.now.append(cursor)
+    if (cursor) {
+      t.now.append(cursor)
+      alignCursor(t)
+    }
+  }
+
+  // On systems without a fixed-width font even `monospace` can be proportional.
+  // For ordinary text use the same character boundaries that a click sees.
+  function alignCursor(t) {
+    const cursor = t.cursor
+    if (!cursor || !shown(t)) return
+    const line = t.now.children[Number(cursor.style.getPropertyValue('--row'))]
+    const col = Number(cursor.style.getPropertyValue('--col'))
+    if (!line || !col || col > line.textContent.length || /[^ -~\u00a0]/.test(line.textContent)) return
+    const before = rangeIn(line, 0, col).getBoundingClientRect()
+    cursor.style.left = `${before.width / (cursor.currentCSSZoom || 1)}px`
   }
 
   function latest(t) {
@@ -626,9 +644,9 @@
     if (document.hidden) return
     for (const t of all()) {
       if (!shown(t) || consoleOf(t)?.querySelector('.term-lost')) continue
-      // A phone can subscribe after the first frame was sent. Ask for a
-      // complete screen until one arrives, then use the regular keepalive.
-      if (t.end < 0) look(t, { first: 1 })
+      // A subscription can miss the first frame, or get a blank first frame
+      // and miss the last one when a short action finishes during a redraw.
+      if (t.end < 0 || (!t.ended && consoleOf(t).classList.contains('ended'))) look(t, { first: 1 })
       else if (Date.now() - (t.looked || 0) > LOOK_MS) look(t)
     }
   }, 5000)

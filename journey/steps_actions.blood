@@ -151,6 +151,8 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.step("An action opens its page when it starts")?
     let port = free_port()?
     b.open("${w.origin}/p/$project/actions")?
+    // The previous feature may have stopped while editing the project's overrides.
+    if b.controls()?.contains("action.shared") { b.click_and_answer("action.shared", true, .Text("These are the actions for all projects."))? }
     if b.controls()?.contains("action.own") { b.click_for("action.own", .Text("This project has its own actions."))? }
     // It takes a moment, as a real dev server does.
     new_action(mut b, "Serve", "sleep 2; exec $python ${w.folder}/dock.py $port")?

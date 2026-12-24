@@ -369,6 +369,7 @@ priv fn shell_frame(view: wire.ShellView) -> http.SseFrame {
     let h = http.HtmlBuf.with_capacity(view.html.len() + view.lines.len() + 512)
     kit.open(mut h, "div", [
         ("data-from", "${view.from}"), ("data-end", "${view.end}"), ("data-reset", if view.reset { "1" } else { "" }),
+        ("data-ended", if view.state.ended { "1" } else { "" }),
         ("data-mouse", if view.mouse { "1" } else { "" }), ("data-full", if view.full { "1" } else { "" }), ("data-paste", if view.paste { "1" } else { "" }),
     ])
     kit.div(mut h, "")
