@@ -435,7 +435,10 @@ priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { F
     nap(6_000)
     b.open("about:blank")?
     w.stop_workers()?
-    let _ = run_here("pkill -9 -f 'hold --folder ${w.folder}/workers' || true")?
+    let kill = std.sys.command("pkill")
+    kill.args = ["-9", "-f", "--", "noe-agent hold --folder ${w.folder}/workers/data/terminals/"]
+    let stopped = std.sys.Process.run_status(kill) catch { _ => fail Fault.Wrong("Could not stop the temporary terminal holder") }
+    if !(stopped.status is .Code(0)) { fail Fault.Wrong("The terminal holder was not running") }
     w.start_workers()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?

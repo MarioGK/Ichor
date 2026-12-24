@@ -3,7 +3,9 @@
 (() => {
   const key = 'noe.frontend'
   const tokens = new Set(['--bg', '--side-bg', '--card', '--raised', '--active', '--line', '--line-strong', '--line-hover', '--line-bright', '--text', '--soft', '--muted', '--faint', '--accent', '--accent-ink', '--accent-hover'])
-  const sizes = new Set(['gap', 'padding', 'border-radius', 'font-size', 'line-height'])
+  // CSSOM expands shorthands before the allowlist is applied.
+  const sizes = new Set(['row-gap', 'column-gap', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'font-size', 'line-height'])
   const layer = document.createElement('style')
   const status = message => {
     const label = document.querySelector('#ops-frontend [role=status]')

@@ -8,7 +8,8 @@ pub fn ops_service(crew: Crew, action: str) -> str needs { std.sys.Fs, std.sys.E
     let mode = std.sys.Env.var("NOE_SERVICE_MODE") ?? ""
     let turns = crew.turns.names().len()
     let terminals = crew.terminals.names().len()
-    let details = "Running ${crew.setup.version} · $turns turns · $terminals terminals"
+    let pid = std.num.parse_u64(std.sys.Fs.read_link("/proc/self") ?? "") ?? 0
+    let details = "Running ${crew.setup.version} · PID $pid · $turns turns · $terminals terminals"
     let managed = !home.is_empty() && (mode == "systemd" || mode == "offline") && crew.setup.update_file == "$root/update" && crew.setup.data == "$root/data" && (std.sys.Fs.resolve("$root/service") ?? "") == "$root/service"
     if !managed {
         if action == "status" { return "$details. Standalone or externally supervised. The user service is unavailable here." }

@@ -18,6 +18,10 @@ pub fn World.ops_service_page(w: World, host: str) -> Option<Page> needs { std.s
         if !a.error.is_empty() { kit.say(mut h, "notice", a.error) }
         if !a.text.is_empty() { kit.say(mut h, "ops-wrap", a.text) }
         kit.div(mut h, "ops-actions")
+        if a.text.contains("Startup failed.") || a.text.contains("Download failed.") {
+            kit.button(mut h, "service.copy", "Copy details", "", .Plain, .Here("noe.copyService()"))
+            kit.button(mut h, "service.updates", "Review updates", "", .Plain, .Go("/settings/updates"))
+        }
         kit.button(mut h, "service.status", "Check service", "", .Plain, .Post("/settings/service/$host/status"))
         if a.text.starts_with("Managed agent · ") && !w.runs_on(host) {
             for (action, title, note) in [

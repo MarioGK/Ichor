@@ -66,8 +66,9 @@ run_agent() {
     cd "$root"
     NOE_BRAIN=$(cat brain)
     export NOE_UPDATE_FILE="$root/update"
-    export NOE_SERVICE_MODE=systemd
-    if $offline; then export NOE_SERVICE_MODE=offline; fi
+    export NOE_SERVICE_MODE=external
+    if $offline; then export NOE_SERVICE_MODE=offline
+    elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export NOE_SERVICE_MODE=systemd; fi
     if [[ $NOE_BRAIN == https://* ]]; then
         "$root/caddy" run --config "$root/Caddyfile" &
         proxy=$!
@@ -88,11 +89,18 @@ run_agent() {
         fi
         if [[ $next != "$current" ]]; then
             # A subshell with its own errexit must fail closed on download errors.
-            set +e
-            download "$next"
-            status=$?
-            set -e
+            status=0
+            if $offline; then
+                # The image builder can stage a local executable without a network.
+                [[ $next =~ ^[a-f0-9]{64}$ && -x $root/$next && ! -L $root/$next ]] || status=1
+            else
+                set +e
+                download "$next"
+                status=$?
+                set -e
+            fi
             if (( status )); then
+                echo 'Download failed. Previous version kept.' > update-result
                 echo 'Update failed. Keeping the installed agent.' >&2
                 next=$current
             fi
@@ -103,17 +111,33 @@ run_agent() {
     child=$!
     trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" || true; exit 0' TERM INT
     if [[ $next != "$current" ]]; then
-        sleep 10
+        for ((n=0; n<10; n++)); do
+            sleep 1
+            if ! kill -0 "$child" 2>/dev/null; then break; fi
+        done
         if ! kill -0 "$child" 2>/dev/null; then
             echo 'New agent exited during startup. Restoring previous version.' >&2
-            exit 1
+            echo 'Startup failed. Restored previous version.' > update-result
+            wait "$child" || true
+            export NOE_VERSION="$current"
+            "$root/$current" run --brain "$NOE_BRAIN" --token-file "$root/token" --data "$root/data" &
+            child=$!
+        else
+            activate "$next"
+            echo 'Update installed.' > update-result
+            rm -f -- "$root/$current"
         fi
-        activate "$next"
-        rm -f -- "$root/$current"
     fi
-    if [[ -n ${proxy:-} ]]; then
+    if $offline || [[ -n ${proxy:-} ]]; then
         while kill -0 "$child" 2>/dev/null; do
-            if ! kill -0 "$proxy" 2>/dev/null; then
+            if $offline && [[ -f restart ]]; then
+                rm -- restart
+                kill -TERM "$child" || true
+                wait "$child" || true
+                if [[ -n ${proxy:-} ]]; then kill "$proxy" || true; wait "$proxy" || true; fi
+                exec bash "$root/service" --offline --run
+            fi
+            if [[ -n ${proxy:-} ]] && ! kill -0 "$proxy" 2>/dev/null; then
                 kill -TERM "$child" || true
                 break
             fi
@@ -176,6 +200,11 @@ service_status() {
         fi
     fi
     [[ ! -s $root/update ]] || echo 'restart-pending: restart when no work is running.'
+    if [[ -f $root/update-result ]]; then
+        case $(head -c 80 "$root/update-result") in
+            'Startup failed. Restored previous version.'|'Download failed. Previous version kept.'|'Update installed.') head -c 80 "$root/update-result" ;;
+        esac
+    fi
     printf 'Installed: %s · Running: %s · Version: %s\nLog: user journal / noe-agent.service\n' "$installed" "$running" "$version"
 }
 
@@ -190,7 +219,7 @@ remove_service() {
         for artifact in "$root"/*; do
             if [[ ${artifact##*/} =~ ^[a-f0-9]{64}$ && -f $artifact ]]; then rm -- "$artifact"; fi
         done
-        rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/Caddyfile" "$root/token" "$root/brain"
+        rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
     fi
     if ! $offline; then
         systemctl --user --no-block stop noe-agent.service
@@ -205,7 +234,10 @@ if [[ ${1:-} == --service ]]; then
     case ${2:-} in
         status) service_status ;;
         repair) [[ -x $root/service && -s $root/current ]] || exit 1; install_unit ;;
-        restart) own_service; if $offline; then exit 1; fi; systemctl --user --no-block restart noe-agent.service ;;
+        restart)
+            own_service
+            [[ -s $unit && -x $root/service ]] || exit 1
+            if $offline; then touch "$root/restart"; else systemctl --user --no-block restart noe-agent.service; fi ;;
         remove|uninstall) remove_service "$2" ;;
         *) echo 'Choose status, repair, restart, remove or uninstall.' >&2; exit 1 ;;
     esac

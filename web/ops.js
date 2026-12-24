@@ -99,6 +99,13 @@ document.addEventListener('input', e => {
   document.getElementById('ops-empty').hidden = rows.some(r => !r.hidden)
 })
 
+noe.copyService = async () => {
+  const details = document.querySelector('#main .card .ops-wrap')
+  if (!details) return
+  try { await navigator.clipboard.writeText(details.innerText); noe.say('Service details copied.') }
+  catch { noe.say('Select the service details to copy them.') }
+}
+
 noe.checkRelease = async () => {
   const status = document.getElementById('ops-release')
   status.textContent = 'Checking the release folder…'

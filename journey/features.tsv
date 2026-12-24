@@ -508,7 +508,7 @@ t3.attach.remove-ask	open	Ask before a referenced file goes	Removing a picture o
 t3.attach.resize	open	Large pictures are made smaller	Pictures are scaled to 2000 px on the long side and compressed until they fit. A setting keeps the original up to 10 MB.
 t3.attach.thumbnails	open	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
 t3.attach.video	open	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
-t3.backup.copy	open	Copy of all data	By hand: stop the server and copy ~/.t3/userdata. No whole export exists.
+t3.backup.copy	proven	Copy of all data	By hand: stop the server and copy ~/.t3/userdata. No whole export exists.
 t3.backup.import-old	open	Take over data of an older version	At the first start threads, messages, attachments and settings of the older version are copied, with progress in a toast; the old database stays.
 t3.backup.local-storage-merge	open	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
 t3.branches.create	open	Create a branch	Typing a new name in the list offers to create it and switch to it.
@@ -1465,14 +1465,14 @@ t3.secrets.request-fields	open	Several values in one card	Up to 8 named fields, 
 t3.secrets.request-in-turn	open	Use the secret in the same turn	The agent waits for the card and goes on in the same turn, with a one-use reference for a T3 tool or a private file for a command (deleted after 24 hours).
 t3.secrets.slash-secret	open	Add a secret from the composer	/secret opens a dialog with name and value; a chip in the message stands for it.
 t3.service.background-profile	open	How much runs in the background	Balanced, Performance or Battery saver: Git fetch every 30, 15 or 0 s, provider check every 5, 1 or 15 minutes, pause when locked, on low power or battery; or each value by hand; pauses when no client is active.
-t3.service.env	open	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
+t3.service.env	proven	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
 t3.service.install	open	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
 t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	open	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
 t3.service.restart	open	Restart the service	t3 service restart, says what runs before it.
 t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
 t3.service.status	open	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
-t3.service.uninstall	open	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
+t3.service.uninstall	proven	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
 t3.settings.about	proven	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
 t3.settings.base-directory	open	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
 t3.settings.client-sync	open	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
@@ -1481,9 +1481,9 @@ t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default o
 t3.settings.confirm-terminal	proven	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
 t3.settings.confirm-unpin	proven	Ask before unpinning	Switch, default off.
 t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
-t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
+t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	open	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
-t3.settings.labs	open	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
+t3.settings.labs	proven	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	open	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	open	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.

@@ -46,6 +46,37 @@ pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("Log: user journal / noe-agent.service")?
     b.look("user-service")?
     b.click_and_answer("service.restart", false, .Any)?
+    b.step("Restart a managed agent with a damaged staged release and return to the working version")?
+    let old = b.read("document.querySelector('#main .card .ops-wrap').innerText.match(/PID (\\d+)/)[1]")?
+    let service_page = b.where()?
+    let broken = brain.random_hex(32)
+    let stage = std.sys.command("bash")
+    stage.cwd = root.clone()
+    stage.args = ["-ec", "head -c 64 $version > $broken; chmod 700 $broken"]
+    let out = std.sys.Process.run_status(stage) catch { _ => fail Fault.Wrong("Cannot prepare a damaged local release") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("Could not truncate the staged executable") }
+    std.sys.write_text("$root/update", broken) catch { _ => fail Fault.Wrong("Cannot stage the damaged release") }
+    b.click_for("service.status", .Text("restart-pending"))?
+    b.see("0 turns · 0 terminals")?
+    b.click_and_answer("service.restart", true, .Sends("/restart"))?
+    let end = ticks() + 30_000
+    while (std.sys.Fs.exists("/proc/$old") ?? true) || !(std.sys.Fs.exists("$root/update-result") ?? false) {
+        if ticks() > end { fail Fault.Wrong("The installed supervisor did not restart the worker") }
+        nap(100)
+    }
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("the original agent reconnected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$version') && e.querySelector('[title=Connected]'))")?
+    b.open(service_page)?
+    b.click_for("service.status", .Text("Startup failed. Restored previous version."))?
+    b.see("Running $version")?
+    b.gone("PID $old ·")?
+    b.proves("t3.service.restart")
+    b.click_for("service.copy", .Text("Service details copied."))?
+    let details = b.read("navigator.clipboard.readText()")?
+    if details.contains(token) || !details.contains("Startup failed") || !details.contains(version) || (std.sys.Fs.read_text("$root/current") ?? "").trim() != version { fail Fault.Wrong("The recovery report or the restored version is incorrect") }
+    b.click_for("service.updates", .Page("/settings/updates"))?
+    b.pick("updates.service", "Service test", .Page("/settings/service/"))?
+    b.proves("t3.update.recovery")
     b.step("Remove only the service, repair it and keep environment settings and agent data through uninstall")?
     b.click_and_answer("service.remove", true, .Text("Service operation accepted: remove"))?
     if (std.sys.Fs.exists(unit) ?? true) || !(std.sys.Fs.exists("$root/service") ?? false) { fail Fault.Wrong("Service removal did not keep the launcher") }
