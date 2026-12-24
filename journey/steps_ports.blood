@@ -213,10 +213,12 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     b.look("ports-page")?
     b.click_for("port.copy", .Text("Copied the address."))?
     b.fill("ports.port", "9")?
-    b.click_for("ports.add", .Text("9-${w.shell_id.replace("th_", "")}."))?
+    // A running server can also have a port ending in 9. Wait for the full new address.
+    let name = "9-${w.shell_id.replace("th_", "")}"
+    b.click_for("ports.add", .Text(w.ports.replace("*", name)))?
     // Nothing listens there, and the page says so.
     b.allow_status(502)
-    let link = b.read("document.querySelector('.port-row [data-c=\"port.address\"][href^=\"/port/9-\"]').href")?
+    let link = b.read("document.querySelector('.port-row [data-c=\"port.address\"][href=\"/port/$name\"]').href")?
     b.open(link)?
     b.see("Nothing listens on port 9")?
     b.step("Stop forwarding, for one port and for a server")?
