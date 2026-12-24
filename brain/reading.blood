@@ -50,7 +50,7 @@ pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
     let state = if t.turn.is_empty() { "" } else { "working" }
     if !w.asks_here(t.id).is_empty() { state = "input" }
     let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
-    kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project)])
+    kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project), ("data-plan", if w.plans(t) { "on" } else { "off" })])
     kit.close(mut h, "span")
 }
 

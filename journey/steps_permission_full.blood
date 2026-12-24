@@ -66,9 +66,13 @@ pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { 
 pub fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A helper of the provider works without asking, and its work can be read")?
     begin(mut b, w, "Use the Agent tool once, not in the background, with the subagent_type general-purpose and the description Folder maker. Give it exactly this task: run the command mkdir helper_folder with the Bash tool, then reply done. Then reply only with the word finished.")?
-    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    asked_long(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && ${model_says("/finished/i")}")?
     b.wait_for("nobody was asked", NOBODY_ASKED)?
     b.pick("about.open", "Folder maker", .Page("/t/th_he"))?
+    if b.read("String(!!document.querySelector('[data-c=\"turn.work\"]'))")? != "true" {
+        let there = b.read("(r => { r.open('GET', location.pathname, false); r.send(); const page = new DOMParser().parseFromString(r.responseText, 'text/html'); return page.querySelector('#turns').outerHTML.slice(0, 1500) })(new XMLHttpRequest())")?
+        fail Fault.Wrong("The page does not show the work. The server sends: $there")
+    }
     open_work(mut b)?
     b.see("mkdir helper_folder", "item.command")?
     b.see("takes no messages", "#read-only")?
@@ -109,6 +113,7 @@ pub fn permission_file_limit(mut b: Browser, w: World) needs { Drive } fails { F
     }
     begin(mut b, w, "Call AskUserQuestion exactly once with two questions. First: header Map, question Which map?, options Old and New. Second: header Key, question Which key?, options Small and Big. I may answer with attached files. Then count how many different files my answers name, read none of them, and reply only with that number.")?
     asked_long(mut b, "the questions", "document.querySelector('form.questions')")?
+    b.wait_for("nothing moves any more", "(top => new Promise(done => { const was = top(); setTimeout(() => done(was === top()), 700) }))(() => document.querySelector('[data-c=\"question.attach\"]').getBoundingClientRect().top)")?
     b.attach("question.attach", many.slice(0, 99))?
     let usual = b.patience_ms
     b.patience_ms = ASK_MS

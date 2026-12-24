@@ -62,6 +62,17 @@
   }
   document.addEventListener('change', e => { if (e.target.form?.id === 'composer') plans(e.target.form) })
 
+  // "Implement" ends the plan of an open thread, and the composer is never drawn again. So the switch follows the thread.
+  let planned = ''
+  function follow() {
+    const state = document.getElementById('thread-state')?.dataset.plan
+    if (!state) return
+    const now = location.pathname + ' ' + state, before = planned
+    planned = now
+    const box = document.querySelector('#composer [name=plan]')
+    if (box && now !== before && before.startsWith(location.pathname + ' ')) box.checked = state === 'on'
+  }
+
   // Files of an answer go to the server at once, each question with its own.
   const MOST = 100
   async function attach(box, files) {
@@ -123,13 +134,14 @@
   }, true)
 
   function ready() {
+    follow()
     for (const form of forms()) if (form.dataset.at == null) show(form, 0)
   }
   const watch = new MutationObserver(ready)
   function begin(root, later) {
     plans(root.querySelector('#composer'))
     ready()
-    watch.observe(root, { childList: true, subtree: true })
+    watch.observe(root, { childList: true, subtree: true, attributeFilter: ['data-plan'] })
     later?.push(() => watch.disconnect())
   }
   ichor.features.main.push(begin)

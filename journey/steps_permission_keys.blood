@@ -40,8 +40,8 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_and_answer("pasted.plain", true, .Any)?
     b.wait_for("nothing waits any more, and this one is in the text", "!document.querySelector('.pasted-keys') && ${message_has("ghp_")}")?
     b.fill("composer.text", "")?
-    b.wait_for("paste as plain text", "(() => { const area = document.querySelector('#composer [name=text]'); area.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, shiftKey: true, bubbles: true })); return true })()")?
-    paste_words(mut b, third)?
+    // The keys and the paste belong together. On a busy server the page would not count them as one after two calls.
+    b.wait_for("paste as plain text", "((area, data) => { data.setData('text/plain', '$third'); area.focus(); area.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, shiftKey: true, bubbles: true })); area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true })(document.querySelector('#composer [name=text]'), new DataTransfer())")?
     b.wait_for("plain paste skips the chips", "${message_has(third)} && !document.querySelector('.pasted-keys')")?
     b.fill("composer.text", "")?
     paste_words(mut b, "NEW_KEY=$second\nLAST_KEY=$third")?

@@ -341,7 +341,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.open(thread)?
     b.fill("composer.text", "sk-ant-api03-abcdefghijklmnopqrstuvwx")?
     b.wait_for("address, server and key are hidden", "['anna@example.com', '10.20.30.40', 'sk-ant-api03-abcdefghijklmnopqrstuvwx'].every(x => $hidden.some(y => y.includes(x)))")?
-    b.wait_for("the text itself is the same", "document.querySelector('.mine').innerText.includes('anna@example.com') && document.querySelector('#composer [name=text]').value.startsWith('sk-ant')")?
+    b.wait_for("the text itself is the same", "[...document.querySelectorAll('.mine')].some(e => e.innerText.includes('anna@example.com')) && document.querySelector('#composer [name=text]').value.startsWith('sk-ant')")?
     let _ = b.shot("broadcast")?
     b.proves("t3.access.broadcast")
     b.fill("composer.text", "")?
@@ -363,7 +363,7 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     let short_one = b.where()?
 
     b.step("The model asks for three values in one card")?
-    begin(mut b, w, "Call the tool request_secret of the server ichor with the label Login of the test server, the reason To sign in there, the url http://login.test/new, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
+    begin(mut b, w, "Call the tool request_secret of the server ichor with the label Login of the test server, the reason To sign in there, the url http://login.test/new, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; ls P\nThen reply only with the word entered.")?
     asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.save\"]')")?
     b.wait_for("label, reason, link, fields and the longest time", "(t => ['Login of the test server', 'To sign in there', 'http://login.test/new', 'Email address', 'Code (optional)', 'It waits 60 minutes.'].every(x => t.includes(x)))(document.querySelector('#asks').innerText) && document.querySelector('[data-c=\"give.link\"]').href === 'http://login.test/new'")?
     b.look("secret-request")?

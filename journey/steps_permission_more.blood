@@ -76,7 +76,7 @@ pub fn permission_answers(mut b: Browser, w: World) needs { Drive } fails { Faul
 }
 
 pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("What waits is counted at its project, and can be answered in the list")?
+    b.step("The menu says that something waits, and it can be answered in the list")?
     let news = watch_outside(w, "thread.needs_input")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Hedge")?
@@ -100,10 +100,10 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
 pub fn permission_routine_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A routine only plans")?
     let model = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Plan the week")?
     b.fill("routines.instructions", "Plan how to add the file week.txt with the text hi. Look at nothing first. The plan has the heading Add the week and two short steps. Present it with ExitPlanMode.")?
-    b.choose("routines.model", model)?
     b.choose("routines.repeat", "never")?
     b.click("routines.plan")?
     b.click_for("routines.save", .Page("/routines/ro_"))?
