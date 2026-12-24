@@ -400,7 +400,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let another = "${w.folder}/code/by-model-new/nested"
     px_say(mut b, model, "$only Call project_create with title Rudder, folder $another, create_folder true, tracked [${w.folder}/code/lib], model $model and scripts JSON with action Steer running echo steering. Then project_read for Rudder. Reply only READRUDDER.", "READRUDDER")?
     open_work(mut b)?
-    for text in [another, "Steer: echo steering", "Tracked folder: ${w.folder}/code/lib", "project.model = $model"] {
+    for text in [another.clone(), "Steer: echo steering", "Tracked folder: ${w.folder}/code/lib", "project.model = $model"] {
         b.wait_for("the new project to include $text", "[...document.querySelectorAll('#turns > .turn:last-of-type details pre')].some(e=>e.textContent.includes('Actions:')&&e.textContent.includes(${quoted(text)}))")?
     }
     let _ = px_sh(w, "test -d '$another'; test ! -e '$another/.git'")?
