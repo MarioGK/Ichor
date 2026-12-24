@@ -80,13 +80,8 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = px_sh(w, "cat '$root/engine/loose.txt' '$root/web/README.md' | cmp - '$root/seen.txt'")?
     let both = "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('engine (primary)') && e.textContent.includes('web') && e.textContent.includes('file://$code/boat') && e.textContent.includes('$code/engine'))"
     b.wait_for("both checkouts in the worker's tool result", both)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Dockmaster")?
-    b.fill("bot-new.purpose", "Answer short questions about repositories.")?
-    let bot = px_offered(mut b, w, true)?
-    if b.value("bot-new.model")? != bot { b.choose("bot-new.model", bot)? }
-    if b.value("bot-new.model")? != bot { fail Fault.Missing("The approved bot model is unavailable.") }
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let bot = px_offered(mut b, w)?
+    let _ = b.call_god(w, "Dockmaster", "Answer short questions about repositories.", bot)?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = usual }

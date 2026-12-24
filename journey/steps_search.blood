@@ -273,11 +273,7 @@ priv fn turn_tokens(mut b: Browser, turn: u64) -> u64 needs { Drive } fails { Fa
 
 priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A bot searches its own threads and reads around the place")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Pilot")?
-    b.fill("bot-new.purpose", "Answers for a test. It keeps every answer to one sentence.")?
-    b.choose("bot-new.model", "claude/$model")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let _ = b.call_god(w, "Pilot", "Answers for a test. It keeps every answer to one sentence.", "claude/$model")?
     b.gone("Stop", "#head")?
     b.fill("composer.text", "Call search_threads with the text \"one real task\" and the author noe. Then call read_thread with the thread of the first result and `around` set to its message. Then reply only with the word Moored. When a tool is not listed, find it with t3_tool_search and run it with tool_call.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -294,7 +290,7 @@ priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.open(here)?
 
     b.step("The page of a bot shows what it used, and the search finds only its threads")?
-    b.pick("side.bot", "Pilot", .Page("/b/bo_"))?
+    b.open(w.god_page("Pilot")?)?
     b.see("turns · ", ".cost-line")?
     b.open("${w.origin}/search?q=lantern")?
     b.see("Lantern", "#hits")?

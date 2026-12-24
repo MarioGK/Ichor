@@ -186,17 +186,12 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
     has_value(mut b, "settings.model", model)?
 
     b.step("Make a bot and stop its first turn")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Cup")?
-    b.fill("bot-new.purpose", "Keep short notes about drinks.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.click("thread.stop")?
+    let _ = b.call_god(w, "Cup", "Keep short notes about drinks.", model)?
     wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 
     // A new conversation, because the program of a stopped one may not have kept it.
     b.step("Give it tools to use, and write down how it tidies up")?
-    b.pick("side.bot", "Cup", .Page("/b/bo_"))?
+    b.open(w.god_page("Cup")?)?
     let cup = b.where()?
     b.choose("bot.where", "new")?
     b.fill("bot.text", ORDERS)?

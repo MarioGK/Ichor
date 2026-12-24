@@ -30,11 +30,7 @@ priv fn board_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     quest_model_only(mut b, w, model)?
     b.step("Create a workspace God with $model")?
     workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Orchard")?
-    b.fill("bot-new.purpose", "Use $model for every Party role. Use only scratch worktrees. Keep answers short.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    let home = b.where()?
+    let home = b.call_god(w, "Orchard", "Use $model for every Party role. Use only scratch worktrees. Keep answers short.")?
     let id = home.split("/t/")[1].split("?")[0].clone()
     queue_quiet(mut b)?
     board_provider(w, id)?

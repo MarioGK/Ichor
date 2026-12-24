@@ -198,10 +198,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
             b.click_for("accounts.own", .Text("Do not use them"))?
         }
         quest_model_only(mut b, w, model)?
-        b.open("${w.origin}/b?new=1")?
-        b.fill("bot-new.name", name)?
-        b.fill("bot-new.purpose", "Harbor work. Use $model for the entire Party, in scratch folders only.")?
-        b.click_for("bot-new.save", .Page("/t/"))?
+        let _ = b.call_god(w, name, "Harbor work. Use $model for the entire Party, in scratch folders only.")?
         homes.push(b.read("location.pathname")?)
         queue_quiet(mut b)?
     }

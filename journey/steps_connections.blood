@@ -397,15 +397,11 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
 
     b.step("A bot proposes a server and one of its own skills")?
     let bot_model = mcp_bot_model(w)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Finder")?
-    b.fill("bot-new.purpose", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.")?
-    b.choose("bot-new.model", bot_model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let _ = b.call_god(w, "Finder", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.", bot_model)?
     b.wait_for("the bot finished or reached its limit", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
     if b.sees("has reached its limit")? { fail Fault.Missing("The bot server's $bot_model account reached its limit.") }
     b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
+    b.open(w.god_page("Finder")?)?
     b.choose("bot.where", "new")?
     b.fill("bot.text", "Do this in order, then end your turn. 1. Write the file skills/greet/SKILL.md with exactly this text:\n---\nname: greet\ndescription: Use this to greet somebody.\n---\n\nSay hello.\n\n2. Call the tool `list_tools_and_skills`. 3. Call `propose_mcp_server` with the name `books`, the why `It finds books`, and the url `https://books.example.com/mcp`. 4. Call `propose_skill` with the folder `skills/greet` and the why `It is friendly`. Answer every later message only with OK, without any tool.")?
     b.click_for("bot.send", .Page("/t/th_"))?
@@ -429,7 +425,7 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.see("Nothing needs you")?
 
     b.step("Ask again, take the server and refuse the skill")?
-    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
+    b.open(w.god_page("Finder")?)?
     b.choose("bot.where", "new")?
     b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, url `$base/key/mcp` and headers [\"X-Api-Key: $${MAPS_KEY}\"]. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. 4. Call ask_secret with name MAPS_KEY and reason 'For maps'. Answer every later message only with OK, without any tool.")?
     b.click_for("bot.send", .Page("/t/th_"))?

@@ -136,7 +136,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     thread_menu(mut b)?
     b.click_for("thread.settle", .Sends("/settle"))?
     b.gone("Blue notebook", "side.thread")?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     find_result(mut b, "Blue notebook")?
     b.pick("palette.thread", "Blue notebook", .Page(original))?
     thread_menu(mut b)?
@@ -162,7 +162,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("page one", "#scroll")?
 
     b.step("Filter by title and project, settle the fork in bulk and open it again")?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     b.look("threads")?
     b.choose("threads.project", "Thread book")?
     b.fill("threads.search", "FORK")?
@@ -180,7 +180,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("threads.apply", .Sends("/threads/open"))?
     b.see("No threads here.")?
     b.pick("side.thread", "(fork)", .Page(copy.clone()))?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     b.pick("threads.open", "(fork)", .Page(copy))?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
@@ -190,7 +190,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let patience = b.patience_ms
     b.patience_ms = 60_000
     defer restore_patience(mut b, patience)
-    bot_turn(mut b, model)?
+    bot_turn(mut b, w, model)?
     restart_turn(mut b, mut w, model)?
     b.step("A short Codex answer")?
     short_answer(mut b, "codex/${w.model(.Codex)?}", "Cobalt")?
@@ -233,20 +233,13 @@ priv fn attach_pictures(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("two image previews", "document.querySelectorAll('#images img').length === 2")?
 }
 
-priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    b.click_for("side.bots", .Page("/b"))?
-    b.click_for("bots.new", .Text("Create bot"))?
-    b.look("threads-new-bot")?
-    b.fill("bot-new.name", "Page keeper")?
-    b.fill("bot-new.purpose", "Keep notes. Use one sentence.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let _ = b.call_god(w, "Page keeper", "Keep notes. Use one sentence.", model)?
     b.gone("Stop", "#head")?
     inspect_thought(mut b)?
-    b.see("Page keeper", "side.thread")?
-    b.pick("side.bot", "Page keeper", .Page("/b/bo_"))?
+    b.open(w.god_page("Page keeper")?)?
     let bot = b.where()?
-    b.click_for("threads.list", .Text("Settle selected"))?
+    b.open("${w.origin}/t")?
     b.choose("threads.bot", "Page keeper")?
     b.click_for("threads.filter", .Page("bot=bo_"))?
     b.see("Page keeper", "threads.open")?

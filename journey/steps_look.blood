@@ -146,7 +146,7 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("t3.appearance.color-mode")
 
     b.step("Every page can be read in the light mode")?
-    for (path, name) in [("/", "home"), ("/asks", "asks"), ("/settings", "general"), ("/settings/servers", "servers"), ("/settings/models", "models"), ("/m", "missions"), ("/b?new=1", "bot")] {
+    for (path, name) in [("/", "home"), ("/asks", "asks"), ("/settings", "general"), ("/settings/servers", "servers"), ("/settings/models", "models"), ("/m", "missions"), ("/settings/workspaces?new=1", "workspace")] {
         b.open("${w.origin}$path")?
         b.look("light-$name")?
     }

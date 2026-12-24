@@ -64,11 +64,7 @@ priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The God goes on with a conversation after it got a model of another provider")?
     let gemini = "antigravity/${w.model(.Antigravity)?}"
     workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Meadow")?
-    b.fill("bot-new.purpose", "Answer short questions.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    let chat = b.where()?
+    let chat = b.call_god(w, "Meadow", "Answer short questions.")?
     provider_wait(mut b, "the God is ready", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')", 120)?
     b.fill("composer.text", "Only for this chat, without a quest: remember the word viridian. Reply only: noted.")?
     b.click_for("composer.send", .Sends("/say"))?

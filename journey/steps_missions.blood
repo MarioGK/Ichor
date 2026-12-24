@@ -23,7 +23,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     quest_model_only(mut b, w, "codex/$codex")?
     quest_model_only(mut b, w, "claude/$claude")?
     release_servers(mut b)?
-    let (asked, fruit) = bot_starts_mission(mut b, claude, codex)?
+    let (asked, fruit) = bot_starts_mission(mut b, w, claude, codex)?
     let color = person_starts_mission(mut b, w)?
 
     b.step("A person answers the worker of the bot")?
@@ -48,7 +48,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("mission.threads", .Page("/threads"))?
     b.see("Judge · codex $codex")?
 
-    start_from_playbook(mut b)?
+    start_from_playbook(mut b, w)?
 }
 
 // Without a model
@@ -346,17 +346,10 @@ priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails
 }
 
 /// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
-priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
+priv fn bot_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
     prepare_model(mut b, "claude/$claude")?
-    b.click_for("side.bots", .Page("/b"))?
-    b.click_for("bots.new", .Text("What it takes care of."))?
-    b.fill("bot-new.name", "Fern")?
-    b.fill("bot-new.purpose", "Knows which fruit people like.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    // Its introduction is a matter of another part.
-    b.click_for("thread.stop", .Sends("/stop"))?
-    await_model(mut b, "the introduction to stop", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Fern", .Page("/b/bo_"))?
+    let _ = b.call_god(w, "Fern", "Knows which fruit people like.")?
+    b.open(w.god_page("Fern")?)?
     b.choose("bot.where", "New conversation")?
     b.fill("bot.text", """
         Call the tool start_quest once, now. Use the checker codex/$codex and exactly this goal:
@@ -499,9 +492,9 @@ priv fn playbook_steps(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 /// The bot is paused, so its new mission waits and needs no model.
-priv fn start_from_playbook(mut b: Browser) needs { Drive } fails { Fault } {
+priv fn start_from_playbook(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Start a mission from a playbook with a bot that is paused")?
-    b.pick("side.bot", "Fern", .Page("/b/bo_"))?
+    b.open(w.god_page("Fern")?)?
     b.click_for("bot.tab.settings", .Page("/settings"))?
     b.click_for("bot.pause", .Text("Paused. Messages and routines wait."))?
     open_missions(mut b)?

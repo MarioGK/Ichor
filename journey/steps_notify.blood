@@ -220,14 +220,9 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("nothing is new", "!document.querySelector('.activity-row.fresh, #activity-mark .num')")?
 
     b.step("A bot has its own choices and its own link in the feed")?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Keeper")?
-    b.fill("bot-new.purpose", "Looks after the lighthouse.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.click_for("thread.stop", .Sends("/stop"))?
+    let _ = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
     wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Keeper", .Page("/b/bo_"))?
+    b.open(w.god_page("Keeper")?)?
     let keeper = b.where()?
     b.choose("bot.where", "new")?
     b.fill("bot.text", "Ask me one question using ask_user: Which beacon? Offer north and south. End your turn after the question.")?

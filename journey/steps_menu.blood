@@ -12,6 +12,56 @@ pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "
     b.read("location.pathname.split('/').pop()")?
 }
 
+/// Calls the God of the open workspace, with this name and purpose, and opens their chat. When the workspace has one already,
+/// it makes another workspace, because there is only one God in each. Without a model it keeps the one of the workspace.
+/// Returns the address of the chat. The God says nothing by itself, so nothing has to be stopped.
+pub fn Browser.call_god(mut b: Browser, w: World, name: str, purpose: str, model: str = "", effort: str = "") -> str needs { Drive } fails { Fault } {
+    let pick = model.clone()
+    b.open("${w.origin}/settings/workspaces")?
+    // Another workspace works with the same model and the same sign-ins of the servers.
+    let usual = if b.controls()?.contains("workspace-model.model") { b.value("workspace-model.model")? } else { "" }
+    let key = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$key")?
+    if b.controls()?.contains("workspace.call-god") {
+        b.fill("workspaces.name", name)?
+        b.click_for("workspaces.rename", .Any)?
+        b.see(name, "side.workspace")?
+        b.click_for("workspace.call-god", .Page("/t/th_"))?
+    } else {
+        let _ = b.new_workspace(w, name)?
+        if pick.is_empty() { pick = usual }
+    }
+    let chat = b.where()?
+    if key != b.read("document.body.dataset.workspace")? {
+        b.open("${w.origin}/settings/accounts")?
+        b.click_for("accounts.own", .Text("Do not use them"))?
+    }
+    key = b.read("document.body.dataset.workspace")?
+    b.open("${w.origin}/settings/workspaces/$key")?
+    b.fill("workspace-model.purpose", purpose)?
+    if !pick.is_empty() { b.wait_for("the model $pick is offered", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${std.json.encode(pick)})")? }
+    if !pick.is_empty() && b.value("workspace-model.model")? != pick { b.choose("workspace-model.model", pick)? }
+    if !effort.is_empty() { b.choose("workspace-model.effort", effort)? }
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
+    b.open(chat)?
+    chat
+}
+
+/// The address of the page of a God, by its name.
+pub fn World.god_page(w: World, name: str) -> str needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    while true {
+        for row in w.documents("bots")? {
+            let god = std.json.decode<brain.Bot>(row) ?? continue
+            if god.name == name && !god.archived { return "${w.origin}/b/${god.id}" }
+        }
+        // The database gets it a moment later.
+        if ticks() > end { break }
+        nap(200)
+    }
+    fail Fault.Wrong("There is no God with the name $name")
+}
+
 /// The names in the menu, from the top.
 priv fn places_are(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
     b.wait_for(what, "[...document.querySelectorAll('#side [data-c=\"side.workspace\"] .name')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(names, "|"))}")?

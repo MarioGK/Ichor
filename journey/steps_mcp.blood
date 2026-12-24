@@ -115,10 +115,7 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("A bot inspects the workspace and reads its model settings")?
     let model = mcp_bot_model(w)?
     workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Picker")?
-    b.fill("bot-new.purpose", "Tracks baskets. Follow each message exactly. Use Noe tools, calling t3_tool_search to find their schemas if necessary.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let _ = b.call_god(w, "Picker", "Tracks baskets. Follow each message exactly. Use Noe tools, calling t3_tool_search to find their schemas if necessary.")?
     b.wait_for("the new bot is ready", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
     if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
     let home = b.where()?
@@ -178,7 +175,7 @@ priv fn mcp_guidance(mut b: Browser, w: World, home: str, thread: str) needs { D
     mcp_bot_say(mut b, "Use read_file on SOUL.md. Then write_file SOUL.md with exactly '# Picker: pack fruit in sets of five.' Read it back with read_file. Call add_bot_rule with text 'List ripe fruit first.'", "GUIDED")?
     mcp_tool_result(mut b, "Saved SOUL.md.")?
     mcp_tool_result(mut b, "Saved a standing rule: List ripe fruit first.")?
-    b.pick("side.bot", "Picker", .Page("/b/bo_"))?
+    b.open(w.god_page("Picker")?)?
     let bot = b.where()?
     b.open("$bot/files/SOUL.md")?
     b.see("pack fruit in sets of five")?

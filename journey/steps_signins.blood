@@ -224,11 +224,7 @@ http://127.0.0.1:PORT {
         b.step("Use the same routed account on the separate bot server")?
         w.write("bots/Harbour.json", "{}")?
         w.write("bots/Harbour instructions", "Use the coast word Seashell in your first reply.")?
-        b.open("${w.origin}/b?new=1")?
-        b.fill("bot-new.name", "Lookout")?
-        b.fill("bot-new.purpose", "Keeps short notes on the harbor. Use one sentence.")?
-        b.choose("bot-new.model", "claude@Harbour/$model")?
-        b.click_for("bot-new.save", .Page("/t/th_"))?
+        let _ = b.call_god(w, "Lookout", "Keeps short notes on the harbor. Use one sentence.", "claude@Harbour/$model")?
         b.wait_for("the bot answers", "!!document.querySelector('#turns .it .md')")?
         b.gone("Stop", "#head")?
         let bot_session = signin_session(w, b.where()?)?

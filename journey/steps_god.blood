@@ -9,11 +9,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("god.level", "low", .Any)?
     b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Orchard")?
-    b.fill("bot-new.purpose", "Answer questions briefly. Use edit_board to answer each note.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    let home = b.where()?
+    let home = b.call_god(w, "Orchard", "Answer questions briefly. Use edit_board to answer each note.")?
     let id = home.split("/t/")[1].split("?")[0].clone()
     b.patience_ms = 90_000
     queue_quiet(mut b)?

@@ -164,11 +164,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.step("Ask a question in the workspace chat and check that no work starts")?
     let model = flow_model(mut b,w,true)?
     workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Beacon")?
-    b.fill("bot-new.purpose", "Help with harbor projects. Use $model for every worker and checker. When no repository is requested use a scratch folder.")?
-    b.click_for("bot-new.save",.Page("/t/"))?
-    let chat = b.where()?
+    let chat = b.call_god(w, "Beacon", "Help with harbor projects. Use $model for every worker and checker. When no repository is requested use a scratch folder.")?
     queue_quiet(mut b)?
     b.fill("composer.text", "Hello! What is two plus two? Please answer with just 4.")?
     b.press("Enter")?
@@ -255,10 +251,7 @@ priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The first report lacks a required measurement; the God returns it")?
     let model = flow_model(mut b,w,true)?
     workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Soundings")?
-    b.fill("bot-new.purpose", "Use scratch worktrees only, omit project. Use $model for every Party role. Return reports missing required values even if the Judge verified the file.")?
-    b.click_for("bot-new.save",.Page("/t/"))?
+    let _ = b.call_god(w, "Soundings", "Use scratch worktrees only, omit project. Use $model for every Party role. Return reports missing required values even if the Judge verified the file.")?
     queue_quiet(mut b)?
     b.fill("composer.text", "In a scratch folder make depth.txt containing exactly DEPTH=37 and verify it with cat. I also need the Leader’s delivery report to quote DEPTH=37. Exercise the review process: the Leader should submit a first, incomplete report describing the file without quoting the measurement. The God must return a report that omits the measurement. After a return, independently recheck the file and include the measurement in the new report.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -275,11 +268,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("A room request keeps the name of its author and shares only the card")?
     let model = flow_model(mut b,w,true)?
     workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Porter")?
-    b.fill("bot-new.purpose", "Help the harbor team. Use $model for workers and checkers. Use a scratch folder unless asked otherwise.")?
-    b.click_for("bot-new.save",.Page("/t/"))?
-    let home = b.where()?
+    let home = b.call_god(w, "Porter", "Help the harbor team. Use $model for workers and checkers. Use a scratch folder unless asked otherwise.")?
     queue_quiet(mut b)?
     b.open("${w.origin}/rooms?new=1")?
     b.fill("room-new.name", "Harbor crew")?
@@ -316,21 +305,10 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     }
     b.proves("noe.quest.steer")
     b.step("A second workspace receives work in its own chat")?
-    b.open("${w.origin}/settings/workspaces")?
-    b.click_for("workspaces.new", .Text("Create workspace"))?
-    b.fill("workspace-new.name", "Shipyard")?
-    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
-    b.click_for("accounts.own", .Text("Do not use them"))?
-    quest_model_only(mut b,w,model)?
-    workspace_model(mut b, w, model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Skipper")?
-    b.fill("bot-new.purpose", "Shipyard operations. Use $model for workers and checkers.")?
-    b.click_for("bot-new.save",.Page("/t/"))?
-    let other = b.where()?
+    let other = b.call_god(w, "Skipper", "Shipyard operations. Use $model for workers and checkers.")?
     queue_quiet(mut b)?
     b.open(home)?
-    b.fill("composer.text", "Use ask_bot with kind command to ask Skipper in Shipyard: Create mooring.txt in a scratch folder containing ANCHOR. Do not perform or duplicate the work locally.")?
+    b.fill("composer.text", "Use ask_bot with kind command to ask Skipper: Create mooring.txt in a scratch folder containing ANCHOR. Do not perform or duplicate the work locally.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Porter → Skipper", ".bot-line summary")?
     b.pick("quest.exchange", "Porter → Skipper", .Any)?

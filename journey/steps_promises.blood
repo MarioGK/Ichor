@@ -157,15 +157,10 @@ priv fn promise_steer(mut b: Browser, w: World, provider: wire.Provider) needs {
 priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive } fails { Fault } {
     b.step("Its first conversation asks for a real task")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Moss")?
-    b.fill("bot-new.purpose", "Keeps short notes about plants for a test. Every answer is one sentence.")?
-    b.choose("bot-new.model", model)?
-    b.choose("bot-new.effort", "low")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let _ = b.call_god(w, "Moss", "Keeps short notes about plants for a test. Every answer is one sentence.", model, "low")?
     b.see("ask for one real task", "#turns")?
     promise_wait(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Moss", .Page("/b/bo_"))?
+    b.open(w.god_page("Moss")?)?
     let home = b.where()?
     homes.push(home.clone())
     promise_file(mut b, "$home/files/BOT.md", "Keeps short notes about plants")?
@@ -223,7 +218,7 @@ priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails
     b.click_for("bot.send", .Page("/t/th_"))?
     let talk = b.where()?
     promise_wait(mut b, "the offer for the key", "document.querySelector('[data-c=\"asks.keep\"]')")?
-    b.see("Fern", "side.bot")?
+    b.see("Fern", "side.workspace")?
     b.look("bot-offers")?
 
     b.step("The bot hears that its index is too long")?

@@ -66,10 +66,7 @@ priv fn rooms_bots(mut b: Browser, w: World, model: str) needs { Drive } fails {
     ready?
     workspace_model(mut b, w, "claude/$model")?
     for name in ["Ping", "Pong"] {
-        b.open("${w.origin}/b?new=1")?
-        b.fill("bot-new.name", name)?
-        b.fill("bot-new.purpose", ROOM_PURPOSE)?
-        b.click_for("bot-new.save", .Page("/t/th_"))?
+        let _ = b.call_god(w, name, ROOM_PURPOSE)?
     }
 }
 

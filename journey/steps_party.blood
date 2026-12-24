@@ -19,10 +19,7 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.value("workspace-model.rules")? != rules || b.value("workspace-model.model")? != haiku { fail Fault.Wrong("The workspace lost the routing instructions or God model.") }
     b.step("The Leader plans a Builder, a Writer and a Tester using the saved instructions")?
     b.patience_ms = 240_000
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name","Cartographer")?
-    b.fill("bot-new.purpose","Post each request promptly. Use scratch worktrees.")?
-    b.click_for("bot-new.save",.Page("/t/th_"))?
+    let _ = b.call_god(w, "Cartographer", "Post each request promptly. Use scratch worktrees.")?
     queue_quiet(mut b)?
     b.wait_for("the approved God model", "document.querySelector('[data-model=\"$haiku\"]')")?
     let words = "One small Quest, one Leader, three Party members in scratch worktrees. Builder writes heading.txt containing NORTH. Independently, Writer writes guide.txt containing the single word COMPASS. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."

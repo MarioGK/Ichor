@@ -91,11 +91,7 @@ priv fn cloud_day(mut b: Browser, mut w: World, key: str) needs { Drive } fails 
     let model = "claude/${w.model(.Claude)?}"
     let usual = b.patience_ms
     b.patience_ms = 90_000
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Harbor master")?
-    b.fill("bot-new.purpose", "Answers short questions. Runs nothing.")?
-    b.choose("bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/"))?
+    let _ = b.call_god(w, "Harbor master", "Answers short questions. Runs nothing.", model)?
     b.wait_for("the first turn of the bot is over", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     move_say(mut b, "Find the tool list_machines with t3_tool_search of noe and run it once with tool_call. Then answer with the number of machines and the name of the first one.")?
     if !b.read(MOVE_ANSWER)?.contains("Agent 37") { fail Fault.Wrong("the bot did not read the machines: ${b.read(MOVE_ANSWER)?}") }

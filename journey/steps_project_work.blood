@@ -83,8 +83,8 @@ pub fn px_live_model(w: World) -> str fails { Fault } {
 }
 
 /// A provider can disappear when the temporary worker reconnects. Check the actual menu again.
-pub fn px_offered(mut b: Browser, w: World, bot: bool = false) -> str needs { Drive } fails { Fault } {
-    let menu = if bot { "[data-c=\"bot-new.model\"] option" } else { "[data-c=\"picker.row\"]" }
+pub fn px_offered(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let menu = "[data-c=\"picker.row\"]"
     for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
         let .Ok(id) = try w.model(kind) else { continue }
         let key = "$name/$id"

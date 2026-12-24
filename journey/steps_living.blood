@@ -24,7 +24,10 @@ pub fn living_begin(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if b.read("[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('$name') && e.innerText.includes('Resume')) ? 'yes' : ''")? == "yes" { b.pick("fleet.pause", name, .Any)? }
     }
     b.wait_for("both servers work", "!document.querySelector('#fleet').innerText.includes('Resume')")?
-    render_models(mut b, w)?
+    // The agents tell which models they have a moment after they are connected.
+    b.patience_ms = 150_000
+    b.wait_for("the cheap model is offered", "fetch('/t/th_card_a').then(r => r.text()).then(t => [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.getAttribute('value') === 'claude/${w.model(.Claude)?}'))")?
+    b.patience_ms = 15_000
 }
 
 pub fn living_titles(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

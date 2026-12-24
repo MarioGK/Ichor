@@ -33,13 +33,8 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 }
 
 priv fn botwork_bot(mut b: Browser, w: World, model: str, name: str, purpose: str) -> str needs { Drive } fails { Fault } {
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", name)?
-    b.fill("bot-new.purpose", purpose)?
-    b.choose("bot-new.model", model)?
-    b.choose("bot-new.effort", "low")?
-    b.click_for("bot-new.save", .Page("/t/"))?
-    b.pick("side.bot", name, .Page("/b/bo_"))?
+    let _ = b.call_god(w, name, purpose, model, "low")?
+    b.open(w.god_page(name)?)?
     b.where()?
 }
 

@@ -7,11 +7,7 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A room request keeps the Leader's folder out of both cards and the room panel")?
     let model = flow_model(mut b,w,true)?
     workspace_model(mut b,w,model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name","Keeper")?
-    b.fill("bot-new.purpose","Plan harbor projects using scratch worktrees.")?
-    b.click_for("bot-new.save",.Page("/t/"))?
-    let home = b.where()?
+    let home = b.call_god(w, "Keeper", "Plan harbor projects using scratch worktrees.")?
     queue_quiet(mut b)?
     b.open("${w.origin}/rooms?new=1")?
     b.fill("room-new.name","Harbor office")?

@@ -42,10 +42,7 @@ priv fn model_chat(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let before = b.value("workspace-model.rules")?
     let previous = if before.is_empty() { "Automatic" } else { before.clone() }
     let after = "Haiku for code and benchmarks."
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Orchard")?
-    b.fill("bot-new.purpose", "Maintain the orchard. Follow the owner's instructions.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    let _ = b.call_god(w, "Orchard", "Maintain the orchard. Follow the owner's instructions.")?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     let done = try b.wait_for("the workspace god to finish setup", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")

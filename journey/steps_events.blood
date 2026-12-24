@@ -457,13 +457,9 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     release_servers(mut b)?
     let model = flow_model(mut b,w,true)?
     workspace_model(mut b,w,model)?
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Pilot")?
-    b.fill("bot-new.purpose", "Watch the harbor for a test.")?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
-    b.click("thread.stop")?
+    let _ = b.call_god(w, "Pilot", "Watch the harbor for a test.")?
     wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.pick("side.bot", "Pilot", .Page("/b/bo_"))?
+    b.open(w.god_page("Pilot")?)?
     b.choose("bot.where", "new")?
     b.fill("bot.text", EVENT_ORDERS)?
     b.click_for("bot.send", .Page("/t/th_"))?
@@ -576,7 +572,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
         b.click_for("routines.save",.Text("Past runs"))?
         pages.push(b.where()?)
     }
-    b.pick("side.bot","Pilot",.Page("/b/bo_"))?
+    b.open(w.god_page("Pilot")?)?
     b.choose("bot.where","new")?
     b.fill("bot.text","Use Noe delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
     b.click_for("bot.send",.Page("/t/th_"))?
@@ -596,7 +592,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     b.see("Waiting for new activity", "#routine")?
     b.proves("old.routines.idle")
     b.step("Pilot can start its own routine by id")?
-    b.pick("side.bot","Pilot",.Page("/b/bo_"))?
+    b.open(w.god_page("Pilot")?)?
     b.choose("bot.where","new")?
     let id = pages[1].replace("${w.origin}/routines/", "")
     b.fill("bot.text","Use Noe run_routine exactly once with id $id, then answer only CALLED.")?
