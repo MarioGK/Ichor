@@ -20,7 +20,7 @@ pub struct PlanMission { pub title: str = "", pub outcome: str = "", pub judge: 
 /// Written by hand, because `kit.Args` has no lists of objects.
 priv fn plan_entry() -> str {
     kit.tool_entry("plan_mission", "Plan the quest. Noe dispatches ready tasks after any required owner approval.", [
-        kit.arg<str>("title", "A name for the quest, at most six words", "", true),
+        kit.arg<str>("title", "Name the result in at most 60 characters. Keep paths, IDs and limits in the task details.", "", true),
         kit.arg<str>("outcome", "The result that everyone works for, in one to three sentences", "", true),
         kit.arg<str>("judge", "Model for the independent Judge, as provider/model. Noe supplies a separate Judge for every check.", "", false),
         ("files", "{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Project-relative paths the Party will change, for coordinating with other Leaders\"}", false),
@@ -189,6 +189,7 @@ priv fn World.tool_plan(mut w: World, m: Mission, thread: str, a: PlanMission) -
     if thread != m.thread && !second { return .Err("Only the assigned Leaders can plan this Quest.") }
     if w.tasks_of(m.id).any({ t => !shared || (t.planner == planner && t.state != .Dropped) }) { return .Err("Your plan is already recorded.") }
     if a.tasks.is_empty() { return .Err("The plan has no tasks. A quest needs at least one.") }
+    if m.asked_in.is_empty() && !a.title.trim().is_empty() { check_quest_title(a.title)? }
     // Everything is checked before anything is written.
     let rows: Vec<PlanRow> = []
     for i in 0..a.tasks.len() {
@@ -214,7 +215,7 @@ priv fn World.tool_plan(mut w: World, m: Mission, thread: str, a: PlanMission) -
         let _ = w.tasks.edit(ids[i], { mut t => t.after = after.clone() })
     }
     // A planner's working label must never replace the public title the God supplied.
-    let title = if !m.asked_in.is_empty() { "" } else { short(a.title.trim(), 80) }
+    let title = if !m.asked_in.is_empty() { "" } else { a.title.trim() }
     let ready = w.shared_plan_ready(m)
     let _ = w.missions.edit(m.id, { mut x =>
         if !second && !a.judge.trim().is_empty() { x.checker = a.judge.trim() }

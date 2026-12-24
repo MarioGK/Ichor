@@ -285,7 +285,8 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("room-new.name", "Harbor crew")?
     b.pick("room-new.bot", "Porter", .Any)?
     b.click_for("room-new.save", .Page("/t/th_"))?
-    b.fill("composer.text", "@Porter Prepare a large, expensive migration of the dockyard records. Name it TIDELINE. Show the plan and wait for my go. Use a scratch folder only.")?
+    let request = "@Porter Prepare a large, expensive migration of the dockyard records. Name it TIDELINE. Show the plan and wait for my go. Use a scratch folder only."
+    b.fill("composer.text", request)?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Waits for you", "#turns article.quest-card")?
     b.see("Asked by Journey", "#turns article.quest-card")?
@@ -307,6 +308,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
         if pair.1 == "DUNE" {
             queue_quiet(mut b)?
             b.click_for("quest.open",.Page("/m/mi_"))?
+            b.see(request,"#guild-quest .g-words")?
             b.see(pair.0,"#guild-quest .g-words")?
             b.open(home)?
         } else { b.see(pair.1, "#turns a.quest-card")? }

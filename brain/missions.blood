@@ -36,6 +36,7 @@ pub struct NewMission {
 pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs { Change } {
     let id = new_id("mi")
     let title = short_title(n.goal)
+    if check_quest_title(title).is_err() { title = "Quest" }
     let lead = NewThread { title: title.clone(), workspace: n.workspace.clone(), bot: n.bot.clone(), project: n.project.clone() }
     if !n.bot.is_empty() { lead.agent = w.quest_leader(n) }
     // The lead has a separate folder. Workers receive only checked dependencies.

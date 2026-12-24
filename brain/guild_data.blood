@@ -317,7 +317,10 @@ priv fn World.guild_details(w: World, mut q: kit.GuildQuest, m: Mission, tasks: 
     let judge = names.get_cloned("judge") ?? "Judge"
     // The notes keep the exact messages. Without them it is what the quest was started with.
     for id in m.notes { if w.board.find(id) is .Some(e) { if !e.words.is_empty() { q.words.push((e.words.clone(), "${w.name_from(e.from)}, ${kit.ago(e.created, at)}")) } } }
-    if q.words.is_empty() { q.words.push((if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }, kit.ago(m.created, at))) }
+    // A room message can predate the first board note. Keep the request alongside any later steering.
+    if q.words.is_empty() || q.words.len() != m.notes.len() {
+        q.words = [(if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }, kit.ago(m.created, at))]
+    }
     q.done_when = m.done_when.clone()
     q.commit = short_commit(m.delivered)
     q.claim = w.claim_words(m)

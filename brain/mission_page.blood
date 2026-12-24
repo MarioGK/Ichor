@@ -156,7 +156,7 @@ priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list
         kit.open(mut h, "a", [("href", "/m/${m.id}"), ("class", "mission-row"), ("data-c", "missions.open")])
         kit.dot(mut h, s.0, s.1)
         kit.div(mut h, "grow")
-        kit.elem(mut h, "b", [("translate", "no")], m.title)
+        kit.elem(mut h, "b", [("translate", "no")], m.card_title())
         let line = s.1.clone()
         if c.all > 0 { line = "$line, ${c.done} of ${c.all} done" }
         if s.0 == .Ask { for t in tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } } }
@@ -205,7 +205,7 @@ priv fn World.mission_line(w: World, mut h: http.HtmlBuf, control: str, class: s
     let s = w.mission_state(m, c)
     kit.open(mut h, "a", [("class", class.clone()), ("href", "/m/${m.id}"), ("data-c", control.clone())])
     kit.dot(mut h, s.0, s.1)
-    kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], m.title)
+    kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], m.card_title())
     if c.all > 0 { kit.elem(mut h, "span", [("class", "small num")], "${c.done}/${c.all}") }
     kit.close(mut h, "a")
 }
