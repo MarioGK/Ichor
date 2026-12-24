@@ -223,8 +223,13 @@ html[data-motion="less"] .g-god::after { animation: none !important; }
 .g-open-board .badge { margin-left: 2px; }
 @media (min-width: 1180px) {
   main.main:has(> .g-beside) { position: relative; }
-  html:not([data-board="closed"]) .app:not(.panel-open) main.main:has(> .g-beside) { padding-right: 372px; }
-  html:not([data-board="closed"]) .app:not(.panel-open) .g-beside { display: block; position: absolute; inset: 0 0 0 auto; width: 372px; border-left: 1px solid var(--line); }
+  html:not([data-board="closed"]) .app:not(.panel-open, .wide) main.main:has(> .g-beside) { padding-right: 372px; }
+  html:not([data-board="closed"]) .app:not(.panel-open, .wide) .g-beside { display: block; position: absolute; inset: 0 0 0 auto; width: 372px; border-left: 1px solid var(--line); }
+}
+/* Beside the right panel only where the chat keeps enough room */
+@media (min-width: 1800px) {
+  html:not([data-board="closed"]) .app.wide main.main:has(> .g-beside) { padding-right: 372px; }
+  html:not([data-board="closed"]) .app.wide .g-beside { display: block; position: absolute; inset: 0 0 0 auto; width: 372px; border-left: 1px solid var(--line); }
 }
 @media (max-width: 1179px) {
   html[data-board="over"] .g-beside { display: block; position: fixed; inset: 0 0 0 auto; z-index: 26; width: min(420px, calc(100vw / var(--zoom))); border-left: 1px solid var(--line); box-shadow: 0 0 0 100vmax var(--shade-soft); animation: g-in .18s ease-out; }

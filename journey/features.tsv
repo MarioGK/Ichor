@@ -334,7 +334,7 @@ old.policy.rules	dead	Rules for a repository in a file	.ichor/policy.toml with r
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
 old.prefs.motion	proven	Reduce motion	Follow the device or always reduce.
-old.prefs.synced	open	Look, archive and names kept on the server	The look is kept on the server for the person, and names and the archive of threads for the workspace, so another browser has them.
+old.prefs.synced	proven	Look, archive and names kept on the server	The look is kept on the server for the person, and names and the archive of threads for the workspace, so another browser has them.
 old.projects.archive	proven	Archive a project	Takes it off the lists (CLI).
 old.projects.attach-repo	proven	Add and remove a repository later	Settings, Repositories; the server clones it with its own sign-in.
 old.projects.ci-status	open	See checks and deployment of a commit	repo_status gives unpublished edits, checks with compiler errors and failed tests, and the deployment; with wait it returns when all is over.

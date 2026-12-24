@@ -727,6 +727,11 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("t3.appearance.density-touch")
 }
 
+/// Waits until both servers are back after a start of Ichor.
+priv fn look_servers(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("both servers are connected", "fetch('/settings/servers').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelectorAll('#fleet [title=Connected]').length === 2)")?
+}
+
 /// Opens the file with the long line in the list of changes.
 priv fn look_change(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("tides.py", "changes.file")?
@@ -746,6 +751,7 @@ priv fn look_file_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     w.write_threads([brain.Thread { id: thread.clone(), title: "Files of the harbour", named: true, host: "ho_workers", created: brain.now(), updated: brain.now() }])?
     w.start_brain()?
     b.open("${w.origin}/settings/look")?
+    look_servers(mut b)?
     b.fill("look.font.code", "DejaVu Sans Mono")?
     b.press("Tab")?
     b.set_time("look.size.code", "16")?
@@ -928,6 +934,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         }
         open_work(mut b)?
         if gone { b.wait_for("the row says so", "document.querySelector('#turns .expired')?.textContent.includes('output expired')")? }
+        else if at == 1 { b.wait_for("only the long output from before the memory was shortened says so", "document.querySelectorAll('#turns .expired').length === 1 && document.querySelector('#turns .expired').textContent.includes('table.txt')")? }
         else { b.wait_for("no row says so", "!document.querySelector('#turns .expired')")? }
     }
     let items_now = w.documents("items")?
@@ -972,10 +979,10 @@ priv fn look_of_others(mut b: Browser, mut w: World, lina: str) needs { Drive } 
     w.write_threads([brain.Thread { id: thread.clone(), title: "Lamps of Lina", named: true, host: "ho_workers", provider: .Claude, model, created: brain.now(), updated: brain.now() }])?
     w.start_brain()?
     b.open("${w.origin}/settings/look")?
-    b.wait_for("the server of the thread is there", "fetch('/settings/servers').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelectorAll('#fleet [title=Connected]').length === 2)")?
+    look_servers(mut b)?
     let before = mode_of(w, w.cookie)?
     if before != "dark" || mode_of(w, lina)? != "dark" { fail Fault.Wrong("both begin in the dark mode") }
-    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=First+call+the+tool+read_look.+Then+call+the+tool+set_look+with+mode+light+for+me+and+for+everybody+else+in+this+workspace.+Then+answer+with+the+word+done.", 204)?
+    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=First+call+the+tool+read_look.+Then+call+the+tool+set_look+with+mode+light+for+me+and+for+everybody+else+in+this+workspace.+Then+answer+with+the+word+done.", 200)?
     let end = ticks() + 180_000
     while mode_of(w, lina)? != "light" {
         if ticks() > end { fail Fault.Wrong("the agent of Lina did not change the look of Lina") }
@@ -986,7 +993,7 @@ priv fn look_of_others(mut b: Browser, mut w: World, lina: str) needs { Drive } 
     mark_is(mut b, "data-mode", "")?
 
     b.step("An agent whose person has lost the right changes nobody's look")?
-    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=Use+the+Bash+tool+to+run+exactly+this+command+and+wait+for+it:+sleep+25+%26%26+echo+lit.+After+it+call+the+tool+set_look+with+mode+system.+Then+tell+me+what+the+tool+answered.", 204)?
+    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=Use+the+Bash+tool+to+run+exactly+this+command+and+wait+for+it:+sleep+25+%26%26+echo+lit.+After+it+call+the+tool+set_look+with+mode+system.+Then+tell+me+what+the+tool+answered.", 200)?
     look_turn(w, thread, true)?
     let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=lina@example.com&workspace=first&role=viewer", 200)?
     look_turn(w, thread, false)?
