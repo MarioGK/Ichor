@@ -1,0 +1,7 @@
+/// Noe for other programs.
+namespace journey
+
+pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

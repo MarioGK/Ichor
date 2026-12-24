@@ -1,0 +1,7 @@
+/// The composer.
+namespace journey
+
+pub fn composer_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

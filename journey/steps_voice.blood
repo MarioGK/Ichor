@@ -1,0 +1,7 @@
+/// Voice.
+namespace journey
+
+pub fn voice_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

@@ -40,6 +40,7 @@ pub struct World {
     pub machine_pools: store.Table<MachinePool>,
     pub machines: store.Table<Machine>,
     pub elastics: store.Table<Elastic>,
+    pub prefs: store.Table<Prefs>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -130,12 +131,14 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 36] = [
-    "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
-    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
-    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
-    "machine_pools", "machines", "elastic",
-]
+pub fn collections() -> Vec<str> {
+    [
+        "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
+        "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
+        "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
+        "machine_pools", "machines", "elastic", "prefs",
+    ]
+}
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
     let w = World {
@@ -149,7 +152,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
         hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
         connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
-        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
+        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?, prefs: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

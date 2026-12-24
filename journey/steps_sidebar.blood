@@ -1,0 +1,7 @@
+/// Organizing threads.
+namespace journey
+
+pub fn sidebar_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

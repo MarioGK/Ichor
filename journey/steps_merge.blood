@@ -1,0 +1,7 @@
+/// Creating and merging pull requests.
+namespace journey
+
+pub fn merge_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

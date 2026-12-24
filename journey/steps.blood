@@ -2,7 +2,44 @@
 /// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-pub const PARTS: [str; 18] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic"]
+/// One line each, so that two people who add a part do not collide.
+pub fn all_parts() -> Vec<str> {
+    ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
+        "move",
+        "undo",
+        "sidebar",
+        "views",
+        "composer",
+        "queue",
+        "media",
+        "render",
+        "voice",
+        "permission",
+        "mcp",
+        "providers",
+        "signins",
+        "modelx",
+        "flows",
+        "tools",
+        "cli",
+        "terminal",
+        "editor",
+        "browserx",
+        "devices",
+        "git",
+        "pulls",
+        "merge",
+        "forges",
+        "issues",
+        "projectx",
+        "look",
+        "keys",
+        "access",
+        "fleet",
+        "phone",
+        "ops",
+    ]
+}
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } {
     match part {
@@ -94,6 +131,171 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "promises" => {
             b.feature("Promises")
             let done = try promises_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "move" => {
+            b.feature("Moving threads and handing over context")
+            let done = try move_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "undo" => {
+            b.feature("Undo, rewind and diffs")
+            let done = try undo_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "sidebar" => {
+            b.feature("Organizing threads")
+            let done = try sidebar_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "views" => {
+            b.feature("Side chats, guests and links")
+            let done = try views_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "composer" => {
+            b.feature("The composer")
+            let done = try composer_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "queue" => {
+            b.feature("Queue and agents of threads")
+            let done = try queue_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "media" => {
+            b.feature("Attachments, media and drawing")
+            let done = try media_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "render" => {
+            b.feature("The conversation")
+            let done = try render_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "voice" => {
+            b.feature("Voice")
+            let done = try voice_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "permission" => {
+            b.feature("Permissions, questions and plans")
+            let done = try permission_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "mcp" => {
+            b.feature("MCP apps and tools")
+            let done = try mcp_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "providers" => {
+            b.feature("More providers")
+            let done = try providers_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "signins" => {
+            b.feature("Accounts and programs")
+            let done = try signins_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "modelx" => {
+            b.feature("Model options and usage")
+            let done = try modelx_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "flows" => {
+            b.feature("Workflows and schedules")
+            let done = try flows_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "tools" => {
+            b.feature("Tools of agents")
+            let done = try tools_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "cli" => {
+            b.feature("Noe for other programs")
+            let done = try cli_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "terminal" => {
+            b.feature("Terminals, scripts and ports")
+            let done = try terminal_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "editor" => {
+            b.feature("Files and the editor")
+            let done = try editor_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "browserx" => {
+            b.feature("The browser of a person")
+            let done = try browserx_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "devices" => {
+            b.feature("Devices and simulators")
+            let done = try devices_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "git" => {
+            b.feature("Git and worktrees")
+            let done = try git_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pulls" => {
+            b.feature("Pull requests")
+            let done = try pulls_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "merge" => {
+            b.feature("Creating and merging pull requests")
+            let done = try merge_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "forges" => {
+            b.feature("Other forges")
+            let done = try forges_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "issues" => {
+            b.feature("Issues")
+            let done = try issues_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "projectx" => {
+            b.feature("Project settings and many repositories")
+            let done = try projectx_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "look" => {
+            b.feature("Appearance and language")
+            let done = try look_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "keys" => {
+            b.feature("Keyboard and accessibility")
+            let done = try keys_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "access" => {
+            b.feature("Sessions, roles and vault")
+            let done = try access_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "fleet" => {
+            b.feature("Servers and connection")
+            let done = try fleet_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "phone" => {
+            b.feature("Phone and notifications")
+            let done = try phone_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "ops" => {
+            b.feature("Diagnostics, backup and updates")
+            let done = try ops_steps(mut b, mut w)
             b.end_feature(move done)
         }
         _ => b.feature("There is no part named $part")

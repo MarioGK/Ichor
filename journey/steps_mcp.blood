@@ -1,0 +1,7 @@
+/// MCP apps and tools.
+namespace journey
+
+pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

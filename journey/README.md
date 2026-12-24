@@ -62,6 +62,17 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `drag(control, row, onto)` drags a control from the row with one text to the row with another.
 - `w.places_with(text)?` finds a text in the log, the journal and the database, for what must never be there.
 
+## The benchmark
+
+`features.tsv` lists every feature of T3 Code and of the old Noe, with what exactly happens. The journey counts how many of
+them it really used, and prints the score. The whole list with yes and NO is in `out/journey/benchmark.txt`.
+
+- After a step saw the effect of a feature, it says `b.proves("t3.threads.snooze.until")`. That counts only when the whole
+  step passes. Say it only when everything in the fourth column of the list happened, not when a page opened.
+- `open` is not built yet. `proven` has a step: a full run in which it is not proven any more fails. `native` is impossible
+  in a browser, and `dead` never worked in the old Noe either. These two are not counted.
+- `NOE_BENCHMARK=full journey/run.sh` passes only when every counted feature is proven.
+
 ## What fails
 
 - A console error, an exception, a failed request, or a status from 400 up. It counts for the step where it happens.

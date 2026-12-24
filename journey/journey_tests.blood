@@ -11,7 +11,7 @@ test "journey" {
 
         let chosen = std.sys.Env.var("NOE_JOURNEY") ?? ""
         let parts: Vec<str> = []
-        for part in PARTS { if chosen.is_empty() || chosen.split(",").any({ c => c == part }) { parts.push(part.clone()) } }
+        for part in all_parts() { if chosen.is_empty() || chosen.split(",").any({ c => c == part }) { parts.push(part.clone()) } }
         let ends: Vec<Ending> = []
         scope {
             let tasks: Vec<std.tasks.Task<Ending, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<Ending, std.tasks.NoError>>()

@@ -34,7 +34,7 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Old data stays readable.** The live database is in use. New fields need a default. Never rename or remove a stored field.
 
-**The journey.** Every control has `data-c` and a step that uses it and waits for its effect. A new feature adds a part: a file with one function, and one line in `PARTS` and `live` in `journey/steps.blood`. A part makes everything it needs. Never start the sign-in of a provider in a step with a copied sign-in: that ends the real one.
+**The journey.** Every control has `data-c` and a step that uses it and waits for its effect. A new feature adds a part: a file with one function, and one line in `all_parts` and `live` in `journey/steps.blood`. A part makes everything it needs. Never start the sign-in of a provider in a step with a copied sign-in: that ends the real one.
 
 **Signs.** Each kind of thing has one icon and one color, in `kit/signs.blood`: threads blue, bots violet, rooms pink, projects teal, missions orange. They are the same in the menu, on the page, in tabs, in the palette and in empty lists. Amber only means that something needs a person. A page passes its kind to `bar`, and a new kind gets a line in `sign_of`. Style sheets are joined into one, so a class name must belong to one feature only.
 

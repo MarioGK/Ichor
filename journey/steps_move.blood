@@ -1,0 +1,7 @@
+/// Moving threads and handing over context.
+namespace journey
+
+pub fn move_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

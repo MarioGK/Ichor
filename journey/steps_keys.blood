@@ -1,0 +1,7 @@
+/// Keyboard and accessibility.
+namespace journey
+
+pub fn keys_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

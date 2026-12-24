@@ -8,6 +8,9 @@ pub struct Report {
     pub lines: Vec<str> = [],
     pub failed: u64 = 0,
     pub missing: u64 = 0,
+    /// Features that the current step says it proved, and those of the steps that passed. See `benchmark.blood`.
+    pub claimed: Vec<str> = [],
+    pub proven: Vec<str> = [],
     priv feature: str = "",
     priv step: str = "",
     priv began: u64 = 0,
@@ -37,6 +40,8 @@ pub fn Browser.step(mut b: Browser, name: str) needs { Drive } fails { Fault } {
 priv fn Browser.end_step(mut b: Browser) needs { Drive } {
     if b.report.step.is_empty() { return }
     b.say("  ok       ${b.report.step} (${seconds(ticks() - b.report.began)})")
+    for id in b.report.claimed { b.report.proven.push(id.clone()) }
+    b.report.claimed = []
     b.report.step = ""
 }
 
@@ -70,6 +75,7 @@ pub fn Browser.end_feature(mut b: Browser, move result: Result<(), Fault>) needs
             if words is .Ok(text) { std.sys.write_text("${b.shots}/$picture.txt", text) catch { _ => {} } }
         }
     }
+    b.report.claimed = []
     b.report.step = ""
 }
 
@@ -83,6 +89,8 @@ pub struct Ending {
     pub used: Vec<str> = [],
     /// Fields that were filled, but nothing sent them.
     pub unsent: Vec<str> = [],
+    /// Features of the benchmark that a step proved.
+    pub proven: Vec<str> = [],
 }
 
 /// A part that could not even begin.
@@ -107,6 +115,7 @@ pub fn Browser.finish(mut b: Browser) -> Ending needs { Drive } {
         }
     }
     b.say("${b.report.failed} failed, ${b.report.missing} missing.")
+    end.proven = b.report.proven.clone()
     end.failed = b.report.failed
     end.missing = b.report.missing
     std.sys.write_text("${b.shots}/report.txt", std.text.join(b.report.lines, "\n")) catch { e => std.sys.Stdio.eprintln("report: $e") }
@@ -115,7 +124,7 @@ pub fn Browser.finish(mut b: Browser) -> Ending needs { Drive } {
 
 /// Puts the ledgers of all parts together: a control must be used in at least one of them. Returns whether everything is
 /// right. When a sign-in is missing, or only some parts ran, unused controls are listed but do not fail.
-pub fn sum_up(ends: Vec<Ending>, whole: bool) -> bool needs { std.sys.Stdio } {
+pub fn sum_up(ends: Vec<Ending>, whole: bool) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let used: Set<str> = Set.new()
     let failed: u64 = 0
     let missing: u64 = 0
@@ -134,7 +143,8 @@ pub fn sum_up(ends: Vec<Ending>, whole: bool) -> bool needs { std.sys.Stdio } {
         }
     }
     std.sys.Stdio.eprintln("${used.len()} controls used, ${told.len()} not. $failed failed, $missing missing.")
-    failed == 0 && (told.len() == 0 || missing > 0 || !whole)
+    let all_there = score(ends, whole && missing == 0 && failed == 0)
+    all_there && failed == 0 && (told.len() == 0 || missing > 0 || !whole)
 }
 
 pub fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }

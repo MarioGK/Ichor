@@ -1,0 +1,7 @@
+/// Phone and notifications.
+namespace journey
+
+pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

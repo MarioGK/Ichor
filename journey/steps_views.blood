@@ -1,0 +1,7 @@
+/// Side chats, guests and links.
+namespace journey
+
+pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

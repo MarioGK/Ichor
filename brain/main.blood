@@ -67,7 +67,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
     }
     provide { store.TerraScale(db), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let names: Vec<str> = []
-        for c in COLLECTIONS { names.push(c.clone()) }
+        for c in collections() { names.push(c.clone()) }
         store.Db.open(names)?
         let loaded = World.load()?
         loaded.version = config.version.clone()

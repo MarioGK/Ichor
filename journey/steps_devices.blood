@@ -1,0 +1,7 @@
+/// Devices and simulators.
+namespace journey
+
+pub fn devices_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

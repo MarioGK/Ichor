@@ -135,7 +135,7 @@ priv fn World.env(w: World, name: str) -> Vec<str> needs { std.sys.Env, std.sys.
 
 priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Fault } {
     let collections: Vec<str> = []
-    for c in brain.COLLECTIONS { collections.push(c.clone()) }
+    for c in brain.collections() { collections.push(c.clone()) }
     provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
         try {
             store.Db.open(collections)?
@@ -413,7 +413,7 @@ pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails 
     for file in ["brain.log", "brain-before.log", "brain/data/db/journal.jsonl"] {
         if (std.sys.Fs.read_text("${w.folder}/$file") ?? "").contains(text) { found.push(file.clone()) }
     }
-    for c in brain.COLLECTIONS {
+    for c in brain.collections() {
         if w.documents(c)?.any({ d => d.contains(text) }) { found.push("the collection $c") }
     }
     found

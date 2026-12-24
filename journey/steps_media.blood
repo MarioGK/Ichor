@@ -1,0 +1,7 @@
+/// Attachments, media and drawing.
+namespace journey
+
+pub fn media_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

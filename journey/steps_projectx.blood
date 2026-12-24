@@ -1,0 +1,7 @@
+/// Project settings and many repositories.
+namespace journey
+
+pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}
