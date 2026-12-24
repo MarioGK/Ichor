@@ -951,6 +951,29 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     }
 }
 
+/// A room grant opens only its public conversation and the attachments of visible messages.
+/// Workspace selection and request authorization must agree about the room for a file.
+pub fn World.shared_room_request(w: World, s: Session, q: Req, post: bool) -> Option<str> {
+    let id = q.at(1)
+    if q.path.len() == 3 && id == "f" && q.at(0) == (if post { "put" } else { "raw" }) {
+        let file = w.files.find(q.at(2))?
+        if !w.invited_in(s, file.thread) || !q.asked("path").is_empty() || !q.asked("pack").is_empty() || !q.asked("inside").is_empty() { return .None }
+        if post {
+            if file.sent || file.ready || file.uploader != q.session { return .None }
+        } else {
+            if !file.sent || !file.ready { return .None }
+            if !w.shown_items(file.thread).any({ key =>
+                w.items.find(key) is .Some(i) && i.thread == file.thread && i.kind == .Text && i.author == .Person && i.files.contains(file.id)
+            }) { return .None }
+        }
+        return .Some(file.thread.clone())
+    }
+    if !w.invited_in(s, id) { return .None }
+    if q.path.len() == 2 && q.at(0) == (if post { "attach" } else { "t" }) { return .Some(id) }
+    if post && q.path.len() == 3 && q.at(0) == "rooms" && among(["pulse", "message", "portrait", "suggest"], q.at(2)) { return .Some(id) }
+    .None
+}
+
 /// Why this request may not go on, or nothing when it may. The workspace of `q` must be the right one already.
 pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sys.Clock } {
     // The token of a link is for the door in `link_door.blood` and nothing else. There its level counts, which the rights of

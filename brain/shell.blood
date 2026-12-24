@@ -46,8 +46,10 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     h.raw("</head>")
 }
 
-priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool = false) {
-    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
+priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool, look: LookNow) {
+    h.raw("<!doctype html>")
+    look_tag(mut h, look)
+    h.raw("<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>")
     h.text(title)
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
@@ -60,6 +62,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool = fal
         for name in ["editor.js", "composer.js", "keys.js", "phone.js", "sending.js", "panel.js", "mark_picture.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     }
     for name in ["blocks.js", "files.js", "guest.js", "room_people.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    look_styles(mut h, look)
     h.raw("</head>")
 }
 
@@ -67,7 +70,8 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     let h = http.HtmlBuf.with_capacity(65_536)
     let title = if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" }
     if q.is_guest {
-        guest_head(mut h, title, w.web_files, w.is_room(q.only))
+        let room = w.is_room(q.only)
+        guest_head(mut h, title, w.web_files, room, if room { w.look_now(q) } else { LookNow {} })
         let on: Vec<str> = []
         for t in p.on { on.push(topic_in(t, q.workspace)) }
         kit.open(mut h, "body", [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone())])

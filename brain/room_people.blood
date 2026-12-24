@@ -47,22 +47,6 @@ pub fn World.invited_in(w: World, s: Session, room: str) -> bool {
     room_browser(s) && r.people.contains(s.user) && w.room_open(room) && (s.kind == "room" || !w.may_enter(s.user, r.workspace))
 }
 
-pub fn World.shared_room_request(w: World, s: Session, q: Req, post: bool) -> Option<str> {
-    let id = q.at(1)
-    if q.path.len() == 3 && id == "f" && q.at(0) == (if post { "put" } else { "raw" }) {
-        let file = w.files.find(q.at(2))?
-        if !w.invited_in(s, file.thread) || !q.asked("path").is_empty() || !q.asked("pack").is_empty() || !q.asked("inside").is_empty() { return .None }
-        if post {
-            if file.sent || file.ready || file.uploader != q.session { return .None }
-        } else if !file.sent || !file.ready || !w.shown_items(file.thread).any({ key => w.items.find(key) is .Some(i) && i.author == .Person && i.files.contains(file.id) }) { return .None }
-        return .Some(file.thread.clone())
-    }
-    if !w.invited_in(s, id) { return .None }
-    if q.path.len() == 2 && q.at(0) == (if post { "attach" } else { "t" }) { return .Some(id) }
-    if post && q.path.len() == 3 && q.at(0) == "rooms" && among(["pulse", "message", "portrait", "suggest"], q.at(2)) { return .Some(id) }
-    .None
-}
-
 pub fn World.room_offer(w: World, p: Pairing) -> bool {
     let .Some(r) = w.rooms.find(p.only) else { return false }
     p.kind == "room" && w.room_open(p.only) && w.rank_in(p.user, r.workspace) == .Some(Rank.Owner)

@@ -104,7 +104,7 @@ pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str>
     for p in q.sent {
         if p.0 != "file" { continue }
         let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
-        if (!f.uploader.is_empty() || q.is_guest) && f.uploader != q.session { return .Err("Attach your own file before sending.") }
+        if (!f.uploader.is_empty() || (q.is_guest && w.is_room(thread))) && f.uploader != q.session { return .Err("Attach your own file before sending.") }
         if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
         out.push(f)
     }
@@ -133,7 +133,7 @@ pub fn World.keep_files(mut w: World, files: Vec<File>) -> Vec<str> needs { stor
     let ids: Vec<str> = []
     for f in files {
         ids.push(f.id.clone())
-        let _ = w.files.edit(f.id, { mut x => x.sent = true })
+        let _ = w.files.edit(f.id, { mut x => x.sent = true; x.uploader = "" })
     }
     ids
 }
