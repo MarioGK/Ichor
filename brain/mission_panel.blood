@@ -41,7 +41,7 @@ pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut
     let link = "?panel=missions&mission=${m.id}&mode="
     h.raw("<style>#around-${m.id}{background:var(--chosen)}</style>")
     kit.div(mut h, "line")
-    kit.elem(mut h, "h2", [("class", "grow cut")], m.title)
+    kit.elem(mut h, "h2", [("class", "grow cut"), ("translate", "no")], m.title)
     kit.button(mut h, "panel-missions.full", "Open", "out", .Plain, .Go("/m/${m.id}"))
     kit.end(mut h)
     kit.tabs(mut h, "panel-missions", [("List", "${link}list"), ("Map", "${link}map")], if map { "Map" } else { "List" })
@@ -107,7 +107,7 @@ priv fn World.around_row(w: World, mut h: http.HtmlBuf, m: Mission) needs { std.
     kit.open(mut h, "a", [("class", "mission-row"), ("id", "around-${m.id}"), ("href", "?panel=missions&mission=${m.id}"), ("data-c", "panel-missions.open")])
     kit.dot(mut h, s.0, s.1)
     kit.div(mut h, "grow")
-    kit.elem(mut h, "b", [], m.title)
+    kit.elem(mut h, "b", [("translate", "no")], m.title)
     kit.say(mut h, "muted small cut", if c.all > 0 { "${s.1}, ${c.done} of ${c.all} done" } else { s.1 })
     kit.end(mut h)
     kit.close(mut h, "a")

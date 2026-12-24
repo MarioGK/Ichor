@@ -4,7 +4,7 @@ namespace brain
 /// The pages of Settings: each one is a line here. A name without an address is the heading of the pages after it.
 pub fn settings_pages() -> Vec<(str, str)> {
     [
-        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
+        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("Appearance", "/settings/look"), ("Language", "/settings/language"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Providers", "/settings/providers"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Simulators", "/settings/simulators"), ("Agent 37", "/settings/elastic"), ("Other Noes", "/settings/links"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("Workflows", "/settings/flows"),

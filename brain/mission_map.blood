@@ -71,7 +71,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
         kit.elem(mut h, "span", [("class", "grow")], state_word(t))
         kit.elem(mut h, "span", [("class", "num")], time_word(t, now()))
         kit.end(mut h)
-        kit.elem(mut h, "div", [("class", "node-title")], t.title)
+        kit.elem(mut h, "div", [("class", "node-title"), ("translate", "no")], t.title)
         kit.div(mut h, "node-foot")
         kit.elem(mut h, "span", [("class", "grow")], "${t.n} · ${w.owner_of(t)}")
         if t.rounds > 0 { kit.elem(mut h, "span", [("class", "round")], "${t.rounds} failed ${if t.rounds == 1 { "check" } else { "checks" }}") }

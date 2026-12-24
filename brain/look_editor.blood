@@ -1,0 +1,140 @@
+/// The editor of a theme: a panel over the page that shows every change at once on the page itself. `web/look.js` opens
+/// it, sends its form for a preview, and moves with it from page to page.
+namespace brain
+
+/// The colors by what they are for: the group, the name in `noe.css`, and its words. A color that is missing here is
+/// under "More" with its own name.
+priv const COLOR_WORDS: [(str, str, str); 79] = [
+    ("Background", "check-a", "Behind pictures, dark square"), ("Background", "check-b", "Behind pictures, light square"),
+    ("Border", "edge", "Edge of an open card"), ("Border", "grab", "Row that is dragged"), ("Surfaces", "bar", "Bar without a state"), ("Code", "row-count", "Number of a row in a table"),
+    ("Background", "side-bg", "Menu"), ("Background", "chosen", "Card that is open beside"), ("Background", "paper", "Behind documents"),
+    ("Surfaces", "card", "Card"), ("Surfaces", "raised", "Row under the pointer"), ("Surfaces", "active", "Chosen or pressed"), ("Surfaces", "off", "Switch that is off"), ("Surfaces", "quiet", "Dot without a state"),
+    ("Text", "text", "Words"), ("Text", "soft", "Longer texts"), ("Text", "muted", "Quiet words"), ("Text", "faint", "Hints"), ("Text", "link", "Links"), ("Text", "link-line", "Line under a link"),
+    ("Border", "line", "Line"), ("Border", "line-strong", "Around controls"), ("Border", "line-hover", "Control under the pointer"), ("Border", "line-bright", "Card under the pointer"), ("Border", "wire", "Line of the map"), ("Border", "wire-done", "Line of the map, done"),
+    ("Accent", "accent-ink", "Words on the accent"), ("Accent", "accent-hover", "Accent under the pointer"), ("Accent", "on", "Switch that is on"), ("Accent", "knob", "Knob of a switch"),
+    ("Messages", "mine", "Your message"), ("Messages", "mine-line", "Its border"), ("Messages", "mine-text", "Its words"),
+    ("Code", "code-bg", "Background"), ("Code", "code-text", "Words"), ("Code", "code-keyword", "Keyword"), ("Code", "code-string", "Text"), ("Code", "code-comment", "Comment"), ("Code", "code-number", "Number"), ("Code", "code-type", "Type"), ("Code", "code-function", "Function"), ("Code", "code-property", "Property"), ("Code", "code-mark", "Sign"), ("Code", "code-out", "Output"), ("Code", "code-count", "Number of a line"),
+    ("Terminal", "screen-bg", "Background"), ("Terminal", "screen-text", "Words"), ("Terminal", "screen-cursor", "Cursor"),
+    ("Terminal", "a0", "Black"), ("Terminal", "a1", "Red"), ("Terminal", "a2", "Green"), ("Terminal", "a3", "Yellow"), ("Terminal", "a4", "Blue"), ("Terminal", "a5", "Magenta"), ("Terminal", "a6", "Cyan"), ("Terminal", "a7", "White"),
+    ("Terminal", "a8", "Bright black"), ("Terminal", "a9", "Bright red"), ("Terminal", "a10", "Bright green"), ("Terminal", "a11", "Bright yellow"), ("Terminal", "a12", "Bright blue"), ("Terminal", "a13", "Bright magenta"), ("Terminal", "a14", "Bright cyan"), ("Terminal", "a15", "Bright white"),
+    ("Status", "ask", "Needs you, and what a search found"), ("Status", "good", "Good, and added lines"), ("Status", "bad", "Bad, and deleted lines"), ("Status", "busy", "Working"), ("Status", "bad-line", "Border of an error"),
+    ("Kinds", "blue", "Threads"), ("Kinds", "violet", "Bots"), ("Kinds", "pink", "Rooms"), ("Kinds", "teal", "Projects"), ("Kinds", "orange", "Missions"), ("Kinds", "green", "Changes"), ("Kinds", "sky", "Files"), ("Kinds", "slate", "Settings"), ("Kinds", "clay", "Claude"), ("More", "dim", "Half strong colors"),
+]
+priv const COLOR_GROUPS: [str; 12] = ["Background", "Surfaces", "Text", "Border", "Accent", "Messages", "Code", "Terminal", "Status", "Kinds", "More", ""]
+
+/// What a color is for, for the editor and for models.
+pub fn LookState.color_words(l: LookState) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    for c in COLOR_WORDS { out.push(c.clone()) }
+    for p in l.palette {
+        if p.name == "bg" || p.name == "accent" || COLOR_WORDS.any({ c => c.1 == p.name }) { continue }
+        out.push(("More", p.name.clone(), p.name.replace("-", " ")))
+    }
+    out
+}
+
+/// `POST /settings/look/editor` with the id of a theme, or empty for a new one.
+pub fn World.theme_editor(w: World, q: Req) -> Reply {
+    let id = q.field("id")
+    let t = Theme { id: "", name: "" }
+    if !id.is_empty() {
+        let .Some(have) = w.theme_named(q.user, q.workspace, id) else { return .Missing }
+        if is_own_theme(id) { return .Missing }
+        t = have
+    }
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "form", [("id", "theme-editor"), ("class", "theme-editor"), ("role", "dialog"), ("aria-label", "Theme editor"), ("data-id", id.clone())])
+    kit.div(mut h, "theme-head")
+    kit.elem(mut h, "b", [("class", "grow")], if id.is_empty() { "New theme" } else { "Edit theme" })
+    editor_button(mut h, "theme-editor.inspect", "Pick from the page", "search", "inspect")
+    editor_button(mut h, "theme-editor.small", "Make small", "minus", "small")
+    editor_button(mut h, "theme-editor.close", "Close without saving", "x", "close")
+    kit.end(mut h)
+    kit.div(mut h, "theme-body")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Name")
+    kit.open(mut h, "input", [("type", "text"), ("name", "name"), ("maxlength", "48"), ("required", ""), ("data-c", "theme-editor.name"), ("value", t.name.clone()), ("autocomplete", "off")])
+    kit.close(mut h, "label")
+    h.raw("<div class=\"theme-modes\" role=\"tablist\">")
+    for m in [("dark", "Dark"), ("light", "Light")] {
+        kit.open(mut h, "button", [("type", "button"), ("role", "tab"), ("class", "btn"), ("data-c", "theme-editor.${m.0}"), ("data-mode-tab", m.0.clone())])
+        h.text(m.1)
+        kit.close(mut h, "button")
+    }
+    kit.end(mut h)
+    for mode in ["dark", "light"] {
+        let light = mode == "light"
+        let side = if light { t.light.clone() } else { t.dark.clone() }
+        kit.open(mut h, "div", [("class", "theme-side"), ("data-mode-side", mode.clone())])
+        let made: Map<str, str> = Map.new()
+        for c in w.look.colors_of(side, light) { made.insert(c.name.clone(), c.value.clone()) }
+        color_field(mut h, mode, "page", "Page", side.page, made.lookup("bg") ?? "")
+        color_field(mut h, mode, "accent", "Accent", side.accent, made.lookup("accent") ?? "")
+        kit.open(mut h, "details", [("class", "theme-all")])
+        kit.elem(mut h, "summary", [("data-c", "theme-editor.all")], "Every color")
+        kit.open(mut h, "input", [("type", "search"), ("placeholder", "Find a color"), ("aria-label", "Find a color"), ("data-c", "theme-editor.filter"), ("data-filter", "")])
+        for group in COLOR_GROUPS {
+            if group.is_empty() { continue }
+            kit.div(mut h, "theme-group")
+            kit.elem(mut h, "h4", [], group)
+            for c in w.look.color_words() { if c.0 == group { color_field(mut h, mode, c.1, c.2, side.own_color(c.1), made.lookup(c.1) ?? "") } }
+            kit.end(mut h)
+        }
+        kit.close(mut h, "details")
+        kit.end(mut h)
+    }
+    kit.open(mut h, "details", [("class", "theme-all")])
+    kit.elem(mut h, "summary", [("data-c", "theme-editor.rules")], "Own rules (CSS)")
+    kit.elem(mut h, "small", [("class", "hint")], "Colors as var(--name). Nothing can be loaded: no @import, and url() only with data: or #id. If a rule hides something, press Ctrl+Alt+A and choose another theme.")
+    kit.elem(mut h, "textarea", [("name", "css"), ("class", "code"), ("rows", "10"), ("spellcheck", "false"), ("maxlength", "$THEME_CSS"), ("aria-label", "Own rules"), ("data-c", "theme-editor.css")], t.css)
+    kit.close(mut h, "details")
+    if !id.is_empty() {
+        kit.open(mut h, "details", [("class", "theme-all")])
+        kit.elem(mut h, "summary", [("data-c", "theme-editor.background")], "Picture")
+        kit.elem(mut h, "small", [("class", "hint")], "JPEG, PNG or WebP up to 16 MB. Own rules show it with var(--theme-picture), for example: #main { background: var(--theme-picture) center / cover; }")
+        kit.open(mut h, "input", [("type", "file"), ("accept", "image/jpeg,image/png,image/webp"), ("aria-label", "Picture"), ("data-c", "theme-editor.picture"), ("data-picture", "")])
+        editor_button(mut h, "theme-editor.no-picture", "Remove the picture", "trash", "no-picture")
+        kit.close(mut h, "details")
+    }
+    kit.end(mut h)
+    kit.div(mut h, "theme-end")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", "theme-wrong")], "")
+    kit.button(mut h, "theme-editor.save", "Save and use", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    .Draw(h.finish().into_str())
+}
+
+priv fn editor_button(mut h: http.HtmlBuf, control: str, label: str, icon_name: str, what: str) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("title", label.clone()), ("aria-label", label.clone()), ("data-c", control.clone()), ("data-editor", what.clone())])
+    kit.icon(mut h, icon_name)
+    kit.close(mut h, "button")
+}
+
+/// A color as a field to pick and one to write. Empty takes what follows from the page and the accent.
+priv fn color_field(mut h: http.HtmlBuf, mode: str, name: str, label: str, own: str, made: str) {
+    let field = "$mode.$name"
+    let seed = name == "page" || name == "accent"
+    kit.open(mut h, "div", [("class", "color-field"), ("data-color", name.clone())])
+    kit.elem(mut h, "span", [("class", "grow")], label)
+    kit.open(mut h, "input", [("type", "color"), ("aria-label", label.clone()), ("data-c", if seed { "theme-editor.pick-$name" } else { "theme-editor.pick" }), ("data-pick", field.clone()), ("value", if !own.is_empty() { own.clone() } else if made.starts_with("#") { made[0..7].clone() } else { "#000000" })])
+    kit.open(mut h, "input", [("type", "text"), ("name", field), ("aria-label", label.clone()), ("data-c", if seed { "theme-editor.$name" } else { "theme-editor.color" }), ("value", own.clone()), ("placeholder", if made.is_empty() { "#" } else { made.clone() }), ("maxlength", "9"), ("autocomplete", "off"), ("spellcheck", "false")])
+    kit.end(mut h)
+}
+
+/// The look with a theme that is not saved. It holds only for the page that asked.
+pub fn World.theme_preview(w: World, q: Req) -> Reply {
+    let file = std.json.decode<ThemeFile>(q.field("theme")) catch { e => return .Data(std.json.encode(ThemeDone { error: "$e" })) }
+    if file.name.trim().is_empty() { file.name = "Theme" }
+    if file.css.is_empty() { file.css = " " }
+    let t = match w.theme_from(file) { .Ok(x) => x.clone(), .Err(e) => return .Data(std.json.encode(ThemeDone { error: e.clone() })) }
+    if w.themes.rows.get_cloned(q.field("id")) is .Some(old) {
+        t.id = old.id.clone()
+        t.picture = old.picture
+    }
+    let out = w.look_now(q)
+    out.style.push(w.look.style_of(t.light, t.dark, std.num.parse_f64(w.look_value(q, "look.contrast")) ?? 100.0))
+    // The page shows the mode that is edited.
+    out.theme = theme_rules(t, t, q.field("mode"))
+    .Data(std.json.encode(out))
+}

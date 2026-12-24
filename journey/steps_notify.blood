@@ -173,6 +173,19 @@ priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.notify.push")
     b.proves("t3.notify.publish-switch")
 
+    b.step("A notification speaks the language of its person")?
+    let german = brain.read_words("web").say(brain.Voice { language: "de" }, "Notifications work")
+    b.wait_for("the person reads German", "fetch('/settings/look/set', { method: 'POST', body: new URLSearchParams({ name: 'look.language', value: 'de' }) }).then(r => r.json()).then(l => l.language === 'de')")?
+    b.open("${w.origin}/settings/notifications")?
+    b.click_for("notify.test", .Any)?
+    b.patience_ms = 60_000
+    let spoken = try b.wait_for("the notification in German", shows(german))
+    b.patience_ms = usual
+    if spoken is .Err(f) { fail f.clone() }
+    b.proves("t3.language.push-language")
+    b.wait_for("back to English", "fetch('/settings/look/set', { method: 'POST', body: new URLSearchParams({ name: 'look.language', value: 'en' }) }).then(r => r.json()).then(l => l.language === 'en')")?
+    b.open("${w.origin}/settings/notifications")?
+
     b.step("Turn it off, on again, and remove the browser from the list")?
     b.click_for("notify.off", .Text("Turn on notifications"))?
     b.see("Noe can tell you when something needs you", "#notify-device")?

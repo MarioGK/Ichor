@@ -629,7 +629,7 @@ pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: 
         kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x, query))])
         kit.icon(mut h, "chat/blue")
         kit.open(mut h, "span", [("class", "found")])
-        kit.elem(mut h, "span", [], t.title)
+        kit.elem(mut h, "span", [("translate", "no")], t.title)
         kit.open(mut h, "small", [])
         draw_context(mut h, context_of(w.hit_text(x), terms))
         kit.close(mut h, "small")

@@ -166,7 +166,7 @@ pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys
         kit.icon(mut h, if !s.kind.is_empty() { "key/green" } else if d.kind == "bot" { "bot/slate" } else { "globe/blue" })
         kit.div(mut h, "grow session-about")
         kit.div(mut h, "line")
-        kit.elem(mut h, "b", [], s.name())
+        kit.elem(mut h, "b", [("translate", "no")], s.name())
         kit.elem(mut h, "span", [("class", "badge good session-me")], "This device")
         if w.lines.contains(s.id) { kit.badge(mut h, .Busy, "Connected now") }
         kit.end(mut h)
@@ -338,7 +338,7 @@ pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.
         shown += 1
         kit.div(mut h, "person")
         kit.div(mut h, "line")
-        kit.elem(mut h, "b", [("class", "grow")], if u.name.is_empty() { u.email } else { u.name })
+        kit.elem(mut h, "b", [("class", "grow"), ("translate", "no")], if u.name.is_empty() { u.email } else { u.name })
         kit.badge(mut h, .Good, "Owner")
         kit.end(mut h)
         kit.say(mut h, "muted small", "${u.email} · ${w.last_use(u.id, at)}")
@@ -370,7 +370,7 @@ pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.
             kit.open(mut h, "form", [("class", "line role-line"), ("data-on:change", "@post('/settings/people/role', {contentType: 'form'})"), ("data-on:submit__prevent", "@post('/settings/people/role', {contentType: 'form'})")])
             hidden(mut h, "email", email)
             hidden(mut h, "workspace", workspace_key(id))
-            kit.elem(mut h, "span", [("class", "grow muted")], w.workspace_name(id))
+            kit.elem(mut h, "span", [("class", "grow muted"), ("translate", "no")], w.workspace_name(id))
             if may { select(mut h, "people.role", "role", "Role of $email in ${w.workspace_name(id)}", rank_options(), rank.word()) } else { kit.badge(mut h, .Idle, rank.label()) }
             h.raw("</form>")
         }

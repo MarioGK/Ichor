@@ -28,5 +28,5 @@
 .file-view.raw .drawn { display: none; }
 .file-view.raw .source { display: block; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* `.code` hides what does not fit, but a long file has to scroll. */
-.editor { min-height: calc(100dvh - 250px); overflow: auto; }
+.editor { min-height: calc(calc(100dvh / var(--zoom)) - 250px); overflow: auto; }
 @media (max-width: 860px) { .bot-tabs { padding: 6px 8px; } }

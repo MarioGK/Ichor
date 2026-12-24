@@ -35,7 +35,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .diffs .patch { gap: 8px; }
 .diff-tree { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
 .diff-tree > summary { cursor: pointer; min-height: 32px; padding: 6px 12px; color: var(--muted); font-size: 13px; }
-.diff-tree nav { max-height: 40dvh; overflow: auto; padding: 0 5px 5px; }
+.diff-tree nav { max-height: calc(40dvh / var(--zoom)); overflow: auto; padding: 0 5px 5px; }
 .tree-folder, .diff-tree .tree-file { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 2px 8px 2px calc(8px + var(--deep) * 14px); font-size: 13px; }
 .tree-folder { color: var(--muted); }
 .tree-folder svg { width: 14px; height: 14px; }
@@ -44,7 +44,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .tree-a { color: var(--plus); }
 .tree-d { color: var(--minus); }
 .diff-both { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.diff-commits { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 50dvh; overflow: auto; }
+.diff-commits { display: grid; grid-template-columns: minmax(0, 1fr); max-height: calc(50dvh / var(--zoom)); overflow: auto; }
 .diff-commits .item { gap: 10px; }
 .diff-commits .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-commits time { flex: none; font-size: 12px; }
@@ -55,7 +55,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .gap svg { width: 13px; height: 13px; }
 .gap-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--code-size) var(--mono); color: var(--faint); }
 
-.diff-options { width: min(330px, calc(100vw - 20px)); }
+.diff-options { width: min(330px, calc(calc(100vw / var(--zoom)) - 20px)); }
 .diff-choice { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 3px 10px; font-size: 13.5px; cursor: pointer; }
 .diff-choice small { display: block; }
 .diff-choice input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--accent); }
@@ -77,7 +77,7 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
   body[data-diff~="auto"] .patch .dl > code { white-space: pre-wrap; overflow-wrap: anywhere; }
   .diff-both:has(.diff-tree[open]) { grid-template-columns: 230px minmax(0, 1fr); align-items: start; }
   .diff-both .diff-tree[open] { position: sticky; top: 0; }
-  .diff-both .diff-tree nav { max-height: 80dvh; }
+  .diff-both .diff-tree nav { max-height: calc(80dvh / var(--zoom)); }
 }
 
 /* What a turn changed, under its answer. */

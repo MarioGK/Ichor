@@ -1,7 +1,861 @@
-/// Appearance and language.
+/// Appearance, themes, private data on the screen, Labs, and the interface in other languages.
 namespace journey
 
+/// Each group is a feature of its own, so that one mistake does not hide the others.
 pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Mode and contrast")
+    let done0 = try look_mode_steps(mut b, w)
+    b.end_feature(move done0)
+    look_again(mut b, w)?
+    b.feature("Fonts, sizes and private data")
+    let done1 = try look_text_steps(mut b, w)
+    b.end_feature(move done1)
+    look_again(mut b, w)?
+    b.feature("Themes")
+    let done2 = try look_theme_steps(mut b, w)
+    b.end_feature(move done2)
+    look_again(mut b, w)?
+    b.feature("The editor of themes")
+    let done3 = try look_editor_steps(mut b, w)
+    b.end_feature(move done3)
+    look_again(mut b, w)?
+    b.feature("Import and Open VSX")
+    let done4 = try look_import_steps(mut b, w)
+    b.end_feature(move done4)
+    look_again(mut b, w)?
+    b.feature("Menu, Labs and test versions")
+    let done5 = try look_place_steps(mut b, mut w)
+    b.end_feature(move done5)
+    look_again(mut b, w)?
+    b.feature("Threads and panels")
+    let done6 = try look_thread_steps(mut b, mut w)
+    b.end_feature(move done6)
+    look_again(mut b, w)?
+    b.feature("Old tool calls")
+    let done7 = try look_old_calls(mut b, mut w)
+    b.end_feature(move done7)
+    look_again(mut b, w)?
+    b.feature("Languages")
+    let done8 = try look_language_steps(mut b, w)
+    b.end_feature(move done8)
+    look_again(mut b, w)?
+    b.feature("Models and the look")
+    let done9 = try look_agent_steps(mut b, w)
+    b.end_feature(move done9)
+    look_again(mut b, w)?
+    b.feature("The list on the left")
+    let done10 = try look_side_steps(mut b, mut w)
+    b.end_feature(move done10)
+    look_again(mut b, w)?
+    b.feature("The end")
+    b.step("Noe is as usual again")?
+    b.open("${w.origin}/")?
+}
+
+/// Whatever the group before left: no dialog, the usual size, and the look of Noe.
+priv fn look_again(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.patience_ms = 15_000
+    b.size(1280, 800)?
+    b.open("${w.origin}/settings/look")?
+}
+
+/// The value of a style of the first element that fits.
+priv fn style_is(mut b: Browser, what: str, css: str, name: str, value: str) needs { Drive } fails { Fault } {
+    b.wait_for(what, "(e => e && getComputedStyle(e)[${std.json.encode(name)}] === ${std.json.encode(value)})(document.querySelector(${std.json.encode(css)}))")?
+}
+priv fn token_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
+    b.wait_for("--$name is $value", "(p => { document.body.append(p); p.style.color = 'var(--$name)'; const c = getComputedStyle(p).color; p.style.color = '$value'; const same = c === getComputedStyle(p).color; p.remove(); return same })(document.createElement('i'))")?
+}
+priv fn mark_is(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
+    b.wait_for("the mark $name is \"$value\"", "(document.documentElement.getAttribute('$name') ?? '') === '$value'")?
+}
+
+priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Noe is black until somebody wants something else")?
+    b.open("${w.origin}/")?
+    style_is(mut b, "a black page", "body", "backgroundColor", "rgb(0, 0, 0)")?
+    token_is(mut b, "text", "#f6f8fb")?
+    open_settings(mut b, "appearance", "/settings/look")?
+    b.look("look-page")?
+
+    b.step("Light, dark, or like the device, at once and also after loading the page again")?
+    b.choose("look.mode", "Light")?
+    style_is(mut b, "a white page", "body", "backgroundColor", "rgb(255, 255, 255)")?
+    b.look("look-light")?
+    b.open("${w.origin}/settings/look")?
+    style_is(mut b, "still a white page", "body", "backgroundColor", "rgb(255, 255, 255)")?
+    b.choose("look.mode", "System")?
+    b.scheme("dark")?
+    style_is(mut b, "black with a dark device", "body", "backgroundColor", "rgb(0, 0, 0)")?
+    b.scheme("light")?
+    style_is(mut b, "white with a light device", "body", "backgroundColor", "rgb(255, 255, 255)")?
+    b.press("Alt+Control+Shift+a")?
+    mark_is(mut b, "data-mode", "")?
+    style_is(mut b, "the keys go on to dark", "body", "backgroundColor", "rgb(0, 0, 0)")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "light, dark")?
+    b.pick("palette.command", "Light, dark or like the system", .Any)?
+    mark_is(mut b, "data-mode", "light")?
+    b.proves("t3.appearance.color-mode")
+
+    b.step("Every page can be read in the light mode")?
+    for (path, name) in [("/", "home"), ("/asks", "asks"), ("/settings", "general"), ("/settings/servers", "servers"), ("/settings/models", "models"), ("/m", "missions"), ("/b?new=1", "bot")] {
+        b.open("${w.origin}$path")?
+        b.look("light-$name")?
+    }
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Dark")?
+
+    b.step("More and less contrast, and back to the usual")?
+    b.set_time("look.contrast", "150")?
+    b.wait_for("brighter quiet words", "(v => v && v !== '#a2abb9')(getComputedStyle(document.documentElement).getPropertyValue('--muted').trim())")?
+    b.see("150%", "[data-row=\"look.contrast\"]")?
+    b.set_time("look.contrast", "50")?
+    b.wait_for("darker quiet words", "document.querySelector('#look-style').textContent.includes('--muted:')")?
+    b.press("Tab")?
+    b.pick("look.usual", "Contrast", .Any)?
+    b.wait_for("the usual contrast", "!document.querySelector('#look-style').textContent.includes('--muted:') && document.querySelector('[data-c=\"look.contrast\"]').value === '100'")?
+    b.proves("t3.appearance.contrast")
+
+    b.step("Menus and dialogs that the page shines through")?
+    b.set_time("look.glass", "60")?
+    b.wait_for("a dialog that is not solid", "(c => /[/,] ?0?\\.6\\)$/.test(c))(getComputedStyle(document.querySelector('.dialog')).backgroundColor)")?
+    b.set_time("look.glass", "100")?
+}
+
+priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The font and the size of everything")?
+    b.open("${w.origin}/settings/look")?
+    b.fill("look.font.text", "DejaVu Sans Mono")?
+    b.press("Tab")?
+    b.wait_for("the font", "getComputedStyle(document.body).fontFamily.startsWith('\"DejaVu Sans Mono\"')")?
+    b.set_time("look.size.text", "18")?
+    b.wait_for("larger words", "Math.abs(document.body.currentCSSZoom - 18 / 14) < 0.01")?
+    b.look("look-large")?
+    b.set_time("look.size.text", "14")?
+    b.fill("look.font.text", "")?
+    b.press("Tab")?
+    b.wait_for("the usual font", "getComputedStyle(document.body).fontFamily.startsWith('Geist')")?
+    b.proves("t3.appearance.font-interface")
+
+    b.step("One font for code and the terminal, until they are separate")?
+    b.fill("look.font.code", "DejaVu Sans Mono")?
+    b.press("Tab")?
+    b.set_time("look.size.code", "16")?
+    style_is(mut b, "larger code", ".look-sample pre", "fontSize", "16px")?
+    b.wait_for("the terminal follows", "document.querySelector('#look-style').textContent.includes('--screen-size:calc(16px') && document.querySelector('#look-style').textContent.includes('--screen-font:\"DejaVu Sans Mono\"')")?
+    if b.controls()?.contains("terminal.size") { fail Fault.Wrong("the terminal has a size of its own before the fonts are separate") }
+    b.click("look.fonts")?
+    mark_is(mut b, "data-fonts", "on")?
+    b.fill("look.font.prompt", "DejaVu Serif")?
+    b.press("Tab")?
+    b.set_time("look.size.prompt", "18")?
+    b.fill("terminal.font", "Liberation Mono")?
+    b.press("Tab")?
+    b.set_time("terminal.size", "20")?
+    b.wait_for("the terminal no longer follows code", "!document.querySelector('#look-style').textContent.includes('--screen-size')")?
+    b.wait_for("the terminal has its own", "fetch('/settings/terminal').then(r => r.text()).then(t => t.includes('Liberation Mono') && t.includes('value=\"20\"'))")?
+    b.open("${w.origin}/")?
+    style_is(mut b, "the composer has its size", "noe-editor", "fontSize", "18px")?
+    b.wait_for("and its font", "getComputedStyle(document.querySelector('noe-editor')).fontFamily.startsWith('\"DejaVu Serif\"')")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.fonts")?
+    mark_is(mut b, "data-fonts", "")?
+    for name in ["Font for code", "Size of code"] { b.pick("look.usual", name, .Any)? }
+    b.proves("t3.appearance.font-code")
+    b.proves("t3.appearance.font-prompt")
+    b.proves("t3.appearance.font-separate")
+
+    b.step("Private data is covered on the screen, and copies stay whole")?
+    b.click("look.private")?
+    mark_is(mut b, "data-private", "on")?
+    open_settings(mut b, "people", "/settings/people")?
+    b.wait_for("the address of the owner is covered", "[...CSS.highlights.get('private')].some(r => r.startContainer.data.includes('@'))")?
+    b.wait_for("a copy has it", "(s => { s.selectAllChildren(document.querySelector('#main')); const has = s.toString().includes('@'); s.removeAllRanges(); return has })(getSelection())")?
+    b.wait_for("addresses, keys, passwords and money that come later", "(p => { p.id = 'try'; p.textContent = 'at 10.1.2.3 with sk-abcdefgh12345678, password: hunter2secret, for $$1,250.00'; document.querySelector('#main .wrap').append(p); return true })(document.createElement('p'))")?
+    b.wait_for("all four are covered", "[...CSS.highlights.get('private')].filter(r => r.startContainer.parentElement?.id === 'try').length === 4")?
+    b.wait_for("away with it", "(document.querySelector('#try').remove(), true)")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.private")?
+    b.wait_for("nothing is covered", "CSS.highlights.get('private').size === 0")?
+    b.proves("t3.appearance.broadcast-mode")
+}
+
+priv fn look_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Themes with both modes, and another one for each mode")?
+    b.wait_for("the themes of Noe", "['Noe', 'Berry', 'Grove', 'Ocean', 'Ember', 'Iris'].every(n => [...document.querySelectorAll('.theme-card .name')].some(e => e.textContent === n))")?
+    b.pick("theme.use", "Ocean", .Any)?
+    token_is(mut b, "bg", "#09141d")?
+    for name in ["code-bg", "screen-bg", "code-comment"] {
+        let usual = match name { "code-comment" => "rgb(115, 115, 115)", _ => "rgb(10, 12, 16)" }
+        b.wait_for("--$name is one of the theme too", "(p => { document.body.append(p); p.style.color = 'var(--$name)'; const c = getComputedStyle(p).color; p.remove(); return c !== '$usual' && c !== 'rgb(0, 0, 0)' })(document.createElement('i'))")?
+    }
+    b.look("look-ocean")?
+    b.pick("theme.light", "Grove", .Any)?
+    token_is(mut b, "bg", "#09141d")?
+    b.choose("look.mode", "Light")?
+    token_is(mut b, "bg", "#f5faf4")?
+    b.look("look-grove-light")?
+    b.choose("look.mode", "Dark")?
+    token_is(mut b, "bg", "#09141d")?
+    b.proves("t3.appearance.themes")
+    b.proves("t3.appearance.theme-pair")
+}
+
+priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Make a theme from two colors, over the page itself")?
+    b.click_for("theme.new", .Text("New theme"))?
+    b.fill("theme-editor.name", "Harbour")?
+    b.fill("theme-editor.page", "#102030")?
+    token_is(mut b, "bg", "#102030")?
+    b.set_time("theme-editor.pick-accent", "#ffcc00")?
+    token_is(mut b, "accent", "#ffcc00")?
+    b.look("theme-editor")?
+    b.click("theme-editor.light")?
+    style_is(mut b, "the light mode is shown while it is edited", "body", "backgroundColor", "rgb(255, 255, 255)")?
+    b.set_time("theme-editor.pick-page", "#fff8e0")?
+    token_is(mut b, "bg", "#fff8e0")?
+    b.fill("theme-editor.accent", "#884400")?
+    b.click("theme-editor.dark")?
+    token_is(mut b, "bg", "#102030")?
+
+    b.step("Every color, with a filter")?
+    b.click("theme-editor.all")?
+    b.wait_for("all groups", "['Background', 'Surfaces', 'Text', 'Border', 'Accent', 'Messages', 'Code', 'Terminal', 'Status'].every(g => [...document.querySelectorAll('[data-mode-side=dark] h4')].some(e => e.textContent === g))")?
+    b.fill("theme-editor.filter", "keyword")?
+    b.wait_for("only the one that fits", "[...document.querySelectorAll('[data-mode-side=dark] .theme-group:not([hidden]) .color-field:not([hidden])')].length === 1")?
+    b.fill("theme-editor.color", "#ff00aa")?
+    token_is(mut b, "code-keyword", "#ff00aa")?
+    b.set_time("theme-editor.pick", "#ff00bb")?
+    token_is(mut b, "code-keyword", "#ff00bb")?
+    b.fill("theme-editor.filter", "")?
+
+    b.step("Point at something to find its color")?
+    b.click_for("theme-editor.inspect", .Any)?
+    b.press("Escape")?
+    b.wait_for("Escape ends it", "!document.documentElement.hasAttribute('data-inspecting')")?
+    b.click_for("theme-editor.inspect", .Any)?
+    b.tap("#side .side-head b")?
+    b.wait_for("the color of the menu is marked", "document.querySelector('[data-mode-side=dark] [data-color=\"side-bg\"].found') && document.querySelector('[data-mode-side=dark] [data-color=\"text\"].found')")?
+    b.wait_for("the first one is ready to change", "document.activeElement.closest('.color-field.found')")?
+    b.proves("t3.appearance.theme-inspect")
+
+    b.step("Own rules, without anything that loads a file")?
+    b.click("theme-editor.rules")?
+    b.fill("theme-editor.css", ".side { letter-spacing: 1px; }\n@import 'https://example.com/a.css';\n.bar { background: url(https://example.com/b.png); opacity: .9; }")?
+    style_is(mut b, "a rule works", ".side", "letterSpacing", "1px")?
+    style_is(mut b, "the rest of a rule stays", ".bar", "opacity", "0.9")?
+    b.wait_for("nothing from outside is in it", "!document.querySelector('#theme-style').textContent.includes('example.com')")?
+    b.press("Tab")?
+    b.wait_for("Tab writes spaces", "document.querySelector('[data-c=\"theme-editor.css\"]').value.endsWith('}  ')")?
+    b.press("Shift+Tab")?
+    b.wait_for("Shift and Tab take them away or leave the text", "document.activeElement.dataset.c === 'theme-editor.css'")?
+
+    b.step("Make the editor small, and save the theme")?
+    b.click("theme-editor.small")?
+    b.wait_for("only its head is left", "!document.querySelector('.theme-body').checkVisibility()")?
+    b.click("theme-editor.small")?
+    b.click_for("theme-editor.save", .Gone("New theme"))?
+    b.see("Harbour", ".theme-card.on")?
+    b.open("${w.origin}/m")?
+    token_is(mut b, "bg", "#102030")?
+    style_is(mut b, "its rules hold on every page", ".side", "letterSpacing", "1px")?
+    b.open("${w.origin}/settings/look")?
+    b.proves("t3.appearance.theme-css")
+
+    b.step("Change it again, give it a picture, and close without saving")?
+    b.pick("theme.menu", "Harbour", .Text("Edit"))?
+    b.click_for("theme.edit", .Text("Edit theme"))?
+    b.click("theme-editor.background")?
+    let picture = std.sys.Fs.read("web/app-512.png") catch { e => fail Fault.Wrong("web/app-512.png cannot be read: $e") }
+    std.sys.Fs.write("${w.folder}/harbour.png", picture) catch { e => fail Fault.Wrong("the picture cannot be written: $e") }
+    b.attach("theme-editor.picture", ["${w.folder}/harbour.png"])?
+    b.wait_for("the picture is there for the rules", "getComputedStyle(document.documentElement).getPropertyValue('--theme-picture').includes('/settings/look/picture/')")?
+    b.wait_for("and it loads", "fetch(getComputedStyle(document.documentElement).getPropertyValue('--theme-picture').match(/url\\(\"?([^\")]+)/)[1]).then(r => r.blob()).then(b => b.type === 'image/webp' && b.size > 1000)")?
+    b.click("theme-editor.no-picture")?
+    b.wait_for("the picture is gone", "!getComputedStyle(document.documentElement).getPropertyValue('--theme-picture')")?
+    b.proves("t3.appearance.theme-background")
+    b.fill("theme-editor.page", "#400000")?
+    token_is(mut b, "bg", "#400000")?
+    b.click_for("theme-editor.close", .Gone("Edit theme"))?
+    token_is(mut b, "bg", "#102030")?
+    b.proves("t3.appearance.theme-editor")
+
+    b.step("Copy, share, and make it the default for all")?
+    b.pick("theme.menu", "Harbour", .Text("Duplicate"))?
+    b.click_for("theme.copy", .Text("Harbour 2"))?
+    b.pick("theme.menu", "Harbour 2", .Text("Share in this workspace"))?
+    b.click_for("theme.share", .Any)?
+    b.pick("theme.menu", "Harbour 2", .Text("Make it the default for all"))?
+    b.click_for("theme.default", .Any)?
+    b.see("Harbour 2", ".theme-card.on")?
+    b.pick("theme.use", "Noe", .Any)?
+    b.see("Noe", ".theme-card.on")?
+    b.open("${w.origin}/settings/look")?
+    b.see("Noe", ".theme-card.on")?
+    b.pick("theme.menu", "Harbour 2", .Text("No longer the default for all"))?
+    b.click_for("theme.default", .Any)?
+    b.see("Noe", ".theme-card.on")?
+    b.proves("t3.appearance.theme-server-default")
+
+    b.step("Remove a theme, and what used it goes back to Noe")?
+    b.pick("theme.use", "Harbour 2", .Any)?
+    b.see("Harbour 2", ".theme-card.on")?
+    b.pick("theme.menu", "Harbour 2", .Text("Remove"))?
+    b.click_and_answer("theme.remove", false, .Any)?
+    b.see("Harbour 2", ".theme-grid")?
+    // The menu is still open.
+    b.click_and_answer("theme.remove", true, .Gone("Harbour 2"))?
+    b.see("Noe", ".theme-card.on")?
+    token_is(mut b, "bg", "#000000")?
+    b.proves("t3.appearance.theme-remove")
+}
+
+priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A theme as a file, out and in again")?
+    b.pick("theme.menu", "Harbour", .Text("Export"))?
+    let file = b.words_of("fetch(document.querySelector(':popover-open [data-c=\"theme.export\"]').href).then(r => r.text())")?
+    if !file.contains("\"Harbour\"") || !file.contains("#102030") || !file.contains("letter-spacing") { fail Fault.Wrong("the file of the theme is not whole: $file") }
+    b.click("theme.export")?
+    b.proves("t3.appearance.theme-export")
+    b.click_for("theme.import", .Text("Import themes"))?
+    b.look("theme-import")?
+    b.fill("theme-import.text", file)?
+    b.click_for("theme-import.add", .Text("There is a theme with this name."))?
+    b.click_for("theme-import.both", .Text("Imported"))?
+    b.click_for("theme-import.add", .Text("There is a theme with this name."))?
+    b.click_for("theme-import.update", .Text("Imported"))?
+
+    b.step("Themes of T3 Code and VS Code, several files, and what is wrong with each")?
+    let folder = "${w.folder}/themes"
+    let _ = std.sys.Fs.make_dir_all(folder) ?? ()
+    let files: [(str, str); 3] = [
+        ("dusk.json", "{\"version\":1,\"name\":\"Dusk\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\",\"colors\":{\"error\":\"#f7768e\"}}"),
+        ("moss-color-theme.json", "// a theme for VS Code\n{\"name\":\"Moss\",\"type\":\"dark\",\"colors\":{\"editor.background\":\"#0c1a10\",\"button.background\":\"#33aa55\",},\"tokenColors\":[{\"scope\":[\"keyword\"],\"settings\":{\"foreground\":\"#ffaa77\"}},]}"),
+        ("broken.json", "{ nothing"),
+    ]
+    let paths: Vec<str> = []
+    for f in files {
+        std.sys.write_text("$folder/${f.0}", f.1) catch { e => fail Fault.Wrong("the file of a theme cannot be written: $e") }
+        paths.push("$folder/${f.0}")
+    }
+    b.fill("theme-import.text", "")?
+    b.attach("theme-import.files", paths)?
+    b.click_for("theme-import.add", .Text("not valid JSON"))?
+    b.see("Dusk", "#theme-results")?
+    b.see("Moss", "#theme-results")?
+    b.click_for("theme-import.close", .Page("/settings/look"))?
+    b.pick("theme.use", "Moss", .Any)?
+    token_is(mut b, "bg", "#0c1a10")?
+    token_is(mut b, "code-keyword", "#ffaa77")?
+    b.pick("theme.use", "Dusk", .Any)?
+    token_is(mut b, "bg", "#1a1b26")?
+    b.proves("t3.appearance.theme-import")
+
+    b.step("Choose a theme in the palette, by keys")?
+    b.press("Alt+Control+a")?
+    b.see("Ocean", "#matches")?
+    b.look("palette-themes")?
+    b.pick("palette.theme", "Ember", .Any)?
+    token_is(mut b, "bg", "#17100b")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "choose a theme")?
+    b.pick("palette.command", "Choose a theme", .Text("Ocean"))?
+    b.fill("palette.search", "iris")?
+    b.gone("Ocean", "#matches")?
+    b.click("palette.theme-dark")?
+    token_is(mut b, "bg", "#120f1d")?
+    b.click("palette.theme-light")?
+    b.press("Escape")?
+    b.proves("t3.appearance.theme-picker")
+
+    b.step("Find a theme at Open VSX, look at it, install it and update it")?
+    b.open("${w.origin}/settings/look")?
+    b.click_for("theme.find", .Text("Find themes"))?
+    b.fill("theme-find.term", "dracula")?
+    b.choose("theme-find.order", "Downloads")?
+    b.click_for("theme-find.go", .Text("Dracula"))?
+    b.look("theme-find")?
+    b.click("theme-find.preview")?
+    b.wait_for("the page shows it", "getComputedStyle(document.documentElement).getPropertyValue('--bg').includes('#28')")?
+    b.click_for("theme-find.add", .Text("Installed"))?
+    b.click_for("theme-find.close", .Any)?
+    b.see("Dracula", ".theme-grid")?
+    b.pick("theme.menu", "Dracula", .Text("Update from Open VSX"))?
+    b.click_for("theme.update", .Text("This is the newest version."))?
+    b.proves("t3.appearance.theme-search")
+}
+
+/// Sets a slider, waits for the page, and leaves the page of Settings.
+priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Only for this browser")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.density", "Compact")?
+    mark_is(mut b, "data-density", "compact")?
+    b.click_for("look.own", .Any)?
+    b.wait_for("the browser has a name", "document.cookie.includes('noe_device=')")?
+    b.choose("look.density", "Comfortable")?
+    mark_is(mut b, "data-density", "")?
+    b.wait_for("another browser of the person still has the other one", "(document.cookie = 'noe_device=; path=/; max-age=0', fetch('/settings/look/now', { method: 'POST' }).then(r => r.json()).then(l => l.marks.some(m => m.name === 'data-density' && m.value === 'compact')))")?
+    b.open("${w.origin}/settings/look")?
+    mark_is(mut b, "data-density", "compact")?
+    b.choose("look.density", "Comfortable")?
+
+    b.step("What the menu shows, and in which order")?
+    b.wait_for("Rooms are in the menu", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
+    b.pick("arrange.menu-show", "Rooms", .Any)?
+    b.wait_for("Rooms are gone from the menu", "!document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "rooms")?
+    b.see("Rooms", "#matches")?
+    b.press("Escape")?
+    b.drag_to(("arrange.menu", "Threads"), ("arrange.menu", "Bots"), 0.2)?
+    b.wait_for("Threads come before Bots", "document.querySelector('.side [data-entry=threads]').getBoundingClientRect().top < document.querySelector('.side [data-entry=bots]').getBoundingClientRect().top")?
+    b.pick("arrange.down", "Bots", .Any)?
+    b.pick("arrange.up", "Bots", .Any)?
+    b.click("arrange.details")?
+    b.pick("arrange.details-show", "Memory in use", .Any)?
+    b.wait_for("the details show it", "!document.querySelector('#look-style').textContent.includes('[data-detail=\"context\"]{display')")?
+    b.pick("arrange.details", "Memory in use", .Any)?
+    b.look("look-arrange")?
+    b.click_for("arrange.usual", .Any)?
+    b.wait_for("Rooms are back", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
+    b.click_for("arrange.rows", .Page("/settings/list"))?
+    b.proves("t3.appearance.navigation-entries")
+
+    b.step("Labs, with everything off until somebody wants it")?
+    open_settings(mut b, "labs", "/settings/labs")?
+    b.wait_for("all switches are off", "[...document.querySelectorAll('.look-page .look-switch')].every(e => !e.checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '500'")?
+    b.look("labs")?
+    for name in ["guest.enabled", "flows.enabled", "labs.compact", "labs.tidy"] { b.click_for(name, .Any)? }
+    b.set_time("flows.skipped", "100")?
+    b.open("${w.origin}/settings/labs")?
+    b.wait_for("they are kept", "['guest.enabled', 'flows.enabled', 'labs.compact', 'labs.tidy'].every(n => document.getElementById('in-' + n).checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '100'")?
+
+    b.step("A test version is told apart from the real one")?
+    b.wait_for("the real one has no mark", "!document.querySelector('.stage-mark')")?
+    w.brain_env = ["NOE_STAGE_NAME=rehearsal"]
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("stripes behind the name", "getComputedStyle(document.querySelector('.side-head')).backgroundImage.includes('repeating-linear-gradient')")?
+    b.choose("look.stage", "A word")?
+    b.see("rehearsal", ".side-head")?
+    b.look("look-stage")?
+    b.choose("look.stage", "Nothing")?
+    b.wait_for("no mark at all", "getComputedStyle(document.querySelector('.side-head')).backgroundImage === 'none' && !document.querySelector('.stage-mark').checkVisibility()")?
+    b.choose("look.stage", "Colors")?
+    b.proves("t3.appearance.environment-badge")
+}
+
+/// Turns a switch of Labs on or off, whatever it was, and waits until Noe keeps it.
+priv fn lab_is(mut b: Browser, name: str, on: bool) needs { Drive } fails { Fault } {
+    if b.read("String(document.getElementById('in-$name').checked)")? != "$on" { b.click_for(name, .Sends("/settings/look/lab"))? }
+    b.wait_for("Noe keeps $name", "fetch('/settings/labs').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-$name').hasAttribute('checked') === $on)")?
+}
+
+priv const LOOK_THREAD: str = "th_0190bbbbbbbb0000000001"
+priv const LOOK_LINE: str = "let tides = harbour.read_all_the_tides_of_the_year(from: january, to: december, with: moon, and: sun, also: wind) // a line that is longer than the page is wide, so that it has to wrap or to scroll"
+
+/// Sets one choice on the page Appearance and goes back to the thread.
+priv fn with_look(mut b: Browser, w: World, name: str, option: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/look")?
+    if option.is_empty() { b.click(name)? } else { b.choose(name, option)? }
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+}
+
+priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A thread with code, a page and an answer")?
+    w.brain_env = []
+    b.open("about:blank")?
+    w.stop_brain()?
+    let now = brain.now()
+    w.write_threads([brain.Thread { id: LOOK_THREAD, title: "Settings", named: true, host: "ho_workers", created: now, updated: now }])?
+    let at = now - 3 * 86_400_000
+    w.write_items([
+        brain.Item { id: "it_0190bbbbbbbb0000000001", thread: LOOK_THREAD, turn: "tu_look1", n: 1, author: .Person, from: "nobody", text: "Threads", at },
+        brain.Item { id: "it_0190bbbbbbbb0000000002", thread: LOOK_THREAD, turn: "tu_look1", n: 2, text: "Here it is.\n\n```blood\n$LOOK_LINE\n```", at },
+        brain.Item { id: "it_0190bbbbbbbb0000000003", thread: LOOK_THREAD, turn: "tu_look1", n: 3, kind: .Page, text: "Tides", output: "<h1>Tides</h1><p>High at noon.</p>", at },
+        brain.Item { id: "it_0190bbbbbbbb0000000004", thread: LOOK_THREAD, turn: "tu_look2", n: 4, author: .Person, from: "nobody", text: "And today?", at: now },
+        brain.Item { id: "it_0190bbbbbbbb0000000005", thread: LOOK_THREAD, turn: "tu_look2", n: 5, text: "The same.", at: now },
+    ])?
+    w.start_brain()?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+    b.see("The same.", "#turns")?
+
+    b.step("When each message was written, in the zone of the browser and on the clock of the person")?
+    let clock = "(n => { const t = document.querySelector(n); return new Date(Number(t.dataset.at)) })('#i-it_0190bbbbbbbb0000000005 .said-at')"
+    b.wait_for("the hour of now", "document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent === $clock.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })")?
+    b.wait_for("a day for older ones", "document.querySelector('#i-it_0190bbbbbbbb0000000002 .said-at').textContent.includes(new Date($at).toLocaleDateString('en', { month: 'short' }))")?
+    b.look("look-thread")?
+    with_look(mut b, w, "look.times", "")?
+    b.wait_for("no times", "[...document.querySelectorAll('.said-at')].every(t => !t.checkVisibility())")?
+    with_look(mut b, w, "look.times", "")?
+    b.wait_for("times again", "document.querySelector('.said-at').checkVisibility()")?
+    b.proves("old.prefs.message-time")
+
+    b.step("Close together or comfortable, and the states in the menu")?
+    let gap = b.read("getComputedStyle(document.querySelector('#turns')).rowGap")?
+    with_look(mut b, w, "look.density", "Compact")?
+    b.wait_for("less between the messages", "parseFloat(getComputedStyle(document.querySelector('#turns')).rowGap) < parseFloat('$gap')")?
+    b.look("look-compact")?
+    with_look(mut b, w, "look.density", "Comfortable")?
+    b.wait_for("a state in the menu", "document.querySelector('#side .row .dot').checkVisibility()")?
+    with_look(mut b, w, "look.states", "")?
+    b.wait_for("no states in the menu", "[...document.querySelectorAll('#side .row .dot')].every(e => !e.checkVisibility())")?
+    with_look(mut b, w, "look.states", "")?
+    b.proves("old.prefs.density")
+
+    b.step("Wide messages, and pages of agents that are wider than the messages")?
+    b.size(1800, 900)?
+    b.wait_for("800 pixels usually", "document.querySelector('#turns').clientWidth === 800")?
+    with_look(mut b, w, "look.width", "Wide")?
+    b.wait_for("wide messages and composer", "document.querySelector('#turns').clientWidth === 1120 && document.querySelector('.thread-foot').clientWidth === 1152")?
+    with_look(mut b, w, "look.width", "Full")?
+    b.wait_for("the whole width", "document.querySelector('#turns').clientWidth > 1200")?
+    with_look(mut b, w, "look.width", "Comfortable")?
+    b.proves("t3.appearance.chat-width")
+    b.wait_for("a page is as wide as the messages", "document.querySelector('.it .frame').offsetWidth === document.querySelector('#turns').clientWidth")?
+    with_look(mut b, w, "look.page.width", "Wide")?
+    b.wait_for("a wider page around the same middle", "(f => f.width === 1120 && Math.abs(f.left + f.width / 2 - (t => t.left + t.width / 2)(document.querySelector('#turns').getBoundingClientRect())) < 2)(document.querySelector('.it .frame').getBoundingClientRect()) && document.querySelector('#turns').clientWidth === 800")?
+    with_look(mut b, w, "look.page.width", "Full")?
+    b.wait_for("a page over the whole width", "document.querySelector('.it .frame').offsetWidth > 1200 && document.querySelector('#turns').clientWidth === 800")?
+    with_look(mut b, w, "look.page.width", "Like messages")?
+    b.size(1280, 800)?
+    b.proves("t3.appearance.html-width")
+
+    b.step("Long lines wrap, unless the person or one block says no")?
+    let pre = "document.querySelector('.it .code pre:not([hidden])')"
+    b.wait_for("the line wraps", "$pre.scrollWidth <= $pre.clientWidth && $pre.offsetHeight > 40")?
+    b.click_for("code.wrap", .Any)?
+    b.wait_for("this block scrolls", "$pre.scrollWidth > $pre.clientWidth")?
+    b.click_for("code.wrap", .Any)?
+    with_look(mut b, w, "look.wrap", "")?
+    b.wait_for("no block wraps", "$pre.scrollWidth > $pre.clientWidth")?
+    b.click_for("code.wrap", .Any)?
+    b.wait_for("but this one", "$pre.scrollWidth <= $pre.clientWidth")?
+    with_look(mut b, w, "look.wrap", "")?
+    b.proves("t3.appearance.word-wrap")
+
+    b.step("The width of the right panel, by hand, for each thread or for all")?
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
+    let usual = b.read("String(document.querySelector('#panel').offsetWidth)")?
+    b.drag_by("panel.resize", -160)?
+    b.wait_for("160 pixels wider", "Math.abs(document.querySelector('#panel').offsetWidth - $usual - 160) < 3")?
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
+    b.wait_for("this thread keeps it", "Math.abs(document.querySelector('#panel').offsetWidth - $usual - 160) < 3")?
+    b.open("${w.origin}/?panel=missions")?
+    b.drag_by("panel.resize", 60)?
+    b.wait_for("another page has its own", "Math.abs(document.querySelector('#panel').offsetWidth - $usual - 100) < 3")?
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
+    b.wait_for("the thread still has the first one", "Math.abs(document.querySelector('#panel').offsetWidth - $usual - 160) < 3")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.panel.shared")?
+    b.open("${w.origin}/?panel=missions")?
+    b.wait_for("the edge takes keys", "(document.querySelector('#panel-edge').focus(), window.shared = document.querySelector('#panel').offsetWidth, true)")?
+    b.press("ArrowLeft")?
+    b.press("ArrowLeft")?
+    b.wait_for("48 pixels wider", "document.querySelector('#panel').offsetWidth === shared + 48")?
+    let shared = b.read("String(document.querySelector('#panel').offsetWidth)")?
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
+    b.wait_for("one width for all", "document.querySelector('#panel').offsetWidth === $shared")?
+    b.click_for("panel.full", .Any)?
+    b.wait_for("over the whole window", "document.querySelector('#panel').offsetWidth === innerWidth")?
+    b.look("look-panel-large")?
+    b.click_for("panel.full", .Any)?
+    b.wait_for("back in its column", "document.querySelector('#panel').offsetWidth === $shared")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.panel.shared")?
+    b.proves("t3.appearance.shared-panel-width")
+
+    b.step("Panels slide when somebody wants that, and never with less motion")?
+    let slides = "document.querySelector('.app').getAnimations().some(a => a.effect.getKeyframes().some(k => k.gridTemplateColumns))"
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
+    b.wait_for("count what moves", "(window.moved = 0, new MutationObserver(() => { if ($slides) moved++ }).observe(document.querySelector('.app'), { attributes: true }), addEventListener('noe-page', () => setTimeout(() => { if ($slides) moved++ })), true)")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("nothing moves usually", "moved === 0")?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.click_for("settings.appearance", .Page("/settings/look"))?
+    b.set_time("look.panel.ms", "400")?
+    b.wait_for("the speed is there", "getComputedStyle(document.documentElement).getPropertyValue('--panel-ms').trim() === '400ms'")?
+    b.wait_for("back to the thread", "(noe.visit('/t/$LOOK_THREAD'), true)")?
+    b.see("The same.", "#turns")?
+    b.click_for("panel.toggle", .Page("panel=missions"))?
+    b.wait_for("the panel slides in", "moved > 0")?
+    b.proves("t3.appearance.panel-animations")
+    b.open("${w.origin}/settings/look")?
+    b.set_time("look.panel.ms", "0")?
+    b.wait_for("buttons change softly", "parseFloat(getComputedStyle(document.querySelector('.btn')).transitionDuration) > 0")?
+    b.choose("look.motion", "Always less")?
+    b.wait_for("nothing moves at all", "[...document.querySelectorAll('*')].every(e => !parseFloat(getComputedStyle(e).transitionDuration) || getComputedStyle(e).transitionProperty === 'none')")?
+    b.choose("look.motion", "Like this device")?
+    b.proves("old.prefs.motion")
+
+    b.step("Thinner letters are a choice on a Mac only")?
+    if b.controls()?.contains("look.smooth") { fail Fault.Wrong("the choice for a Mac is on another system") }
+    b.platform("MacIntel")?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("it is on", "document.querySelector('[data-c=\"look.smooth\"]').checkVisibility() && document.querySelector('[data-c=\"look.smooth\"]').checked && getComputedStyle(document.body).webkitFontSmoothing === 'antialiased'")?
+    b.click("look.smooth")?
+    b.wait_for("the letters of the system", "getComputedStyle(document.body).webkitFontSmoothing === 'auto'")?
+    b.click("look.smooth")?
+    b.platform("Linux x86_64")?
+    b.proves("t3.appearance.font-smoothing")
+
+    b.step("On a phone, targets are larger, fields do not zoom, and the panel lies over the page")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+    let small = b.read("String(document.querySelector('[data-c=\"thread.menu\"]').offsetHeight)")?
+    b.size(390, 844)?
+    b.wait_for("larger buttons", "document.querySelector('[data-c=\"thread.menu\"]').offsetHeight >= 40 && document.querySelector('[data-c=\"thread.menu\"]').offsetHeight > $small")?
+    b.wait_for("16 pixels in the composer", "parseFloat(getComputedStyle(document.querySelector('#composer [name=text]')).fontSize) >= 16")?
+    b.click_for("panel.toggle", .Page("panel="))?
+    b.wait_for("a sheet over the page", "getComputedStyle(document.querySelector('#panel')).position === 'fixed' && document.querySelector('#panel').offsetWidth === innerWidth")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.size(1280, 800)?
+    b.proves("t3.appearance.density-touch")
+}
+
+priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let words = brain.read_words("web")
+    b.step("Noe in another language, at once, without touching what people wrote")?
+    b.open("${w.origin}/")?
+    open_settings(mut b, "language", "/settings/language")?
+    b.look("language")?
+    b.choose("look.language", "Deutsch")?
+    b.wait_for("the page is German", "document.documentElement?.lang === 'de'")?
+    b.see("Einstellungen", ".bar .title")?
+    b.see("Projekte", "#side")?
+    b.look("language-german")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+    b.wait_for("the name of a thread stays", "document.querySelector('.bar .title').textContent === 'Settings' && document.title.startsWith('Settings')")?
+    b.wait_for("a message stays", "document.querySelector('.mine .md, .mine').textContent.includes('Threads')")?
+    b.wait_for("also in the menu", "[...document.querySelectorAll('#side .name, #side .row')].some(e => e.textContent.includes('Settings'))")?
+    b.wait_for("a label of a control", "document.querySelector('[data-c=\"palette.open\"]').title === ${std.json.encode(words.say(brain.Voice { language: "de" }, "Find or open (Ctrl+K)"))}")?
+
+    b.step("What changes later comes in the language too")?
+    b.open("${w.origin}/settings/servers")?
+    let pause = words.say(brain.Voice { language: "de" }, "Pause")
+    let resume = words.say(brain.Voice { language: "de" }, "Resume")
+    if pause == "Pause" && resume == "Resume" { fail Fault.Wrong("Resume has no German word in web/words/de.tsv") }
+    b.pick("fleet.pause", pause, .Text(resume.clone()))?
+    b.pick("fleet.pause", resume, .Gone(resume.clone()))?
+    // A short message, and one that a script writes.
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "journey@example.com")?
+    b.click_for("settings.add", .Text(words.say(brain.Voice { language: "de" }, "Enter a different email address.")))?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("the import dialog", "(document.querySelector('#theme-import').showPopover(), true)")?
+    b.fill("theme-import.text", "{")?
+    b.click_for("theme-import.add", .Text(words.say(brain.Voice { language: "de" }, "This is not a theme: the text is not valid JSON.")))?
+    b.press("Escape")?
+
+    b.step("Every one of the eleven languages, and the one of the device")?
+    b.open("${w.origin}/settings/language")?
+    for l in brain.LANGUAGES {
+        if l.0 == "de" { continue }
+        b.choose("look.language", l.1)?
+        b.wait_for("the page speaks ${l.2}", "document.documentElement?.lang === '${l.0}' && document.readyState === 'complete'")?
+        let title = words.say(brain.Voice { language: l.0.clone() }, "Settings")
+        if l.0 != "en" && title == "Settings" { fail Fault.Wrong("Settings is not translated into ${l.2}") }
+        b.see(title, ".bar .title")?
+        b.shot("language-${l.0}")?
+    }
+    b.languages("sv-SE,sv")?
+    b.choose("look.language", "system")?
+    b.wait_for("the language of the device", "document.documentElement?.lang === 'sv'")?
+    b.choose("look.language", "English")?
+    b.wait_for("English again", "document.documentElement?.lang === 'en'")?
+    b.proves("t3.language.interface")
+
+    b.step("Dates, times and numbers of a region")?
+    b.see("Mon 28 Dec 09:00", "#main")?
+    b.choose("look.region", "United States")?
+    b.open("${w.origin}/settings/language")?
+    b.see("Mon Dec 28 9:00 AM", "#main")?
+    b.see("12/23/2026", "#main")?
+    b.choose("look.clock", "24 hours")?
+    b.open("${w.origin}/settings/language")?
+    b.see("Mon Dec 28 09:00", "#main")?
+    b.choose("look.clock", "12 hours")?
+    b.choose("look.region", "Germany")?
+    b.open("${w.origin}/settings/language")?
+    b.see("1.234,5 tokens", "#main")?
+    b.see("23.12.2026", "#main")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+    b.wait_for("a message has the 12 hours too", "/(AM|PM)/i.test(document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent)")?
+    b.open("${w.origin}/settings/language")?
+    b.proves("t3.appearance.time-format")
+    b.choose("look.clock", "As usual in the language")?
+    b.choose("look.region", "As usual in the language")?
+    b.choose("look.language", "Русский")?
+    b.see(words.say(brain.Voice { language: "ru" }, "1 thread"), "#main")?
+    b.see(words.say(brain.Voice { language: "ru" }, "3 threads"), "#main")?
+    if words.say(brain.Voice { language: "ru" }, "3 threads").replace("3", "1") == words.say(brain.Voice { language: "ru" }, "1 thread") { fail Fault.Wrong("one thread and three threads have the same word in Russian") }
+    b.choose("look.language", "English")?
+    b.wait_for("English again", "document.documentElement?.lang === 'en'")?
+    b.proves("t3.language.formats")
+}
+
+priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A model changes the look when a person asks for it")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/")?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Give Noe itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.patience_ms = 180_000
+    token_is(mut b, "bg", "#002b36")?
+    b.patience_ms = 15_000
+    b.open("${w.origin}/settings/look")?
+    b.see("Lagoon", ".theme-card.on")?
+    b.pick("theme.use", "Noe", .Any)?
+    token_is(mut b, "bg", "#000000")?
+    b.proves("t3.appearance.theme-agent")
+
+    b.step("The effort of the model as bars")?
+    b.open("${w.origin}/")?
+    b.choose("composer.model", model)?
+    b.choose("composer.effort", "High")?
+    b.wait_for("a word usually", "!document.querySelector('[data-c=\"composer.effort\"]').style.backgroundImage")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.effort", "As bars")?
+    b.open("${w.origin}/")?
+    b.choose("composer.model", model)?
+    b.choose("composer.effort", "High")?
+    b.wait_for("as many bars as the effort has steps", "(m => m.style.backgroundImage.split('%3Crect').length - 1 === m.options.length - 1 && m.dataset.drawn.startsWith(m.selectedIndex + '/') && getComputedStyle(m).color === 'rgba(0, 0, 0, 0)')(document.querySelector('[data-c=\"composer.effort\"]'))")?
+    b.look("look-effort")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.effort", "As a word")?
+    b.proves("t3.appearance.effort-display")
+}
+
+/// Threads that rest for weeks, in a Noe whose limit is very small.
+priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Old tool calls go when a workspace wants it, and everything that was said stays")?
+    b.open("${w.origin}/settings/labs")?
+    lab_is(mut b, "labs.tidy", false)?
+    w.brain_env = ["NOE_TIDY_ABOVE_KB=1"]
+    b.open("about:blank")?
+    w.stop_brain()?
+    let day: u64 = 86_400_000
+    let now = brain.now()
+    let threads: [(str, str, u64, str); 4] = [("th_0190cccccccc0000000001", "Old one", 31, ""), ("th_0190cccccccc0000000002", "Quiet one", 20, ""), ("th_0190cccccccc0000000003", "Old agent", 3, "th_0190cccccccc0000000001"), ("th_0190cccccccc0000000004", "Young agent", 1, "th_0190cccccccc0000000001")]
+    let list: Vec<brain.Thread> = []
+    let items: Vec<brain.Item> = []
+    for t in threads {
+        let at = now - t.2 * day
+        list.push(brain.Thread { id: t.0.clone(), title: t.1.clone(), named: true, host: "ho_workers", parent: t.3.clone(), created: at, updated: at })
+        let key = "it_${t.0[3..t.0.len()]}"
+        items.push(brain.Item { id: "${key}a", thread: t.0.clone(), turn: "tu_$key", n: 1, author: .Person, from: "nobody", text: "How high is the tide?", at })
+        items.push(brain.Item { id: "${key}b", thread: t.0.clone(), turn: "tu_$key", n: 2, kind: .Thinking, text: "The table of the harbour knows.", at })
+        items.push(brain.Item { id: "${key}c", thread: t.0.clone(), turn: "tu_$key", n: 3, kind: .Command, input: "cat tides.txt", output: "secretly four meters", at })
+        items.push(brain.Item { id: "${key}d", thread: t.0.clone(), turn: "tu_$key", n: 4, kind: .Command, input: "cat moon.txt", output: "no such file", failed: true, at })
+        items.push(brain.Item { id: "${key}e", thread: t.0.clone(), turn: "tu_$key", n: 5, text: "Four meters.", at })
+    }
+    w.write_threads(list)?
+    w.write_items(items)?
+    w.start_brain()?
+    b.open("${w.origin}/t/${threads[0].0}")?
+    b.see("Four meters.", "#turns")?
+    b.wait_for("everything is there while it is off", "document.querySelector('#turns').textContent.includes('secretly four meters')")?
+    b.open("${w.origin}/settings/labs")?
+    lab_is(mut b, "labs.tidy", true)?
+    // It looks again after a start, or an hour later.
+    b.open("about:blank")?
+    w.restart_brain()?
+    let ends: [(u64, bool); 4] = [(0, true), (1, false), (2, true), (3, false)]
+    for (at, gone) in ends {
+        let id = threads[at].0.clone()
+        b.open("${w.origin}/t/$id")?
+        b.see("Four meters.", "#turns")?
+        b.see("How high is the tide?", "#turns")?
+        b.wait_for("a failure stays", "document.querySelector('#turns').textContent.includes('no such file')")?
+        if gone {
+            b.see("output expired", "#turns")?
+            b.wait_for("the call and the thought are gone", "!document.querySelector('#turns').textContent.includes('secretly') && !document.querySelector('#turns').textContent.includes('The table of the harbour')")?
+        } else { b.wait_for("this one rests too short", "document.querySelector('#turns').textContent.includes('secretly four meters')")? }
+    }
+    b.proves("t3.labs.delete-old-tool-calls")
+    b.proves("t3.threads.storage.tool-calls")
+    b.open("${w.origin}/settings/labs")?
+    lab_is(mut b, "labs.tidy", false)?
+}
+
+/// Whether the rows with these names stand in the menu in this order.
+priv fn menu_order(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for(what, "(all => ${std.json.encode(names)}.every((n, i, list) => all.includes(n) && (i === 0 || all.indexOf(list[i - 1]) < all.indexOf(n))))([...document.querySelectorAll('#side .side-fold span, #side .name')].filter(e => e.checkVisibility()).map(e => e.textContent))")?
+}
+
+priv fn side_thread_of(project: str, now: u64, id: str, title: str, stand: brain.Stand, settled: bool) -> brain.Thread {
+    brain.Thread { id: "th_0190dddddddd000000000$id", title: title.clone(), named: true, project: project.clone(), host: "ho_workers", branch: "lamp", settled, stand: stand.clone(), created: now, updated: now }
+}
+
+priv fn look_side_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Threads stand in folders by project, pinned ones above, snoozed and settled ones below")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Lighthouse")?
+    b.fill("project.url", "${w.folder}/lighthouse")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.read("location.pathname.split('/').pop()")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let now = brain.now()
+    w.write_threads([
+        side_thread_of(project, now, "1", "Paint the door", brain.Stand {}, false), side_thread_of(project, now, "2", "Clean the lamp", brain.Stand { pinned: now }, false),
+        side_thread_of(project, now, "3", "Count the ships", brain.Stand { asleep: now, until: now + 86_400_000 }, false), side_thread_of(project, now, "4", "Mend the stairs", brain.Stand { settled: now }, true),
+    ])?
+    w.start_brain()?
+    b.open("${w.origin}/")?
+    menu_order(mut b, "pinned, then the folder, then snoozed and settled", ["Pinned", "Clean the lamp", "Lighthouse", "Paint the door", "Snoozed", "Settled"])?
+    b.wait_for("what is put away is folded", "![...document.querySelectorAll('#side .name')].some(e => e.checkVisibility() && ['Count the ships', 'Mend the stairs'].includes(e.textContent))")?
+    b.click_for("side.folder", .Any)?
+    b.wait_for("the folder is shut", "![...document.querySelectorAll('#side .name')].some(e => e.checkVisibility() && e.textContent === 'Paint the door')")?
+    b.click_for("side.folder", .Any)?
+    b.see("Paint the door", "#side")?
+    b.click_for("side.view", .Text("Two lines for each thread"))?
+    b.click_for("side.two-lines", .Any)?
+    b.press("Escape")?
+    b.wait_for("a row with two lines", "document.querySelector('#side .row.tall .row-bottom')")?
+    b.click_for("side.view", .Text("Two lines for each thread"))?
+    b.click_for("side.two-lines", .Any)?
+    b.press("Escape")?
+    b.wait_for("one line again", "!document.querySelector('#side .row.tall')")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "side list")?
+    b.see("Side list", "#matches")?
+    b.press("Escape")?
+    b.proves("t3.labs.boring-sidebar")
+
+    b.step("What a row shows, by dragging")?
+    open_settings(mut b, "side-list", "/settings/list")?
+    b.drag_to(("row.item", "Project"), ("row.item", "Title"), 0.2)?
+    b.wait_for("the project stands on the line of the title", "document.querySelector('[data-line=middle] [data-item=projectName]')")?
+    b.wait_for("and in the menu", "[...document.querySelectorAll('#side .side-thread small, #side .row small')].some(e => e.textContent === 'Lighthouse' && e.checkVisibility())")?
+    b.look("side-row")?
+    b.click_for("row.reset", .Any)?
+    b.wait_for("back to the usual", "!document.querySelector('[data-line=middle] [data-item=projectName]')")?
+    b.proves("t3.appearance.sidebar-row-layout")
+
+    b.step("Groups of threads are off until somebody wants them, and then they can have a color")?
+    b.right_click("side.thread", "Paint the door")?
+    b.wait_for("no word of groups", "(m => m && !m.textContent.includes('group'))(document.querySelector('#context-menu:popover-open'))")?
+    b.press("Escape")?
+    open_settings(mut b, "labs", "/settings/labs")?
+    b.click_for("threads.groups", .Any)?
+    b.right_click("side.thread", "Paint the door")?
+    b.click_for("thread.group", .Text("New group"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.fill("group.name", "Spring")?
+    b.click_for("group.save", .Text("Spring"))?
+    b.wait_for("a group without a color", "document.querySelector('#side .side-group:not(.tinted)')")?
+    open_settings(mut b, "labs", "/settings/labs")?
+    b.click_for("side.tint", .Any)?
+    b.wait_for("the group has its color", "document.querySelector('#side .side-group.tinted') && getComputedStyle(document.querySelector('#side .side-group.tinted')).backgroundColor !== 'rgba(0, 0, 0, 0)'")?
+    b.look("side-group")?
+    b.click_for("threads.groups", .Any)?
+    b.wait_for("the thread stands without its group", "!document.querySelector('#side .side-group')")?
+    b.proves("t3.labs.thread-groups")
 }

@@ -275,6 +275,13 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/diffs", OWN)
         rule("POST /diffs/*/*", OWN)
         rule("GET /settings/keys", OWN)
+        // The look belongs to a person. A default for all and a switch of Labs change it for everybody.
+        rule("POST /settings/look/theme/*/default", "settings.write", "Changed the default theme")
+        rule("POST /settings/look/lab", "settings.write", "Changed Labs")
+        rule("GET /settings/look/**", OWN)
+        rule("GET /settings/look", OWN)
+        rule("POST /settings/look/**", OWN)
+        rule("GET /settings/language", OWN)
         rule("POST /settings/keys/**", OWN)
         rule("POST /settings/workspaces/menu", OWN)
         rule("POST /settings/workspaces/*/open", OWN)
@@ -616,7 +623,7 @@ priv fn topic_right(kind: str) -> str {
         "screen" | "shell" => "terminals.read"
         "backups" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"
-        "mine" | "devices" | "keys" | "keylist" => OWN
+        "mine" | "devices" | "look" | "keys" | "keylist" => OWN
         "sessions" => "access.read"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"

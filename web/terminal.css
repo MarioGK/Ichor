@@ -27,7 +27,7 @@
 .terms-page.split .console-head, .console:is(.watch, .ended) .console-head { display: flex; }
 .console.watch .console-who { display: inline-flex; }
 .console.watch:not([data-action]) [data-c="terminal.close"], .console.watch[data-action=""] [data-c="terminal.close"] { display: none; }
-.terms .screen { flex: 1; min-height: 120px; height: auto; resize: none; padding: 6px 8px; border-radius: 8px; background: var(--card); font: var(--term-size, 13px)/1.4 var(--term-font, var(--mono)), var(--mono); font-family: var(--term-font, var(--mono)), monospace; white-space: pre; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; cursor: text; tab-size: 8; overflow-wrap: normal; }
+.terms .screen { flex: 1; min-height: 120px; height: auto; resize: none; padding: 6px 8px; border-radius: 8px; background: var(--screen-bg); color: var(--screen-text); font: var(--term-size, var(--screen-size, 13px))/1.4 var(--term-font, var(--screen-font, var(--mono))), var(--mono); font-family: var(--term-font, var(--screen-font, var(--mono))), monospace; white-space: pre; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; cursor: text; tab-size: 8; overflow-wrap: normal; }
 .terms .screen:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 .terms .screen > div { pointer-events: auto; width: max-content; min-width: 100%; }
 .terms .screen.full { overflow: hidden; }
@@ -35,7 +35,7 @@
 .terms .screen.mouse { cursor: default; user-select: none; }
 .terms .vt-line { height: 1.4em; min-height: 1.4em; }
 .terms .vt-cursor { top: calc(var(--row) * 1.4em); left: calc(var(--col) * 1ch); height: 1.4em; pointer-events: none; }
-.terms .screen:not(:focus) .vt-cursor { background: none; outline: 1px solid #ffffff80; outline-offset: -1px; }
+.terms .screen:not(:focus) .vt-cursor { background: none; outline: 1px solid var(--screen-cursor); outline-offset: -1px; }
 .term-link { cursor: pointer; }
 .term-link:hover { text-decoration: underline; }
 .term-latest { flex: none; align-self: flex-end; margin-top: 4px; height: 30px; background: var(--raised); }
@@ -44,8 +44,8 @@
 .term-find input { width: 150px; min-width: 0; min-height: 30px; padding: 3px 8px; }
 .term-find .btn { width: 28px; height: 28px; }
 .term-find .num { min-width: 66px; text-align: center; }
-::highlight(term-hits) { background: rgb(245 165 36 / .32); }
-::highlight(term-hit) { background: #f5a524; color: #000; }
+::highlight(term-hits) { background: color-mix(in srgb, var(--ask) 32%, transparent); }
+::highlight(term-hit) { background: var(--ask); color: var(--bg); }
 .menu kbd { font: 11.5px var(--sans); color: var(--faint); }
 .terms-keys { display: none; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .terms-keys .btn { padding: 0; min-width: 40px; flex: none; }

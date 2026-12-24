@@ -561,7 +561,7 @@ priv fn World.draw_quotas(w: World, mut h: http.HtmlBuf, workspace: str, session
         let .Some(load) = w.loads.get_view(x.id) else { continue }
         if load.quotas.is_empty() || !w.online(x.id) { continue }
         some = true
-        kit.elem(mut h, "h4", [], x.name)
+        kit.elem(mut h, "h4", [("translate", "no")], x.name)
         draw_limits(mut h, load.quotas, used)
     }
     if !some { kit.say(mut h, "muted", "Nobody has told it yet.") }

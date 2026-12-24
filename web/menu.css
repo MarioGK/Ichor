@@ -1,5 +1,5 @@
 /* The context menu: beside the pointer, and at the bottom of the window on a phone. */
-.context { position: fixed; inset: auto; left: var(--x, 0); top: var(--y, 0); margin: 0; min-width: 216px; max-width: min(340px, calc(100vw - 16px)); max-height: min(560px, calc(100dvh - 16px)); overflow: auto; outline: none; box-shadow: 0 12px 32px var(--shade); position-area: none; }
+.context { position: fixed; inset: auto; left: var(--x, 0); top: var(--y, 0); margin: 0; min-width: 216px; max-width: min(340px, calc(calc(100vw / var(--zoom)) - 16px)); max-height: min(560px, calc(calc(100dvh / var(--zoom)) - 16px)); overflow: auto; outline: none; box-shadow: 0 12px 32px var(--shade); position-area: none; }
 .context-lines { display: grid; }
 .context-title { padding: 5px 10px 6px; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context .item { min-height: 32px; }
@@ -14,7 +14,7 @@
 /* A long press opens the menu, so the browser neither selects the words nor shows its own menu for the link. */
 @media (pointer: coarse) { [data-menu], [data-menu] a { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } }
 @media (max-width: 860px) {
-  .context { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-width: none; max-height: 70dvh; border-radius: 14px; padding: 8px; }
+  .context { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-width: none; max-height: calc(70dvh / var(--zoom)); border-radius: 14px; padding: 8px; }
   .context .item { min-height: 44px; }
   .context::backdrop { background: var(--shade); }
 }

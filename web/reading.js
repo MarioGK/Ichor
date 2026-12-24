@@ -14,17 +14,9 @@
   let now = all()
 
   function apply() {
-    root.style.colorScheme = now.appearance === 'system' ? 'light dark' : now.appearance === 'light' ? 'light' : 'dark'
-    root.dataset.chat = now.width ?? ''
     root.dataset.sendModifier = now.modifier ? 'yes' : ''
     root.dataset.quietTab = now.quietTab ? 'yes' : ''
-    if (now.font) root.style.setProperty('--prompt-font', `"${now.font.replace(/["\\;{}]/g, '')}", var(--sans)`)
-    else root.style.removeProperty('--prompt-font')
-    const size = Number(now.size)
-    if (size >= 10 && size <= 32) root.style.setProperty('--prompt-size', size + 'px')
-    else root.style.removeProperty('--prompt-size')
     title()
-    hide()
   }
   document.addEventListener('change', e => {
     const field = e.target
@@ -108,31 +100,6 @@
     }
   }
 
-  // --- Private details ---
-
-  const PRIVATE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b|\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|glpat|xox[abpr]|AKIA|AIza|eyJ)[-_\w.]{12,}/gi
-  function hide() {
-    if (!window.CSS?.highlights) return
-    if (!now.broadcast) {
-      CSS.highlights.delete('private')
-      for (const e of document.querySelectorAll('.private-value')) e.classList.remove('private-value')
-      return
-    }
-    const ranges = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-    while (walk.nextNode()) {
-      const text = walk.currentNode
-      if (text.data.length < 7 || text.parentElement.closest('script, style, template')) continue
-      for (const m of text.data.matchAll(PRIVATE)) {
-        const r = new Range()
-        r.setStart(text, m.index)
-        r.setEnd(text, m.index + m[0].length)
-        ranges.push(r)
-      }
-    }
-    CSS.highlights.set('private', new Highlight(...ranges))
-    for (const e of document.querySelectorAll('input, textarea')) e.classList.toggle('private-value', e.value.search(PRIVATE) >= 0)
-  }
-
   // --- The page ---
 
   function fill() {
@@ -148,10 +115,9 @@
   let asked
   function changed() {
     if (asked) return
-    asked = requestAnimationFrame(() => { asked = 0; fill(); title(); listen(); if (now.broadcast) hide() })
+    asked = requestAnimationFrame(() => { asked = 0; fill(); title(); listen() })
   }
   new MutationObserver(list => { if (list.some(m => !heard.contains(m.target))) changed() }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-state', 'data-title'] })
-  document.addEventListener('input', () => { if (now.broadcast) changed() })
   apply()
   changed()
 })()

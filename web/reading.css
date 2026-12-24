@@ -1,11 +1,9 @@
-/* Reading: only for screen readers, the width of the chat, the letters of the composer, and private details. */
+/* Reading: what only screen readers find. The rest of it is in look.css. */
 .only-heard { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 article:has(> .only-heard) { position: relative; }
-html[data-chat="wide"] :is(.turns, .thread-foot > *) { max-width: 1120px; }
-html[data-chat="full"] :is(.turns, .thread-foot > *) { max-width: none; }
 #composer [name=text] { font-family: var(--prompt-font, inherit); font-size: var(--prompt-size, inherit); }
 .reading-switch { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; padding: 6px 0; }
 .reading-switch input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
 .reading-switch > span { display: grid; gap: 2px; }
-::highlight(private) { color: transparent; text-shadow: 0 0 9px var(--text); }
-input.private-value { filter: blur(6px); }
+/* A phone zooms into a field with smaller letters. */
+@media (max-width: 860px) { #composer [name=text] { font-size: max(16px, var(--prompt-size, 16px)); } }

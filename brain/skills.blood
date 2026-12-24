@@ -497,7 +497,7 @@ pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.
             any = true
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
-            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/skills/${s.id}"), ("data-c", "skills.open")], s.name)
+            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/skills/${s.id}"), ("data-c", "skills.open"), ("translate", "no")], s.name)
             if first { kit.badge(mut h, .Ask, "Proposed") } else {
                 if s.off { kit.badge(mut h, .Idle, "Off") }
                 kit.button(mut h, "skills.switch", if s.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/skills/${s.id}/switch"))
@@ -530,7 +530,7 @@ priv fn World.draw_fetch(w: World, mut h: http.HtmlBuf, id: str, f: SkillFetch) 
         let o = f.others[i].clone()
         kit.div(mut h, "line tool-row")
         kit.div(mut h, "grow")
-        kit.elem(mut h, "div", [("class", "strong wraps")], if o.name.is_empty() { o.folder.clone() } else { o.name.clone() })
+        kit.elem(mut h, "div", [("class", "strong wraps"), ("translate", "no")], if o.name.is_empty() { o.folder.clone() } else { o.name.clone() })
         kit.say(mut h, "muted small", short(one_line(o.about), 200))
         kit.end(mut h)
         kit.button(mut h, "skills.take", "Install", "", .Plain, .Post("/settings/skills/fetch/$id/take/$i"))
@@ -605,7 +605,7 @@ pub fn World.draw_skill(w: World, id: str) -> http.SafeHtml needs { std.sys.Cloc
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of("Skills"))
-    kit.elem(mut h, "h3", [("class", "grow wraps")], s.name)
+    kit.elem(mut h, "h3", [("class", "grow wraps"), ("translate", "no")], s.name)
     if !s.proposed.is_empty() { kit.badge(mut h, .Ask, "Proposed") } else if s.off { kit.badge(mut h, .Idle, "Off") }
     kit.end(mut h)
     kit.say(mut h, "", s.about)

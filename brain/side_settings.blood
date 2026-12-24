@@ -207,7 +207,7 @@ pub fn World.draw_archive(w: World, workspace: str, search: str) -> http.SafeHtm
         for t in list {
             kit.div(mut h, "line archive-row")
             kit.div(mut h, "grow")
-            kit.elem(mut h, "a", [("class", "link"), ("href", "/t/${t.id}"), ("data-c", "archive.open")], t.title)
+            kit.elem(mut h, "a", [("class", "link"), ("href", "/t/${t.id}"), ("data-c", "archive.open"), ("translate", "no")], t.title)
             kit.say(mut h, "muted small", "Archived ${ago(t.stand.archived, at)}${match w.hosts.find(t.host) { .Some(x) => " · ${x.name}", .None => "" }}")
             kit.end(mut h)
             kit.button(mut h, "archive.back", "Unarchive", "undo", .Plain, .Post("/settings/archive/${t.id}/back"))

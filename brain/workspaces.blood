@@ -263,7 +263,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
     match kind {
         // These belong to one person.
         "screen" | "mine" => return id == sha256(user)
-        "devices" | "notice" | "sessions" | "keys" | "keylist" => return id == person_key(user)
+        "devices" | "look" | "notice" | "sessions" | "keys" | "keylist" => return id == person_key(user)
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }
         "fleet" | "providers" | "registry" | "updates" => return true
         "providerone" => return w.in_all(user)
@@ -285,7 +285,7 @@ pub fn World.side_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
         ("title", "Switch workspace"),
     ])
     kit.elem(mut h, "span", [("class", "workspace-mark"), ("aria-hidden", "true")], workspace_letter(w.workspace_name(workspace)))
-    kit.elem(mut h, "span", [("class", "name grow")], w.workspace_name(workspace))
+    kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], w.workspace_name(workspace))
     kit.icon(mut h, "down")
     kit.close(mut h, "button")
     kit.open(mut h, "div", [("id", "workspace-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu")])
@@ -354,7 +354,7 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
             kit.div(mut h, "list")
             for x in away {
                 kit.div(mut h, "")
-                kit.elem(mut h, "span", [("class", "grow muted")], x.name)
+                kit.elem(mut h, "span", [("class", "grow muted"), ("translate", "no")], x.name)
                 kit.button(mut h, "workspaces.restore", "Use again", "undo", .Plain, .Post("/settings/workspaces/${x.id}/restore"))
                 kit.end(mut h)
             }

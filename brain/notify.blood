@@ -246,7 +246,12 @@ pub fn World.notify_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
         }
         "take" => {
             let .Some(d) = mine else { return .Some(.Missing) }
-            .Data(std.json.encode(w.take_notice(d)))
+            let n = w.take_notice(d)
+            // The words of Noe in the language of this browser. What a bot or a person wrote stays, and it is found in no table.
+            let voice = w.voice_for(q.user, q.device, q.wanted)
+            n.title = w.look.words.say(voice, n.title)
+            n.body = std.text.join([w.look.words.say(voice, line) for line in n.body.split("\n")], "\n")
+            .Data(std.json.encode(n))
         }
         "choices" => w.save_choices(q)
         "quiet" => w.save_quiet(q)
@@ -445,7 +450,7 @@ pub fn World.draw_devices(w: World, user: str) -> http.SafeHtml needs { std.sys.
         }
         kit.open(mut h, "div", [("class", "notify-row"), ("data-device", d.id.clone())])
         kit.div(mut h, "grow")
-        kit.say(mut h, "", d.name)
+        kit.elem(mut h, "div", [("class", ""), ("translate", "no")], d.name)
         let note = if w.person_of(d.session).is_none() { "Signed out there, so nothing is sent" } else if !d.problem.is_empty() { d.problem.clone() } else if d.used > 0 { "Last notification ${ago(d.used, at)}" } else { "No notification yet" }
         kit.say(mut h, "muted small", note)
         kit.end(mut h)

@@ -4,8 +4,11 @@
 /// has the ids `live`, `main`, `panel` and `panel-toggle`. The menu stays where it is, with its own live connection.
 namespace brain
 
-pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
-    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
+pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = LookNow {}, own_title: bool = false) {
+    h.raw("<!doctype html>")
+    look_tag(mut h, look)
+    h.raw("<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\">")
+    h.raw(if own_title { "<title translate=\"no\">" } else { "<title>" })
     h.text(title)
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
@@ -27,6 +30,8 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_legacy.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_frontend.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("diagnostics.js", files))], "")
+    for name in ["look.js", "look_page.js", "words.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    look_styles(mut h, look)
     h.raw("</head>")
 }
 
@@ -60,7 +65,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
         return h.finish()
     }
-    page_head(mut h, title, w.web_files)
+    page_head(mut h, title, w.web_files, w.look_now(q), !q.at(1).is_empty() && (q.at(0) == "t" || q.at(0) == "b" || q.at(0) == "p" || q.at(0) == "m"))
     let about = if p.panel.is_some() { Option<About>.None } else { w.about(q) }
     let listen: Vec<str> = []
     let panel: Option<http.SafeHtml> = p.panel.clone()
@@ -80,7 +85,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         ("data-side-target", w.side_open_target(q.user)),
         ("data-notify-mode", w.notify_mode(q.session)), ("data-notify-in-app", if w.notify_in_app(q.session) { "on" } else { "" }),
         ("data-signals", "{side: false}"),
-        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
+        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "look:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
     ]
     w.phone_body_attrs(q, mut body)
     w.limits_of(mut body, q)
@@ -122,6 +127,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     h.raw("<div id=\"voice-bar\" class=\"voice-bar\" hidden data-ignore-morph></div>")
     h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")
     h.raw("<div id=\"context-menu\" class=\"menu context\" popover=\"manual\" role=\"menu\" tabindex=\"-1\" data-ignore-morph></div>")
+    h.safe(w.look_mark(person_key(q.user)))
     h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
     h.finish()
 }
@@ -162,7 +168,10 @@ pub fn bar(mut h: http.HtmlBuf, title: str, kind: str = "") {
     kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
     h.raw("</span>")
     kit.chip(mut h, kit.sign_of(if kind.is_empty() { title } else { kind }))
-    kit.elem(mut h, "h1", [("class", "title")], title)
+    // On the page of one thing the title is its name.
+    let attrs: Vec<(str, str)> = [("class", "title")]
+    if !kind.is_empty() { attrs.push(("translate", "no")) }
+    kit.elem(mut h, "h1", attrs, title)
 }
 
 pub fn tone_of(t: Thread) -> kit.Tone {

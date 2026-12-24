@@ -29,6 +29,7 @@ pub fn World.labs_page(w: World, q: Req) -> Page {
         h.raw("</article>")
     }
     kit.end(mut h)
+    w.lab_card(mut h, q)
     if w.preview(q.session, "custom_frontend") {
         kit.card(mut h, "Custom frontend", "Choose a local CSS file, or a build folder containing noe-theme.css. Only layout and color rules are used. Changes apply to this browser. Save unsent work first.")
         h.raw("<div id=\"ops-frontend\"><p role=\"status\"></p><div class=\"ops-actions\">")

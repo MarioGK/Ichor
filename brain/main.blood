@@ -116,6 +116,10 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }
         loaded.web_files = config.files.clone()
         loaded.born = now()
+        loaded.look.palette = read_palette(config.styles)
+        loaded.look.words = config.words.clone()
+        loaded.look.calls_above = (std.num.parse_u64(setting("NOE_TIDY_ABOVE_KB", "1048576")) ?? 1_048_576) * 1024
+        loaded.look.stage = setting("NOE_STAGE_NAME", "")
         loaded.origin = config.origin.clone()
         let ingress = setting("NOE_PUBLIC_ORIGIN", "")
         if !ingress.is_empty() {
@@ -152,7 +156,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         defer signals.close() ?? ()
         std.sys.Stdio.eprintln("noe-brain ${config.version} listens on ${config.port}")
         scope {
-            let painter = fork { paint(world, stop) }
+            let painter = fork { paint(world, config, stop) }
             let saver = fork { save(world, stop) }
             let copies = fork { backup_stream(world, config, db, stop) }
             defer copies.join_ok()

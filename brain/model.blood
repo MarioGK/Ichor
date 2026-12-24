@@ -321,6 +321,8 @@ pub struct Item {
     pub mcp: McpApp = McpApp {},
     pub done: bool = true,
     pub failed: bool = false,
+    /// Its input and output were deleted because it is old. See `old_calls.blood`.
+    pub expired: bool = false,
     pub files: Vec<str> = [],
     /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
     pub shows: str = "",

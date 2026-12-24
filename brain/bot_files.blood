@@ -152,7 +152,7 @@ priv fn start(mut h: http.HtmlBuf, seen: Option<Answer>) -> Option<str> {
 /// Where a file is, each folder as a link.
 priv fn crumbs(mut h: http.HtmlBuf, b: Bot, path: str) {
     kit.div(mut h, "crumbs grow")
-    kit.elem(mut h, "a", [("href", "/b/${b.id}/files"), ("data-c", "files.crumb")], b.name)
+    kit.elem(mut h, "a", [("href", "/b/${b.id}/files"), ("data-c", "files.crumb"), ("translate", "no")], b.name)
     let so_far = ""
     for part in path.split("/") {
         if part.is_empty() { continue }
@@ -205,7 +205,7 @@ priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer
         kit.div(mut h, "file-row")
         kit.open(mut h, "a", [("href", file_url(b.id, "files", if path.is_empty() { e.name.clone() } else { "$path/${e.name}" })), ("data-c", if e.folder { "files.folder" } else { "files.file" })])
         kit.icon(mut h, kit.file_sign(e.name, e.folder))
-        kit.elem(mut h, "span", [("class", "grow name")], e.name)
+        kit.elem(mut h, "span", [("class", "grow name"), ("translate", "no")], e.name)
         if e.folder { if about_folder(path, e.name) is .Some(text) { kit.elem(mut h, "span", [("class", "muted small")], text) } }
         else { kit.elem(mut h, "span", [("class", "muted small num")], size_text(e.size)) }
         kit.close(mut h, "a")
@@ -327,7 +327,7 @@ priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<A
         kit.div(mut h, "list history")
         for c in commits {
             kit.div(mut h, "")
-            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit")], c.title)
+            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit"), ("translate", "no")], c.title)
             let thread = after_word(c.body, "Thread: ")
             if w.threads.has(thread) { kit.elem(mut h, "a", [("class", "muted small link"), ("href", "/t/$thread"), ("data-c", "history.thread")], "Conversation") }
             // Git counts in seconds.

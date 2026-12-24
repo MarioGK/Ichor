@@ -158,6 +158,8 @@ pub fn select(mut h: http.HtmlBuf, control: str, name: str, label: str, options:
     for o in options {
         let a: Vec<(str, str)> = [("value", o.0.clone())]
         if o.0 == chosen { a.push(("selected", "")) }
+        // The id of a thing or of a model: then its word is a name.
+        if o.0.contains("_") || o.0.contains("/") { a.push(("translate", "no")) }
         kit.elem(mut h, "option", a, o.1)
     }
     kit.close(mut h, "select")
@@ -413,7 +415,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     }
     w.message_heading(mut h, i)
     w.show_images(mut h, i)
-    match i.kind {
+    if i.expired { draw_expired(mut h, i) } else { match i.kind {
         .Plan if i.author == .Model => w.draw_plan(mut h, i)
         .Text if i.author == .Model => w.draw_answer(mut h, i)
         .Text if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text)
@@ -427,10 +429,11 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
             w.mcp_tool_badge(mut h, i)
             w.draw_agent_tool(mut h, i)
         }
-    }
+    } }
     draw_steer(mut h, i)
     if i.kind == .Tool { linked_button(mut h, i.thread, i.output) }
     w.message_buttons(mut h, i)
+    if i.at > 0 && i.kind == .Text { kit.elem(mut h, "time", [("class", "said-at"), ("data-at", "${i.at}")], "") }
     kit.close(mut h, "article")
 }
 

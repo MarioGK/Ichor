@@ -9,7 +9,7 @@
 .away-items { display: grid; gap: 12px; min-width: 0; margin: 10px 0 6px; padding-left: 14px; border-left: 2px solid var(--line-strong); color: var(--text); font-size: 14px; }
 .away-items:empty, #edit-box:empty { display: none; }
 .edit-box { border-color: var(--line-strong); }
-.edit-box textarea { field-sizing: content; min-height: 60px; max-height: 40dvh; }
+.edit-box textarea { field-sizing: content; min-height: 60px; max-height: calc(40dvh / var(--zoom)); }
 .away-server { padding: 6px 6px 6px 14px; color: var(--ask); font-size: 13px; }
 .grip { display: grid; place-items: center; flex: none; width: 26px; height: 28px; margin-left: -8px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: grab; touch-action: none; }
 .grip:hover { background: var(--raised); color: var(--text); }

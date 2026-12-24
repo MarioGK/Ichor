@@ -1,7 +1,7 @@
 /* Questions, secrets, routines and memory reviews. */
 .ask-card { border-color: color-mix(in srgb, var(--ask) 40%, var(--line)); }
 .thread-foot > #asks:not(:has(section)) { display: none; }
-.thread-foot > #asks { max-height: 45dvh; overflow: auto; }
+.thread-foot > #asks { max-height: calc(45dvh / var(--zoom)); overflow: auto; }
 .card .link:hover, .list .link:hover { text-decoration: underline; }
 .link { text-underline-offset: 3px; overflow-wrap: anywhere; }
 /* Links and folds between text are large enough for a finger. */

@@ -163,7 +163,7 @@ pub fn World.draw_text_services(w: World, workspace: str) -> http.SafeHtml needs
         kit.div(mut h, "text-service")
         kit.div(mut h, "line")
         kit.div(mut h, "grow")
-        kit.say(mut h, "strong", s.name)
+        kit.elem(mut h, "div", [("class", "strong"), ("translate", "no")], s.name)
         kit.say(mut h, "muted small", s.url)
         kit.end(mut h)
         kit.button(mut h, "text-service.test", "Test", "", .Plain, .Post("/settings/texts/test/${s.id}"))

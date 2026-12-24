@@ -166,7 +166,7 @@ priv fn World.draw_machine_pool(w: World, mut h: http.HtmlBuf, p: MachinePool, a
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of("Agent 37"))
-    kit.elem(mut h, "h3", [("class", "grow")], p.name)
+    kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], p.name)
     kit.badge(mut h, if p.on { .Good } else { .Idle }, if p.on { "In use" } else { "Off" })
     kit.button(mut h, "machines.edit", "Edit", "edit", .Plain, .Show("machines-${p.id}"))
     kit.button(mut h, "machines.start", "Start a machine", "play", .Plain, .Post("/settings/elastic/start/${p.id}"))

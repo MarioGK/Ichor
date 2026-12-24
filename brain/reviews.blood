@@ -373,7 +373,7 @@ priv fn World.review_row(w: World, mut h: http.HtmlBuf, r: Review, at: u64) {
     let word = review_word(r)
     kit.open(mut h, "a", [("href", "/reviews/${r.id}"), ("data-c", "reviews.open")])
     kit.dot(mut h, word.0, word.1)
-    kit.elem(mut h, "span", [("class", "grow")], "${w.bot_name(r.bot)}: ${r.title}")
+    kit.elem(mut h, "span", [("class", "grow"), ("translate", "no")], "${w.bot_name(r.bot)}: ${r.title}")
     kit.elem(mut h, "span", [("class", "muted small")], "${word.1}, ${ago(r.at, at)}")
     kit.close(mut h, "a")
 }
@@ -437,7 +437,7 @@ pub fn World.draw_review(w: World, id: str) -> http.SafeHtml needs { std.sys.Clo
     if w.reviews.rows.get_cloned(id) is .Some(r) {
         let word = review_word(r)
         kit.div(mut h, "line")
-        kit.elem(mut h, "h2", [("class", "grow")], "${w.bot_name(r.bot)}: ${r.title}")
+        kit.elem(mut h, "h2", [("class", "grow"), ("translate", "no")], "${w.bot_name(r.bot)}: ${r.title}")
         kit.badge(mut h, word.0, word.1)
         kit.end(mut h)
         if r.state == .Open { kit.say(mut h, "muted", "${w.bot_name(r.bot)} goes on with its old memory until you decide. When every file is decided, the accepted ones go into its memory.") }
@@ -471,7 +471,7 @@ priv fn World.review_file(w: World, mut h: http.HtmlBuf, r: Review, f: FilePatch
     kit.div(mut h, "review-file")
     if r.state == .Open {
         kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow mono small wraps")], f.name)
+        kit.elem(mut h, "span", [("class", "grow mono small wraps"), ("translate", "no")], f.name)
         file_button(mut h, "reviews.accept-file", if r.accepted.contains(f.name) { "Accepted" } else { "Accept" }, "$url/accept", f.name)
         // There is nothing to edit in a file that goes away.
         if !f.patch.contains("\ndeleted file mode") { file_button(mut h, "reviews.edit", "Edit", "$url/edit", f.name) }

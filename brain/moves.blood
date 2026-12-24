@@ -616,7 +616,7 @@ priv fn World.move_form(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sy
         let a: Vec<(str, str)> = [("type", "radio"), ("name", "server"), ("value", x.id.clone()), ("data-c", if able { "move.server" } else { "move.server.off" })]
         if !able { a.push(("disabled", "")) } else if i == 0 { a.push(("checked", "")) }
         kit.open(mut h, "input", a)
-        kit.elem(mut h, "span", [("class", "name")], x.name)
+        kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], x.name)
         kit.elem(mut h, "small", [("class", "muted")], if able { "${x.system}${if w.loads.get_view(x.id) is .Some(l) { ", ${l.turns} running" } else { "" }}" } else { list[i].1.clone() })
         kit.close(mut h, "label")
     }

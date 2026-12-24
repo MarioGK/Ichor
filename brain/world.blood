@@ -92,6 +92,8 @@ pub struct World {
     pub bot_rules: store.Table<BotRule>,
     pub shares: store.Table<Share>,
     pub guest_proposals: store.Table<GuestProposal>,
+    pub themes: store.Table<Theme>,
+    pub theme_pictures: store.Table<ThemePicture>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -225,6 +227,8 @@ pub struct World {
     pub tool_session: str = "",
     /// What each turn left running beside itself, by turn. See `aside_work.blood`.
     pub asides: Map<str, AsideWork> = Map.new(),
+    /// Colors, languages and what else the look of a page needs. See `look.blood`.
+    pub look: LookState = LookState {},
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
@@ -264,6 +268,7 @@ pub fn collections() -> Vec<str> {
         "bot_rules",
         "shares",
         "guest_proposals",
+        "themes", "theme_pictures",
     ]
 }
 
@@ -299,6 +304,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         bot_rules: store.Table.load()?,
         shares: store.Table.load()?,
         guest_proposals: store.Table.load()?,
+        themes: store.Table.load()?, theme_pictures: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

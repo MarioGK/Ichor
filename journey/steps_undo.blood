@@ -523,10 +523,11 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let _ = undo_shell(w, tree, "git checkout -q -- . && git clean -fdq && seq 1 400 | tr '\\n' ' ' >> plan.md")?
     b.open("${w.origin}/t/$thread?panel=changes")?
     b.see("398 399 400", "#diff")?
-    b.wait_for("the line is longer than the panel", "(e => e.scrollWidth > e.clientWidth + 100)(document.querySelector('#diff .hunks'))")?
+    // Changes follow the choice for all long lines, which wrap at first.
+    b.wait_for("the line fits", "(e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#diff .hunks'))")?
     b.click_for("changes.options", .Text("Wrap long lines"))?
     b.click("diffs.wrap")?
-    b.wait_for("the line fits", "(e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#diff .hunks'))")?
+    b.wait_for("the line is longer than the panel", "(e => e.scrollWidth > e.clientWidth + 100)(document.querySelector('#diff .hunks'))")?
     b.proves("t3.diffs.wrap")
     let green = b.read("getComputedStyle(document.querySelector('#diff .plus')).color")?
     b.click("diffs.blue")?

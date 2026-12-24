@@ -230,7 +230,7 @@ priv fn World.draw_bot_home(w: World, b: Bot) -> http.SafeHtml needs { std.sys.C
             kit.open(mut h, "a", [("class", "bot-result"), ("href", "/t/${t.id}"), ("data-c", "bot.result")])
             kit.div(mut h, "line")
             kit.dot(mut h, tone_of(t), word_of(t))
-            kit.elem(mut h, "span", [("class", "grow name")], t.title)
+            kit.elem(mut h, "span", [("class", "grow name"), ("translate", "no")], t.title)
             kit.elem(mut h, "span", [("class", "muted small")], "${w.voice_of(t)}, ${kit.ago(t.updated, now())}")
             kit.end(mut h)
             let said = w.last_answer(t.id, "")
@@ -272,7 +272,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
         count += 1
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
-        kit.elem(mut h, "h3", [("class", "grow")], a.name)
+        kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], a.name)
         kit.badge(mut h, .Idle, if a.model.is_empty() { "Model of the bot" } else { model_key(a.provider, a.model) })
         kit.button(mut h, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
         kit.end(mut h)
@@ -294,7 +294,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
         kit.div(mut h, "list")
         for a in away {
             kit.div(mut h, "")
-            kit.elem(mut h, "span", [("class", "grow muted")], a.name)
+            kit.elem(mut h, "span", [("class", "grow muted"), ("translate", "no")], a.name)
             kit.button(mut h, "agent.restore", "Use again", "", .Ghost, .Post("/b/${b.id}/agents/${a.id}/archive"))
             kit.end(mut h)
         }
@@ -334,7 +334,7 @@ priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
             first = false
         }
         kit.open(mut h, "label", [("class", "field switch")])
-        kit.elem(mut h, "span", [], p.name)
+        kit.elem(mut h, "span", [("translate", "no")], p.name)
         let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "project"), ("value", p.id.clone()), ("data-c", "bot-settings.project")]
         if b.projects.contains(p.id) { attrs.push(("checked", "")) }
         kit.open(mut h, "input", attrs)
@@ -369,7 +369,7 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVie
         if b.archived || b.workspace != workspace { continue }
         kit.open(mut h, "a", [("class", if b.paused { "row resting" } else { "row" }), ("href", "/b/${b.id}"), ("data-c", "side.bot"), ("title", if b.paused { "Paused" } else { "" })])
         draw_picture(mut h, b)
-        kit.elem(mut h, "span", [("class", "name")], b.name)
+        kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], b.name)
         let tone = if b.paused { kit.Tone.Idle } else { w.bot_tone(b.id) }
         if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }
         kit.close(mut h, "a")
@@ -382,13 +382,13 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVie
                 if left == 0 || t.state == .Idle || t.state == .Failed { continue }
                 if !named {
                     kit.open(mut h, "a", [("class", "row nested side-agent"), ("href", "/b/${b.id}/agents"), ("data-c", "side.agent")])
-                    kit.elem(mut h, "span", [("class", "name")], a.name)
+                    kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], a.name)
                     kit.close(mut h, "a")
                     named = true
                 }
                 kit.open(mut h, "a", [("class", "row nested deep"), ("href", "/t/${t.id}"), ("data-c", "side.thread")])
                 kit.dot(mut h, tone_of(t), word_of(t))
-                kit.elem(mut h, "span", [("class", "name")], t.title)
+                kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title)
                 kit.close(mut h, "a")
                 left -= 1
             }

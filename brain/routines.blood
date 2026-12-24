@@ -460,7 +460,7 @@ pub fn World.draw_routinelist(w: World, workspace: str) -> http.SafeHtml needs {
         if r.workspace != workspace { continue }
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
-        kit.elem(mut h, "a", [("class", "grow link strong"), ("href", "/routines/${r.id}"), ("data-c", "routines.open")], r.name)
+        kit.elem(mut h, "a", [("class", "grow link strong"), ("href", "/routines/${r.id}"), ("data-c", "routines.open"), ("translate", "no")], r.name)
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)
         kit.say(mut h, "muted small num", "${w.starts_word(r)} · ${w.next_words(r, at)}")
@@ -488,7 +488,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
         kit.chip(mut h, kit.sign_of("Routines"))
-        kit.elem(mut h, "h2", [("class", "grow")], r.name)
+        kit.elem(mut h, "h2", [("class", "grow"), ("translate", "no")], r.name)
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)
         kit.say(mut h, "muted num", w.starts_word(r))
@@ -504,7 +504,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         for x in w.rules.rows.values() {
             if x.action != "routine" || x.routine != r.id { continue }
             kit.div(mut h, "line small")
-            kit.elem(mut h, "a", [("class", "link"), ("href", "/settings/events/rule/${x.id}"), ("data-c", "routines.rule")], x.name)
+            kit.elem(mut h, "a", [("class", "link"), ("href", "/settings/events/rule/${x.id}"), ("data-c", "routines.rule"), ("translate", "no")], x.name)
             kit.elem(mut h, "span", [("class", "muted grow")], w.rule_when(x))
             kit.end(mut h)
         }

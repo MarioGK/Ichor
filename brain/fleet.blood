@@ -37,7 +37,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         kit.div(mut h, "line")
         kit.dot(mut h, if !on { .Bad } else if x.paused { .Idle } else { .Good }, if on { "Connected" } else { "Not connected" })
         kit.chip(mut h, kit.sign_of("Servers"))
-        kit.elem(mut h, "h3", [("class", "grow")], x.name)
+        kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], x.name)
         kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
         if w.machine_of(x.id) is .Some(m) { kit.badge(mut h, .Idle, machine_word(m).1) }
         kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))

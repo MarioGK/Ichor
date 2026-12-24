@@ -514,6 +514,22 @@ pub fn World.age_mcp(w: World, name: str, minutes: u64) needs { Drive } fails { 
     fail Fault.Wrong("Missing test server $name")
 }
 
+/// The same for what stands in threads: messages, answers, pages and tool calls.
+pub fn World.write_items(w: World, items: Vec<brain.Item>) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let table: store.Table<brain.Item> = store.Table.new()
+                    for i in items { table.put(i.clone()) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
 /// Writes people and sessions into the database. The brain must not run meanwhile. The cookie of a session is `word`, and
 /// its id is made here.
 pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str, brain.Session)>, links: Vec<(str, brain.Pairing)> = []) needs { Drive } fails { Fault } {

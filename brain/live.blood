@@ -2,7 +2,7 @@
 namespace brain
 
 /// Draws the changed parts and sends them to the pages that listen. Many changes in a row become one drawing.
-pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>) needs { http.SseHub, std.sys.Clock } {
+pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { http.SseHub, std.sys.Clock } {
     while !stop.load(.Relaxed) {
         std.sys.Clock.sleep(std.time.millis(25))
         let out: Vec<(str, http.SseFrame)> = []
@@ -24,7 +24,19 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
                 }
             }
         }
-        for f in out { let _ = http.SseHub.publish(f.0, f.1) }
+        send_frames(world, config, out)
+    }
+}
+
+/// Sends frames to everybody who listens. Who reads another language gets the same frames in that one, see `words.blood`.
+pub fn send_frames(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, frames: Vec<(str, http.SseFrame)>) needs { http.SseHub } {
+    if frames.is_empty() { return }
+    let voices: Vec<str> = []
+    world.with_mutex { mut w => voices = w.look.voices.items() }
+    for f in frames {
+        let _ = http.SseHub.publish(f.0, f.1)
+        if f.1.event != "datastar-patch-elements" { continue }
+        for v in voices { let _ = http.SseHub.publish(topic_for(f.0, v), http.SseFrame { event: f.1.event.clone(), data: config.words.html(voice_of(v), f.1.data) }) }
     }
 }
 

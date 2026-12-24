@@ -81,6 +81,7 @@ priv fn World.palette_matches(w: World, q: Req, files: Vec<PaletteRow>, note: st
     if q.field("menu").is_empty() {
         for s in [">", "@", "#", ":", "?"] { if typed.starts_with(s) { scope = s.clone() } }
     }
+    if q.field("menu") == "themes" { return w.palette_themes(q, typed) }
     let query = typed[scope.len()..typed.len()].trim().clone()
     let term = plain_text(query)
     let found: Vec<PaletteRow> = []
@@ -284,7 +285,8 @@ priv fn draw_found(mut h: http.HtmlBuf, f: PaletteRow) {
     if link { attrs.push(("href", f.url.clone())) } else { attrs.push(("type", "button")) }
     kit.open(mut h, if link { "a" } else { "button" }, attrs)
     kit.icon(mut h, if f.sign.is_empty() { "right" } else { f.sign.clone() })
-    kit.elem(mut h, "span", [("class", "name grow")], f.name)
+    // Only a command has a name of ours.
+    kit.elem(mut h, "span", if f.command.is_empty() && f.act.is_empty() { [("class", "name grow"), ("translate", "no")] } else { [("class", "name grow"), ("translate", "yes")] }, f.name)
     if f.command.is_empty() && !f.note.is_empty() { kit.elem(mut h, "small", [], f.note) }
     draw_keys(mut h, f.keys)
     kit.close(mut h, if link { "a" } else { "button" })

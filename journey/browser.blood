@@ -47,6 +47,8 @@ pub struct Browser {
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
     pub used: Set<str>,
+    /// Every text of Noe itself on the pages that a step looked at. See `texts.blood`.
+    pub texts: Set<str> = Set.new(),
     /// Fields that have a new value which no request has carried yet.
     priv typed: Vec<Typed> = [],
 
@@ -433,6 +435,23 @@ pub fn Browser.size(mut b: Browser, width: u64, height: u64) needs { Drive } fai
     b.height = height
 }
 
+/// The mode of the device: `light` or `dark`.
+pub fn Browser.scheme(mut b: Browser, mode: str) needs { Drive } fails { Fault } {
+    let _ = b.call("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":${quoted(mode)}}]}")?
+}
+
+/// The system that the browser says it runs on, such as "MacIntel". It holds from the next page on.
+pub fn Browser.platform(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    let agent = b.words_of("navigator.userAgent")?
+    let _ = b.call("Emulation.setUserAgentOverride", "{\"userAgent\":${quoted(agent)},\"platform\":${quoted(name)}}")?
+}
+
+/// The languages that the browser asks for, such as "de-AT,de".
+pub fn Browser.languages(mut b: Browser, list: str) needs { Drive } fails { Fault } {
+    let agent = b.words_of("navigator.userAgent")?
+    let _ = b.call("Emulation.setUserAgentOverride", "{\"userAgent\":${quoted(agent)},\"acceptLanguage\":${quoted(list)}}")?
+}
+
 /// Sets a cookie that scripts cannot read, as the sign-in does.
 pub fn Browser.cookie(mut b: Browser, url: str, name: str, value: str) needs { Drive } fails { Fault } {
     let _ = b.call("Network.setCookie", "{\"url\":${quoted(url)},\"name\":${quoted(name)},\"value\":${quoted(value)},\"httpOnly\":true,\"sameSite\":\"Lax\"}")?
@@ -651,17 +670,25 @@ pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive }
     b.check()?
 }
 
-/// Sets a time field to a time such as "07:30". Its parts and their order depend on the language of the browser, so keys
+/// Sets a time field to a time such as "07:30", and also a slider or a field for a color. Its parts and their order depend on the language of the browser, so keys
 /// are no reliable way to fill it in.
 pub fn Browser.set_time(mut b: Browser, control: str, time: str) needs { Drive } fails { Fault } {
     let _ = b.reach(control, "")?
     b.begin(control, "")?
-    let _ = b.ask("(e => { e.value = ${quoted(time)}; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })) })(document.querySelector('[data-c=' + CSS.escape(${quoted(control)}) + ']'))")?
+    let _ = b.ask("(e => { e.value = ${quoted(time)}; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })) })([...document.querySelectorAll('[data-c=' + CSS.escape(${quoted(control)}) + ']')].find(e => e.checkVisibility()))")?
     let now = b.field(control)?
     if now.value != time { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$time\"") }
     b.typed_into(control, now.sent)?
     b.settle()?
     b.check()?
+}
+
+/// Clicks on something that is no control, by its place in the page.
+pub fn Browser.tap(mut b: Browser, css: str) needs { Drive } fails { Fault } {
+    let at = decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${quoted(css)}).getBoundingClientRect())")?)?
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${at[0]},\"y\":${at[1]},\"button\":\"left\",\"clickCount\":1}")?
+    }
 }
 
 /// Presses a key such as "Enter", "Escape" or "Control+k" where the focus is.
@@ -921,6 +948,7 @@ pub fn Browser.look(mut b: Browser, name: str) needs { Drive } fails { Fault } {
         }
         for line in decoded<Vec<str>>(b.ask("__journey.looks()")?)? { wrong.push("$name at $w pixels: $line") }
         let _ = b.controls()?
+        for text in decoded<Vec<str>>(b.ask("__journey.texts()")?)? { let _ = b.texts.insert(text.clone()) }
         let _ = b.shot("$name-$w")?
     }
     b.size(width, height)?

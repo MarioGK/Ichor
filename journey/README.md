@@ -90,6 +90,11 @@ them it really used, and prints the score. The whole list with yes and NO is in 
   in a browser, and `dead` never worked in the old Noe either. These two are not counted.
 - `NOE_BENCHMARK=full journey/run.sh` passes only when every counted feature is proven.
 
+## Texts without a translation
+
+Every `look` collects the texts of Noe itself. The end of the run writes those without a translation to
+`out/journey/texts.txt`, and `scripts/translate.py` fills the gaps. It is a list and no mistake: a missing text is English.
+
 ## What fails
 
 - A console error, an exception, a failed request, or a status from 400 up. It counts for the step where it happens.

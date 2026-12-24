@@ -389,11 +389,14 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.look("reading")?
     b.choose("reading.announce", "all")?
     b.click("reading.title")?
-    b.choose("reading.width", "wide")?
-    b.fill("reading.font", "Georgia")?
-    b.fill("reading.size", "19")?
+    b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('noe.reading')).title === true")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Wide")?
+    b.click("look.fonts")?
+    b.fill("look.font.prompt", "Georgia")?
     b.press("Tab")?
-    b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('noe.reading')).size === '19'")?
+    b.set_time("look.size.prompt", "19")?
+    b.wait_for("Noe keeps it", "document.querySelector('#look-style').textContent.includes('Georgia') && document.querySelector('#look-style').textContent.includes('19px')")?
 
     b.step("Everything is heard, and the title has the status, the thread and the project")?
     b.open(thread)?
@@ -417,13 +420,13 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.step("The chat is comfortable, wide or full")?
     b.size(1900, 900)?
     b.wait_for("wide", chat_is("1120"))?
-    b.open("${w.origin}/settings/reading")?
-    b.choose("reading.width", "full")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Full")?
     b.open(thread)?
     b.wait_for("full", "document.querySelector('#turns').getBoundingClientRect().width > 1400")?
     b.look("chat-full")?
-    b.open("${w.origin}/settings/reading")?
-    b.choose("reading.width", "Comfortable")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Comfortable")?
     b.size(1900, 900)?
     b.open(thread)?
     b.wait_for("comfortable", chat_is("800"))?
@@ -431,10 +434,10 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.proves("t3.access.chat-width")
 
     b.step("Private details are blurred, and stay what they are")?
-    let hidden = "[...(CSS.highlights.get('private') ?? [])].map(r => r.toString())"
+    let hidden = "[...(CSS.highlights.get('private') ?? [])].map(r => r.startContainer.data.slice(r.startOffset, r.endOffset))"
     b.wait_for("nothing is hidden before", "$hidden.length === 0")?
-    b.open("${w.origin}/settings/reading")?
-    b.click("reading.broadcast")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.private")?
     b.open(thread)?
     b.fill("composer.text", "sk-ant-api03-abcdefghijklmnopqrstuvwx")?
     b.wait_for("address, server and key are hidden", "['anna@example.com', '10.20.30.40', 'sk-ant-api03-abcdefghijklmnopqrstuvwx'].every(x => $hidden.some(y => y.includes(x)))")?
@@ -442,13 +445,12 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     let _ = b.shot("broadcast")?
     b.proves("t3.access.broadcast")
     b.fill("composer.text", "")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.private")?
+    b.click("look.fonts")?
     b.open("${w.origin}/settings/reading")?
-    b.click("reading.broadcast")?
     b.click("reading.title")?
     b.choose("reading.announce", "Only the status")?
-    b.fill("reading.font", "")?
-    b.fill("reading.size", "")?
-    b.press("Tab")?
 }
 
 /// Nobody may ever read this one.

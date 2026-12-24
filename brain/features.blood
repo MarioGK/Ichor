@@ -11,6 +11,10 @@ pub struct Req {
     pub workspace: str = "",
     /// The tab of the right panel that this browser had open last, with `off-` in front when it closed the panel.
     pub panel: str = "",
+    /// This browser by its own cookie, for choices of the look that hold only here. See `look.blood`.
+    pub device: str = "",
+    /// The languages that this browser asks for.
+    pub wanted: str = "",
     /// Only the changing part of the page is wanted, because the menu is already there.
     pub part: bool = false,
     pub path: Vec<str>,
@@ -71,6 +75,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_page(q) }
     if w.actions_page(q) is .Some(p) { return .Some(p) }
+    if w.look_pages(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
@@ -136,6 +141,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(0) == "settings" && q.at(1) == "flows" { return w.flow_act(q) }
     if w.actions_change(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "links" { return w.links_act(q) }
+    if w.look_acts(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
@@ -217,6 +223,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
+        "look" => .Some(Drawn { topic: part.clone(), html: w.look_mark(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
@@ -249,8 +256,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if is_pull_topic(topic) { return [topic.clone()] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") ||  topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {
         let id = topic[6..topic.len()].clone()

@@ -20,7 +20,7 @@ cp ~/noe/secrets/brain/terrascale ~/noe/secrets/brain/oauth "$folder/brain/"
 container exec noe-brain age-keygen 2>/dev/null | grep AGE-SECRET > "$folder/brain/age"
 : > "$folder/brain/servers"
 container run -d --name $name --cpus 2 --memory 1G -p "10.10.10.106:$port:8080" -v ~/noe/releases:/releases:ro \
-    -v "$folder/brain:/secrets:ro" -e "NOE_ORIGIN=$brain" -e NOE_OWNER=journey@example.com -e "NOE_DATABASE=$1" noe-brain >/dev/null 2>&1
+    -v "$folder/brain:/secrets:ro" -e "NOE_ORIGIN=$brain" -e NOE_OWNER=journey@example.com -e "NOE_DATABASE=$1" -e "NOE_STAGE_NAME=stage $worker" noe-brain >/dev/null 2>&1
 S
         answers; echo "$brain" ;;
     agents)

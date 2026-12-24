@@ -148,7 +148,7 @@ priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list
         kit.open(mut h, "a", [("href", "/m/${m.id}"), ("class", "mission-row"), ("data-c", "missions.open")])
         kit.dot(mut h, s.0, s.1)
         kit.div(mut h, "grow")
-        kit.elem(mut h, "b", [], m.title)
+        kit.elem(mut h, "b", [("translate", "no")], m.title)
         let line = s.1.clone()
         if c.all > 0 { line = "$line, ${c.done} of ${c.all} done" }
         if s.0 == .Ask { for t in tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } } }
@@ -197,7 +197,7 @@ priv fn World.mission_line(w: World, mut h: http.HtmlBuf, control: str, class: s
     let s = w.mission_state(m, c)
     kit.open(mut h, "a", [("class", class.clone()), ("href", "/m/${m.id}"), ("data-c", control.clone())])
     kit.dot(mut h, s.0, s.1)
-    kit.elem(mut h, "span", [("class", "name grow")], m.title)
+    kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], m.title)
     if c.all > 0 { kit.elem(mut h, "span", [("class", "small num")], "${c.done}/${c.all}") }
     kit.close(mut h, "a")
 }
@@ -398,7 +398,7 @@ pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { st
         kit.open(mut h, "a", [("class", "task-row ${state_class(t)}"), ("id", "row-${t.id}"), ("href", "/m/${m.id}/list/${t.id}"), ("data-c", "mission.row")])
         kit.dot(mut h, task_tone(t), state_word(t))
         kit.div(mut h, "grow")
-        kit.elem(mut h, "b", [], "${t.n}. ${t.title}")
+        kit.elem(mut h, "b", [("translate", "no")], "${t.n}. ${t.title}")
         let line = "${state_word(t)} · ${w.owner_of(t)}"
         let after = after_text(t, tasks)
         if t.state == .Planned && !after.is_empty() { line = "$line · after $after" }
@@ -437,7 +437,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
             let a = std.num.max(from, std.num.min(t.started, to)) - from
             let long = std.num.min(spent_ms(t, now()), to - from - a)
             kit.open(mut h, "a", [("class", "bar-row"), ("href", "/m/${m.id}/timeline/${t.id}"), ("data-c", "mission.bar")])
-            kit.elem(mut h, "span", [("class", "cut")], "${t.n}. ${t.title}")
+            kit.elem(mut h, "span", [("class", "cut"), ("translate", "no")], "${t.n}. ${t.title}")
             // In tenths of a percent, so that short tasks keep their place.
             let left = a * 1000 / (to - from)
             let size = std.num.max(5, long * 1000 / (to - from))
@@ -455,7 +455,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
         kit.open(mut h, "li", [("class", "event ${e.kind}")])
         kit.elem(mut h, "time", [("class", "num")], if e.at < from + 1000 { "Start" } else { "+${kit.duration(e.at - from)}" })
         kit.div(mut h, "grow")
-        if w.tasks.find(e.task) is .Some(t) { kit.elem(mut h, "a", [("class", "of"), ("href", "/m/${m.id}/timeline/${t.id}"), ("data-c", "mission.event")], "${t.n}. ${t.title}") }
+        if w.tasks.find(e.task) is .Some(t) { kit.elem(mut h, "a", [("class", "of"), ("href", "/m/${m.id}/timeline/${t.id}"), ("data-c", "mission.event"), ("translate", "no")], "${t.n}. ${t.title}") }
         kit.elem(mut h, "p", [], e.text)
         kit.elem(mut h, "small", [("class", "muted")], w.name_by(e.by))
         kit.end(mut h)
@@ -484,7 +484,7 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
         kit.open(mut h, "a", [("class", "task-row"), ("href", "/t/${t.id}"), ("data-c", "mission.thread")])
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.div(mut h, "grow")
-        kit.elem(mut h, "b", [], t.title)
+        kit.elem(mut h, "b", [("translate", "no")], t.title)
         kit.say(mut h, "muted small", "${if t.id == m.thread { "Lead" } else if t.checks { "Check" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}")
         kit.end(mut h)
         kit.elem(mut h, "span", [("class", "muted small num")], kit.ago(t.updated, now()))
@@ -506,7 +506,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
     kit.elem(mut h, "span", [("class", "muted small grow")], "Task ${t.n} · ${w.owner_of(t)}")
     kit.button(mut h, "task.close", "Close", "x", .Icon, .Go("/m/${t.mission}"))
     kit.end(mut h)
-    kit.elem(mut h, "h2", [], t.title)
+    kit.elem(mut h, "h2", [("translate", "no")], t.title)
     w.draw_heartbeat(mut h, t)
     if !t.repositories.is_empty() { kit.say(mut h, "muted wraps", "Repositories: ${w.work_repos(t)}") }
     let facts: Vec<str> = []
@@ -543,7 +543,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
         for o in before {
             kit.open(mut h, "a", [("class", "row"), ("href", "/m/${t.mission}/map/${o.id}"), ("data-c", "task.before")])
             kit.dot(mut h, task_tone(o), state_word(o))
-            kit.elem(mut h, "span", [("class", "name")], "${o.n}. ${o.title}")
+            kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], "${o.n}. ${o.title}")
             kit.close(mut h, "a")
         }
     }
@@ -868,7 +868,7 @@ priv fn World.playbooks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         if p.workspace != q.workspace { continue }
         kit.div(mut h, "card")
         kit.div(mut h, "line")
-        kit.elem(mut h, "h3", [("class", "grow")], p.name)
+        kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], p.name)
         kit.button(mut h, "playbooks.start", "Start", "play", .Main, .Go("/m?playbook=$id"))
         kit.button(mut h, "playbooks.edit", "Edit", "edit", .Plain, .Go("/m/playbooks/$id"))
         kit.button(mut h, "playbooks.delete", "Delete", "trash", .Icon, .Sure { url: "/m/playbooks/$id/delete", question: "Delete the playbook ${p.name}?" })

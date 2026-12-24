@@ -44,8 +44,8 @@ pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
     // A message of another thread says which one, and leads there.
     if w.threads.has(from) {
         kit.icon(mut h, "chat/blue")
-        kit.elem(mut h, "a", [("class", "link"), ("href", "/t/$from"), ("data-c", "item.from")], w.name_from(from))
-    } else { kit.elem(mut h, "span", [], w.name_from(from)) }
+        kit.elem(mut h, "a", [("class", "link"), ("href", "/t/$from"), ("data-c", "item.from"), ("translate", "no")], w.name_from(from))
+    } else { kit.elem(mut h, "span", [("translate", "no")], w.name_from(from)) }
     kit.end(mut h)
 }
 
@@ -84,7 +84,7 @@ pub fn World.rooms_page(w: World, q: Req) -> Page {
         first = false
         kit.div(mut h, "line")
         kit.open(mut h, "label", [("class", "field switch grow")])
-        kit.elem(mut h, "span", [], b.name)
+        kit.elem(mut h, "span", [("translate", "no")], b.name)
         kit.open(mut h, "input", [("type", "checkbox"), ("name", "bot"), ("value", b.id.clone()), ("data-c", "room-new.bot")])
         kit.close(mut h, "label")
         kit.end(mut h)
@@ -159,7 +159,7 @@ pub fn World.draw_room(w: World, thread: str) -> http.SafeHtml {
             let (tone, word) = room_seat_look(state, s)
             kit.open(mut h, "span", [("class", "room-seat")])
             kit.dot(mut h, tone, word)
-            kit.elem(mut h, "span", [("class", "name")], w.name_from(s.bot))
+            kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], w.name_from(s.bot))
             if r.host == s.bot { kit.elem(mut h, "span", [("class", "small")], "Host") }
             kit.close(mut h, "span")
         }
@@ -194,7 +194,7 @@ priv fn World.draw_room_set(w: World, room: str) -> http.SafeHtml {
     if here.is_empty() { kit.say(mut h, "muted", "Nobody is here yet.") }
     for id in here {
         kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow name")], w.name_from(id))
+        kit.elem(mut h, "span", [("class", "grow name"), ("translate", "no")], w.name_from(id))
         kit.button(mut h, "room.host", if r.host == id { "Host" } else { "Make host" }, if r.host == id { "check" } else { "" }, .Plain, .Post("/rooms/$room/host/$id"))
         kit.button(mut h, "room.remove", "Remove", "x", .Icon, .Post("/rooms/$room/remove/$id"))
         kit.end(mut h)

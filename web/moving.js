@@ -375,7 +375,7 @@
   function widen(px, keep = true) {
     const width = Math.round(Math.max(360, Math.min(1600, px)))
     root.style.setProperty('--panel', width + 'px')
-    if (keep) localStorage.setItem('noe-panel', width)
+    if (keep) noe.panelWidth.keep(width)
     byId('panel-edge')?.setAttribute('aria-valuenow', width)
   }
   document.addEventListener('pointerdown', e => {

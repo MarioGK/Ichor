@@ -166,6 +166,7 @@ pub fn commands() -> Vec<Command> {
 
         Command { id: "theme.select", group: "Appearance", name: "Choose a theme", keys: [("mod+alt+a", FREE)], act: "run:themes", words: "colors look", sign: "eye/violet" },
         Command { id: "appearance.cycle", group: "Appearance", name: "Light, dark or like the system", keys: [("mod+alt+shift+a", FREE)], act: "run:appearance", words: "mode theme", sign: "eye/violet" },
+        Command { id: "look.private", group: "Appearance", name: "Hide private data on the screen", act: "run:private", words: "broadcast stream mask email", sign: "eye/slate" },
         Command { id: "themeEditor.toggle", group: "Appearance", name: "Edit the theme", keys: [("mod+alt+shift+t", "")], act: "run:themeEditor", words: "colors", sign: "edit/violet" },
 
         Command { id: "workspace.switch", group: "Workspaces", name: "Switch the workspace", act: "menu:workspaces", sign: "layers/teal" },

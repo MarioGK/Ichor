@@ -286,12 +286,12 @@ priv fn World.activity_row(w: World, mut h: http.HtmlBuf, a: Activity, fresh: bo
     kit.dot(mut h, a.kind.tone(), a.kind.verb())
     kit.div(mut h, "grow")
     kit.div(mut h, "line")
-    kit.elem(mut h, "a", [("class", "link activity-title"), ("href", a.url.clone()), ("data-c", "activity.open")], a.title)
+    kit.elem(mut h, "a", [("class", "link activity-title"), ("href", a.url.clone()), ("data-c", "activity.open"), ("translate", "no")], a.title)
     if fresh { kit.badge(mut h, .Busy, "New") }
     kit.end(mut h)
     if !a.text.is_empty() { kit.say(mut h, "muted activity-text", a.text) }
     kit.div(mut h, "line small muted")
-    if w.bots.has(a.bot) { kit.elem(mut h, "a", [("class", "link"), ("href", "/b/${a.bot}"), ("data-c", "activity.bot")], w.name_from(a.bot)) }
+    if w.bots.has(a.bot) { kit.elem(mut h, "a", [("class", "link"), ("href", "/b/${a.bot}"), ("data-c", "activity.bot"), ("translate", "no")], w.name_from(a.bot)) }
     let took = if a.kind == .Answer && a.took > 0 { " after ${kit.duration(a.took)}" } else { "" }
     kit.elem(mut h, "span", [], "${a.kind.verb()}$took · ${ago(a.at, at)}")
     kit.end(mut h)
@@ -316,7 +316,7 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     for t in done.items() { if !failed.contains(t) { good += 1 } }
     let label = if news == 0 { "Activity" } else { "Activity, $news new" }
     kit.open(mut h, "a", [
-        ("class", "btn ghost activity-mark"), ("id", "activity-mark"), ("href", "/activity"), ("data-c", "side.activity"), ("title", label.clone()), ("aria-label", label),
+        ("class", "btn ghost activity-mark"), ("id", "activity-mark"), ("href", "/activity"), ("data-c", "side.activity"), ("data-entry", "activity"), ("title", label.clone()), ("aria-label", label),
         ("data-done", "$good"), ("data-failed", "${failed.len()}"),
     ])
     kit.icon(mut h, "pulse")

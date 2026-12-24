@@ -326,11 +326,20 @@ function terminals(root, later) {
       if (key) { e.preventDefault(); write(key) }
     }
     screen.onpaste = e => { e.preventDefault(); write(e.clipboardData.getData('text')) }
-    const size = new ResizeObserver(() => { if (screen.isConnected) post('resize', {cols:Math.floor(screen.clientWidth/7.83), rows:Math.floor(screen.clientHeight/18)}) })
+    const size = new ResizeObserver(() => { if (screen.isConnected) measure() })
+    // The font and its size are a choice of the person, so a letter is measured.
+    const measure = () => {
+      const probe = screen.appendChild(Object.assign(document.createElement('span'), {textContent:'0'.repeat(100), style:'position:absolute;visibility:hidden;white-space:pre'}))
+      const wide = probe.getBoundingClientRect().width / 100, high = parseFloat(getComputedStyle(screen).lineHeight) * screen.getBoundingClientRect().height / screen.offsetHeight
+      probe.remove()
+      const box = screen.getBoundingClientRect(), part = box.width / screen.offsetWidth
+      post('resize', {cols:Math.max(1, Math.floor(screen.clientWidth * part / wide)), rows:Math.max(1, Math.floor(screen.clientHeight * part / high))})
+    }
+    addEventListener('noe-look', measure)
     size.observe(screen)
     const output = new MutationObserver(() => { screen.scrollTop = screen.scrollHeight })
     output.observe(screen, {subtree:true, childList:true})
-    later.push(() => { size.disconnect(); output.disconnect() })
+    later.push(() => { size.disconnect(); output.disconnect(); removeEventListener('noe-look', measure) })
     // A panel that is only still open from the page before does not take the keys away from the composer.
     if (root.id === 'main' || new URLSearchParams(location.search).get('panel') === 'terminal') screen.focus()
   }
@@ -339,7 +348,24 @@ function terminals(root, later) {
 
 // --- The first page ---
 
-if (localStorage.getItem('noe-panel')) document.documentElement.style.setProperty('--panel', localStorage.getItem('noe-panel') + 'px')
+// The width of the panel in this browser: one for each page, or one for all when the
+// person wants that (Appearance). A page without its own takes the last one.
+noe.panelWidth = {
+  all() { try { const kept = JSON.parse(localStorage.getItem('noe-panel') ?? '{}'); return typeof kept === 'number' ? { all: kept, last: kept } : kept } catch { return {} } },
+  place: () => document.documentElement.dataset.panelShared === 'on' ? 'all' : location.pathname,
+  show() {
+    const kept = this.all(), width = kept[this.place()] ?? kept.last, style = document.documentElement.style
+    if (width) style.setProperty('--panel', width + 'px')
+    else style.removeProperty('--panel')
+  },
+  keep(width) {
+    const kept = this.all(), names = Object.keys(kept)
+    if (names.length > 200) delete kept[names[0]]
+    localStorage.setItem('noe-panel', JSON.stringify({ ...kept, [this.place()]: width, last: width }))
+  },
+}
+noe.panelWidth.show()
+for (const name of ['noe-page', 'noe-look']) addEventListener(name, () => noe.panelWidth.show())
 start('main')
 start('panel')
 mark()

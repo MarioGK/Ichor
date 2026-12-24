@@ -23,6 +23,8 @@ pub fn Config.read_files(mut c: Config) needs { std.sys.Fs } fails { std.sys.IoE
     for name in styles { c.styles.push("${file_text("${c.web}/$name")?}\n") }
     let all = c.styles.clone()
     for name in others { all.push(file_text("${c.web}/$name")?) }
+    c.words = read_words(c.web)
+    for l in LANGUAGES { all.push(std.sys.Fs.read_text("${c.web}/words/${l.0}.tsv") ?? "") }
     c.files = sha256(all)[0..12].clone()
 }
 

@@ -61,9 +61,10 @@ pub fn World.shell_mark(w: World, mut h: http.HtmlBuf, thread: str) {
 pub fn World.terminal_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
     let user = q.user.clone()
     let whose: Whose = .Person(user.clone())
-    let size = w.pref_or(whose, "terminal.size", "13")
+    // Without an own size and font they are those of code, see `look.blood`.
+    let size = w.pref(whose, "terminal.size")
     let font = w.pref(whose, "terminal.font")
-    let style = "--term-size:${size}px"
+    let style = if size.is_empty() { "" } else { "--term-size:calc(${size}px / var(--zoom))" }
     if !font.is_empty() { style.push(";--term-font:'$font'") }
     let attrs: Vec<(str, str)> = [
         ("class", "terms-box"), ("data-terms", "/terminal/${t.id}"), ("data-me", sha256(user)), ("style", style),

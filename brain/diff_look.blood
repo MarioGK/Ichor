@@ -31,6 +31,8 @@ pub fn World.diff_look(w: World, user: str) -> DiffLook {
 priv fn World.diff_is_on(w: World, user: str, name: str) -> bool {
     let usual = false
     for s in diff_switches() { if s.0 == name { usual = s.1 } }
+    // Until somebody says something else for changes, they follow the choice for all long lines.
+    if name == "wrap" { usual = w.pref_or(.Person(user.clone()), "look.wrap", "on") == "on" }
     w.pref_or(.Person(user.clone()), "diff.$name", if usual { "on" } else { "off" }) == "on"
 }
 

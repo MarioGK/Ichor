@@ -1,0 +1,53 @@
+/// What the menu and the details beside a thread show, and in which order. Rows of threads are in `side_row.blood`. The brain draws all of it
+/// for everybody, with a name on each piece, and the style of a person leaves out what they do not want.
+///
+/// Whoever draws a piece gives it its name: `data-entry` for a part of the menu and `data-detail` in the details
+/// of a thread. A new piece needs a line here.
+namespace brain
+
+/// Parts of the menu. All stay reachable with the palette.
+pub fn menu_entries() -> Vec<(str, str)> {
+    [("questions", "Questions"), ("activity", "Activity"), ("bots", "Bots"), ("rooms", "Rooms"), ("projects", "Projects"), ("threads", "Threads")]
+}
+
+/// Pieces of the details of a thread. The usual ones are on, the others are off until somebody wants them.
+pub fn thread_details() -> Vec<(str, str)> {
+    [
+        ("server", "Server"), ("checkout", "Folder"), ("editor", "Open in editor"), ("scripts", "Scripts"), ("branch", "Branch and pull request"), ("git", "Git actions"), ("repositories", "Repositories"), ("changes", "Changes"),
+        ("ports", "Running apps"), ("automations", "Routines and events"), ("family", "Family of the thread"), ("side", "Side chats"), ("tasks", "Tasks"), ("limits", "Limits of the plan"), ("context", "Memory in use"), ("load", "Load of the machine"),
+    ]
+}
+pub const DETAILS_OFF: str = "git,limits,context,load"
+
+/// The names in `chosen` that exist, and then all that it does not name, in their usual order.
+pub fn in_order(chosen: str, all: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in chosen.split(",") { for a in all { if a.0 == name && !out.any({ o => o.0 == name }) { out.push(a.clone()) } } }
+    for a in all { if !out.any({ o => o.0 == a.0 }) { out.push(a.clone()) } }
+    out
+}
+
+priv fn look_places(values: Map<str, str>) -> str {
+    let out = ""
+    for name in look_get(values, "look.menu.off").split(",") { if menu_entries().any({ e => e.0 == name }) { out.push(".side [data-entry=\"$name\"]{display:none}") } }
+    let order = look_get(values, "look.menu.order")
+    if !order.is_empty() {
+        let n: u64 = 1
+        for e in in_order(order, menu_entries()) {
+            out.push(".side [data-entry=\"${e.0}\"]{order:$n}")
+            n += 1
+        }
+    }
+    let off = look_get(values, "look.details.off")
+    if off.is_empty() { off = DETAILS_OFF.clone() }
+    for name in off.split(",") { if thread_details().any({ d => d.0 == name }) { out.push("[data-detail=\"$name\"]{display:none!important}") } }
+    let details = look_get(values, "look.details.order")
+    if !details.is_empty() {
+        let n: u64 = 1
+        for d in in_order(details, thread_details()) {
+            out.push("[data-detail=\"${d.0}\"]{order:$n}")
+            n += 1
+        }
+    }
+    out
+}

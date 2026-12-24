@@ -435,7 +435,7 @@ priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
     kit.icon(mut h, "star")
     kit.close(mut h, "button")
     kit.div(mut h, "grow")
-    kit.say(mut h, "strong", m.name)
+    kit.elem(mut h, "div", [("class", "strong"), ("translate", "no")], m.name)
     let facts: Vec<str> = []
     if m.name != m.id { facts.push(m.id.clone()) }
     if m.context > 0 { facts.push("${tokens_word(m.context)} context") }

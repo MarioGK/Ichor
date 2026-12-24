@@ -84,6 +84,8 @@ pub fn Browser.end_feature(mut b: Browser, move result: Result<(), Fault>) needs
 /// How a part ended, and what its ledger says.
 pub struct Ending {
     pub part: str,
+    /// Texts of Noe itself, for `texts.blood`.
+    pub texts: Vec<str> = [],
     pub failed: u64 = 0,
     pub missing: u64 = 0,
     /// Every control that was visible, with the address where it was first seen.
@@ -103,7 +105,7 @@ pub fn Ending.broken(part: str, why: str) -> Ending needs { std.sys.Stdio } {
 
 /// Writes the report of this part into a file and returns how it went.
 pub fn Browser.finish(mut b: Browser) -> Ending needs { Drive } {
-    let end = Ending { part: b.name.clone() }
+    let end = Ending { part: b.name.clone(), texts: b.texts.items() }
     let closed = try b.take_ledger()
     match closed {
         .Ok(l) => {
@@ -127,6 +129,7 @@ pub fn Browser.finish(mut b: Browser) -> Ending needs { Drive } {
 /// Puts the ledgers of all parts together: a control must be used in at least one of them. Returns whether everything is
 /// right. When a sign-in is missing, or only some parts ran, unused controls are listed but do not fail.
 pub fn sum_up(ends: Vec<Ending>, whole: bool) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    list_texts(ends)
     let used: Set<str> = Set.new()
     let failed: u64 = 0
     let missing: u64 = 0

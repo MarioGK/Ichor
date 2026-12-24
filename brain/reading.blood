@@ -1,5 +1,5 @@
-/// How threads are read: what a screen reader hears, the title of the window, the width of the chat, the letters of the
-/// composer, and hiding private details. These belong to a browser and not to a person, so `web/reading.js` keeps them
+/// How threads are read: what a screen reader hears and the title of the window. Widths, letters and hiding private data are
+/// choices of the look, see `look.blood`. These here belong to a browser and not to a person, so `web/reading.js` keeps them
 /// there, and the brain only draws the page.
 namespace brain
 
@@ -12,15 +12,10 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     kit.card(mut h, "Reading", "")
     kit.say(mut h, "muted", "These hold for this browser, right away.")
     kit.open(mut h, "form", [("class", "form"), ("id", "reading"), ("data-on:submit__prevent", "true")])
-    reading_menu(mut h, "width", "Width of the chat", [("", "Comfortable"), ("wide", "Wide"), ("full", "Full")], "")
-    reading_menu(mut h, "appearance", "Color scheme", [("", "Dark"), ("light", "Light"), ("system", "Use device setting")], "")
-    kit.input(mut h, "reading", kit.Field { name: "font", label: "Font of the composer", value: "", hint: "The name of a font on this device, such as Georgia. Empty is the usual one." })
-    kit.input(mut h, "reading", kit.Field { name: "size", label: "Letters of the composer in pixels", value: "", hint: "From 10 to 32. Empty is the usual size.", kind: "number" })
     reading_menu(mut h, "announce", "What a screen reader hears", [("", "Only the status"), ("messages", "Status and messages"), ("all", "Everything")], "Status is the start of a turn, when it needs you, and its end. Everything also names the current step.")
     reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.")
     reading_switch(mut h, "modifier", "Send with Ctrl or Command + Enter", "Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.")
     reading_switch(mut h, "quietTab", "Hide notification badges", "Keep unread activity counts out of the tab title, icon and installed app badge on this device.")
-    reading_switch(mut h, "broadcast", "Hide private details", "Blurs email addresses, IP addresses and keys while you share your screen. What you send and copy stays as it is.")
     kit.close(mut h, "form")
     kit.end(mut h)
     kit.card(mut h, "Earlier device settings", "Bring over drafts, sidebar width and appearance from an older Noe or T3 browser storage export. Existing choices stay. The file and recovered text stay on this device.")

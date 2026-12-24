@@ -15,7 +15,7 @@
 #lineage h3 { margin: 10px 0 4px; }
 /* Several models need a folder for each, so there has to be a project. */
 .composer:has(select[name=project] option[value=""]:checked) .several { display: none; }
-.several-menu { width: min(320px, calc(100vw - 20px)); max-height: 60dvh; overflow: auto; }
+.several-menu { width: min(320px, calc(calc(100vw / var(--zoom)) - 20px)); max-height: calc(60dvh / var(--zoom)); overflow: auto; }
 .several-menu > .small { padding: 6px 10px; }
 .several { position: relative; display: inline-flex; }
 .several[data-count]::after { content: attr(data-count); position: absolute; top: 1px; right: 0; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: 600 10.5px/15px var(--sans); text-align: center; pointer-events: none; }

@@ -1,0 +1,82 @@
+/// Models read and change the look when a person asks for it, for example "give Noe a solarized theme".
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_look", about: "Reads how Noe itself looks for the person of this conversation: the themes, the mode, the rows of the menu, and a guide with every color and selector. Use it before set_look.")
+pub struct ReadLook { @kit.Args(about: "Also give the file of this theme, by its id") pub theme: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "set_look", about: "Changes how Noe itself looks, only when the person asks for it. Give a new or changed theme, or the id of one that exists, or only a mode or the rows. The pages of the person change at once.")
+pub struct SetLook {
+    @kit.Args(about: "The id of a theme to use. With `file` this theme is changed") pub theme: str = "",
+    @kit.Args(about: "A theme as JSON, as read_look shows it: name, light and dark with page, accent and colors, and css") pub file: str = "",
+    @kit.Args(about: "The mode", choices: "dark|light|system") pub mode: str = "",
+    @kit.Args(about: "The rows of threads in the menu: three lines with | between them, names with commas. Example: projectName,time|title|agents") pub rows: str = "",
+}
+
+pub fn look_tools() -> Vec<str> { [ReadLook.entry(), SetLook.entry()] }
+
+pub fn World.look_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    if name != "read_look" && name != "set_look" { return .None }
+    let .Some(turn) = w.turns.find(by.turn) else { return .Some(.Err("The turn ended.")) }
+    if !w.personal_tool(turn, by.thread) { return .Some(.Err("Only the requesting person can change the appearance.")) }
+    let .Some(user) = w.person_of(turn.tool_session) else { return .Some(.Err("The session ended.")) }
+    let q = Req { user, workspace: by.thread.workspace.clone(), path: [], query: [], sent: [] }
+    .Some(match name {
+        "read_look" => match read_args<ReadLook>(args) { .Ok(a) => w.read_look(q, a), .Err(e) => .Err(e.clone()) }
+        _ => match read_args<SetLook>(args) { .Ok(a) => w.set_look(q, a), .Err(e) => .Err(e.clone()) }
+    })
+}
+
+priv fn World.read_look(w: World, q: Req, a: ReadLook) -> Result<str, str> {
+    let (light, dark) = w.chosen_themes(q)
+    let out = "Mode: ${w.look_value(q, "look.mode")}\nTheme for light: ${light.id} (${light.name})\nTheme for dark: ${dark.id} (${dark.name})\nRows: ${row_plan(w.pref(.Person(q.user.clone()), "side.row")).text()}\n\nThemes:\n"
+    for t in w.themes_for(q.user, q.workspace) { out.push("- ${t.id}: ${t.name}${if is_own_theme(t.id) { " (comes with Noe, cannot be changed)" } else { "" }}\n") }
+    if !a.theme.is_empty() {
+        let .Some(file) = w.theme_export(Req { path: ["settings", "look", "export", a.theme.clone()], ..q.clone() }) else { return .Err("There is no theme with the id ${a.theme}.") }
+        out.push("\nThe file of ${a.theme}:\n$file\n")
+    }
+    out.push("\nHow to make a theme\nA theme has a side for light and one for dark. `page` and `accent` as #rrggbb are enough for a side: every other color follows from them and stays readable. `colors` is a list of {\"name\", \"value\"} for single colors. Prefer colors over css. Leave a side empty to keep Noe as it is there.\nColors:\n")
+    let group = ""
+    for c in w.look.color_words() {
+        if c.0 != group {
+            group = c.0.clone()
+            out.push("\n${c.0}: ")
+        }
+        out.push("${c.1} (${c.2}); ")
+    }
+    out.push("\n\n`css` comes after the styles of Noe, at most 100,000 characters. It cannot load files: no @import, and url() only with data: or #id. Use colors as var(--name). For one mode begin with html[data-shown=\"light\"] or html[data-shown=\"dark\"]. If the theme has a picture, var(--theme-picture) is it.\nSelectors that stay: #side (menu), .side .row (row in it), #main (page), .bar (its head), .mine (message of a person), .it (answer), .md (text), .code (code block), .composer (field for messages), .card, .btn, .btn.main, .dialog, .menu, #panel (right panel), .screen (terminal).\n\nPieces for the rows: ")
+    for p in ROW_ITEMS { out.push("${p.0} (${p.1}), ") }
+    out.push("\n\nYou do not see the result. Change little, then ask how it looks. To undo, use the theme \"noe\".")
+    .Ok(out)
+}
+
+priv fn World.set_look(mut w: World, q: Req, a: SetLook) -> Result<str, str> needs { Change } {
+    let of: Whose = .Person(q.user.clone())
+    let said: Vec<str> = []
+    if !a.mode.is_empty() {
+        if !w.keep_look(of, "look.mode", a.mode) { return .Err("The mode is dark, light or system.") }
+        said.push("The mode is ${a.mode}.")
+    }
+    if !a.rows.is_empty() {
+        for line in a.rows.split("|") { for n in line.split(",") { if !n.trim().is_empty() && !ROW_ITEMS.any({ p => p.0 == n.trim() }) { return .Err("There is no piece with the name \"${short(n, 30)}\". read_look lists them.") } } }
+        w.set_pref(of, "side.row", row_plan(a.rows.replace(" ", "")).text())
+        w.touch_side()
+        said.push("The rows of the menu have changed.")
+    }
+    let id = a.theme.clone()
+    if !a.file.is_empty() {
+        let file = std.json.decode<ThemeFile>(a.file) catch { e => return .Err("The theme cannot be read: $e") }
+        let done = w.keep_theme(q, file, "update", if is_own_theme(id) { "" } else { id })
+        if !done.error.is_empty() { return .Err(done.error) }
+        id = done.id.clone()
+    }
+    if !id.is_empty() {
+        if w.theme_named(q.user, q.workspace, id).is_none() { return .Err("There is no theme with the id $id.") }
+        w.use_theme(q, id, "")
+        said.push("The theme $id is in use.")
+    }
+    if said.is_empty() { return .Err("Say what should change: theme, file, mode or rows.") }
+    w.look_changed(q.user)
+    .Ok("${std.text.join(said, " ")} The pages of the person show it already. Ask how it looks.")
+}

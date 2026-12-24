@@ -236,14 +236,15 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.div(mut h, "side-head")
     kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
     h.raw("<b>Noe</b>")
-    kit.button(mut h, "palette.open", "Find or open (Ctrl+K)", "search", .Icon, .Show("palette"))
+    if !w.look.stage.is_empty() { kit.elem(mut h, "span", [("class", "stage-mark"), ("title", "This is a test version")], w.look.stage) }
+    kit.button(mut h, "palette.open", "Find or open", "search", .Icon, .Show("palette"))
     kit.button(mut h, "side.new", "New thread", "plus/blue", .Icon, .Go("/"))
     kit.end(mut h)
     kit.div(mut h, "side-top")
     w.side_workspace(mut h, workspace)
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     kit.div(mut h, "side-pair")
-    kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks")])
+    kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks"), ("data-entry", "questions")])
     let open = w.asks_in(workspace).len()
     // Amber only when somebody waits.
     kit.icon(mut h, if open > 0 { "bell/amber" } else { "bell/slate" })
@@ -261,9 +262,12 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     // `web/side.js` writes what was typed and not sent, because only this browser knows it.
     h.raw("<div id=\"side-drafts\" data-ignore-morph></div>")
     w.side_part(mut h, v, "pinned", "Pinned", "pin/blue", l.pinned, 0)
+    h.raw("<div data-entry=\"bots\">")
     w.side_bots(mut h, workspace, v)
+    h.raw("</div><div data-entry=\"rooms\">")
     w.side_rooms(mut h, workspace, v)
     w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
+    h.raw("</div>")
     if v.by_project {
         let grouped = l.active.filter { x => match w.threads.find(x.0) { .Some(t) => !t.stand.group.is_empty(), .None => false } }
         w.side_groups(mut h, v, "active", grouped)
@@ -346,7 +350,7 @@ priv fn World.side_groups(w: World, mut h: http.HtmlBuf, v: SideView, part: str,
         kit.open(mut h, "div", [("class", "side-line side-heading"), ("data-menu", "/menu/g/${g.id}?part=$part"), ("data-heading", g.id.clone())])
         kit.open(mut h, "button", [("type", "button"), ("class", "row"), ("data-c", "side.group"), ("aria-expanded", if folded { "false" } else { "true" }), ("data-on:click", "@post('/side/fold/$key')")])
         kit.icon(mut h, g.sign)
-        kit.elem(mut h, "b", [("class", "name")], g.name)
+        kit.elem(mut h, "b", [("class", "name"), ("translate", "no")], g.name)
         // Folded, it shows the state that matters most.
         let worst = Status { tone: .Idle, word: "" }
         for t in mine {
@@ -375,6 +379,7 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: 
         list.push(move t)
         below.insert(key, move list)
     }
+    h.raw("<div data-entry=\"projects\">")
     side_title(mut h, "project.list", "/p", "Projects")
     let order = w.project_order(v, below)
     let groups = w.ops_groups(v.workspace, order)
@@ -385,8 +390,10 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: 
         for member in ids { if member != id { mine.append_move(below.remove(member) ?? []) } }
         w.side_folder(mut h, v, p, mine, ids)
     }
+    h.raw("</div><div data-entry=\"threads\">")
     side_title(mut h, "threads.list", "/t", "Threads")
     w.side_some(mut h, v, "loose", below.get_cloned("") ?? [], false, SIDE_FEW + 2)
+    h.raw("</div>")
 }
 
 /// The projects of the list in the order that this browser wants. Pinned ones come first.
@@ -424,7 +431,7 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     kit.icon(mut h, if folded { "right" } else { "down" })
     kit.close(mut h, "button")
     kit.open(mut h, "a", [("class", "row"), ("href", "/p/${p.id}"), ("data-c", "side.project"), ("draggable", "false")])
-    kit.elem(mut h, "span", [("class", "name")], p.name)
+    kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], p.name)
     let worst = Status { tone: .Idle, word: "" }
     if folded { for t in mine {
         let s = w.status_of(t)

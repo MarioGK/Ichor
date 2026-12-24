@@ -134,7 +134,7 @@ pub fn World.draw_connections(w: World, workspace: str) -> http.SafeHtml needs {
             kit.div(mut h, "line")
             kit.dot(mut h, tone, word)
             mcp_badge(mut h, c)
-            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/tools/${c.id}"), ("data-c", "connections.open")], c.name)
+            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/tools/${c.id}"), ("data-c", "connections.open"), ("translate", "no")], c.name)
             kit.badge(mut h, tone, if tone == .Good { tool_count(c) } else { word })
             if !first { kit.button(mut h, "connections.switch", if c.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/tools/${c.id}/switch")) }
             kit.end(mut h)
@@ -190,7 +190,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     kit.div(mut h, "line")
     kit.dot(mut h, tone, word)
     if c.icon.is_empty() { kit.chip(mut h, kit.sign_of("Tools")) } else { mcp_badge(mut h, c) }
-    kit.elem(mut h, "h3", [("class", "grow")], c.name)
+    kit.elem(mut h, "h3", [("class", "grow"), ("translate", "no")], c.name)
     kit.badge(mut h, tone, word)
     kit.end(mut h)
     kit.say(mut h, "muted small mono wraps", connection_place_text(c))
@@ -235,7 +235,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     for t in c.tools {
         kit.div(mut h, "line tool-row")
         kit.div(mut h, "grow")
-        kit.elem(mut h, "div", [("class", if t.off { "mono muted wraps" } else { "mono wraps" })], t.name)
+        kit.elem(mut h, "div", [("class", if t.off { "mono muted wraps" } else { "mono wraps" }), ("translate", "no")], t.name)
         if !t.about.is_empty() { kit.say(mut h, "muted small", short(one_line(t.about), 240)) }
         kit.end(mut h)
         kit.button(mut h, "connection.tool", if t.off { "Switch on" } else { "Switch off" }, "", .Ghost, .Post("$url/tool/${wire.tool_label(c.name, t.name)}"))

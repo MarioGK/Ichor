@@ -65,6 +65,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.mcp_expire_commands()
     w.end_secret_requests("")
     w.tick_links()
+    w.tick_old_calls()
     w.tick_go_on()
     w.tick_forges()
     w.tick_guides()

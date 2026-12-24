@@ -48,12 +48,12 @@ pub fn World.row_line(w: World, mut h: http.HtmlBuf, items: Vec<str>, t: Thread,
 pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: Status, part: str) needs { std.sys.Clock } {
     match item {
         "title" => {
-            kit.elem(mut h, "span", [("class", "name")], t.title)
+            kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title)
             w.shell_mark(mut h, t.id)
         }
         "projectIcon" => if w.projects.has(t.project) { kit.icon(mut h, kit.sign_of("Projects")) }
-        "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [], p.name) }
-        "environment" => if w.hosts.find(t.host) is .Some(x) { kit.elem(mut h, "small", [], x.name) }
+        "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [("translate", "no")], p.name) }
+        "environment" => if w.hosts.find(t.host) is .Some(x) { kit.elem(mut h, "small", [("translate", "no")], x.name) }
         "branch" => if !t.branch.is_empty() { kit.elem(mut h, "small", [], t.branch) }
         "terminals" => {
             let n = w.terminals_of(t.id)
@@ -139,7 +139,7 @@ pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
     let s = w.status_of(t)
     let at = now()
     let h = http.HtmlBuf.new()
-    kit.elem(mut h, "b", [], t.title)
+    kit.elem(mut h, "b", [("translate", "no")], t.title)
     kit.div(mut h, "line card-state")
     kit.dot(mut h, s.tone, s.word)
     kit.elem(mut h, "span", [], if t.is_archived() { "Archived" } else if t.settled { "Settled" } else if t.is_asleep() { "Snoozed ${w.sleep_words(t.stand.until, w.own_zone(t.workspace))}" } else if s.tone == .Busy { "Working for ${kit.duration(at - s.since)}" } else { s.word })
