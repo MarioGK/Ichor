@@ -61,6 +61,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
@@ -84,6 +85,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.care_act(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
+    if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
     if w.notify_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
@@ -126,6 +128,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
+        "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
@@ -154,6 +157,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         return parts
     }
     if topic.starts_with("models:") { return models_parts(topic) }
+    if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("browser:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")

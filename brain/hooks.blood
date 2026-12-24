@@ -52,6 +52,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.bot_answer(part, answer)
     w.accounts_answer(part, answer)
     w.rewind_answer(part, answer)
+    if part.starts_with("text-service:") { w.service_answered(part, answer) }
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
     if part.starts_with("skill-get:") { w.skill_answer(part, answer) }
 }

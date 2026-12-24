@@ -119,14 +119,14 @@ priv layer Aside(heard: std.sync.Mutex<str>): Report {
 /// Asks a model once, in an empty folder and without the tools of Noe.
 pub fn think(setup: Setup, order: str, what: wire.Question) -> str
     needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
-    let .Think { provider, model, account, prompt, gate, token, sign_in } = what else { fail Refused { text: "This is not a question for a model." } }
+    let .Think { provider, model, effort, account, prompt, gate, token, sign_in } = what else { fail Refused { text: "This is not a question for a model." } }
     if model.starts_with("-") { fail Refused { text: "$model is not a model." } }
     check_id(order)?
     let folder = "${setup.data}/tmp/think-$order"
     make_folder(folder)?
     defer { let _ = try std.sys.Fs.remove_tree(folder) }
     let turn = wire.Turn {
-        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider: provider.clone(), model: model.clone(),
+        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider: provider.clone(), model: model.clone(), effort: effort.clone(),
         account: account.clone(), prompt: prompt.clone(), gate, token: token.clone(), sign_in: sign_in.clone(),
     }
     let google = gate_google(setup, turn)?

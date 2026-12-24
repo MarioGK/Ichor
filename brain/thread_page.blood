@@ -157,6 +157,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.sign_in_needed(mut h, t)
     kit.menu(mut h, "thread-menu")
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))
+    if !room { kit.button(mut h, "thread.retitle", "Find a new title", "spark", .Item, .Post("/t/${t.id}/retitle")) }
     if !room {
         kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
@@ -331,6 +332,10 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 x.title = form.title.clone()
                 x.named = true
             })
+        }
+        "retitle" => {
+            let problem = w.title_again(t)
+            return .Say(if problem.is_empty() { "A model looks for a new title." } else { problem })
         }
         "settle" => {
             let _ = w.threads.edit(id, { mut x => x.settled = !x.settled })

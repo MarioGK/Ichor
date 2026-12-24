@@ -1,0 +1,96 @@
+/// Short texts from a service with a key of its own, such as OpenAI, Anthropic, OpenRouter or a program on this network
+/// that speaks like OpenAI. No coding agent starts for them, so they are fast.
+namespace agent
+
+/// The first pages of a list of models are enough: one page has a thousand.
+priv const SERVICE_PAGES: u64 = 10
+
+/// A value for a line of the settings of `curl`. They come through a pipe, because everybody on a machine can read the
+/// arguments of a program.
+priv fn curl_value(text: str) -> str fails { Refused } {
+    if text.contains("\n") || text.contains("\r") { fail Refused { text: "An address or a key cannot have several lines." } }
+    "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
+/// One request. It follows no redirect, which could carry the key to somebody else.
+priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> std.json.Value needs { std.sys.Process } fails { Refused } {
+    if !url.starts_with("https://") && !url.starts_with("http://") { fail Refused { text: "The address has to start with https:// or http://." } }
+    let lines = "globoff\nurl = ${curl_value(url)?}\n"
+    if kind == "anthropic" {
+        lines.push("header = \"anthropic-version: 2023-06-01\"\n")
+        if key != "" { lines.push("header = ${curl_value("x-api-key: $key")?}\n") }
+    } else if key != "" { lines.push("header = ${curl_value("Authorization: Bearer $key")?}\n") }
+    if body != "" { lines.push("header = \"Content-Type: application/json\"\ndata-raw = ${curl_value(body)?}\n") }
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-q", "-sS", "--max-time", "$seconds", "-w", "\n%{http_code}", "-K", "-"]
+    cmd.timeout_ns = (seconds + 5) * 1_000_000_000
+    let out = try {
+        let child = std.sys.spawn_stdin(cmd)?
+        let _ = try child.write_all(std.bytes.of_str(lines).view_of())
+        child.close()?
+    } catch { std.sys.IoError { .. } => fail Refused { text: "The service took too long to answer." } }
+    if out.status is .Code { code: 28 } { fail Refused { text: "The service took too long to answer." } }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: "The service cannot be reached from this server. Check its address." } }
+    let cut = out.stdout.rfind("\n") ?? 0
+    let status = std.num.parse_u64(out.stdout[cut..out.stdout.len()].trim()) ?? 0
+    let said = std.json.Value.parse(out.stdout[0..cut].clone()) ?? .Null
+    if status >= 200 && status < 300 {
+        if said.is_null() { fail Refused { text: "The answer of the service cannot be read." } }
+        return said
+    }
+    let why = match status {
+        401 | 403 => "The service refused the key"
+        404 => "The service does not know this model or address"
+        429 => "The service has no room for more requests right now"
+        _ => "The service answered with the status $status"
+    }
+    let more = word(said, "error.message").trim()
+    fail Refused { text: if more == "" { "$why." } else { "$why: ${clip(more, 300)}" } }
+}
+
+pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> str needs { std.sys.Process } fails { Refused } {
+    let base = url.clone()
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    if prompt == "" { return std.json.encode(service_models(kind, base, key)?) }
+    let messages = "\"model\":${quoted(model)},\"messages\":[{\"role\":\"user\",\"content\":${quoted(prompt)}}]"
+    let text = ""
+    let full = false
+    if kind == "anthropic" {
+        let v = service_call(kind, "$base/messages", key, "{\"max_tokens\":8192,$messages}", 120)?
+        let parts = field(v, "content")
+        for i in 0..parts.len() { text.push(word(parts.at(i) ?? .Null, "text")) }
+        full = word(v, "stop_reason") == "max_tokens"
+    } else {
+        let v = service_call(kind, "$base/chat/completions", key, "{$messages}", 120)?
+        let first = field(v, "choices").at(0) ?? .Null
+        text = word(first, "message.content")
+        full = word(first, "finish_reason") == "length"
+    }
+    if full { fail Refused { text: "The answer was longer than the service allows." } }
+    if text.trim() == "" { fail Refused { text: "The service answered without a text." } }
+    text.trim().clone()
+}
+
+/// Which models a service has, by name.
+priv fn service_models(kind: str, base: str, key: str) -> Vec<wire.Model> needs { std.sys.Process } fails { Refused } {
+    let out: Vec<wire.Model> = []
+    let after = ""
+    for _ in 0..SERVICE_PAGES {
+        let more = if kind != "anthropic" { "" } else if after == "" { "?limit=1000" } else { "?limit=1000&after_id=$after" }
+        let v = service_call(kind, "$base/models$more", key, "", 25)?
+        let data = field(v, "data")
+        for i in 0..data.len() {
+            let m = data.at(i) ?? .Null
+            let id = word(m, "id").trim()
+            if id == "" || out.any({ o => o.id == id }) { continue }
+            let name = word(m, "display_name")
+            if name == "" { name = word(m, "name") }
+            out.push(wire.Model { id, name: if name == "" { word(m, "id").trim() } else { name } })
+        }
+        let last = word(v, "last_id")
+        if !(field(v, "has_more").as_bool() ?? false) || last == "" || last == after { break }
+        after = last
+    }
+    out.sort_by({ a, b => a.id.cmp(b.id) })
+    out
+}

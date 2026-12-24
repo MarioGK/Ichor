@@ -1,0 +1,325 @@
+/// Settings, Texts: which model writes titles, commits and other small texts, in which style, and the services with a key
+/// that can do it. The same page shows one project, where an empty choice means "as in the workspace".
+namespace brain
+
+priv const TEXT_RULES: u64 = 8000
+
+/// What the menus for models name first, for each kind.
+priv const TEXT_USES: [(str, str, str); 3] = [
+    ("small", "Titles and small texts", "Used for everything below that has no model of its own.")
+    ("git", "Commits, pull requests and branches", "")
+    ("voice", "Cleaning up dictation", "")
+]
+
+pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let project = w.text_project(q)
+    let at: Whose = if project.is_empty() { .Workspace(q.workspace.clone()) } else { .Project(project.clone()) }
+    let h = http.HtmlBuf.with_capacity(65_536)
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Texts")
+    kit.say(mut h, "muted", "Titles, commit messages, pull requests and names of branches are written by a small model beside the work.")
+    let places: Vec<(str, str)> = [("", "All of ${w.workspace_name(q.workspace)}")]
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Only ${p.name}")) } }
+    if places.len() > 1 {
+        kit.open(mut h, "div", [("class", "line"), ("data-on:change", "noe.visit('/settings/texts?project=' + evt.target.value)")])
+        select(mut h, "texts.place", "place", "Where these choices count", places, project)
+        kit.end(mut h)
+    }
+    let inherit = !project.is_empty()
+    kit.form_open(mut h, "texts", "/settings/texts/save")
+    hidden(mut h, "project", project)
+
+    kit.card(mut h, "Who writes", "Without a choice, Noe takes the cheapest model of the provider that the thread uses.")
+    for (kind, label, hint) in TEXT_USES {
+        let model = w.pref(at, "texts.model.$kind")
+        menu_field(mut h, label)
+        kit.div(mut h, "line text-writer")
+        let none = if inherit { "As in the workspace" } else if kind == "small" { "The cheapest one" } else { "Like titles and small texts" }
+        w.text_menu(mut h, q.workspace, kind, label, model, none)
+        let efforts: Vec<(str, str)> = [("", "Usual effort")]
+        if !model.is_empty() && !model.starts_with("service:") { for e in w.efforts_of(q.workspace, model) { efforts.push((e.clone(), effort_word(e))) } }
+        if efforts.len() > 1 { select(mut h, "texts.effort-$kind", "effort.$kind", "Effort for ${std.text.lower(label)}", efforts, w.pref(at, "texts.effort.$kind")) }
+        kit.end(mut h)
+        if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+
+    kit.card(mut h, "Titles", "")
+    kit.input(mut h, "texts", kit.Field { name: "rules.title", label: "Rules for titles", value: w.pref(at, "texts.rules.title"), kind: "area", hint: "For example: at most three words, always in English." })
+    kit.end(mut h)
+
+    kit.card(mut h, "Commits and pull requests", "")
+    text_choice_field(mut h, "style", "Style", [("repository", "Like the latest commits of the repository"), ("conventional", "Conventional Commits"), ("own", "By the rules below")], w.pref(at, "texts.style"), inherit)
+    kit.input(mut h, "texts", kit.Field { name: "rules.git", label: "Own rules", value: w.pref(at, "texts.rules.git"), kind: "area", hint: "They count with the style \"By the rules below\"." })
+    text_choice_field(mut h, "template", "Template for pull requests", [("on", "Fill in the one of the repository"), ("off", "Leave it out")], w.pref(at, "texts.template"), inherit)
+    kit.end(mut h)
+
+    kit.card(mut h, "Names of branches", "")
+    text_choice_field(mut h, "branch", "Name", [("prefix", "A fixed beginning and the task"), ("meaning", "The kind of work and the task, such as fix/login-error"), ("own", "By the rules below")], w.pref(at, "texts.branch"), inherit)
+    kit.input(mut h, "texts", kit.Field { name: "prefix", label: "Fixed beginning", value: w.pref(at, "texts.prefix"), hint: "Empty is ${if inherit { "the one of the workspace" } else { "noe" }}. A single - is none." })
+    kit.input(mut h, "texts", kit.Field { name: "rules.branch", label: "Own rules", value: w.pref(at, "texts.rules.branch"), kind: "area", hint: "For example: the number of the ticket, then two words." })
+    kit.end(mut h)
+    kit.form_end(mut h, "texts", "Save")
+
+    if !inherit {
+        h.safe(w.draw_text_services(q.workspace))
+        service_form(mut h)
+    }
+    h.raw("</div></div>")
+    Page { title: "Texts", on: ["texts:${q.workspace}"], main: h.finish() }
+}
+
+/// The project of the page, if it belongs to this workspace.
+priv fn World.text_project(w: World, q: Req) -> str {
+    let id = if q.field("project").is_empty() { q.asked("project") } else { q.field("project") }
+    match w.projects.find(id) { .Some(p) => if p.workspace == q.workspace { id } else { "" }, .None => "" }
+}
+
+/// A menu whose first choice is the usual one. For a project the first one means the workspace.
+priv fn text_choice_field(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str, inherit: bool) {
+    menu_field(mut h, label)
+    let all: Vec<(str, str)> = []
+    if inherit { all.push(("", "As in the workspace")) }
+    for o in options { all.push((o.0.clone(), o.1.clone())) }
+    select(mut h, "texts.$name", name, label, all, chosen)
+    kit.close(mut h, "label")
+}
+
+/// The models of the providers and of the services that are on.
+priv fn World.text_menu(w: World, mut h: http.HtmlBuf, workspace: str, kind: str, label: str, chosen: str, none: str) {
+    kit.open(mut h, "select", [("name", "model.$kind"), ("data-c", "texts.model-$kind"), ("aria-label", label.clone()), ("class", "quiet")])
+    model_option(mut h, "", none, [], chosen)
+    let known = chosen.is_empty()
+    for s in w.text_services(workspace) {
+        if s.off || s.models.is_empty() { continue }
+        kit.open(mut h, "optgroup", [("label", s.name.clone())])
+        for m in s.models {
+            let key = "service:${s.id}/${m.id}"
+            if key == chosen { known = true }
+            model_option(mut h, key, m.name, [], chosen)
+        }
+        kit.close(mut h, "optgroup")
+    }
+    let group = ""
+    for m in w.menu_models(workspace) {
+        let here = title_of(m.provider)
+        if here != group {
+            if !group.is_empty() { kit.close(mut h, "optgroup") }
+            kit.open(mut h, "optgroup", [("label", here.clone())])
+            group = here
+        }
+        if m.key == chosen { known = true }
+        model_option(mut h, m.key, model_label(m), m.efforts, chosen)
+    }
+    if !group.is_empty() { kit.close(mut h, "optgroup") }
+    if !known { model_option(mut h, chosen, "${if chosen.starts_with("service:") { "A service that is off or gone" } else { w.model_name(workspace, chosen) }} (not there right now)", [], chosen) }
+    kit.close(mut h, "select")
+}
+
+// --- Services ---
+
+priv fn service_form(mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "text-service", "Add a service")
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-text-service"), ("data-on:submit__prevent", "@post('/settings/texts/service', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    hidden(mut h, "id", "")
+    menu_field(mut h, "Service")
+    let kinds: Vec<(str, str)> = []
+    for k in TEXT_KINDS { kinds.push((k.0.clone(), k.1.clone())) }
+    select(mut h, "text-service.kind", "kind", "Service", kinds, "")
+    kit.close(mut h, "label")
+    kit.input(mut h, "text-service", kit.Field { name: "name", label: "Name", value: "", hint: "Empty takes the name of the service." })
+    kit.input(mut h, "text-service", kit.Field { name: "url", label: "Address", value: "", hint: "Empty takes the usual one. Another one is for example http://localhost:11434/v1. A server calls it, so localhost is that server." })
+    kit.input(mut h, "text-service", kit.Field { name: "value", label: "Key", value: "", kind: "secret", hint: "It goes into the vault. When you change a service, empty keeps the old one." })
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("text-service"))], "")
+    kit.button(mut h, "text-service.save", "Save service", "key", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+/// Opens the form above with the values of a service, or empty.
+priv fn service_opener(s: TextService) -> str {
+    let code = "const f = document.getElementById('form-text-service').elements"
+    for (name, value) in [("id", s.id.clone()), ("kind", s.kind.clone()), ("name", s.name.clone()), ("url", if TEXT_KINDS.any({ k => k.0 == s.kind && k.2 == s.url }) { "" } else { s.url.clone() })] {
+        code.push("; f.namedItem('$name').value = ${std.json.encode(value).replace("$$", "\\u0024").replace("@", "\\u0040")}")
+    }
+    "$code; document.getElementById('text-service').showPopover()"
+}
+
+pub fn World.draw_text_services(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "text-services"), ("class", "card")])
+    kit.div(mut h, "line")
+    kit.chip(mut h, "key/green")
+    kit.elem(mut h, "h3", [("class", "grow")], "Services with a key")
+    kit.button(mut h, "texts.add-service", "Add a service", "plus", .Plain, .Here(service_opener(TextService {})))
+    kit.end(mut h)
+    kit.elem(mut h, "p", [("class", "hint")], "OpenAI, Anthropic, OpenRouter or a program on your network. They answer at once, because no coding agent starts for a title.")
+    for s in w.text_services(workspace) {
+        kit.div(mut h, "text-service")
+        kit.div(mut h, "line")
+        kit.div(mut h, "grow")
+        kit.say(mut h, "strong", s.name)
+        kit.say(mut h, "muted small", s.url)
+        kit.end(mut h)
+        kit.button(mut h, "text-service.test", "Test", "", .Plain, .Post("/settings/texts/test/${s.id}"))
+        kit.button(mut h, "text-service.models", "Show models", "", .Ghost, .Post("/settings/texts/models/${s.id}"))
+        kit.button(mut h, "text-service.edit", "Edit", "edit", .Icon, .Here(service_opener(s)))
+        kit.button(mut h, "text-service.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/texts/remove/${s.id}", question: "Remove ${s.name} and its key? The usual model writes the texts then." })
+        model_switch(mut h, "text-service.switch", "Use ${s.name}", !s.off, "/settings/texts/switch/${s.id}")
+        kit.end(mut h)
+        let state = w.seen.get_view("text-service:test:$workspace:${s.id}")
+        let list = w.seen.get_view("text-service:models:$workspace:${s.id}")
+        for a in [state, list] {
+            if a is .Some(x) {
+                if x.at == 0 { kit.say(mut h, "muted small", "Asking…") }
+                else if !x.error.is_empty() { kit.say(mut h, "wrong", x.error) }
+                else if !x.text.is_empty() { kit.say(mut h, "good small", x.text) }
+            }
+        }
+        if !s.models.is_empty() {
+            kit.open(mut h, "details", [("data-preserve-attr", "open")])
+            kit.elem(mut h, "summary", [("data-c", "text-service.list"), ("class", "muted small")], "${s.models.len()} models, read ${ago(s.at, now())}")
+            kit.div(mut h, "text-models small")
+            for m in s.models { kit.say(mut h, "", if m.name == m.id || m.name.is_empty() { m.id.clone() } else { "${m.name} · ${m.id}" }) }
+            kit.end(mut h)
+            kit.close(mut h, "details")
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// `text-service:<test|models>:<workspace>:<id>`
+priv fn World.ask_text_service(mut w: World, workspace: str, s: TextService, try_it: bool) -> Reply needs { Change } {
+    let hosts = w.text_hosts("")
+    if hosts.is_empty() { return .Say("No server is connected that could ask ${s.name}.") }
+    let part = "text-service:${if try_it { "test" } else { "models" }}:$workspace:${s.id}"
+    w.seen.insert(part.clone(), Answer {})
+    let model = ""
+    if try_it {
+        // The list is sorted by name, so the last one of a family is its newest.
+        for word in SMALL_MODELS { if model.is_empty() { for m in s.models { if m.id.contains(word) { model = m.id.clone() } } } }
+        if model.is_empty() && !s.models.is_empty() { model = s.models[0].id.clone() }
+    }
+    // A test needs the name of a model, so the list comes first.
+    if try_it && model.is_empty() {
+        w.look(hosts[0].id, .Packs, w.service_question(s, "", ""), "text-service:first:$workspace:${s.id}")
+    } else { w.look(hosts[0].id, .Packs, w.service_question(s, model, if try_it { "Reply with OK." } else { "" }), part) }
+    w.touch("texts:$workspace")
+    .Done
+}
+
+pub fn World.service_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    let words = part.split(":")
+    if words.len() != 4 { return }
+    let workspace = words[2].clone()
+    let .Some(s) = w.text_service(workspace, words[3]) else {
+        let _ = w.seen.remove(part)
+        return
+    }
+    if words[1] == "test" {
+        if answer.error.is_empty() { w.seen.insert(part.clone(), Answer { text: "It works.", at: now() }) }
+        w.touch("texts:$workspace")
+        return
+    }
+    let _ = w.seen.remove(part)
+    let shown = "text-service:${if words[1] == "first" { "test" } else { "models" }}:$workspace:${s.id}"
+    let why = answer.error.clone()
+    let models: Vec<wire.Model> = []
+    if why.is_empty() { models = std.json.decode<Vec<wire.Model>>(answer.text) catch { std.json.Bad { .. } => [] } }
+    if why.is_empty() && models.is_empty() { why = "The service lists no models." }
+    if !why.is_empty() {
+        w.seen.insert(shown, Answer { error: why, at: now() })
+        w.touch("texts:$workspace")
+        return
+    }
+    models.truncate(1000)
+    s.models = move models
+    s.at = now()
+    w.keep_service(workspace, s)
+    if words[1] == "first" { let _ = w.ask_text_service(workspace, s, true) }
+    else { w.seen.insert(shown, Answer { text: "The list is up to date.", at: now() }) }
+}
+
+pub fn World.texts_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let what = q.at(2)
+    if what == "save" { return w.save_texts(q) }
+    if what == "service" { return w.save_service(q) }
+    let .Some(s) = w.text_service(q.workspace, q.at(3)) else { return .Missing }
+    match what {
+        "test" => return w.ask_text_service(q.workspace, s, true)
+        "models" => return w.ask_text_service(q.workspace, s, false)
+        "switch" => {
+            s.off = !s.off
+            w.keep_service(q.workspace, s)
+        }
+        "remove" => {
+            if w.service_key(s.id) is .Some(x) {
+                w.secrets.drop(x.id)
+                let _ = w.values.remove(x.id)
+            }
+            w.set_pref(.Workspace(q.workspace.clone()), "texts.service.${s.id}", "")
+            w.touch("texts:${q.workspace}")
+        }
+        _ => return .Missing
+    }
+    .Done
+}
+
+priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
+    let project = w.text_project(q)
+    if project != q.field("project") { return .Missing }
+    let of: Whose = if project.is_empty() { .Workspace(q.workspace.clone()) } else { .Project(project.clone()) }
+    for (kind, _, _) in TEXT_USES {
+        let model = q.field("model.$kind")
+        let effort = q.field("effort.$kind")
+        if model.is_empty() || model.starts_with("service:") || split_model(model) is .None { effort = "" }
+        w.set_pref(of, "texts.model.$kind", model)
+        w.set_pref(of, "texts.effort.$kind", w.fit_effort(q.workspace, model, effort))
+    }
+    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("branch", "prefix|meaning|own")] {
+        let value = q.field(name)
+        if !value.is_empty() && !all.split("|").contains(value) { return .Wrong { form: "texts", message: "Choose one of the options." } }
+        w.set_pref(of, "texts.$name", value)
+    }
+    for name in ["title", "git", "branch"] { w.set_pref(of, "texts.rules.$name", short(q.field("rules.$name").trim(), TEXT_RULES)) }
+    w.set_pref(of, "texts.prefix", short(q.field("prefix").trim(), 60))
+    .Go("/settings/texts${if project.is_empty() { "" } else { "?project=$project" }}")
+}
+
+/// The web layer has sealed the key already, like for the vault.
+priv fn World.save_service(mut w: World, q: Req) -> Reply needs { Change } {
+    let wrong = "text-service"
+    let old = if q.field("id").is_empty() { Option<TextService>.None } else { w.text_service(q.workspace, q.field("id")) }
+    let kind: Option<(str, str, str)> = .None
+    for k in TEXT_KINDS { if k.0 == q.field("kind") { kind = .Some((k.0.clone(), k.1.clone(), k.2.clone())) } }
+    let .Some(k) = kind else { return .Wrong { form: wrong, message: "Choose a service." } }
+    let url = if k.0 == "other" || !q.field("url").trim().is_empty() { q.field("url").trim().clone() } else { k.2.clone() }
+    if !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: wrong, message: "The address has to start with https:// or http://." } }
+    if url.contains(" ") || url.contains("?") || url.contains("#") || url.len() > 500 { return .Wrong { form: wrong, message: "Write only the address that comes before /chat/completions." } }
+    let value = q.field("value")
+    if !value.is_empty() { let problem = value_problem(q); if !problem.is_empty() { return .Wrong { form: wrong, message: problem } } }
+    let s = old ?? TextService { id: new_id("ts") }
+    let moved = s.url != url
+    let had = w.service_key(s.id)
+    if value.is_empty() && k.0 != "other" && (had is .None || moved) { return .Wrong { form: wrong, message: "This service needs a key." } }
+    // A key only goes to the address that it was written for.
+    if moved && value.is_empty() { if had is .Some(x) {
+        w.secrets.drop(x.id)
+        let _ = w.values.remove(x.id)
+    } }
+    if moved { s.models = [] }
+    s.kind = k.0.clone()
+    s.url = url
+    s.name = short(if q.field("name").trim().is_empty() { k.1.clone() } else { q.field("name").trim().clone() }, 60)
+    if !value.is_empty() { w.keep_secret("TEXT_SERVICE", "", s.name, value, q.field("sealed"), q.workspace, "$TEXT_KEY${s.id}") }
+    w.keep_service(q.workspace, s)
+    let _ = w.ask_text_service(q.workspace, s, false)
+    .Go("/settings/texts")
+}

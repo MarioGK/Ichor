@@ -1,7 +1,35 @@
-/// Model options and usage.
+/// Model options, small texts and usage.
 namespace journey
 
 pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+}
+
+/// Waits for a title that begins with this word.
+priv fn modelx_title(mut b: Browser, word: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let named = try b.wait_for("a title that begins with $word", "document.querySelector('#head .title')?.innerText.toLowerCase().startsWith(${std.json.encode(std.text.lower(word))})")
+    b.patience_ms = usual
+    named?
+}
+
+priv fn modelx_menu_has(mut b: Browser, control: str, value: str) needs { Drive } fails { Fault } {
+    let end = ticks() + b.patience_ms
+    while !b.read("String([...document.querySelectorAll('[data-c=\"$control\"] option')].some(o => o.value === ${std.json.encode(value)}))")?.contains("true") {
+        if ticks() > end { fail Fault.Wrong("$control never offered $value") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+}
+
+priv fn modelx_git(w: World, repo: str, args: Vec<str>) needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.cwd = repo.clone()
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    for a in args { c.args.push(a.clone()) }
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
 }

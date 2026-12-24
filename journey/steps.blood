@@ -19,6 +19,7 @@ pub fn all_parts() -> Vec<str> {
         "providers",
         "signins",
         "modelx",
+        "texts",
         "flows",
         "tools",
         "cli",
@@ -201,6 +202,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "modelx" => {
             b.feature("Model options and usage")
             let done = try modelx_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "texts" => {
+            b.feature("Small texts")
+            let done = try texts_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "flows" => {

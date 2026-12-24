@@ -27,6 +27,7 @@ pub fn sign_of(name: str) -> str {
         "Servers" | "Sign-ins of the servers" => "server/sky"
         "Agent 37" => "cloud/sky"
         "Models" => "spark/violet"
+        "Texts" => "edit/pink"
         "Tools" => "tool/orange"
         "Skills" => "book/pink"
         "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"

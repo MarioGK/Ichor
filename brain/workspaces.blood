@@ -225,7 +225,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
         "fleet" => return true
         "elastic" => return w.in_all(user)
         // These name the workspace itself.
-        "events" | "models" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
         "connection" => w.workspace_of_connection(id)
         "skill" => w.workspace_of_skill(id)
         "activity" => {

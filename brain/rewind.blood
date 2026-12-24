@@ -249,7 +249,12 @@ pub fn World.rewind_answer(mut w: World, part: str, answer: Answer) needs { Chan
     if part.starts_with("title:") {
         let id = part[6..part.len()].clone()
         let _ = w.seen.remove(part)
-        w.take_title(id, answer.text)
+        let _ = w.take_title(id, answer.text, false)
+    }
+    if part.starts_with("retitle:") {
+        let id = part[8..part.len()].clone()
+        let _ = w.seen.remove(part)
+        if !w.take_title(id, answer.text, true) { w.tell_thread(id, "No new title was found. ${if answer.error.is_empty() { "The model gave no title." } else { answer.error.clone() }}") }
     }
 }
 
@@ -360,62 +365,58 @@ pub fn World.leave_server(mut w: World, host: str) needs { Change } {
 
 // --- Titles ---
 
-/// The cheapest model of a provider. OpenCode takes keys that cost money for each word, so it only uses its own model.
-priv fn cheap_model(o: wire.Offer, t: Thread) -> str {
-    if o.provider == .OpenCode { return if t.provider == .OpenCode { t.model.clone() } else { "" } }
-    for word in ["haiku", "luna", "helium-low", "-mini", "nano", "flash-lite", "flash"] {
-        for m in o.models { if m.contains(word) { return m.clone() } }
-    }
-    ""
-}
-
 /// After the first answer a cheap model finds a title, unless there is a better one already.
 pub fn World.ask_title(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.named || t.titled || !t.task.is_empty() || is_tidy(t) || !w.online(t.host) || w.seen.contains("title:$thread") { return }
-    let asked = ""
-    let answered = ""
-    let turns: Set<str> = Set.new()
-    for id in w.shown_items(thread) {
-        let .Some(i) = w.items.find(id) else { continue }
-        if i.kind != .Text { continue }
-        if i.author == .Model {
-            let _ = turns.insert(i.turn.clone())
-            answered = i.text.clone()
-        } else if asked.is_empty() { asked = i.text.clone() }
-    }
+    let (talk, answers) = w.talk_of(thread)
     // Threads that are older than this keep the title that people know.
-    if turns.len() != 1 || asked.is_empty() { return }
-    let .Some(h) = w.hosts.rows.get_cloned(t.host) else { return }
-    let found: Option<(wire.Provider, str)> = .None
-    for o in w.offers_on(h, t.workspace) {
-        if !o.signed_in || !o.forks { continue }
-        let m = cheap_model(o, t)
-        if m.is_empty() { continue }
-        if found is .None || o.provider == t.provider { found = .Some((o.provider.clone(), m)) }
-    }
-    let .Some(with) = found else { return }
-    let .Some((gate, token, sign_in)) = w.pass_for(t.host, t.workspace, with.0) else { return }
-    let prompt = "Write a title for this conversation, at most six words, in the language of the person. Say what it is about. Answer with the title alone, without quotes and without a period.\n\n<person>\n${short(asked, 3000)}\n</person>\n<answer>\n${short(answered, 2000)}\n</answer>"
-    let part = "title:$thread"
-    w.seen.insert(part.clone(), Answer {})
-    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0.clone(), model: with.1.clone(), account: t.workspace.clone(), prompt, gate, token, sign_in }, part)
+    if answers != 1 || talk.is_empty() { return }
+    let _ = w.write_title(t, talk, "", "title:$thread")
 }
 
-priv fn World.take_title(mut w: World, thread: str, text: str) needs { Change } {
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.named || t.titled { return }
-    let line = ""
-    for l in text.lines() { if !l.trim().is_empty() { line = l.trim().replace("\"", "").replace("**", "").replace("# ", "").trim(); break } }
-    // A long line is an answer and no title.
-    if line.is_empty() || line.len() > 100 { return }
-    if line.ends_with(".") { line = line[0..line.len() - 1].clone() }
+/// Looks for a better title now, from all of the conversation. Returns why that does not work, or nothing.
+pub fn World.title_again(mut w: World, t: Thread) -> str needs { Change } {
+    if w.seen.contains("retitle:${t.id}") { return "A model is already looking for a title." }
+    let (talk, _) = w.talk_of(t.id)
+    if talk.is_empty() { return "There is nothing to name yet. Write a message first." }
+    w.write_title(t, talk, t.title, "retitle:${t.id}")
+}
+
+priv fn World.write_title(mut w: World, t: Thread, talk: str, before: str, part: str) -> str needs { Change } {
+    let prompt = w.title_prompt(t.workspace, t.project, talk, before)
+    w.write_text(TextJob { workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part: part.clone() })
+}
+
+/// What was said in a thread, for a title or a pull request, and how many turns answered. A long conversation keeps its
+/// beginning and its end.
+pub fn World.talk_of(w: World, thread: str) -> (str, u64) {
+    let turns: Set<str> = Set.new()
+    let all = ""
+    for id in w.shown_items(thread) {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.kind != .Text || i.author == .Noe || i.text.trim().is_empty() { continue }
+        if i.author == .Model { let _ = turns.insert(i.turn.clone()) }
+        all.push("${if i.author == .Model { "Model" } else { "Person" }}: ${short(i.text.trim(), 3000)}\n\n")
+    }
+    if all.len() > 20_000 { all = "${short(all, 8000)}\n\n[...]\n\n${all[all.floor_char_boundary(all.len() - 12_000)..all.len()]}" }
+    (all.trim().clone(), turns.len())
+}
+
+/// `again` is true when a person asked for it. Then it also takes the place of a title that somebody wrote.
+priv fn World.take_title(mut w: World, thread: str, text: str, again: bool) -> bool needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
+    if (t.named || t.titled) && !again { return false }
+    let line = written_title(text)
+    if line.is_empty() { return false }
     let _ = w.threads.edit(thread, { mut x =>
         x.title = line.clone()
         x.titled = true
+        x.named = false
     })
     w.touch("head:$thread")
     w.touch("side")
+    true
 }
 
 // --- Every second ---

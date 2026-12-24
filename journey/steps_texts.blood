@@ -1,0 +1,160 @@
+/// Small texts that models write: titles, their rules, and services with a key.
+namespace journey
+
+/// Settings, Texts: who writes titles, by which rules, and a service with a key.
+pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Make two projects")?
+    b.enter(w)?
+    let repo = "${w.folder}/harbor"
+    make_folder(repo)?
+    std.sys.write_text("$repo/guide.md", "# Harbor guide\n") catch { e => fail Fault.Wrong("cannot write the guide: $e") }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "guide.md"], ["commit", "-q", "-m", "First guide"]]
+    for args in commands { modelx_git(w, repo, args)? }
+    for name in ["Harbor", "Meadow"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", repo)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+
+    b.step("Choose who writes titles, and rules for them")?
+    let model = w.model(.Claude)?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    b.click_for("settings.texts", .Page("/settings/texts"))?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    modelx_menu_has(mut b, "texts.model-small", "claude/$model")?
+    b.patience_ms = usual
+    b.look("texts")?
+    b.choose("texts.model-small", "claude/$model")?
+    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Walnut.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+    if b.value("texts.model-small")? != "claude/$model" || !b.value("texts.rules.title")?.contains("Walnut") { fail Fault.Wrong("The choices for texts were not kept") }
+
+    b.step("One project has its own rules")?
+    b.choose("texts.place", "Only Meadow")?
+    b.wait_for("the page of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
+    b.look("texts-project")?
+    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Copper.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+
+    b.step("A model names a new thread by the rules")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Harbor", .Page("/p/pr_"))?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Which is larger, a lake or a pond? Answer with one word and use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_title(mut b, "Walnut")?
+    let first = b.where()?
+    b.proves("t3.generate.title")
+
+    b.step("A thread of the other project follows the rules of that project")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Meadow", .Page("/p/pr_"))?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Which is taller, a tree or a flower? Answer with one word and use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_title(mut b, "Copper")?
+    b.proves("t3.generate.title-rules")
+
+    b.step("Look for a new title, also after a person wrote one")?
+    b.open(first)?
+    b.click_for("thread.menu", .Text("Rename"))?
+    b.click_for("thread.rename", .Text("Rename thread"))?
+    b.fill("rename.title", "My own words")?
+    b.click_for("rename.save", .Text("My own words"))?
+    // The menu below the dialog is still open.
+    b.open(first)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.look("thread-menu-title")?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+    modelx_title(mut b, "Walnut")?
+    b.proves("t3.generate.title-again")
+    b.proves("t3.textgen.titles")
+
+    b.step("Add a service with a key, read its models and test it")?
+    let _ = w.model(.Claude)?
+    let base = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") ?? ""
+    let key = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN") ?? ""
+    if base.is_empty() || key.is_empty() { fail Fault.Missing("No service with a key is known on this machine: ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN") }
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("texts.add-service", .Text("Add a service"))?
+    b.look("texts-service")?
+    b.choose("text-service.kind", "other")?
+    b.fill("text-service.name", "Gateway")?
+    b.fill("text-service.url", "ftp://nowhere")?
+    b.click_for("text-service.save", .Text("The address has to start with https:// or http://."))?
+    b.fill("text-service.url", "$base/v1")?
+    texts_key(mut b, "made-up-key-of-the-journey")?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The service refused the key", "#text-services")?
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, key)?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The list is up to date.", "#text-services")?
+    b.click_for("text-service.list", .Any)?
+    b.see("haiku", ".text-models")?
+    b.click_for("text-service.models", .Sends("/settings/texts/models/"))?
+    b.click_for("text-service.test", .Text("It works."))?
+    b.look("texts-service-works")?
+
+    b.step("The service writes a title, and the usual model when the service is off")?
+    b.open("${w.origin}/settings/texts")?
+    let small = b.read("[...document.querySelectorAll('[data-c=\"texts.model-small\"] option')].map(o => o.value).filter(v => v.startsWith('service:') && v.includes('haiku')).pop() || ''")?
+    if small.is_empty() { fail Fault.Wrong("The menu does not offer the models of the service") }
+    b.choose("texts.model-small", small)?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+    // With a wrong key there is no title, so it really is the service that writes.
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("text-service.edit", .Text("Add a service"))?
+    texts_key(mut b, "made-up-key-of-the-journey")?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The service refused the key", "#text-services")?
+    b.open(first)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+    b.see("No new title was found. The service refused the key", "#turns")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("text-service.switch", .Sends("/settings/texts/switch/"))?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+
+    b.step("A service that speaks like Anthropic, and one that is removed")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_and_answer("text-service.remove", true, .Gone("Gateway"))?
+    b.open("${w.origin}/settings/texts")?
+    b.see("not there right now", "[data-c=\"texts.model-small\"]")?
+    texts_again(mut b, first)?
+    modelx_title(mut b, "Walnut")?
+    b.open("${w.origin}/settings/texts")?
+    b.click_for("texts.add-service", .Text("Add a service"))?
+    b.choose("text-service.kind", "anthropic")?
+    b.click_for("text-service.save", .Text("This service needs a key."))?
+    b.fill("text-service.url", "$base/v1")?
+    texts_key(mut b, key)?
+    b.click_for("text-service.save", .Sends("/settings/texts/service"))?
+    b.see("The list is up to date.", "#text-services")?
+    b.click_for("text-service.test", .Text("It works."))?
+    b.proves("t3.generate.providers")
+}
+
+/// Gives the thread a title by hand and asks for a new one.
+priv fn texts_again(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Rename"))?
+    b.click_for("thread.rename", .Text("Rename thread"))?
+    b.fill("rename.title", "My own words")?
+    b.click_for("rename.save", .Text("My own words"))?
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Find a new title"))?
+    b.click_for("thread.retitle", .Text("A model looks for a new title."))?
+}
+
+/// Fills in a key. A fault never says what the field has.
+priv fn texts_key(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let done = try b.fill("text-service.value", key)
+    if done.is_err() { fail Fault.Wrong("the key could not be filled in") }
+}

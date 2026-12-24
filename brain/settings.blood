@@ -8,7 +8,7 @@ pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
         ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
-        ("How work runs", ""), ("Threads", "/settings/threads"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
+        ("How work runs", ""), ("Threads", "/settings/threads"), ("Texts", "/settings/texts"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
     ], tab)
     kit.end(mut h)
 }

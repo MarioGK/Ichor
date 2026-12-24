@@ -841,11 +841,11 @@ t3.frontend.restore	open	Return to the bundled interface	Menu, palette, error pa
 t3.generate.branch	open	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
 t3.generate.commit	open	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	open	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
-t3.generate.providers	open	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
+t3.generate.providers	proven	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
 t3.generate.pull-request	open	Title and text of a pull request	Written from the changes, following the template of the repository.
-t3.generate.title	open	Title of a thread	A text model names a new thread after its first message.
-t3.generate.title-again	open	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
-t3.generate.title-rules	open	Own rules for titles	Instructions for titles, for everything or one project.
+t3.generate.title	proven	Title of a thread	A text model names a new thread after its first message.
+t3.generate.title-again	proven	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
+t3.generate.title-rules	proven	Own rules for titles	Instructions for titles, for everything or one project.
 t3.generated-text.model	open	Own model for these texts	A separate model writes commits, pull requests and branch names; without one the general text model is used.
 t3.generated-text.pr-text	open	Title and text of a pull request	Generated from commits, diff and up to 16 kB of the conversation of the thread.
 t3.generated-text.small-api	open	Small model by API for short texts	OpenAI, Anthropic, OpenRouter or a compatible address (Ollama, LM Studio) writes short texts, with Test and list of models.
@@ -1548,7 +1548,7 @@ t3.terminal.tool-env	open	Agent output in the same place	Commands of the agent c
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
 t3.textgen.model	open	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	open	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.
-t3.textgen.titles	open	Titles made by a model	After the first message a model writes the title; Regenerate title does it again, with own instructions from Settings.
+t3.textgen.titles	proven	Titles made by a model	After the first message a model writes the title; Regenerate title does it again, with own instructions from Settings.
 t3.threads.activity.background-announce	open	News of other threads in the app	While another thread is open, a note says when a thread finished or needs something, also for screen readers
 t3.threads.activity.open-diff	open	Open the diff of an edit	"Open diff" on a file change opens it in the diff panel
 t3.threads.activity.screen-reader	open	Announcements for screen readers	Setting: status only, status and messages, everything (each step). Says when a turn starts, needs something, ends; never reads thoughts; long messages are cut

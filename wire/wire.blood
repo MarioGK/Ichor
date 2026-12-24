@@ -140,7 +140,10 @@ pub enum Question {
     Copy { from: Place },
     /// One short answer of a model without tools and without a folder, for example a title. The accounts are those of
     /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
-    Think { provider: Provider, model: str, account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "" },
+    Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "" },
+    /// The same from a service with a key of its own, without the program of a provider. `kind` is `anthropic` or
+    /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has.
+    Compose { kind: str, url: str, key: str = "", model: str = "", prompt: str = "" },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
