@@ -105,3 +105,48 @@ fn codex_options(t: wire.Turn) -> str {
     if cyber != "" { out.push(",\"cyberAccessProgram\":${quoted(cyber)}") }
     out
 }
+
+// --- Agents that speak ACP ---
+
+/// Whether an option is one that Noe sets itself: the model, its effort, and how much an agent may do without asking.
+priv fn acp_own(option: std.json.Value) -> bool {
+    for name in ["model", "thought_level"] { if word(option, "category") == name || word(option, "id") == name { return true } }
+    if word(option, "category") != "mode" && word(option, "id") != "mode" { return false }
+    acp_values(option).any({ v => ACP_FREE.contains(v.0) })
+}
+
+/// The other options of an agent, as it says them: a switch, or a list to choose from.
+fn acp_knobs(options: std.json.Value) -> Vec<wire.Knob> {
+    let out: Vec<wire.Knob> = []
+    for i in 0..std.num.min(options.len(), 40) {
+        let o = options.at(i) ?? .Null
+        let id = word(o, "id")
+        if id == "" || acp_own(o) || out.len() == 12 { continue }
+        let knob = wire.Knob { id: clip(id, 80), name: clip(if word(o, "name") == "" { id } else { word(o, "name") }, 80), about: clip(word(o, "description"), 300) }
+        let values = acp_values(o)
+        if word(o, "type") == "boolean" { knob.usual = if field(o, "currentValue").as_bool() ?? false { "on" } else { "off" } }
+        else if values.len() < 2 || values.len() > 60 { continue }
+        else {
+            knob.usual = word(o, "currentValue")
+            // On and off are a switch, also when they come as a list.
+            if !(values.len() == 2 && values.all({ v => v.0 == "on" || v.0 == "off" })) {
+                for v in values { knob.choices.push(wire.KnobChoice { id: v.0.clone(), name: clip(if v.1 == "" { v.0 } else { v.1 }, 80) }) }
+            }
+        }
+        out.push(knob)
+    }
+    out
+}
+
+/// The words of a request that sets this option, or nothing when the session does not have it or has the value already.
+fn acp_choice(options: std.json.Value, choice: wire.Pair) -> str {
+    for i in 0..options.len() {
+        let o = options.at(i) ?? .Null
+        if word(o, "id") != choice.name || acp_own(o) { continue }
+        let id = "\"configId\":${quoted(choice.name)}"
+        if word(o, "type") == "boolean" { return "$id,\"type\":\"boolean\",\"value\":${if choice.value == "on" { "true" } else { "false" }}" }
+        if word(o, "currentValue") == choice.value || !acp_values(o).any({ v => v.0 == choice.value }) { return "" }
+        return "$id,\"value\":${quoted(choice.value)}"
+    }
+    ""
+}

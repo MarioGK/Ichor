@@ -215,6 +215,8 @@ priv fn acp_models(s: std.json.Value) -> Vec<wire.Model> {
     if out.is_empty() { for i in 0..std.num.min(old.len(), 1000) { let m = old.at(i) ?? .Null; out.push(wire.Model { id: word(m, "modelId"), name: word(m, "name"), efforts: efforts.clone() }) } }
     // An agent without a choice still has the one that it uses.
     if out.is_empty() { out.push(wire.Model { id: "default", name: "Its own choice", efforts }) }
+    let knobs = acp_knobs(options)
+    for i in 0..out.len() { out[i].knobs = knobs.clone() }
     out
 }
 
@@ -232,6 +234,8 @@ fn acp_mode_names(mode: wire.Mode) -> Vec<str> {
 
 /// The modes that an agent can keep. One without a choice asks about what it thinks is risky, and Noe answers.
 fn acp_modes(o: wire.Offer) -> Vec<wire.Mode> { [.Ask, .Edits, .Full] }
+/// Modes in which an agent works without asking, by the names that agents give them.
+const ACP_FREE: [str; 9] = ["bypassPermissions", "full-access", "fullAccess", "agent-full-access", "yolo", "full", "autopilot", "auto-approve", "dangerously-skip-permissions"]
 
 fn Live.acp_command(mut l: Live, job: Job) -> std.sys.Command {
     let cmd = std.sys.command(job.launch[0])
@@ -331,14 +335,23 @@ priv fn Live.acp_tool(mut l: Live, u: std.json.Value) needs { Report, std.sys.Cl
 /// time, because a model can bring its own levels.
 priv fn Live.acp_go_on(mut l: Live, job: Job) needs { std.sys.Clock, std.sys.Fs } {
     let id = quoted(l.end.session)
-    while l.stage < 3 {
+    let more = job.turn.options.len()
+    while l.stage < 3 + more {
         l.stage += 1
+        // What is free of asking comes last, because another option can change it.
+        if l.stage > 2 && l.stage < 3 + more {
+            let choice = job.turn.options[l.stage - 3].clone()
+            let sent = acp_choice(l.options, choice)
+            if sent == "" { continue }
+            l.rpc(5, "session/set_config_option", "{\"sessionId\":$id,$sent}")
+            return
+        }
         let (category, value) = match l.stage { 1 => ("model", job.turn.model.clone()), 2 => ("thought_level", job.turn.effort.clone()), _ => ("mode", "") }
         let option = acp_option(l.options, category)
         if category == "mode" { for free in acp_mode_names(job.turn.mode) { if value == "" && acp_values(option).any({ v => v.0 == free }) { value = free.clone() } } }
         if value == "" || value == word(option, "currentValue") || (value == "default" && option.is_null()) { continue }
-        if !option.is_null() { l.rpc(2 + l.stage, "session/set_config_option", "{\"sessionId\":$id,\"configId\":${quoted(word(option, "id"))},\"value\":${quoted(value)}}") }
-        else if category == "model" { l.rpc(2 + l.stage, "session/set_model", "{\"sessionId\":$id,\"modelId\":${quoted(value)}}") }
+        if !option.is_null() { l.rpc(std.num.min(2 + l.stage, 5), "session/set_config_option", "{\"sessionId\":$id,\"configId\":${quoted(word(option, "id"))},\"value\":${quoted(value)}}") }
+        else if category == "model" { l.rpc(std.num.min(2 + l.stage, 5), "session/set_model", "{\"sessionId\":$id,\"modelId\":${quoted(value)}}") }
         else { continue }
         return
     }
